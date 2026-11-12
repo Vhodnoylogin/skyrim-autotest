@@ -46,6 +46,16 @@ restart selectors, physical probe kinds or postSteps. Owned save/load is allowed
 it is not a process restart. The candidate's validator and restart-budget planner
 must accept the scenario with zero reserved restarts.
 
+Registration and dispatch recognize an existing supported pre-dispatch abandonment as
+settled only after verifying its exact two-event lifecycle, zero starts, unchanged
+accounting, original-request hash, pinned review/owner evidence and lack of any
+qualification hold, attempt or native dispatch artifacts. A bare `abandoned`
+label, missing/changed evidence, unknown status or active owner still blocks.
+This read-only recognition changes no historical row, grants no launch authority
+and introduces no new abandonment/clearance command. Dispatch rechecks the same
+historical evidence while excluding only its current qualification identity;
+changed or contradictory old evidence after registration still blocks dispatch.
+
 ### A new qualification after an unresolved historical count
 
 Historical uncertainty does not become zero or an observed minimum when the owner
