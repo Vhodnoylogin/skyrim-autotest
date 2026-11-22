@@ -21,7 +21,7 @@ OBSERVATIONS = {'form.identity', 'body_slot.settings', 'body_slot.display',
 
 
 from .native_session import settings as native_settings
-from .readiness_state import menus_block_gameplay, world_loaded, gameplay_ready
+from .readiness_state import OFFICIAL_MENU_CONTRACT, menus_block_gameplay, world_loaded, gameplay_ready
 
 
 def number(value, low, high):
@@ -45,6 +45,13 @@ def validate(args):
     req = args.get('request', {})
     if not isinstance(req, dict):
         raise ValueError('Semantic request must be an object')
+    if operation == 'menu.read':
+        if req:
+            name = req.get('menu')
+            if (set(req) != {'menu'} or not isinstance(name, str) or not 1 <= len(name) <= 128
+                    or name != name.strip() or not name.isprintable()):
+                raise ValueError('Named menu read requires one exact menu name')
+        return
     from . import frame_progress
     if frame_progress.validate(operation, req): return
     from . import se_gameplay
@@ -115,7 +122,6 @@ def validate(args):
         if key in req and (not isinstance(req[key], str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', req[key])):
             raise ValueError('Invalid owned save tag')
     if 'owner' in req and req['owner'] != 'player': raise ValueError('Only player inventory supported')
-    if operation == 'menu.read' and req: raise ValueError('Only unfiltered menu read supported')
     if req.get('action') == 'create_fixture_reference' and req.get('placement') not in ('settled reachable surface away from slot 13 and mouth','settled reachable surface away from pouch and mouth','settled reachable surface away from body slots and mouth'):
         raise ValueError('Unsupported fixture placement specification')
     if req.get('action') == 'place_fixture_reference_in_hand' and req.get('keepGripClosed') is not True:
@@ -942,6 +948,37 @@ def execute(session, args, deadline):
         from .owned_saves import perform
         return perform(backend, req)
     if op == 'world.read': return backend.observe(req)
-    if op == 'menu.read': return backend.call('menu', {'action': 'list'})
+    if op == 'menu.read':
+        if not req:
+            return backend.call('menu', {'action': 'list'})
+        return _read_named_menu(backend, req['menu'])
     if op == 'controller.perform': return backend.controller(req)
     return backend.mutate(req)
+
+
+def _read_named_menu(backend, name):
+    raw = backend.call('menu', {'action': 'list', 'includeFlags': True})
+    names = raw.get('openMenus') if isinstance(raw, dict) else None
+    if (not isinstance(names, list) or any(not isinstance(n, str) or not n for n in names)
+            or len(names) != len(set(names)) or type(raw.get('messageBoxOpen')) is not bool
+            or raw['messageBoxOpen'] != ('MessageBoxMenu' in names)):
+        raise ValueError('Complete current native menu identities unavailable')
+
+    menu = {'open': name in names, 'flagsAvailable': False}
+    if raw.get('menuObservationContract') != OFFICIAL_MENU_CONTRACT:
+        states = raw.get('menuStates')
+        if (not isinstance(states, list) or len(states) != len(names)
+                or any(not isinstance(row, dict) or not isinstance(row.get('name'), str) for row in states)
+                or {row['name'] for row in states} != set(names)):
+            raise ValueError('Native menu flags do not match the open menu identities')
+        if menu['open']:
+            row = next(row for row in states if row['name'] == name)
+            flags = ('pausesGame', 'freezeFramePause')
+            available = row.get('available')
+            if (type(available) is not bool
+                    or available and any(type(row.get(flag)) is not bool for flag in flags)
+                    or not available and any(flag in row for flag in flags)):
+                raise ValueError('Invalid native pause flags for the named menu')
+            if available:
+                menu.update(flagsAvailable=True, **{flag: row[flag] for flag in flags})
+    return {'menu': menu, 'providerObservation': raw}

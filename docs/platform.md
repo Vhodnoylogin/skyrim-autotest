@@ -172,6 +172,22 @@ is implied. The new multi-tag behavior requires separate live qualification. Dyn
 contiguous lifecycle cursor; a world change invalidates tags. This is not an
 atomic engine generation transaction.
 
+`menu.read` accepts a case-sensitive menu name, for example
+`{"menu":"InventoryMenu"}`. It reads the current native list and reports
+`menu.open` and `menu.flagsAvailable`, retaining the original provider reply.
+Stock DevBench reports which menus are open. A provider with `includeFlags`
+must return matching native menu identities; `menu.pausesGame` and
+`menu.freezeFramePause` are returned only for an open menu with both measured
+flags available. Use `menu.flagsAvailable` to check availability. Omit the
+selector for the existing unfiltered menu response.
+
+The two flags belong to the menu. An assertion about the world's actual pause
+state requires a separate native `RE::UI::GameIsPaused()` observation that
+works through the UI task queue while the world is paused. A test of actual
+Inventory consumption also needs native selected-item identity and an observed
+inventory change through ordinary input. Qualify the named-read mapping and its
+exact provider together before use in a subject order.
+
 Reference stack quantity requires the owner DevBench fork's `quantityItems`
 native field; a PlaceAtMe requested count is never substituted. Papyrus reports
 numeric form types, so requested four-character type checks use inspect refs.
