@@ -66,8 +66,9 @@ the local operator inputs with:
 python run.py --config <operator.json> config-check --qualification --scenario <full-cycle.scenario.json>
 ```
 
-This verifies the required launch and shutdown policies, declared module pins
-and staged source files. For VR it also verifies the registered SteamVR images
+This verifies the required launch and shutdown policies, declared module pins,
+the standalone example provider's exact ABI contract, and staged source files.
+For VR it also verifies the registered SteamVR images
 and prepared file adapter. Add `--profile "<source profile name>"` to verify the
 named local profile, exact SKSE registration, Root Builder inputs, original
 profile for save custody, and installed VR fixture pins. With
@@ -92,7 +93,11 @@ for VR), the run's executor source hashes, and the original artifacts. A full
 scenario also records the exact loaded module paths and their pinned image
 hashes in `qualification-modules.json` after world readiness. Preserve this
 receipt with `state.json`, `result.json`, `steps.jsonl`, `run-review.json`, the
-step receipts and raw replies, the collected logs, and the owned profile archive.
+step receipts and raw replies, the collected logs, the owned profile archive,
+and the pinned manifest in `test-extensions/`. The `declared-gameplay` gate
+joins both example samples to the original registry, capability replies,
+loaded DLL and process. It checks the native snapshot epoch and sequence
+against the two verified worlds on either side of the owned save load.
 Archive verification checks consistency of the recorded evidence. It cannot
 authenticate a deliberately rewritten archive or replace a live run.
 

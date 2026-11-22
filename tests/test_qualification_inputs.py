@@ -1,5 +1,7 @@
 """Reject insufficient qualification inputs before opening a testing session."""
 
+import copy
+import hashlib
 from importlib.resources import files
 import json
 from pathlib import Path
@@ -9,6 +11,33 @@ import unittest
 from unittest.mock import patch
 
 from skyrim_autotest import qualification_inputs, runner, test_extension
+from skyrim_autotest.restart_budget import step_identity
+
+
+def example_input(edition, scenario, dll_pin, *, provider='autotest_example_player',
+                  basename='AutotestExampleObserver.dll'):
+    export = {
+        'kind': 'devbench-inspect', 'provider': provider, 'providerVersion': '1.0.0',
+        'providerModule': {'basename': basename, 'sha256': dll_pin},
+        'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['kind', 'action'],
+                        'properties': {'kind': {'const': provider},
+                                       'action': {'enum': ['snapshot', 'capabilities']},
+                                       'timeoutMs': {'type': 'integer', 'minimum': 100, 'maximum': 3000},
+                                       'requestNonce': {'type': 'string', 'pattern': '^[0-9a-f]{32}$'}}},
+        'inputs': [], 'responseContract': 'owned-snapshot-v2',
+        'resultTypes': {'player.formId': 'string', 'player.loaded3D': 'boolean',
+                        'player.position': 'number[]', 'units': 'string'},
+    }
+    manifest = {'abiVersion': 1, 'id': 'example.owned-snapshot', 'version': '1.0.0',
+                'editions': [edition], 'exports': {'player': export}}
+    manifest_hash = hashlib.sha256(json.dumps(manifest, indent=2).encode('utf-8') + b'\n').hexdigest()
+    section = 'steps' if edition == 'se' else 'postSteps'
+    extensions = {f'{section}:{index}': {
+        'step': step_identity(section, index, step), 'extension': manifest['id'],
+        'abiVersion': manifest['abiVersion'], 'version': manifest['version'], 'operation': 'player',
+        'manifestSha256': manifest_hash, 'request': {}, 'export': copy.deepcopy(export),
+    } for index, step in enumerate(scenario[section]) if step['tool'] == 'test-extension'}
+    return extensions, [{'path': str(Path('example.manifest.json').resolve()), 'sha256': manifest_hash}]
 
 
 def se_inputs():
@@ -31,12 +60,7 @@ def se_inputs():
         'staged_plugins': [{'source': 'synthetic/' + name, 'destination': 'SKSE/Plugins/' + name,
                             'sha256': pin} for name, pin in pins.items()],
     }
-    provider = {'basename': 'AutotestExampleObserver.dll', 'sha256': pins['autotestexampleobserver.dll']}
-    extensions = {f'steps:{index}': {
-        'extension': 'example.owned-snapshot', 'abiVersion': 1, 'version': '1.0.0', 'operation': 'player',
-        'export': {'kind': 'devbench-inspect', 'provider': 'autotest_example_player', 'providerModule': provider,
-                   'providerVersion': '1.0.0', 'responseContract': 'owned-snapshot-v2'},
-    } for index, step in enumerate(scenario['steps']) if step['tool'] == 'test-extension'}
+    extensions, configuration['test_extensions'] = example_input('se', scenario, pins['autotestexampleobserver.dll'])
     return configuration, scenario, extensions, pins
 
 
@@ -77,6 +101,20 @@ class QualificationInputsTests(unittest.TestCase):
     def test_runner_refuses_invalid_exact_se_input_before_recovery_or_preflight(self):
         configuration, scenario, extensions, _ = se_inputs()
         configuration['se_shutdown'] = 'main-menu-v1'
+        self.assert_refused_before_recovery(configuration, scenario, extensions, 'se_shutdown')
+
+    def test_runner_refuses_missing_or_substituted_example_before_recovery_or_preflight(self):
+        configuration, scenario, _, pins = se_inputs()
+        with self.subTest(substitution='missing plan'):
+            self.assert_refused_before_recovery(configuration, scenario, {}, '(?i)example')
+        for substitution in ({'provider': 'unrelated_provider'}, {'basename': 'UnrelatedObserver.dll'}):
+            with self.subTest(substitution=substitution):
+                # The actual example remains staged even when a foreign provider is declared.
+                extensions, configuration['test_extensions'] = example_input(
+                    'se', scenario, pins['autotestexampleobserver.dll'], **substitution)
+                self.assert_refused_before_recovery(configuration, scenario, extensions, '(?i)example')
+
+    def assert_refused_before_recovery(self, configuration, scenario, extensions, message):
         admission = SimpleNamespace(data={})
         paths = SimpleNamespace(snapshot=lambda: configuration, value=configuration)
         with tempfile.TemporaryDirectory() as temporary:
@@ -84,9 +122,9 @@ class QualificationInputsTests(unittest.TestCase):
             scenario_path.write_text(json.dumps(scenario), encoding='utf-8')
             with (patch.object(runner, 'P', paths),
                   patch.object(test_extension, 'prepare', return_value=(extensions, {})),
-                  patch.object(runner, 'recover') as recover,
-                  patch.object(runner, 'preflight') as preflight,
-                  self.assertRaisesRegex(ValueError, 'se_shutdown')):
+                  patch.object(runner, 'recover', side_effect=AssertionError('unexpected recovery')) as recover,
+                  patch.object(runner, 'preflight', side_effect=AssertionError('unexpected preflight')) as preflight,
+                  self.assertRaisesRegex(ValueError, message)):
                 runner._run(admission, 'Source', scenario_path, None, False, None, None, None)
             recover.assert_not_called()
             preflight.assert_not_called()

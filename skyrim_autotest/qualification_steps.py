@@ -176,11 +176,12 @@ def _store_row(target, attempt, row, line_number):
     target[attempt] = (line_number, row)
 
 
-def _read_journal(path, slots):
+def _read_journal(path, slots, *, example_provider=None):
     by_id = {slot['proof']['receiptId']: slot for slot in slots}
     hasher = hashlib.sha256()
     last_index = -1
     consumed = 0
+    registry, capabilities, admission = None, None, None
     with _artifact(path, _JOURNAL_LIMIT) as stream:
         line_number = 0
         while line := stream.readline(_JSON_LIMIT + 1):
@@ -192,6 +193,16 @@ def _read_journal(path, slots):
             row = _decode(line)
             if type(row) is not dict:
                 raise ValueError('Malformed qualification journal row')
+            if example_provider is not None:
+                kind, args = row.get('kind'), row.get('args')
+                if kind == 'tool' and row.get('tool') == 'inspect':
+                    if args == {'kind': 'extensions'}:
+                        registry, capabilities = (line_number, row), None
+                    elif args == {'kind': example_provider, 'action': 'capabilities'}:
+                        capabilities = (line_number, row)
+                if kind == 'test-extension-admitted':
+                    admission = registry, capabilities, (line_number, row)
+                    registry, capabilities = None, None
             if 'scenarioStep' not in row:
                 continue
             scope = row['scenarioStep']
@@ -211,6 +222,8 @@ def _read_journal(path, slots):
             if attempt:
                 slot['seenAttempts'].add(attempt)
             _step_row(slot, attempt, row, line_number)
+            if 'extension' in slot and attempt in slot['native'] and slot['native'][attempt][0] == line_number:
+                slot['admission'] = admission
     return hasher.hexdigest()
 
 
@@ -241,7 +254,41 @@ def _verify_journal_result(slot):
     proof['journal'] = {'returnedLine': line, 'providerLine': native_line}
 
 
-def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie=None):
+def _example_context(directory, scenario, state, modules, saves):
+    from . import qualification_example as example
+    from .test_extension import MAX_MANIFEST
+
+    if modules is None or saves is None:
+        raise ValueError('Standalone ABI example requires verified loaded modules and owned checkpoint')
+    plan = state['testExtensionPlan']
+    record = example.require_plan(scenario, plan)
+    plan_hash = digest(plan)
+    manifest_hash = record['manifestSha256']
+    pins = state['configuration']['test_extensions']
+    if (state['testExtensionPlanSha256'] != plan_hash
+            or sum(pin['sha256'] == manifest_hash for pin in pins) != 1):
+        raise ValueError('Standalone ABI example archived plan or configuration manifest pin differs')
+    edition, game = modules['edition'], modules['game']
+    image = modules['images'][example.DLL.casefold()]
+    if image['sha256'] != record['export']['providerModule']['sha256']:
+        raise ValueError('Standalone ABI example manifest DLL does not match the loaded image')
+    manifest_dir = directory / 'test-extensions'
+    info = manifest_dir.lstat()
+    if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        raise ValueError('Standalone ABI example manifest directory must be an ordinary archive directory')
+    with _artifact(manifest_dir / (manifest_hash + '.json'), MAX_MANIFEST) as stream:
+        example.verify_manifest(record, stream.read(MAX_MANIFEST + 1), edition)
+    checkpoint = saves['ownedCheckpoint']
+    transition = state['probeFixtureTransition' if edition == 'vr' else 'initialWorldTransition']
+    if (transition['afterGame'] != game or transition['worldGeneration'] != checkpoint['beforeGeneration']
+            or checkpoint['game'] != {key: game[key] for key in ('pid', 'birth')}):
+        raise ValueError('Standalone ABI example world does not match the playable fixture and owned save')
+    return {'record': record, 'game': game, 'image': image, 'edition': edition, 'planSha256': plan_hash,
+            'generations': (checkpoint['beforeGeneration'], checkpoint['afterGeneration'])}
+
+
+def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie=None,
+           qualification_state=None, modules=None, saves=None):
     """Return compact, hash-pinned step evidence after checking the original journal."""
     if type(run_id) is not str or not run_id or (scenario_sha256 is not None and not _is_digest(scenario_sha256)):
         raise ValueError('Invalid qualification run identity or scenario hash')
@@ -262,8 +309,13 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     if (len({row['nonce'] for row in extensions}) != len(extensions)
             or len({row['scenarioSha256'] for row in extensions}) > 1):
         raise ValueError('Qualification extension evidence reuses a nonce or changes scenario')
+    context, example_provider = None, None
+    if qualification_state is not None:
+        from . import qualification_example as example
+        context = _example_context(directory, scenario, qualification_state, modules, saves)
+        example_provider = example.PROVIDER
     journal = directory / 'steps.jsonl'
-    journal_hash = _read_journal(journal, slots)
+    journal_hash = _read_journal(journal, slots, example_provider=example_provider)
     inventory_sample = (inventory_movie or {}).get('sampleId', 0)
     for slot in slots:
         _verify_journal_result(slot)
@@ -273,6 +325,10 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
             if action:
                 inventory_sample = verify_action(slot['raw'], action, inventory_movie['sha256'], inventory_sample)
                 slot['proof']['inventoryMovieSampleId'] = inventory_sample
+    if context is not None:
+        previous = None
+        for slot, generation in zip((slot for slot in slots if 'extension' in slot), context['generations'], strict=True):
+            previous = example.verify_sample(slot, context, generation, previous)
     if inventory_movie is not None and inventory_sample <= inventory_movie['sampleId']:
         raise ValueError('Full SE qualification has no witnessed Inventory action')
     return {'schemaVersion': 1, 'section': section, 'count': len(slots),

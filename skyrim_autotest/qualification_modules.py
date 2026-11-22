@@ -129,7 +129,8 @@ def _initial_generation(state, game):
 
 def _proof(anchor, evidence):
     return {**copy.deepcopy(anchor), 'worldGeneration': evidence['worldGeneration'],
-            'modules': {name: image['sha256'] for name, image in evidence['modules'].items()}}
+            'modules': {name: image['sha256'] for name, image in evidence['modules'].items()},
+            'images': copy.deepcopy(evidence['modules'])}
 
 
 def capture(session, edition):

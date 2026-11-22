@@ -71,14 +71,19 @@ def _read(pin):
         raise ValueError(f'Extension manifest unavailable: {path}') from error
     if not 0 < len(data) <= MAX_MANIFEST or hashlib.sha256(data).hexdigest() != pin['sha256']:
         raise ValueError(f'Extension manifest exceeds its bound or differs from its pin: {path}')
+    return parse_manifest(data), data
+
+
+def parse_manifest(data):
+    """Decode manifest bytes after the caller checks their size and SHA-256."""
     try:
         manifest = json.loads(data.decode('utf-8'), object_pairs_hook=_unique, parse_constant=_constant)
     except (UnicodeError, RecursionError) as error:
-        raise ValueError(f'Extension manifest is not bounded UTF-8 JSON: {path}') from error
+        raise ValueError('Extension manifest is not bounded UTF-8 JSON') from error
     if (type(manifest) is not dict or set(manifest) != {'abiVersion', 'id', 'version', 'editions', 'exports'}
             or type(manifest['abiVersion']) is not int or manifest['abiVersion'] != ABI_VERSION
             or not _matches(IDENTIFIER, manifest['id']) or not _matches(VERSION, manifest['version'])):
-        raise ValueError(f'Unsupported extension manifest or ABI: {path}')
+        raise ValueError('Unsupported extension manifest or ABI')
     editions, exports = manifest['editions'], manifest['exports']
     if (type(editions) is not list or not 1 <= len(editions) <= 2
             or any(item not in ('se', 'vr') for item in editions) or len(set(editions)) != len(editions)):
@@ -96,7 +101,7 @@ def _read(pin):
             inspect_extension.validate_export(export)
             continue
         raise ValueError(f'Unsupported route for extension export {name}')
-    return manifest, data
+    return manifest
 
 
 def validate_step(step):

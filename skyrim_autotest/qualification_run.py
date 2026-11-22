@@ -309,15 +309,17 @@ def verify(directory, edition):
     check('executor-build', lambda: _source_proof(directory, state))
     check('run-lifecycle', lambda: _lifecycle(state, result, review, edition))
     check('owned-launch', lambda: _launch(state, edition))
-    check('playable-world', lambda: _world(state, scenario, edition))
-    check('loaded-modules', lambda: qualification_modules.verify(directory, state, edition))
+    playable = check('playable-world', lambda: _world(state, scenario, edition))
+    modules = check('loaded-modules', lambda: qualification_modules.verify(directory, state, edition))
     inventory = check('inventory-movie-admission', lambda: _inventory_movie_admission(state, result)) if edition == 'se' else None
+    saves = check('owned-and-original-saves', lambda: qualification_saves.verify(directory, state, result))
     check('declared-gameplay', lambda: qualification_steps.verify(directory, scenario, state['id'],
-                                                               scenario_sha256=scenario_hash, inventory_movie=inventory))
+                                                               scenario_sha256=scenario_hash, inventory_movie=inventory,
+                                                               qualification_state=state, modules=modules,
+                                                               saves=saves if playable is not None else None))
     if edition == 'vr':
         from .qualification_vr import verify as verify_physical
         check('vr-physical-gameplay', lambda: verify_physical(directory, state, scenario))
-    check('owned-and-original-saves', lambda: qualification_saves.verify(directory, state, result))
     check('shutdown-and-restoration', lambda: _shutdown(directory, state, result, edition))
     if all(row['status'] == 'verified' for row in output['checks']):
         output['qualification'] = 'verified'

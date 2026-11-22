@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from skyrim_autotest import qualification_inputs, qualification_modules, runner, vr_process_custody
+from test_qualification_inputs import example_input
 
 
 class VRQualificationInputsTests(unittest.TestCase):
@@ -22,6 +23,8 @@ class VRQualificationInputsTests(unittest.TestCase):
             'staged_plugins': [{'destination': 'SKSE/Plugins/' + name, 'sha256': digest}
                                for name, digest in self.pins.items()],
         }
+        self.extensions, self.configuration['test_extensions'] = example_input(
+            'vr', self.scenario, self.pins['autotestexampleobserver.dll'])
 
     def test_each_vr_custody_and_shutdown_input_is_mandatory(self):
         for name in ('vr_shutdown', 'vr_process_custody', 'vr_save_mapping'):
@@ -31,7 +34,7 @@ class VRQualificationInputsTests(unittest.TestCase):
                     qualification_inputs.plan(configuration, self.scenario, {})
 
     def test_installed_higgs_and_vrik_are_bound_at_profile_preflight(self):
-        proof = qualification_inputs.plan(self.configuration, self.scenario, {})
+        proof = qualification_inputs.plan(self.configuration, self.scenario, self.extensions)
         self.assertEqual(proof, {'edition': 'vr', 'moduleSha256': self.pins})
         vrik = 'VRIK Player Avatar/SKSE/Plugins/VRIK.dll'
         higgs = 'Selected HIGGS/SKSE/Plugins/higgs_vr.dll'

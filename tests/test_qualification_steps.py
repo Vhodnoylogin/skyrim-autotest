@@ -7,9 +7,10 @@ from tempfile import TemporaryDirectory
 from threading import RLock
 import unittest
 
-from skyrim_autotest import qualification_steps, runner
-from skyrim_autotest.restart_budget import step_identity
+from skyrim_autotest import qualification_example as example, qualification_steps, runner
+from skyrim_autotest.restart_budget import digest, step_identity
 from skyrim_autotest.scenario_evidence import StepReceipt
+from test_qualification_inputs import example_input
 
 
 RUN = 'offline-qualification'
@@ -38,6 +39,79 @@ class QualificationStepTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
         self.session = EvidenceSession(self.directory)
+
+    def example_archive(self, edition, *, bad_sample=None, bad_admission=False):
+        section = 'steps' if edition == 'se' else 'postSteps'
+        transition = 'initialWorldTransition' if edition == 'se' else 'probeFixtureTransition'
+        scenario = {'schemaVersion': 1, 'cell': 'QASmoke', section: [EXTENSION, EXTENSION]}
+        if edition == 'vr':
+            scenario['kind'] = 'vr-mobility-probe'
+        game = {'pid': 125, 'birth': 987654321, 'path': f'C:/fixture/Skyrim{edition.upper()}.exe'}
+        image = {'path': 'C:/archived/AutotestExampleObserver.dll', 'sha256': '7' * 64,
+                 'basis': 'unique loaded module path and stable disk image',
+                 'fileIdentity': {'device': '1', 'inode': '5', 'size': '8192', 'mtimeNs': '1000'}}
+        plan, pins = example_input(edition, scenario, image['sha256'])
+        record = plan[f'{section}:0']
+        manifest = {'abiVersion': 1, 'id': example.IDENTITY['extension'], 'version': example.VERSION,
+                    'editions': [edition], 'exports': {'player': record['export']}}
+        manifest_dir = self.directory / 'test-extensions'
+        manifest_dir.mkdir()
+        artifact = manifest_dir / (record['manifestSha256'] + '.json')
+        artifact.write_bytes(json.dumps(manifest, indent=2).encode('utf-8') + b'\n')
+        first_world = 1 if edition == 'se' else 2
+        state = {'configuration': {'test_extensions': pins}, 'testExtensionPlan': plan,
+                 'testExtensionPlanSha256': digest(plan), transition: {
+                     'afterGame': game, 'worldGeneration': first_world}}
+        modules = {'edition': edition, 'game': game, 'images': {example.DLL.casefold(): image}}
+        saves = {'ownedCheckpoint': {'game': {'pid': game['pid'], 'birth': game['birth']},
+                                     'beforeGeneration': first_world, 'afterGeneration': first_world + 1}}
+        for index, step in enumerate(scenario[section]):
+            generation, epoch, sequence = first_world + index, index + 1, index + 1
+            nonce, clock = str(index + 1) * 32, (index + 1) * 1000
+            if index and bad_sample == 'old world':
+                generation -= 1
+            if index and bad_sample == 'old epoch':
+                epoch -= 1
+            if index and bad_sample == 'sequence replay':
+                sequence -= 1
+            event_process = {'identityAvailable': True, 'pid': game['pid'], 'createdFileTime100ns': game['birth']}
+            schema = record['export']['inputSchema']
+            envelope = {'schemaVersion': 2, 'contract': 'owned-snapshot-v2', 'provider': example.PROVIDER,
+                        'providerVersion': example.VERSION, 'ok': True, 'readOnly': True,
+                        'process': event_process, 'lifecycleEpoch': epoch}
+            admitted = {'module': image, 'session': f'{game["pid"]}:{game["birth"]}', 'epoch': epoch,
+                        'inputSchemaSha256': digest(schema)}
+            admission = {'game': game, 'worldGeneration': generation, 'bindings': {},
+                         'observations': {example.PROVIDER: admitted}, 'planSha256': digest(plan)}
+            receipt = StepReceipt(self.session, step_identity(section, index, step), step)
+            cursor = {'game': game, 'session': admitted['session'], 'worldGeneration': generation,
+                      'sequence': sequence, 'epoch': epoch, 'clock': clock, 'clockId': 'steady_clock'}
+            evidence = {'runId': RUN, 'scenarioSha256': SCENARIO_SHA, 'manifestSha256': record['manifestSha256'],
+                        'gameEdition': edition, 'game': game, 'worldGeneration': generation, 'step': receipt.identity,
+                        'provider': {'identifier': example.PROVIDER, 'version': example.VERSION, 'module': image,
+                                     'inputSchemaSha256': digest(schema), 'sample': cursor}}
+            if index and bad_sample == 'wrong provider image':
+                evidence['provider']['module'] = {**image, 'sha256': '8' * 64}
+            native = {**envelope, 'available': True,
+                      'sample': {'requestNonce': nonce, 'sequence': sequence, 'lifecycleEpoch': epoch,
+                                 'producerMonotonicNs': clock, 'clock': 'steady_clock', 'phase': 'skse_main_thread_task'},
+                      'player': {'formId': '0x00000014', 'loaded3D': True, 'position': [1, 2, 3]},
+                      'units': 'skyrim_engine_units'}
+            with receipt:
+                receipt.attempt = 1
+                self.session.log('tool', tool='inspect', args={'kind': 'extensions'},
+                                 result={'extensions': [] if index and bad_admission else [
+                                     {'kind': example.PROVIDER, 'descriptor': {'readOnly': True, 'inputSchema': schema}}]})
+                self.session.log('tool', tool='inspect', args={'kind': example.PROVIDER, 'action': 'capabilities'},
+                                 result={**envelope, 'actions': ['snapshot']})
+                self.session.log('test-extension-admitted', **admission)
+                self.session.log('tool', tool='inspect', args={'kind': example.PROVIDER, 'action': 'snapshot',
+                                                              'requestNonce': nonce, 'timeoutMs': 3000}, result=native)
+                self.session.log('test-extension-returned', extension=example.IDENTITY, evidence=evidence)
+                reply = {'extension': example.IDENTITY, 'evidence': evidence, 'result': native}
+                receipt.received(reply)
+                receipt.complete(reply, asserted=True)
+        return scenario, {'qualification_state': state, 'modules': modules, 'saves': saves}, artifact
 
     def platform(self, index=0, section='steps', step=PLATFORM, attempts=(READY,), *, duplicate_row=False):
         receipt = StepReceipt(self.session, step_identity(section, index, step), step)
@@ -94,6 +168,41 @@ class QualificationStepTests(unittest.TestCase):
             self.assertEqual(row['assertionCount'], 1)
         self.assertLess(proof['steps'][1]['journal']['providerLine'], proof['steps'][1]['journal']['returnedLine'])
         json.dumps(proof, allow_nan=False)
+
+    def test_full_qualification_joins_both_native_abi_samples_to_the_owned_world(self):
+        root = self.directory
+        for edition, epochs in (('se', [1, 2]), ('vr', [2, 3])):
+            with self.subTest(edition=edition):
+                self.directory = root / edition
+                self.directory.mkdir()
+                self.session = EvidenceSession(self.directory)
+                scenario, options, manifest = self.example_archive(edition)
+                proof = qualification_steps.verify(self.directory, scenario, RUN, scenario_sha256=SCENARIO_SHA,
+                                                   **options)
+                samples = [step['extension'] for step in proof['steps']]
+                self.assertEqual([step['worldGeneration'] for step in samples], epochs)
+                self.assertEqual({step['manifestSha256'] for step in samples}, {runner.sha(manifest)})
+                manifest.write_bytes(b'{}')
+                with self.assertRaisesRegex(ValueError, 'archived manifest differs'):
+                    qualification_steps.verify(self.directory, scenario, RUN, **options)
+
+    def test_full_qualification_refuses_internally_matching_but_stale_or_foreign_evidence(self):
+        cases = [
+            ({'bad_sample': 'old world'}, 'admission differs'),
+            ({'bad_sample': 'old epoch'}, 'replay or unexpected native world transition'),
+            ({'bad_sample': 'sequence replay'}, 'replay or unexpected native world transition'),
+            ({'bad_sample': 'wrong provider image'}, 'typed player sample and matching cursor'),
+            ({'bad_admission': True}, 'registration is missing'),
+        ]
+        root = self.directory
+        for index, (changes, message) in enumerate(cases):
+            with self.subTest(changes=changes):
+                self.directory = root / str(index)
+                self.directory.mkdir()
+                self.session = EvidenceSession(self.directory)
+                scenario, options, _ = self.example_archive('se', **changes)
+                with self.assertRaisesRegex(ValueError, message):
+                    qualification_steps.verify(self.directory, scenario, RUN, **options)
 
     def test_vr_accepts_only_post_steps_and_can_use_the_original_fallback_filename(self):
         runner.atomic_json(self.directory / 'step-000.json', {'retained': 'historical filename'})

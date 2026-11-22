@@ -8,6 +8,7 @@ from .qualification_run import canonical_scenario
 
 
 def plan(configuration, scenario, extension_plan):
+    from .qualification_example import require_plan
     from .qualification_modules import declared_pins
 
     edition = target(configuration)['edition']
@@ -32,6 +33,7 @@ def plan(configuration, scenario, extension_plan):
         raise ValueError('Full-cycle qualification requires: ' + ', '.join(absent))
     if configuration.get('interactive_session'):
         raise ValueError('Full-cycle qualification requires the automatic executor without an interactive_session')
+    require_plan(scenario, extension_plan)
     proof = {'edition': edition, 'moduleSha256': declared_pins(configuration, edition, extension_plan)}
     if edition == 'se':
         from .inventory_movie import policy

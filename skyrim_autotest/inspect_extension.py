@@ -244,6 +244,11 @@ def admit(backend, export, game, registry, requests):
     require_registration(registry, export['provider'], export['inputSchema'])
     image = _module(backend, game, export['providerModule'])
     capabilities = backend.call('inspect', {'kind': export['provider'], 'action': 'capabilities'})
+    token, epoch = require_capabilities(export, capabilities, game, requests)
+    return {'module': image, 'session': token, 'epoch': epoch, 'inputSchemaSha256': digest(export['inputSchema'])}
+
+
+def require_capabilities(export, capabilities, game, requests):
     token = _envelope(export, capabilities, game)
     epoch = capabilities.get('lifecycleEpoch')
     if (capabilities.get('readOnly') is not True or
@@ -258,7 +263,7 @@ def admit(backend, export, game, registry, requests):
         required = {domain for request in requests for key, domain in _OBSERVER_DOMAINS.items() if request.get(key)}
         if type(domains) is not dict or any(domains.get(domain) is not True for domain in required):
             raise ValueError('World Observer does not advertise all requested observation domains')
-    return {'module': image, 'session': token, 'epoch': epoch, 'inputSchemaSha256': digest(export['inputSchema'])}
+    return token, epoch
 
 
 def _form(value):
@@ -336,23 +341,8 @@ def confirm_observer_epoch(state, cursor):
     return latest['seq']
 
 
-def snapshot(backend, export, request, game, world_generation, admission, witnesses=None):
-    state = backend.s.state
-    provider = export['provider']
-    timeout = export['inputSchema']['properties']['timeoutMs']
-    if _module(backend, game, export['providerModule']) != admission['module']:
-        raise ValueError('Inspect provider module changed after admission')
-    limit = min(timeout['maximum'], int((backend.remaining() - .05) * 1000))
-    if limit < timeout['minimum']:
-        raise TimeoutError('Insufficient time for the bounded inspect snapshot')
-    wire = {**request, 'kind': provider, 'action': 'snapshot', 'timeoutMs': limit}
-    nonce = None
-    if export['responseContract'] == _OWNED_V2:
-        nonce = uuid.uuid4().hex
-        wire['requestNonce'] = nonce
-    if not _matches(export['inputSchema'], wire):
-        raise ValueError('Bounded inspect invocation violates the pinned schema')
-    raw = backend.call('inspect', wire)
+def snapshot_cursor(export, request, raw, game, world_generation, admission, nonce, witnesses=None):
+    """Verify the native envelope and derive the cursor from the original response."""
     if _envelope(export, raw, game) != admission['session']:
         raise ValueError('Inspect provider session changed after admission')
     if export['responseContract'] == 'world-observer-v1':
@@ -377,13 +367,6 @@ def snapshot(backend, export, request, game, world_generation, admission, witnes
     if (not _bounded(sequence, 1) or not _bounded(clock, 1) or type(clock_id) is not str
             or not 1 <= len(clock_id) <= 128 or not clock_id.isprintable()):
         raise ValueError('Inspect snapshot sequence or monotonic time unavailable')
-    previous = state.get('testExtensionReadCursors', {}).get(provider)
-    if previous and previous['game'] == game:
-        if (previous['session'] != admission['session'] or previous['clockId'] != clock_id
-                or sequence <= previous['sequence'] or clock < previous['clock']
-                or epoch < previous['epoch'] or (world_generation == previous['worldGeneration'] and epoch != previous['epoch'])
-                or (world_generation != previous['worldGeneration'] and epoch <= previous['epoch'])):
-            raise ValueError('Inspect snapshot replay or unexpected native world transition')
     for path, kind in export['resultTypes'].items():
         try:
             valid = result_type(field(raw, path), kind)
@@ -393,8 +376,40 @@ def snapshot(backend, export, request, game, world_generation, admission, witnes
             raise ValueError('Inspect snapshot result type mismatch at ' + path)
     if len(json.dumps(raw, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')) > 1024 * 1024:
         raise ValueError('Inspect snapshot exceeds the 1MiB evidence bound')
+    return {'game': game, 'session': admission['session'], 'worldGeneration': world_generation,
+            'sequence': sequence, 'epoch': epoch, 'clock': clock, 'clockId': clock_id}
+
+
+def require_fresh_snapshot(previous, cursor):
+    if previous and previous['game'] == cursor['game']:
+        same_world = cursor['worldGeneration'] == previous['worldGeneration']
+        if (previous['session'] != cursor['session'] or previous['clockId'] != cursor['clockId']
+                or cursor['sequence'] <= previous['sequence'] or cursor['clock'] < previous['clock']
+                or cursor['epoch'] < previous['epoch'] or (same_world and cursor['epoch'] != previous['epoch'])
+                or (not same_world and cursor['epoch'] <= previous['epoch'])):
+            raise ValueError('Inspect snapshot replay or unexpected native world transition')
+
+
+def snapshot(backend, export, request, game, world_generation, admission, witnesses=None):
+    state = backend.s.state
+    provider = export['provider']
+    timeout = export['inputSchema']['properties']['timeoutMs']
+    if _module(backend, game, export['providerModule']) != admission['module']:
+        raise ValueError('Inspect provider module changed after admission')
+    limit = min(timeout['maximum'], int((backend.remaining() - .05) * 1000))
+    if limit < timeout['minimum']:
+        raise TimeoutError('Insufficient time for the bounded inspect snapshot')
+    wire = {**request, 'kind': provider, 'action': 'snapshot', 'timeoutMs': limit}
+    nonce = None
+    if export['responseContract'] == _OWNED_V2:
+        nonce = uuid.uuid4().hex
+        wire['requestNonce'] = nonce
+    if not _matches(export['inputSchema'], wire):
+        raise ValueError('Bounded inspect invocation violates the pinned schema')
+    raw = backend.call('inspect', wire)
+    cursor = snapshot_cursor(export, request, raw, game, world_generation, admission, nonce, witnesses)
+    require_fresh_snapshot(state.get('testExtensionReadCursors', {}).get(provider), cursor)
     if _module(backend, game, export['providerModule']) != admission['module']:
         raise ValueError('Inspect provider module changed during observation')
     backend.remaining()
-    return raw, {'game': game, 'session': admission['session'], 'worldGeneration': world_generation,
-                 'sequence': sequence, 'epoch': epoch, 'clock': clock, 'clockId': clock_id}
+    return raw, cursor
