@@ -1,0 +1,64 @@
+# Native Inventory observation for DevBench 1.36
+
+The Autotest source includes a read-only Inventory probe for the exact
+[DevBench 1.36 source and CommonLib checkout](devbench-136-arraydecode.md).
+Copy the pinned source and its initialized submodules into a disposable
+external build directory. The probe can also use a copy of the exact separately
+prepared decoder repair. Keep the original checkout and installed plugin intact.
+
+```powershell
+python tools/apply_devbench_136_inventory_menu.py --source '<build>/source'
+python tools/apply_devbench_136_inventory_menu.py --source '<build>/source' --apply
+```
+
+The first command reviews the pinned input and reports the staged hashes. The
+second stages two owned source files, registers the read-only `inventory_menu`
+tool and adds the optional `tapUi` capability to the native input tool.
+Record the exact source, compiler, SDK, dependency lock and plugin hashes. Use
+the external build commands from the [decoder recipe](devbench-136-arraydecode.md)
+for the appropriate pinned source copy. The probe adds no install or launch step.
+
+The `inventory_menu` tool accepts an optional `itemFormId`, an exact runtime
+FormID such as `0x00064B2E`. Its schema-version-1 result is
+copied in one SKSE UI task with a 1500 ms native deadline. It reads the pause
+counter through `UI::GameIsPaused()` and finds the actual InventoryMenu object
+on the UI stack. For an open InventoryMenu it reports the two native menu flag
+values and reads the selected `ItemList` entry through CommonLib. The selected
+entry's underlying `TESBoundObject` supplies the eight-digit runtime FormID.
+Missing, updating and unresolved selections remain unavailable. A closed menu
+has `selection.status: "closed"` and can coexist with a world paused by another
+menu. The optional item read looks up the exact native form, uses the existing
+player inventory with `GetInventoryCounts(filter, true)`, and reports its
+quantity independently of selection. For alchemy forms it also reads
+`AlchemyItem::IsFood()` and `IsPoison()`. The task exposes a monotonically
+increasing sample ID and the live keyboard mapping for `Accept` in Menu Mode
+when available. The stock Inventory movie uses this ordinary input to activate
+the selected enabled entry. The effective Inventory movie controls how a key
+changes focus or acts on a row. SkyUI and other replacements require their own
+in-game activation and navigation evidence.
+
+Both open and closed samples include the native input-stack gate, the player's
+current cell FormID when available, and the live keyboard mappings for `Quick
+Inventory` in Gameplay and `Cancel` in Menu Mode when available. These are
+observations of the current engine bindings. Qualify the actual open and close
+transitions with the effective Inventory movie, and verify that closing reaches
+a readable gameplay world in the same cell.
+
+`input` with `action: "tapUi"` uses the existing keyboard owner/lease and the
+engine `BSInputEventQueue` through the input poll. It sends a single initial
+press and its release on a bounded wall-clock timer without held-key repeats.
+The ordinary `tap` retains the existing game-clock timing. A typed `tapUi`
+receipt proves queued input and release. Subsequent UI and exact inventory
+state establish the observed effect.
+
+For live SE qualification, record the owned gameplay state before opening
+Inventory, open it through an ordinary input binding, and identify two different
+known selected forms by navigating the real menu. Read each identity along with
+the actual pause state and both menu flags. Repeat after closing Inventory and
+while another pausing menu is open. Verify exact form identity against installed
+items and verify that missing selection yields an unavailable result. Qualify
+the ordinary activation on a disposable consumable, with live pause and
+exact count decrement after the native key request and a no-consume mismatch
+control. Preserve
+owned-session restoration and the native probe's exact provider pins. A compiled
+probe and offline protocol tests do not establish menu or form behavior in game.

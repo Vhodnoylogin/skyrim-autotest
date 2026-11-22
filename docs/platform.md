@@ -172,6 +172,60 @@ is implied. The new multi-tag behavior requires separate live qualification. Dyn
 contiguous lifecycle cursor; a world change invalidates tags. This is not an
 atomic engine generation transaction.
 
+`menu.read` accepts a case-sensitive menu name, for example
+`{"menu":"InventoryMenu"}`. It reads the current native list and reports
+`menu.open` and `menu.flagsAvailable`, retaining the original provider reply.
+Stock DevBench reports which menus are open. A provider with `includeFlags`
+must return matching native menu identities; `menu.pausesGame` and
+`menu.freezeFramePause` are returned only for an open menu with both measured
+flags available. Use `menu.flagsAvailable` to check availability. Omit the
+selector for the existing unfiltered menu response.
+
+The two flags belong to the menu. For a DevBench 1.36 build containing the
+[native Inventory probe](devbench-136-inventory-menu.md), use
+`{"menu":"InventoryMenu","inventorySelection":true}`. One bounded UI task
+returns `menu.worldPaused` from `RE::UI::GameIsPaused()` and reports
+`menu.selection.status` as `closed`, `unavailable`, or `selected`. A selected
+entry has its actual `menu.selection.formId`. A consumption test still needs
+ordinary input and an observed inventory change. Qualify the mapping and its
+exact provider together before use in a subject order.
+
+Add `itemFormId` to this read to get `menu.item.formId`, `menu.item.count`, and
+`menu.item.formType` for that exact player inventory form. Alchemy items expose
+`menu.item.food` and `menu.item.poison` as separate booleans. The requested item
+can still be measured if selection moves to another form or becomes unavailable.
+
+To qualify unattended opening and closing with the native UI probe, opt in on
+each transition. Use a distinct action ID for each input in the owned run.
+
+```json
+{"domain":"se-gameplay","action":"inventory-open","nativeUi":true,"actionId":"open-apple"}
+```
+
+Use `inventory-close` with its own action ID for closing. The executor requires
+an unblocked UI input stack, the opposite starting menu and pause state, fresh
+native observations and a stable cell. It pulses the actual `Quick Inventory`
+binding in Gameplay or `Cancel` binding in Menu Mode once. It verifies
+`inventory.open`, `inventory.paused`, and `inventory.worldCellFormId` after the
+pulse. Closing also requires independent gameplay readiness in the same cell.
+Calls without the opt-in use the existing adapter. This transition leaves item
+selection to a separately witnessed navigation action.
+
+After the intended item is selected, `input.perform` can request one ordinary
+native activation through the same candidate provider.
+
+```json
+{"domain":"se-gameplay","action":"inventory-consume-selected","actionId":"known-apple","itemFormId":"0x00064B2E"}
+```
+
+Pin the fixture and installed item identity as usual. The action verifies an
+unblocked, paused Inventory menu and a positive count of the exact selected
+non-poison alchemy form. It records the action ID and intent before one native
+Accept key press and release. It checks a fresh paused sample of the same item
+for an exact decrement of one, retaining the selection and count evidence and
+input receipt separately. A refused, stale, or uncertain activation does not
+retry. The last UI observation and queued input are separate game operations.
+
 Reference stack quantity requires the owner DevBench fork's `quantityItems`
 native field; a PlaceAtMe requested count is never substituted. Papyrus reports
 numeric form types, so requested four-character type checks use inspect refs.
