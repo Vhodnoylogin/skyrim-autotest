@@ -53,6 +53,8 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
     validate_game_waits(scenario)
     from .engine_hit_witness import planned as validate_hit_witness
     validate_hit_witness(scenario, configuration)
+    from .inspect_dependencies import planned as validate_inspect_dependencies
+    validate_inspect_dependencies(scenario, configuration)
     if configuration.get('se_fixture_anchor') is not None:
         if (edition != 'se' or configuration['se_fixture_anchor'] != 'qasmoke-west-navmesh-v1' or
                 configuration.get('se_new_game_ui') is not True or

@@ -64,3 +64,20 @@ Separate SE and VR runtime qualification remains required. Rebuilding the
 native source or changing the chosen DLL invalidates earlier exact host
 qualification for a sealed subject run. A new host qualification and a new
 subject preparation must bind to the new DLL before a case uses it.
+
+## Compose a subject-owned reader for testing
+
+Start from the completed generic source staging receipt. For the existing
+Living Physique reader, use its own `src/test/devbench/stage.py` from the
+Living Physique repository. Pass the exact reviewed `src/Tools.cpp` SHA-256
+from the generic staging receipt as `--tools-sha256`. Review the changes, then
+repeat with `--apply` in that same disposable DevBench working tree. The reader
+recipe expects the pinned 1.36 checkout and preserves the generic engine-hit
+registration. Build and verify the actual composed DLL before using its hash
+for both `engine_hit_witness` and the [inspect prerequisite](test-extension-observations.md#prerequisites-for-an-existing-inspect-handler).
+
+Keep the subject reader sources, test manifests and scenarios in their owning
+repository. External overlays and DLLs belong in disposable build directories.
+The stock DevBench C API also supports registering an independently built test
+DLL, which can supply the full versioned observation envelope without a source
+overlay.

@@ -203,6 +203,10 @@ def execute(session, scenario):
         timeout = float(step.get('timeout', 20))
         session.phase('scenario: ' + name, timeout + 15)
         end = time.monotonic() + timeout
+        inspect_dependencies = session.state.get('configuration', {}).get('inspect_dependencies')
+        if inspect_dependencies:
+            from .inspect_dependencies import require as require_inspect_dependencies
+            require_inspect_dependencies(session, end)
         result = None
         def fail(reason):
             session.state['checks'].append({'name': name, 'result': 'failed', 'observation': result, 'reason': reason})
@@ -224,7 +228,11 @@ def execute(session, scenario):
                     from .test_extension import execute as execute_extension
                     result = execute_extension(session, step, end)
                 else:
-                    result = session.tool(step['tool'], resolve_args(step.get('args', {}), session.state),
+                    args = resolve_args(step.get('args', {}), session.state)
+                    if inspect_dependencies and step['tool'] == 'inspect':
+                        from .inspect_dependencies import validate_request
+                        validate_request(session, args)
+                    result = session.tool(step['tool'], args,
                                           timeout=min(remaining, 12), deadline=end)
             except Exception as error:
                 from .runner import ToolError

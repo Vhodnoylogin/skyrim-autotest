@@ -1,0 +1,161 @@
+"""Admit operator-pinned raw inspect dependencies before scenario actions."""
+import copy
+import json
+import time
+
+from .restart_budget import digest
+
+
+def policy(value):
+    from .inspect_extension import _DLL, _PATH, _PROVIDER, _SHA256, _name
+    from .scenarios import result_type
+
+    if type(value) is not dict or not 1 <= len(value) <= 8:
+        raise ValueError('inspect_dependencies requires between one and eight named providers')
+    for kind, declaration in value.items():
+        if not _name(kind, _PROVIDER) or kind == 'extensions' or type(declaration) is not dict or set(declaration) != {
+            'inputSchemaSha256', 'modules', 'probe',
+        }:
+            raise ValueError('Inspect dependency requires a provider, schema pin, module pins and probe')
+        if not _name(declaration['inputSchemaSha256'], _SHA256):
+            raise ValueError('Inspect dependency requires the canonical input schema SHA-256')
+        modules = declaration['modules']
+        if (type(modules) is not dict or not 1 <= len(modules) <= 4 or
+                any(not _name(name, _DLL) or not _name(hash_value, _SHA256) for name, hash_value in modules.items()) or
+                len({name.casefold() for name in modules}) != len(modules) or
+                not any(name.casefold() == 'devbench.dll' for name in modules)):
+            raise ValueError('Inspect dependency requires unique DLL pins including DevBench.dll')
+        probe = declaration['probe']
+        if type(probe) is not dict or set(probe) != {'args', 'equals'}:
+            raise ValueError('Inspect dependency probe requires arguments and exact expected fields')
+        args, expected = probe['args'], probe['equals']
+        if (type(args) is not dict or 'kind' in args or len(json.dumps(args, allow_nan=False)) > 8192 or
+                type(expected) is not dict or not 1 <= len(expected) <= 12 or
+                any(not _name(path, _PATH) or not (item is None or type(item) in (bool, str)
+                        or result_type(item, 'number')) or (type(item) is str and len(item) > 512)
+                    for path, item in expected.items())):
+            raise ValueError('Inspect dependency probe requires bounded JSON arguments and scalar expected fields')
+    return copy.deepcopy(value)
+
+
+def planned(scenario, configuration):
+    dependencies = configuration.get('inspect_dependencies', {})
+    if not dependencies:
+        return
+    kinds = {args.get('kind') for section in ('steps', 'postSteps') for step in scenario.get(section, [])
+             if step.get('tool') == 'inspect' and isinstance(args := step.get('args'), dict)
+             and type(args.get('kind')) is str}
+    if unused := sorted(set(dependencies) - kinds):
+        raise ValueError('Unused inspect dependencies in this scenario: ' + ', '.join(unused))
+    from .engine_hit_witness import planned as planned_hits
+    if planned_hits(scenario, configuration):
+        hit_pin = configuration['engine_hit_witness']['devbenchSha256']
+        if any(sha != hit_pin for item in dependencies.values() for name, sha in item['modules'].items()
+               if name.casefold() == 'devbench.dll'):
+            raise ValueError('Inspect dependencies and engine hit witness require the same DevBench.dll pin')
+    pins = {}
+    for item in dependencies.values():
+        for name, sha in item['modules'].items():
+            if pins.setdefault(name.casefold(), sha) != sha:
+                raise ValueError('Conflicting inspect dependency pins for ' + name)
+
+
+def _context(state, dependencies):
+    return {'game': copy.deepcopy(state.get('game')), 'port': state.get('port'),
+            'worldGeneration': state.get('ownedWorldGeneration'), 'policySha256': digest(dependencies)}
+
+
+def ensure(session, deadline):
+    """Admit one provider set in the current owned world without executing a subject step."""
+    state = session.state
+    dependencies = state.get('configuration', {}).get('inspect_dependencies')
+    if not dependencies:
+        return
+    context = _context(state, dependencies)
+    if state.get('inspectDependencyAdmission', {}).get('context') == context:
+        return
+    from . import native
+    from .inspect_extension import _matches, _module, _schema
+    from .platform import Backend
+    from .scenarios import field, json_equal
+
+    backend = Backend(session, min(deadline, time.monotonic() + 20))
+    game = context['game']
+    if not state.get('testProfile') or not game or not context['port'] or not native.alive(game):
+        raise ValueError('Inspect dependencies require a live owned game and endpoint')
+    backend.guard_world()
+    registry = backend.call('inspect', {'kind': 'extensions'})
+    rows = registry.get('extensions') if type(registry) is dict else None
+    if type(rows) is not list or len(rows) > 512:
+        raise ValueError('Inspect dependency registry unavailable')
+
+    providers, modules = {}, {}
+    for kind, declaration in dependencies.items():
+        found = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
+                 and row['kind'].casefold() == kind]
+        descriptor = found[0].get('descriptor') if len(found) == 1 and found[0]['kind'] == kind else None
+        if type(descriptor) is not dict or descriptor.get('readOnly') is False:
+            raise ValueError('Inspect dependency registration missing, ambiguous or mutable: ' + kind)
+        schema = descriptor.get('inputSchema')
+        _schema(schema)
+        expected_hash = declaration['inputSchemaSha256']
+        if digest(schema) != expected_hash:
+            raise ValueError('Inspect dependency schema differs from its pin: ' + kind)
+        request = {'kind': kind, **declaration['probe']['args']}
+        if not _matches(schema, request):
+            raise ValueError('Inspect dependency probe arguments violate the schema: ' + kind)
+        providers[kind] = {'inputSchemaSha256': expected_hash, 'inputSchema': schema,
+                           'probeFields': sorted(declaration['probe']['equals'])}
+        modules.update({name.casefold(): sha for name, sha in declaration['modules'].items()})
+
+    def images():
+        return {name: _module(backend, game, {'basename': name, 'sha256': sha})
+                for name, sha in modules.items()}
+
+    pinned_images = images()
+    for kind, declaration in dependencies.items():
+        probe = declaration['probe']
+        observed = backend.call('inspect', {'kind': kind, **probe['args']})
+        try:
+            matches = all(json_equal(field(observed, path), value) for path, value in probe['equals'].items())
+        except (IndexError, KeyError, TypeError, ValueError):
+            matches = False
+        if not matches:
+            raise ValueError('Inspect dependency probe did not return its pinned fields: ' + kind)
+
+    if images() != pinned_images:
+        raise ValueError('Inspect dependency module binding changed during its probe')
+    backend.guard_world()
+    backend.remaining()
+    if (context != _context(state, state.get('configuration', {}).get('inspect_dependencies')) or
+            not native.alive(game)):
+        raise ValueError('Owned inspect dependency world changed during admission')
+    result = {'context': context, 'providers': providers, 'modules': pinned_images}
+    state['inspectDependencyAdmission'] = result
+    session.save()
+    session.log('inspect-dependencies-admitted', **result)
+
+
+def validate_request(session, args):
+    from .inspect_extension import _matches
+    state = session.state
+    dependencies = state.get('configuration', {}).get('inspect_dependencies', {})
+    kind = args.get('kind')
+    if type(kind) is not str or kind not in dependencies:
+        return
+    admission = state.get('inspectDependencyAdmission', {})
+    descriptor = admission.get('providers', {}).get(kind)
+    if admission.get('context') != _context(state, dependencies) or not descriptor or not _matches(descriptor['inputSchema'], args):
+        raise ValueError('Inspect request does not match its admitted dependency: ' + kind)
+
+
+def require(session, deadline):
+    from .runner import Blocked
+    try:
+        ensure(session, deadline)
+    except (OSError, RuntimeError, ValueError) as error:
+        failure = {'phase': session.state.get('phase'), 'reason': str(error)}
+        session.state['inspectDependencyFailure'] = failure
+        session.save()
+        session.log('inspect-dependencies-refused', **failure)
+        raise Blocked('Inspect dependency admission failed: ' + str(error)) from error

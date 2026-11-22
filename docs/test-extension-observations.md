@@ -116,3 +116,29 @@ Choose result paths such as `refs.0.position` or
 `nodes.0.world.translation` with type `number[]`. Reference and node samples
 describe the copied engine state. A test needs separate evidence for pixels,
 physics contacts or other domains outside that snapshot.
+
+## Prerequisites for an existing inspect handler
+
+When an existing scenario calls a mod's `inspect` kind directly, the operator
+can declare `inspect_dependencies` in the attempt configuration. Use the same
+kind as the raw step and pin the exact `inputSchema` JSON from `inspect`
+`kind:extensions`. Hash its UTF-8 encoding with sorted keys, compact separators,
+and non-ASCII characters preserved. A selected scenario must use each declared
+kind. A scenario with `requireEngineHit:true` uses the same DevBench DLL hash
+for the event witness and all declared inspect dependencies.
+
+For each kind, provide the `inputSchemaSha256`, a `modules` object from DLL
+basename to SHA-256 (including `DevBench.dll`), and a `probe` with literal
+`args` and an `equals` object from result field path to expected JSON scalar.
+The executor supplies `kind` itself. Use a reviewed read-only probe whose
+fields can be verified before any subject-specific preparation. For instance,
+an available actor reader may report a valid provider session before the
+requested actor has accumulated mod state.
+
+The executor checks the registry, module pins and probe after common gameplay
+readiness and before any scenario steps. The result is scoped to the exact
+process, endpoint, owned world generation and configuration. A new game process
+or a completed owned world transition requires new admission. Raw arguments
+are checked against the admitted schema before each declared call. Use the
+versioned observation export above for per-sample process, lifecycle and
+producer-clock evidence.

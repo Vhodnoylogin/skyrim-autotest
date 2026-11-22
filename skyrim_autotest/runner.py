@@ -1653,7 +1653,8 @@ class Session:
         result = {k: self.state.get(k) for k in ('id', 'result', 'reason', 'restored', 'checks', 'restoreErrors', 'preflight', 'collectionComplete', 'collectionErrors','heartbeatHealth','guardianRecovery','interactiveSession','interactiveArtifacts','interactiveActorFixtures','gameProcessObservations','gameProcessObservationError','crashCapture','crashCaptureStopError','gameTermination','gracefulGameExit','forcedGameStop')}
         result.update((key, self.state[key]) for key in (
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
-            'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery')
+            'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
+            'inspectDependencyAdmission', 'inspectDependencyFailure')
             if key in self.state)
         atomic_json(self.dir / 'result.json', result)
         from .run_review import summarize
@@ -2029,6 +2030,10 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
             qualify_game_wait(session, scenario)
             from .engine_hit_witness import qualify_scenario as qualify_engine_hit
             qualify_engine_hit(session, scenario)
+            if P.value.get('inspect_dependencies'):
+                from .inspect_dependencies import require as require_inspect_dependencies
+                session.phase('qualify-inspect-dependencies', 25)
+                require_inspect_dependencies(session, time.monotonic() + 20)
             if extension_plan:
                 session.phase('qualify-test-extensions', 35)
                 try:

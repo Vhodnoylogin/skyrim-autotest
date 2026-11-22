@@ -1,0 +1,181 @@
+"""Offline admission of a provider needed by more than one scenario step."""
+import copy
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from skyrim_autotest import inspect_dependencies, inspect_extension, native, platform, runner, scenarios
+from skyrim_autotest.restart_budget import digest
+
+
+PROVIDER = 'fixture_actor_state'
+GAME = {'pid': 41, 'birth': 300, 'path': r'C:\Synthetic\SkyrimSE.exe'}
+HOST_SHA = 'a' * 64
+SUBJECT_SHA = 'b' * 64
+REQUEST = {'actorFormId': '0x00000014', 'readGlobals': False}
+SCHEMA = {
+    'type': 'object', 'additionalProperties': False, 'required': ['kind', 'actorFormId'],
+    'properties': {'kind': {'const': PROVIDER}, 'actorFormId': {'type': 'string'},
+                   'readGlobals': {'type': 'boolean'}},
+}
+
+
+def declaration():
+    return {PROVIDER: {
+        'inputSchemaSha256': digest(SCHEMA),
+        'modules': {'DevBench.dll': HOST_SHA, 'FixtureActorState.dll': SUBJECT_SHA},
+        'probe': {'args': copy.deepcopy(REQUEST),
+                  'equals': {'schemaVersion': 1, 'status.available': True,
+                             'actorFormId': REQUEST['actorFormId']}},
+    }}
+
+
+def scenario(with_hit=False):
+    steps = [{'name': 'read-actor', 'tool': 'inspect', 'args': {'kind': PROVIDER, **REQUEST},
+              'assert': [{'path': 'status.available', 'equals': True}]}]
+    if with_hit:
+        steps.append({'name': 'hit', 'tool': 'platform', 'args': {'operation': 'input.perform', 'request': {
+            'domain': 'se-gameplay', 'action': 'attack', 'actorTag': 'target',
+            'durationSeconds': 0.05, 'requireEngineHit': True}}, 'observe': True})
+    return {'schemaVersion': 1, 'steps': steps}
+
+
+class InspectDependencyTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {'game_edition': 'se', 'inspect_dependencies': inspect_dependencies.policy(declaration())}
+        self.session = Mock()
+        self.session.state = {
+            'id': 'test-run', 'configuration': self.config, 'game': copy.deepcopy(GAME), 'port': 31337,
+            'owned': [{'role': 'game', 'identity': copy.deepcopy(GAME)}], 'scenario': scenario(),
+            'gameplayBootstrap': {'completed': True}, 'ownedWorldGeneration': 4, 'testProfile': 'owned',
+        }
+        self.registry = {'extensions': [{'kind': PROVIDER, 'descriptor': {'inputSchema': SCHEMA}}]}
+        self.probe_reply = {'schemaVersion': 1, 'status': {'available': True}, 'actorFormId': REQUEST['actorFormId']}
+        self.on_probe = None
+        self.events = []
+        self.backend = Mock()
+        self.backend.s = self.session
+        self.backend.end = self.deadline()
+        self.backend.remaining.return_value = 4
+        self.backend.guard_world.return_value = []
+        self.backend.call.side_effect = self.call
+        self.session.tool.side_effect = self.call
+        self.module = Mock(side_effect=self.image)
+        for target in (
+            patch.object(platform, 'Backend', return_value=self.backend),
+            patch.object(native, 'alive', return_value=True),
+            patch.object(inspect_extension, '_module', self.module),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+
+    @staticmethod
+    def deadline():
+        return time.monotonic() + 8
+
+    def call(self, tool, args, **kwargs):
+        self.assertEqual(tool, 'inspect')
+        self.events.append(copy.deepcopy(args))
+        if args == {'kind': 'extensions'}:
+            return copy.deepcopy(self.registry)
+        self.assertEqual(args, {'kind': PROVIDER, **REQUEST})
+        if self.on_probe is not None:
+            self.on_probe()
+        return copy.deepcopy(self.probe_reply)
+
+    def image(self, backend, game, pin):
+        self.assertIs(backend, self.backend)
+        self.assertEqual(game, self.session.state['game'])
+        name = pin['basename'].casefold()
+        expected = {'devbench.dll': HOST_SHA, 'fixtureactorstate.dll': SUBJECT_SHA}
+        self.assertEqual(pin['sha256'], expected[name])
+        return {'path': 'C:/Synthetic/' + name, 'sha256': pin['sha256'], 'bytes': 128}
+
+    def test_available_probe_binds_both_module_pins_before_raw_dispatch(self):
+        inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.events, [{'kind': 'extensions'}, {'kind': PROVIDER, **REQUEST}])
+        names = {call.args[2]['basename'].casefold() for call in self.module.call_args_list}
+        self.assertEqual(names, {'devbench.dll', 'fixtureactorstate.dll'})
+        self.session.save.assert_called()
+        self.assertIn('inspectDependencyAdmission', self.session.state)
+        inspect_dependencies.validate_request(self.session, {'kind': PROVIDER, **REQUEST})
+        with self.assertRaises((ValueError, RuntimeError)):
+            inspect_dependencies.validate_request(self.session, {'kind': PROVIDER, **REQUEST, 'extra': False})
+
+    def test_missing_registration_is_detected_before_probing_the_actor(self):
+        self.registry['extensions'].clear()
+        with self.assertRaises((ValueError, RuntimeError)):
+            inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.events, [{'kind': 'extensions'}])
+        self.assertNotIn('inspectDependencyAdmission', self.session.state)
+
+    def test_mismatched_schema_is_detected_before_probing_the_actor(self):
+        self.registry['extensions'][0]['descriptor']['inputSchema'] = {**SCHEMA, 'required': ['kind']}
+        with self.assertRaises((ValueError, RuntimeError)):
+            inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.events, [{'kind': 'extensions'}])
+        self.assertNotIn('inspectDependencyAdmission', self.session.state)
+
+    def test_world_change_rechecks_the_registry_and_probe(self):
+        inspect_dependencies.ensure(self.session, self.deadline())
+        first = copy.deepcopy(self.session.state['inspectDependencyAdmission'])
+        self.events.clear()
+        self.session.state['ownedWorldGeneration'] += 1
+        inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.events, [{'kind': 'extensions'}, {'kind': PROVIDER, **REQUEST}])
+        self.assertNotEqual(self.session.state['inspectDependencyAdmission'], first)
+
+    def test_reused_pid_with_new_birth_rechecks_the_registry_and_probe(self):
+        inspect_dependencies.ensure(self.session, self.deadline())
+        first = copy.deepcopy(self.session.state['inspectDependencyAdmission'])
+        self.events.clear()
+        game = {**GAME, 'birth': GAME['birth'] + 1}
+        self.session.state.update(game=game, owned=[{'role': 'game', 'identity': game}])
+        inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.events, [{'kind': 'extensions'}, {'kind': PROVIDER, **REQUEST}])
+        self.assertNotEqual(self.session.state['inspectDependencyAdmission'], first)
+
+    def test_world_change_during_probe_cannot_be_committed(self):
+        state = self.session.state
+        self.on_probe = lambda: state.update(ownedWorldGeneration=state['ownedWorldGeneration'] + 1)
+        with self.assertRaises((ValueError, RuntimeError)):
+            inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.events, [{'kind': 'extensions'}, {'kind': PROVIDER, **REQUEST}])
+        self.assertNotIn('inspectDependencyAdmission', state)
+
+    def test_scenario_refuses_missing_provider_before_a_preceding_fixture_mutation(self):
+        ordered = scenario(with_hit=True)
+        ordered['steps'].insert(0, {'name': 'spawn', 'tool': 'platform', 'observe': True, 'args': {
+            'operation': 'object.perform', 'request': {'domain': 'se-gameplay', 'action': 'create-combat-fixture',
+                'actorTag': 'target', 'base': {'plugin': 'Skyrim.esm', 'localId': '013475'},
+                'distanceGameUnits': 80}}})
+        scenarios.validate(ordered)
+        self.config['engine_hit_witness'] = {'devbenchSha256': HOST_SHA}
+        inspect_dependencies.planned(ordered, self.config)
+        self.session.state['scenario'] = ordered
+        self.registry['extensions'].clear()
+        with patch.object(scenarios, 'scenario_platform_call') as mutate:
+            with self.assertRaises(runner.Blocked):
+                scenarios.execute(self.session, ordered)
+        mutate.assert_not_called()
+        self.assertEqual(self.events, [{'kind': 'extensions'}])
+
+    def test_probe_boolean_is_not_satisfied_by_a_number(self):
+        self.probe_reply['status']['available'] = 1
+        with self.assertRaises((ValueError, RuntimeError)):
+            inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.events, [{'kind': 'extensions'}, {'kind': PROVIDER, **REQUEST}])
+        self.assertNotIn('inspectDependencyAdmission', self.session.state)
+
+    def test_scenario_refuses_unused_pin_and_a_different_hit_provider_image(self):
+        with self.assertRaises(ValueError):
+            inspect_dependencies.planned({'steps': []}, self.config)
+        bad = {**self.config, 'engine_hit_witness': {'devbenchSha256': 'c' * 64}}
+        with self.assertRaises(ValueError):
+            inspect_dependencies.planned(scenario(with_hit=True), bad)
+        current = {**self.config, 'engine_hit_witness': {'devbenchSha256': HOST_SHA}}
+        inspect_dependencies.planned(scenario(with_hit=True), current)
+
+
+if __name__ == '__main__':
+    unittest.main()
