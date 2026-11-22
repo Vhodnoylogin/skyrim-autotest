@@ -71,7 +71,10 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('Scenario owned-save operations require allow_owned_save_load:true')
         if edition == 'vr' and not scenario.get('fixture'):
             from .native_session import settings
-            if settings(configuration).get('npcPersistence') is not True:
+            if 'vr_save_mapping' in configuration:
+                from .vr_save_mapping import staged_pins
+                staged_pins(configuration['vr_save_mapping'])
+            elif settings(configuration).get('npcPersistence') is not True:
                 raise ValueError('VR owned-save operations require a pinned fixture or the native save mapping provider')
     if edition == 'vr':
         from .se_gameplay import DOMAIN as SE_GAMEPLAY

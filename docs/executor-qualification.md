@@ -27,23 +27,30 @@ observation runs on both world generations.
 
 ## Skyrim VR
 
-Use [the physical VR scenario](../skyrim_autotest/examples/vr-physical-cycle.scenario.json)
+Use [the full VR scenario](../skyrim_autotest/examples/vr-full-cycle.scenario.json)
 with the [room-first startup and process custody configuration](vr-startup.md),
-the [file adapter](driver-protocol.md), a Realm of Lorkhan profile, a pinned
-World Observer with native player and crosshair observations, and the approved
-VRIK and HIGGS files needed by the physical fixture. It checks both controllers
-and motion in the Realm, ordinary inventory pickup, and exact HIGGS
-hold/release in QASmoke. Jump is observed as a diagnostic. The regular state
-read and the standalone ABI observation follow the physical probe.
+the [file adapter](driver-protocol.md), Skyrim VR 1.4.15, a Realm of Lorkhan
+profile, a pinned World Observer with native player and crosshair observations,
+and the approved VRIK and HIGGS files needed by the physical fixture. Configure
+`vr_shutdown: "console-qqq-grace-v1"` and [read-only save mapping](vr-save-mapping.md).
+The common executor selects New Game, confirms playable Realm of Lorkhan, and
+proves MO2's copied-profile save mapping before the physical probe.
 
-The physical scenario ships without owned-save actions. A VR save/load check
-also needs an authorized, pinned ESS/SKSE fixture or admitted native save
-mapping capability. For fixture qualification, pin the pair to the actual
-profile and confirm its initial world before adding `save_game` and `load_game`
-to the continuation. The expected load cell belongs to the saved checkpoint,
-which may be QASmoke after a probe that started in the Realm. Retain the complete
-mapping and load evidence with the run. VR inventory pickup and HIGGS hold need
-separate positive observations even when they use the same driver.
+The probe checks both controllers and motion in the Realm, ordinary inventory
+pickup, and exact HIGGS hold and release in QASmoke. It records jump as a
+diagnostic. The continuation observes one picked-up firewood
+(`Skyrim.esm:06F993`) in QASmoke, saves, removes the firewood through an owned
+fixture action, and independently reads its restored count after a
+same-process load. Use a fresh profile with no starting firewood so the
+successful pickup yields exactly one. The scenario stops if it observes any
+other count. The independent ABI example reads the player before and after the
+load. A separate [physical-only scenario](../skyrim_autotest/examples/vr-physical-cycle.scenario.json)
+covers controller gameplay without the save/load check.
+
+Retain the raw physical input, inventory counts, and HIGGS hold/release
+observations with the exact owned save pair and load lifecycle. Compare the
+original profile's save files and the game's ordinary save directory before
+and after the run to verify that writes stayed in the disposable profile.
 
 ## Evidence and result
 

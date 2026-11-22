@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "name": "Skyrim VR full executor qualification with New Game",
+  "kind": "vr-mobility-probe",
+  "startMode": "new-game",
+  "cell": "RealmLorkhan",
+  "observer": true,
+  "physicalGrab": true,
+  "controllerJumpRequired": false,
+  "keyboardDiagnostics": false,
+  "postSteps": [
+    {
+      "name": "Verify the playable QASmoke world after the physical grip fixture",
+      "tool": "platform",
+      "args": {"operation": "state.read"},
+      "assert": [
+        {"path": "world.ready", "equals": true},
+        {"path": "scene.cell.editorId", "equals": "QASmoke"},
+        {"path": "scene.cell.formId", "equals": "0x00032AE7"}
+      ]
+    },
+    {
+      "name": "Read the loaded player and position through the independent ABI example",
+      "tool": "test-extension",
+      "args": {"extension": "example.owned-snapshot", "version": "1.0.0", "operation": "player", "request": {}},
+      "assert": [
+        {"path": "result.player.formId", "equals": "0x00000014"},
+        {"path": "result.player.loaded3D", "equals": true},
+        {"path": "result.units", "equals": "skyrim_engine_units"},
+        {"path": "result.player.position.0", "type": "number"},
+        {"path": "result.player.position.1", "type": "number"},
+        {"path": "result.player.position.2", "type": "number"}
+      ]
+    },
+    {
+      "name": "Observe the single physically picked up firewood before saving",
+      "tool": "platform",
+      "args": {"operation": "world.read", "request": {
+        "observation": "inventory.quantity", "owner": "player", "units": "items",
+        "item": {"plugin": "Skyrim.esm", "localId": "06F993", "type": "MISC"}
+      }},
+      "assert": [{"path": "inventory.quantity.items", "equals": 1}]
+    },
+    {
+      "name": "Create one complete ESS and SKSE pair in the owned VR profile",
+      "tool": "platform",
+      "timeout": 60,
+      "args": {"operation": "input.perform", "request": {
+        "action": "save_game", "scope": "owned-disposable-profile", "saveTag": "cycle-checkpoint"
+      }},
+      "assert": [
+        {"path": "save.completed", "equals": true},
+        {"path": "save.ownedByAttempt", "equals": true},
+        {"path": "save.cell.editorId", "equals": "QASmoke"},
+        {"path": "save.cell.formId", "equals": "0x00032AE7"},
+        {"path": "save.essSha256", "type": "string"},
+        {"path": "save.skseSha256", "type": "string"}
+      ]
+    },
+    {
+      "name": "Remove the one firewood through the owned inventory fixture",
+      "tool": "platform",
+      "args": {"operation": "object.perform", "request": {
+        "action": "set_fixture_inventory_quantity", "owner": "player", "quantityItems": 0,
+        "item": {"plugin": "Skyrim.esm", "localId": "06F993", "type": "MISC"}
+      }},
+      "assert": [
+        {"path": "beforeItems", "equals": 1},
+        {"path": "inventory.quantity.items", "equals": 0}
+      ]
+    },
+    {
+      "name": "Load the verified owned checkpoint in the same Skyrim VR process",
+      "tool": "platform",
+      "timeout": 120,
+      "args": {"operation": "input.perform", "request": {
+        "action": "load_game", "scope": "owned-disposable-profile", "saveTag": "cycle-checkpoint"
+      }},
+      "assert": [
+        {"path": "lifecycle.worldReady", "equals": true},
+        {"path": "lifecycle.pidChanged", "equals": false},
+        {"path": "lifecycle.generationChanged", "equals": true},
+        {"path": "lifecycle.oldReferenceTagsInvalidated", "equals": true},
+        {"path": "lifecycle.destinationCell.editorId", "equals": "QASmoke"},
+        {"path": "lifecycle.destinationCell.formId", "equals": "0x00032AE7"}
+      ]
+    },
+    {
+      "name": "Resolve firewood afresh and observe the restored inventory count",
+      "tool": "platform",
+      "args": {"operation": "world.read", "request": {
+        "observation": "inventory.quantity", "owner": "player", "units": "items",
+        "item": {"plugin": "Skyrim.esm", "localId": "06F993", "type": "MISC"}
+      }},
+      "assert": [{"path": "inventory.quantity.items", "equals": 1}]
+    },
+    {
+      "name": "Read a fresh player snapshot through the same extension after load",
+      "tool": "test-extension",
+      "args": {"extension": "example.owned-snapshot", "version": "1.0.0", "operation": "player", "request": {}},
+      "assert": [
+        {"path": "result.player.formId", "equals": "0x00000014"},
+        {"path": "result.player.loaded3D", "equals": true},
+        {"path": "result.units", "equals": "skyrim_engine_units"},
+        {"path": "result.player.position.0", "type": "number"},
+        {"path": "result.player.position.1", "type": "number"},
+        {"path": "result.player.position.2", "type": "number"}
+      ]
+    }
+  ]
+}

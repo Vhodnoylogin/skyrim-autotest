@@ -41,28 +41,32 @@ def prepare_required_mapping_probe(session, target):
 
 
 def prepare_mapping_probe(session, target):
-    """Stage a unique valid ESS before MO2 constructs the process's USVFS map."""
+    """Stage a nonce or save-list witness before MO2 constructs the process's USVFS map."""
     import uuid
+    from . import vr_save_mapping
     state=session.state
     if state.get('game') or state.get('launchIntents',{}).get('game'):
         raise ValueError('Save mapping probe must precede game launch')
     if target.resolve()!=Path(state['ownedSaveDirectory']).resolve():
         raise ValueError('Mapping probe outside owned save directory')
     configuration = state.get('configuration', {})
-    # A fresh SE New Game has no ESS to copy. Prove the same USVFS alias with
-    # the native read-only nonce service instead; no NPC fixture is required.
+    fixture = state.get('fixture') or state.get('scenario', {}).get('fixture')
+    vr_nonce = (configuration.get('game_edition') == 'vr' and 'vr_save_mapping' in configuration and not fixture)
+    if vr_nonce:
+        vr_save_mapping.staged_pins(configuration['vr_save_mapping'])
     native_nonce = (native_settings(configuration).get('npcPersistence') is True or
                     (configuration.get('game_edition') == 'se' and
-                     configuration.get('allow_owned_save_load') is True and
-                     not state.get('fixture') and not state.get('scenario', {}).get('fixture')))
-    if native_nonce:
+                     configuration.get('allow_owned_save_load') is True and not fixture))
+    if vr_nonce or native_nonce:
         marker,nonce=uuid.uuid4().hex,uuid.uuid4().hex
         challenge=target/('Autotest_Map_'+marker+'.probe')
         with challenge.open('xb') as stream:stream.write(nonce.encode('ascii'))
-        state['ownedSaveMappingProbe']={'kind':'native-nonce/1','marker':marker,'nonce':nonce,
+        state['ownedSaveMappingProbe']={'kind':vr_save_mapping.MODE if vr_nonce else 'native-nonce/1',
+            'marker':marker,'nonce':nonce,
             'path':str(challenge.resolve()),'sha256':hashlib.sha256(nonce.encode('ascii')).hexdigest(),
             'preparedBeforeLaunch':True,'preparedAt':time.time()}
         session.save()
+        session.log('owned-save-mapping-probe-prepared', probe=state['ownedSaveMappingProbe'])
         return
     fixture=state.get('fixture',{})
     stem=fixture.get('saveStem','')
@@ -88,22 +92,33 @@ def prepare_mapping_probe(session, target):
 def verify_mo2_save_mapping(backend, target, observed):
     """Read the prelaunch nonce through the game's default virtual directory."""
     import configparser
-    import re
+    from . import vr_save_mapping
     state=backend.s.state
     settings=configparser.ConfigParser(interpolation=None)
     settings.read(target.parent/'settings.ini',encoding='utf-8-sig')
     if not all(settings.getboolean('General',key,fallback=False) for key in ('LocalSaves','LocalSettings')):
         raise ValueError('MO2 save mapping requires owned local saves/settings')
     probe=state.get('ownedSaveMappingProbe',{})
-    if probe.get('kind')=='native-nonce/1':
+    kind = probe.get('kind')
+    if kind in ('native-nonce/1', vr_save_mapping.MODE):
         marker,nonce=probe.get('marker'),probe.get('nonce')
         if (not isinstance(marker,str) or not re.fullmatch(r'[0-9a-f]{32}',marker) or
                 not isinstance(nonce,str) or not re.fullmatch(r'[0-9a-f]{32}',nonce) or
                 probe.get('preparedBeforeLaunch') is not True):raise ValueError('Invalid prelaunch native nonce')
         challenge=target/('Autotest_Map_'+marker+'.probe')
-        if (challenge.is_symlink() or Path(probe.get('path','')).resolve()!=challenge.resolve() or
-                challenge.read_bytes()!=nonce.encode('ascii') or hashlib.sha256(challenge.read_bytes()).hexdigest()!=probe['sha256']):
+        if (challenge.is_symlink() or getattr(challenge.lstat(), 'st_file_attributes', 0) & 0x400 or
+                Path(probe.get('path','')).resolve()!=challenge.resolve()):
+            raise ValueError('Owned mapping nonce path changed')
+        with challenge.open('rb') as stream:
+            observed_bytes = stream.read(33)
+        if observed_bytes != nonce.encode('ascii') or hashlib.sha256(observed_bytes).hexdigest() != probe.get('sha256'):
             raise ValueError('Owned mapping nonce changed')
+        if kind == vr_save_mapping.MODE:
+            expected = Path(state['configuration']['skse_logs']).parent / vr_save_mapping.ALIAS
+            receipt = vr_save_mapping.read_probe(backend, marker, nonce, expected)
+            backend.s.log('owned-save-virtual-mapping-verified', probe=probe, nativeReceipt=receipt,
+                          basis='VR process read random prelaunch nonce through default MO2 local-save alias')
+            return
         receipt=backend.call('npc_persistence',{'action':'mapping_probe','marker':marker,'nonce':nonce,
             'timeoutMs':max(1,min(3000,int(backend.remaining()*1000)))})
         expected=Path(state['configuration']['skse_logs']).parent/observed
@@ -152,10 +167,14 @@ def _owned_directory(state):
 
 
 def directory(backend):
+    from .vr_save_mapping import MODE as VR_NONCE_MODE
+
     target = _owned_directory(backend.s.state)
     observed = backend.pap('Utility', 'GetINIString', ['sLocalSavePath:General'])
     if isinstance(observed,str) and observed.casefold().replace('/','\\')=='__mo_saves\\':
         verify_mo2_save_mapping(backend,target,observed)
+    elif backend.s.state.get('ownedSaveMappingProbe', {}).get('kind') == VR_NONCE_MODE:
+        raise ValueError('VR nonce verification requires the native MO2 local-save alias')
     elif not isinstance(observed, str) or Path(observed).resolve() != target.resolve():
         raise ValueError('Native save path does not match owned disposable directory')
     return target
@@ -447,7 +466,8 @@ def perform(backend, req, restart_prepare=None):
         'directory': state['ownedSaveDirectory'], 'requestAttempted': True, 'acknowledged': False}
     b.s.save()
     load = {'action': 'load', 'name': record['stem']}
-    if not se_restart:
+    from .vr_save_mapping import MODE as VR_NONCE_MODE
+    if not se_restart and state.get('ownedSaveMappingProbe', {}).get('kind') != VR_NONCE_MODE:
         load['dir'] = str(target)
     receipt = b.call('game', load)
     if (not isinstance(receipt, dict) or receipt.get('queued') is not True or receipt.get('name') != record['stem']):
@@ -469,6 +489,8 @@ def perform(backend, req, restart_prepare=None):
                 completed_events.append(event)
             if name == 'postLoadGame':
                 if not saw_pre or len(completed_events) != 1: raise ValueError('Owned load completion lacks unique ordered preLoadGame')
+                if 'success' in event['data'] and event['data']['success'] is not True:
+                    raise ValueError('Native lifecycle reported a failed owned load')
                 completed_events.append(event)
         if len(completed_events) == 2: break
         if se and any(
@@ -483,16 +505,31 @@ def perform(backend, req, restart_prepare=None):
         b.pause(.2)
     from .bootstrap import wait_gameplay_ready
     proxy = BoundSession(b)
-    wait_gameplay_ready(proxy, destination['editorId'], False, deadline=b.end)
+
+    def watch_settle():
+        for event in events.read():
+            if lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'):
+                raise ValueError('Additional world transition during owned load readiness')
+            if event.get('topic') == 'world_observer.lifecycle':
+                observer_events.append(event)
+
+    wait_gameplay_ready(proxy, destination['editorId'], False, deadline=b.end, lifecycle_poll=watch_settle)
     scene, menus = _scene_and_menus(b)
     if not _destination_matches(scene, menus, destination):
         raise ValueError('Owned load did not return to the saved gameplay cell')
     if (state['game'] != previous_game)!=restarting:
         raise ValueError('Owned load/restart process identity does not match requested transition')
-    state['gameplayBootstrap'].update(completed=True, scene=scene, menus=menus, loadedOwnedSave=tag)
+    state['gameplayBootstrap'].update(completed=True, scene=scene, menus=menus)
     from .platform import initialize_controllers
-    initialize_controllers(proxy, state.get('configuration', {}))
-    b.remaining()
+    try:
+        initialize_controllers(proxy, state.get('configuration', {}))
+        watch_settle()
+        b.remaining()
+    except Exception:
+        state['gameplayBootstrap']['completed'] = False
+        b.s.save()
+        raise
+    state['gameplayBootstrap']['loadedOwnedSave'] = tag
     state['ownedWorldGeneration'] = state.get('ownedWorldGeneration', 0)+1
     transition.update(completed=True, afterGame=copy.deepcopy(state['game']), cursor=events.cursor,
                       events=completed_events, observerLifecycleEvents=observer_events,
@@ -504,7 +541,7 @@ def perform(backend, req, restart_prepare=None):
         update(state,completed=True,stage='completed',afterGame=copy.deepcopy(state['game']),
                loadTransition=copy.deepcopy(transition))
     b.s.save()
-    return observe(b, {'observation':'lifecycle.state','afterSaveTag':tag})
+    return _load_evidence(state, transition, True)
 
 
 def observe(backend, req):
@@ -526,13 +563,17 @@ def observe(backend, req):
     destination = transition.get('destinationCell') or _saved_destination(state, {})
     ready = (_destination_matches(scene, menus, destination)
              and state.get('gameplayBootstrap',{}).get('completed') is True)
+    b.s.save()
+    return _load_evidence(state, transition, ready)
+
+
+def _load_evidence(state, transition, ready):
     invalidated = (transition.get('probeInvalidatedAtLoad') is True and
                    all(tag not in state.get('platformReferences', {}) and
                        tag in state.get('invalidatedReferenceTags', []) for tag in transition['oldReferenceTags']))
-    b.s.save()
     return {'lifecycle':{'worldReady':ready, 'pidChanged':state['game'] != transition['beforeGame'],
                          'generationChanged':len(transition['events']) == 2,
                          'oldReferenceTagsInvalidated':invalidated,
-                          'destinationCell':destination,
+                         'destinationCell':transition.get('destinationCell') or _saved_destination(state, {}),
                          'worldGeneration':transition['worldGeneration'], 'invalidatedTags':transition['oldReferenceTags'],
                          'basis':'ordered native pre/postLoadGame and common gameplay readiness; executor epoch, not atomic engine generation'}}

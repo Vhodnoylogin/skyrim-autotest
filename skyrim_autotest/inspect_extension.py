@@ -226,17 +226,22 @@ def _envelope(export, reply, game):
     return f'{game["pid"]}:{game["birth"]}'
 
 
-def admit(backend, export, game, registry, requests):
+def require_registration(registry, provider, input_schema):
     rows = registry.get('extensions') if type(registry) is dict else None
     if type(rows) is not list or len(rows) > 512:
         raise ValueError('Inspect extension registry unavailable')
     providers = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
-                 and row['kind'].casefold() == export['provider']]
+                 and row['kind'].casefold() == provider]
     descriptor = providers[0].get('descriptor') if len(providers) == 1 else None
-    if (type(descriptor) is not dict or providers[0]['kind'] != export['provider']
+    if (type(descriptor) is not dict or providers[0]['kind'] != provider
             or descriptor.get('readOnly') is not True
-            or not json_equal(descriptor.get('inputSchema'), export['inputSchema'])):
+            or not json_equal(descriptor.get('inputSchema'), input_schema)):
         raise ValueError('Inspect provider registration is missing, ambiguous or has a different schema')
+    return descriptor
+
+
+def admit(backend, export, game, registry, requests):
+    require_registration(registry, export['provider'], export['inputSchema'])
     image = _module(backend, game, export['providerModule'])
     capabilities = backend.call('inspect', {'kind': export['provider'], 'action': 'capabilities'})
     token = _envelope(export, capabilities, game)

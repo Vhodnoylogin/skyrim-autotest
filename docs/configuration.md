@@ -4,6 +4,11 @@ Optional `native14_live` pins the actual modules/expected absence and freshness
 policy for executor-local read-only native14 steps. It is VR-only and requires
 separate live qualification; see [owned native14 reads](native14-live.md).
 
+Optional `vr_save_mapping` enables a game-process read of the MO2 local-save
+alias without an initial ESS. Use `allow_owned_save_load: true` and pin the
+DevBench host and `AutotestVRSaveMapping.dll`. See the [VR save mapping
+contract](vr-save-mapping.md) for exact fields, build and qualification.
+
 Optional `root_builder` and `root_builder_data` select the explicitly pinned VR
 Root Builder copy-mode lifecycle. The loader may be absent in the physical game
 root before MO2 autobuild, but its exact enabled source bundle must be present.

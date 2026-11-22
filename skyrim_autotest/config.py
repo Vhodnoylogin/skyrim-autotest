@@ -43,7 +43,7 @@ def configure(value, base=None):
     missing = sorted(k for k in required if not value.get(k))
     if missing:
         raise ConfigurationError("Missing configuration fields: " + ", ".join(missing))
-    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "se_motion", "se_look"}
+    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "vr_save_mapping", "se_motion", "se_look"}
     if unknown:
         raise ConfigurationError("Unknown configuration fields: " + ", ".join(sorted(unknown)))
     base = Path(base or Path.cwd()).resolve()
@@ -234,6 +234,15 @@ def configure(value, base=None):
         raise ConfigurationError('allow_background_physical_vr must be boolean')
     if 'allow_owned_save_load' in result and type(result['allow_owned_save_load']) is not bool:
         raise ConfigurationError('allow_owned_save_load must be boolean')
+    vr_save_pins = {}
+    if 'vr_save_mapping' in result:
+        from .vr_save_mapping import staged_pins
+        if selected['edition'] != 'vr' or result.get('allow_owned_save_load') is not True:
+            raise ConfigurationError('vr_save_mapping requires VR and allow_owned_save_load:true')
+        try:
+            vr_save_pins = staged_pins(result['vr_save_mapping'])
+        except ValueError as error:
+            raise ConfigurationError(str(error)) from error
     if 'reuse_test_profile' in result and type(result['reuse_test_profile']) is not bool:
         raise ConfigurationError('reuse_test_profile must be boolean')
     if 'controller_start_positions_metres' in result:
@@ -325,6 +334,9 @@ def configure(value, base=None):
         look_digest = look_pins.get(target.name.casefold())
         if target.parent == PureWindowsPath('SKSE/Plugins') and look_digest and plugin['sha256'] != look_digest:
             raise ConfigurationError('Staged DLL SHA-256 conflicts with an SE gameplay aim pin: ' + target.name)
+        mapping_digest = vr_save_pins.get(target.name.casefold())
+        if target.parent == PureWindowsPath('SKSE/Plugins') and mapping_digest and plugin['sha256'] != mapping_digest:
+            raise ConfigurationError('Staged DLL SHA-256 conflicts with a VR save mapping pin: ' + target.name)
         if target.parent == PureWindowsPath('SKSE/Plugins') and any(
                 target.name.casefold() == name.casefold() and plugin['sha256'] != digest
                 for dependency in result.get('inspect_dependencies', {}).values()

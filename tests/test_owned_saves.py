@@ -195,6 +195,32 @@ class OwnedSaveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'unique ordered'):owned_saves.perform(self.b,self.request('load_game'))
         self.assertFalse(self.b.s.state['gameplayBootstrap']['completed'])
 
+    def test_later_load_event_before_ready_cannot_commit_the_checkpoint(self):
+        self.complete()
+        native = [event(1, 'preLoadGame'), event(2, 'postLoadGame')]
+        later = [event(3, 'preLoadGame')]
+        replies = [{'headSeq': 2, 'events': native}, {'headSeq': 3, 'events': later}]
+
+        def wait_for_world(*args, lifecycle_poll, **kwargs):
+            lifecycle_poll()
+
+        with (patch('skyrim_autotest.runner.request', side_effect=replies),
+              patch('skyrim_autotest.bootstrap.wait_gameplay_ready', side_effect=wait_for_world),
+              self.assertRaisesRegex(ValueError, 'Additional world transition')):
+            owned_saves.perform(self.b, self.request('load_game'))
+        self.assertFalse(self.b.s.state['ownedLoadTransition']['completed'])
+        self.assertFalse(self.b.s.state['gameplayBootstrap']['completed'])
+        self.assertEqual(sum(tool == 'game' and args['action'] == 'load' for tool, args in self.b.calls), 1)
+
+    def test_native_explicit_failed_load_cannot_commit(self):
+        self.complete()
+        native = [event(1, 'preLoadGame'), event(2, 'postLoadGame')]
+        native[1]['data']['success'] = False
+        with (patch('skyrim_autotest.runner.request', return_value={'headSeq': 2, 'events': native}),
+              self.assertRaisesRegex(ValueError, 'failed owned load')):
+            owned_saves.perform(self.b, self.request('load_game'))
+        self.assertFalse(self.b.s.state['ownedLoadTransition']['completed'])
+
     def test_restart_load_requires_new_process_common_startup_then_ordered_native_load(self):
         self.complete()
         def restart(b):
@@ -335,6 +361,88 @@ class OwnedSaveTests(unittest.TestCase):
         Path(self.b.s.state['ownedSaveMappingProbe']['path']).write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError,'probe changed'):owned_saves.directory(self.b)
         self.assertEqual(self.b.calls,[])
+
+    def vr_nonce_mapping(self):
+        from skyrim_autotest import vr_save_mapping as contract
+
+        state = self.b.s.state
+        target = Path(state['ownedSaveDirectory'])
+        local = Path(self.tmp.name) / 'Documents' / 'Skyrim VR'
+        state['configuration'].update(game_edition='vr', skse_logs=str(local/'SKSE'),
+            vr_save_mapping={'devbenchSha256': 'a'*64, 'providerSha256': 'b'*64})
+        state['scenario'] = {'startMode':'new-game', 'cell':'RealmLorkhan',
+                             'postSteps':[{'tool':'platform','args':{'request':self.request()}}]}
+        (target.parent/'settings.ini').write_text('[General]\nLocalSaves=true\nLocalSettings=true\n')
+        game = state.pop('game')
+        owned_saves.prepare_required_mapping_probe(self.b.s, target)
+        state['game'] = game
+        self.b.pap = lambda *args: '__MO_Saves\\'
+        false_fields = {}
+        call = self.b.call
+
+        def respond(tool, args):
+            if tool != 'inspect' or args.get('kind') not in ('extensions', contract.PROVIDER):
+                return call(tool, args)
+            self.b.calls.append((tool, args))
+            if args['kind'] == 'extensions':
+                return {'extensions': [{'kind': contract.PROVIDER, 'descriptor': {
+                    'version': '1.0.0', 'readOnly': True, 'inputSchema': contract.INPUT_SCHEMA}}]}
+            game = state['game']
+            reply = {'protocol':contract.PROTOCOL, 'action':args['action'], 'edition':'vr', 'alias':contract.ALIAS,
+                     'readOnly':True, 'ok':True, 'exactBytes':32, 'pid':game['pid'],
+                     'createdFileTime100ns':game['birth']}
+            if args['action'] == 'mapping_probe':
+                reply.update(marker=args['marker'], nonce=args['nonce'], nativeDirectory=str(local / contract.ALIAS))
+                reply.update(false_fields)
+            return reply
+
+        self.b.call = respond
+        self.enterContext(patch.object(contract.inspect_extension, '_module',
+                                       side_effect=lambda b, game, pin: dict(pin)))
+        return target, false_fields
+
+    def test_vr_fresh_new_game_stages_only_nonce_and_readmits_a_new_process(self):
+        target, _ = self.vr_nonce_mapping()
+        state = self.b.s.state
+        probe = state['ownedSaveMappingProbe']
+        self.assertEqual(probe['kind'], 'vr-native-nonce/1')
+        self.assertEqual(list(target.iterdir()), [Path(probe['path'])])
+        self.assertEqual(Path(probe['path']).read_bytes(), probe['nonce'].encode('ascii'))
+        self.assertEqual(owned_saves.directory(self.b), target)
+        self.assertEqual(owned_saves.directory(self.b), target)
+        self.assertEqual([args.get('action') for _, args in self.b.calls],
+                         [None, 'capabilities', 'mapping_probe', 'mapping_probe'])
+        state['game'] = {'pid': 17, 'birth': 999}
+        self.assertEqual(owned_saves.directory(self.b), target)
+        self.assertEqual(state['vrSaveMappingAdmission']['game'], state['game'])
+        self.assertEqual([args.get('action') for _, args in self.b.calls[-3:]],
+                         [None, 'capabilities', 'mapping_probe'])
+
+    def test_vr_save_refuses_wrong_native_alias_nonce_and_process(self):
+        target, false_fields = self.vr_nonce_mapping()
+        for key, value in (('nativeDirectory', str(Path(self.tmp.name)/'Saves')),
+                           ('nonce', '0'*32), ('createdFileTime100ns', 124), ('exactBytes', True)):
+            with self.subTest(key=key):
+                false_fields.clear()
+                false_fields[key] = value
+                with self.assertRaisesRegex(ValueError, 'Native VR save alias|wrong contract'):
+                    owned_saves.perform(self.b, self.request())
+        self.b.pap = lambda *args: str(target)
+        with self.assertRaisesRegex(ValueError, 'requires the native MO2 local-save alias'):
+            owned_saves.perform(self.b, self.request())
+        self.assertFalse(any(tool == 'game' for tool, _ in self.b.calls))
+
+    def test_vr_verified_load_uses_engine_default_path_and_owned_tag(self):
+        self.vr_nonce_mapping()
+        self.complete()
+        native = [event(1, 'preLoadGame'), event(2, 'postLoadGame')]
+        replies = [{'headSeq': 2, 'events': native}, {'headSeq': 2, 'events': []}]
+        with (patch('skyrim_autotest.runner.request', side_effect=replies),
+              patch('skyrim_autotest.bootstrap.wait_gameplay_ready')):
+            result = owned_saves.perform(self.b, self.request('load_game'))
+        self.assertTrue(result['lifecycle']['worldReady'])
+        load, = [args for tool, args in self.b.calls if tool == 'game' and args['action'] == 'load']
+        self.assertEqual(load, {'action': 'load', 'name': 'Autotest_unit_01_stocked_a'})
     def test_schema_maps_exact_save_and_lifecycle_requests(self):
         platform.validate({'operation':'input.perform','request':self.request()})
         self.assertIn('input.perform',operations())

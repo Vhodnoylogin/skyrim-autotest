@@ -2161,6 +2161,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             run_outcomes.start(session, 'qualification')
             from .api_contract import qualify_declared_capabilities, qualify_inventory_equipment
             qualify_declared_capabilities(session)
+            from .vr_save_mapping import qualify as qualify_vr_save_mapping
+            qualify_vr_save_mapping(session)
             qualify_inventory_equipment(session, scenario)
             from .game_wait import qualify_scenario as qualify_game_wait
             qualify_game_wait(session, scenario)

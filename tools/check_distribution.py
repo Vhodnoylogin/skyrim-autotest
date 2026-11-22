@@ -65,7 +65,8 @@ def main():
     verify('portable-capture-event-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_capture_events.py'), '--help'])
     for source in ('native/examples/OwnedSnapshotExample.cpp', 'native/photography/SEPhotographyObserver.cpp',
-                   'native/observation/OwnedSnapshotProvider.h', 'native/observation/SELocomotionObserver.cpp'):
+                   'native/observation/OwnedSnapshotProvider.h', 'native/observation/SELocomotionObserver.cpp',
+                   'native/observation/VRSaveMappingObserver.cpp'):
         if hashlib.sha256((portable/source).read_bytes()).hexdigest() != manifest['sourceFiles'][source]:
             raise RuntimeError('Portable observer source missing or changed: ' + source)
     verify('portable-owned-snapshot-example-recipe',
@@ -104,6 +105,7 @@ def main():
            [sys.executable, str(portable/'run.py'), '--config', str(se_config), 'config-check',
             '--scenario', str(se_config.with_name('se-aim-pickup.scenario.json'))])
     for directory, name in ((se_config.parent, 'se-full-cycle.scenario.json'),
+                            (config.parent, 'vr-full-cycle.scenario.json'),
                             (config.parent, 'vr-physical-cycle.scenario.json')):
         relative = 'skyrim_autotest/examples/' + name
         if hashlib.sha256((directory / name).read_bytes()).hexdigest() != manifest['sourceFiles'][relative]:
