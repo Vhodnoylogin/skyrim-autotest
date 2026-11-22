@@ -181,11 +181,13 @@ must return matching native menu identities; `menu.pausesGame` and
 flags available. Use `menu.flagsAvailable` to check availability. Omit the
 selector for the existing unfiltered menu response.
 
-The two flags belong to the menu. An assertion about the world's actual pause
-state requires a separate native `RE::UI::GameIsPaused()` observation that
-works through the UI task queue while the world is paused. A test of actual
-Inventory consumption also needs native selected-item identity and an observed
-inventory change through ordinary input. Qualify the named-read mapping and its
+The two flags belong to the menu. For a DevBench 1.36 build containing the
+[native Inventory probe](devbench-136-inventory-menu.md), use
+`{"menu":"InventoryMenu","inventorySelection":true}`. One bounded UI task
+returns `menu.worldPaused` from `RE::UI::GameIsPaused()` and reports
+`menu.selection.status` as `closed`, `unavailable`, or `selected`. A selected
+entry has its actual `menu.selection.formId`. A consumption test still needs
+ordinary input and an observed inventory change. Qualify the mapping and its
 exact provider together before use in a subject order.
 
 Reference stack quantity requires the owner DevBench fork's `quantityItems`

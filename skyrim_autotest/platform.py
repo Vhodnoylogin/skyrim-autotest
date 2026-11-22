@@ -48,9 +48,11 @@ def validate(args):
     if operation == 'menu.read':
         if req:
             name = req.get('menu')
-            if (set(req) != {'menu'} or not isinstance(name, str) or not 1 <= len(name) <= 128
+            if (set(req) - {'menu', 'inventorySelection'} or not isinstance(name, str) or not 1 <= len(name) <= 128
                     or name != name.strip() or not name.isprintable()):
                 raise ValueError('Named menu read requires one exact menu name')
+            if 'inventorySelection' in req and (name != 'InventoryMenu' or req['inventorySelection'] is not True):
+                raise ValueError('Native selection read requires inventorySelection:true for InventoryMenu')
         return
     from . import frame_progress
     if frame_progress.validate(operation, req): return
@@ -951,6 +953,8 @@ def execute(session, args, deadline):
     if op == 'menu.read':
         if not req:
             return backend.call('menu', {'action': 'list'})
+        if req.get('inventorySelection'):
+            return _read_inventory_menu(backend)
         return _read_named_menu(backend, req['menu'])
     if op == 'controller.perform': return backend.controller(req)
     return backend.mutate(req)
@@ -981,4 +985,41 @@ def _read_named_menu(backend, name):
                 raise ValueError('Invalid native pause flags for the named menu')
             if available:
                 menu.update(flagsAvailable=True, **{flag: row[flag] for flag in flags})
+    return {'menu': menu, 'providerObservation': raw}
+
+
+def _read_inventory_menu(backend):
+    raw = backend.call('inventory_menu', {})
+    if (not isinstance(raw, dict) or raw.get('contract') != 'devbench.inventory_menu'
+            or type(raw.get('schemaVersion')) is not int or raw['schemaVersion'] != 1
+            or raw.get('phase') != 'skse_ui_task' or type(raw.get('worldPaused')) is not bool):
+        raise ValueError('Exact native InventoryMenu UI-queue observation unavailable')
+
+    inventory = raw.get('inventory')
+    if not isinstance(inventory, dict) or type(inventory.get('open')) is not bool:
+        raise ValueError('Native InventoryMenu open state unavailable')
+    selection = inventory.get('selection')
+    if not isinstance(selection, dict):
+        raise ValueError('Native InventoryMenu selection unavailable')
+
+    opened = inventory['open']
+    flags = ('pausesGame', 'freezeFramePause')
+    menu = {'open': opened, 'worldPaused': raw['worldPaused'], 'flagsAvailable': opened, 'selection': selection}
+    if not opened:
+        if selection != {'status': 'closed'} or any(flag in inventory for flag in flags):
+            raise ValueError('Closed InventoryMenu returned an inconsistent observation')
+        return {'menu': menu, 'providerObservation': raw}
+
+    if any(type(inventory.get(flag)) is not bool for flag in flags):
+        raise ValueError('Native InventoryMenu pause flags unavailable')
+    menu.update({flag: inventory[flag] for flag in flags})
+    status = selection.get('status')
+    if status == 'selected':
+        form_id = selection.get('formId')
+        if (set(selection) != {'status', 'formId'} or not isinstance(form_id, str)
+                or not re.fullmatch(r'0x[0-9A-F]{8}', form_id) or int(form_id, 16) == 0):
+            raise ValueError('Native selected InventoryMenu FormID unavailable')
+    elif (status != 'unavailable' or set(selection) != {'status', 'reason'}
+          or selection['reason'] not in ('item_list_unavailable_or_updating', 'selected_form_unavailable')):
+        raise ValueError('Invalid native InventoryMenu selection status')
     return {'menu': menu, 'providerObservation': raw}

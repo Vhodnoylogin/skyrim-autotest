@@ -39,7 +39,8 @@ def operations():
             'fixture.actor.created','camera.framing.completed','camera.target.inFrame','photo.saved','photo.decoded',
             'photo.configuration.matchesReadback','photo.camera.matchesReadback','photo.target.inFrame','photo.hud.hidden',
             'camera.restored','hud.restored'], 'input.perform': [],
-        'menu.read': ['menu.open', 'menu.flagsAvailable', 'menu.pausesGame', 'menu.freezeFramePause']
+        'menu.read': ['menu.open', 'menu.flagsAvailable', 'menu.pausesGame', 'menu.freezeFramePause',
+                      'menu.worldPaused', 'menu.selection.status', 'menu.selection.formId', 'menu.selection.reason']
     }
     # Explicit SE domain actions retain measured effects and their mechanism.
     # Publishing these fields is source support, not live platform qualification.

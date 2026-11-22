@@ -47,8 +47,9 @@ class PlatformTests(unittest.TestCase):
                                           'providerObservation': raw})
         self.assertEqual(session.calls, [('menu', {'action': 'list', 'includeFlags': True})] * 2)
         self.assertEqual(session.deadlines, [deadline, deadline])
-        self.assertEqual(operations()['menu.read']['fields'], {f'menu.{field}': f'menu.{field}'
-                         for field in ('open', 'flagsAvailable', 'pausesGame', 'freezeFramePause')})
+        mapping = operations()['menu.read']['fields']
+        for field in ('open', 'flagsAvailable', 'pausesGame', 'freezeFramePause'):
+            self.assertEqual(mapping[f'menu.{field}'], f'menu.{field}')
 
     def test_named_stock_menu_reports_open_and_closed_without_pause_flags(self):
         session = Session()
@@ -105,6 +106,55 @@ class PlatformTests(unittest.TestCase):
         result = platform.execute(session, {'operation': 'menu.read'}, platform.time.monotonic() + 10)
         self.assertEqual(result, raw)
         self.assertEqual(session.calls, [('menu', {'action': 'list'})])
+
+    def test_native_inventory_read_checks_pause_and_selection_separately(self):
+        session = Session()
+        args = {'operation': 'menu.read', 'request': {'menu': 'InventoryMenu', 'inventorySelection': True}}
+        deadline = platform.time.monotonic() + 10
+        forms = [({'status': 'selected', 'formId': '0x00064B2E'}, True),
+                 ({'status': 'unavailable', 'reason': 'selected_form_unavailable'}, True),
+                 ({'status': 'closed'}, False)]
+        for selection, opened in forms:
+            with self.subTest(selection=selection):
+                inventory = {'open': opened, 'selection': selection}
+                if opened:
+                    inventory.update(pausesGame=False, freezeFramePause=True)
+                raw = {'contract': 'devbench.inventory_menu', 'phase': 'skse_ui_task', 'schemaVersion': 1,
+                       'worldPaused': True, 'inventory': inventory}
+                session.responses['inventory_menu'] = raw
+                expected = dict(inventory, worldPaused=True, flagsAvailable=opened)
+                self.assertEqual(platform.execute(session, args, deadline),
+                                 {'menu': expected, 'providerObservation': raw})
+        self.assertEqual(session.calls, [('inventory_menu', {})] * 3)
+        self.assertEqual(session.deadlines, [deadline] * 3)
+        mapping = operations()['menu.read']['fields']
+        for field in ('worldPaused', 'selection.status', 'selection.formId', 'selection.reason'):
+            self.assertEqual(mapping[f'menu.{field}'], f'menu.{field}')
+
+    def test_native_inventory_read_rejects_wrong_scope_or_inconsistent_sample(self):
+        session = Session()
+        deadline = platform.time.monotonic() + 10
+        for name, opt_in in [('Journal Menu', True), ('InventoryMenu', 1), ('InventoryMenu', False)]:
+            with self.subTest(name=name, opt_in=opt_in), self.assertRaisesRegex(ValueError, 'inventorySelection:true'):
+                platform.execute(session, {'operation': 'menu.read', 'request': {'menu': name, 'inventorySelection': opt_in}}, deadline)
+        self.assertEqual(session.calls, [])
+
+        args = {'operation': 'menu.read', 'request': {'menu': 'InventoryMenu', 'inventorySelection': True}}
+        selected = {'status': 'selected', 'formId': '0x00064B2E'}
+        inventory = {'open': True, 'selection': selected, 'pausesGame': True, 'freezeFramePause': False}
+        raw = {'contract': 'devbench.inventory_menu', 'phase': 'skse_ui_task', 'schemaVersion': 1,
+               'worldPaused': True, 'inventory': inventory}
+        invalid = [{}, dict(raw, schemaVersion=True), dict(raw, phase='skse_main_thread_task'),
+                   dict(raw, worldPaused=1), dict(raw, inventory=dict(inventory, open=False)),
+                   dict(raw, inventory=dict(inventory, selection={'status': 'closed'})),
+                   dict(raw, inventory=dict(inventory, selection=dict(selected, formId='0x00000000'))),
+                   dict(raw, inventory=dict(inventory, selection=dict(selected, formId=412462))),
+                   dict(raw, inventory=dict(inventory, selection=dict(selected, status='unavailable')))]
+        for observation in invalid:
+            with self.subTest(observation=observation), self.assertRaises(ValueError):
+                session.responses['inventory_menu'] = observation
+                platform.execute(session, args, deadline)
+        self.assertEqual(session.calls, [('inventory_menu', {})] * len(invalid))
 
     def test_object_save_alias_uses_the_same_owned_save_contract_without_extra_mutation(self):
         req={'action':'save_game','saveTag':'audit-empty','scope':'owned-disposable-profile'}
