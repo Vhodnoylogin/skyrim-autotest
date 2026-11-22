@@ -18,6 +18,10 @@ source. Build the native test with `tests/native/se_photography_observer.cpp`
 and the same SDK companion and include directories. Keep the downloaded SDK,
 runtime libraries, binaries and generated configuration outside Git.
 
+For a photo order, use the [strict DevBench capture build and Open Shaders
+candidate](photography-se-capture.md). Frame-only orders can use the pinned
+camera and World Observer composition without an image capture provider.
+
 Use an SE World Observer build that returns `rootIdentity.sampledRootToken`
 for third-person references and nodes. The 0.3.1 SE candidate from
 [Skyrim World Observer](https://github.com/Vhodnoylogin/skyrim-world-observer/tree/84a1c4e016534171e29abbd7e89385304b1cb692)
@@ -55,6 +59,12 @@ comparison framing. Its original projection and pose stay fixed throughout the
 comparison group. The game camera restore checks the original world, backend,
 point of view, state ID and UI state.
 
+To frame or photograph the existing player, supply
+`"actor":{"reference":"0x00000014","base":"0x00000007"}` if the observed
+base is `0x00000007`. The executor verifies the actual base and retains the
+same native handle and world generation. This also works for the readback
+operations. The fixture mutation operations require a created NPC tag.
+
 Choose the bones and tolerances appropriate to the actual claim. For a body
 comparison include relevant limb and trunk nodes in addition to the root.
 Before and after a capture, the executor requests them together from the pinned
@@ -75,4 +85,4 @@ original PNG through Polygon. Verify the projection, relevant named limb nodes,
 capture resolution without scaling, visible content without HUD, and camera and
 environment restoration. Current checks use the native build and synthetic
 provider responses. They establish neither the live composition nor the
-availability of a compatible original capture provider.
+registration or rendering in the actual game.

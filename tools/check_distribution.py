@@ -62,6 +62,8 @@ def main():
            [sys.executable, str(portable/'tools/apply_devbench_136_hit_witness.py'), '--help'])
     verify('portable-combined-se-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_se_combined.py'), '--help'])
+    verify('portable-capture-event-recipe-unrelated-cwd',
+           [sys.executable, str(portable/'tools/apply_devbench_136_capture_events.py'), '--help'])
     for source in ('native/examples/OwnedSnapshotExample.cpp', 'native/photography/SEPhotographyObserver.cpp'):
         if hashlib.sha256((portable/source).read_bytes()).hexdigest() != manifest['sourceFiles'][source]:
             raise RuntimeError('Portable observer source missing or changed: ' + source)

@@ -75,9 +75,32 @@ def _capture(backend, game, provider, pin):
     return inspect_extension._module(backend, game, pin)
 
 
+def _open_shaders_sdr(backend):
+    rows = backend.call('openshaders.feature', {'action': 'list'})
+    if (type(rows) is not list or len(rows) > 512
+            or any(type(row) is not dict or type(row.get('shortName')) is not str for row in rows)):
+        raise ValueError('Open Shaders feature state is unavailable')
+    features = {row['shortName']: row for row in rows}
+    if len(features) != len(rows):
+        raise ValueError('Open Shaders feature state is ambiguous')
+    for name in ('Screenshot', 'HDRDisplay'):
+        feature = features.get(name, {})
+        if feature.get('loaded') is not True or type(feature.get('version')) is not str or not feature['version']:
+            raise ValueError('Open Shaders SDR capture requires the loaded ' + name + ' feature')
+    if features.get('Upscaling', {}).get('loaded', False) is not False:
+        raise ValueError('The selected Open Shaders original capture requires disabled Upscaling')
+    hdr = backend.call('openshaders.feature', {'action': 'get', 'shortName': 'HDRDisplay'})
+    if type(hdr) is not dict or hdr.get('enableHDR') is not False or hdr.get('hdrAutoDetected') is not True:
+        raise ValueError('Open Shaders capture requires SDR and settled display detection')
+    return {'Screenshot': features['Screenshot']['version'], 'HDRDisplay': features['HDRDisplay']['version'],
+            'enableHDR': False, 'hdrAutoDetected': True, 'upscalingLoaded': False}
+
+
 def qualify(session, policy, capture_provider, deadline):
     """Bind the declared providers to the common gameplay epoch before fixture actions."""
     from .platform import Backend
+    from .runner import request
+    from .capture_events import validate_descriptor
 
     backend = Backend(session, deadline)
     state = session.state
@@ -90,7 +113,13 @@ def qualify(session, policy, capture_provider, deadline):
     camera_export = export(policy['readbackSha256'])
     camera = inspect_extension.admit(backend, camera_export, game, registry, [{}])
     observer = inspect_extension.admit(backend, policy['observer'], game, registry, [pose_query(policy)])
-    capture = _capture(backend, game, capture_provider, policy['capture']) if capture_provider else None
+    capture = None
+    renderer = None
+    if capture_provider:
+        validate_descriptor(request(context['port'], 'api/tools', timeout=min(3, backend.remaining())))
+        capture = _capture(backend, game, capture_provider, policy['capture'])
+        if capture_provider == 'openshaders':
+            renderer = _open_shaders_sdr(backend)
     readback, cursor = inspect_extension.snapshot(backend, camera_export, {}, game, context['worldGeneration'], camera)
     validate_snapshot(readback, '0x00000014')
     validate_camera(backend.call('camera', {'action': 'get'}), False)
@@ -99,6 +128,8 @@ def qualify(session, policy, capture_provider, deadline):
         raise ValueError('SE photography world or DevBench image changed during admission')
     result = {'context': context, 'camera': camera, 'observer': observer, 'devbench': devbench,
               'capture': capture, 'captureProvider': capture_provider, 'initialSample': readback['sample']}
+    if renderer is not None:
+        result['openShaders'] = renderer
     state['sePhotographyAdmission'] = result
     state.setdefault('testExtensionReadCursors', {})[_PROVIDER] = cursor
     session.save()

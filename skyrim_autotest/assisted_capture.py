@@ -123,12 +123,8 @@ def capture(folder, identifier, guard, call, say):
                 raise ValueError('Capture filename is not a single segment')
             # An explicit external outDir avoids MO2 virtual-path guessing.
             image = bundle / 'assisted' / 'manual' / name
-            if image.is_symlink() or not image.resolve().is_relative_to(bundle) or not image.is_file():
-                raise ValueError('Provider image missing from external output directory')
-            size = image.stat().st_size
-            if not 0 < size <= 32 * 1024 * 1024:
-                raise ValueError('Image file empty or exceeds 32 MiB bound')
-            data = image.read_bytes()
+            from .capture_artifact import read as read_artifact
+            data = read_artifact(image, bundle)
             info = image_info(data)
             guard()
             report.update(status='file_verified', image=str(image), bytes=len(data),

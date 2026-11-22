@@ -6,6 +6,7 @@ import struct
 import zlib
 
 from .assisted_capture import image_info
+from .capture_artifact import read as read_artifact
 
 
 def thumbnail(data,width=240,height=135):
@@ -75,7 +76,11 @@ def write(session):
         record=s['photos'].get(item['id'],{});row={**item,'cell':i+1,'status':record.get('status','not_run')}
         if record.get('status')=='verified':
             from pathlib import Path
-            data=Path(record['image']).read_bytes()
+            folder=session.dir/'photography-artifacts'
+            expected=folder/'photography'/'original'/(item['id']+'.png')
+            if Path(record['image']).absolute()!=expected.absolute():
+                raise ValueError('Original photo path changed before indexing')
+            data=read_artifact(expected,folder)
             if hashlib.sha256(data).hexdigest()!=record['sha256']:raise ValueError('Original photo changed before index')
             thumb=thumbnail(data);x=(i%cols)*tile_w;y=(i//cols)*tile_h
             for dy in range(tile_h):

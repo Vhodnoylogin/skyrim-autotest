@@ -1,0 +1,86 @@
+# Strict original PNG capture for Skyrim SE
+
+Paired SE photography requires the captured PNG, the renderer's `capture.ready`
+event and the corresponding DevBench `capture.saved` event. Autotest chooses a
+per-capture request token, retains the contiguous event interval, and verifies
+the expected cell, request identity, renderer frame, HUD flag, dimensions and
+file size. It hashes the original PNG after a bounded read of the stable file.
+DevBench's completion `frame` and the renderer's `renderFrame` are distinct.
+Camera and skeleton samples bracket the capture. Matching observations do not
+identify the exact animation state in that render pass.
+
+## Prepare the DevBench host
+
+Apply the following recipe to the official [pinned DevBench 1.36 source](devbench-136-arraydecode.md)
+in an external working tree. If using other compatible recipes, each must
+preserve the pinned `src/Capture.cpp` before applying this one.
+
+```powershell
+python tools/apply_devbench_136_capture_events.py --source '<build>/source'
+python tools/apply_devbench_136_capture_events.py --source '<build>/source' --apply
+```
+
+Build the host with the pinned toolchain and pin the output DLL in the SE
+photography policy. The patch adds `requireProviderEvent:true` for an explicit
+registered single-shot provider. It retains a matching early event while
+the writer closes the output and requires both the event and the closed file.
+DevBench's normal capture polling and native screenshot behavior remain
+available to their existing callers. Autotest checks the strict property in the
+actual DevBench schema before starting photo actions.
+
+## Acquire an SE renderer candidate
+
+Use the [Open Shaders 2.22.1 release](https://github.com/alandtse/open-shaders/releases/tag/v2.22.1),
+source `5eb8662ec232f2ffa6ae179fe33d3c39fde1c2a4`. Obtain the two official
+archives separately. Preserve their package paths and verify their hashes
+before selecting them in an isolated test profile.
+
+| Asset | SHA-256 |
+| --- | --- |
+| `CommunityShaders-2026-11-17T11-46Z.7z` | `43d5b38dc91527e343485a65ba5609a1f54e6adb57c907d536d5d709408c37dc` |
+| `HDR.Display-2026-11-17T11-46Z.7z` | `a611c28f8f5f69ae88544b0ea79dca69dbffdb92251ce548ef99d6f627c6eb1f` |
+| Core `SKSE/Plugins/CommunityShaders.dll` | `9e7b11e183079ff30093708395453c0c466b56e5f8087aba61cac94dab86bcf4` |
+
+The provider key is `openshaders`. The descriptor in this exact DLL expands its
+brand to `Open Shaders`, giving canonical descriptor SHA-256
+`ddcecdec1cf02f43505d2505ff814cdcf968b8901afccb126d499dc3a91575e4`.
+Verify the actual registration at runtime. The descriptor's text describes
+an older HDR-only restriction. The [pinned screenshot implementation](https://github.com/alandtse/open-shaders/blob/5eb8662ec232f2ffa6ae179fe33d3c39fde1c2a4/src/Features/ScreenshotFeature.cpp)
+also reads the clean SDR scene if the UI-start hook has supplied it.
+Retain the Screenshot feature from the core package. The
+[HDR Display feature](https://github.com/alandtse/open-shaders/blob/5eb8662ec232f2ffa6ae179fe33d3c39fde1c2a4/src/Features/HDRDisplay.cpp)
+installs that hook and can stay loaded with HDR output disabled. In the reviewed
+renderer user settings use the `HDR Display` object with `enableHDR:false` and
+`hdrAutoDetected:true`. Keep Upscaling out of this exact composition. Use
+`General` → `Enable Disk Cache:false` for the disposable profile to avoid
+writing a persistent shader cache. Pin the winning renderer settings alongside
+the renderer DLL and feature payloads. Before the order starts, Autotest reads
+the loaded Screenshot and HDR Display features, confirms inactive Upscaling,
+and checks the actual HDR Display settings through Open Shaders' read tools.
+
+Use the matching Address Library for Skyrim 1.7.104.0. On flat Skyrim this
+Open Shaders release also requires `EngineFixes.dll` to load its renderer hooks.
+The [official Engine Fixes 1.7.104 artifact](https://github.com/aers/EngineFixesSkyrim64/actions/runs/33271374296)
+from commit `b289e3deae71ce3915bb19c5faeeda8bf6c6a25c` is the FOMOD artifact
+`9720260297`, archive SHA-256
+`300054ad86c0562e537f14d46eddb6c97eee9e90f326c60b5ea694ea5806296b`.
+Select the 1.7.104 AE plugin and the FOMOD's required common files. The
+selected DLL SHA-256 is `a7769e73c432af84f297ed0fa0227a99ccbe245e5863bc67b74ad3c09269b6a3`.
+Acquire these tools independently. Their files stay outside Autotest Git and
+its release archives.
+
+The [renderer source](https://github.com/alandtse/open-shaders/blob/5eb8662ec232f2ffa6ae179fe33d3c39fde1c2a4/src/Features/Upscaling/Streamline.cpp)
+can change the Skyrim NVIDIA driver profile during flat startup if a stored
+DLSSG setting is nonzero. Verify the actual setting before using that stock
+renderer for an isolated test. A nonzero setting needs a deliberate deployment
+choice because normal MO2 file restoration does not restore NVIDIA DRS.
+
+## Qualify the file provenance
+
+The planned proof uses full-size SDR PNGs, with no `subrect` or scale request.
+Check the actual accepted `capture.ready` event and file. Inspect an original
+for the expected gameplay scene, source viewport and HUD exclusion. A fallback
+or unverifiable result remains unavailable. Check that the paired observations
+address the same actor in the owned world and that the camera and environment
+restore at exit. Request a gameplay window through Polygon for each claimed
+runtime.

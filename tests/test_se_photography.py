@@ -53,6 +53,8 @@ class SEPhotographyTests(unittest.TestCase):
         self.deadline = time.monotonic() + 15
         self.guard = patch.object(Backend, 'guard_world', return_value=[]).start()
         self.pin = patch.object(inspect_extension, '_module', side_effect=lambda b, game, pin: dict(pin)).start()
+        self.discover = patch('skyrim_autotest.runner.request', return_value={'tools': [
+            {'name': 'capture', 'inputSchema': {'properties': {'requireProviderEvent': {'type': 'boolean'}}}}]}).start()
         self.addCleanup(patch.stopall)
 
     def reply(self, tool, args, **_):
@@ -119,6 +121,30 @@ class SEPhotographyTests(unittest.TestCase):
         self.assertNotIn(('camera', {'action': 'freecam'}), [call.args for call in self.session.tool.call_args_list])
         captures = [call.args[1] for call in self.session.tool.call_args_list if call.args[0] == 'capture']
         self.assertEqual(captures, [{'kind': 'extensions'}])
+
+    def test_unpatched_host_refuses_strict_photo_but_allows_framing(self):
+        self.discover.return_value = {'tools': [{'name': 'capture', 'inputSchema': {'properties': {}}}]}
+        with self.assertRaisesRegex(ValueError, 'strict provider-event completion'):
+            se_photography.qualify(self.session, self.policy, 'synthetic', self.deadline)
+        se_photography.qualify(self.session, self.policy, None, self.deadline)
+        self.assertIsNone(self.session.state['sePhotographyAdmission']['captureProvider'])
+
+    def test_open_shaders_requires_active_screenshot_hooks_and_sdr_before_capture(self):
+        screenshot = {'shortName': 'Screenshot', 'loaded': True, 'version': '1-4-1'}
+        hdr = {'shortName': 'HDRDisplay', 'loaded': True, 'version': '1-6-0'}
+        upscaling = {'shortName': 'Upscaling', 'loaded': False, 'version': ''}
+        settings = {'enableHDR': False, 'hdrAutoDetected': True}
+        backend = SimpleNamespace(call=Mock(side_effect=[[screenshot, hdr, upscaling], settings]))
+        self.assertEqual(se_photography._open_shaders_sdr(backend)['HDRDisplay'], '1-6-0')
+        backend.call.side_effect = [[screenshot, {**hdr, 'loaded': False}]]
+        with self.assertRaisesRegex(ValueError, 'loaded HDRDisplay'):
+            se_photography._open_shaders_sdr(backend)
+        backend.call.side_effect = [[screenshot, hdr, {**upscaling, 'loaded': True}]]
+        with self.assertRaisesRegex(ValueError, 'disabled Upscaling'):
+            se_photography._open_shaders_sdr(backend)
+        backend.call.side_effect = [[screenshot, hdr], {**settings, 'enableHDR': True}]
+        with self.assertRaisesRegex(ValueError, 'requires SDR'):
+            se_photography._open_shaders_sdr(backend)
 
     def test_owned_camera_cannot_be_restored_through_a_different_world(self):
         se_photography.qualify(self.session, self.policy, None, self.deadline)

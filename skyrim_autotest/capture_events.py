@@ -1,0 +1,81 @@
+"""Bind a strict original PNG to its provider event and the owned request."""
+import re
+import secrets
+
+from .actor_domain import form
+from .scenarios import json_equal
+
+
+_TOPICS = {'capture.ready', 'capture.saved', 'capture.abandoned'}
+
+
+def validate_descriptor(registry):
+    tools = registry.get('tools') if type(registry) is dict else None
+    rows = [row for row in tools if type(row) is dict and row.get('name') == 'capture'] if type(tools) is list else []
+    schema = rows[0].get('inputSchema') if len(rows) == 1 else None
+    props = schema.get('properties') if type(schema) is dict else None
+    if (type(props) is not dict or type(props.get('requireProviderEvent')) is not dict
+            or props['requireProviderEvent'].get('type') != 'boolean'):
+        raise ValueError('DevBench capture does not declare strict provider-event completion')
+
+
+def _cursor(state):
+    transition = state.get('ownedLoadTransition') or state.get('initialWorldTransition') or {}
+    cursor = transition.get('cursor')
+    if type(cursor) is not int or cursor < 0:
+        raise ValueError('Capture needs the contiguous owned world event cursor')
+    return cursor
+
+
+def begin(backend, checkpoint, cell):
+    backend.guard_world()
+    state = backend.s.state
+    return {'checkpointId': checkpoint, 'runId': secrets.randbelow(2**31 - 1) + 1, 'cursor': _cursor(state),
+            'port': state['port'], 'game': dict(state['game']), 'worldGeneration': state['ownedWorldGeneration'],
+            'expectedCellFormID': int(form(cell), 16)}
+
+
+def _request_id(value, intent):
+    prefix = f'{intent["checkpointId"]}#{intent["runId"]}#'
+    if type(value) is not str or not value.startswith(prefix):
+        return False
+    serial = value[len(prefix):]
+    return re.fullmatch(r'(?:0|[1-9][0-9]{0,19})', serial) is not None and int(serial) < 2**64
+
+
+def finish(backend, intent):
+    batch = backend.guard_world()
+    state = backend.s.state
+    end = _cursor(state)
+    if any(state.get(key) != intent[key] for key in ('game', 'port')):
+        raise ValueError('Capture lost the owned game or endpoint')
+    if state.get('ownedWorldGeneration') != intent['worldGeneration']:
+        raise ValueError('Capture crossed an owned world transition')
+    baseline = intent['cursor']
+    if (type(batch) is not list or end != baseline + len(batch)
+            or any(type(row) is not dict or row.get('seq') != baseline + index
+                   for index, row in enumerate(batch, 1))):
+        raise ValueError('Capture event interval is incomplete')
+    rows = [row for row in batch if row.get('topic') in _TOPICS and type(row.get('data')) is dict
+            and _request_id(row['data'].get('requestId'), intent)]
+    return {'cursorBefore': baseline, 'cursorAfter': end, 'matchingEvents': rows}
+
+
+def verify(intent, window, receipt, image):
+    """Require one renderer completion followed by its matching DevBench receipt."""
+    request = receipt.get('requestId')
+    if (not _request_id(request, intent) or type(receipt.get('runId')) is not int
+            or receipt['runId'] != intent['runId'] or receipt.get('readyBy') != 'event'
+            or type(receipt.get('cellFormID')) is not int or receipt['cellFormID'] != intent['expectedCellFormID']):
+        raise ValueError('Capture receipt does not bind the owned request and expected scene')
+    rows = window['matchingEvents']
+    if [row['topic'] for row in rows] != ['capture.ready', 'capture.saved']:
+        raise ValueError('Expected exactly one provider readiness event followed by one saved capture receipt')
+    ready, saved = (row['data'] for row in rows)
+    if (ready.get('requestId') != request or ready.get('ok') is not True or ready.get('uiExcluded') is not True
+            or type(ready.get('renderFrame')) is not int or not 0 < ready['renderFrame'] < 2**64
+            or any(type(ready.get(key)) is not int or ready[key] != image[key] for key in ('width', 'height'))
+            or not json_equal(saved, receipt)):
+        raise ValueError('Renderer frame, HUD state, dimensions or saved event do not match the original capture')
+    return {'renderFrame': ready['renderFrame'], 'readySequence': rows[0]['seq'], 'savedSequence': rows[1]['seq'],
+            'source': 'registered provider readiness event and owned DevBench capture receipt'}

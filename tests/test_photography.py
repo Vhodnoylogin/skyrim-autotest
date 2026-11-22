@@ -15,6 +15,7 @@ SPEC={'referenceTag':'sample-npc'}
 BASE={'plugin':'fixture.esp','localId':'1234'}
 REF='0xFF001001'
 INC={'sessionId':'session','loadGeneration':1,'runtimeHandle':42}
+PLAYER={'reference':'0x00000014','base':'0x00000007'}
 
 
 def png(width=1920,height=1080):
@@ -33,6 +34,7 @@ class Session:
 class Backend:
     def __init__(self,path):
         self.s=Session(path);self.calls=[];self.failure=None;self.width=1920
+        self.capture_events=[]
         self.n={'protocol':'photography-readback/1','phase':'skse_main_thread_task','freezeTime':False,'ui':{'paused':False,'menusVisible':True,'blockingMenu':False},
                 'actor':{'reference':REF,'runtimeHandle':42,'restrained':True,'aiEnabled':True,'collisionsEnabled':True,
                          'position':[0.,0.,0.],'angles':[0.,0.,0.],'bound':{'center':[0.,0.,100.],'radius':100.}},
@@ -41,7 +43,11 @@ class Backend:
                           'projectedBoundCorners':[{'projected':True,'uvDepth':[.5,.5,1.]} for _ in range(8)]}}
         self.camera={'freeCam':True,'freeCamOwned':True,'freeCamBackend':'vr-state','camAngles':'freeCameraState',
                      'stateId':3,'camX':0.,'camY':1000.,'camZ':100.,'camPitch':0.,'camYaw':3.141592653589793}
-    def guard_world(self):pass
+    def guard_world(self):
+        events,self.capture_events=self.capture_events,[]
+        if events:
+            self.s.state['initialWorldTransition']['cursor']=events[-1]['seq']
+        return events
     def remaining(self):return 20
     def pause(self,v):pass
     def resolve(self,v):return '0x01001234'
@@ -66,9 +72,18 @@ class Backend:
         if tool=='capture':
             path=Path(args['outDir'])/'photography/original'/(args['checkpointId']+'.png');path.parent.mkdir(parents=True,exist_ok=True)
             data=png(self.width);path.write_bytes(data)
-            return {'ok':True,'provider':'provider','uiExcluded':True,'inconclusive':False,
-                    'degraded':[],'sceneMismatch':False,'path':str(path),'kind':'screenshot',
-                    'checkpointId':args['checkpointId'],'requestId':args['checkpointId']+'#0#1','bytes':len(data)}
+            receipt={'ok':True,'provider':'provider','uiExcluded':True,'inconclusive':False,
+                     'degraded':[],'sceneMismatch':False,'path':str(path),'kind':'screenshot',
+                     'checkpointId':args['checkpointId'],'requestId':args['checkpointId']+'#0#1','bytes':len(data)}
+            if args.get('requireProviderEvent'):
+                window=self.s.state['initialWorldTransition']['cursor']
+                receipt.update(requestId=f"{args['checkpointId']}#{args['runId']}#0",runId=args['runId'],readyBy='event',
+                               cellFormID=0x00123456,width=self.width,height=1080)
+                ready={'ok':True,'requestId':receipt['requestId'],'uiExcluded':True,
+                       'width':self.width,'height':1080,'renderFrame':402}
+                self.capture_events=[{'seq':window+1,'topic':'capture.ready','data':ready},
+                                     {'seq':window+2,'topic':'capture.saved','data':copy.deepcopy(receipt)}]
+            return receipt
         raise AssertionError(tool)
 
 
@@ -129,29 +144,50 @@ class PhotographyTests(unittest.TestCase):
         self.assertEqual(result['artifact']['morphsAfter'],{'Ear':.9})
         self.assertFalse(any(c[0]=='pap' for c in self.b.calls))
 
-    def test_confirmed_flat_camera_and_pose_bracket_are_used_for_an_original(self):
+    def test_confirmed_flat_camera_and_pose_bracket_original_of_the_existing_player(self):
         from skyrim_autotest import photography_pose, se_photography
-        self.b.s.state.update(gameEdition='se',sePhotographyAdmission={'context':{'worldGeneration':1}})
+        self.b.s.state.update(gameEdition='se',sePhotographyAdmission={'context':{'worldGeneration':1}},
+                              game={'pid':7,'birth':9},ownedWorldGeneration=1,port=9000,
+                              initialWorldTransition={'cursor':50})
         config_value={**config.P.value['photography'],'seReadback':{'pose':{},'capture':{}}}
         self.b.camera.update(freeCam=False,freeCamOwned=False,freeCamBackend='engine',
                              orbit={'on':False},pov='third',stateId=13)
         state=p.state(self.b)
         del state['initialCamera']
+        state['actors'].clear()
         state['groups'].clear()
+        self.req['actor']=PLAYER
+        self.anchor.return_value=INC,{'baseForm':PLAYER['base'],'loaded3D':True},{}
         poses=[{'ordinal':number} for number in range(1,5)]
         with (patch.object(p,'enabled',return_value=config_value), patch.object(p,'native',return_value=self.b.n),
               patch.object(se_photography,'pose',side_effect=poses),
               patch.object(photography_pose,'matches',return_value=True),
               patch.object(se_photography,'capture_binding') as capture_binding,
               patch.object(se_photography,'validate_owned_camera')):
-            self.assertTrue(p.frame(self.b,{'actor':SPEC,'framing':self.f})['camera']['target']['inFrame'])
+            self.assertTrue(p.frame(self.b,{'actor':PLAYER,'framing':self.f})['camera']['target']['inFrame'])
             photo=p.photo(self.b,self.req)
             self.assertEqual(photo['artifact']['poseBefore'],poses[2])
             self.assertEqual(photo['artifact']['poseAfter'],poses[3])
             self.assertEqual(capture_binding.call_count,2)
+            self.assertEqual(photo['artifact']['rendererEvidence']['renderFrame'],402)
+            self.assertEqual(photo['artifact']['actorSelector'],PLAYER)
+            self.assertEqual(state['actors'],{})
             self.assertTrue(p.restore(self.b)['camera']['restored'])
         self.assertEqual([args for tool,args in self.b.calls if tool=='camera' and args['action']=='freecam'],
                          [{'action':'freecam','on':True},{'action':'freecam','on':False}])
+
+    def test_existing_player_requires_exact_base_and_incarnation_and_cannot_mutate(self):
+        self.anchor.return_value=INC,{'baseForm':PLAYER['base'],'loaded3D':True},{}
+        player,_,_=p.actor(self.b,PLAYER)
+        self.assertEqual(player['reference'],PLAYER['reference'])
+        self.anchor.return_value={**INC,'runtimeHandle':99},{'baseForm':PLAYER['base'],'loaded3D':True},{}
+        with self.assertRaisesRegex(ValueError,'incarnation'):
+            p.actor(self.b,PLAYER)
+        with self.assertRaisesRegex(ValueError,'pinned base changed'):
+            p.actor(self.b,{**PLAYER,'base':'0x00000008'})
+        with self.assertRaisesRegex(ValueError,'exact fixture tag'):
+            p.perform(self.b,{'action':'update_fixture_body_model','actor':PLAYER})
+        self.assertFalse(any(call[0]=='pap' for call in self.b.calls))
 
     def test_changed_baseline_camera_stops_before_capture(self):
         p.state(self.b)['groups']['pair']['signature']['worldToCam'][0]=1.

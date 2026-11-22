@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import time
 
-from .actor_domain import anchor, base_state, bounded, form, returned_form
+from .actor_domain import actor_spec, anchor, base_state, bounded, form, returned_form
 from .actor_scene import selector
 
 ACTIONS = {'create_fixture_actor', 'configure_fixture_actor', 'set_fixture_body_morphs',
@@ -64,10 +64,19 @@ def morph_name(value):
         raise ValueError('Invalid morph/key name')
 
 
-def actor_selector(value):
-    if not isinstance(value, dict) or set(value) != {'referenceTag'}:
-        raise ValueError('Photography actor requires exact referenceTag')
-    name(value['referenceTag'])
+def actor_selector(value, *, allow_player=False):
+    if isinstance(value, dict) and set(value) == {'referenceTag'}:
+        return {'referenceTag': name(value['referenceTag'])}
+    if allow_player and isinstance(value, dict) and set(value) == {'reference','base'}:
+        player = actor_spec(value)
+        if player['reference'] == '0x00000014':
+            return player
+    raise ValueError('Photography actor requires an exact fixture tag or the player reference and pinned base for observation')
+
+
+def actor_key(spec):
+    selected = actor_selector(spec, allow_player=True)
+    return selected.get('referenceTag') or selected['reference'] + ':' + selected['base']
 
 
 def validate(operation, req):
@@ -89,7 +98,8 @@ def validate(operation, req):
         'fixture-body-morphs': {'observation','actor','key','morphs'},
     }[kind]
     if set(req) != fields: raise ValueError('Unsupported/missing photography fields')
-    if 'actor' in req: actor_selector(req['actor'])
+    if 'actor' in req:
+        actor_selector(req['actor'], allow_player=kind in READS | {'frame_fixture_actor', 'capture_fixture_photo'})
     if 'scope' in req and req['scope'] != 'owned-disposable-profile': raise ValueError('Disposable scope required')
     if 'key' in req: morph_name(req['key'])
     if kind == 'create_fixture_actor':
@@ -195,11 +205,23 @@ def save(b):
 
 
 def actor(b,spec):
-    enabled(b);actor_selector(spec);entry=state(b)['actors'].get(spec['referenceTag'])
-    if not entry or entry.get('status')!='created':raise ValueError('Tagged NPC creation unavailable or uncertain')
-    ident,row,raw=anchor(b,entry['reference'])
+    enabled(b)
+    subject = actor_selector(spec, allow_player=True)
+    s = state(b)
+    if 'referenceTag' in subject:
+        entry=s['actors'].get(subject['referenceTag'])
+        if not entry or entry.get('status')!='created':raise ValueError('Tagged NPC creation unavailable or uncertain')
+        ident,row,raw=anchor(b,entry['reference'])
+    else:
+        ident,row,raw=anchor(b,subject['reference'])
+        entry=s.get('observedPlayer') or {**subject,'incarnation':ident,'status':'observed'}
+        if any(entry.get(field)!=subject[field] for field in ('reference','base')):
+            raise ValueError('Observed player reference or pinned base changed')
     if ident!=entry['incarnation'] or form(row.get('baseForm'))!=entry['base'] or row['loaded3D'] is not True:
-        raise ValueError('Tagged NPC base/incarnation changed or unloaded')
+        raise ValueError('Photography actor base/incarnation changed or unloaded')
+    if 'reference' in subject and 'observedPlayer' not in s:
+        s['observedPlayer']=entry
+        save(b)
     b.guard_world();return entry,row,raw
 
 
@@ -349,9 +371,10 @@ def frame(b,req):
     c=enabled(b);e,_,_=actor(b,req['actor']);n=native(b,e);s=state(b);f=req['framing'];group=f['comparisonGroup']
     from . import se_photography, photography_pose
     policy = c.get('seReadback')
+    subject_key = actor_key(req['actor'])
     previous=s['groups'].get(group)
     initial_pose = se_photography.pose(b, policy, e) if policy else None
-    if previous and (previous.get('status')!='framed' or previous['actorTag']!=req['actor']['referenceTag']
+    if previous and (previous.get('status')!='framed' or previous['actorTag']!=subject_key
                      or previous['framing']!=f or not same_pose(previous['actor'],n['actor'])):
         raise ValueError('Comparison group/actor pose changed; never reframe a changed variant')
     if previous and policy and not photography_pose.matches(previous.get('pose'), initial_pose, policy['pose']):
@@ -363,6 +386,7 @@ def frame(b,req):
             s['ownedCameraContext'] = copy.deepcopy(b.s.state['sePhotographyAdmission']['context'])
         elif prior.get('freeCam') is not False or prior.get('freeCamBackend')!='vr-state':
             raise ValueError('Known normal VR camera required')
+        s['cameraActor']=actor_selector(req['actor'],allow_player=True)
         s['initialCamera']=prior;s['initialUi']=copy.deepcopy(n['ui']);s['cameraStatus']='enabling';save(b)
         b.call('camera',{'action':'freecam','on':True})
         s['cameraStatus']='enabled';save(b)
@@ -377,7 +401,7 @@ def frame(b,req):
         centre=n['actor']['bound']['center'];angle=n['actor']['angles'][2]+math.radians(f['azimuthDegrees']);distance=c['distanceGameUnits']
         command={'action':'drive','x':centre[0]+math.sin(angle)*distance,'y':centre[1]+math.cos(angle)*distance,
                  'z':centre[2],'pitch':0.,'yaw':(angle+math.pi)%(2*math.pi)}
-        s['groups'][group]={'status':'driving','command':command,'actorTag':req['actor']['referenceTag'],
+        s['groups'][group]={'status':'driving','command':command,'actorTag':subject_key,
                             'framing':copy.deepcopy(f),'actor':copy.deepcopy(n['actor'])};save(b)
     b.call('camera',command)  # Once per requested framing; never retry a timeout.
     b.pause(.2);now=native(b,e);observed=b.call('camera',{'action':'get'})
@@ -410,12 +434,14 @@ def frame(b,req):
 
 
 def photo(b,req):
+    from . import capture_artifact, capture_events, photography_pose, se_photography
     c=enabled(b);s=state(b);photo_id=req['photoId']
     if c.get('seReadback') and 'capture' not in c['seReadback']:
         raise ValueError('SE fixture photography requires a pinned original capture provider')
     if photo_id in s['photos'] or len(s['photos'])>=c['maximumPhotos']:raise ValueError('Photo already attempted or limit reached; no replay')
     group=s['groups'].get(s.get('currentGroup'))
-    if not group or group.get('status')!='framed' or group['actorTag']!=req['actor']['referenceTag']:raise ValueError('Exact actor framing unavailable')
+    subject_key=actor_key(req['actor'])
+    if not group or group.get('status')!='framed' or group['actorTag']!=subject_key:raise ValueError('Exact actor framing unavailable')
     b.pause(req['settleSeconds']);before=measure(b,req['actor']);n=before['nativePhotography']
     declared=req['configuration'];key=declared.get('morphKey');expected=declared.get('expectedMorphs')
     names=list(expected) if expected is not None else declared.get('morphs', [])
@@ -426,7 +452,6 @@ def photo(b,req):
         not in_frame(n,group['framing']['marginFraction'])):raise ValueError('Fixed camera/actor framing changed')
     if not close_numbers(before['lighting']['sampledSceneLights'],group['lighting']['sampledSceneLights']):
         raise ValueError('Sampled scene light configuration changed before capture')
-    from . import se_photography, photography_pose
     policy=c.get('seReadback');pose_before=None
     if policy:
         e,_,_=actor(b,req['actor'])
@@ -435,34 +460,47 @@ def photo(b,req):
             raise ValueError('Sampled skeleton pose differs from the framed baseline before capture')
         se_photography.capture_binding(b,policy,c['captureProvider'])
         se_photography.validate_camera(b.call('camera',{'action':'get'}),True)
-    entry={'status':'capture_requested','actorTag':req['actor']['referenceTag'],'group':s['currentGroup'],
+    entry={'status':'capture_requested','actorTag':subject_key,'actorSelector':actor_selector(req['actor'],allow_player=True),'group':s['currentGroup'],
            'morphKey':key,'morphs':measured,'before':before,'at':time.time(),
            'runId':b.s.state['id'],'gameIdentity':copy.deepcopy(b.s.state.get('game')),
            'profile':b.s.state.get('profile'),'testProfileName':b.s.state.get('testProfileName')}
     if pose_before is not None:entry['poseBefore']=pose_before
     s['photos'][photo_id]=entry;save(b)
     folder=b.s.dir/'photography-artifacts';folder.mkdir(exist_ok=True)
+    intent = None
     try:
         expected_file=folder/'photography'/'original'/(photo_id+'.png')
-        if expected_file.exists():raise ValueError('Capture path already exists; never adopt or overwrite old pixels')
-        receipt=b.call('capture',{'kind':c['captureProvider'],'allowNative':False,'excludeUi':True,
+        capture_artifact.prepare_output(expected_file,folder)
+        capture_artifact.prepare_output(expected_file.with_suffix('.json'),folder)
+        capture_args={'kind':c['captureProvider'],'allowNative':False,'excludeUi':True,
             'checkpointId':photo_id,'recording':'photography','variant':'original','outDir':str(folder.resolve()),
-            'resolveRealPath':True,'timeoutMs':max(1,min(8000,int(b.remaining()*1000)))})
+            'resolveRealPath':True}
+        if policy:
+            intent = capture_events.begin(b, photo_id, before['cell'])
+            entry['captureIntent'] = intent
+            save(b)
+            capture_args.update(runId=intent['runId'],requireProviderEvent=True)
+        capture_args['timeoutMs']=max(1,min(8000,int(b.remaining()*1000)))
+        receipt=b.call('capture',capture_args)
         entry['receipt']=receipt;save(b)
+        if intent is not None:
+            entry['captureWindow']=capture_events.finish(b,intent)
+            save(b)
         if (receipt.get('ok') is not True or receipt.get('provider')!=c['captureProvider'] or receipt.get('uiExcluded') is not True or
             receipt.get('inconclusive') is not False or receipt.get('degraded') or receipt.get('sceneMismatch') is not False):
             raise ValueError('Original UI-excluded provider capture unavailable/degraded')
-        file=folder/'photography'/'original'/(photo_id+'.png')
-        if file.is_symlink() or not file.resolve().is_relative_to(folder.resolve()) or not file.is_file():raise ValueError('External original PNG unavailable')
-        if Path(receipt.get('path','')).resolve()!=file.resolve():raise ValueError('Provider returned a different capture path')
-        if file.stat().st_size>32*1024*1024:raise ValueError('Image exceeds bounded decoder')
-        data=file.read_bytes()
+        file=expected_file
+        reported = receipt.get('path')
+        if type(reported) is not str or not Path(reported).is_absolute() or Path(reported).resolve()!=file.resolve():
+            raise ValueError('Provider returned a different capture path')
+        data=capture_artifact.read(file,folder)
         entry.update(image=str(file),sha256=hashlib.sha256(data).hexdigest(),bytes=len(data));save(b)
         from .assisted_capture import image_info
         info=image_info(data)
         if info['format']!='png' or info['width']<req['minimumWidthPixels'] or info['height']<req['minimumHeightPixels']:raise ValueError('Original image resolution below request')
-        if policy:
+        if intent is not None:
             se_photography.validate_capture_receipt(receipt,photo_id,len(data),info)
+            entry['rendererEvidence']=capture_events.verify(intent,entry['captureWindow'],receipt,info)
         after=measure(b,req['actor']);final=read_morphs(b,req['actor'],key,names) if names else {};now=after['nativePhotography']
         if names:entry['morphsAfter']=final
         if (not close_numbers(final,measured,1e-6) or not same_pose(n['actor'],now['actor']) or
@@ -492,6 +530,11 @@ def photo(b,req):
                          'camera':{'matchesReadback':True},'target':{'inFrame':True},'hud':{'hidden':True}},
                 'artifact':copy.deepcopy(entry)}
     except Exception as error:
+        if intent is not None and 'receipt' not in entry:
+            try:
+                entry['captureWindow']=capture_events.finish(b,intent)
+            except (OSError, RuntimeError, ValueError) as observation_error:
+                entry['captureObservationError']=str(observation_error)
         entry.update(status='unavailable_or_uncertain',reason=str(error));save(b);raise
 
 
@@ -501,6 +544,7 @@ def perform(b,req):
     if action=='frame_fixture_actor':return frame(b,req)
     if action=='capture_fixture_photo':return photo(b,req)
     if action=='restore_fixture_photography_state':return restore(b)
+    actor_selector(req['actor'])
     mutations=state(b).setdefault('mutations',[])
     if any(v['status']!='completed' for v in mutations):raise ValueError('Prior NPC mutation uncertain; never replay or continue')
     intent={'status':'started','request':copy.deepcopy(req),'at':time.time()}
@@ -566,9 +610,12 @@ def restore(b):
         se_photography.validate_camera(final,False)
         if final.get('pov')!=s['initialCamera']['pov']:raise ValueError('SE photography did not restore the prior point of view')
     if final.get('freeCam') is not False or final.get('stateId')!=s['initialCamera']['stateId']:raise ValueError('Normal camera restoration failed')
-    first=next((v for v in s['actors'].values() if v.get('status')=='created'),None)
-    if not first:raise ValueError('No exact native actor for UI restoration readback')
-    observed=native(b,first)
+    if 'cameraActor' in s:
+        restore_actor,_,_=actor(b,s['cameraActor'])
+    else:
+        restore_actor=next((v for v in s['actors'].values() if v.get('status')=='created'),None)
+        if not restore_actor:raise ValueError('No exact native actor for UI restoration readback')
+    observed=native(b,restore_actor)
     if observed['ui']!=s['initialUi']:raise ValueError('UI state changed; photography does not toggle HUD/time/physics')
     s['cameraStatus']='restored';s['restorationReadback']=final;save(b)
     return {'camera':{'restored':True},'hud':{'restored':True}}
