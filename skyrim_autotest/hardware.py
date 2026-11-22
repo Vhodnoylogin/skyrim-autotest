@@ -14,6 +14,10 @@ _OWNER = uuid.uuid4().hex
 _SEQUENCES = {}
 
 
+class LeaseElapsed(TimeoutError):
+    """No active frame may be published after its original boot-clock deadline."""
+
+
 def tick_ms():
     if os.name == 'nt':
         import ctypes
@@ -53,19 +57,26 @@ def neutral():
     return frame
 
 
-def publish(frame):
+def publish(frame, *, hold_until_tick_ms=None):
     # Session.lock orders frame selection/lease updates. This lock also protects
     # the file transaction if independent callers publish on separate threads.
     with _PUBLISH_LOCK:
-        return _publish(frame)
+        return _publish(frame, hold_until_tick_ms)
 
 
-def _publish(frame):
+def _publish(frame, hold_until_tick_ms):
     owner=frame.setdefault('_owner', _OWNER)
     command=frame.setdefault('_command', uuid.uuid4().hex)
     if any(not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{32}',v) for v in (owner,command)):
         raise ValueError('Driver owner/command token must be32lowercase hex digits')
     tick=tick_ms()
+    lease = 5000
+    if hold_until_tick_ms is not None:
+        if type(hold_until_tick_ms) is not int:
+            raise ValueError('Driver hold deadline must be a boot-clock tick')
+        lease = min(lease, hold_until_tick_ms - tick)
+        if lease <= 0:
+            raise LeaseElapsed('Original driver input lease elapsed before publication')
     sequence=max(tick*1024,_SEQUENCES.get(owner,0)+1)
     # A recovered executor keeps the same owner but starts a fresh Python process.
     # The durable atomic file carries the last sequence across that handoff.
@@ -76,7 +87,7 @@ def _publish(frame):
                 sequence=max(sequence,int(previous[3])+1)
     except (OSError,UnicodeError,ValueError):pass
     if not 0<sequence<2**63:raise ValueError('Driver publication sequence outside domain')
-    values = ['SKYRIM_AUTOTEST',2,owner,sequence,tick,5000,command]
+    values = ['SKYRIM_AUTOTEST',2,owner,sequence,tick,lease,command]
     for role in ('hmd', 'left', 'right'):
         m = frame[role]['matrix']
         if len(m) != 12 or not all(math.isfinite(v) for v in m):
@@ -98,7 +109,7 @@ def _publish(frame):
             os.replace(temp, PATH)
             _SEQUENCES[owner]=sequence
             frame['_publication']={'version':2,'owner':owner,'sequence':sequence,'command':command,
-                                   'publishedTickMs':tick,'expiresTickMs':tick+5000}
+                                   'publishedTickMs':tick,'expiresTickMs':tick+lease}
             return frame['_publication']
         except PermissionError:
             if attempt == 39:
@@ -135,16 +146,20 @@ def acknowledgement(frame):
                 not expected['publishedTickMs']<=at<=now or not 0<=now-at<=2000 or
                 not now<until<=now+5000 or not 0<=roles<=7 or not 0<=errors<=7 or expired not in (0,1)):
             raise ValueError('Stale, foreign, expired or mismatched driver acknowledgement')
-        result.update(driverInstance=instance,sequence=sequence,command=command,rolesUpdated=roles,
+        result.update(driverInstance=instance,sequence=sequence,command=command,acknowledgedTickMs=at,rolesUpdated=roles,
                       errorRoles=errors,expired=bool(expired),acknowledgedByDriver=roles==7 and errors==0 and expired==0,
                       basis='Exact version/owner/command/sequence; driver submitted pose and successful component updates. Game consumption is separate.')
     except (OSError,UnicodeError,ValueError) as error:result['unavailableReason']=str(error)
     return result
 
 
+def active(frame):
+    return any(frame[role]['controller']['pressed'] or frame[role]['controller']['touched'] or
+               any(v for pair in frame[role]['controller']['axes'] for v in pair) for role in ('left','right'))
+
+
 def release(frame):
-    changed=any(frame[role]['controller']['pressed'] or frame[role]['controller']['touched'] or
-                any(v for pair in frame[role]['controller']['axes'] for v in pair) for role in ('left','right'))
+    changed = active(frame)
     for role in ('left', 'right'):
         frame[role]['controller'].update(pressed=0, touched=0, axes=[[0, 0] for _ in range(5)])
     if changed:frame['_command']=uuid.uuid4().hex

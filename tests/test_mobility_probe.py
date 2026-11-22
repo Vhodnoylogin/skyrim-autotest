@@ -1,10 +1,46 @@
+import copy
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from skyrim_autotest import bootstrap, mobility_probe, scenarios
+from skyrim_autotest.runner import Blocked
 
 
 class MobilityProbeTests(unittest.TestCase):
+    def test_physical_mobility_uses_fresh_coherent_samples_for_one_incarnation(self):
+        world = {'game': {'pid': 123, 'birth': 456}, 'runId': 'test', 'port': 9000, 'worldGeneration': 1}
+        snapshot = {'ok': True, 'phase': 'skse_main_thread_task', 'units': 'skyrim_engine_units', 'space': 'world',
+                    'observerVersion': '0.3.8', 'sessionId': 'known-observer', 'loadGeneration': 13,
+                    'producerMonotonicNs': 78, 'sampleId': 5,
+                    'refs': [{'status': 'available', 'baseForm': '0x00000007', 'cellForm': '0x00032AE7',
+                              'loaded3D': True, 'disabled': False, 'deleted': False, 'position': [1., 2., 3.],
+                              'identity': {'form': '0x00000014', 'loadGeneration': 13, 'runtimeHandle': 42}}]}
+        session = Mock()
+        with patch('skyrim_autotest.fixture_actors.owned_world', return_value=world):
+            collector = mobility_probe.PlayerMotion(session)
+            session.tool.return_value = snapshot
+            first = collector.read()
+            self.assertEqual(first['position'], [1., 2., 3.])
+            self.assertEqual(first['world'], world)
+            session.tool.assert_called_once()
+            self.assertEqual(session.tool.call_args.args,
+                             ('inspect', {'kind': 'world_observer', 'refs': ['0x00000014']}))
+            with self.assertRaisesRegex(Blocked, 'stale'):
+                collector.read()
+
+            after = copy.deepcopy(snapshot)
+            after.update(sampleId=6, producerMonotonicNs=79)
+            after['refs'][0]['position'] = [12., 22., 3.]
+            session.tool.return_value = after
+            self.assertEqual(collector.read()['position'], [12., 22., 3.])
+
+            wrong_player = copy.deepcopy(after)
+            wrong_player.update(sampleId=7, producerMonotonicNs=80)
+            wrong_player['refs'][0]['identity']['runtimeHandle'] = 43
+            session.tool.return_value = wrong_player
+            with self.assertRaisesRegex(Blocked, 'player or cell lifetime'):
+                collector.read()
+
     def test_activation_fixture_is_explicit_and_restores_actual_runtime_setting(self):
         state=False;calls=[]
         def papyrus(script,function,args):

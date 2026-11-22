@@ -83,11 +83,11 @@ class PublicationTests(unittest.TestCase):
             started=threading.Event()
             errors=[]
             publish=hardware.publish
-            def publishing(frame):
-                if threading.current_thread().name=='heartbeat':
+            def publishing(frame, **options):
+                if threading.current_thread().name=='heartbeat' and not hardware.active(frame):
                     entered.set()
                     if not release.wait(3):raise RuntimeError('Test heartbeat deadline')
-                return publish(frame)
+                return publish(frame, **options)
             def new_input():
                 started.set()
                 try:session.driver_tool({'action':'publish','frame':newer_frame,'holdSeconds':10})

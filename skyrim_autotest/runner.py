@@ -15,6 +15,7 @@ import argparse
 import copy
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -548,9 +549,13 @@ class Session:
                     self.state['heartbeat'] = time.time()
                     if self.state.get('hardwareFrame') and not self.state.get('restoringFiles') and not self.state.get('focusInputPaused'):
                         from . import hardware
-                        if hardware.tick_ms() >= self.state.get('hardwareHoldUntilTickMs', 0):
-                            hardware.release(self.state['hardwareFrame'])
-                        self.publish_hardware(self.state['hardwareFrame'])
+                        frame = self.state['hardwareFrame']
+                        until = self.state.get('hardwareHoldUntilTickMs', 0)
+                        try:
+                            self.publish_hardware(frame, hold_until_tick_ms=until if hardware.active(frame) else None)
+                        except hardware.LeaseElapsed:
+                            hardware.release(frame)
+                            self.publish_hardware(frame)
                     self.discover()
                     self.save()
         except Exception as error:
@@ -589,10 +594,7 @@ class Session:
         from . import hardware
         with self.lock:
             frame = self.state.get('hardwareFrame')
-            active = bool(frame and any(
-                frame[hand]['controller'].get('pressed') or frame[hand]['controller'].get('touched') or
-                any(any(axis) for axis in frame[hand]['controller'].get('axes', []))
-                for hand in ('left', 'right')))
+            active = bool(frame and hardware.active(frame))
             self.state['focusInputPaused'] = True
             if frame:
                 hardware.release(frame)
@@ -619,23 +621,27 @@ class Session:
         with self.lock:
             if action == 'status':
                 result = {'backend': 'physical-driver', 'published': bool(self.state.get('hardwareFrame')), 'holdUntil': self.state.get('hardwareHoldUntil')}
-                result.update(self.driver_acknowledgement())
             elif action == 'release':
-                hardware.release(self.state['hardwareFrame'])
+                frame = copy.deepcopy(self.state['hardwareFrame'])
+                hardware.release(frame)
+                self.publish_hardware(frame, new_command=True)
+                self.state['hardwareFrame'] = frame
                 self.state['hardwareHoldUntil'] = time.time()
                 self.state['hardwareHoldUntilTickMs'] = hardware.tick_ms()
-                self.publish_hardware(self.state['hardwareFrame'], new_command=True)
-                result = {'published': True, 'released': True, **self.driver_acknowledgement()}
+                result = {'published': True, 'released': True}
             elif action == 'publish':
                 if self.state.get('focusInputPaused'):
                     raise Blocked('Input publication paused while waiting for owned game focus')
                 frame = copy.deepcopy(args['frame'])
                 duration = args['holdSeconds']
-                self.publish_hardware(frame, new_command=True)
+                until = hardware.tick_ms() + math.ceil(duration * 1000)
+                wall_until = time.time() + duration
+                self.publish_hardware(frame, new_command=True,
+                                      hold_until_tick_ms=until if hardware.active(frame) else None)
                 self.state['hardwareFrame'] = frame
-                self.state['hardwareHoldUntil'] = time.time() + duration
-                self.state['hardwareHoldUntilTickMs'] = hardware.tick_ms()+int(duration*1000)
-                result = {'published': True, 'holdSeconds': duration, **self.driver_acknowledgement()}
+                self.state['hardwareHoldUntil'] = wall_until
+                self.state['hardwareHoldUntilTickMs'] = until
+                result = {'published': True, 'holdSeconds': duration}
             else:
                 raise ValueError('Unknown driver action')
             if action != 'status':
@@ -646,15 +652,20 @@ class Session:
                 from . import runner_monitor
                 atomic_json(self.dir / 'input-state.json',
                             runner_monitor.snapshot(self.state, self.heartbeat_error))
-                result['publication'] = copy.deepcopy(self.state['hardwareFrame'].get('_publication'))
+            result.update(self.driver_acknowledgement())
+            current_frame = self.state.get('hardwareFrame')
+            result['publication'] = copy.deepcopy((current_frame or {}).get('_publication'))
+            result['controlsNeutral'] = not hardware.active(current_frame) if current_frame else None
             self.log('driver', action=action, result=result,
                      frame=self.state.get('hardwareFrame') if action != 'status' else None)
             return result
 
-    def publish_hardware(self, frame, new_command=False):
+    def publish_hardware(self, frame, new_command=False, *, hold_until_tick_ms=None):
         from . import hardware
         frame['_owner']=self.state.setdefault('hardwareOwner',uuid.uuid4().hex)
         if new_command:frame['_command']=uuid.uuid4().hex
+        if hold_until_tick_ms is not None:
+            return hardware.publish(frame, hold_until_tick_ms=hold_until_tick_ms)
         return hardware.publish(frame)
 
     def driver_acknowledgement(self):
@@ -663,9 +674,11 @@ class Session:
         if result.get('driverInstance'):
             pid,birth=map(int,result['driverInstance'].split('-'))
             actual=native.identity(pid)
-            owned=[p['identity'] for p in self.state.get('owned',[]) if p['role']=='vr']
-            if actual not in owned or actual is None or actual['birth']!=birth:
-                result.update(acknowledgedByDriver=False,unavailableReason='Acknowledging driver is not an exact owned VR process')
+            from .vr_process_custody import active_owned
+            owned = [p['identity'] for p in active_owned(self) if p['role'] == 'vr']
+            if (actual is None or actual not in owned or actual['birth'] != birth
+                    or Path(actual['path']).name.casefold() != 'vrserver.exe'):
+                result.update(acknowledgedByDriver=False,unavailableReason='Acknowledging driver is not the exact active owned VR server')
         return result
 
     def invalidate_probe_reference(self, reason):
@@ -1678,7 +1691,7 @@ class Session:
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
-            'seMotionCapability', 'seMotionAttempts',
+            'seMotionCapability', 'seMotionAttempts', 'vrDriverQualification',
             'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired')
             if key in self.state)
         if outcomes is not None:
@@ -2150,6 +2163,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             qualify_engine_hit(session, scenario)
             from .se_motion import qualify_scenario as qualify_motion_hold
             qualify_motion_hold(session, scenario)
+            from .vr_control import qualify_probe as qualify_vr_driver
+            qualify_vr_driver(session, scenario)
             if photo_operations:
                 from .se_photography import require as qualify_se_photography
                 capture_provider = photography_config['captureProvider'] if 'capture_fixture_photo' in photo_operations else None

@@ -36,12 +36,25 @@ class ProtocolTests(unittest.TestCase):
     def test_valid_component_ack_from_foreign_process_is_not_accepted_by_session(self):
         path,frame=self.fixture();hardware.publish(frame);self.ack(path,frame)
         session=runner.Session(path.parent,{'hardwareFrame':frame,'owned':[]})
-        with patch('skyrim_autotest.native.identity',return_value={'pid':17,'birth':123,'path':'vrserver.exe'}):
+        identity = {'pid': 17, 'birth': 123, 'path': 'C:/SteamVR/bin/win64/vrserver.exe'}
+        with patch('skyrim_autotest.native.identity',return_value=identity):
             self.assertFalse(session.driver_acknowledgement()['acknowledgedByDriver'])
-        session.state['owned']=[{'role':'vr','identity':{'pid':17,'birth':123,'path':'vrserver.exe'}}]
+        session.state['owned']=[{'role':'vr','identity':identity}]
         with patch('skyrim_autotest.native.identity',return_value=session.state['owned'][0]['identity']):
             ack=session.driver_acknowledgement();self.assertTrue(ack['acknowledgedByDriver'])
             self.assertFalse(ack['gameConsumptionProven'])
+
+    def test_valid_component_ack_requires_active_vrserver_role(self):
+        path, frame = self.fixture()
+        hardware.publish(frame)
+        self.ack(path, frame)
+        server = {'pid': 17, 'birth': 123, 'path': 'C:/SteamVR/bin/win64/vrserver.exe'}
+        compositor = {**server, 'path': 'C:/SteamVR/bin/win64/vrcompositor.exe'}
+        session = runner.Session(path.parent, {'hardwareFrame': frame})
+        for actual, retired in ((compositor, []), (server, [{'identity': server}])):
+            with self.subTest(actual=actual, retired=retired), patch('skyrim_autotest.native.identity', return_value=actual):
+                session.state.update(owned=[{'role': 'vr', 'identity': actual}], vrProcessCustody={'retired': retired})
+                self.assertFalse(session.driver_acknowledgement()['acknowledgedByDriver'])
 
     def test_ack_is_bound_to_exact_publication_sequence_lease_and_start_tick(self):
         path,frame=self.fixture();hardware.publish(frame)

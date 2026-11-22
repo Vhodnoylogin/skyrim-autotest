@@ -1,4 +1,5 @@
 """Live hand integration probe; observations distinguish input from mod behavior."""
+from contextlib import contextmanager
 import copy
 import json
 import math
@@ -314,7 +315,8 @@ def execute(session, scenario):
             call['self'] = {'form': target}
         return session.tool('papyrus', call)['returned']
 
-    from . import native
+    from .vr_control import Control
+    controller = Control(session) if session.state.get('inputBackend') == 'driver' else None
     ensure_owned_focus(session, scenario, 'owned-game-focus')
     papyrus('Game', 'EnablePlayerControls', [True] * 8 + [0])
     time.sleep(.5)
@@ -351,15 +353,8 @@ def execute(session, scenario):
         record('HIGGS runtime fixture setting', {'name': name, 'before': previous, 'during': current, 'persisted': False})
 
     def start_pose(frame, duration=60000):
-        if session.state.get('inputBackend') == 'driver':
-            from . import hardware
-            with session.lock:
-                session.state['hardwareFrame'] = copy.deepcopy(frame)
-                session.state['hardwareHoldUntil'] = time.time() + duration / 1000
-                session.save()
-                hardware.publish(frame)
-            session.log('hardware-frame', frame=frame, durationMs=duration)
-            return
+        if controller:
+            return controller.publish(frame, 20)
         if session.state.get('vrControlToken'):
             stop_pose()
         last = copy.deepcopy(frame)
@@ -372,13 +367,6 @@ def execute(session, scenario):
         return result
 
     def stop_pose():
-        if session.state.get('inputBackend') == 'driver':
-            from . import hardware
-            with session.lock:
-                hardware.release(session.state['hardwareFrame'])
-                session.save()
-                hardware.publish(session.state['hardwareFrame'])
-            return
         token = session.state.get('vrControlToken')
         if token:
             session.tool('input', {'device': 'vrTrackedSet', 'action': 'stop', 'controlToken': token})
@@ -391,6 +379,19 @@ def execute(session, scenario):
                     return
                 time.sleep(.1)
             raise AssertionError('VR sequence did not restore controller indices')
+
+    @contextmanager
+    def posed(frame):
+        if controller:
+            with controller.scope():
+                start_pose(frame)
+                yield
+            return
+        try:
+            start_pose(frame)
+            yield
+        finally:
+            stop_pose()
 
     def pose(device, xyz):
         device['matrix'] = [1, 0, 0, xyz[0], 0, 1, 0, xyz[1], 0, 0, 1, xyz[2]]
@@ -405,8 +406,7 @@ def execute(session, scenario):
     pose(frame['right'], [.3, 1.2, -.35])
     for role in ('left', 'right'):
         frame[role]['controller'].update(pressed=0, touched=0, packetNumber=1000, axes=[[0, 0]] * 5)
-    start_pose(copy.deepcopy(frame))
-    try:
+    with posed(copy.deepcopy(frame)):
         time.sleep(2)
         guard_fixture_modal(session)
         present = papyrus('NetImmerse', 'HasNode', [{'form': '0x14'}, 'NPC R Hand [RHnd]', session.state['driverBackend'] != 'file'])
@@ -415,14 +415,11 @@ def execute(session, scenario):
         initial_nodes = node_position()
         initial_hand = initial_nodes['True']
         record('neutral hand pose', initial_nodes)
-    finally:
-        stop_pose()
     moved = copy.deepcopy(frame)
     moved['right']['matrix'][3] += .2
     moved['right']['controller']['packetNumber'] = 1100
     session.phase('prove-hand-movement', 60)
-    start_pose(copy.deepcopy(moved))
-    try:
+    with posed(copy.deepcopy(moved)):
         time.sleep(1)
         end = time.monotonic() + 5
         while True:
@@ -532,8 +529,6 @@ def execute(session, scenario):
         record('test object has loaded 3D', loaded_3d)
         session.log('object-position', form=ref, position=[papyrus('ObjectReference', 'GetPosition' + axis, target=ref) for axis in 'XYZ'])
         record('test object placed near hand', {'form': ref, 'hand': moved_hand, 'objectPosition': position})
-    finally:
-        stop_pose()
     gripping = copy.deepcopy(moved)
     button = scenario.get('button', 'grip')
     mask = {'grip': 4, 'trigger': 1 << 33}[button]
@@ -543,11 +538,10 @@ def execute(session, scenario):
     session.phase('prove-controller-grab', 60)
     ensure_owned_focus(session, scenario, 'owned-game-focus-before-grab')
     # Give the game a complete neutral interval before the tested rising edge.
-    start_pose(copy.deepcopy(moved))
-    time.sleep(.5)
-    guard_fixture_modal(session)
-    start_pose(copy.deepcopy(gripping))
-    try:
+    with posed(copy.deepcopy(moved)):
+        time.sleep(.5)
+        guard_fixture_modal(session)
+        start_pose(copy.deepcopy(gripping))
         session.log('grip-menus', result=session.tool('menu', {'action': 'list'}))
         end = time.monotonic() + 8
         held = None
@@ -584,14 +578,13 @@ def execute(session, scenario):
             if not isinstance(held, dict) or held.get('formId') != ref:
                 raise AssertionError('Owned reference did not remain held while button stayed down: ' + str(held))
             time.sleep(.1)
+        if controller:
+            controller.confirm_current()
         record('owned reference remains held with button down', held)
         if session.state.get('fault') == 'while-held':
             __import__('os')._exit(99)  # Guardian must recover with live input held.
-    finally:
-        stop_pose()
     session.phase('prove-controller-release', 60)
-    start_pose(copy.deepcopy(moved))
-    try:
+    with posed(copy.deepcopy(moved)):
         time.sleep(1)
         released = papyrus('HiggsVR', 'GetGrabbedObject', [False])
         if released is not None:
@@ -602,8 +595,6 @@ def execute(session, scenario):
             raise AssertionError('Released test reference is not in the loaded world; pickup/equip is not a drop')
         record('released reference remains in the loaded world', {'form': ref, 'loaded3D': dropped_3d})
         finish_probe_reference(session, scenario, papyrus, ref)
-    finally:
-        stop_pose()
     if body_distance < 5:
         raise AssertionError('Grip/release finished, but third-person hand movement remains unproved')
 

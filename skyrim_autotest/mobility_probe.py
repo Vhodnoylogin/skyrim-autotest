@@ -3,7 +3,7 @@ import copy
 import math
 import time
 
-from . import hardware, vr_probe
+from . import hardware, vr_control, vr_probe
 
 
 def tracked_xyz(device):
@@ -16,6 +16,60 @@ def tracked_xyz(device):
     if any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
         raise AssertionError('Game-observed pose is not finite')
     return values
+
+
+class PlayerMotion:
+    """Use atomic world samples for a single player's VR movement diagnostic."""
+
+    def __init__(self, session):
+        self.session = session
+        self.previous = None
+        self.world = None
+
+    def read(self):
+        from .fixture_actors import owned_world
+        from .platform import Backend
+        from .runner import Blocked
+        from .scenarios import result_type
+
+        b = Backend(self.session, time.monotonic() + 3)
+        world = owned_world(b)
+        value = b.call('inspect', {'kind': 'world_observer', 'refs': ['0x00000014']})
+        b.remaining()
+        refs = value.get('refs')
+        player = refs[0] if type(refs) is list and len(refs) == 1 and type(refs[0]) is dict else {}
+        ref = player.get('identity')
+        position = player.get('position')
+        cell = player.get('cellForm')
+        if (value.get('ok') is not True or value.get('phase') != 'skse_main_thread_task'
+                or value.get('units') != 'skyrim_engine_units' or value.get('space') != 'world'
+                or type(value.get('observerVersion')) is not str or not value['observerVersion']
+                or type(value.get('sessionId')) is not str or not value['sessionId']
+                or any(type(value.get(k)) is not int or value[k] <= 0
+                       for k in ('loadGeneration', 'sampleId', 'producerMonotonicNs'))
+                or player.get('status') != 'available' or player.get('loaded3D') is not True
+                or player.get('disabled') is not False or player.get('deleted') is not False
+                or player.get('baseForm') != '0x00000007'
+                or type(ref) is not dict or ref.get('form') != '0x00000014'
+                or type(ref.get('runtimeHandle')) is not int or ref['runtimeHandle'] <= 0
+                or type(ref.get('loadGeneration')) is not int or ref['loadGeneration'] != value['loadGeneration']
+                or type(cell) is not str or cell == '0x00000000' or len(cell) != 10
+                or not cell.startswith('0x') or any(c not in '0123456789ABCDEF' for c in cell[2:])
+                or type(position) is not list or len(position) != 3
+                or any(not result_type(axis, 'number') for axis in position)):
+            raise Blocked('Atomic VR movement observation is unavailable for the exact loaded player')
+        sample = {'observerVersion': value['observerVersion'], 'sessionId': value['sessionId'],
+                  'loadGeneration': value['loadGeneration'], 'sampleId': value['sampleId'],
+                  'producerMonotonicNs': value['producerMonotonicNs'], 'reference': ref['form'],
+                  'base': player['baseForm'], 'runtimeHandle': ref['runtimeHandle'],
+                  'cell': cell, 'position': position, 'world': world}
+        if self.previous is not None:
+            stable = ('observerVersion', 'sessionId', 'loadGeneration', 'reference', 'base', 'runtimeHandle', 'cell')
+            if (world != self.world or any(sample[k] != self.previous[k] for k in stable)
+                    or any(sample[k] <= self.previous[k] for k in ('sampleId', 'producerMonotonicNs'))):
+                raise Blocked('VR movement sample is stale or crossed the game, player or cell lifetime')
+        self.world, self.previous = world, sample
+        return sample
 
 
 def keyboard_hold(session, key, seconds, sample=None):
@@ -207,8 +261,15 @@ def execute(session, scenario):
     def observed():
         return session.tool('input', {'device': 'vrTrackedSet', 'action': 'observe'})['frame']
 
-    def publish(frame, seconds=6):
-        session.tool('driver', {'action': 'publish', 'holdSeconds': seconds, 'frame': frame})
+    controller = vr_control.Control(session)
+    from .api_contract import validate_observer_descriptor
+    extension = session.tool('inspect', {'kind': 'extensions'})
+    descriptor = validate_observer_descriptor(extension)
+    session.log('observer-api-qualified', descriptor=descriptor,
+                query={'kind': 'world_observer', 'refs': ['0x00000014']},
+                schemaSource='registered extension; host core inspect schema is separate')
+    motion = PlayerMotion(session)
+    initial_player = motion.read()
 
     record('mobility cell ready', True, scene)
     vr_probe.ensure_owned_focus(session, scenario, 'mobility-owned-focus')
@@ -220,14 +281,14 @@ def execute(session, scenario):
     session.log('mobility-input-capabilities', result=caps)
 
     frame = hardware.neutral()
-    publish(frame)
-    try:
+    with controller.scope():
+        controller.publish(frame, 6)
         time.sleep(1)
         before = observed()
         moved = copy.deepcopy(frame)
         moved['left']['matrix'][3] -= .2
         moved['right']['matrix'][3] += .2
-        publish(moved)
+        controller.publish(moved, 6)
         time.sleep(1)
         after = observed()
         for role in ('left', 'right'):
@@ -235,24 +296,23 @@ def execute(session, scenario):
             record('tracked ' + role + ' hand moves', .15 <= distance <= .3,
                    {'before': before[role], 'after': after[role], 'distanceMetres': distance,
                     'domain': 'game-accessed OpenVR tracking; not rendered skeleton proof'})
-    finally:
-        session.tool('driver', {'action': 'release'})
-    publish(frame)
-    try:
+    with controller.scope():
+        controller.publish(frame, 6)
         session.phase('mobility-controller-forward', 35)
-        start = position()
+        start = motion.read()
         forward = copy.deepcopy(frame)
         forward['left']['controller'].update(pressed=1 << 32, touched=1 << 32,
                                               axes=[[0, 1], [0, 0], [0, 0], [0, 0], [0, 0]])
-        publish(forward, 4)
+        publication = controller.publish(forward, 4)
         time.sleep(1.5)
-        end = position()
-        distance = math.dist(start[:2], end[:2])
-        record('controller forward movement', distance >= 10,
-               {'start': start, 'end': end, 'horizontalDistanceEngineUnits': distance,
-                'input': 'left Vive trackpad north pressed/touched; no teleport or scripted translation'})
-    finally:
-        session.tool('driver', {'action': 'release'})
+        end = motion.read()
+        during = controller.confirm_current()
+    distance = math.dist(start['position'][:2], end['position'][:2])
+    record('controller forward movement', distance >= 10,
+           {'start': start['position'], 'end': end['position'], 'horizontalDistanceEngineUnits': distance,
+            'worldSamples': [start, end], 'driverInput': publication, 'driverDuring': during,
+            'driverNeutral': controller.release_receipt,
+            'input': 'left Vive trackpad north pressed/touched; net displacement in one owned cell'})
 
     if scenario.get('keyboardDiagnostics', True):
         session.phase('mobility-keyboard-forward', 35)
@@ -276,38 +336,29 @@ def execute(session, scenario):
                 'input': 'one DevBench SPACE down/up, no scripted jump'})
 
     session.phase('mobility-controller-jump', 35)
-    start = position()
+    start = motion.read()
     jump = copy.deepcopy(frame)
     jump['right']['controller'].update(pressed=1 << 32, touched=1 << 32,
                                        axes=[[0, 1], [0, 0], [0, 0], [0, 0], [0, 0]])
     samples = []
-    publish(jump, 2)
-    try:
+    with controller.scope():
+        publication = controller.publish(jump, .6)
         time.sleep(.12)
-    finally:
-        session.tool('driver', {'action': 'release'})
     end_time = time.monotonic() + 1.2
     while time.monotonic() < end_time:
-        samples.append(position())
+        samples.append(motion.read())
         time.sleep(.05)
-    rise = max([p[2] for p in samples] + [start[2]]) - start[2]
+    rise = max([p['position'][2] for p in samples] + [start['position'][2]]) - start['position'][2]
     record('controller jump changes height', rise >= 5,
-           {'start': start, 'samples': samples, 'maxRiseEngineUnits': rise,
+           {'start': start['position'], 'samples': [p['position'] for p in samples], 'maxRiseEngineUnits': rise,
+            'worldSamples': [start, *samples], 'driverInput': publication, 'driverNeutral': controller.release_receipt,
             'input': 'one right Vive trackpad north press/release; binding candidate explicitly tested',
             'required': scenario.get('controllerJumpRequired', True)},
            required=scenario.get('controllerJumpRequired', True))
 
     if scenario.get('observer', True):
         session.phase('mobility-observer', 35)
-        from .api_contract import validate_observer_descriptor
-        extension = session.tool('inspect', {'kind': 'extensions'})
-        descriptor = validate_observer_descriptor(extension)
-        session.log('observer-api-qualified', descriptor=descriptor,
-                    query={'kind': 'world_observer', 'refs': ['0x14']},
-                    schemaSource='registered extension; host core inspect schema is separate')
-        value = session.tool('inspect', {'kind': 'world_observer', 'refs': ['0x14']})
-        record('mobility observer player available', value.get('ok') is True and
-               value.get('refs', [{}])[0].get('status') == 'available', value)
+        record('mobility observer player available', True, initial_player)
 
     session.phase('mobility-vanilla-pickup', 60)
     base = {'form': '0x0006F993'}
@@ -316,7 +367,6 @@ def execute(session, scenario):
     ref = placed.get('formId') if isinstance(placed, dict) else None
     if not isinstance(ref, str):
         raise AssertionError('Vanilla pickup fixture returned no exact reference')
-    publish(frame)
     recorder_started = False
     activation_fixture = ActivationHandFixture(papyrus, session.log)
     try:
@@ -368,7 +418,8 @@ def execute(session, scenario):
                 raise AssertionError('Loaded activation mapping changed before input; no press sent')
             activate = copy.deepcopy(frame)
             trackpad = activation_trackpad(binding, settings)
-            activate[binding['role']]['controller'].update(pressed=1 << binding['key'], touched=1 << binding['key'],
+            activate[binding['role']]['controller'].update(
+                pressed=1 << binding['key'], touched=(1 << 32) if binding['key'] == 32 else 0,
                 axes=[trackpad, [1 if binding['key']==33 else 0, 0], [0, 0], [0, 0], [0, 0]])
             session.log('vanilla-pickup-binding', binding=binding, exactReference=ref,
                         trackpad=trackpad, liveDeadzone=settings['fDeadzonePercent:VRInput'])
@@ -376,22 +427,23 @@ def execute(session, scenario):
                 from . import input_activity
                 input_activity.start(session)
                 recorder_started = True
-            publish(activate, 2)
-            time.sleep(.12)
-            input_observed = observed()
-            grabbed_during_press = papyrus('Game', 'GetPlayerGrabbedRef')
-            if scenario.get('recordPickupHandlers', False):
-                vr_handler_debug.collect_runtime(session, 'held')
-            selected_during_press = session.tool('inspect', {'kind':'world_observer', 'refs':[ref]})
-            actual = input_observed.get(binding['role'], {}).get('controller', {})
-            received = (input_observed.get(binding['role'], {}).get('valid') is True
-                        and type(actual.get('pressed')) is int
-                        and bool(actual['pressed'] & (1 << binding['key'])))
-            session.log('vanilla-pickup-physical-input-observed', binding=binding,
-                        received=received, frame=input_observed,
-                        domain='game-accessed physical OpenVR state, not engine user-event consumption')
-            time.sleep(.13)
-            session.tool('driver', {'action': 'release'})
+            with controller.scope():
+                pickup_input = controller.publish(activate, 2)
+                time.sleep(.12)
+                input_observed = observed()
+                pickup_current = controller.confirm_current()
+                grabbed_during_press = papyrus('Game', 'GetPlayerGrabbedRef')
+                if scenario.get('recordPickupHandlers', False):
+                    vr_handler_debug.collect_runtime(session, 'held')
+                selected_during_press = session.tool('inspect', {'kind':'world_observer', 'refs':[ref]})
+                actual = input_observed.get(binding['role'], {}).get('controller', {})
+                received = (input_observed.get(binding['role'], {}).get('valid') is True
+                            and type(actual.get('pressed')) is int
+                            and bool(actual['pressed'] & (1 << binding['key'])))
+                session.log('vanilla-pickup-physical-input-observed', binding=binding,
+                            received=received, frame=input_observed,
+                            domain='game-accessed physical OpenVR state, not engine user-event consumption')
+                time.sleep(.13)
             if scenario.get('recordPickupHandlers', False):
                 time.sleep(.1)
                 vr_handler_debug.collect_runtime(session, 'released')
@@ -403,10 +455,12 @@ def execute(session, scenario):
                 if current > item_count or time.monotonic() >= end:
                     break
                 time.sleep(.1)
-            record('vanilla physical inventory pickup', received and current > item_count,
+            record('vanilla physical inventory pickup', received and current == item_count + 1,
                    {'reference': ref, 'crosshair': crosshair, 'selected': selected, 'beforeCount': item_count,
                     'afterCount': current, 'input': 'one mapped physical Vive press/release', 'binding': binding,
                     'physicalInputObserved': received, 'observedFrame': input_observed,
+                    'driverInput': pickup_input, 'driverDuring': pickup_current,
+                    'driverNeutral': controller.release_receipt,
                     'settings': settings, 'nativeGrabbedReferenceSamples': grabbed_samples,
                     'requestedTrackpad': trackpad,
                     'nativeGrabbedReferenceDuringPress': grabbed_during_press,
@@ -424,7 +478,6 @@ def execute(session, scenario):
             failed.append('vanilla physical inventory pickup unavailable')
     finally:
         try:
-            session.tool('driver', {'action': 'release'})
             if recorder_started:
                 input_activity.finish(session)
         finally:
