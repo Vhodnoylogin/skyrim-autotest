@@ -19,6 +19,9 @@ extension ID and version; it cannot select a script, native function or an
 arbitrary tool outside the manifest. Declaring `se` or `vr` records supported
 editions, rather than qualifying the installed provider or a game flow.
 
+To register a separate SKSE component through the published DevBench API, see
+the [native player observation example](owned-snapshot-example.md).
+
 ## Load-order example
 
 [The manifest](../skyrim_autotest/examples/test-extension-load-order.manifest.json)

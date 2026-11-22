@@ -26,11 +26,12 @@ its exact `inputSchema` from the `inspect` registry for the pinned build.
       "properties": {
         "kind": {"const": "example_state"},
         "action": {"enum": ["snapshot", "capabilities"]},
-        "timeoutMs": {"type": "integer", "minimum": 100, "maximum": 3000}
+        "timeoutMs": {"type": "integer", "minimum": 100, "maximum": 3000},
+        "requestNonce": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
       }
     },
     "inputs": [],
-    "responseContract": "owned-snapshot-v1",
+    "responseContract": "owned-snapshot-v2",
     "resultTypes": {"subject.active": "boolean", "subject.count": "integer"}
   }
 }
@@ -61,9 +62,10 @@ step, scenario and manifest identity.
 
 ## Response contracts
 
-Both contracts require `schemaVersion:1` and `ok:true` on an accepted reply.
+All contracts require `ok:true` on an accepted reply. A response contract
+versions the provider's wire reply inside extension ABI version 1.
 
-- `owned-snapshot-v1` uses exact `provider` and `providerVersion`,
+- `owned-snapshot-v1` uses `schemaVersion:1`, exact `provider` and `providerVersion`,
   `readOnly:true`, and a `process` with `identityAvailable:true`, numeric
   `pid` and numeric `createdFileTime100ns`. Capabilities declare
   `actions` including `snapshot` and an integer `lifecycleEpoch`. Snapshots
@@ -71,7 +73,15 @@ Both contracts require `schemaVersion:1` and `ok:true` on an accepted reply.
   a positive `sequence`, a positive `producerMonotonicNs`, a stable `clock`
   label and `phase:"skse_main_thread_task"`. Put mod-specific fields in the
   payload, with explicit availability and units when applicable.
-- `world-observer-v1` uses the existing `world_observer` registration and
+- `owned-snapshot-v2` uses those same fields with `schemaVersion:2` and
+  `contract:"owned-snapshot-v2"` on capability and snapshot replies. The closed
+  schema declares `requestNonce` as shown above. Capabilities omit it. For each
+  snapshot the executor provides a new 32-digit lowercase hexadecimal nonce.
+  The provider requires it and echoes it in `sample.requestNonce` after sampling
+  the game on its main thread. The executor checks the echo even on the first
+  snapshot. The scenario's `inputs` leave this field to the executor. Use the
+  [native example](owned-snapshot-example.md) for a new provider.
+- `world-observer-v1` uses `schemaVersion:1`, the existing `world_observer` registration and
   `observerVersion`. Capabilities identify the provider session, phase and
   available domains. Snapshots retain that session token, `loadGeneration`,
   `sampleId`, `producerMonotonicNs`, phase, world space and engine units.
@@ -87,7 +97,11 @@ for the same session in the current owned transition. A save load needs that
 producer's successful load event. If the initial observation itself establishes
 the producer epoch, the following world guard can witness that event. Missing
 lifecycle evidence is an explicit refusal. A duplicate, invalid, unavailable
-or late result does not pass. Extension steps never poll or replay.
+or late result does not pass. Extension steps never poll or replay. For
+`owned-snapshot-v1` the first sample is matched to the advertised capability
+epoch. That version has no per-invocation check for a cached first response.
+With v2 the nonce correlates the reply with the current call. The provider
+implementation remains responsible for copying fresh data on the game thread.
 
 ## World Observer geometry
 

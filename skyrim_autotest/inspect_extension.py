@@ -2,6 +2,7 @@
 import json
 import ntpath
 import re
+import uuid
 
 from . import native, observer_query
 from .native14_live import _hash_image
@@ -14,7 +15,9 @@ _PROVIDER = re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 _DLL = re.compile(r'[A-Za-z0-9][A-Za-z0-9_. -]{0,123}\.dll\Z', re.I)
 _PATH = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(?:\.(?:[A-Za-z_][A-Za-z0-9_]*|0|[1-9][0-9]{0,3}))*\Z')
 _SHA256 = re.compile(r'[a-f0-9]{64}\Z')
-_PATTERNS = {'^0x[0-9a-fA-F]{1,8}$', '^[0-9a-f]{32}$'}
+_NONCE_PATTERN = '^[0-9a-f]{32}$'
+_OWNED_V2 = 'owned-snapshot-v2'
+_PATTERNS = {'^0x[0-9a-fA-F]{1,8}$', _NONCE_PATTERN}
 _ROUTING = {'kind', 'action', 'timeoutMs'}
 _TYPES = RESULT_TYPES - {value for value in RESULT_TYPES if value.endswith('[]')}
 _LIMITS = {'integer': ('minimum', 'maximum'), 'number': ('minimum', 'maximum'),
@@ -109,7 +112,7 @@ def validate_export(export):
     provider, version = export['provider'], export['providerVersion']
     contract, module = export['responseContract'], export['providerModule']
     if (type(version) is not str or not 1 <= len(version) <= 96 or not version.isascii() or not version.isprintable()
-            or contract not in ('owned-snapshot-v1', 'world-observer-v1')
+            or contract not in ('owned-snapshot-v1', _OWNED_V2, 'world-observer-v1')
             or ((provider == 'world_observer') != (contract == 'world-observer-v1'))):
         raise ValueError('Unsupported inspect provider version or envelope')
     if (type(module) is not dict or set(module) != {'basename', 'sha256'} or not _name(module['basename'], _DLL)
@@ -129,8 +132,15 @@ def validate_export(export):
             or not _bounded(timeout.get('maximum'), timeout['minimum'], 3000)
             or not _matches(schema, {'kind': provider, 'action': 'capabilities'})):
         raise ValueError('Inspect descriptor must describe capabilities and a bounded snapshot')
+    routing = _ROUTING
+    if contract == _OWNED_V2:
+        nonce = props.get('requestNonce', {})
+        if (nonce.get('type') != 'string' or nonce.get('pattern') != _NONCE_PATTERN
+                or set(nonce) - {'type', 'pattern', 'title', 'description'}):
+            raise ValueError('Inspect descriptor must declare the executor-owned requestNonce')
+        routing = _ROUTING | {'requestNonce'}
     inputs, results = export['inputs'], export['resultTypes']
-    if (type(inputs) is not list or any(type(key) is not str or key not in props or key in _ROUTING for key in inputs)
+    if (type(inputs) is not list or any(type(key) is not str or key not in props or key in routing for key in inputs)
             or len(set(inputs)) != len(inputs) or (provider == 'world_observer' and 'physics' in inputs)):
         raise ValueError('Inspect snapshot input allowlist is invalid or state-changing')
     if (type(results) is not dict or not 1 <= len(results) <= 32
@@ -145,6 +155,8 @@ def validate_request(export, request, edition, timeout_seconds):
     schema = export['inputSchema']
     minimum = schema['properties']['timeoutMs']['minimum']
     native_request = {**request, 'kind': export['provider'], 'action': 'snapshot', 'timeoutMs': minimum}
+    if export['responseContract'] == _OWNED_V2:
+        native_request['requestNonce'] = '0' * 32
     if not _matches(schema, native_request) or minimum / 1000 >= timeout_seconds:
         raise ValueError('Inspect request violates the pinned schema or deadline')
     if edition == 'se' and export['provider'] == 'world_observer':
@@ -191,11 +203,14 @@ def _module(backend, game, pin):
 
 
 def _envelope(export, reply, game):
-    if type(reply) is not dict or type(reply.get('schemaVersion')) is not int or reply['schemaVersion'] != 1:
+    contract = export['responseContract']
+    version = 2 if contract == _OWNED_V2 else 1
+    if (type(reply) is not dict or type(reply.get('schemaVersion')) is not int or reply['schemaVersion'] != version
+            or (contract == _OWNED_V2 and reply.get('contract') != contract)):
         raise ValueError('Unsupported inspect response schema')
     if reply.get('ok') is not True:
         raise ValueError('Inspect provider did not return an available result')
-    if export['responseContract'] == 'world-observer-v1':
+    if contract == 'world-observer-v1':
         token = reply.get('sessionId')
         if (reply.get('observerVersion') != export['providerVersion']
                 or type(token) is not str or not 1 <= len(token) <= 128 or not token.isprintable()):
@@ -227,7 +242,7 @@ def admit(backend, export, game, registry, requests):
     token = _envelope(export, capabilities, game)
     epoch = capabilities.get('lifecycleEpoch')
     if (capabilities.get('readOnly') is not True or
-            (export['responseContract'] == 'owned-snapshot-v1' and
+            (export['responseContract'] != 'world-observer-v1' and
              (type(capabilities.get('actions')) is not list or 'snapshot' not in capabilities['actions']
               or not _bounded(epoch)))):
         raise ValueError('Inspect capabilities do not declare the expected read-only snapshot')
@@ -326,6 +341,10 @@ def snapshot(backend, export, request, game, world_generation, admission, witnes
     if limit < timeout['minimum']:
         raise TimeoutError('Insufficient time for the bounded inspect snapshot')
     wire = {**request, 'kind': provider, 'action': 'snapshot', 'timeoutMs': limit}
+    nonce = None
+    if export['responseContract'] == _OWNED_V2:
+        nonce = uuid.uuid4().hex
+        wire['requestNonce'] = nonce
     if not _matches(export['inputSchema'], wire):
         raise ValueError('Bounded inspect invocation violates the pinned schema')
     raw = backend.call('inspect', wire)
@@ -346,6 +365,8 @@ def snapshot(backend, export, request, game, world_generation, admission, witnes
                 not _bounded(raw.get('lifecycleEpoch')) or sample['lifecycleEpoch'] != raw['lifecycleEpoch']
                 or sample['lifecycleEpoch'] != admission['epoch']):
             raise ValueError('Inspect snapshot is unavailable or from a different native lifecycle epoch')
+        if nonce is not None and sample.get('requestNonce') != nonce:
+            raise ValueError('Inspect snapshot requestNonce does not match the current invocation')
         sequence, epoch, clock = sample.get('sequence'), sample['lifecycleEpoch'], sample.get('producerMonotonicNs')
         clock_id = sample.get('clock')
     if (not _bounded(sequence, 1) or not _bounded(clock, 1) or type(clock_id) is not str

@@ -62,6 +62,11 @@ def main():
            [sys.executable, str(portable/'tools/apply_devbench_136_hit_witness.py'), '--help'])
     verify('portable-combined-se-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_se_combined.py'), '--help'])
+    example = 'native/examples/OwnedSnapshotExample.cpp'
+    if hashlib.sha256((portable/example).read_bytes()).hexdigest() != manifest['sourceFiles'][example]:
+        raise RuntimeError('Portable observer example missing or changed')
+    verify('portable-owned-snapshot-example-recipe',
+           [sys.executable, str(portable/'tools/prepare_owned_snapshot_example.py'), '--help'])
     verify('portable-version-unrelated-cwd',[sys.executable,str(portable/'run.py'),'--version'])
     verify('portable-agent-guide',[sys.executable,str(portable/'run.py'),'guide'])
     verify('portable-init-unrelated-cwd',[sys.executable,str(portable/'run.py'),'init','--directory',str(work/'config')])
