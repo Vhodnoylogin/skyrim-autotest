@@ -58,6 +58,11 @@ def planned(scenario, configuration):
         for name, sha in item['modules'].items():
             if pins.setdefault(name.casefold(), sha) != sha:
                 raise ValueError('Conflicting inspect dependency pins for ' + name)
+    if 'se_motion' in configuration:
+        from .se_motion import staged_pins
+        for name, sha in staged_pins(configuration['se_motion']).items():
+            if name in pins and pins[name] != sha:
+                raise ValueError('Inspect dependency pin conflicts with the SE movement hold pin: ' + name)
 
 
 def _context(state, dependencies):

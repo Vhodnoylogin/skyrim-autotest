@@ -18,6 +18,23 @@ raised an exception or stopped with a block. It omits tracebacks and error
 messages. A historical exception can have an unknown exception type, and older
 ledgers can omit explicit blocks entirely.
 
+## Original scenario step evidence
+
+Declared steps write top-level `scenario-step-*.receipt.json` files. Each
+`scenario-step-receipt/1` records the run, section, index, frozen step hash,
+request attempt count and outcome. Original tool journal rows within the
+step carry the same `scenarioStep.receiptId` and request attempt number.
+Successful steps continue to write the original `step-NNN.json` result,
+with its SHA-256 in the receipt. A repeat of the same file slot retains
+the earlier raw response and links its own distinct response file.
+
+Failed receipts include the available last reply and its request attempt
+when present. An interrupted process can leave a `started` receipt, which
+establishes that the executor entered the step. The journal and run recovery
+determine what happened afterward. A started receipt alone provides no
+dispatch or completion verdict. Game exit and restoration retain separate
+run-level evidence.
+
 ## Independent outcomes
 
 `outcomes` version 1 appears in both `result.json` and `run-review.json`.

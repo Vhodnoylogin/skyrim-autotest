@@ -189,7 +189,7 @@ def navigate(backend, request):
         if pre_input['menu']['navigation'] != current['menu']['navigation']:
             raise ValueError('SkyUI focus, categories or visible rows changed before input')
 
-        receipt = _dispatch(backend, request, step['input'], pre_input)
+        receipt = _dispatch(backend, request, step, pre_input)
         current = _observe_movement(backend, request, world, pre_input, movement, baseline)
         step.update(after=current, receipt=receipt)
         backend.s.save()

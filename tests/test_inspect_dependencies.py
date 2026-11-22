@@ -1,5 +1,7 @@
 """Offline admission of a provider needed by more than one scenario step."""
 import copy
+from pathlib import Path
+import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -61,6 +63,7 @@ class InspectDependencyTests(unittest.TestCase):
         self.backend.call.side_effect = self.call
         self.session.tool.side_effect = self.call
         self.module = Mock(side_effect=self.image)
+        self.session.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for target in (
             patch.object(platform, 'Backend', return_value=self.backend),
             patch.object(native, 'alive', return_value=True),
@@ -72,6 +75,13 @@ class InspectDependencyTests(unittest.TestCase):
     @staticmethod
     def deadline():
         return time.monotonic() + 8
+
+    def test_se_motion_and_raw_inspection_cannot_select_conflicting_host_pins(self):
+        self.config['se_motion'] = {'devbenchSha256': HOST_SHA, 'locomotionSha256': 'c' * 64}
+        inspect_dependencies.planned(scenario(), self.config)
+        self.config['se_motion']['devbenchSha256'] = 'f' * 64
+        with self.assertRaisesRegex(ValueError, 'SE movement hold pin'):
+            inspect_dependencies.planned(scenario(), self.config)
 
     def call(self, tool, args, **kwargs):
         self.assertEqual(tool, 'inspect')

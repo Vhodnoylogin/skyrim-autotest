@@ -141,6 +141,19 @@ class InventoryActionTests(unittest.TestCase):
                     self.perform(backend)
                 self.assertEqual(len(backend.dispatched()), 1)
 
+    def test_count_timeout_preserves_the_paused_selection_and_verified_input(self):
+        backend = Backend([sample(1), sample(2), sample(3)])
+        backend.timeout_on_pause = True
+        with self.assertRaisesRegex(TimeoutError, 'remaining deadline'):
+            self.perform(backend)
+        attempt, = backend.saved[-1]['seInventoryActions'].values()
+        self.assertEqual('intent', attempt['status'])
+        self.assertEqual('acknowledged', attempt['inputState'])
+        self.assertEqual(2, attempt['beforeDispatchObservation']['menu']['sampleId'])
+        self.assertTrue(attempt['inputReceipt']['up']['released'])
+        self.assertTrue(attempt['keyboardNeutral'])
+        self.assertNotIn('quantityObservation', attempt)
+
     def test_wrong_delta_or_inconsistent_paused_read_prevents_success(self):
         for final in (sample(3, 0), sample(2, 1), sample(3, 1, open=False), sample(3, 1, paused=False)):
             with self.subTest(final=final), self.assertRaises(ValueError):

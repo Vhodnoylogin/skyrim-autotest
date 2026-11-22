@@ -77,11 +77,18 @@ def _record_intent(backend, request, world, actions, keyboard, before, binding):
     return attempt
 
 
-def _dispatch(backend, request, native_input, current):
+def _dispatch(backend, request, attempt, current):
+    native_input = attempt['input']
+    attempt.update(inputState='dispatched-or-uncertain', beforeDispatchObservation=current)
+    backend.s.save()
     receipt = backend.call('input', native_input)
+    attempt.update(inputState='reply-received', inputReceipt=receipt)
+    backend.s.save()
     backend.s.log('se-inventory-input', actionId=request['actionId'], before=current, receipt=receipt)
     _verify_keyboard_tap(receipt, native_input['key'], native_input['owner'], 'tapUi')
     _require_neutral_keyboard(backend)
+    attempt.update(inputState='acknowledged', keyboardNeutral=True)
+    backend.s.save()
     return receipt
 
 
@@ -100,7 +107,7 @@ def consume_selected(backend, request):
                            or current_menu['worldCellFormId'] != menu['worldCellFormId'])):
         raise ValueError('Inventory count, item classification or Accept mapping changed before input')
 
-    receipt = _dispatch(backend, request, attempt['input'], current)
+    receipt = _dispatch(backend, request, attempt, current)
 
     before_count = current_menu['item']['count']
     expected_count = before_count - 1
@@ -114,6 +121,10 @@ def consume_selected(backend, request):
             raise ValueError('Owned gameplay cell changed during SkyUI activation')
         if observed['item'] != dict(current_menu['item'], count=after_count):
             raise ValueError('Inventory item classification changed after activation')
+        if after_count != before_count:
+            attempt['quantityObservation'] = {'beforeCount': before_count, 'afterCount': after_count,
+                                              'afterObservation': after}
+            backend.s.save()
         if after_count == expected_count:
             break
         if after_count != before_count:
@@ -163,9 +174,7 @@ def change_selected_equipment(backend, request):
             or sky_ui and current_menu['navigation'] != menu['navigation']):
         raise ValueError('Inventory selection, mapping or equipment evidence changed before input')
 
-    receipt = _dispatch(backend, request, attempt['input'], current)
-    attempt['inputReceipt'] = receipt
-    backend.s.save()
+    receipt = _dispatch(backend, request, attempt, current)
     sample_id = current_menu['sampleId']
     while True:
         after = _sample(backend, item_id, world, sample_id, equipment=True)
@@ -217,7 +226,7 @@ def transition(backend, request):
     if _transition_start(current_menu, opening, direction, expected_cell) != binding:
         raise ValueError('Inventory control mapping changed before input')
 
-    receipt = _dispatch(backend, request, attempt['input'], current)
+    receipt = _dispatch(backend, request, attempt, current)
     sample_id = current_menu['sampleId']
     while True:
         after = _sample(backend, None, world, sample_id)

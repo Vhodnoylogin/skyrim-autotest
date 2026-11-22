@@ -364,6 +364,10 @@ class Session:
             atomic_json(self.dir / 'state.json', self.state)
 
     def log(self, kind, **details):
+        from .scenario_evidence import journal_context
+        step = journal_context(self)
+        if step is not None:
+            details['scenarioStep'] = step
         with self.lock:
             with (self.dir / 'steps.jsonl').open('a', encoding='utf-8') as f:
                 f.write(json.dumps({'at': time.time(), 'kind': kind, **details}, ensure_ascii=False) + '\n')
@@ -1691,7 +1695,7 @@ class Session:
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
-            'seMotionCapability', 'seMotionAttempts', 'vrDriverQualification',
+            'seMotionCapability', 'seMotionAttempts', 'seInventoryActions', 'vrDriverQualification',
             'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired')
             if key in self.state)
         if outcomes is not None:

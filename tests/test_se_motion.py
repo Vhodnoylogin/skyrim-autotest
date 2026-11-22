@@ -163,6 +163,12 @@ class MotionLeaseTests(unittest.TestCase):
             self.assertLess(self.record['downAcknowledgedHostNs'], row['hostRequestedNs'])
             self.assertLess(row['hostReceivedNs'], self.record['upIntentHostNs'])
             self.assertEqual(53, row['leaseGeneration'])
+            for side in ('Before', 'After'):
+                raw = row[f'lease{side}Status']
+                self.assertTrue(raw['ready'])
+                self.assertEqual(53, raw['held'][0]['generation'])
+                self.assertEqual(row[f'lease{side}RemainingMs'], raw['held'][0]['remainingMs'])
+        self.assertEqual([], self.record['releaseKeyboardStatus']['held'])
         up_at = next(at for at, args in self.device.calls if args['action'] == 'up')
         self.assertAlmostEqual(up_at, 14.02)
 
@@ -184,6 +190,25 @@ class MotionLeaseTests(unittest.TestCase):
             self._hold(moved_to_different_generation)
         self.assertFalse(self.record['heldSamples'])
         self.assertEqual(53, self._mutations()[-1]['expectedGeneration'])
+        partial = self.record['incompleteSample']
+        self.assertEqual(53, partial['leaseBeforeStatus']['held'][0]['generation'])
+        self.assertEqual(54, partial['leaseAfterStatus']['held'][0]['generation'])
+        self.assertEqual('released', self.record['status'])
+
+    def test_native_remaining_time_cannot_increase_within_one_sample(self):
+        original = self.device.input
+
+        def reported(args):
+            raw = original(args)
+            if args['action'] == 'status' and raw['held'] and self.record['incompleteSample'].get('observation') is not None:
+                raw['held'][0]['remainingMs'] += 1
+            return raw
+
+        self.device.input = reported
+        with self.assertRaisesRegex(ValueError, 'lease grew'):
+            self._hold()
+        self.assertEqual([], self.record['heldSamples'])
+        self.assertEqual('released', self.record['status'])
 
     def test_pending_release_does_not_prove_release(self):
         self.device.pending_up = True

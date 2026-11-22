@@ -172,21 +172,23 @@ def _same_player(sample, baseline):
         raise ValueError('Native motion sample crossed a player, cell or world incarnation boundary')
 
 
-def _status(b):
+def _status(b, keep=None):
     status = b.call('input', {'action': 'status'})
-    if (status.get('contract') != INPUT_CONTRACT or status.get('device') != 'keyboard'
+    if keep is not None:
+        keep(status)
+    if (type(status) is not dict or status.get('contract') != INPUT_CONTRACT or status.get('device') != 'keyboard'
             or status.get('ready') is not True or type(status.get('held')) is not list
             or any(type(row) is not dict for row in status['held'])):
         raise ValueError('Native keyboard status is unavailable')
-    return status['held']
+    return status
 
 
 def _generation(value):
     return type(value) is int and 0 < value < 2**64
 
 
-def _lease(b, owner, code, generation=None):
-    rows = _status(b)
+def _lease(b, owner, code, generation=None, keep=None):
+    rows = _status(b, keep)['held']
     if len(rows) == 1:
         row = rows[0]
         if (row.get('owner') == owner and type(row.get('scancode')) is int and row['scancode'] == code
@@ -250,9 +252,10 @@ def _hold(b, world, args, duration, observe, record, save):
     save('intent', downRequest=args, downIntentHostNs=time.monotonic_ns())
     try:
         down = motion.call('input', args)
+        record['downReceipt'] = down
         generation = _edge(down, 'down', owner, code)
         down_at = time.monotonic()
-        save('held', downReceipt=down, downAcknowledgedHostNs=time.monotonic_ns())
+        save('held', downAcknowledgedHostNs=time.monotonic_ns())
         stop = down_at + duration
         if stop + .1 >= motion.end:
             raise TimeoutError('First keyboard poll consumed the planned motion window')
@@ -267,16 +270,25 @@ def _hold(b, world, args, duration, observe, record, save):
             sample_backend = Backend(b.s, min(stop, now + 1.4))
             if _world(sample_backend) != world:
                 raise ValueError('Owned world changed during the movement hold')
-            before = _lease(sample_backend, owner, code, generation)
+            bracket = {'index': len(record['heldSamples'])}
+            record['incompleteSample'] = bracket
+            before = _lease(sample_backend, owner, code, generation,
+                            keep=lambda status: bracket.update(leaseBeforeStatus=status))
             started = time.monotonic_ns()
             sample = observe(sample_backend)
             finished = time.monotonic_ns()
-            after = _lease(sample_backend, owner, code, generation)
+            bracket.update(observation=sample, hostRequestedNs=started, hostReceivedNs=finished)
+            after = _lease(sample_backend, owner, code, generation,
+                           keep=lambda status: bracket.update(leaseAfterStatus=status))
             sample_backend.remaining()
+            if not 0 < after['remainingMs'] <= before['remainingMs'] <= args['maxHoldMs']:
+                raise ValueError('Native keyboard lease grew or exceeded the original hold bound')
             proof = {**sample, 'hostRequestedNs': started, 'hostReceivedNs': finished,
                      'leaseGeneration': generation, 'leaseBeforeRemainingMs': before['remainingMs'],
-                     'leaseAfterRemainingMs': after['remainingMs']}
+                     'leaseAfterRemainingMs': after['remainingMs'],
+                     'leaseBeforeStatus': bracket['leaseBeforeStatus'], 'leaseAfterStatus': bracket['leaseAfterStatus']}
             record['heldSamples'].append(proof)
+            record.pop('incompleteSample')
             save('held')
             b.s.log('se-motion-held-sample', actionId=record['actionId'], sample=proof)
             sample_at = max(sample_at + SAMPLE_INTERVAL, time.monotonic() + .05)
@@ -293,13 +305,14 @@ def _hold(b, world, args, duration, observe, record, save):
             if _world(b) != world:
                 raise ValueError('Cannot release a movement key against a different world')
             if generation is None:
-                generation = _lease(b, owner, code)['generation']
+                generation = _lease(b, owner, code, keep=lambda status: record.update(recoveryLeaseStatus=status))['generation']
             up = {'action': 'up', 'key': code, 'owner': owner, 'expectedGeneration': generation}
             save('release-intent', upRequest=up, upIntentHostNs=time.monotonic_ns())
             receipt = b.call('input', up)
+            record['upReceipt'] = receipt
             _edge(receipt, 'up', owner, code, generation)
-            save('release-acknowledged', upReceipt=receipt)
-            if _status(b):
+            save('release-acknowledged')
+            if _status(b, lambda status: record.update(releaseKeyboardStatus=status))['held']:
                 raise ValueError('Synthetic keyboard is not neutral after the scoped movement release')
             save('released', keyboardNeutral=True)
         except BaseException as release_error:
@@ -336,7 +349,8 @@ def perform(b, request):
             type(key) is dict and key.get('scancode') == code and key.get('engineDevice') == 'keyboard'
             for key in _keyboard(b).get('keys', ())):
         raise ValueError('Movement control has no supported actual keyboard mapping: ' + control)
-    if _status(b):
+    baseline_status = _status(b)
+    if baseline_status['held']:
         raise ValueError('Native keyboard must be neutral before movement')
     mode = request['locomotion']
     baseline = _sample(b, world, export, admission['observer'], mode)
@@ -348,9 +362,9 @@ def perform(b, request):
         _same_player(sample, baseline)
         return sample
 
-    record = {'actionId': action_id, 'commandId': command_id, 'world': world, 'control': control,
+    record = {'evidenceVersion': 1, 'actionId': action_id, 'commandId': command_id, 'world': world, 'control': control,
               'requestedDurationSeconds': request['durationSeconds'], 'locomotion': mode,
-              'baseline': baseline, 'heldSamples': []}
+              'baseline': baseline, 'baselineKeyboardStatus': baseline_status, 'heldSamples': []}
 
     def save(status, **fields):
         record.update(status=status, **fields)
