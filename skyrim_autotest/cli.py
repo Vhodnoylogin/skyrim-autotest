@@ -71,12 +71,12 @@ def main(argv=None):
             return 0
         from . import runner, native
         if args.command == "guardian":
-            if len(rest) != 1:
-                raise ConfigurationError("Guardian needs exactly one run directory")
+            if len(rest) not in (1, 2):
+                raise ConfigurationError("Guardian needs a run directory and optional startup nonce")
             directory = Path(rest[0]).resolve()
             state = runner.read_json(directory / "state.json")
             runner.configure(state["configuration"])
-            runner.guardian(directory)
+            runner.guardian(directory, rest[1] if len(rest) == 2 else None)
             return 0
         if not args.config:
             raise ConfigurationError("Use --config <external JSON> for " + args.command)
@@ -121,6 +121,15 @@ def main(argv=None):
             from .queue import main as queue
             return queue(rest)
         return runner.main([args.command, *rest])
-    except (ConfigurationError, runner.Blocked if "runner" in locals() else ConfigurationError, native.Busy if "native" in locals() else ConfigurationError, OSError, ValueError) as error:
-        print(json.dumps({"result": "blocked", "reason": str(error)}))
-        return 2
+    except (Exception, KeyboardInterrupt) as error:
+        admission = getattr(error, 'admission', None)
+        expected = (OSError, ValueError)
+        if 'runner' in locals():
+            expected += (runner.Blocked, native.Busy)
+        if admission is None and not isinstance(error, expected):
+            raise
+        result = {'result': 'blocked', 'reason': admission['failure']['reason'] if admission else str(error)}
+        if admission is not None:
+            result['admission'] = admission
+        print(json.dumps(result))
+        return 130 if isinstance(error, KeyboardInterrupt) else 2

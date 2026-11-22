@@ -51,7 +51,9 @@ def configure(value):
 
 
 class Blocked(RuntimeError):
-    pass
+    def __init__(self, message, *, admission_code=None):
+        super().__init__(message)
+        self.admission_code = admission_code
 
 
 class HTTPResponseError(RuntimeError):
@@ -197,40 +199,41 @@ def preflight(profile, restart_idle_mo2=False):
     selected = target(P.snapshot())
     vr = selected['edition'] == 'vr'
     if Path(profile).name != profile or profile in ('.', '..'):
-        raise Blocked('Invalid profile name')
+        raise Blocked('Invalid profile name', admission_code='invalid_profile')
     source = P.profiles / profile
     for plugin in P.staged_plugins:
         if not Path(plugin['source']).is_file() or sha(plugin['source']) != plugin['sha256']:
-            raise Blocked('Missing or changed staged plugin: ' + plugin['source'])
+            raise Blocked('Missing or changed staged plugin: ' + plugin['source'], admission_code='staged_plugin_pin')
     root_policy = P.value.get('root_builder')
-    required_files = [P.mo2_exe, P.mo2_ini, P.game / selected['executable'], source / 'modlist.txt']
+    required_files = {'missing_mo2': P.mo2_exe, 'missing_mo2_ini': P.mo2_ini,
+                      'missing_game': P.game / selected['executable'], 'missing_modlist': source / 'modlist.txt'}
     if not root_policy:
-        required_files.append(P.game / selected['loader'])
-    for path in required_files:
+        required_files['missing_loader'] = P.game / selected['loader']
+    for code, path in required_files.items():
         if not path.is_file():
-            raise Blocked(f'Missing required file: {path}')
+            raise Blocked(f'Missing required file: {path}', admission_code=code)
     loader_contract = None
     if not vr or P.value.get('vr_process_custody'):
         from .editions import validate_mo2_loader
         try:
             loader_contract = validate_mo2_loader(P.mo2_ini.read_text(encoding='utf-8-sig'), P.snapshot())
         except ValueError as error:
-            raise Blocked(str(error)) from error
+            raise Blocked(str(error), admission_code='loader_contract') from error
     busy = [p for p in native.processes() if p['name'].lower() in VR_ACTIVE_NAMES | GAME_NAMES | {'modorganizer.exe'}]
     idle_mo2 = [p for p in busy if p['name'].lower() == 'modorganizer.exe']
     reuse = P.value.get('reuse_test_profile', False)
     if reuse and not idle_mo2:
         raise Blocked('Reusable profile mode requires the configured idle MO2 already open')
     if busy and not ((restart_idle_mo2 or reuse) and len(busy) == len(idle_mo2) == 1):
-        raise Blocked('Existing MO2/game/VR session; refusing to take it over: ' + str(busy))
+        raise Blocked('Existing MO2/game/VR session; refusing to take it over: ' + str(busy), admission_code='foreign_session')
     if idle_mo2:
         ident = native.identity(idle_mo2[0]['pid'])
         if not ident or Path(ident['path']).resolve() != P.mo2_exe.resolve():
-            raise Blocked('Idle MO2 belongs to a different installation')
+            raise Blocked('Idle MO2 belongs to a different installation', admission_code='foreign_mo2')
         token = (P.bridge_token).read_text().strip()
         procs = request(P.bridge_port, 'procs', token=token)
         if procs.get('busy') or procs.get('running') or procs.get('launchedByMO2'):
-            raise Blocked('MO2 is busy; an idle restart is not allowed')
+            raise Blocked('MO2 is busy; an idle restart is not allowed', admission_code='mo2_busy')
     bridge_session = None
     bridge_profile = None
     if reuse:
@@ -255,7 +258,7 @@ def preflight(profile, restart_idle_mo2=False):
         try:
             root_contract = root_builder.preflight(P.snapshot(), source)
         except (ValueError, OSError, KeyError) as error:
-            raise Blocked('Root Builder preflight: ' + str(error)) from error
+            raise Blocked('Root Builder preflight: ' + str(error), admission_code='root_builder') from error
         rbdata = Path(root_contract['paths']['root_builder_data'])
         original = rbdata / 'Backup/openvr_api.dll'
         if not original.is_file() or original.stat().st_size >= 2000000:
@@ -272,14 +275,14 @@ def preflight(profile, restart_idle_mo2=False):
             try:
                 vr_custody, vr_startup_info = vr_startup.preflight(P.value['vr_process_custody'], runtime, paths)
             except (RuntimeError, OSError, ValueError) as error:
-                raise Blocked('SteamVR preflight: ' + str(error)) from error
+                raise Blocked('SteamVR preflight: ' + str(error), admission_code='steamvr') from error
         vive_profile = runtime / 'drivers/htc/resources/input/vive_controller_profile.json'
         if not vive_profile.is_file():
-            raise Blocked('The adapter requires the installed SteamVR Vive input profile')
+            raise Blocked('The adapter requires the installed SteamVR Vive input profile', admission_code='steamvr')
     enabled = {line[1:] for line in (source / 'modlist.txt').read_text(encoding='utf-8-sig').splitlines() if line.startswith('+')}
     required = set(P.required_mods)
     if not required <= enabled:
-        raise Blocked('Required disabled mods: ' + str(sorted(required - enabled)))
+        raise Blocked('Required disabled mods: ' + str(sorted(required - enabled)), admission_code='missing_required_mods')
     composition = P.value.get('copied_profile_mods')
     if composition is not None:
         selected_mods = set(composition['enabledMods'])
@@ -302,7 +305,7 @@ def preflight(profile, restart_idle_mo2=False):
         try:
             passive_contract = root_builder_passive.preflight(P.snapshot(), source)
         except (ValueError, OSError, KeyError) as error:
-            raise Blocked('Passive Root Builder preflight: ' + str(error)) from error
+            raise Blocked('Passive Root Builder preflight: ' + str(error), admission_code='root_builder') from error
     # Fingerprint installed binaries, rather than the stale business index.
     dlls = {}
     for mod in sorted(required):
@@ -1347,6 +1350,12 @@ class Session:
             raise RuntimeError('Unexpected session before owned shutdown; shared runtime preserved: ' + str(foreign))
 
     def cleanup(self):
+        if self.state.get('setupStarted') is False and not any(self.state.get(key) for key in (
+                'game', 'owned', 'snapshots', 'launchIntents', 'testProfile', 'hardwareFrame')):
+            self.state.update(restored=True, restorationNotRequired=True)
+            self.save()
+            self.log('restoration-not-required', reason='The runner never started setup')
+            return
         scenario = {name: self.state.get(name) for name in ('result', 'reason')}
         try:
             Session.observe_game_exit(self, 'before-cleanup')
@@ -1668,7 +1677,8 @@ class Session:
         result.update((key, self.state[key]) for key in (
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
-            'inspectDependencyAdmission', 'inspectDependencyFailure', 'executionStages', 'manualRecovery')
+            'inspectDependencyAdmission', 'inspectDependencyFailure', 'executionStages', 'manualRecovery',
+            'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired')
             if key in self.state)
         if outcomes is not None:
             result['outcomes'] = outcomes
@@ -1767,20 +1777,28 @@ def _guardian_recheck(directory, previous, last_health, health_changed, connecti
     return result
 
 
-def guardian(directory):
+def guardian(directory, nonce=None):
     # Observe only; claim the same OS mutex after the owner dies or exits its scope.
     log = Path(directory) / 'guardian.log'
     last_health = None
     health_changed = time.monotonic()
     connection_failed = None
     since = 0
+    from . import guardian_startup, runner_monitor
+    awaiting_readiness = True
+    registration_deadline = time.monotonic() + 10
     while True:
         state = read_json(Path(directory) / 'state.json')
         if state.get('done'):
             return
+        intent = guardian_startup.startup_intent(state, nonce) if awaiting_readiness else None
         owner = state.get('runner')
+        if intent is not None and intent.get('pid') is None:
+            if time.monotonic() >= registration_deadline or not native.alive(owner):
+                return  # The runner could never enter setup before admission.
+            time.sleep(.05)
+            continue
         reason = 'Runner died or exceeded its deadline; independent guardian recovered the session'
-        from . import runner_monitor
         timing = runner_monitor.guardian_deadlines(directory,state)
         pulse = timing['pulse']
         expired = bool(timing['reasons'])
@@ -1831,6 +1849,10 @@ def guardian(directory):
                         else:
                             reason, expired = 'DevBench connection lost while the owned game remains alive', True
         owner_alive = native.alive(owner)
+        if awaiting_readiness:
+            if intent is not None and owner_alive and not expired:
+                guardian_startup.acknowledge(directory, state, intent)
+            awaiting_readiness = False
         if owner_alive and not expired:
             time.sleep(2)
             continue
@@ -1918,7 +1940,7 @@ def recover():
                 if state.get('done'):
                     continue
                 if native.alive(state.get('runner')):
-                    raise Blocked('Runner is still alive; refusing recovery takeover')
+                    raise Blocked('Runner is still alive; refusing recovery takeover', admission_code='runner_alive')
                 session = Session(directory, state)
                 from . import run_outcomes
                 trigger = 'Recovered an abandoned session'
@@ -1961,24 +1983,45 @@ def changes_reference_world(name, args):
     return False
 
 
-def guardian_command(directory):
+def guardian_command(directory, nonce=None):
     # A portable distribution started through absolute run.py need not be on the
     # child's default sys.path. Pass its verified package root as a plain argv.
-    bootstrap = 'import sys; sys.path.insert(0, sys.argv[1]); from skyrim_autotest.cli import main; raise SystemExit(main(["guardian", sys.argv[2]]))'
-    return [sys.executable, '-c', bootstrap, str(Path(__file__).resolve().parent.parent), str(Path(directory).resolve())]
+    bootstrap = 'import sys; sys.path.insert(0, sys.argv[1]); from skyrim_autotest.cli import main; raise SystemExit(main(["guardian", *sys.argv[2:]]))'
+    argv = [sys.executable, '-c', bootstrap, str(Path(__file__).resolve().parent.parent), str(Path(directory).resolve())]
+    return argv if nonce is None else [*argv, nonce]
 
 
 def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, driver_backend=None, input_backend=None):
+    from .admission_receipts import Admission
+    admission = Admission(P.snapshot(), profile, 'run', order)
+    try:
+        return _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend)
+    except (Exception, KeyboardInterrupt) as error:
+        directory = admission.registered_or_uncertain_directory()
+        if directory is None:
+            admission.refuse(error)
+        else:
+            error.run_directory = directory
+        raise
+
+
+def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend):
     scenario_bytes = Path(scenario_file).read_bytes()
-    scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
     scenario_hash = hashlib.sha256(scenario_bytes).hexdigest()
+    admission.data['scenarioSha256'] = scenario_hash
+    admission.stage = 'scenario_decode'
+    scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
+    admission.stage = 'scenario_validate'
     from .scenarios import validate
     validate(scenario)
+    admission.stage = 'boundary_plan'
     from . import boundary_collection
     if 'boundary_collection' in P.value:
         boundary_collection.validate(P.value['boundary_collection'], scenario, scenario_hash)
+    admission.stage = 'restart_plan'
     from .restart_budget import plan as restart_plan
     restart_budget = restart_plan(scenario)
+    admission.stage = 'fixture_pins'
     fixture = scenario.get('fixture')
     if fixture:
         folder = P.fixture_dir or P.profiles / profile / 'saves'
@@ -1986,6 +2029,7 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
             file = folder / (fixture['saveStem'] + '.' + ext)
             if not file.is_file() or sha(file) != fixture[ext + 'Sha256']:
                 raise Blocked('Missing or changed authorized fixture: ' + str(file))
+    admission.stage = 'edition_and_backend'
     from .editions import target, validate_initial_world, validate_scenario
     selected = target(P.snapshot())
     driver_backend = driver_backend or ('file' if selected['edition'] == 'vr' else 'none')
@@ -1999,29 +2043,40 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
         photo_operations = readback_steps([*scenario.get('steps', []), *scenario.get('postSteps', [])])
     else:
         photo_operations = set()
-    from . import test_extension
-    extension_plan, extension_sources = test_extension.prepare(P.snapshot(), scenario)
     if selected['edition'] == 'se' and fault == 'while-held':
         raise Blocked('The while-held fault requires a physical VR probe')
     if scenario.get('allowBackgroundVR') and (input_backend != 'driver' or driver_backend != 'file'):
         raise Blocked('allowBackgroundVR requires the physical file-adapter backend')
     if input_backend == 'driver' and driver_backend != 'file':
         raise Blocked('Physical frame control requires the file adapter driver')
+    admission.stage = 'extension_inputs'
+    from . import test_extension
+    extension_plan, extension_sources = test_extension.prepare(P.snapshot(), scenario)
+    admission.stage = 'startup_policy'
     if selected['edition'] == 'vr':
         from .vr_startup import require_configuration
         require_configuration(P.snapshot())
     requested_configuration = P.snapshot()
+    admission.stage = 'prior_recovery'
     recover()
     configure(requested_configuration)
     from .command_endpoint import managed_endpoint
-    with native.SessionMutex(), managed_endpoint(P.value.get('interactive_session')) as endpoint:
+    from contextlib import ExitStack
+    admission.stage = 'session_lock'
+    with ExitStack() as stack:
+        stack.enter_context(native.SessionMutex())
+        admission.stage = 'command_endpoint'
+        endpoint = stack.enter_context(managed_endpoint(P.value.get('interactive_session')))
+        admission.stage = 'preflight'
         info = preflight(profile, restart_idle_mo2)
+        admission.stage = 'run_state'
         run_id = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
         directory = RUNS / run_id
         directory.mkdir(parents=True)
         state = {'id': run_id, 'runner': native.identity(os.getpid()), 'heartbeat': time.time(),
                  'deadline': time.time() + 180, 'snapshots': [], 'owned': [], 'launchIntents': {},
-                 'preflight': info, 'checks': [], 'done': False, 'restored': False,
+                 'preflight': info, 'checks': [], 'done': False, 'restored': False, 'setupStarted': False,
+                 'admissionId': admission.data['requestId'],
                  'configuration': P.snapshot(), 'scenario': scenario, 'scenarioHash': scenario_hash}
         state['fault'] = fault
         state['gameEdition'] = selected['edition']
@@ -2039,20 +2094,31 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
         session = Session(directory, state)
         test_extension.preserve(session, extension_plan, extension_sources)
         if endpoint is not None:
+            admission.stage = 'command_endpoint'
             session.command_endpoint = endpoint
             state['commandEndpoint'] = endpoint.check()
             session.log('command-endpoint-ready', phase='before-setup', **state['commandEndpoint'])
+        admission.stage = 'run_state'
+        admission.pending_directory = directory
         session.save()
-        (directory / 'scenario.json').write_bytes(scenario_bytes)
-        boundary_collection.initialize(session, P.value.get('boundary_collection'))
-        subprocess.Popen(guardian_command(directory),
-                         creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        heartbeat = threading.Thread(target=session.heartbeat, daemon=True)
-        heartbeat.start()
+        admission.run_directory = directory
+        heartbeat = None
         scenario_started = False
         from . import run_outcomes
         try:
+            run_outcomes.start(session, 'initialization')
+            session.phase('initialize-run-evidence', 30)
+            (directory / 'scenario.json').write_bytes(scenario_bytes)
+            boundary_collection.initialize(session, P.value.get('boundary_collection'))
+            session.phase('start-independent-guardian', 30)
+            from .guardian_startup import start as start_guardian
+            start_guardian(session)
+            session.phase('start-run-heartbeat', 15)
+            heartbeat = threading.Thread(target=session.heartbeat, daemon=True)
+            heartbeat.start()
             run_outcomes.start(session, 'setup')
+            state['setupStarted'] = True
+            session.save()
             session.setup()
             if fault == 'after-setup':
                 os._exit(99)  # Acceptance test: guardian must restore without finally.
@@ -2139,12 +2205,15 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
                 session.log('cleanup-error', trace=traceback.format_exc())
             else:
                 run_outcomes.complete(session)
-            session.finish_heartbeat(heartbeat)
+            session.finished.set()
+            if heartbeat is not None and heartbeat.ident is not None:
+                session.finish_heartbeat(heartbeat)
             session.state['done'] = session.state.get('restored', False)
             session.save()
             session.report()
             session.reopen_mo2()
-        print(json.dumps({'run': str(directory), 'result': session.state['result'], 'restored': session.state['restored'], 'reason': session.state.get('reason', '')}), flush=True)
+        print(json.dumps({'run': str(directory), 'admissionId': state['admissionId'], 'result': session.state['result'],
+                          'restored': session.state['restored'], 'reason': session.state.get('reason', '')}), flush=True)
         return 0 if session.state['result'] == 'passed' and session.state['restored'] else 1
 
 
@@ -2164,14 +2233,23 @@ def main(argv=None):
     subs.add_parser('status')
     item = subs.add_parser('guardian')
     item.add_argument('directory', type=Path)
+    item.add_argument('nonce', nargs='?')
     args = parser.parse_args(argv)
     if args.command == 'preflight':
-        with native.SessionMutex():
-            print(json.dumps(preflight(args.profile, args.restart_idle_mo2), indent=2))
+        from .admission_receipts import Admission
+        admission = Admission(P.snapshot(), args.profile, 'preflight')
+        try:
+            with native.SessionMutex():
+                admission.stage = 'preflight'
+                result = preflight(args.profile, args.restart_idle_mo2)
+        except (Exception, KeyboardInterrupt) as error:
+            admission.refuse(error)
+            raise
+        print(json.dumps(result, indent=2))
     elif args.command == 'run':
         return run(args.profile, args.scenario, args.fault, args.restart_idle_mo2, driver_backend=args.driver_backend, input_backend=args.input_backend)
     elif args.command == 'guardian':
-        guardian(args.directory)
+        guardian(args.directory, args.nonce)
     elif args.command == 'recover':
         recover()
     else:

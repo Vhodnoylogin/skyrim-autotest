@@ -80,7 +80,8 @@ def interrupt(session, reason):
 def _subject(state, stages):
     scenario = next((row for row in stages if row['name'] == 'scenario'), None)
     if scenario is None:
-        if any(row['name'] in ('setup', 'launch', 'readiness', 'qualification') for row in stages):
+        if state.get('setupStarted') is False or any(
+                row['name'] in ('initialization', 'setup', 'launch', 'readiness', 'qualification') for row in stages):
             return {'status': 'not_started', 'verdict': None}
         return {'status': 'unknown', 'verdict': None, 'legacyScenarioResult': state.get('scenarioResult')}
     status = scenario['status']
@@ -132,5 +133,6 @@ def project(state, terminal, first_exit, collected_faults):
             'subject': _subject(state, stages), 'game': _game(state, terminal, first_exit, collected_faults),
             'collection': 'complete' if state.get('collectionComplete') is True else
                           'incomplete' if state.get('collectionComplete') is False else 'unrecorded',
-            'restoration': 'restored' if state.get('restored') is True else
+            'restoration': 'not_required' if state.get('restorationNotRequired') is True else
+                           'restored' if state.get('restored') is True else
                            'failed' if restore_failed else 'unconfirmed'}

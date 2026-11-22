@@ -94,7 +94,7 @@ class Native14LiveIntegrationTests(unittest.TestCase):
                                                'args': {'kind': 'scene'}, 'assert': [
                                                    {'path': 'playerLoaded', 'equals': True}]}]
                         path.write_text(json.dumps(chosen), encoding='utf-8')
-                        config.P.value = config.configure(config.template(edition))
+                        config.P.value = config.configure(dict(config.template(edition), runtime=str(Path(folder) / 'runtime')))
                         with patch.object(runner, 'recover') as recover:
                             with patch.object(runner, 'preflight') as preflight:
                                 with patch.object(runner.Session, 'setup') as setup:

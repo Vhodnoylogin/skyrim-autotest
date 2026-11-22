@@ -52,6 +52,10 @@ coverage and queue/delivery state distinct. Use result.json's outcomes.subject
 for the recorded automated verdict and its separate game, collection and
 restoration fields for the rest of the run. For an older result without typed
 stages, use the retained observations and leave uncertain outcomes explicit.
+When executor admission is refused before registration, use the technical
+receipt linked as admission.receipt. It has a request ID and no run verdict.
+Do not use it to advance subject testing, declare a mod failure, or notify the
+originating chat that its test started.
 Do not change subject expectations
 to turn failure into success. After factual test end, verified restoration and
 finished evidence collection, produce the final report and give the exact origin

@@ -21,7 +21,7 @@ ledgers can omit explicit blocks entirely.
 ## Independent outcomes
 
 `outcomes` version 1 appears in both `result.json` and `run-review.json`.
-The executor records setup, launch, readiness, capability qualification,
+The executor records initialization, setup, launch, readiness, capability qualification,
 scenario execution, optional interactive work, evidence handling and cleanup.
 Recovery appends its own stage and preserves the previous failure. Each stage
 records its status and last phase. A stage with a typed failure keeps its
@@ -44,6 +44,25 @@ stages. A verified nonzero code alone means abnormal exit. Correlated Windows
 Application Error events and hash-verified CrashLogger files appear in
 `faultEvidence`. They leave the scenario's verdict and the restoration status
 independent. Evidence collection and restoration each record their own outcome.
+
+## Before the game starts
+
+With a validated operator configuration, a refused `run` or `preflight` writes a
+technical receipt to `runtime/admission-receipts/<requestId>.json` when storage is
+available. It states the phase, failure code, and applicable HTTP status or OS
+error code. It uses a safe profile digest, the scenario hash once read, and the
+order ID when supplied. Peer response bodies, headers, credentials, and raw
+exception text are omitted. The CLI and local order record point to the receipt.
+A library caller can read `error.admission` on a pre-registration refusal. Receipt
+files are separate from `runtime/runs`, where status and recovery discover runs.
+
+The first atomic `state.json` write registers a run and records `admissionId`.
+Subsequent failures in evidence initialization, guardian startup, or heartbeat
+startup belong to that run. The independent guardian must acknowledge the run,
+request nonce and exact process identity before setup begins. An interrupted or
+failed guardian startup is recorded once. A run that stops before setup records
+subject status `not_started` and restoration `not_required`. Its legacy
+`restored:true` confirms that this run left no setup changes to undo.
 
 When the frozen native policy opts into `npcPersistence`, the executor checks
 the owned DevBench registry after gameplay readiness and before scenario

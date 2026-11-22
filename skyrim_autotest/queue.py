@@ -93,16 +93,21 @@ def main(argv=None):
                 raise ValueError('Submitted scenario changed; submit a new order instead')
             item['status'] = 'running'
             runner.atomic_json(queue_file(), items)
-            board(item, 'running', 'Own game session; independent guardian and evidence journal active')
+            board(item, 'running', 'Dispatched to executor admission')
             try:
                 code = runner.run(item['profile'], Path(item['scenario']), restart_idle_mo2=args.restart_idle_mo2,
                                   order={'id': item['id'], 'owner': item['owner']})
                 reconcile(items)
                 return code
             except Exception as e:
-                item.update(status='reported', result='blocked', reason=str(e))
-                runner.atomic_json(queue_file(), items)
-                board(item, 'reported', 'Blocked before run: ' + str(e))
+                admission = getattr(e, 'admission', None)
+                if admission is not None:
+                    reason = admission['failure']['reason']
+                    item.update(status='reported', result='blocked', reason=reason, admission=admission)
+                    runner.atomic_json(queue_file(), items)
+                    board(item, 'reported', 'Executor admission refused: ' + reason)
+                else:
+                    reconcile(items)
                 raise
         elif args.command == 'accept':
             item = next(item for item in items if item['id'] == args.id)
