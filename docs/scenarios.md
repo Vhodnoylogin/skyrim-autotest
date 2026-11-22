@@ -1,5 +1,9 @@
 # Scenario and order contract (schemaVersion 1)
 
+For a mod-owned, versioned test manifest, use the [test extension ABI](test-extension-abi.md).
+Its steps share the executor's world, deadline and evidence, and resolve only
+operator-approved native calls and disposable NPC fixtures.
+
 The optional executor-local `native14` read is documented in
 [owned native14 reads](native14-live.md). It uses the common owned gameplay
 session, configured module pins, finite deadline and mask-checked measurements.

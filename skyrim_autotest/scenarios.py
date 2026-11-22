@@ -83,6 +83,9 @@ def validate(scenario):
         if step['tool'] == 'native14':
             from .native14_live import validate_request
             validate_request(step.get('args', {}))
+        if step['tool'] == 'test-extension':
+            from .test_extension import validate_step
+            validate_step(step)
         if step.get('poll'):
             args = step.get('args', {})
             readonly = (step['tool'] == 'driver' and args.get('action') == 'status') or step['tool'] == 'inspect' or (step['tool'] == 'menu' and args.get('action') in ('list', 'describe')) or (step['tool'] == 'input' and args.get('action') in ('status', 'capabilities'))
@@ -217,6 +220,9 @@ def execute(session, scenario):
                         raise TimeoutError('Step deadline exceeded during reference validation')
                 if step['tool'] == 'platform':
                     result = scenario_platform_call(session, step, remaining, end)
+                elif step['tool'] == 'test-extension':
+                    from .test_extension import execute as execute_extension
+                    result = execute_extension(session, step, end)
                 else:
                     result = session.tool(step['tool'], resolve_args(step.get('args', {}), session.state),
                                           timeout=min(remaining, 12), deadline=end)

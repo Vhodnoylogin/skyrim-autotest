@@ -46,6 +46,9 @@ not Skyrim, MO2, SKSE, DevBench, drivers, models or private saves.
    SE QASmoke example proves only basic tool/world access, not the tested mod.
    Supply subject actions and actual game-observed outcomes. SE New Game UI is
    unqualified; choose a declared cell or authorized hash-pinned ESS/SKSE pair.
+   For mod-owned native bindings, read `docs/test-extension-abi.md`. Add the mod's
+   pinned manifest and approved binding policy to the external configuration,
+   then run `config-check --scenario PATH` on the exact scenario.
 6. Run config-check/preflight, then one authorized run, inspect the final evidence
    and verified restoration. VR additionally needs the pinned external owned
    physical adapter. Changing between targets does not waive any safety check.

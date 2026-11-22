@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "name": "Test extension reads the base-game load-order index",
+  "cell": "QASmoke",
+  "steps": [
+    {
+      "name": "Base-game mod index",
+      "tool": "test-extension",
+      "args": {
+        "extension": "example.load-order",
+        "version": "1.0.0",
+        "operation": "mod-index",
+        "request": {
+          "args": ["Skyrim.esm"]
+        }
+      },
+      "timeout": 20,
+      "assert": [
+        {
+          "path": "result.returned",
+          "type": "integer"
+        },
+        {
+          "path": "result.returned",
+          "equals": 0
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "abiVersion": 1,
+  "id": "example.load-order",
+  "version": "1.0.0",
+  "editions": ["se", "vr"],
+  "exports": {
+    "mod-index": {
+      "kind": "native-binding",
+      "binding": {
+        "id": "example.get-mod-by-name",
+        "script": "Game",
+        "function": "GetModByName",
+        "scope": "global",
+        "params": ["string"],
+        "returnType": "int",
+        "effect": "read",
+        "actorSelf": false,
+        "actorArgs": [],
+        "raceArgs": [],
+        "completion": "native-return"
+      }
+    },
+    "spawn": {
+      "kind": "fixture-npc"
+    }
+  }
+}

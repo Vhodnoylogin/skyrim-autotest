@@ -1,0 +1,317 @@
+"""Pinned, declarative mod-test ABI over the executor's owned native calls."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import stat
+import time
+
+from . import actor_domain, fixture_actors, interactive_bindings as bindings, native
+from .native_session import settings
+from .platform import Backend
+from .restart_budget import digest, step_identity
+from .scenarios import json_equal
+
+
+TOOL = 'test-extension'
+ABI_VERSION = 1
+MAX_MANIFEST = 64 * 1024
+IDENTIFIER = re.compile(r'[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*\Z')
+VERSION = re.compile(r'(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}\Z')
+SHA256 = re.compile(r'[0-9a-f]{64}\Z')
+
+
+def _matches(pattern, value):
+    return type(value) is str and len(value) <= 96 and pattern.fullmatch(value) is not None
+
+
+def pin_paths(value, base):
+    if type(value) is not list or len(value) > 16:
+        raise ValueError('test_extensions must contain at most 16 pinned manifests')
+    pins, seen = [], set()
+    for row in value:
+        if (type(row) is not dict or set(row) != {'path', 'sha256'}
+                or type(row['path']) is not str or not row['path'].strip() or '\0' in row['path']
+                or not _matches(SHA256, row['sha256'])):
+            raise ValueError('Extension pin requires an explicit manifest path and lowercase SHA-256')
+        path = Path(row['path'])
+        if path.suffix.casefold() != '.json':
+            raise ValueError('Extension manifests must be JSON files')
+        path = base / path
+        key = str(path.resolve()).casefold()
+        if key in seen:
+            raise ValueError('Duplicate extension manifest path')
+        seen.add(key)
+        pins.append({'path': str(path.resolve()), 'sha256': row['sha256']})
+    return pins
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'Duplicate extension manifest field {key!r}')
+        result[key] = value
+    return result
+
+
+def _constant(value):
+    raise ValueError(f'Nonfinite extension manifest value {value}')
+
+
+def _read(pin):
+    path = Path(pin['path'])
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise ValueError('Extension manifest must be a regular file')
+        with path.open('rb') as stream:
+            data = stream.read(MAX_MANIFEST + 1)
+    except OSError as error:
+        raise ValueError(f'Extension manifest unavailable: {path}') from error
+    if not 0 < len(data) <= MAX_MANIFEST or hashlib.sha256(data).hexdigest() != pin['sha256']:
+        raise ValueError(f'Extension manifest exceeds its bound or differs from its pin: {path}')
+    try:
+        manifest = json.loads(data.decode('utf-8'), object_pairs_hook=_unique, parse_constant=_constant)
+    except (UnicodeError, RecursionError) as error:
+        raise ValueError(f'Extension manifest is not bounded UTF-8 JSON: {path}') from error
+    if (type(manifest) is not dict or set(manifest) != {'abiVersion', 'id', 'version', 'editions', 'exports'}
+            or type(manifest['abiVersion']) is not int or manifest['abiVersion'] != ABI_VERSION
+            or not _matches(IDENTIFIER, manifest['id']) or not _matches(VERSION, manifest['version'])):
+        raise ValueError(f'Unsupported extension manifest or ABI: {path}')
+    editions, exports = manifest['editions'], manifest['exports']
+    if (type(editions) is not list or not 1 <= len(editions) <= 2
+            or any(item not in ('se', 'vr') for item in editions) or len(set(editions)) != len(editions)):
+        raise ValueError('Extension must declare supported game editions')
+    if type(exports) is not dict or not 1 <= len(exports) <= 32:
+        raise ValueError('Extension must contain 1..32 named exports')
+    for name, export in exports.items():
+        if not _matches(IDENTIFIER, name) or type(export) is not dict:
+            raise ValueError('Invalid extension export')
+        if export.get('kind') == 'native-binding' and set(export) == {'kind', 'binding'} and type(export['binding']) is dict:
+            continue
+        if export == {'kind': 'fixture-npc'}:
+            continue
+        raise ValueError(f'Unsupported route for extension export {name}')
+    return manifest, data
+
+
+def validate_step(step):
+    args = step.get('args')
+    if (type(args) is not dict or set(args) != {'extension', 'version', 'operation', 'request'}
+            or not _matches(IDENTIFIER, args['extension']) or not _matches(VERSION, args['version'])
+            or not _matches(IDENTIFIER, args['operation']) or type(args['request']) is not dict):
+        raise ValueError('Extension step requires an explicit id, version, operation and request')
+    if step.get('poll'):
+        raise ValueError('Extension calls are single-attempt steps')
+    try:
+        size = len(json.dumps(args, allow_nan=False, ensure_ascii=True).encode('ascii'))
+    except (ValueError, TypeError, RecursionError) as error:
+        raise ValueError('Extension request must be finite JSON') from error
+    if size > 16 * 1024:
+        raise ValueError('Extension request exceeds 16KiB')
+
+
+def _fixture_tag(value):
+    if (type(value) is not dict or set(value) != {'fixtureTag'} or type(value['fixtureTag']) is not str
+            or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', value['fixtureTag'])):
+        raise ValueError('Extension actor target requires a prior disposable fixture tag')
+    return value['fixtureTag']
+
+
+def _binding_request(entry, request, policy, actor):
+    fields = {'args', 'self'} if entry['actorSelf'] else {'args'}
+    if set(request) != fields or type(request['args']) is not list or len(request['args']) != len(entry['params']):
+        raise ValueError('Extension request does not match the frozen native signature')
+    result = {'bindingId': entry['id'], 'args': []}
+    if entry['actorSelf']:
+        result['self'] = actor(_fixture_tag(request['self']))
+    for index, (value, kind) in enumerate(zip(request['args'], entry['params'])):
+        if index in entry['actorArgs']:
+            value = actor(_fixture_tag(value))
+        elif index in entry['raceArgs']:
+            value = actor_domain.form(value)
+            if value not in policy['allowedRaceForms']:
+                raise ValueError('Extension race argument is outside the frozen allowlist')
+        else:
+            value = bindings._value(value, kind)
+        result['args'].append(value)
+    return result
+
+
+def _ordered_steps(scenario):
+    return [(section, index, step) for section in ('steps', 'postSteps')
+            for index, step in enumerate(scenario.get(section, []))]
+
+
+def prepare(configuration, scenario):
+    """Bind exact manifest bytes and authorized operations before MO2 recovery or setup."""
+    ordered = _ordered_steps(scenario)
+    if not any(step.get('tool') == TOOL for _, _, step in ordered):
+        return {}, {}
+    if scenario.get('kind') != 'vr-hand-probe' and any(section == 'postSteps' for section, _, _ in ordered):
+        raise ValueError('Extension postSteps require the VR hand probe')
+    if scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe') and any(
+            step.get('tool') == TOOL and section == 'steps' for section, _, step in ordered):
+        raise ValueError('The selected VR probe does not execute main scenario steps')
+
+    cfg = settings(configuration)
+    policy = cfg.get('nativeBindings')
+    if not policy:
+        raise ValueError('Test extensions require operator-approved nativeBindings')
+    authorized = {item['id']: item for item in policy['bindings']}
+    by_id = {}
+    for pin in configuration.get('test_extensions', []):
+        manifest, raw = _read(pin)
+        if manifest['id'] in by_id:
+            raise ValueError(f'Duplicate extension id {manifest["id"]}')
+        by_id[manifest['id']] = manifest, pin, raw
+
+    steps, sources, fixtures = {}, {}, set()
+    edition = configuration.get('game_edition', 'vr')
+    last_assertion = max((i for i, (_, _, step) in enumerate(ordered) if step.get('assert')), default=-1)
+    for ordinal, (section, index, step) in enumerate(ordered):
+        if step.get('tool') != TOOL:
+            continue
+        validate_step(step)
+        args = step['args']
+        key = args['extension']
+        if key not in by_id:
+            raise ValueError(f'Extension {key} has no pinned manifest')
+        manifest, pin, data = by_id[key]
+        if edition not in manifest['editions'] or manifest['version'] != args['version']:
+            raise ValueError(f'Extension {key} does not support the requested version or edition')
+        export = manifest['exports'].get(args['operation'])
+        if export is None:
+            raise ValueError(f'Extension {key} does not export {args["operation"]}')
+        if export['kind'] == 'fixture-npc':
+            request = fixture_actors.validate_request(args['request'], policy)
+            if request['tag'] in fixtures or len(fixtures) >= 16:
+                raise ValueError('Duplicate or excessive extension fixture tags')
+            if request.get('persistentForOwnedSave') and cfg.get('npcPersistence') is not True:
+                raise ValueError('Persistent extension fixture requires the operator npcPersistence opt-in')
+            from .npc_persistence import validate_generic_creation
+            validate_generic_creation(configuration, request)
+            fixtures.add(request['tag'])
+        else:
+            binding_id = export['binding'].get('id')
+            admitted = authorized.get(binding_id) if type(binding_id) is str else None
+            if admitted is None or not json_equal(admitted, export['binding']):
+                raise ValueError(f'Extension {key} differs from the operator-approved binding')
+            def prior_actor(tag):
+                if tag not in fixtures:
+                    raise ValueError(f'Extension actor tag {tag} does not refer to an earlier owned fixture')
+            _binding_request(admitted, args['request'], policy, prior_actor)
+            if admitted['effect'] == 'mutate' and (step.get('observe') is not True or step.get('assert')
+                                                   or ordinal >= last_assertion):
+                raise ValueError('Native mutation receipt requires observe:true and a later asserted observation')
+        sources[pin['sha256']] = data
+        steps[f'{section}:{index}'] = {'step': step_identity(section, index, step), 'abiVersion': ABI_VERSION,
+                                       'extension': key, 'version': manifest['version'], 'operation': args['operation'],
+                                       'manifestSha256': pin['sha256'], 'export': export}
+    return steps, sources
+
+
+def preserve(session, plan, sources):
+    if not plan:
+        return
+    directory = session.dir / 'test-extensions'
+    directory.mkdir()
+    for sha256, raw in sources.items():
+        (directory / (sha256 + '.json')).write_bytes(raw)
+    session.state['testExtensionPlan'] = plan
+    session.state['testExtensionPlanSha256'] = digest(plan)
+
+
+def qualify(session, deadline):
+    """Read actual API metadata after verified world readiness, without subject actions."""
+    plan = session.state.get('testExtensionPlan')
+    if not plan:
+        return
+    backend = Backend(session, deadline)
+    game, generation = _world(backend)
+    exports = [record['export'] for record in plan.values()]
+    metadata = {}
+    if any(export['kind'] == 'fixture-npc' or export['binding']['actorSelf'] or export['binding']['actorArgs']
+           for export in exports):
+        from .api_contract import validate_observer_descriptor
+        validate_observer_descriptor(backend.call('inspect', {'kind': 'extensions'}))
+    if any(export['kind'] == 'fixture-npc' for export in exports):
+        fixture_actors._qualify(backend)
+    descriptions = {}
+    for export in exports:
+        if export['kind'] != 'native-binding':
+            continue
+        entry = export['binding']
+        if entry['id'] in metadata:
+            continue
+        if entry['script'] not in descriptions:
+            descriptions[entry['script']] = backend.call('papyrus', {'action': 'describe', 'script': entry['script']})
+        metadata[entry['id']] = bindings.validate_metadata(entry, descriptions[entry['script']])
+    if _world(backend) != (game, generation):
+        raise ValueError('Owned world changed during extension capability admission')
+    admission = {'game': game, 'worldGeneration': generation, 'bindings': metadata,
+                 'planSha256': session.state['testExtensionPlanSha256']}
+    session.state['testExtensionAdmission'] = admission
+    session.save()
+    session.log('test-extension-admitted', **admission)
+
+
+def _world(backend):
+    state = backend.s.state
+    if not state.get('testProfile') or state.get('gameplayBootstrap', {}).get('completed') is not True:
+        raise ValueError('Test extensions require verified owned gameplay')
+    backend.guard_world()
+    backend.remaining()
+    game, generation = state.get('game'), state.get('ownedWorldGeneration')
+    if not game or not native.alive(game) or type(generation) is not int or generation <= 0:
+        raise ValueError('Test extension world identity unavailable')
+    return dict(game), generation
+
+
+def execute(session, step, deadline):
+    """Dispatch one frozen extension step and preserve identity and timing with its receipt."""
+    state = session.state
+    step_id = state['activeScenarioStep']
+    plan = state.get('testExtensionPlan', {})
+    record = plan.get(f'{step_id["section"]}:{step_id["index"]}')
+    plan_hash = state.get('testExtensionPlanSha256')
+    if (record is None or plan_hash != digest(plan) or record['step'] != step_id
+            or step_identity(step_id['section'], step_id['index'], step) != step_id):
+        raise ValueError('Extension dispatch requires the exact prepared scenario step')
+    backend = Backend(session, deadline)
+    game, generation = _world(backend)
+    current = state.get('testExtensionAdmission', {})
+    if (current.get('game'), current.get('worldGeneration'), current.get('planSha256')) != (game, generation, plan_hash):
+        qualify(session, deadline)
+    child_deadline = bindings.child_deadline(deadline)
+    policy = settings(state['configuration'])['nativeBindings']
+    export = record['export']
+    args = step['args']['request']
+    evidence = {'runId': state['id'], 'scenarioSha256': state['scenarioHash'],
+                'phase': state['phase'], 'gameEdition': state['gameEdition'], 'game': game,
+                'worldGeneration': generation, 'step': step_id, 'manifestSha256': record['manifestSha256']}
+    identity = {key: record[key] for key in ('extension', 'version', 'operation', 'abiVersion')}
+    attempt = f'{step_id["section"]}:{step_id["index"]}'
+    attempts = state.setdefault('testExtensionAttempts', {})
+    if attempt in attempts:
+        raise ValueError('Extension step already attempted; never replay')
+    attempts[attempt] = {'status': 'intent', 'extension': identity, 'evidence': evidence}
+    session.save()
+    session.log('test-extension-intent', extension=identity, evidence=evidence)
+    started = time.monotonic()
+    if export['kind'] == 'fixture-npc':
+        result = fixture_actors.create(session, args, child_deadline, policy)
+    else:
+        def actor(tag):
+            fixture = state.get('interactiveActorFixtures', {}).get(tag, {})
+            return {'reference': fixture.get('reference'), 'base': fixture.get('base')}
+        request = _binding_request(export['binding'], args, policy, actor)
+        result = bindings.guarded_call(session, request, child_deadline, policy)
+    if _world(backend) != (game, generation):
+        raise ValueError('Owned world changed during extension call; never replay')
+    result = {'extension': identity, 'result': result,
+              'evidence': {**evidence, 'elapsedMs': int((time.monotonic() - started) * 1000)}}
+    attempts[attempt]['status'] = 'returned'
+    session.save()
+    session.log('test-extension-returned', extension=identity, evidence=result['evidence'])
+    return result

@@ -1871,6 +1871,8 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
     driver_backend = driver_backend or ('file' if selected['edition'] == 'vr' else 'none')
     input_backend = input_backend or ('driver' if driver_backend == 'file' else 'devbench')
     validate_scenario(P.snapshot(), scenario, driver_backend, input_backend)
+    from . import test_extension
+    extension_plan, extension_sources = test_extension.prepare(P.snapshot(), scenario)
     if selected['edition'] == 'se' and fault == 'while-held':
         raise Blocked('The while-held fault requires a physical VR probe')
     if scenario.get('allowBackgroundVR') and (input_backend != 'driver' or driver_backend != 'file'):
@@ -1904,6 +1906,7 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
         if order:
             state['order'] = order
         session = Session(directory, state)
+        test_extension.preserve(session, extension_plan, extension_sources)
         if endpoint is not None:
             session.command_endpoint = endpoint
             state['commandEndpoint'] = endpoint.check()
@@ -1937,6 +1940,14 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
             prepare_gameplay(session, scenario)
             from .api_contract import qualify_declared_capabilities
             qualify_declared_capabilities(session)
+            if extension_plan:
+                session.phase('qualify-test-extensions', 35)
+                try:
+                    test_extension.qualify(session, time.monotonic() + 30)
+                except Exception as error:
+                    session.log('test-extension-admission-refused', planSha256=state['testExtensionPlanSha256'],
+                                errorType=type(error).__name__, reason=str(error))
+                    raise Blocked(f'Test extension capability admission failed: {error}') from error
             from .platform import initialize_controllers
             initialize_controllers(session, P.snapshot())
             scenario_started = True

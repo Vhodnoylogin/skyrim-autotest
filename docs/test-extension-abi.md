@@ -1,0 +1,135 @@
+# Mod-owned test extension ABI
+
+ABI version 1 lets a mod repository own a JSON extension manifest and its
+scenario. The operator selects the exact manifest bytes through the frozen
+configuration. Autotest retains common startup, the owned game/profile,
+phase and deadline handling, evidence collection and restoration.
+
+This ABI imports no Python or other executable extension code. It dispatches
+only two reviewed routes:
+
+| Export kind | Route |
+|---|---|
+| `native-binding` | One exact entry also present in the operator's `nativeBindings` policy; normal native signature and owned-actor guards still apply. |
+| `fixture-npc` | The existing owned fixture creator, with a request accepted by `fixture_actors.validate_request`. |
+
+The manifest has `abiVersion`, `id`, `version`, `editions` and `exports`.
+The export name selects an operation. Each scenario request must name the same
+extension ID and version; it cannot select a script, native function or an
+arbitrary tool outside the manifest. Declaring `se` or `vr` records supported
+editions, rather than qualifying the installed provider or a game flow.
+
+## Load-order example
+
+[The manifest](../skyrim_autotest/examples/test-extension-load-order.manifest.json)
+exports `mod-index` as the native `Game.GetModByName(String) -> Int` call and
+declares the separate `spawn` fixture route. [The scenario](../skyrim_autotest/examples/test-extension-load-order.scenario.json)
+uses only `mod-index`, after common startup into `QASmoke`. It checks the actual
+typed return for `Skyrim.esm`; the expected base-game index is zero. It creates
+no NPC and needs no subject mod.
+
+Merge this native-session policy into a separate reviewed operator configuration,
+retaining its required machine paths and explicit `game_edition`. The binding
+entry is identical to the manifest's `mod-index.binding`:
+
+```json
+{
+  "native_session": {
+    "nativeBindings": {
+      "schemaVersion": 1,
+      "fixtureActorBases": [],
+      "allowedRaceForms": [],
+      "bindings": [
+        {
+          "id": "example.get-mod-by-name",
+          "script": "Game",
+          "function": "GetModByName",
+          "scope": "global",
+          "params": ["string"],
+          "returnType": "int",
+          "effect": "read",
+          "actorSelf": false,
+          "actorArgs": [],
+          "raceArgs": [],
+          "completion": "native-return"
+        }
+      ]
+    }
+  }
+}
+```
+
+The empty actor-base allowlist intentionally leaves `spawn` unavailable in
+this load-order example. An operator who selects a separate NPC test must
+declare its exact disposable bases and fixture policy.
+
+Copy the manifest to the external operator inputs, resolve its absolute path,
+and hash the exact copied bytes. For example, in PowerShell:
+
+```powershell
+$extensionManifest = (Resolve-Path -LiteralPath 'D:/Skyrim VR Modding/Builds/test-extension-example/test-extension-load-order.manifest.json').Path
+(Get-FileHash -LiteralPath $extensionManifest -Algorithm SHA256).Hash.ToLowerInvariant()
+```
+
+Put that resolved path and printed digest into the same configuration:
+
+```json
+{
+  "test_extensions": [
+    {"path": "<resolved absolute manifest path>", "sha256": "<printed SHA-256>"}
+  ]
+}
+```
+
+Recompute the pin after any manifest edit. Keep the selected scenario and
+provider/build pins with the attempt's ordinary provenance. Offline admission
+can then be checked from the matching source or portable distribution:
+
+```text
+python -m skyrim_autotest --config <operator-config.json> config-check --scenario <test-extension-load-order.scenario.json>
+```
+
+The example manifest and scenario are runnable inputs once that configuration
+and the installed provider have been separately prepared and admitted. This
+document does not authorize a launch or select a live platform.
+
+## Requests, identity and evidence
+
+A step uses `tool: "test-extension"` and exact arguments `extension`, `version`,
+`operation` and `request`. Native requests contain `args`, plus `self` only
+when the frozen binding requires an actor self. Both actor self and each
+declared actor argument use the exact object `{"fixtureTag":"EarlierTag"}`.
+The tag must resolve to a previously witnessed owned creation; callers do not
+supply raw runtime reference IDs or construct an ownership witness.
+
+A `fixture-npc` request is the existing fixture request: `tag`, `base`,
+`forwardGameUnits` and `rightGameUnits`, with only its existing documented
+optional fields. The base must be in the frozen allowlist. Persistent creation
+and save/load retain their separate opt-ins and identity/remap requirements.
+
+Every extension step uses the regular scenario deadline and phase. No extension
+step may use `poll:true`, including a native read. A native mutation requires
+`observe:true` and a later asserted step. The scenario author must choose an
+independent read that checks the effect on the intended object. The executor
+can enforce the presence of a later assertion and verify its data, but cannot
+deduce whether an arbitrary assertion proves the requested mechanic. Unknown outcomes retain the
+existing refusal to replay. Fixture creation likewise uses the existing durable
+once-only creation contract rather than a second spawn implementation.
+
+The executor saves each used manifest as `test-extensions/<sha256>.json` in
+the attempt directory. Step evidence includes that digest, the scenario digest,
+run ID, edition, process identity and owned world generation. After common
+startup, the executor checks native function metadata before subject actions.
+After a world change it refreshes admission before the next extension call.
+
+Assertions address the actual returned wrapper, such as `result.returned` in
+the example. A native callback's typed return establishes that callback result.
+The load-order example does not prove mod behavior, rendered state or gameplay
+quality; a fixture receipt does not prove the NPC's later appearance or actions.
+Live qualification still requires the exact provider composition, observed
+native metadata, ownership/readback and normal collection/restoration for the
+selected SE or VR flow.
+
+This candidate uses ordinary executor scenarios. Polygon's semantic subject
+order mapping and approval for installed providers remain separate integration
+work. The operator's normal authority and admission rules still apply.

@@ -156,9 +156,14 @@ def _value(value, value_type, *, returned=False):
 
 def _metadata(backend, entry):
     description = backend.call("papyrus", {"action": "describe", "script": entry["script"]})
+    return validate_metadata(entry, description)
+
+
+def validate_metadata(entry, description):
+    """Validate one binding against a fresh provider description."""
     scope = "memberFunctions" if entry["scope"] == "member" else "globalFunctions"
     rows = description.get(scope) if isinstance(description, dict) else None
-    matches = [row for row in rows or [] if isinstance(row, dict) and str(row.get("name", "")).casefold() == entry["function"].casefold()]
+    matches = [row for row in rows if isinstance(row, dict) and str(row.get("name", "")).casefold() == entry["function"].casefold()] if isinstance(rows, list) else []
     if len(matches) != 1:
         raise BindingError("Unique declared native function metadata is unavailable")
     try:

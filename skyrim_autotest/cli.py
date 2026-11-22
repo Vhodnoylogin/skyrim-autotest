@@ -92,11 +92,15 @@ def main(argv=None):
                 from .scenarios import validate
                 from .editions import target, validate_scenario
                 from .restart_budget import plan
+                from .test_extension import prepare as prepare_extensions
                 validate(scenario)
                 edition = target(value)['edition']
                 validate_scenario(value, scenario, 'none' if edition == 'se' else 'file',
                                   'devbench' if edition == 'se' else 'driver')
                 result.update(scenarioValid=True, reservedRestarts=plan(scenario)['maximum'])
+                extensions, _ = prepare_extensions(value, scenario)
+                if extensions:
+                    result['extensionSteps'] = len(extensions)
             # Tokens are paths only; their contents are never read or returned here.
             print(json.dumps(result, indent=2))
             return 0
