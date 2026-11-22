@@ -7,6 +7,7 @@ import stat
 import time
 
 from . import actor_domain, fixture_actors, interactive_bindings as bindings, native
+from . import inspect_extension
 from .native_session import settings
 from .platform import Backend
 from .restart_budget import digest, step_identity
@@ -91,6 +92,9 @@ def _read(pin):
             continue
         if export == {'kind': 'fixture-npc'}:
             continue
+        if export.get('kind') == inspect_extension.KIND:
+            inspect_extension.validate_export(export)
+            continue
         raise ValueError(f'Unsupported route for extension export {name}')
     return manifest, data
 
@@ -156,9 +160,7 @@ def prepare(configuration, scenario):
 
     cfg = settings(configuration)
     policy = cfg.get('nativeBindings')
-    if not policy:
-        raise ValueError('Test extensions require operator-approved nativeBindings')
-    authorized = {item['id']: item for item in policy['bindings']}
+    authorized = {item['id']: item for item in policy['bindings']} if policy else {}
     by_id = {}
     for pin in configuration.get('test_extensions', []):
         manifest, raw = _read(pin)
@@ -166,9 +168,18 @@ def prepare(configuration, scenario):
             raise ValueError(f'Duplicate extension id {manifest["id"]}')
         by_id[manifest['id']] = manifest, pin, raw
 
-    steps, sources, fixtures = {}, {}, set()
+    steps, sources, fixtures, providers = {}, {}, set(), {}
     edition = configuration.get('game_edition', 'vr')
     last_assertion = max((i for i, (_, _, step) in enumerate(ordered) if step.get('assert')), default=-1)
+    def prior_actor(tag):
+        if tag not in fixtures:
+            raise ValueError(f'Extension actor tag {tag} does not refer to an earlier owned fixture')
+
+    def offline_fixture(value):
+        prior_actor(_fixture_tag(value))
+        # A canonical stand-in checks the schema. Actual FormIDs come from the run.
+        return '0xFF000001', None
+
     for ordinal, (section, index, step) in enumerate(ordered):
         if step.get('tool') != TOOL:
             continue
@@ -192,22 +203,28 @@ def prepare(configuration, scenario):
             from .npc_persistence import validate_generic_creation
             validate_generic_creation(configuration, request)
             fixtures.add(request['tag'])
+        elif export['kind'] == inspect_extension.KIND:
+            request, _ = inspect_extension.bind_observer_targets(export, args['request'], offline_fixture)
+            inspect_extension.validate_request(export, request, edition, step.get('timeout', 20))
+            contract = inspect_extension.provider_contract(export)
+            if not json_equal(providers.setdefault(export['provider'], contract), contract):
+                raise ValueError('Conflicting contracts for one inspect provider')
         else:
             binding_id = export['binding'].get('id')
             admitted = authorized.get(binding_id) if type(binding_id) is str else None
             if admitted is None or not json_equal(admitted, export['binding']):
                 raise ValueError(f'Extension {key} differs from the operator-approved binding')
-            def prior_actor(tag):
-                if tag not in fixtures:
-                    raise ValueError(f'Extension actor tag {tag} does not refer to an earlier owned fixture')
             _binding_request(admitted, args['request'], policy, prior_actor)
             if admitted['effect'] == 'mutate' and (step.get('observe') is not True or step.get('assert')
                                                    or ordinal >= last_assertion):
                 raise ValueError('Native mutation receipt requires observe:true and a later asserted observation')
         sources[pin['sha256']] = data
-        steps[f'{section}:{index}'] = {'step': step_identity(section, index, step), 'abiVersion': ABI_VERSION,
-                                       'extension': key, 'version': manifest['version'], 'operation': args['operation'],
-                                       'manifestSha256': pin['sha256'], 'export': export}
+        record = {'step': step_identity(section, index, step), 'abiVersion': ABI_VERSION,
+                  'extension': key, 'version': manifest['version'], 'operation': args['operation'],
+                  'manifestSha256': pin['sha256'], 'export': export}
+        if export['kind'] == inspect_extension.KIND:
+            record['request'] = args['request']
+        steps[f'{section}:{index}'] = record
     return steps, sources
 
 
@@ -230,11 +247,19 @@ def qualify(session, deadline):
     backend = Backend(session, deadline)
     game, generation = _world(backend)
     exports = [record['export'] for record in plan.values()]
-    metadata = {}
-    if any(export['kind'] == 'fixture-npc' or export['binding']['actorSelf'] or export['binding']['actorArgs']
-           for export in exports):
+    metadata, observations = {}, {}
+    needs_observer = any(export['kind'] == 'fixture-npc' or
+                         (export['kind'] == 'native-binding' and (export['binding']['actorSelf'] or export['binding']['actorArgs']))
+                         for export in exports)
+    inspect_providers = {export['provider']: export for export in exports if export['kind'] == inspect_extension.KIND}
+    registry = backend.call('inspect', {'kind': 'extensions'}) if needs_observer or inspect_providers else None
+    if needs_observer:
         from .api_contract import validate_observer_descriptor
-        validate_observer_descriptor(backend.call('inspect', {'kind': 'extensions'}))
+        validate_observer_descriptor(registry)
+    for provider, export in inspect_providers.items():
+        requests = [record['request'] for record in plan.values()
+                    if record['export']['kind'] == inspect_extension.KIND and record['export']['provider'] == provider]
+        observations[provider] = inspect_extension.admit(backend, export, game, registry, requests)
     if any(export['kind'] == 'fixture-npc' for export in exports):
         fixture_actors._qualify(backend)
     descriptions = {}
@@ -249,7 +274,7 @@ def qualify(session, deadline):
         metadata[entry['id']] = bindings.validate_metadata(entry, descriptions[entry['script']])
     if _world(backend) != (game, generation):
         raise ValueError('Owned world changed during extension capability admission')
-    admission = {'game': game, 'worldGeneration': generation, 'bindings': metadata,
+    admission = {'game': game, 'worldGeneration': generation, 'bindings': metadata, 'observations': observations,
                  'planSha256': session.state['testExtensionPlanSha256']}
     session.state['testExtensionAdmission'] = admission
     session.save()
@@ -260,11 +285,15 @@ def _world(backend):
     state = backend.s.state
     if not state.get('testProfile') or state.get('gameplayBootstrap', {}).get('completed') is not True:
         raise ValueError('Test extensions require verified owned gameplay')
-    backend.guard_world()
+    batch = backend.guard_world()
     backend.remaining()
     game, generation = state.get('game'), state.get('ownedWorldGeneration')
     if not game or not native.alive(game) or type(generation) is not int or generation <= 0:
         raise ValueError('Test extension world identity unavailable')
+    if isinstance(batch, list) and any(
+            record['export'].get('provider') == 'world_observer' for record in state.get('testExtensionPlan', {}).values()):
+        if inspect_extension.retain_observer_lifecycle(state, game, generation, batch):
+            backend.s.save()
     return dict(game), generation
 
 
@@ -284,7 +313,6 @@ def execute(session, step, deadline):
     if (current.get('game'), current.get('worldGeneration'), current.get('planSha256')) != (game, generation, plan_hash):
         qualify(session, deadline)
     child_deadline = bindings.child_deadline(deadline)
-    policy = settings(state['configuration'])['nativeBindings']
     export = record['export']
     args = step['args']['request']
     evidence = {'runId': state['id'], 'scenarioSha256': state['scenarioHash'],
@@ -299,9 +327,30 @@ def execute(session, step, deadline):
     session.save()
     session.log('test-extension-intent', extension=identity, evidence=evidence)
     started = time.monotonic()
-    if export['kind'] == 'fixture-npc':
+    cursor = None
+    if export['kind'] == inspect_extension.KIND:
+        provider = export['provider']
+        admitted = state['testExtensionAdmission']['observations'][provider]
+        def resolve_fixture(value):
+            tag = _fixture_tag(value)
+            fixture = state.get('interactiveActorFixtures', {}).get(tag, {})
+            spec = {'reference': fixture.get('reference'), 'base': fixture.get('base')}
+            verified = fixture_actors.require_fixture(session, spec)
+            incarnation = verified.get('incarnation')
+            if type(incarnation) is not dict:
+                raise ValueError('Extension fixture has no native incarnation witness')
+            return spec['reference'], incarnation
+        request, witnesses = inspect_extension.bind_observer_targets(export, args, resolve_fixture)
+        result, cursor = inspect_extension.snapshot(Backend(session, child_deadline), export, request, game,
+                                                    generation, admitted, witnesses)
+        evidence['provider'] = {'identifier': provider, 'version': export['providerVersion'],
+                                'module': admitted['module'], 'inputSchemaSha256': admitted['inputSchemaSha256'],
+                                'sample': cursor}
+    elif export['kind'] == 'fixture-npc':
+        policy = settings(state['configuration'])['nativeBindings']
         result = fixture_actors.create(session, args, child_deadline, policy)
     else:
+        policy = settings(state['configuration'])['nativeBindings']
         def actor(tag):
             fixture = state.get('interactiveActorFixtures', {}).get(tag, {})
             return {'reference': fixture.get('reference'), 'base': fixture.get('base')}
@@ -309,8 +358,12 @@ def execute(session, step, deadline):
         result = bindings.guarded_call(session, request, child_deadline, policy)
     if _world(backend) != (game, generation):
         raise ValueError('Owned world changed during extension call; never replay')
+    if cursor is not None and export['responseContract'] == 'world-observer-v1':
+        cursor['observerLifecycleSequence'] = inspect_extension.confirm_observer_epoch(state, cursor)
     result = {'extension': identity, 'result': result,
               'evidence': {**evidence, 'elapsedMs': int((time.monotonic() - started) * 1000)}}
+    if cursor is not None:
+        state.setdefault('testExtensionReadCursors', {})[provider] = cursor
     attempts[attempt]['status'] = 'returned'
     session.save()
     session.log('test-extension-returned', extension=identity, evidence=result['evidence'])

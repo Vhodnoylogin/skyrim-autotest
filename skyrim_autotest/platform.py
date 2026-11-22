@@ -272,8 +272,7 @@ class Backend:
         """Initial bootstrap or a completed owned load establishes a guarded epoch."""
         state = self.s.state
         if state.get('probeObjectLive') is True:
-            self.s.validate_probe_reference(timeout=min(self.remaining(),3))
-            return
+            return self.s.validate_probe_reference(timeout=min(self.remaining(),3))
         # An attempted later load must never fall back to the earlier bootstrap.
         key = 'ownedLoadTransition' if state.get('ownedLoadTransition') else 'initialWorldTransition'
         transition = state.get(key,{})
@@ -286,7 +285,8 @@ class Backend:
         from .owned_saves import Events,lifecycle
         try:
             events = Events(Backend(self.s,min(self.end,time.monotonic()+3)),transition['cursor'])
-            if any(lifecycle(event) in ('preLoadGame','postLoadGame','newGame') for event in events.read()):
+            batch = events.read()
+            if any(lifecycle(event) in ('preLoadGame','postLoadGame','newGame') for event in batch):
                 raise ValueError('Later world transition invalidates current world lifecycle')
         except Exception:
             transition['worldInvalidated'] = True
@@ -296,6 +296,7 @@ class Backend:
         self.s.save()
         self.s.log('platform-current-world-validated',game=state['game'],generation=state['ownedWorldGeneration'],
                    cursor=events.cursor,basis=key+' and contiguous native lifecycle; old probe remains invalid')
+        return batch
 
     def tagged(self, req):
         self.guard_world()

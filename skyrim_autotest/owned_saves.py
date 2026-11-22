@@ -333,10 +333,12 @@ def perform(backend, req, restart_prepare=None):
     transition['loadIntent'].update(acknowledged=True, receipt=copy.deepcopy(receipt))
     b.s.save()
     events = Events(b, cursor)
-    saw_pre, completed_events = False, []
+    saw_pre, completed_events, observer_events = False, [], []
     while True:
         batch = events.read()
         for event in batch:
+            if event.get('topic') == 'world_observer.lifecycle':
+                observer_events.append(event)
             name = lifecycle(event)
             if name == 'newGame': raise ValueError('Unexpected New Game during owned load')
             if name == 'preLoadGame':
@@ -367,7 +369,8 @@ def perform(backend, req, restart_prepare=None):
     b.remaining()
     state['ownedWorldGeneration'] = state.get('ownedWorldGeneration', 0)+1
     transition.update(completed=True, afterGame=copy.deepcopy(state['game']), cursor=events.cursor,
-                      events=completed_events, worldGeneration=state['ownedWorldGeneration'], scene=scene)
+                      events=completed_events, observerLifecycleEvents=observer_events,
+                      worldGeneration=state['ownedWorldGeneration'], scene=scene)
     history[-1]=copy.deepcopy(transition)
     b.s.log('owned-load-completed',runId=state.get('id'),transition=copy.deepcopy(transition))
     if restarting:

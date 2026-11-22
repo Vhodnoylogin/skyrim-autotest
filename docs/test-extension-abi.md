@@ -5,13 +5,13 @@ scenario. The operator selects the exact manifest bytes through the frozen
 configuration. Autotest retains common startup, the owned game/profile,
 phase and deadline handling, evidence collection and restoration.
 
-This ABI imports no Python or other executable extension code. It dispatches
-only two reviewed routes:
+This ABI imports no executable extension code. It dispatches these routes:
 
 | Export kind | Route |
 |---|---|
 | `native-binding` | One exact entry also present in the operator's `nativeBindings` policy; normal native signature and owned-actor guards still apply. |
 | `fixture-npc` | The existing owned fixture creator, with a request accepted by `fixture_actors.validate_request`. |
+| `devbench-inspect` | A pinned provider's [read-only snapshot](test-extension-observations.md) through the owned DevBench endpoint. |
 
 The manifest has `abiVersion`, `id`, `version`, `editions` and `exports`.
 The export name selects an operation. Each scenario request must name the same

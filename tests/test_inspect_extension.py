@@ -1,0 +1,427 @@
+"""Offline inspect-provider contracts exercised through normal scenario dispatch.
+
+All native images, inventories and replies below are synthetic test doubles.
+No game, installed provider, endpoint or arbitrary extension Python is executed.
+"""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from skyrim_autotest import inspect_extension, scenarios, test_extension
+from skyrim_autotest.platform import Backend
+from skyrim_autotest.restart_budget import step_identity
+
+
+GAME = {'pid': 41, 'birth': 300, 'path': r'C:\Synthetic\SkyrimSE.exe'}
+IMAGE = {'sha256': 'a' * 64, 'bytes': 1234}
+MODULE = r'C:\Synthetic\SkyrimWorldObserver.dll'
+
+
+def input_schema(provider, geometry=False):
+    form = {'oneOf': [{'type': 'integer', 'minimum': 1, 'maximum': 0xffffffff},
+                      {'type': 'string', 'pattern': '^0x[0-9a-fA-F]{1,8}$'}]}
+    properties = {'kind': {'const': provider},
+                  'action': {'enum': ['snapshot', 'capabilities']},
+                  'timeoutMs': {'type': 'integer', 'minimum': 100, 'maximum': 3000}}
+    if geometry:
+        properties.update({
+            'refs': {'type': 'array', 'maxItems': 16, 'items': copy.deepcopy(form)},
+            'nodes': {'type': 'array', 'maxItems': 64, 'items': {
+                'type': 'object', 'additionalProperties': False, 'required': ['ref', 'name'],
+                'properties': {'ref': copy.deepcopy(form),
+                               'name': {'type': 'string', 'minLength': 1, 'maxLength': 128},
+                               'firstPerson': {'type': 'boolean'}}}},
+        })
+    return {'type': 'object', 'additionalProperties': False, 'properties': properties}
+
+
+def observer_export():
+    return {'kind': 'devbench-inspect', 'provider': 'world_observer',
+            'providerVersion': '0.3.1-se104-candidate',
+            'providerModule': {'basename': 'SkyrimWorldObserver.dll', 'sha256': IMAGE['sha256']},
+            'inputSchema': input_schema('world_observer', geometry=True),
+            'inputs': ['refs', 'nodes'], 'responseContract': 'world-observer-v1',
+            'resultTypes': {'refs.0.position': 'number[]',
+                            'nodes.0.world.translation': 'number[]'}}
+
+
+def owned_export():
+    return {'kind': 'devbench-inspect', 'provider': 'example_state',
+            'providerVersion': '1.2.3',
+            'providerModule': {'basename': 'ExampleState.dll', 'sha256': IMAGE['sha256']},
+            'inputSchema': input_schema('example_state'), 'inputs': [],
+            'responseContract': 'owned-snapshot-v1',
+            'resultTypes': {'subject.runtime.assignmentCount': 'integer',
+                            'subject.runtime.assignmentCountUnits': 'string'}}
+
+
+GEOMETRY = {'refs': ['0x00000014'], 'nodes': [
+    {'ref': '0x00000014', 'name': 'NPC Root [Root]', 'firstPerson': False}]}
+
+
+def observer_capabilities():
+    # Actual Observer capabilities do not carry a sample, process-birth object,
+    # units or producer frame; snapshots do not carry readOnly/provider fields.
+    return {'schemaVersion': 1, 'observerVersion': '0.3.1-se104-candidate', 'ok': True,
+            'sessionId': 'synthetic-session', 'readOnly': True,
+            'phase': 'skse_main_thread_task', 'domains': {'references': True, 'nodes': True},
+            'bounds': {'refs': 16, 'nodes': 64, 'requestBytes': 16384,
+                       'pendingTasks': 4, 'timeoutMs': [100, 3000]}}
+
+
+def observer_snapshot(sequence=1, clock=1000):
+    identity = {'form': '0x00000014', 'loadGeneration': 1, 'runtimeHandle': 1048576}
+    return {'schemaVersion': 1, 'observerVersion': '0.3.1-se104-candidate', 'ok': True,
+            'sessionId': 'synthetic-session', 'loadGeneration': 1, 'sampleId': sequence,
+            'producerFrame': None, 'producerMonotonicNs': clock, 'durationUs': 48,
+            'phase': 'skse_main_thread_task', 'units': 'skyrim_engine_units', 'space': 'world',
+            'coherence': {'mode': 'single_main_thread_task', 'physics': 'not_sampled',
+                          'render': 'not_synchronized'}, 'quality': 'complete',
+            # Available native reference rows identify their form in identity.
+            'refs': [{'identity': copy.deepcopy(identity), 'status': 'available',
+                      'loaded3D': True, 'disabled': False, 'deleted': False,
+                      'position': [1.0, 2.0, 3.0]}],
+            'nodes': [{'form': '0x00000014', 'identity': copy.deepcopy(identity),
+                       'name': 'NPC Root [Root]', 'firstPerson': False, 'status': 'available',
+                       'world': {'translation': [1.0, 2.0, 3.0]}}]}
+
+
+def owned_capabilities():
+    return {'schemaVersion': 1, 'provider': 'example_state', 'providerVersion': '1.2.3',
+            'ok': True, 'readOnly': True, 'lifecycleEpoch': 2,
+            'process': {'identityAvailable': True, 'pid': GAME['pid'],
+                        'createdFileTime100ns': GAME['birth']},
+            'actions': ['snapshot', 'capabilities'],
+            'bounds': {'requestBytes': 1024, 'pendingTasks': 2, 'timeoutMs': [100, 3000]}}
+
+
+def owned_snapshot(sequence=1, clock=1000):
+    result = owned_capabilities()
+    result.pop('actions')
+    result.pop('bounds')
+    result.update(available=True,
+                  sample={'sequence': sequence, 'lifecycleEpoch': 2,
+                          'producerMonotonicNs': clock, 'phase': 'skse_main_thread_task',
+                          'clock': 'std::chrono::steady_clock nanoseconds; process-local epoch'},
+                  subject={'available': True, 'loadGeneration': 1, 'callbackFrame': 7,
+                           'runtime': {'assignmentCount': 0,
+                                       'assignmentCountUnits': 'assigned_pouches'}})
+    return result
+
+
+class InspectExtensionTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='inspect-extension-test-')
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.export = observer_export()
+        self.request = copy.deepcopy(GEOMETRY)
+        self.registry = None
+        self.capabilities = observer_capabilities()
+        self.snapshots = [observer_snapshot()]
+        self.module_paths = [MODULE]
+        self.image = copy.deepcopy(IMAGE)
+
+    def prepare_session(self, repetitions=1):
+        manifest = {'abiVersion': 1, 'id': 'example.inspection', 'version': '1.0.0',
+                    'editions': ['se', 'vr'], 'exports': {'snapshot': self.export}}
+        raw = json.dumps(manifest).encode('utf-8')
+        manifest_path = self.directory / 'inspect.json'
+        manifest_path.write_bytes(raw)
+        # Inspection alone must not require a nativeBindings or native_session.
+        configuration = {'game_edition': 'se', 'test_extensions': [
+            {'path': str(manifest_path), 'sha256': hashlib.sha256(raw).hexdigest()}]}
+        assertion = ('result.refs.0.position' if self.export['provider'] == 'world_observer'
+                     else 'result.subject.runtime.assignmentCount')
+        expected = [1.0, 2.0, 3.0] if self.export['provider'] == 'world_observer' else 0
+        steps = [{'name': f'snapshot-{i}', 'tool': 'test-extension', 'timeout': 5,
+                  'args': {'extension': manifest['id'], 'version': '1.0.0',
+                           'operation': 'snapshot', 'request': copy.deepcopy(self.request)},
+                  'assert': [{'path': assertion, 'equals': expected}]}
+                 for i in range(repetitions)]
+        self.scenario = {'schemaVersion': 1, 'steps': steps}
+        scenarios.validate(self.scenario)
+        plan, sources = test_extension.prepare(configuration, self.scenario)
+        session = Mock()
+        session.dir = self.directory
+        session.state = {'id': 'synthetic-run', 'scenarioHash': '1' * 64, 'gameEdition': 'se',
+                         'ownedWorldGeneration': 1, 'game': copy.deepcopy(GAME),
+                         'configuration': configuration, 'checks': [], 'testProfile': 'owned',
+                         'gameplayBootstrap': {'completed': True}}
+        session.state['initialWorldTransition'] = {
+            'mode': 'fixture', 'completed': True, 'afterGame': copy.deepcopy(GAME), 'worldGeneration': 1,
+            'events': [{'seq': 10, 'topic': 'world_observer.lifecycle',
+                        'data': {'schemaVersion': 1, 'sessionId': 'synthetic-session', 'loadGeneration': 1,
+                                 'loading': False, 'loadSucceeded': True, 'producerMonotonicNs': 999}}],
+        }
+        session.phase.side_effect = lambda name, _: session.state.update(phase=name)
+        test_extension.preserve(session, plan, sources)
+        registered = self.registry if self.registry is not None else {'extensions': [
+            {'kind': self.export['provider'], 'descriptor': {'readOnly': True,
+                                                          'inputSchema': self.export['inputSchema']}}]}
+        replies = iter(self.snapshots)
+
+        def tool(name, args, *, timeout, deadline):
+            self.assertEqual(name, 'inspect')
+            self.assertLessEqual(timeout, 12)
+            self.assertGreater(deadline, time.monotonic())
+            if args == {'kind': 'extensions'}:
+                return copy.deepcopy(registered)
+            self.assertEqual(args['kind'], self.export['provider'])
+            if args['action'] == 'capabilities':
+                return copy.deepcopy(self.capabilities)
+            self.assertEqual(args['action'], 'snapshot')
+            self.assertGreaterEqual(args['timeoutMs'], 100)
+            self.assertLessEqual(args['timeoutMs'], 3000)
+            return copy.deepcopy(next(replies))
+
+        session.tool.side_effect = tool
+        return session
+
+    def run_scenario(self, session):
+        with (patch.object(Backend, 'guard_world'),
+              patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(inspect_extension.native, 'modules', return_value=self.module_paths),
+              patch.object(inspect_extension, '_hash_image', return_value=self.image)):
+            scenarios.execute(session, self.scenario)
+
+    def use_owned(self):
+        self.export, self.request = owned_export(), {}
+        self.capabilities, self.snapshots = owned_capabilities(), [owned_snapshot()]
+        self.module_paths = [r'C:\Synthetic\ExampleState.dll']
+
+    def test_disposable_alias_must_name_an_earlier_fixture(self):
+        self.request['refs'] = [{'fixtureTag': 'TestNpc'}]
+        with self.assertRaisesRegex(ValueError, 'earlier owned fixture'):
+            self.prepare_session()
+
+    def assert_unconfirmed_world(self, session):
+        with self.assertRaisesRegex(ValueError, 'current native lifecycle epoch'):
+            self.run_scenario(session)
+        self.assertNotIn('testExtensionReadCursors', session.state)
+        self.assertEqual(session.state['testExtensionAttempts']['steps:0']['status'], 'intent')
+
+    def test_first_snapshot_requires_an_observed_lifecycle_event(self):
+        session = self.prepare_session()
+        session.state['initialWorldTransition']['events'].clear()
+        self.assert_unconfirmed_world(session)
+
+    def test_a_first_sample_with_the_right_session_and_wrong_world_is_refused(self):
+        self.snapshots[0]['loadGeneration'] = 99
+        for row in self.snapshots[0]['refs'] + self.snapshots[0]['nodes']:
+            row['identity']['loadGeneration'] = 99
+        self.assert_unconfirmed_world(self.prepare_session())
+
+    def test_disposable_alias_rejects_another_incarnation_of_the_same_form(self):
+        self.request['refs'] = [{'fixtureTag': 'TestNpc'}]
+        self.request['nodes'][0]['ref'] = {'fixtureTag': 'TestNpc'}
+        resolve = Mock(return_value=('0xFF000D08', {'sessionId': 'synthetic-session', 'loadGeneration': 1,
+                                                  'runtimeHandle': 1048576}))
+        concrete, witnesses = inspect_extension.bind_observer_targets(self.export, self.request, resolve)
+        self.assertEqual(concrete['refs'], ['0xFF000D08'])
+        self.assertEqual(concrete['nodes'][0]['ref'], '0xFF000D08')
+        self.assertEqual(resolve.call_count, 2)
+        snapshot = observer_snapshot()
+        snapshot['refs'][0]['identity']['form'] = snapshot['nodes'][0]['identity']['form'] = '0xFF000D08'
+        snapshot['nodes'][0]['form'] = '0xFF000D08'
+        inspect_extension._observer_rows(concrete, snapshot, witnesses)
+        snapshot['refs'][0]['identity']['runtimeHandle'] = 999
+        with self.assertRaisesRegex(ValueError, 'different disposable actor'):
+            inspect_extension._observer_rows(concrete, snapshot, witnesses)
+
+    def test_actual_observer_ref_and_node_wire_runs_without_native_bindings(self):
+        session = self.prepare_session()
+        self.run_scenario(session)
+        saved = json.loads((self.directory / 'step-000.json').read_text())
+        self.assertIsNone(saved['result']['producerFrame'])
+        self.assertNotIn('process', saved['result'])
+        self.assertNotIn('readOnly', saved['result'])
+        self.assertEqual(saved['result']['nodes'][0]['world']['translation'], [1.0, 2.0, 3.0])
+        self.assertEqual(saved['evidence']['provider']['sample']['sequence'], 1)
+        self.assertEqual(saved['evidence']['game']['birth'], GAME['birth'])
+        self.assertEqual(session.state['checks'][0]['result'], 'passed')
+        self.assertEqual([call.args[1]['kind'] for call in session.tool.call_args_list],
+                         ['extensions', 'world_observer', 'world_observer'])
+
+    def test_owned_pid_birth_wire_runs_without_native_bindings(self):
+        self.use_owned()
+        session = self.prepare_session()
+        self.run_scenario(session)
+        saved = json.loads((self.directory / 'step-000.json').read_text())
+        self.assertEqual(saved['result']['process']['createdFileTime100ns'], GAME['birth'])
+        self.assertEqual(saved['result']['subject']['runtime']['assignmentCount'], 0)
+        self.assertEqual(session.state['testExtensionReadCursors']['example_state']['epoch'], 2)
+        self.assertEqual(session.state['checks'][0]['result'], 'passed')
+
+    def test_owned_malformed_foreign_unavailable_or_wrong_typed_reply_fails(self):
+        mutations = [
+            ('boolean-schema', lambda r: r.update(schemaVersion=True)),
+            ('foreign-pid', lambda r: r['process'].update(pid=99)),
+            ('foreign-birth', lambda r: r['process'].update(createdFileTime100ns=301)),
+            ('wrong-provider', lambda r: r.update(provider='other_state')),
+            ('wrong-version', lambda r: r.update(providerVersion='1.2.4')),
+            ('unavailable', lambda r: r.update(available=False)),
+            ('not-ok', lambda r: r.update(ok=False)),
+            ('missing-sample', lambda r: r.pop('sample')),
+            ('wrong-phase', lambda r: r['sample'].update(phase='listener_thread')),
+            ('wrong-epoch', lambda r: r['sample'].update(lifecycleEpoch=3)),
+            ('boolean-sequence', lambda r: r['sample'].update(sequence=True)),
+            ('missing-clock', lambda r: r['sample'].pop('producerMonotonicNs')),
+            ('missing-clock-basis', lambda r: r['sample'].pop('clock')),
+            ('boolean-count', lambda r: r['subject']['runtime'].update(assignmentCount=False)),
+        ]
+        self.use_owned()
+        for name, mutate in mutations:
+            with self.subTest(name=name):
+                reply = owned_snapshot()
+                mutate(reply)
+                self.snapshots = [reply]
+                session = self.prepare_session()
+                with self.assertRaises(ValueError):
+                    self.run_scenario(session)
+                self.assertEqual(session.state['checks'][-1]['result'], 'failed')
+                self.assertEqual(session.state['testExtensionAttempts']['steps:0']['status'], 'intent')
+                # Do not keep one subcase's preservation directory in the next.
+                for f in (self.directory / 'test-extensions').iterdir():
+                    f.unlink()
+                (self.directory / 'test-extensions').rmdir()
+
+    def test_observer_foreign_session_or_reference_and_missing_node_are_refused(self):
+        mutations = [
+            ('foreign-session', lambda r: r.update(sessionId='foreign-session')),
+            ('foreign-ref', lambda r: r['refs'][0]['identity'].update(form='0x15')),
+            ('wrong-load', lambda r: r['refs'][0]['identity'].update(loadGeneration=2)),
+            ('missing-node', lambda r: r.update(nodes=[])),
+            ('wrong-tree', lambda r: r['nodes'][0].update(firstPerson=True)),
+            ('unavailable-ref', lambda r: r['refs'][0].update(status='unavailable')),
+            ('wrong-units', lambda r: r.update(units='metres')),
+        ]
+        for name, mutate in mutations:
+            with self.subTest(name=name):
+                reply = observer_snapshot()
+                mutate(reply)
+                self.snapshots = [reply]
+                session = self.prepare_session()
+                with self.assertRaises(ValueError):
+                    self.run_scenario(session)
+                self.assertNotIn('testExtensionReadCursors', session.state)
+                for f in (self.directory / 'test-extensions').iterdir():
+                    f.unlink()
+                (self.directory / 'test-extensions').rmdir()
+
+    def test_replayed_sequence_or_regressed_clock_cannot_be_second_observation(self):
+        self.use_owned()
+        for sequence, clock in [(1, 2000), (2, 999)]:
+            with self.subTest(sequence=sequence, clock=clock):
+                self.snapshots = [owned_snapshot(), owned_snapshot(sequence, clock)]
+                session = self.prepare_session(repetitions=2)
+                with self.assertRaisesRegex(ValueError, 'replay|transition'):
+                    self.run_scenario(session)
+                self.assertEqual([c['result'] for c in session.state['checks']], ['passed', 'failed'])
+                self.assertEqual(session.state['testExtensionReadCursors']['example_state']['sequence'], 1)
+                for f in (self.directory / 'test-extensions').iterdir():
+                    f.unlink()
+                (self.directory / 'test-extensions').rmdir()
+
+    def test_increasing_samples_preserve_raw_observations_and_cursor(self):
+        self.use_owned()
+        self.snapshots = [owned_snapshot(), owned_snapshot(2, 2000)]
+        session = self.prepare_session(repetitions=2)
+        self.run_scenario(session)
+        self.assertEqual([c['result'] for c in session.state['checks']], ['passed', 'passed'])
+        self.assertEqual(session.state['testExtensionReadCursors']['example_state']['sequence'], 2)
+        self.assertEqual(json.loads((self.directory / 'step-001.json').read_text())['result']['sample']['sequence'], 2)
+
+    def test_descriptor_ambiguity_schema_change_and_readonly_mismatch_block_snapshot(self):
+        self.use_owned()
+        descriptor = {'readOnly': True, 'inputSchema': copy.deepcopy(self.export['inputSchema'])}
+        registries = [
+            {'extensions': []},
+            {'extensions': [{'kind': 'example_state', 'descriptor': descriptor},
+                            {'kind': 'EXAMPLE_STATE', 'descriptor': descriptor}]},
+            {'extensions': [{'kind': 'example_state', 'descriptor': {**descriptor, 'readOnly': False}}]},
+            {'extensions': [{'kind': 'example_state', 'descriptor': {
+                **descriptor, 'inputSchema': {**descriptor['inputSchema'], 'required': ['kind']}}}]},
+        ]
+        for registry in registries:
+            with self.subTest(registry=registry):
+                self.registry = registry
+                session = self.prepare_session()
+                with self.assertRaisesRegex(ValueError, 'registration'):
+                    self.run_scenario(session)
+                self.assertEqual(session.tool.call_count, 1)
+                self.assertNotIn('testExtensionAdmission', session.state)
+                for f in (self.directory / 'test-extensions').iterdir():
+                    f.unlink()
+                (self.directory / 'test-extensions').rmdir()
+
+    def test_missing_ambiguous_or_hash_mismatched_module_blocks_capabilities(self):
+        self.use_owned()
+        cases = [([], IMAGE),
+                 ([r'C:\One\ExampleState.dll', r'C:\Two\ExampleState.dll'], IMAGE),
+                 ([r'C:\Synthetic\ExampleState.dll'], {**IMAGE, 'sha256': 'b' * 64})]
+        for paths, image in cases:
+            with self.subTest(paths=paths, image=image):
+                self.module_paths, self.image = paths, image
+                session = self.prepare_session()
+                with self.assertRaisesRegex(ValueError, 'module|pin'):
+                    self.run_scenario(session)
+                self.assertEqual(session.tool.call_count, 1)
+                self.assertNotIn('testExtensionAdmission', session.state)
+                for f in (self.directory / 'test-extensions').iterdir():
+                    f.unlink()
+                (self.directory / 'test-extensions').rmdir()
+
+    def test_capability_version_or_missing_observer_domain_blocks_snapshot(self):
+        self.capabilities['domains']['nodes'] = False
+        session = self.prepare_session()
+        with self.assertRaisesRegex(ValueError, 'domains'):
+            self.run_scenario(session)
+        self.assertEqual(session.tool.call_count, 2)
+
+    def test_world_observer_physics_cannot_be_exported_as_readonly_snapshot(self):
+        self.export['inputs'].append('physics')
+        self.export['inputSchema']['properties']['physics'] = {
+            'type': 'object', 'additionalProperties': False, 'properties': {}}
+        with self.assertRaisesRegex(ValueError, 'state-changing'):
+            self.prepare_session()
+
+    def test_undeclared_routing_or_physics_arguments_are_rejected_before_dispatch(self):
+        for key, value in [('physics', {'captureAction': 'start'}),
+                           ('action', 'mutate'), ('kind', 'other_state'), ('timeoutMs', 3000)]:
+            with self.subTest(key=key):
+                self.request = {**GEOMETRY, key: value}
+                with self.assertRaisesRegex(ValueError, 'undeclared'):
+                    self.prepare_session()
+
+    def test_uncertain_snapshot_step_is_not_replayed(self):
+        self.use_owned()
+        session = self.prepare_session()
+        self.snapshots = []
+        # Force one unknown callback outcome after successful admission.
+        original = session.tool.side_effect
+        def unavailable(name, args, **kwargs):
+            if args.get('action') == 'snapshot':
+                raise TimeoutError('snapshot outcome unknown')
+            return original(name, args, **kwargs)
+        session.tool.side_effect = unavailable
+        with (patch.object(Backend, 'guard_world'),
+              patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(inspect_extension.native, 'modules', return_value=self.module_paths),
+              patch.object(inspect_extension, '_hash_image', return_value=self.image)):
+            with self.assertRaisesRegex(TimeoutError, 'outcome unknown'):
+                scenarios.execute(session, self.scenario)
+            step = self.scenario['steps'][0]
+            session.state['activeScenarioStep'] = step_identity('steps', 0, step)
+            with self.assertRaisesRegex(ValueError, 'never replay'):
+                test_extension.execute(session, step, time.monotonic() + 5)
+        self.assertEqual(sum(c.args[1].get('action') == 'snapshot' for c in session.tool.call_args_list), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

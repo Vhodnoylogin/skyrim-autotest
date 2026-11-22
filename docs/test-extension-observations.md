@@ -1,0 +1,118 @@
+# Read-only DevBench exports
+
+An external mod-test manifest can export an observation from a provider
+registered under DevBench's `inspect` tool. The author selects allowed
+arguments and types for the returned measurements. The operator pins the
+manifest and the provider build in the usual attempt configuration. An
+observation-only export needs no Papyrus `nativeBindings`.
+
+This example is one entry under the manifest's `exports`. Replace the example
+provider name, version, DLL and hash with the selected producer's values. Copy
+its exact `inputSchema` from the `inspect` registry for the pinned build.
+
+```json
+{
+  "read-status": {
+    "kind": "devbench-inspect",
+    "provider": "example_state",
+    "providerVersion": "1.0.0",
+    "providerModule": {
+      "basename": "ExampleProvider.dll",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "example_state"},
+        "action": {"enum": ["snapshot", "capabilities"]},
+        "timeoutMs": {"type": "integer", "minimum": 100, "maximum": 3000}
+      }
+    },
+    "inputs": [],
+    "responseContract": "owned-snapshot-v1",
+    "resultTypes": {"subject.active": "boolean", "subject.count": "integer"}
+  }
+}
+```
+
+Use the normal `test-extension` step with `operation: "read-status"` and
+`request: {}`. Assertions see the native response under `result`, for example
+`result.subject.count`. Include separate assertions about the behavior you
+intend to test. The export's type checks establish the shape of the
+measurement. The scenario sets the expected observed value and units.
+
+The exporter calls only `capabilities` and `snapshot`. It supplies the provider
+key, action and native timeout. Callers can set only fields named in `inputs`.
+The executor validates arguments before setup and again verifies the actual
+wire request. The supported schema subset has closed objects, arrays, primitive
+types, const, enum, oneOf, numeric and length bounds, plus the anchored
+hexadecimal FormID and capture ID patterns. Other schema keywords are refused.
+
+After common gameplay readiness, the executor requires a unique registration
+with `readOnly:true` and an exact match for the pinned input schema. It checks
+the version and the capabilities reply on the owned endpoint. It enumerates
+the current process's loaded modules and hashes the unique provider DLL's
+stable disk image. This evidence identifies the loaded path and selected file.
+It cannot attest loaded memory bytes or prove who registered an inspect key.
+Use a reviewed provider build. The executor checks the exact process, world
+generation and module around the snapshot and retains their evidence with the
+step, scenario and manifest identity.
+
+## Response contracts
+
+Both contracts require `schemaVersion:1` and `ok:true` on an accepted reply.
+
+- `owned-snapshot-v1` uses exact `provider` and `providerVersion`,
+  `readOnly:true`, and a `process` with `identityAvailable:true`, numeric
+  `pid` and numeric `createdFileTime100ns`. Capabilities declare
+  `actions` including `snapshot` and an integer `lifecycleEpoch`. Snapshots
+  include `available:true`, the same epoch, and a `sample` with that epoch,
+  a positive `sequence`, a positive `producerMonotonicNs`, a stable `clock`
+  label and `phase:"skse_main_thread_task"`. Put mod-specific fields in the
+  payload, with explicit availability and units when applicable.
+- `world-observer-v1` uses the existing `world_observer` registration and
+  `observerVersion`. Capabilities identify the provider session, phase and
+  available domains. Snapshots retain that session token, `loadGeneration`,
+  `sampleId`, `producerMonotonicNs`, phase, world space and engine units.
+  The executor accepts the SE null frame and preserves the provider's
+  physics and render availability fields. The generic read route excludes
+  the `physics` request because that object can carry capture-start actions.
+
+The sequence must increase for successive accepted samples from the same
+process and provider. The producer clock cannot go backward and the time is
+never compared with the host's wall clock. A World Observer sample, including
+the first one, must match the latest ready `world_observer.lifecycle` event
+for the same session in the current owned transition. A save load needs that
+producer's successful load event. If the initial observation itself establishes
+the producer epoch, the following world guard can witness that event. Missing
+lifecycle evidence is an explicit refusal. A duplicate, invalid, unavailable
+or late result does not pass. Extension steps never poll or replay.
+
+## World Observer geometry
+
+Declare `refs` and `nodes` in `inputs` and use the exact schema of the
+selected SE or VR build. A node selection uses an exact reference, node name
+and optional `firstPerson:true`. Matching response rows must report the
+requested reference, native handle and current generation. Node rows must also
+match the node name and tree. Rows for one FormID in the snapshot must agree
+on the runtime handle. The provider may report the reference even when its
+scene tree is unloaded. Assert `loaded3D` or choose a node observation when
+the test needs actual loaded geometry.
+
+An earlier `fixture-npc` step can supply a reference dynamically. Put
+`{"fixtureTag":"EarlierTag"}` in `refs` or in a node's `ref` field. The
+executor resolves only a verified same-run disposable fixture and rejects
+an observation from a different native incarnation. For example:
+
+```json
+{
+  "refs": [{"fixtureTag":"EarlierTag"}],
+  "nodes": [{"ref":{"fixtureTag":"EarlierTag"},"name":"NPC Root [Root]"}]
+}
+```
+
+Choose result paths such as `refs.0.position` or
+`nodes.0.world.translation` with type `number[]`. Reference and node samples
+describe the copied engine state. A test needs separate evidence for pixels,
+physics contacts or other domains outside that snapshot.

@@ -663,6 +663,7 @@ class Session:
             raise Blocked('Probe reference is unavailable or invalidated')
         cursor = self.state['probeEventCursor']
         deadline = time.monotonic() + timeout
+        collected = []
         try:
             # Since() and HeadSeq() are fetched separately by the producer.
             # A leading head is not evidence that its events were observed.
@@ -684,8 +685,9 @@ class Session:
                         raise Blocked('Probe reference invalidated by a world lifecycle transition')
                 self.state['probeEventCursor'] = cursor
                 self.save()
+                collected.extend(events)
                 if head <= cursor:
-                    return
+                    return collected
             raise Blocked('Unseen lifecycle head could not be reconciled within the bound')
         except Exception as error:
             self.invalidate_probe_reference(str(error))

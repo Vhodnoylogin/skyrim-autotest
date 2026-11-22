@@ -1,0 +1,374 @@
+"""Typed, read-only snapshots from pinned DevBench inspect providers."""
+import json
+import ntpath
+import re
+
+from . import native, observer_query
+from .native14_live import _hash_image
+from .restart_budget import digest
+from .scenarios import RESULT_TYPES, field, json_equal, result_type
+
+
+KIND = 'devbench-inspect'
+_PROVIDER = re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
+_DLL = re.compile(r'[A-Za-z0-9][A-Za-z0-9_. -]{0,123}\.dll\Z', re.I)
+_PATH = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(?:\.(?:[A-Za-z_][A-Za-z0-9_]*|0|[1-9][0-9]{0,3}))*\Z')
+_SHA256 = re.compile(r'[a-f0-9]{64}\Z')
+_PATTERNS = {'^0x[0-9a-fA-F]{1,8}$', '^[0-9a-f]{32}$'}
+_ROUTING = {'kind', 'action', 'timeoutMs'}
+_TYPES = RESULT_TYPES - {value for value in RESULT_TYPES if value.endswith('[]')}
+_LIMITS = {'integer': ('minimum', 'maximum'), 'number': ('minimum', 'maximum'),
+           'string': ('minLength', 'maxLength'), 'array': ('minItems', 'maxItems')}
+_OBSERVER_DOMAINS = {'refs': 'references', 'nodes': 'nodes', 'actors': 'actors', 'actorState': 'actorState',
+                     'skee': 'skee', 'obody': 'obody', 'cbpc': 'cbpc', 'bodySlots': 'bodySlots'}
+
+
+def _name(value, pattern, limit=128):
+    return type(value) is str and len(value) <= limit and pattern.fullmatch(value) is not None
+
+
+def _bounded(value, minimum=0, maximum=2**64 - 1):
+    return type(value) is int and minimum <= value <= maximum
+
+
+def _schema(value, depth=0):
+    """Validate the bounded JSON Schema subset used by inspect snapshots."""
+    if type(value) is not dict or not value or depth > 8:
+        raise ValueError('Invalid or over-nested inspect schema')
+    kind = value.get('type')
+    if 'type' in value and (type(kind) is not str or kind not in _TYPES):
+        raise ValueError('Unsupported inspect schema type')
+    fields = {'type', 'const', 'enum', 'oneOf', 'description', 'title', 'default'}
+    fields.update(_LIMITS.get(kind, ()))
+    if kind == 'object':
+        fields.update({'properties', 'required', 'additionalProperties'})
+        properties = value.get('properties')
+        required = value.get('required', [])
+        if (type(properties) is not dict or len(properties) > 64
+                or value.get('additionalProperties') is not False or type(required) is not list
+                or any(type(key) is not str or key not in properties for key in required)
+                or len(set(required)) != len(required)):
+            raise ValueError('Inspect object schemas require explicit closed properties')
+        for child in properties.values():
+            _schema(child, depth + 1)
+    if kind == 'array':
+        fields.add('items')
+        _schema(value.get('items'), depth + 1)
+    if kind == 'string':
+        fields.add('pattern')
+        if 'pattern' in value and (type(value['pattern']) is not str or value['pattern'] not in _PATTERNS):
+            raise ValueError('Unsupported inspect schema pattern')
+    for limit in _LIMITS.get(kind, ()):
+        if limit in value:
+            bound = value[limit]
+            if ((kind in ('integer', 'number') and not result_type(bound, 'number'))
+                    or (kind in ('string', 'array') and not _bounded(bound, maximum=16384))):
+                raise ValueError('Invalid inspect schema bound')
+    if 'oneOf' in value:
+        alternatives = value['oneOf']
+        if type(alternatives) is not list or not 1 <= len(alternatives) <= 8:
+            raise ValueError('Invalid inspect schema alternatives')
+        for alternative in alternatives:
+            _schema(alternative, depth + 1)
+    if 'enum' in value and (type(value['enum']) is not list or not 1 <= len(value['enum']) <= 32):
+        raise ValueError('Invalid inspect schema enumeration')
+    if set(value) - fields or not set(value) & {'type', 'const', 'enum', 'oneOf'}:
+        raise ValueError('Unsupported inspect schema keyword')
+
+
+def _matches(schema, value):
+    if 'const' in schema and not json_equal(value, schema['const']):
+        return False
+    if 'enum' in schema and not any(json_equal(value, item) for item in schema['enum']):
+        return False
+    if 'oneOf' in schema and sum(_matches(alternative, value) for alternative in schema['oneOf']) != 1:
+        return False
+    kind = schema.get('type')
+    if kind is not None and not result_type(value, kind):
+        return False
+    if kind == 'object':
+        props = schema['properties']
+        return (set(value) <= set(props) and set(schema.get('required', [])) <= set(value)
+                and all(_matches(props[key], item) for key, item in value.items()))
+    if kind == 'array':
+        return schema.get('minItems', 0) <= len(value) <= schema.get('maxItems', 16384) and all(
+            _matches(schema['items'], item) for item in value)
+    if kind == 'string':
+        return (schema.get('minLength', 0) <= len(value) <= schema.get('maxLength', 16384)
+                and ('pattern' not in schema or re.fullmatch(schema['pattern'], value) is not None))
+    if kind in ('integer', 'number'):
+        return schema.get('minimum', float('-inf')) <= value <= schema.get('maximum', float('inf'))
+    return True
+
+
+def validate_export(export):
+    keys = {'kind', 'provider', 'providerVersion', 'providerModule', 'inputSchema', 'inputs',
+            'responseContract', 'resultTypes'}
+    if set(export) != keys or not _name(export['provider'], _PROVIDER):
+        raise ValueError('Inspect export requires an exact provider and snapshot contract')
+    provider, version = export['provider'], export['providerVersion']
+    contract, module = export['responseContract'], export['providerModule']
+    if (type(version) is not str or not 1 <= len(version) <= 96 or not version.isascii() or not version.isprintable()
+            or contract not in ('owned-snapshot-v1', 'world-observer-v1')
+            or ((provider == 'world_observer') != (contract == 'world-observer-v1'))):
+        raise ValueError('Unsupported inspect provider version or envelope')
+    if (type(module) is not dict or set(module) != {'basename', 'sha256'} or not _name(module['basename'], _DLL)
+            or not _name(module['sha256'], _SHA256) or module['basename'].casefold() == 'devbench.dll'):
+        raise ValueError('Inspect extension requires a separate pinned provider DLL')
+    schema = export['inputSchema']
+    _schema(schema)
+    if schema.get('type') != 'object':
+        raise ValueError('Inspect input schema must be an object')
+    props = schema['properties']
+    timeout = props.get('timeoutMs', {})
+    if (props.get('kind', {}).get('const') != provider
+            or not _matches(props.get('action', {}), 'snapshot') or not _matches(props.get('action', {}), 'capabilities')
+            or 'snapshot' not in props.get('action', {}).get('enum', [])
+            or 'capabilities' not in props.get('action', {}).get('enum', [])
+            or timeout.get('type') != 'integer' or not _bounded(timeout.get('minimum'), 1, 3000)
+            or not _bounded(timeout.get('maximum'), timeout['minimum'], 3000)
+            or not _matches(schema, {'kind': provider, 'action': 'capabilities'})):
+        raise ValueError('Inspect descriptor must describe capabilities and a bounded snapshot')
+    inputs, results = export['inputs'], export['resultTypes']
+    if (type(inputs) is not list or any(type(key) is not str or key not in props or key in _ROUTING for key in inputs)
+            or len(set(inputs)) != len(inputs) or (provider == 'world_observer' and 'physics' in inputs)):
+        raise ValueError('Inspect snapshot input allowlist is invalid or state-changing')
+    if (type(results) is not dict or not 1 <= len(results) <= 32
+            or any(not _name(path, _PATH, 256) or type(kind) is not str or kind not in RESULT_TYPES
+                   for path, kind in results.items())):
+        raise ValueError('Inspect export requires bounded typed result paths')
+
+
+def validate_request(export, request, edition, timeout_seconds):
+    if set(request) - set(export['inputs']):
+        raise ValueError('Inspect snapshot contains undeclared arguments')
+    schema = export['inputSchema']
+    minimum = schema['properties']['timeoutMs']['minimum']
+    native_request = {**request, 'kind': export['provider'], 'action': 'snapshot', 'timeoutMs': minimum}
+    if not _matches(schema, native_request) or minimum / 1000 >= timeout_seconds:
+        raise ValueError('Inspect request violates the pinned schema or deadline')
+    if edition == 'se' and export['provider'] == 'world_observer':
+        observer_query.validate(native_request, timeout_seconds, edition)
+
+
+def bind_observer_targets(export, request, resolve):
+    """Resolve only World Observer form positions, keeping the native identity witness."""
+    if export['provider'] != 'world_observer':
+        return request, {}
+    request = dict(request)
+    witnesses = {}
+    def form(value):
+        if type(value) is not dict:
+            return value
+        reference, witness = resolve(value)
+        if witness is not None:
+            witnesses[_form(reference)] = witness
+        return reference
+    if type(request.get('refs')) is list:
+        request['refs'] = [form(value) for value in request['refs']]
+    if type(request.get('nodes')) is list:
+        request['nodes'] = [{**node, 'ref': form(node['ref'])} if type(node) is dict and 'ref' in node else node
+                            for node in request['nodes']]
+    return request, witnesses
+
+
+def provider_contract(export):
+    return {key: export[key] for key in ('provider', 'providerVersion', 'providerModule', 'inputSchema', 'responseContract')}
+
+
+def _module(backend, game, pin):
+    name = pin['basename'].casefold()
+    inventory = native.modules(game)
+    if type(inventory) is not list or len(inventory) > 4096 or any(type(item) is not str for item in inventory):
+        raise ValueError('Inspect provider module inventory unavailable')
+    paths = [path for path in inventory if ntpath.basename(path).casefold() == name]
+    if len(paths) != 1 or not ntpath.isabs(paths[0]):
+        raise ValueError('Inspect provider module missing or ambiguous: ' + name)
+    image = _hash_image(paths[0], backend.end)
+    if image['sha256'] != pin['sha256']:
+        raise ValueError('Inspect provider disk image differs from its pin: ' + name)
+    return {'path': paths[0], **image, 'basis': 'unique loaded module path and stable disk image'}
+
+
+def _envelope(export, reply, game):
+    if type(reply) is not dict or type(reply.get('schemaVersion')) is not int or reply['schemaVersion'] != 1:
+        raise ValueError('Unsupported inspect response schema')
+    if reply.get('ok') is not True:
+        raise ValueError('Inspect provider did not return an available result')
+    if export['responseContract'] == 'world-observer-v1':
+        token = reply.get('sessionId')
+        if (reply.get('observerVersion') != export['providerVersion']
+                or type(token) is not str or not 1 <= len(token) <= 128 or not token.isprintable()):
+            raise ValueError('World Observer version or process-bound session does not match')
+        return token
+    process = reply.get('process')
+    if (reply.get('provider') != export['provider'] or reply.get('providerVersion') != export['providerVersion']
+            or type(process) is not dict or process.get('identityAvailable') is not True
+            or type(process.get('pid')) is not int or process['pid'] != game['pid']
+            or type(process.get('createdFileTime100ns')) is not int or process['createdFileTime100ns'] != game['birth']
+            or reply.get('readOnly') is not True):
+        raise ValueError('Inspect provider version or process birth identity does not match')
+    return f'{game["pid"]}:{game["birth"]}'
+
+
+def admit(backend, export, game, registry, requests):
+    rows = registry.get('extensions') if type(registry) is dict else None
+    if type(rows) is not list or len(rows) > 512:
+        raise ValueError('Inspect extension registry unavailable')
+    providers = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
+                 and row['kind'].casefold() == export['provider']]
+    descriptor = providers[0].get('descriptor') if len(providers) == 1 else None
+    if (type(descriptor) is not dict or providers[0]['kind'] != export['provider']
+            or descriptor.get('readOnly') is not True
+            or not json_equal(descriptor.get('inputSchema'), export['inputSchema'])):
+        raise ValueError('Inspect provider registration is missing, ambiguous or has a different schema')
+    image = _module(backend, game, export['providerModule'])
+    capabilities = backend.call('inspect', {'kind': export['provider'], 'action': 'capabilities'})
+    token = _envelope(export, capabilities, game)
+    epoch = capabilities.get('lifecycleEpoch')
+    if (capabilities.get('readOnly') is not True or
+            (export['responseContract'] == 'owned-snapshot-v1' and
+             (type(capabilities.get('actions')) is not list or 'snapshot' not in capabilities['actions']
+              or not _bounded(epoch)))):
+        raise ValueError('Inspect capabilities do not declare the expected read-only snapshot')
+    if export['responseContract'] == 'world-observer-v1' and capabilities.get('phase') != 'skse_main_thread_task':
+        raise ValueError('World Observer does not declare the main-thread observation phase')
+    if export['responseContract'] == 'world-observer-v1':
+        domains = capabilities.get('domains')
+        required = {domain for request in requests for key, domain in _OBSERVER_DOMAINS.items() if request.get(key)}
+        if type(domains) is not dict or any(domains.get(domain) is not True for domain in required):
+            raise ValueError('World Observer does not advertise all requested observation domains')
+    return {'module': image, 'session': token, 'epoch': epoch, 'inputSchemaSha256': digest(export['inputSchema'])}
+
+
+def _form(value):
+    if _bounded(value, 1, 2**32 - 1):
+        return value
+    if type(value) is str and re.fullmatch(r'0x[0-9A-Fa-f]{1,8}', value):
+        return int(value, 16)
+    raise ValueError('World Observer returned an invalid form identity')
+
+
+def _observer_rows(request, result, witnesses):
+    handles = {}
+    for key in ('refs', 'nodes'):
+        submitted, rows = request.get(key, []), result.get(key)
+        if type(rows) is not list or len(rows) != len(submitted):
+            raise ValueError('World Observer omitted requested reference or node rows')
+        for query, row in zip(submitted, rows):
+            source = query if key == 'refs' else query['ref']
+            if type(row) is not dict or row.get('status') != 'available':
+                raise ValueError('World Observer requested reference or node unavailable')
+            if key == 'nodes' and (_form(row.get('form')) != _form(source) or row.get('name') != query['name']
+                                   or row.get('firstPerson') is not query.get('firstPerson', False)):
+                raise ValueError('World Observer node name or tree does not match the request')
+            identity = row.get('identity')
+            if (type(identity) is not dict or not _bounded(identity.get('loadGeneration'), 1)
+                    or identity['loadGeneration'] != result['loadGeneration']
+                    or _form(identity.get('form')) != _form(source) or not _bounded(identity.get('runtimeHandle'), 1)):
+                raise ValueError('World Observer runtime reference identity unavailable')
+            if 'form' in row and _form(row['form']) != _form(source):
+                raise ValueError('World Observer result form disagrees with its native identity')
+            form = _form(source)
+            handle = identity['runtimeHandle']
+            if handles.setdefault(form, handle) != handle:
+                raise ValueError('World Observer rows disagree on the same runtime reference')
+            witness = witnesses.get(form)
+            if witness is not None and (witness.get('sessionId') != result['sessionId']
+                                        or witness.get('loadGeneration') != identity['loadGeneration']
+                                        or witness.get('runtimeHandle') != handle):
+                raise ValueError('World Observer snapshot refers to a different disposable actor incarnation')
+
+
+def _observer_transition(state, game, generation):
+    owned_load = bool(state.get('ownedLoadTransition'))
+    transition = state.get('ownedLoadTransition' if owned_load else 'initialWorldTransition', {})
+    if (transition.get('completed') is not True or transition.get('afterGame') != game
+            or transition.get('worldGeneration') != generation):
+        raise ValueError('World Observer requires the exact completed owned world transition')
+    return transition, owned_load or transition.get('mode') == 'fixture'
+
+
+def retain_observer_lifecycle(state, game, generation, batch):
+    rows = [event for event in batch if event.get('topic') == 'world_observer.lifecycle']
+    if rows:
+        transition, _ = _observer_transition(state, game, generation)
+        retained = transition.setdefault('observerLifecycleEvents', [])
+        seen = {event['seq'] for event in retained}
+        retained.extend(event for event in rows if event['seq'] not in seen)
+        return True
+    return False
+
+
+def confirm_observer_epoch(state, cursor):
+    """Bind even the first snapshot to a native event in the current owned transition."""
+    transition, from_save = _observer_transition(state, cursor['game'], cursor['worldGeneration'])
+    candidates = [row for row in [*transition.get('events', []), *transition.get('observerLifecycleEvents', [])]
+                  if row.get('topic') == 'world_observer.lifecycle' and type(row.get('data')) is dict
+                  and row['data'].get('sessionId') == cursor['session'] and _bounded(row.get('seq'), 1)]
+    latest = max(candidates, key=lambda row: row['seq'], default={})
+    payload = latest.get('data', {})
+    if (type(payload.get('schemaVersion')) is not int or payload['schemaVersion'] != 1
+            or payload.get('loading') is not False or (from_save and payload.get('loadSucceeded') is not True)
+            or not _bounded(payload.get('loadGeneration'), 1) or payload['loadGeneration'] != cursor['epoch']
+            or not _bounded(payload.get('producerMonotonicNs'), 1, cursor['clock'])):
+        raise ValueError('World Observer snapshot does not match the current native lifecycle epoch')
+    return latest['seq']
+
+
+def snapshot(backend, export, request, game, world_generation, admission, witnesses=None):
+    state = backend.s.state
+    provider = export['provider']
+    timeout = export['inputSchema']['properties']['timeoutMs']
+    if _module(backend, game, export['providerModule']) != admission['module']:
+        raise ValueError('Inspect provider module changed after admission')
+    limit = min(timeout['maximum'], int((backend.remaining() - .05) * 1000))
+    if limit < timeout['minimum']:
+        raise TimeoutError('Insufficient time for the bounded inspect snapshot')
+    wire = {**request, 'kind': provider, 'action': 'snapshot', 'timeoutMs': limit}
+    if not _matches(export['inputSchema'], wire):
+        raise ValueError('Bounded inspect invocation violates the pinned schema')
+    raw = backend.call('inspect', wire)
+    if _envelope(export, raw, game) != admission['session']:
+        raise ValueError('Inspect provider session changed after admission')
+    if export['responseContract'] == 'world-observer-v1':
+        sequence, epoch, clock = raw.get('sampleId'), raw.get('loadGeneration'), raw.get('producerMonotonicNs')
+        clock_id = 'world observer producer nanoseconds'
+        if (raw.get('phase') != 'skse_main_thread_task' or raw.get('units') != 'skyrim_engine_units'
+                or raw.get('space') != 'world' or not _bounded(epoch, 1)):
+            raise ValueError('World Observer snapshot lacks phase, world epoch or units')
+        _observer_rows(request, raw, witnesses or {})
+    else:
+        sample = raw.get('sample')
+        if (raw.get('available') is not True or type(sample) is not dict or
+                sample.get('phase') != 'skse_main_thread_task' or
+                not _bounded(sample.get('lifecycleEpoch')) or
+                not _bounded(raw.get('lifecycleEpoch')) or sample['lifecycleEpoch'] != raw['lifecycleEpoch']
+                or sample['lifecycleEpoch'] != admission['epoch']):
+            raise ValueError('Inspect snapshot is unavailable or from a different native lifecycle epoch')
+        sequence, epoch, clock = sample.get('sequence'), sample['lifecycleEpoch'], sample.get('producerMonotonicNs')
+        clock_id = sample.get('clock')
+    if (not _bounded(sequence, 1) or not _bounded(clock, 1) or type(clock_id) is not str
+            or not 1 <= len(clock_id) <= 128 or not clock_id.isprintable()):
+        raise ValueError('Inspect snapshot sequence or monotonic time unavailable')
+    previous = state.get('testExtensionReadCursors', {}).get(provider)
+    if previous and previous['game'] == game:
+        if (previous['session'] != admission['session'] or previous['clockId'] != clock_id
+                or sequence <= previous['sequence'] or clock < previous['clock']
+                or epoch < previous['epoch'] or (world_generation == previous['worldGeneration'] and epoch != previous['epoch'])
+                or (world_generation != previous['worldGeneration'] and epoch <= previous['epoch'])):
+            raise ValueError('Inspect snapshot replay or unexpected native world transition')
+    for path, kind in export['resultTypes'].items():
+        try:
+            valid = result_type(field(raw, path), kind)
+        except (KeyError, IndexError, TypeError, ValueError):
+            valid = False
+        if not valid:
+            raise ValueError('Inspect snapshot result type mismatch at ' + path)
+    if len(json.dumps(raw, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')) > 1024 * 1024:
+        raise ValueError('Inspect snapshot exceeds the 1MiB evidence bound')
+    if _module(backend, game, export['providerModule']) != admission['module']:
+        raise ValueError('Inspect provider module changed during observation')
+    backend.remaining()
+    return raw, {'game': game, 'session': admission['session'], 'worldGeneration': world_generation,
+                 'sequence': sequence, 'epoch': epoch, 'clock': clock, 'clockId': clock_id}
