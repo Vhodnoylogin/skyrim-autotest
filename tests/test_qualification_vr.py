@@ -100,14 +100,20 @@ def grip_sample(sample, hand, position):
     raw = native_sample(sample, [15, 1, 4])
     raw['schemaVersion'] = 1
     raw['refs'][0]['cellForm'] = QASMO
+    raw['refs'][0].update(anglesRadians=[0, 0, 0], scale=1,
+                          sceneTransform={'translation': [15, 1, 4],
+                                          'rotationRowMajor': [1, 0, 0, 0, 1, 0, 0, 0, 1], 'scale': 1})
     item = actor(GRIP, BASE, 24, position)
     item['cellForm'] = QASMO
+    item.update(anglesRadians=[0, 0, 0], scale=1)
     item['sceneTransform'] = {'translation': position.copy(), 'rotationRowMajor': [1, 0, 0, 0, 1, 0, 0, 0, 1],
                               'scale': 1}
     raw['refs'].append(item)
     raw['nodes'] = [{**vr_grip_observation.HAND, 'form': PLAYER, 'status': 'available',
                      'identity': deepcopy(raw['refs'][0]['identity']),
-                     'world': {'translation': hand, 'rotationRowMajor': [1, 0, 0, 0, 1, 0, 0, 0, 1], 'scale': 1}}]
+                     'world': {'translation': hand, 'rotationRowMajor': [1, 0, 0, 0, 1, 0, 0, 0, 1], 'scale': 1},
+                     'local': {'translation': [0, 0, 0], 'rotationRowMajor': [1, 0, 0, 0, 1, 0, 0, 0, 1], 'scale': 1},
+                     'worldBound': {'center': hand.copy(), 'radius': 0}, 'sceneCollisionObjectPresent': False}]
     raw['coherence'] = {'mode': 'single_main_thread_task', 'physics': 'not_sampled',
                         'render': 'not_synchronized'}
     raw['physics'] = {'status': 'unavailable', 'reason': 'Synthetic geometry only'}

@@ -76,6 +76,11 @@ def observer_capabilities():
                        'pendingTasks': 4, 'timeoutMs': [100, 3000]}}
 
 
+def observer_transform(position=None):
+    return {'translation': list(position if position is not None else [1.0, 2.0, 3.0]),
+            'rotationRowMajor': [1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0], 'scale': 1.0}
+
+
 def observer_snapshot(sequence=1, clock=1000):
     identity = {'form': '0x00000014', 'loadGeneration': 1, 'runtimeHandle': 1048576}
     return {'schemaVersion': 1, 'observerVersion': '0.3.1-se104-candidate', 'ok': True,
@@ -87,10 +92,13 @@ def observer_snapshot(sequence=1, clock=1000):
             # Available native reference rows identify their form in identity.
             'refs': [{'identity': copy.deepcopy(identity), 'status': 'available',
                       'loaded3D': True, 'disabled': False, 'deleted': False,
-                      'position': [1.0, 2.0, 3.0]}],
+                      'position': [1.0, 2.0, 3.0], 'anglesRadians': [0, 0, 0], 'scale': 1.0,
+                      'sceneTransform': observer_transform()}],
             'nodes': [{'form': '0x00000014', 'identity': copy.deepcopy(identity),
                        'name': 'NPC Root [Root]', 'firstPerson': False, 'status': 'available',
-                       'world': {'translation': [1.0, 2.0, 3.0]}}]}
+                       'world': observer_transform(), 'local': observer_transform([0, 0, 0]),
+                       'worldBound': {'center': [1.0, 2.0, 3.0], 'radius': 10.0},
+                       'sceneCollisionObjectPresent': False}]}
 
 
 def owned_capabilities():
@@ -691,6 +699,152 @@ class InspectExtensionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'never replay'):
                 test_extension.execute(session, step, time.monotonic() + 5)
         self.assertEqual(sum(c.args[1].get('action') == 'snapshot' for c in session.tool.call_args_list), 1)
+
+
+class ObserverGeometryContractTests(unittest.TestCase):
+    """Native geometry is stricter than an export's arbitrary number[] fields."""
+
+    def validate(self, raw, request=GEOMETRY):
+        inspect_extension._observer_rows(request, raw, {})
+
+    @staticmethod
+    def replace(raw, path, value):
+        for key in path[:-1]:
+            raw = raw[key]
+        raw[path[-1]] = value
+
+    def test_all_native_vectors_require_exact_three_finite_numbers(self):
+        paths = [('refs', 0, 'position'), ('refs', 0, 'anglesRadians'),
+                 ('refs', 0, 'sceneTransform', 'translation'),
+                 ('nodes', 0, 'world', 'translation'), ('nodes', 0, 'local', 'translation'),
+                 ('nodes', 0, 'worldBound', 'center')]
+        for path in paths:
+            for value in ([], [1, 2], [1, 2, 3, 4], [True, 2, 3], ['1', 2, 3],
+                          [float('nan'), 2, 3], [1, float('inf'), 3], [1, 2, -float('inf')]):
+                with self.subTest(path=path, value=value):
+                    raw = observer_snapshot()
+                    self.replace(raw, path, value)
+                    with self.assertRaisesRegex(ValueError, 'finite native'):
+                        self.validate(raw)
+
+    def test_all_transform_matrices_and_scales_are_checked(self):
+        paths = [('refs', 0, 'sceneTransform'), ('nodes', 0, 'world'), ('nodes', 0, 'local')]
+        for path in paths:
+            for field, values in (
+                ('rotationRowMajor', ([], [1] * 8, [1] * 10, [True] + [0] * 8,
+                                      [float('nan')] + [0] * 8, [float('inf')] + [0] * 8)),
+                ('scale', (None, True, '1', 0, -1, float('nan'), float('inf'))),
+            ):
+                for value in values:
+                    with self.subTest(path=path, field=field, value=value):
+                        raw = observer_snapshot()
+                        self.replace(raw, (*path, field), value)
+                        with self.assertRaises(ValueError):
+                            self.validate(raw)
+        for value in (None, True, '1', 0, -1, float('nan'), float('inf')):
+            with self.subTest(referenceScale=value):
+                raw = observer_snapshot()
+                raw['refs'][0]['scale'] = value
+                with self.assertRaisesRegex(ValueError, 'positive native reference scale'):
+                    self.validate(raw)
+
+    def test_native_fields_cannot_be_omitted_or_retyped(self):
+        fields = {'refs': ('position', 'anglesRadians', 'scale', 'sceneTransform', 'loaded3D', 'deleted', 'disabled'),
+                  'nodes': ('world', 'local', 'worldBound', 'sceneCollisionObjectPresent')}
+        for kind, names in fields.items():
+            for name in names:
+                with self.subTest(kind=kind, missing=name):
+                    raw = observer_snapshot()
+                    raw[kind][0].pop(name)
+                    with self.assertRaises(ValueError):
+                        self.validate(raw)
+        for field in ('loaded3D', 'deleted', 'disabled'):
+            for value in (0, 1, 'false', None):
+                with self.subTest(flag=field, value=value):
+                    raw = observer_snapshot()
+                    raw['refs'][0][field] = value
+                    with self.assertRaisesRegex(ValueError, 'native booleans'):
+                        self.validate(raw)
+        for value in (0, 1, 'false', None):
+            with self.subTest(collisionFlag=value):
+                raw = observer_snapshot()
+                raw['nodes'][0]['sceneCollisionObjectPresent'] = value
+                with self.assertRaisesRegex(ValueError, 'native boolean'):
+                    self.validate(raw)
+
+    def test_bound_radius_is_nonnegative_and_transform_objects_are_complete(self):
+        for value in (-1, True, '1', None, float('nan'), float('inf')):
+            with self.subTest(radius=value):
+                raw = observer_snapshot()
+                raw['nodes'][0]['worldBound']['radius'] = value
+                with self.assertRaisesRegex(ValueError, 'finite and nonnegative'):
+                    self.validate(raw)
+        for path in (('refs', 0, 'sceneTransform'), ('nodes', 0, 'world'), ('nodes', 0, 'local')):
+            for value in (None, [], {'translation': [1, 2, 3]},
+                          {'translation': [1, 2, 3], 'rotationRowMajor': [1] * 9}):
+                with self.subTest(path=path, transform=value):
+                    raw = observer_snapshot()
+                    self.replace(raw, path, value)
+                    with self.assertRaisesRegex(ValueError, 'native .* transform'):
+                        self.validate(raw)
+
+    def test_shape_checks_apply_even_when_result_types_do_not_select_the_field(self):
+        export = observer_export()
+        export['resultTypes'] = {'refs.0.position': 'number[]'}
+        raw = observer_snapshot()
+        raw['nodes'][0]['world']['rotationRowMajor'] = [1, 0]
+        with self.assertRaisesRegex(ValueError, 'rotationRowMajor'):
+            inspect_extension.snapshot_cursor(export, GEOMETRY, raw, GAME, 1,
+                                              {'session': 'synthetic-session'}, None)
+
+    def test_unloaded_reference_is_valid_readable_state_without_node_geometry(self):
+        raw = observer_snapshot()
+        raw['refs'][0].update(loaded3D=False, sceneTransform=None,
+                              rootIdentity={'sampledRootToken': None, 'firstPerson': False})
+        raw['nodes'] = []
+        self.validate(raw, {'refs': ['0x00000014']})
+        older = copy.deepcopy(raw)
+        older['refs'][0].pop('rootIdentity')
+        self.validate(older, {'refs': ['0x00000014']})
+        for loaded, transform in ((True, None), (False, observer_transform())):
+            with self.subTest(loaded=loaded):
+                invalid = copy.deepcopy(raw)
+                invalid['refs'][0].update(loaded3D=loaded, sceneTransform=transform)
+                with self.assertRaises(ValueError):
+                    self.validate(invalid, {'refs': ['0x00000014']})
+
+    def test_old_native_format_without_new_root_tokens_and_zero_bound_remain_valid(self):
+        for version in ('0.1.0', '0.2.6', '0.3.0-se104', '0.3.1-se104-candidate'):
+            with self.subTest(version=version):
+                raw = observer_snapshot()
+                raw['observerVersion'] = version
+                raw['nodes'][0]['worldBound']['radius'] = 0
+                raw['refs'][0]['disabled'] = True
+                raw['physics'] = {'status': 'unavailable', 'reason': 'Not sampled'}
+                raw['render'] = {'status': 'unavailable', 'reason': 'Not sampled'}
+                original = copy.deepcopy(raw)
+                export = observer_export()
+                export['providerVersion'] = version
+                inspect_extension.snapshot_cursor(export, GEOMETRY, raw, GAME, 1,
+                                                  {'session': 'synthetic-session'}, None)
+                self.assertEqual(raw, original)
+                self.assertIs(raw['nodes'][0]['sceneCollisionObjectPresent'], False)
+
+    def test_optional_sampled_root_identity_must_agree_with_loaded_tree(self):
+        raw = observer_snapshot()
+        for kind in ('refs', 'nodes'):
+            raw[kind][0]['rootIdentity'] = {'sampledRootToken': 1, 'firstPerson': False}
+        self.validate(raw)
+        for kind in ('refs', 'nodes'):
+            for root in ({'sampledRootToken': None, 'firstPerson': False},
+                         {'sampledRootToken': True, 'firstPerson': False},
+                         {'sampledRootToken': 0, 'firstPerson': False},
+                         {'sampledRootToken': 1, 'firstPerson': True}, None):
+                with self.subTest(kind=kind, root=root):
+                    invalid = copy.deepcopy(raw)
+                    invalid[kind][0]['rootIdentity'] = root
+                    with self.assertRaisesRegex(ValueError, 'root availability or tree'):
+                        self.validate(invalid)
 
 
 if __name__ == '__main__':

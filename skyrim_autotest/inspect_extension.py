@@ -284,6 +284,62 @@ def _form(value):
     raise ValueError('World Observer returned an invalid form identity')
 
 
+def _observer_vector(value, length, name):
+    if type(value) is not list or len(value) != length or any(not result_type(v, 'number') for v in value):
+        raise ValueError('World Observer requires a finite native ' + name)
+
+
+def _observer_scale(value, name):
+    if not result_type(value, 'number') or value <= 0:
+        raise ValueError('World Observer requires a finite positive native ' + name)
+
+
+def _observer_transform(value, name):
+    if type(value) is not dict or not {'translation', 'rotationRowMajor', 'scale'} <= set(value):
+        raise ValueError('World Observer omitted the native ' + name + ' transform')
+    _observer_vector(value['translation'], 3, name + ' translation[3]')
+    _observer_vector(value['rotationRowMajor'], 9, name + ' rotationRowMajor[9]')
+    _observer_scale(value['scale'], name + ' scale')
+
+
+def _observer_root(row, loaded, first_person):
+    # Sampled root tokens were added after the original VR wire contract.
+    if 'rootIdentity' not in row:
+        return
+    root = row['rootIdentity']
+    if (type(root) is not dict or root.get('firstPerson') is not first_person
+            or (not _bounded(root.get('sampledRootToken'), 1) if loaded
+                else root.get('sampledRootToken', False) is not None)):
+        raise ValueError('World Observer root availability or tree identity is incoherent')
+
+
+def _observer_geometry(row, kind):
+    """Validate native scene fields, without claiming reach, contacts or visibility."""
+    if kind == 'refs':
+        if any(type(row.get(key)) is not bool for key in ('loaded3D', 'disabled', 'deleted')):
+            raise ValueError('World Observer reference availability flags must be native booleans')
+        _observer_vector(row.get('position'), 3, 'reference position[3]')
+        _observer_vector(row.get('anglesRadians'), 3, 'reference anglesRadians[3]')
+        _observer_scale(row.get('scale'), 'reference scale')
+        if row['loaded3D']:
+            _observer_transform(row.get('sceneTransform'), 'reference scene')
+        elif 'sceneTransform' not in row or row['sceneTransform'] is not None:
+            raise ValueError('World Observer unloaded reference must have a null sceneTransform')
+        _observer_root(row, row['loaded3D'], False)
+        return
+    _observer_transform(row.get('world'), 'node world')
+    _observer_transform(row.get('local'), 'node local')
+    bound = row.get('worldBound')
+    if type(bound) is not dict:
+        raise ValueError('World Observer omitted the native node worldBound')
+    _observer_vector(bound.get('center'), 3, 'worldBound center[3]')
+    if not result_type(bound.get('radius'), 'number') or bound['radius'] < 0:
+        raise ValueError('World Observer worldBound radius must be finite and nonnegative')
+    if type(row.get('sceneCollisionObjectPresent')) is not bool:
+        raise ValueError('World Observer scene collision-object presence must be a native boolean')
+    _observer_root(row, True, row['firstPerson'])
+
+
 def _observer_rows(request, result, witnesses):
     handles = {}
     for key in ('refs', 'nodes'):
@@ -313,6 +369,7 @@ def _observer_rows(request, result, witnesses):
                                         or witness.get('loadGeneration') != identity['loadGeneration']
                                         or witness.get('runtimeHandle') != handle):
                 raise ValueError('World Observer snapshot refers to a different disposable actor incarnation')
+            _observer_geometry(row, key)
 
 
 def _completed_observer_transition(transition, game, generation):

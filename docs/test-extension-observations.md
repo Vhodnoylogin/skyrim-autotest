@@ -131,6 +131,26 @@ Choose result paths such as `refs.0.position` or
 describe the copied engine state. A test needs separate evidence for pixels,
 physics contacts or other domains outside that snapshot.
 
+The executor validates the provider-owned scene fields even if the export does
+not select them in `resultTypes`. Positions, angles and bound centers contain
+exactly three finite numbers. Each available scene/node transform has a
+three-number translation, nine-number row-major rotation and finite positive
+scale. Node world and local transforms, nonnegative world-bound radius and a
+boolean `sceneCollisionObjectPresent` are required. Numeric booleans, empty
+vectors and partially described transforms are refused; primitive `number[]`
+alone does not establish valid geometry. This admits a zero bound radius and a
+false collision-object flag. It does not impose orthonormality or infer a
+collision shape, reach, contact, clear path or rendered visibility.
+
+Reference `loaded3D`, `deleted` and `disabled` flags must be actual booleans.
+A readable reference with unloaded 3D remains supported: `loaded3D:false` has
+`sceneTransform:null`, while its reference position/angles/scale remain typed.
+A scenario that needs loaded geometry must assert it or request an available
+node. These core fields were already emitted by the original Observer0.1.0
+source; newer sampled `rootIdentity` tokens remain optional for older VR builds.
+When supplied, their loaded/null token and tree must agree with the sampled row.
+Physics/render availability and asynchronous phase information remain unchanged.
+
 In a VR mobility probe that transfers to its grip cell, the executor captures
 the Observer's native lifecycle and sample cursor before the transfer. The
 destination must have a fresh native cell-loaded event, ready gameplay and
