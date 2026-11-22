@@ -1678,6 +1678,7 @@ class Session:
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
+            'seMotionCapability', 'seMotionAttempts',
             'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired')
             if key in self.state)
         if outcomes is not None:
@@ -2147,6 +2148,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             qualify_game_wait(session, scenario)
             from .engine_hit_witness import qualify_scenario as qualify_engine_hit
             qualify_engine_hit(session, scenario)
+            from .se_motion import qualify_scenario as qualify_motion_hold
+            qualify_motion_hold(session, scenario)
             if photo_operations:
                 from .se_photography import require as qualify_se_photography
                 capture_provider = photography_config['captureProvider'] if 'capture_fixture_photo' in photo_operations else None

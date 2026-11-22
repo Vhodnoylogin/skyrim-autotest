@@ -1,12 +1,11 @@
 """Correlate a bounded native hit capture with one owned SE attack pulse."""
-import copy
 import re
 import time
 import uuid
 
 from . import native
 from .actor_domain import form
-from .fixture_actors import _owned
+from .fixture_actors import owned_world as _world
 from .inspect_extension import _module
 from .platform import Backend
 from .restart_budget import digest
@@ -51,14 +50,6 @@ def planned(scenario, configuration):
 
 def _integer(value, minimum=1, maximum=2**63 - 1):
     return type(value) is int and minimum <= value <= maximum
-
-
-def _world(backend):
-    state = backend.s.state
-    game = copy.deepcopy(state.get('game'))
-    _owned(backend, game)
-    return {'game': game, 'worldGeneration': state['ownedWorldGeneration'],
-            'runId': state['id'], 'port': state['port']}
 
 
 def _envelope(reply, world, action):

@@ -113,7 +113,7 @@ def prepare(path):
     return source, inputs, outputs, receipt, {
         'schemaVersion': 1, 'composition': 'devbench-136-se-combined', 'source': str(source),
         'devBenchCommit': hit.DEV_BENCH, 'submodules': hit.SUBMODULES, 'npcSourceBase': NPC_BASE,
-        'features': ['npc_persistence', 'inventory_menu', 'input.tapUi', 'engine_hits',
+        'features': ['npc_persistence', 'inventory_menu', 'input.tapUi', 'input.fencedHold', 'engine_hits',
                      'papyrus.Game.GetGameSettingString.utf8'],
         'buildPerformed': False, 'gameValidated': False, 'installedFilesChanged': False,
         'decoderSha256': decoder_hashes,

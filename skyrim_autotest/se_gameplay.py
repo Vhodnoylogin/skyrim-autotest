@@ -17,7 +17,7 @@ from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block
 DOMAIN = 'se-gameplay'
 INVENTORY_EQUIPMENT_ACTIONS = frozenset(('inventory-equip-selected', 'inventory-unequip-selected'))
 INVENTORY_ACTIVATIONS = INVENTORY_EQUIPMENT_ACTIONS | {'inventory-consume-selected'}
-ACTIONS = frozenset(('move', 'inventory-open', 'inventory-close', 'pickup', 'equip',
+ACTIONS = frozenset(('move', 'move-hold', 'inventory-open', 'inventory-close', 'pickup', 'equip',
                      'inventory-navigate-skyui', 'unequip', 'weapon-draw',
                      'weapon-sheathe', 'attack',
                      'create-pickup-fixture', 'create-combat-fixture')) | INVENTORY_ACTIVATIONS
@@ -57,6 +57,7 @@ def validate(operation, request):
         raise ValueError('Unsupported SE gameplay operation/action')
     fields = {
         'move': {'direction', 'durationSeconds'},
+        'move-hold': {'actionId', 'direction', 'durationSeconds', 'locomotion', 'minimumTravelGameUnits'},
         'inventory-navigate-skyui': {'itemFormId', 'actionId', 'categoryFlag', 'maxInputs'},
         'pickup': {'referenceTag'}, 'equip': {'referenceTag', 'mechanism'},
         'unequip': {'referenceTag', 'mechanism'}, 'attack': {'actorTag', 'durationSeconds'},
@@ -84,6 +85,9 @@ def validate(operation, request):
     if action == 'move':
         if request['direction'] not in CONTROLS: raise ValueError('Unsupported movement direction')
         bounded(request['durationSeconds'], .05, 1)
+    if action == 'move-hold':
+        from .se_motion import validate_request
+        validate_request(request)
     if action == 'attack': bounded(request['durationSeconds'], .01, .15)
     if action in ('equip', 'unequip') and request['mechanism'] != 'papyrus-native':
         raise ValueError('Equipment requires the explicit papyrus-native mechanism')
@@ -534,6 +538,9 @@ def observe(b, request):
 def perform(b, request):
     action = request.get('action')
     validate('object.perform' if action in FIXTURES else 'input.perform', request)
+    if action == 'move-hold':
+        from . import se_motion
+        return se_motion.perform(b, request)
     if action == 'inventory-consume-selected':
         from .inventory_actions import consume_selected
         return consume_selected(b, request)

@@ -52,6 +52,26 @@ class InventoryRecipeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'differs from its exact input'):
             recipe.prepare(self.source, apply=True)
 
+    def test_fenced_hold_patches_require_the_exact_expiry_and_release_seams(self):
+        review = recipe.prepare(self.source)
+        self.assertEqual(self.keyboard.read_bytes(), self.keyboard_before)
+        patched = recipe._patch(self.keyboard_before, self.keyboard_before, recipe.KEYBOARD_EDITS,
+                                self.keyboard.name)
+        self.assertEqual(review['stagedSha256'][str(self.keyboard.relative_to(self.source))],
+                         hashlib.sha256(patched).hexdigest())
+        self.assertIn(b'{ "fencedHold", json{ { "version", 1 }, { "rejectExpiredPress", true }', patched)
+        self.assertIn(b'{ "releaseGenerationArgument", "expectedGeneration" }', patched)
+        self.assertIn(b'json Status()\n\t\t\t{\n\t\t\t\tjson held = json::array();\n'
+                      b'\t\t\t\t{\n\t\t\t\t\tstd::lock_guard lock(m_mutex);\n'
+                      b'\t\t\t\t\tconst auto now = NowMs();', patched)
+        self.assertIn(b'if (a_down && NowMs() >= a_lease.expiresAtMs)\n'
+                      b'\t\t\t\t\t\tthrow ToolError(409, "keyboard hold expired before its first input poll");\n'
+                      b'\t\t\t\t\tauto* queue = RE::BSInputEventQueue::GetSingleton();', patched)
+        self.assertIn(b'if (a_expectedGeneration && (!current || current->generation != *a_expectedGeneration))',
+                      patched)
+        self.assertIn(b'"request", ExpectedGeneration(a_args));', patched)
+        self.assertIn(b'{ "expectedGeneration", json{ { "type", "integer" }, { "minimum", 1 }', patched)
+
     def test_mismatched_sdk_or_modified_source_refuses_before_staging(self):
         self.common_lib = 'different'
         with self.assertRaisesRegex(ValueError, 'Exact CommonLib commit'):

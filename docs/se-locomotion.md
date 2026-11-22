@@ -48,5 +48,63 @@ missed sample ends the bounded series and preserves the available prefix.
 
 See the [extension ABI](test-extension-abi.md) for series arguments and files.
 The self-test does not issue input. To qualify manual swimming, coordinate the
-active window with the operator. Timed simulated input remains a separate
-executor capability.
+active window with the operator.
+
+## One witnessed native movement hold
+
+For the SE 1.7.104.0 candidate, use the combined DevBench 1.36 candidate with
+`input.fencedHold` from [the composition recipe](devbench-136-se-combined.md)
+and the locomotion observer described above. Record their exact DLL hashes in
+the SE operator configuration as `se_motion.devbenchSha256` and
+`se_motion.locomotionSha256`. Install the same pinned DLLs in the disposable
+profile, using the normal staged plugin configuration if applicable. An
+ordinary scenario step can request a movement hold once the executor has
+confirmed gameplay readiness and admitted both providers.
+
+```json
+{
+  "name": "Observe forward movement and verify stop",
+  "tool": "platform",
+  "timeout": 30,
+  "args": {
+    "operation": "input.perform",
+    "request": {
+      "domain": "se-gameplay",
+      "action": "move-hold",
+      "actionId": "dry-corridor-forward",
+      "direction": "forward",
+      "durationSeconds": 4,
+      "locomotion": "not-swimming",
+      "minimumTravelGameUnits": 20
+    }
+  }
+}
+```
+
+Use [the QASmoke candidate](../skyrim_autotest/examples/se-movement-hold.scenario.json)
+with a verified clear start or adapt the step to the intended fixture. Start
+stationary in one cell with movement controls enabled. Hold duration is 2–50 seconds.
+Reserve at least 18 additional seconds in the step timeout for discovery,
+validation, release and settling. Directions are `forward`, `back`, `left`
+and `right` and are resolved to the actual in-game keyboard mapping. Use
+`swimming` only for a fixture where the player is already stationary in water
+and the engine reports swimming. Every action ID is single-use within the run.
+The original short `move` action remains available.
+
+The release evidence is a native input-poll acknowledgement for the exact
+owner, key and generation, followed by a neutral keyboard and two stationary
+snapshots. A completed movement also requires a streak of at least three fresh,
+moving, same-player and same-cell snapshots. Each snapshot is bracketed by
+live lease observations. The streak must reach the requested net horizontal
+displacement over at least two observed moving intervals. Evidence includes the
+streak's producer span and largest gap, the accepted samples, and both input
+edges. The step reports movement observed during the hold. It cannot establish
+world-axis heading, gait, the duration of uninterrupted movement, or the state
+of an unsampled frame.
+
+If an acknowledgement or the sample stream becomes uncertain, the executor
+tries one scoped release against the same owned world. It records available
+evidence and prevents replay of the same action. The native lease watchdog
+limits any unresolved key hold. A clean release and a motion failure can both
+be present in a single result. Inspect `seMotionAttempts` in `result.json`
+and the underlying input and observer receipts in `steps.jsonl`.

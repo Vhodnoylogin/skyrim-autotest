@@ -43,7 +43,7 @@ def configure(value, base=None):
     missing = sorted(k for k in required if not value.get(k))
     if missing:
         raise ConfigurationError("Missing configuration fields: " + ", ".join(missing))
-    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody"}
+    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "se_motion"}
     if unknown:
         raise ConfigurationError("Unknown configuration fields: " + ", ".join(sorted(unknown)))
     base = Path(base or Path.cwd()).resolve()
@@ -63,6 +63,15 @@ def configure(value, base=None):
             raise ConfigurationError('Engine hit witness configuration is an SE candidate')
         try:
             result['engine_hit_witness'] = hit_policy(result['engine_hit_witness'])
+        except ValueError as error:
+            raise ConfigurationError(str(error)) from error
+    motion_pins = {}
+    if 'se_motion' in result:
+        from .se_motion import staged_pins
+        if selected['edition'] != 'se':
+            raise ConfigurationError('SE movement hold configuration requires the SE target')
+        try:
+            motion_pins = staged_pins(result['se_motion'])
         except ValueError as error:
             raise ConfigurationError(str(error)) from error
     if 'test_extensions' in result:
@@ -297,6 +306,9 @@ def configure(value, base=None):
                 and plugin['sha256'] != hit_witness['devbenchSha256']):
             raise ConfigurationError('Staged DevBench DLL SHA-256 conflicts with the engine hit witness pin')
         target = PureWindowsPath(destination)
+        motion_digest = motion_pins.get(target.name.casefold())
+        if target.parent == PureWindowsPath('SKSE/Plugins') and motion_digest and plugin['sha256'] != motion_digest:
+            raise ConfigurationError('Staged DLL SHA-256 conflicts with an SE movement hold pin: ' + target.name)
         if target.parent == PureWindowsPath('SKSE/Plugins') and any(
                 target.name.casefold() == name.casefold() and plugin['sha256'] != digest
                 for dependency in result.get('inspect_dependencies', {}).values()

@@ -49,6 +49,58 @@ KEYBOARD_EDITS = (
      b'\t\t\t\t\taction == "tapUi");'),
     (b'"down", "up", "tap", "click", "move", "sequence", "stop", "releaseAll"',
      b'"down", "up", "tap", "tapUi", "click", "move", "sequence", "stop", "releaseAll"'),
+    (b'\t\tstd::string ResolveOwner(const json& a_args, const ToolContext& a_ctx)',
+     b'\t\tstd::optional<std::uint64_t> ExpectedGeneration(const json& a_args)\n'
+     b'\t\t{\n'
+     b'\t\t\tconst auto value = a_args.find("expectedGeneration");\n'
+     b'\t\t\tif (value == a_args.end())\n'
+     b'\t\t\t\treturn std::nullopt;\n'
+     b'\t\t\tif (value->is_number_unsigned()) {\n'
+     b'\t\t\t\tconst auto generation = value->get<std::uint64_t>();\n'
+     b'\t\t\t\tif (generation > 0)\n'
+     b'\t\t\t\t\treturn generation;\n'
+     b'\t\t\t} else if (value->is_number_integer()) {\n'
+     b'\t\t\t\tconst auto generation = value->get<std::int64_t>();\n'
+     b'\t\t\t\tif (generation > 0)\n'
+     b'\t\t\t\t\treturn static_cast<std::uint64_t>(generation);\n'
+     b'\t\t\t}\n'
+     b'\t\t\tthrow ToolError(400, "expectedGeneration must be a positive uint64");\n'
+     b'\t\t}\n\n'
+     b'\t\tstd::string ResolveOwner(const json& a_args, const ToolContext& a_ctx)'),
+    (b'{ "maximumMaxHoldMs", kMaximumMaxHoldMs },',
+     b'{ "maximumMaxHoldMs", kMaximumMaxHoldMs },\n'
+     b'\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t{ "fencedHold", json{ { "version", 1 }, { "rejectExpiredPress", true },\n'
+     b'\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t{ "releaseGenerationArgument", "expectedGeneration" } } },'),
+    (b'json Status()\n\t\t\t{\n\t\t\t\tconst auto now = NowMs();\n\t\t\t\tjson       held = json::array();\n'
+     b'\t\t\t\t{\n\t\t\t\t\tstd::lock_guard lock(m_mutex);',
+     b'json Status()\n\t\t\t{\n\t\t\t\tjson held = json::array();\n'
+     b'\t\t\t\t{\n\t\t\t\t\tstd::lock_guard lock(m_mutex);\n'
+     b'\t\t\t\t\tconst auto now = NowMs();'),
+    (b'json Up(const KeyboardKey& a_key, const std::string& a_owner, bool a_force = false,\n'
+     b'\t\t\t\tstd::string_view a_reason = "request")',
+     b'json Up(const KeyboardKey& a_key, const std::string& a_owner, bool a_force = false,\n'
+     b'\t\t\t\tstd::string_view a_reason = "request", std::optional<std::uint64_t> a_expectedGeneration = std::nullopt)'),
+    (b'const auto      current = m_leases.Find(a_key.scancode);\n'
+     b'\t\t\t\tif (!current) {',
+     b'const auto      current = m_leases.Find(a_key.scancode);\n'
+     b'\t\t\t\tif (a_expectedGeneration && (!current || current->generation != *a_expectedGeneration))\n'
+     b'\t\t\t\t\tthrow ToolError(409, "Expected keyboard hold generation is no longer held");\n'
+     b'\t\t\t\tif (!current) {'),
+    (b'throw ToolError(503, "keyboard press cancelled by game load");\n'
+     b'\t\t\t\t\tauto* queue = RE::BSInputEventQueue::GetSingleton();',
+     b'throw ToolError(503, "keyboard press cancelled by game load");\n'
+     b'\t\t\t\t\tif (a_down && NowMs() >= a_lease.expiresAtMs)\n'
+     b'\t\t\t\t\t\tthrow ToolError(409, "keyboard hold expired before its first input poll");\n'
+     b'\t\t\t\t\tauto* queue = RE::BSInputEventQueue::GetSingleton();'),
+    (b'return KeyboardManager::Get().Up(ParseKey(a_args), owner,\n'
+     b'\t\t\t\t\ta_ctx.internal && BooleanArgument(a_args, "force", false));',
+     b'return KeyboardManager::Get().Up(ParseKey(a_args), owner,\n'
+     b'\t\t\t\t\ta_ctx.internal && BooleanArgument(a_args, "force", false), "request", ExpectedGeneration(a_args));'),
+    (b'{ "force", json{ { "type", "boolean" }, { "description", "internal cleanup only; external true is rejected" } } },',
+     b'{ "expectedGeneration", json{ { "type", "integer" }, { "minimum", 1 }, '
+     b'{ "description", "up: release only this exact owned keyboard hold generation" } } },\n'
+     b'\t\t\t\t\t\t\t\t{ "force", json{ { "type", "boolean" }, '
+     b'{ "description", "internal cleanup only; external true is rejected" } } },'),
 )
 
 

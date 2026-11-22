@@ -1,7 +1,7 @@
 # DevBench 1.36 candidate for Skyrim SE
 
 Use one `devbench.dll` to qualify common SE operations. The candidate combines
-the CommonLib array decoder repair, native Inventory and `tapUi` input,
+the CommonLib array decoder repair, native Inventory, `tapUi` and fenced hold input,
 `npc_persistence` and the native `engine_hits` witness. It also preserves the
 bounded UTF-8 handling for the scalar `Game.GetGameSettingString` call used
 to recognize localized startup and load dialogs.
@@ -53,7 +53,9 @@ repository.
 
 Use `nativeUi:true` and a distinct `actionId` on each Inventory transition for
 the official base. A gameplay snapshot that includes Inventory uses its typed
-native UI observation in the same cell. For a generic two-actor persistence
+native UI observation in the same cell. The [SE movement hold](se-locomotion.md#one-witnessed-native-movement-hold)
+adds independent gameplay observations and requires this host's `input.fencedHold`
+capability. For a generic two-actor persistence
 case, declare `npcPersistence:true` and the exact `npcPersistenceRoster`
 alongside `nativeBindings`. The ordinary `actor-fixture` creation takes
 `maximumCreations:2`, an exact allowed tag and its plugin-local NPC base.

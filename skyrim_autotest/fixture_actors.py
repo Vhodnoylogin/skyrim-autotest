@@ -156,6 +156,14 @@ def _owned(backend, game):
     backend.remaining()
 
 
+def owned_world(backend):
+    state = backend.s.state
+    game = copy.deepcopy(state.get('game'))
+    _owned(backend, game)
+    return {'game': game, 'worldGeneration': state['ownedWorldGeneration'],
+            'runId': state['id'], 'port': state['port']}
+
+
 def guard(session, spec, deadline, policy):
     """Reusable actual witness guard for existing semantic NPC mutations."""
     policy = frozen_policy(session, policy)

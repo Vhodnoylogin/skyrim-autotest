@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "name": "SE QASmoke native movement and release qualification",
+  "cell": "QASmoke",
+  "startMode": "new-game",
+  "steps": [
+    {
+      "name": "Observe a forward movement streak and verify input release and stop",
+      "tool": "platform",
+      "timeout": 32,
+      "args": {
+        "operation": "input.perform",
+        "request": {
+          "domain": "se-gameplay",
+          "action": "move-hold",
+          "actionId": "qasmoke-forward",
+          "direction": "forward",
+          "durationSeconds": 3,
+          "locomotion": "not-swimming",
+          "minimumTravelGameUnits": 20
+        }
+      },
+      "assert": [
+        {"path": "status", "equals": "completed"},
+        {"path": "upReceipt.released", "equals": true},
+        {"path": "keyboardNeutral", "equals": true},
+        {"path": "movement.distanceGameUnits", "min": 20},
+        {"path": "movement.qualifiedSampleCount", "min": 3},
+        {"path": "settled.0.moving", "equals": false},
+        {"path": "settled.1.moving", "equals": false}
+      ]
+    }
+  ]
+}
