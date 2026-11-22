@@ -9,6 +9,12 @@ alias without an initial ESS. Use `allow_owned_save_load: true` and pin the
 DevBench host and `AutotestVRSaveMapping.dll`. See the [VR save mapping
 contract](vr-save-mapping.md) for exact fields, build and qualification.
 
+SE `inventory_movie` pins the expected Inventory SWF with a single lowercase
+`sha256`. For full SE qualification use an Inventory provider that accepts
+`assetIdentity:true`. The executor checks the current resource resolved by the
+game and the logical URL of the active Inventory movie during native input.
+See the [native Inventory contract](devbench-136-inventory-menu.md).
+
 Optional `root_builder` and `root_builder_data` select the explicitly pinned VR
 Root Builder copy-mode lifecycle. The loader may be absent in the physical game
 root before MO2 autobuild, but its exact enabled source bundle must be present.

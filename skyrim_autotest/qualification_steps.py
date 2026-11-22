@@ -241,7 +241,7 @@ def _verify_journal_result(slot):
     proof['journal'] = {'returnedLine': line, 'providerLine': native_line}
 
 
-def verify(directory, scenario, run_id, *, scenario_sha256=None):
+def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie=None):
     """Return compact, hash-pinned step evidence after checking the original journal."""
     if type(run_id) is not str or not run_id or (scenario_sha256 is not None and not _is_digest(scenario_sha256)):
         raise ValueError('Invalid qualification run identity or scenario hash')
@@ -264,8 +264,17 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None):
         raise ValueError('Qualification extension evidence reuses a nonce or changes scenario')
     journal = directory / 'steps.jsonl'
     journal_hash = _read_journal(journal, slots)
+    inventory_sample = (inventory_movie or {}).get('sampleId', 0)
     for slot in slots:
         _verify_journal_result(slot)
+        if inventory_movie is not None:
+            from .inventory_movie import input_action, verify_action
+            action = input_action(slot['declared'])
+            if action:
+                inventory_sample = verify_action(slot['raw'], action, inventory_movie['sha256'], inventory_sample)
+                slot['proof']['inventoryMovieSampleId'] = inventory_sample
+    if inventory_movie is not None and inventory_sample <= inventory_movie['sampleId']:
+        raise ValueError('Full SE qualification has no witnessed Inventory action')
     return {'schemaVersion': 1, 'section': section, 'count': len(slots),
             'journal': {'file': journal.name, 'sha256': journal_hash},
             'steps': [slot['proof'] for slot in slots]}

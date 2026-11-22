@@ -4,7 +4,9 @@
 #include "ToolRegistry.h"
 
 #include <RE/A/AlchemyItem.h>
+#include <RE/B/BSResourceNiBinaryStream.h>
 #include <RE/C/ControlMap.h>
+#include <RE/G/GFxMovieDef.h>
 #include <RE/G/GFxMovieView.h>
 #include <RE/I/InventoryEntryData.h>
 #include <RE/I/InventoryMenu.h>
@@ -14,6 +16,9 @@
 #include <RE/T/TESObjectCELL.h>
 #include <RE/U/UI.h>
 #include <RE/U/UserEvents.h>
+
+#include <Windows.h>
+#include <bcrypt.h>
 
 #include <algorithm>
 #include <array>
@@ -26,6 +31,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
+
+#pragma comment(lib, "bcrypt.lib")
 
 namespace dvb::InventoryMenuReadback {
 namespace {
@@ -33,6 +41,88 @@ constexpr std::int64_t kMaxCategories = 32;
 constexpr std::int64_t kMaxRows = 64;
 constexpr std::int64_t kEnterScanCode = 0x1C;
 constexpr std::string_view kSkyUiVersion = "6.11 SE";
+constexpr char kInventoryAsset[] = "Interface\\InventoryMenu.swf";
+constexpr std::uint32_t kMaxMovieBytes = 8u << 20;
+constexpr std::size_t kMaxMovieUrl = 256;
+
+std::optional<std::string> MovieUrl(const RE::InventoryMenu& menu) {
+    const auto* definition = menu.uiMovie ? menu.uiMovie->GetMovieDef() : nullptr;
+    const auto* url = definition ? definition->GetFileURL() : nullptr;
+    if (!url) {
+        return std::nullopt;
+    }
+    for (std::size_t length = 0; length <= kMaxMovieUrl; ++length) {
+        const auto ch = static_cast<unsigned char>(url[length]);
+        if (ch == 0 && length != 0) {
+            return std::string(url, length);
+        }
+        if (ch < 32 || ch >= 127) {
+            break;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> Sha256(std::vector<unsigned char>& bytes) {
+    BCRYPT_ALG_HANDLE algorithm{};
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) {
+        return std::nullopt;
+    }
+    std::array<unsigned char, 32> digest{};
+    const auto status = BCryptHash(algorithm, nullptr, 0, bytes.data(), static_cast<ULONG>(bytes.size()),
+                                   digest.data(), static_cast<ULONG>(digest.size()));
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    if (status < 0) {
+        return std::nullopt;
+    }
+    constexpr std::string_view hexadecimal = "0123456789abcdef";
+    std::string text;
+    text.reserve(digest.size() * 2);
+    for (const auto byte : digest) {
+        text.push_back(hexadecimal[byte >> 4]);
+        text.push_back(hexadecimal[byte & 0x0f]);
+    }
+    return text;
+}
+
+json ObserveInventoryAsset(const RE::InventoryMenu* openMenu) {
+    json observation{{"status", "unavailable"}, {"resourcePath", "Interface/InventoryMenu.swf"},
+                     {"source", "bethesda-resource-stream"}, {"movieUrl", nullptr}};
+    if (openMenu) {
+        const auto url = MovieUrl(*openMenu);
+        if (!url) {
+            observation["reason"] = "movie_url_unavailable";
+            return observation;
+        }
+        observation["movieUrl"] = *url;
+    }
+
+    // The resolved resource may differ from bytes retained in a cached Scaleform movie.
+    RE::BSResourceNiBinaryStream resource(kInventoryAsset);
+    if (!resource.good()) {
+        observation["reason"] = "resource_unavailable";
+        return observation;
+    }
+    const auto requiredBytes = resource.stream->totalSize;
+    if (requiredBytes == 0 || requiredBytes > kMaxMovieBytes) {
+        observation["reason"] = "resource_size_unavailable";
+        return observation;
+    }
+    std::vector<unsigned char> bytes(requiredBytes);
+    if (!resource.read(bytes.data(), requiredBytes)) {
+        observation["reason"] = "resource_read_incomplete";
+        return observation;
+    }
+    const auto digest = Sha256(bytes);
+    if (!digest) {
+        observation["reason"] = "hash_unavailable";
+        return observation;
+    }
+    observation["status"] = "available";
+    observation["sha256"] = *digest;
+    observation["bytes"] = requiredBytes;
+    return observation;
+}
 
 std::string FormIdText(RE::FormID id) {
     return std::format("0x{:08X}", id);
@@ -334,6 +424,11 @@ json ObserveItem(RE::FormID itemId, bool wantsEquipment) {
 
 json ObserveInventory(const json& args, const ToolContext&) {
     const auto requestedItem = RequestedItem(args);
+    const auto assetArg = args.find("assetIdentity");
+    if (assetArg != args.end() && !assetArg->is_boolean()) {
+        throw ToolError(400, "Inventory asset identity must be a boolean");
+    }
+    const bool wantsAsset = assetArg != args.end() && assetArg->get<bool>();
     const auto navigationArg = args.find("navigation");
     if (navigationArg != args.end() && !navigationArg->is_boolean()) {
         throw ToolError(400, "Inventory navigation must be a boolean");
@@ -347,7 +442,7 @@ json ObserveInventory(const json& args, const ToolContext&) {
     if (wantsEquipment && !requestedItem) {
         throw ToolError(400, "Inventory equipment observations require itemFormId");
     }
-    return MainThread::RunAndWait([requestedItem, wantsNavigation, wantsEquipment]() -> json {
+    return MainThread::RunAndWait([requestedItem, wantsNavigation, wantsEquipment, wantsAsset]() -> json {
         static std::uint64_t sampleId = 0;  // Accessed only on the UI task queue.
         auto* ui = RE::UI::GetSingleton();
         if (!ui) {
@@ -362,6 +457,9 @@ json ObserveInventory(const json& args, const ToolContext&) {
             {"phase", "skse_ui_task"}, {"sampleId", ++sampleId}, {"worldPaused", worldPaused},
             {"inventory", {{"open", open}, {"selection", {{"status", "closed"}}}}}
         };
+        if (wantsAsset) {
+            observation["assetIdentity"] = ObserveInventoryAsset(open ? menu.get() : nullptr);
+        }
         const auto* player = RE::PlayerCharacter::GetSingleton();
         if (const auto* cell = player && player->GetFormID() == 0x14 ? player->GetParentCell() : nullptr;
             cell && cell->GetFormID() != 0) {
@@ -435,8 +533,9 @@ void Register(ToolRegistry& registry) {
     ToolDescriptor descriptor;
     descriptor.name = "inventory_menu";
     descriptor.readOnly = true;
-    descriptor.description = "Read native InventoryMenu state, control mappings, selection and optional SkyUI navigation, exact player item count or equipment in one UI task.";
+    descriptor.description = "Read native InventoryMenu state, control mappings, selection and optional SkyUI navigation, exact player item count, equipment, or resolved menu resource identity in one UI task.";
     descriptor.inputSchema = {{"type", "object"}, {"properties", {{"itemFormId", {{"type", "string"}}},
+                                                                 {"assetIdentity", {{"type", "boolean"}}},
                                                                  {"navigation", {{"type", "boolean"}}},
                                                                  {"equipment", {{"type", "boolean"}}}}}};
     registry.Register(std::move(descriptor), &ObserveInventory);

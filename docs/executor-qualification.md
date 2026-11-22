@@ -14,6 +14,9 @@ with Skyrim SE 1.7.104.0 and the [combined DevBench recipe](devbench-136-se-comb
 Pin this same DevBench image for `se_look`, `se_motion` and `engine_hit_witness`.
 Stage the independent aim and locomotion providers and the exact winning SkyUI
 6.11 SE interface described in the [Inventory recipe](devbench-136-inventory-menu.md).
+Set the required `inventory_movie.sha256` to that recipe's SWF hash. The native
+provider checks the resource resolved by Skyrim before inventory input and
+records the active Scaleform URL while Inventory is open.
 Select `se_new_game_ui: true`, `se_fixture_transition: "qasmoke-marker-moveto-v1"`,
 `se_fixture_anchor: "qasmoke-west-navmesh-v1"`, `allow_owned_save_load: true`
 and `se_shutdown: "window-close-v1"` on that profile. Native New Game and the

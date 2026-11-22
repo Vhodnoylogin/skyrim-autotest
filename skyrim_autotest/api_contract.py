@@ -107,7 +107,7 @@ def _inventory_equipment_requests(scenario):
     return requested
 
 
-def _inventory_equipment_schema(registry, require_input):
+def _inventory_equipment_schema(registry, require_input, *, require_asset=False):
     """Return bounded evidence and an explicit diagnosis for the exact registry."""
     from .restart_budget import digest
 
@@ -136,6 +136,12 @@ def _inventory_equipment_schema(registry, require_input):
                 mismatches.append('equipment')
             if not isinstance(item_id, dict) or item_id.get('type') != 'string':
                 mismatches.append('itemFormId')
+            if require_asset:
+                asset = fields.get('assetIdentity')
+                if (not isinstance(asset, dict) or asset.get('type') != 'boolean' or asset.get('const', True) is not True
+                        or ('enum' in asset and (not isinstance(asset['enum'], list)
+                                                or not any(value is True for value in asset['enum'])))):
+                    mismatches.append('assetIdentity')
         else:
             action = fields.get('action')
             if (not isinstance(action, dict) or action.get('type') != 'string'
@@ -162,23 +168,27 @@ def _inventory_equipment_schema(registry, require_input):
 
 def qualify_inventory_equipment(session, scenario):
     """Check the owned registry before any scenario step relying on native equip UI."""
-    requested = _inventory_equipment_requests(scenario)
-    if not requested:
-        return
-
+    from . import inventory_movie
     from .fixture_actors import _owned
     from .platform import Backend
-    from .runner import Blocked, HTTPResponseError, request
+    from .runner import Blocked, HTTPResponseError, ToolError, request
     from .se_gameplay import INVENTORY_EQUIPMENT_ACTIONS
+
+    state = session.state
+    movie = state.get('configuration', {}).get('inventory_movie')
+    requested = _inventory_equipment_requests(scenario)
+    movie_actions = {action for section in ('steps', 'postSteps') for step in scenario.get(section, ())
+                     if (action := inventory_movie.input_action(step))} if movie is not None else set()
+    if not requested and not movie_actions:
+        return
 
     session.phase('qualify-inventory-equipment', 8)
     backend = Backend(session, time.monotonic() + 7)
-    state = session.state
     game, port = copy.deepcopy(state.get('game')), state.get('port')
     generation = state.get('ownedWorldGeneration')
     run_id = state.get('id')
     evidence = {'schemaVersion': 1, 'stage': 'before-scenario', 'runId': run_id, 'game': game,
-                'port': port, 'worldGeneration': generation, 'requested': sorted(requested)}
+                'port': port, 'worldGeneration': generation, 'requested': sorted(requested | movie_actions)}
     outcome = 'owned-world-unverified'
     try:
         if (state.get('configuration', {}).get('game_edition') != 'se'
@@ -200,14 +210,29 @@ def qualify_inventory_equipment(session, scenario):
         if state.get('port') != port or state.get('ownedWorldGeneration') != generation or state.get('id') != run_id:
             raise CapabilityError('Inventory equipment world changed during discovery')
         outcome = 'invalid-registry'
-        evidence.update(_inventory_equipment_schema(registry, bool(requested & INVENTORY_EQUIPMENT_ACTIONS)))
+        evidence.update(_inventory_equipment_schema(registry, bool(requested & INVENTORY_EQUIPMENT_ACTIONS or movie_actions),
+                                                    require_asset=movie is not None))
+        if movie is not None and evidence['outcome'] == 'schema-compatible':
+            outcome = 'inventory-movie-unverified'
+            raw_asset = backend.call('inventory_menu', {'assetIdentity': True})
+            evidence['assetObservation'] = raw_asset
+            observed = inventory_movie.validate(raw_asset, movie['sha256'])
+            if observed['open'] or raw_asset.get('worldPaused') is not False:
+                raise CapabilityError('Inventory must be closed during common readiness qualification')
+            _owned(backend, game)
+            if state.get('port') != port or state.get('ownedWorldGeneration') != generation or state.get('id') != run_id:
+                raise CapabilityError('Inventory movie world changed during observation')
+            evidence['inventoryMovie'] = observed
+            outcome = evidence['outcome']
         version = health.get('version')
         if isinstance(version, str) and 0 < len(version) <= 128 and version.isprintable():
             evidence['devbenchVersion'] = version
         backend.remaining()
-    except (Blocked, HTTPResponseError, OSError, ValueError) as error:
+    except (Blocked, HTTPResponseError, ToolError, OSError, ValueError) as error:
         evidence.update(outcome='deadline-exceeded' if isinstance(error, TimeoutError) else outcome,
                         exceptionType=type(error).__name__)
+        if outcome == 'inventory-movie-unverified':
+            evidence['reason'] = str(error)
         if isinstance(error, HTTPResponseError):
             evidence.update(httpStatus=error.status, route=error.route)
         error_cause = error
@@ -221,6 +246,8 @@ def qualify_inventory_equipment(session, scenario):
         tool = evidence.get('tool', 'registry')
         fields = evidence.get('mismatchedFields', ())
         suffix = f" ({', '.join(fields)})" if fields else ''
+        if evidence.get('reason'):
+            suffix += f": {evidence['reason']}"
         raise Blocked(f'DevBench inventory equipment {tool}: {evidence["outcome"]}{suffix}') from error_cause
 
 

@@ -24,6 +24,7 @@ def se_inputs():
         'se_fixture_anchor': 'qasmoke-west-navmesh-v1',
         'se_shutdown': 'window-close-v1',
         'allow_owned_save_load': True,
+        'inventory_movie': {'sha256': '9' * 64},
         'se_look': {'devbenchSha256': host, 'observerSha256': pins['autotestselookobserver.dll']},
         'se_motion': {'devbenchSha256': host, 'locomotionSha256': pins['autotestselocomotionobserver.dll']},
         'engine_hit_witness': {'devbenchSha256': host},
@@ -45,10 +46,12 @@ class QualificationInputsTests(unittest.TestCase):
         plan = qualification_inputs.plan(configuration, scenario, extensions)
         self.assertEqual(plan['edition'], 'se')
         self.assertEqual(plan['moduleSha256'], pins)
+        self.assertEqual(plan['inventoryMovieSha256'], configuration['inventory_movie']['sha256'])
 
     def test_other_se_shutdown_routes_and_absent_fixture_recipe_are_refused(self):
         for field, value in [('se_shutdown', 'main-menu-v1'), ('se_shutdown', 'console-qqq'),
-                             ('se_fixture_transition', None), ('se_fixture_anchor', None)]:
+                             ('se_fixture_transition', None), ('se_fixture_anchor', None),
+                             ('inventory_movie', None)]:
             with self.subTest(field=field, value=value):
                 configuration, scenario, extensions, _ = se_inputs()
                 if value is None:

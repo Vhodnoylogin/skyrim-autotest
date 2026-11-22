@@ -23,12 +23,17 @@ def plan(configuration, scenario, extension_plan):
               if type(configuration.get(key)) is not type(expected) or configuration[key] != expected]
     if edition == 'vr':
         absent.extend(key for key in ('vr_process_custody', 'vr_save_mapping') if not configuration.get(key))
+    elif 'inventory_movie' not in configuration:
+        absent.append('inventory_movie')
     if absent:
         raise ValueError('Full-cycle qualification requires: ' + ', '.join(absent))
     if configuration.get('interactive_session'):
         raise ValueError('Full-cycle qualification requires the automatic executor without an interactive_session')
-    pins = declared_pins(configuration, edition, extension_plan)
-    return {'edition': edition, 'moduleSha256': pins}
+    proof = {'edition': edition, 'moduleSha256': declared_pins(configuration, edition, extension_plan)}
+    if edition == 'se':
+        from .inventory_movie import policy
+        proof['inventoryMovieSha256'] = policy(configuration['inventory_movie'])['sha256']
+    return proof
 
 
 def check_files(configuration, proof):

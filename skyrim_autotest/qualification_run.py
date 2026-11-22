@@ -253,6 +253,23 @@ def _shutdown(directory, state, result, edition):
     return {'exitCode': 0, 'restore': 'restored', 'collectionSha256': _sha(manifest), 'artifacts': len(rows)}
 
 
+def _inventory_movie_admission(state, result):
+    from .inventory_movie import policy, validate
+
+    pin = policy(state['configuration']['inventory_movie'])['sha256']
+    evidence = state['inventoryEquipmentCapability']
+    _require(_same(evidence, result.get('inventoryEquipmentCapability')) and evidence.get('stage') == 'before-scenario'
+             and evidence.get('outcome') == 'schema-compatible' and evidence['game'] == state['game']
+             and evidence['runId'] == state['id'] and evidence['port'] == state['port']
+             and evidence['worldGeneration'] == state['initialWorldTransition']['worldGeneration'],
+             'Missing same-world Inventory movie admission before actions')
+    raw = evidence['assetObservation']
+    checked = validate(raw, pin)
+    _require(checked['open'] is False and raw.get('worldPaused') is False and _same(checked, evidence.get('inventoryMovie')),
+             'Original Inventory movie admission does not describe the closed UI')
+    return checked
+
+
 def verify(directory, edition):
     directory = Path(directory).absolute()
     output = {'schemaVersion': 1, 'edition': edition, 'qualification': 'not-qualified', 'checks': []}
@@ -294,8 +311,9 @@ def verify(directory, edition):
     check('owned-launch', lambda: _launch(state, edition))
     check('playable-world', lambda: _world(state, scenario, edition))
     check('loaded-modules', lambda: qualification_modules.verify(directory, state, edition))
+    inventory = check('inventory-movie-admission', lambda: _inventory_movie_admission(state, result)) if edition == 'se' else None
     check('declared-gameplay', lambda: qualification_steps.verify(directory, scenario, state['id'],
-                                                               scenario_sha256=scenario_hash))
+                                                               scenario_sha256=scenario_hash, inventory_movie=inventory))
     if edition == 'vr':
         from .qualification_vr import verify as verify_physical
         check('vr-physical-gameplay', lambda: verify_physical(directory, state, scenario))

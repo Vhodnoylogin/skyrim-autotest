@@ -49,10 +49,20 @@ scroll to start at the first row, or to have no visible row in an empty
 category. For an existing category that has scrolled, Down with no selection
 uses the first visible row.
 
-The movie version and layout checks do not measure the loaded SWF hash. Pin the
-winning Inventory movie in the profile before qualification. The audited
-SkyUI 6.11 SE member in `SkyUI_SE.bsa` has SHA-256
+Set `inventory_movie` to `{"sha256":"<exact SWF SHA-256>"}` in the SE operator
+configuration before qualification. The audited SkyUI 6.11 SE member in
+`SkyUI_SE.bsa` has SHA-256
 `9225ed93e1589e69f6d5305299e8e6847aaaea1323a3c39ba88360803c3d49a6`.
+The optional `inventory_menu` parameter `assetIdentity:true` reads the fixed
+`Interface/InventoryMenu.swf` through the owned game's Bethesda resource
+stream. The response records the complete resource bytes' SHA-256 and, when
+Inventory is open, the active Scaleform movie definition's logical URL in the
+same UI task. This measures the currently resolved resource. Scaleform can
+cache a movie. The receipt does not hash the cached movie bytes. The executor
+checks the resource before test actions, then checks both observations through
+the inventory actions and retains the original replies. An absent capability,
+changed resource, unavailable URL or a different logical URL stops the action.
+
 The offline build and synthetic checks cover the candidate contract. Live
 focus, category, keyboard and exact count behavior remain to be qualified with
 the pinned SE profile and a generic provider build.

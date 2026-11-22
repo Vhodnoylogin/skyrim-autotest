@@ -31,7 +31,7 @@ class InventoryEquipmentAdmissionTests(unittest.TestCase):
             'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['capabilities', 'tapUi']}}}}
         self.health = {'ok': True, 'pid': GAME['pid'], 'port': PORT, 'exe': 'SkyrimSE.exe', 'vr': False}
 
-    def qualify(self, steps, *, tools=None, response=None):
+    def qualify(self, steps, *, tools=None, response=None, movie_sample=False):
         if tools is None:
             tools = [self.readback, self.input]
         if response is None:
@@ -40,7 +40,8 @@ class InventoryEquipmentAdmissionTests(unittest.TestCase):
               patch('skyrim_autotest.platform.Backend.guard_world') as world,
               patch('skyrim_autotest.runner.request', side_effect=response) as transport):
             qualify_inventory_equipment(self.session, {'steps': steps})
-        self.session.tool.assert_not_called()
+        if not movie_sample:
+            self.session.tool.assert_not_called()
         return transport, world
 
     def test_old_scenarios_do_not_contact_the_registry_or_create_admission_evidence(self):
@@ -154,6 +155,35 @@ class InventoryEquipmentAdmissionTests(unittest.TestCase):
         self.assertEqual(receipt['httpStatus'], 404)
         self.assertEqual(receipt['route'], 'api/tools')
         self.assertNotIn('private details', repr(receipt))
+
+    def test_movie_pin_rejects_old_registry_before_querying_the_movie(self):
+        self.session.state['configuration']['inventory_movie'] = {'sha256': 'a' * 64}
+        with self.assertRaisesRegex(Blocked, 'assetIdentity'):
+            self.qualify([equipment_step()])
+        self.session.tool.assert_not_called()
+
+    def test_movie_pin_retains_raw_result_and_refuses_different_resource_before_input(self):
+        pin = 'a' * 64
+        self.session.state['configuration']['inventory_movie'] = {'sha256': pin}
+        self.readback['inputSchema']['properties']['assetIdentity'] = {'type': 'boolean'}
+        result = {'contract': 'devbench.inventory_menu', 'phase': 'skse_ui_task', 'schemaVersion': 1,
+                  'sampleId': 2, 'worldPaused': False, 'inventory': {'open': False}, 'assetIdentity': {
+                      'status': 'available', 'resourcePath': 'Interface/InventoryMenu.swf',
+                      'source': 'bethesda-resource-stream', 'sha256': pin, 'bytes': 70488, 'movieUrl': None}}
+        self.session.tool.return_value = result
+        self.qualify([equipment_step()], movie_sample=True)
+        receipt = self.session.state['inventoryEquipmentCapability']
+        self.assertEqual(receipt['assetObservation'], result)
+        self.assertEqual(receipt['inventoryMovie']['sha256'], pin)
+        self.session.tool.assert_called_once()
+        self.session.tool.reset_mock()
+        result['assetIdentity']['sha256'] = 'b' * 64
+        with self.assertRaisesRegex(Blocked, 'SHA-256 differs'):
+            self.qualify([equipment_step()], movie_sample=True)
+        receipt = self.session.state['inventoryEquipmentCapability']
+        self.assertEqual(receipt['outcome'], 'inventory-movie-unverified')
+        self.session.tool.assert_called_once()
+        self.assertEqual(self.session.tool.call_args.args, ('inventory_menu', {'assetIdentity': True}))
 
 
 if __name__ == '__main__':

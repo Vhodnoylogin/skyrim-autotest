@@ -1027,6 +1027,9 @@ def _inventory_binding(binding, event, context):
 
 def read_inventory_menu(backend, item_id=None, *, navigation=False, equipment=False):
     args = {'itemFormId': item_id} if item_id is not None else {}
+    movie = backend.s.state.get('configuration', {}).get('inventory_movie')
+    if movie is not None:
+        args['assetIdentity'] = True
     if navigation:
         args['navigation'] = True
     if equipment:
@@ -1048,6 +1051,9 @@ def read_inventory_menu(backend, item_id=None, *, navigation=False, equipment=Fa
     opened = inventory['open']
     flags = ('pausesGame', 'freezeFramePause')
     menu = {'open': opened, 'worldPaused': raw['worldPaused'], 'flagsAvailable': opened, 'selection': selection}
+    if movie is not None:
+        from .inventory_movie import validate as validate_movie
+        menu['assetIdentity'] = validate_movie(raw, movie['sha256'])
     if 'sampleId' in raw:
         if type(raw['sampleId']) is not int or raw['sampleId'] <= 0:
             raise ValueError('Exact native Inventory sample identity unavailable')
