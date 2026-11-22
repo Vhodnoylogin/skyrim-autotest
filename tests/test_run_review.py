@@ -51,6 +51,20 @@ class RunReviewTests(unittest.TestCase):
         self.assertEqual(review['failedChecks'], ['Relocation', 'Provider response'])
         self.assertNotIn('raw-', json.dumps(review))
 
+    def test_engine_hit_summary_reports_matched_and_unavailable_outcomes(self):
+        event = {'causeForm': '0x00000014', 'targetForm': '0xFF000876', 'sourceForm': '0x0001397E',
+                 'projectileForm': '0x00000000', 'flags': 0}
+        verified = {'kind': 'engine-hit-verified', 'event': {**event, 'qpcTicks': 60}, 'captureId': 'private'}
+        self.append({'kind': 'phase', 'name': 'scenario'}, verified,
+                    {**verified, 'event': {**event, 'flags': True}},
+                    {'kind': 'engine-hit-unavailable', 'reason': 'private'})
+        review = summarize({}, self.ledger)
+        self.assertEqual(review['execution']['engineHitOutcomes'], [
+            {'phase': 'scenario', 'status': 'matched', **event},
+            {'phase': 'scenario', 'status': 'unavailable'},
+        ])
+        self.assertNotIn('private', json.dumps(review))
+
     def test_recognizes_typed_papyrus_refusal_without_copying_provider_payload(self):
         request = {'kind': 'tool', 'tool': 'papyrus',
                    'args': {'action': 'call', 'script': 'DiagnosticWitness', 'function': 'Read',

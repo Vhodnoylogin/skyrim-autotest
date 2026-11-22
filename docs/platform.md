@@ -242,6 +242,10 @@ quantity change in the same open, paused Inventory. An unexpected selection,
 layout change, missing receipt or wrong quantity leaves the outcome for review.
 This route needs its exact movie and provider qualified on SE before use.
 
+An SE attack can request `requireEngineHit:true` to collect a matching
+[native hit witness](devbench-136-engine-hit.md). The result exposes the
+observed engine event and the target's health delta separately.
+
 For an ordinary engine wait, use `input.perform` with a unique action ID and
 an explicit calendar tolerance in game hours.
 

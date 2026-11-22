@@ -70,6 +70,10 @@ def validate(operation, request):
         if request['skyUi'] is not True:
             raise ValueError('SkyUI consumption requires skyUi:true')
         fields.add('skyUi')
+    if action == 'attack' and 'requireEngineHit' in request:
+        if request['requireEngineHit'] is not True:
+            raise ValueError('Engine hit confirmation requires requireEngineHit:true')
+        fields.add('requireEngineHit')
     if set(request) != {'domain', 'action'} | fields:
         raise ValueError('Unsupported/missing SE gameplay request fields')
     for name in ('referenceTag', 'actorTag', 'actionId'):
@@ -254,7 +258,7 @@ def _verify_keyboard_tap(receipt, code, owner, action):
         raise ValueError('Native input completion/release unavailable; never replay')
 
 
-def _tap(b, control, seconds=.05, *, inventory=False, target=None):
+def _tap(b, control, seconds=.05, *, inventory=False, target=None, dispatch=None):
     """Use observed control mapping and native game queue; no desktop input."""
     _guard(b)
     keyboard = _keyboard_capabilities(b, 'tap')
@@ -275,7 +279,8 @@ def _tap(b, control, seconds=.05, *, inventory=False, target=None):
         raise ValueError('Inventory state changed before the native input pulse')
     if target is not None: _crosshair(b, target)
     _guard(b)
-    receipt = b.call('input', args)  # Once, including a lost/uncertain callback.
+    # The optional witness arms its capture at the input boundary.
+    receipt = b.call('input', args) if dispatch is None else dispatch(args)
     b.s.log('se-gameplay-input', control=control, request=args, receipt=receipt, gameplayProven=False)
     _verify_keyboard_tap(receipt, code, owner, 'tap')
     _require_neutral_keyboard(b)
@@ -574,7 +579,8 @@ def perform(b, request):
     elif action == 'attack':
         row = _entry(b, request['actorTag'], 'combat')
         if row.get('attackAttempted'): raise ValueError('One attack per owned target; an attempted input is never replayed')
-        if not _drawn(_player(b))[0]: raise ValueError('Controlled attack requires an actually settled drawn weapon')
+        player = _player(b)
+        if not _drawn(player)[0]: raise ValueError('Controlled attack requires an actually settled drawn weapon')
         before = _combat_state(b, row); health = bounded(before['health'], 1, 1e7)
         b.pause(.2)
         _entry(b, request['actorTag'], 'combat')
@@ -582,18 +588,50 @@ def perform(b, request):
         if abs(settled['health'] - health) > .01:
             raise ValueError('Controlled target health changed before attack; no input issued')
         _crosshair(b, row['reference'])
+        capture = None
+        if request.get('requireEngineHit'):
+            from .engine_hit_witness import Capture
+            weapon = player['equipped']['right']
+            if not weapon or weapon.get('formType') != 'WEAP':
+                raise ValueError('Engine hit confirmation requires the observed right-hand weapon')
+            capture = Capture(b, row['reference'], row['incarnation'], weapon['formId'])
         row['attackAttempted'] = True; b.s.save()
-        receipt = _tap(b, 'Right Attack/Block', request['durationSeconds'], target=row['reference'])
-        def health_state():
-            _entry(b, request['actorTag'], 'combat')
-            return _combat_state(b, row)
-        after = _wait(b, health_state, lambda r: r['health'] < health)
+        hit = None
+        try:
+            if capture is None:
+                receipt = _tap(b, 'Right Attack/Block', request['durationSeconds'], target=row['reference'])
+                health_backend = b
+            else:
+                def fire(args):
+                    current_player = _player(b)
+                    current_weapon = current_player['equipped']['right']
+                    if (not _drawn(current_player)[0] or not current_weapon
+                            or form(current_weapon['formId']) != capture.weapon):
+                        raise ValueError('The observed right-hand weapon changed before input')
+                    return capture.pulse(args)
+                receipt = _tap(b, 'Right Attack/Block', request['durationSeconds'],
+                               target=row['reference'], dispatch=fire)
+                health_backend = capture.health_backend()
+            def health_state():
+                _entry(health_backend, request['actorTag'], 'combat')
+                return _combat_state(health_backend, row)
+            after = _wait(health_backend, health_state, lambda r: r['health'] < health)
+            if capture is not None:
+                hit = capture.finish()
+        except Exception as error:
+            if capture is not None:
+                capture.retain_failed_evidence(error)
+            raise
         result = {'combat': {'reference': row['reference'], 'healthBeforePoints': health,
                              'healthAfterPoints': after['health'], 'healthDeltaPoints': after['health'] - health,
                              'targetAlive': True, 'attackInputs': 1,
-                             'stableHealthBeforeInputSeconds': .2, 'matchedPlayerHitObserved': False,
-                             'damageBasis': 'stable preattack health and exact-target health delta after one native player attack pulse; no matched hit-event provider'},
+                             'stableHealthBeforeInputSeconds': .2, 'matchedPlayerHitObserved': hit is not None,
+                             'damageBasis': 'stable preattack health and exact-target health delta after one native player attack pulse'},
                   'inputReceipt': receipt}
+        if hit is not None:
+            result['combat']['engineHit'] = hit
+        else:
+            result['combat']['damageBasis'] += '; no matched hit-event provider'
     else:
         raise ValueError('Unsupported SE gameplay action')
     _guard(b)

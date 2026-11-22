@@ -32,6 +32,12 @@ for each instrumented wait. A native refusal, uncertain request and completed
 request with mismatched calendar or cell have separate codes. The original
 ledger retains the intent, native completion receipt and actual snapshots.
 
+`execution.engineHitOutcomes` keeps the phase and status of an opted-in hit
+witness. A matched row records the exact cause, target, source and projectile
+forms and raw flags. The original ledger retains input, capture identity,
+clock bounds, loss evidence and the separate health observation. An unavailable
+witness supplies no conclusion about how many impacts happened.
+
 A scenario can log `scenario-gate` with `name`, `disposition`, `reasonCode` and
 Boolean `required`. The name and reason use short lowercase codes, and the
 disposition is `passed`, `failed`, `blocked` or `unavailable`. The review lists

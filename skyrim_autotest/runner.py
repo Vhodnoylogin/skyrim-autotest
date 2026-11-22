@@ -1944,6 +1944,8 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
             qualify_declared_capabilities(session)
             from .game_wait import qualify_scenario as qualify_game_wait
             qualify_game_wait(session, scenario)
+            from .engine_hit_witness import qualify_scenario as qualify_engine_hit
+            qualify_engine_hit(session, scenario)
             if extension_plan:
                 session.phase('qualify-test-extensions', 35)
                 try:

@@ -98,6 +98,18 @@ def game_wait_outcome(row, phase):
             'elapsedGameHours': elapsed}
 
 
+def engine_hit_outcome(row, phase):
+    if row['kind'] == 'engine-hit-unavailable':
+        return {'phase': phase, 'status': 'unavailable'}
+    event = row.get('event')
+    if (type(event) is not dict or type(event.get('flags')) is not int or not 0 <= event['flags'] <= 255
+            or any(type(event.get(name)) is not str or not re.fullmatch(r'0x[0-9A-F]{8}', event[name])
+                   for name in ('causeForm', 'targetForm', 'sourceForm', 'projectileForm'))):
+        return None
+    return {'phase': phase, 'status': 'matched', **{name: event[name] for name in (
+        'causeForm', 'targetForm', 'sourceForm', 'projectileForm', 'flags')}}
+
+
 def native_papyrus_refusal(args, result):
     """Recognize a provider refusal inside a successfully returned typed call."""
     if (not isinstance(args, dict) or args.get('action') != 'call'
@@ -383,6 +395,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
     sampling_windows = []
     scenario_gates = []
     wait_outcomes = []
+    hit_outcomes = []
     capability_checks = []
     native_refusals = Counter()
     observer_availability = Counter()
@@ -465,6 +478,10 @@ def read_steps(path, *, game=None, first_exit_at=None):
                     outcome = game_wait_outcome(row, phase)
                     if outcome is not None:
                         wait_outcomes.append(outcome)
+                if kind in ('engine-hit-verified', 'engine-hit-unavailable'):
+                    outcome = engine_hit_outcome(row, phase)
+                    if outcome is not None:
+                        hit_outcomes.append(outcome)
                 if kind in ('devbench-capability', 'tool-error'):
                     capability = devbench_capability_check(row, phase)
                     if capability is not None:
@@ -501,7 +518,8 @@ def read_steps(path, *, game=None, first_exit_at=None):
                 'bridgeGameObservations': None, 'shutdownConsoleRequests': None,
                 'taskQueue': None, 'abandonedStartupReads': None, 'gatewayDispositions': None,
                 'driver': None, 'driverAcknowledgementTiming': None, 'nativeSamplingWindows': None,
-                'scenarioGates': None, 'gameWaitOutcomes': None, 'devbenchCapabilities': None, 'nativePapyrusRefusals': None,
+                'scenarioGates': None, 'gameWaitOutcomes': None, 'engineHitOutcomes': None,
+                'devbenchCapabilities': None, 'nativePapyrusRefusals': None,
                 'worldObserverAvailability': None, 'worldObserverReference3D': None, 'captureReceipts': None,
                 'captureOperationIntervals': None}
     joined = sum(gateway_requests[key] == 1 for key in resolved_gateways if key is not None)
@@ -537,6 +555,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
             'nativeSamplingWindows': sampling_windows,
             'scenarioGates': scenario_gates,
             'gameWaitOutcomes': wait_outcomes,
+            'engineHitOutcomes': hit_outcomes,
             'devbenchCapabilities': capability_checks,
             'nativePapyrusRefusals': [{'phase': phase, 'script': script, 'function': function,
                                       'reasonCode': reason, 'count': count}

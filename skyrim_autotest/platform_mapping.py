@@ -54,7 +54,10 @@ def operations():
     fields['input.perform'].extend([
         'gameplay.completed', 'movement.distanceGameUnits', 'pickup.quantityDeltaItems',
         'inventory.open', 'equipment.equipped', 'equipment.mechanism', 'weapon.drawn',
-        'combat.healthDeltaPoints', 'combat.targetAlive', 'combat.attackInputs',
+        'combat.healthDeltaPoints', 'combat.targetAlive', 'combat.attackInputs', 'combat.matchedPlayerHitObserved',
+        'combat.engineHit.event.sourceForm', 'combat.engineHit.event.causeForm', 'combat.engineHit.event.targetForm',
+        'combat.engineHit.event.projectileForm', 'combat.engineHit.event.flags', 'combat.engineHit.event.powerAttack',
+        'combat.engineHit.event.sneakAttack', 'combat.engineHit.event.bashAttack', 'combat.engineHit.event.blocked',
         'inventory.consumed', 'inventory.itemFormId', 'inventory.beforeCount', 'inventory.afterCount',
         'inventory.quantityDeltaItems', 'inventory.paused', 'inventory.worldCellFormId',
         'inventory.activation',
