@@ -12,6 +12,9 @@ import tempfile
 from .profile_cache import regular_tree
 
 FILES = ('modlist.txt', 'plugins.txt', 'loadorder.txt')
+_IMPLICIT_SE_MASTERS = frozenset({
+    'skyrim.esm', 'update.esm', 'dawnguard.esm', 'hearthfires.esm', 'dragonborn.esm',
+})
 
 
 def _name(value, *, plugin=False):
@@ -110,6 +113,66 @@ def _encode(rows, original, desired, *, mods):
     return prefix + ''.join(lines).encode('utf-8')
 
 
+def _managed_enabled(rows):
+    return {name for _, marker, name in rows if marker == '+' and not name.casefold().endswith('_separator')}
+
+
+def _reduce(source, policy, *, original_copy=None):
+    if (not isinstance(source, Mapping) or source.keys() != set(FILES)
+            or any(type(data) is not bytes for data in source.values())):
+        raise ValueError('Copied-profile preview requires exactly three source byte strings')
+    rows = {name: _rows(source[name], mods=name == 'modlist.txt') for name in FILES}
+    mods, plugins = set(policy['enabledMods']), set(policy['enabledPlugins'])
+    missing_mods = mods - _managed_enabled(rows['modlist.txt'])
+    if missing_mods:
+        raise ValueError('Requested copied-profile mods are missing or disabled: ' + ', '.join(sorted(missing_mods)))
+
+    plugin_markers = {name.casefold(): (marker, name) for _, marker, name in rows['plugins.txt'] if name}
+    load_order = [name for _, marker, name in rows['loadorder.txt'] if marker == '']
+    missing_order = plugins - set(load_order)
+    if missing_order:
+        raise ValueError('Requested copied-profile plugins are missing or marked in loadorder.txt: '
+                         + ', '.join(sorted(missing_order)))
+    inactive = []
+    for name in sorted(plugins):
+        marker = plugin_markers.get(name.casefold())
+        if marker != ('*', name) and not (marker is None and name.casefold() in _IMPLICIT_SE_MASTERS):
+            inactive.append(name)
+    if inactive:
+        raise ValueError('Requested copied-profile plugins are missing or disabled in plugins.txt: ' + ', '.join(inactive))
+
+    target_bytes, target_rows = source, rows
+    if original_copy is not None:
+        target_bytes = original_copy
+        target_rows = {name: _rows(original_copy[name], mods=name == 'modlist.txt') for name in FILES}
+        if not mods <= _managed_enabled(target_rows['modlist.txt']):
+            raise ValueError('Every chosen mod must already be enabled by its exact name in source and copy')
+        if ([name for _, _, name in target_rows['modlist.txt'] if name]
+                != [name for _, _, name in rows['modlist.txt'] if name]):
+            raise ValueError('Copied modlist names/order differ from the actual source profile')
+        for filename in ('plugins.txt', 'loadorder.txt'):
+            if ([(marker, name) for _, marker, name in target_rows[filename] if name]
+                    != [(marker, name) for _, marker, name in rows[filename] if name]):
+                raise ValueError('Copied plugin names/order/markers differ from the actual source profile')
+
+    outputs = {name: _encode(target_rows[name], target_bytes[name], mods if name == 'modlist.txt' else plugins,
+                             mods=name == 'modlist.txt') for name in FILES}
+    proof = {'sourceHashes': {name: _hash(source[name]) for name in FILES},
+             'projectedHashes': {name: _hash(outputs[name]) for name in FILES},
+             'enabledMods': [name for _, _, name in rows['modlist.txt'] if name in mods],
+             'enabledPlugins': [name for name in load_order if name in plugins]}
+    return outputs, proof
+
+
+def preview(source_bytes, policy):
+    """Validate and fingerprint how an explicit SE policy would reduce a copied profile."""
+    policy = validate(policy)
+    if policy is None:
+        raise ValueError('Copied-profile preview requires an explicit policy')
+    _, proof = _reduce(source_bytes, policy)
+    return proof
+
+
 def project_additive(source, *, source_sha256, mods, plugins):
     """Project pinned MO2 bytes to canonical UTF-8/LF, without I/O.
 
@@ -190,35 +253,19 @@ def apply(session, configuration):
         raise ValueError('Copied-profile target must be this attempt\'s fresh Autotest profile, distinct from source')
     regular_tree(source)
     regular_tree(target)
-    originals, source_bytes, outputs = {}, {}, {}
+    originals, source_bytes = {}, {}
     for filename in FILES:
         original_path = _plain(source / filename)
         target_path = _plain(target / filename)
         source_bytes[filename] = original_path.read_bytes()
         originals[filename] = target_path.read_bytes()
-        source_rows = _rows(source_bytes[filename], mods=filename == 'modlist.txt')
-        copied_rows = _rows(originals[filename], mods=filename == 'modlist.txt')
-        if filename == 'modlist.txt':
-            enabled_source = {name for _, marker, name in source_rows
-                              if marker == '+' and not name.casefold().endswith('_separator')}
-            enabled_copy = {name for _, marker, name in copied_rows
-                            if marker == '+' and not name.casefold().endswith('_separator')}
-            desired = set(policy['enabledMods'])
-            if not desired <= enabled_source or not desired <= enabled_copy:
-                raise ValueError('Every chosen mod must already be enabled by its exact name in source and copy')
-            if [name for _, _, name in copied_rows if name] != [name for _, _, name in source_rows if name]:
-                raise ValueError('Copied modlist names/order differ from the actual source profile')
-        else:
-            desired = set(policy['enabledPlugins'])
-            if [(marker, name) for _, marker, name in copied_rows if name] != [(marker, name) for _, marker, name in source_rows if name]:
-                raise ValueError('Copied plugin names/order/markers differ from the actual source profile')
-        outputs[filename] = _encode(copied_rows, originals[filename], desired, mods=filename == 'modlist.txt')
+    outputs, composition = _reduce(source_bytes, policy, original_copy=originals)
     record = {'status': 'preparing', 'policy': policy, 'profile': str(target), 'sourceProfile': str(source),
               'unmanagedEntries': [name for _, marker, name in _rows(outputs['modlist.txt'], mods=True) if marker == '*'],
               'scope': 'owned temporary copy only; original source profile and lifecycle inventory unchanged',
               'files': [{'path': str(target / name), 'beforeSha256': _hash(originals[name]),
-                         'afterSha256': _hash(outputs[name]), 'sourcePath': str(source / name),
-                         'sourceBeforeSha256': _hash(source_bytes[name])} for name in FILES]}
+                         'afterSha256': composition['projectedHashes'][name], 'sourcePath': str(source / name),
+                         'sourceBeforeSha256': composition['sourceHashes'][name]} for name in FILES]}
     state['copiedProfileMods'] = record
     session.save()
     session.log('copied-profile-mods-intent', **copy.deepcopy(record))
@@ -232,9 +279,8 @@ def apply(session, configuration):
             raise ValueError('Original source profile changed during copied-profile preparation')
         if _plain(target / filename).read_bytes() != outputs[filename]:
             raise ValueError('Copied-profile composition readback differs')
-        entry['sourceAfterSha256'] = _hash(source_bytes[filename])
-    enabled = {name for _, marker, name in _rows(outputs['modlist.txt'], mods=True)
-               if marker == '+' and not name.casefold().endswith('_separator')}
+        entry['sourceAfterSha256'] = composition['sourceHashes'][filename]
+    enabled = _managed_enabled(_rows(outputs['modlist.txt'], mods=True))
     if enabled != set(policy['enabledMods']):
         raise ValueError('Copied profile enabled-mod set does not equal the explicit policy')
     record['status'] = 'completed'

@@ -203,29 +203,14 @@ def verify_staged_sources(entries):
     return len(entries)
 
 
-def preflight(profile, restart_idle_mo2=False):
+def preflight(profile, restart_idle_mo2=False, *, qualification=False):
+    from . import profile_inputs
     from .editions import target
-    selected = target(P.snapshot())
+    configuration = P.snapshot()
+    selected = target(configuration)
     vr = selected['edition'] == 'vr'
-    if Path(profile).name != profile or profile in ('.', '..'):
-        raise Blocked('Invalid profile name', admission_code='invalid_profile')
-    source = P.profiles / profile
+    source, loader_contract = profile_inputs.launch_files(configuration, profile, selected)
     verify_staged_sources(P.staged_plugins)
-    root_policy = P.value.get('root_builder')
-    required_files = {'missing_mo2': P.mo2_exe, 'missing_mo2_ini': P.mo2_ini,
-                      'missing_game': P.game / selected['executable'], 'missing_modlist': source / 'modlist.txt'}
-    if not root_policy:
-        required_files['missing_loader'] = P.game / selected['loader']
-    for code, path in required_files.items():
-        if not path.is_file():
-            raise Blocked(f'Missing required file: {path}', admission_code=code)
-    loader_contract = None
-    if not vr or P.value.get('vr_process_custody'):
-        from .editions import validate_mo2_loader
-        try:
-            loader_contract = validate_mo2_loader(P.mo2_ini.read_text(encoding='utf-8-sig'), P.snapshot())
-        except ValueError as error:
-            raise Blocked(str(error), admission_code='loader_contract') from error
     busy = [p for p in native.processes() if p['name'].lower() in VR_ACTIVE_NAMES | GAME_NAMES | {'modorganizer.exe'}]
     idle_mo2 = [p for p in busy if p['name'].lower() == 'modorganizer.exe']
     reuse = P.value.get('reuse_test_profile', False)
@@ -256,20 +241,9 @@ def preflight(profile, restart_idle_mo2=False):
         caps = request(P.bridge_port, 'profiles/capabilities', token=token)
         if caps.get('profileSelect') != 'nativeQt':
             raise Blocked('Reusable profiles require native Bridge profile selection')
-    vrpaths = runtime = config = vive_profile = original = rbdata = None
+    vrpaths = runtime = config = vive_profile = None
     vr_custody = vr_startup_info = None
-    passive_contract = None
-    root_contract = None
-    if root_policy:
-        from . import root_builder
-        try:
-            root_contract = root_builder.preflight(P.snapshot(), source)
-        except (ValueError, OSError, KeyError) as error:
-            raise Blocked('Root Builder preflight: ' + str(error), admission_code='root_builder') from error
-        rbdata = Path(root_contract['paths']['root_builder_data'])
-        original = rbdata / 'Backup/openvr_api.dll'
-        if not original.is_file() or original.stat().st_size >= 2000000:
-            raise Blocked('Explicit Root Builder needs its pinned game/version stock OpenVR backup')
+    root_contract, passive_contract, original, rbdata = profile_inputs.root_builder_files(configuration, source, selected['edition'])
     if vr:
         from . import vr_startup
         vrpaths = P.openvr_paths
@@ -283,38 +257,15 @@ def preflight(profile, restart_idle_mo2=False):
         vive_profile = runtime / 'drivers/htc/resources/input/vive_controller_profile.json'
         if not vive_profile.is_file():
             raise Blocked('The adapter requires the installed SteamVR Vive input profile', admission_code='steamvr')
-    enabled = {line[1:] for line in (source / 'modlist.txt').read_text(encoding='utf-8-sig').splitlines() if line.startswith('+')}
-    required = set(P.required_mods)
-    if not required <= enabled:
-        raise Blocked('Required disabled mods: ' + str(sorted(required - enabled)), admission_code='missing_required_mods')
     composition = P.value.get('copied_profile_mods')
+    documents = profile_inputs.order_documents(source, require_all=qualification or composition is not None)
+    enabled, required, effective = profile_inputs.selected_mods(configuration, documents['modlist.txt'])
+    original_profile = profile_inputs.qualification_locations(configuration, effective) if qualification else None
     if composition is not None:
-        selected_mods = set(composition['enabledMods'])
-        if not selected_mods <= enabled:
-            raise Blocked('Copied-profile composition cannot enable source-disabled/missing mods: ' + str(sorted(selected_mods - enabled)))
-        if not required <= selected_mods:
-            raise Blocked('Copied-profile composition excludes required mods: ' + str(sorted(required - selected_mods)))
-    if vr and not root_policy:
-        rb = P.mo2 / 'plugins/data/RootBuilder'
-        originals = [p for p in rb.rglob('openvr_api.dll') if p.parent.name == 'Backup' and p.stat().st_size < 2000000]
-        if len(originals) != 1:
-            raise Blocked('Need exactly one verified stock openvr_api.dll in Root Builder backup')
-        original = originals[0]
-        rbdata = original.parent.parent
-    elif not vr and (P.value.get('root_builder_passive') or (P.mo2 / 'plugins/data/RootBuilder').exists() or
-                    (P.mo2 / 'plugins/rootbuilder').exists() or any((m / 'Root').is_dir() for m in P.mods.iterdir())):
-        if not P.value.get('root_builder_passive'):
-            raise Blocked('SE Root Builder integration is not qualified; no Root Builder files will be modified')
-        from . import root_builder_passive
-        try:
-            passive_contract = root_builder_passive.preflight(P.snapshot(), source)
-        except (ValueError, OSError, KeyError) as error:
-            raise Blocked('Passive Root Builder preflight: ' + str(error), admission_code='root_builder') from error
+        from .copied_profile import preview
+        preview(documents, composition)
     # Fingerprint installed binaries, rather than the stale business index.
-    dlls = {}
-    for mod in sorted(required):
-        for file in (P.mods / mod / 'SKSE/Plugins').glob('*.dll'):
-            dlls[str(file.relative_to(P.mods))] = sha(file)
+    dlls = profile_inputs.installed_dlls(P.mods, required, fingerprint=sha)
     configs = {}
     for mod in sorted(enabled):
         root = (P.mods / mod).resolve()
@@ -328,6 +279,7 @@ def preflight(profile, restart_idle_mo2=False):
     from . import steam_restore
     steam_client = steam_restore.preflight(P.snapshot())
     return {'profile': profile, 'gameEdition': selected['edition'], 'loaderContract': loader_contract, 'bridgeSession': bridge_session, 'originalBridgeProfile': bridge_profile,
+            'originalSelectedProfile': original_profile,
             'rootBuilder': root_contract, 'rootBuilderPassive': passive_contract,
             'steamClientRestart': steam_client,
             'runtime': str(runtime) if runtime else None, 'settings': str(config) if config else None,
@@ -337,7 +289,7 @@ def preflight(profile, restart_idle_mo2=False):
             'vrpaths': str(vrpaths) if vrpaths else None, 'stockOpenVR': str(original) if original else None, 'stockOpenVRHash': sha(original) if original else None,
             'rootBuilderData': str(rbdata) if rbdata else None, 'dlls': dlls,
             'configHashes': configs,
-            'profileHashes': {name: sha(source / name) for name in ('modlist.txt', 'plugins.txt', 'loadorder.txt') if (source / name).exists()}}
+            'profileHashes': {name: hashlib.sha256(raw).hexdigest() for name, raw in documents.items()}}
 
 
 class Session:
@@ -2108,7 +2060,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         admission.stage = 'command_endpoint'
         endpoint = stack.enter_context(managed_endpoint(P.value.get('interactive_session')))
         admission.stage = 'preflight'
-        info = preflight(profile, restart_idle_mo2)
+        info = (preflight(profile, restart_idle_mo2, qualification=True) if qualifying
+                else preflight(profile, restart_idle_mo2))
         if qualifying:
             from .qualification_modules import preflight_pins
             admission.stage = 'qualification_preflight'

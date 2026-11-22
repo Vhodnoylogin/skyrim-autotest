@@ -82,6 +82,8 @@ def _roots(state):
     original = selected_profile(configuration['mo2_ini'])
     if info.get('originalBridgeProfile') not in (None, original):
         raise ValueError('MO2 original profile differs between Bridge and its configuration')
+    if info.get('originalSelectedProfile') not in (None, original):
+        raise ValueError('MO2 original selected profile changed after qualification preflight')
     profiles = Path(configuration['profiles'])
     source = profiles / _profile_name(info['profile'])
     active = profiles / original

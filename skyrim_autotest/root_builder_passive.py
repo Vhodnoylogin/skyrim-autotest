@@ -277,7 +277,7 @@ def _generic_write_targets(value):
     return targets
 
 
-def preflight(value, profile):
+def preflight(value, profile, *, require_idle=True):
     policy = configuration(value.get('root_builder_passive'))
     if (value.get('game_edition') != 'se' or value.get('root_builder') or value.get('root_builder_data') or
             value.get('reuse_test_profile')):
@@ -289,7 +289,8 @@ def preflight(value, profile):
         raise ValueError('Cold native-INI proof requires this exact portable MO2 instance')
     if rb._hash(Path(value['mo2_exe']))['sha256'] != policy['mo2ExeSha256']:
         raise ValueError('Native portable MO2 executable differs from the pinned settings implementation')
-    cold_idle()
+    if require_idle:
+        cold_idle()
     plugin = mo2 / 'plugins/rootbuilder'
     if rb.plugin_fingerprint(plugin) != policy['pluginTreeSha256']:
         raise ValueError('Installed passive Root Builder package changed')

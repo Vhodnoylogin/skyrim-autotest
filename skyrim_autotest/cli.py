@@ -88,7 +88,10 @@ def main(argv=None):
             options_parser = argparse.ArgumentParser(prog='skyrim-autotest config-check')
             options_parser.add_argument('--scenario', type=Path)
             options_parser.add_argument('--qualification', action='store_true')
+            options_parser.add_argument('--profile')
             options = options_parser.parse_args(rest)
+            if options.profile is not None and not options.qualification:
+                raise ConfigurationError('config-check --profile requires --qualification')
             if options.qualification and options.scenario is None:
                 raise ConfigurationError('config-check --qualification requires --scenario PATH')
             result = {"schemaVersion": 1, "configurationValid": True,
@@ -109,8 +112,10 @@ def main(argv=None):
                 if extensions:
                     result['extensionSteps'] = len(extensions)
                 if options.qualification:
-                    from .qualification_inputs import check_files, plan as qualification_plan
+                    from .qualification_inputs import check_files, check_profile, plan as qualification_plan
                     result['qualificationInputs'] = check_files(value, qualification_plan(value, scenario, extensions))
+                    if options.profile is not None:
+                        result['qualificationProfile'] = check_profile(value, options.profile, extensions)
             # Tokens are paths only; their contents are never read or returned here.
             print(json.dumps(result, indent=2))
             return 0
