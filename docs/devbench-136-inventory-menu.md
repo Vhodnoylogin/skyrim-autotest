@@ -33,7 +33,16 @@ quantity independently of selection. For alchemy forms it also reads
 `AlchemyItem::IsFood()` and `IsPoison()`. The task exposes a monotonically
 increasing sample ID and the live keyboard mapping for `Accept` in Menu Mode
 when available. The stock Inventory movie uses this ordinary input to activate
-the selected enabled entry. Qualify custom Inventory movies separately.
+the selected enabled entry. The effective Inventory movie controls how a key
+changes focus or acts on a row. SkyUI and other replacements require their own
+in-game activation and navigation evidence.
+
+Both open and closed samples include the native input-stack gate, the player's
+current cell FormID when available, and the live keyboard mappings for `Quick
+Inventory` in Gameplay and `Cancel` in Menu Mode when available. These are
+observations of the current engine bindings. Qualify the actual open and close
+transitions with the effective Inventory movie, and verify that closing reaches
+a readable gameplay world in the same cell.
 
 `input` with `action: "tapUi"` uses the existing keyboard owner/lease and the
 engine `BSInputEventQueue` through the input poll. It sends a single initial

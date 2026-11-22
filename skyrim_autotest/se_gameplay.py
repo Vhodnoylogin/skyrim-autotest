@@ -19,6 +19,7 @@ ACTIONS = frozenset(('move', 'inventory-open', 'inventory-close', 'pickup', 'equ
                      'inventory-consume-selected', 'unequip', 'weapon-draw', 'weapon-sheathe', 'attack',
                      'create-pickup-fixture', 'create-combat-fixture'))
 FIXTURES = frozenset(('create-pickup-fixture', 'create-combat-fixture'))
+INVENTORY_TRANSITIONS = frozenset(('inventory-open', 'inventory-close'))
 INPUT_CONTRACT = {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}}
 PLAYER = '0x00000014'
 CONTROLS = {'forward': 'Forward', 'back': 'Back', 'left': 'Strafe Left', 'right': 'Strafe Right'}
@@ -59,9 +60,13 @@ def validate(operation, request):
         'create-pickup-fixture': {'referenceTag', 'item', 'distanceGameUnits'},
         'create-combat-fixture': {'actorTag', 'base', 'distanceGameUnits'},
     }.get(action, set())
+    if action in INVENTORY_TRANSITIONS and 'nativeUi' in request:
+        if request['nativeUi'] is not True:
+            raise ValueError('Native Inventory transition requires nativeUi:true')
+        fields = {'nativeUi', 'actionId'}
     if set(request) != {'domain', 'action'} | fields:
         raise ValueError('Unsupported/missing SE gameplay request fields')
-    for name in ('referenceTag', 'actorTag'):
+    for name in ('referenceTag', 'actorTag', 'actionId'):
         if name in request: _tag(request[name])
     if action == 'move':
         if request['direction'] not in CONTROLS: raise ValueError('Unsupported movement direction')
@@ -72,7 +77,6 @@ def validate(operation, request):
     if action == 'inventory-consume-selected':
         from .platform import inventory_item_id
         inventory_item_id(request['itemFormId'])
-        _tag(request['actionId'])
     if action == 'create-pickup-fixture':
         _selector(request['item'], True); bounded(request['distanceGameUnits'], 50, 120)
     if action == 'create-combat-fixture':
@@ -486,6 +490,9 @@ def perform(b, request):
     if action == 'inventory-consume-selected':
         from .inventory_actions import consume_selected
         return consume_selected(b, request)
+    if action in INVENTORY_TRANSITIONS and request.get('nativeUi'):
+        from .inventory_actions import transition
+        return transition(b, request)
     _ready(b, action == 'inventory-close')
     if action in FIXTURES:
         result = _create(b, request)
@@ -495,7 +502,7 @@ def perform(b, request):
         after = _wait(b, lambda: _vector(_ref(b, PLAYER).get('position')), lambda p: math.dist(before[:2], p[:2]) >= 1)
         result = {'movement': {'beforeGameUnits': before, 'afterGameUnits': after,
                               'distanceGameUnits': math.dist(before[:2], after[:2])}, 'inputReceipt': receipt}
-    elif action in ('inventory-open', 'inventory-close'):
+    elif action in INVENTORY_TRANSITIONS:
         want = action == 'inventory-open'
         if _menus(b, True)[1] is want: raise ValueError('Inventory action requires the opposite actual starting state')
         receipt = _tap(b, 'Quick Inventory', inventory=not want)

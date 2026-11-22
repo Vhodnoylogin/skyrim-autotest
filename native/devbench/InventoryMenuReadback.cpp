@@ -10,6 +10,7 @@
 #include <RE/I/ItemList.h>
 #include <RE/P/PlayerCharacter.h>
 #include <RE/T/TESBoundObject.h>
+#include <RE/T/TESObjectCELL.h>
 #include <RE/U/UI.h>
 #include <RE/U/UserEvents.h>
 
@@ -23,6 +24,16 @@
 
 namespace dvb::InventoryMenuReadback {
 namespace {
+void ObserveBinding(json& result, const char* name, const RE::ControlMap& controls,
+                    const RE::BSFixedString& event, RE::UserEvents::INPUT_CONTEXT_ID context,
+                    const char* contextName) {
+    const auto key = controls.GetMappedKey(event, RE::INPUT_DEVICE::kKeyboard, context);
+    if (key > 0 && key < 255) {
+        result[name] = {{"event", event.c_str()}, {"context", contextName},
+                        {"device", "keyboard"}, {"scancode", key}};
+    }
+}
+
 std::optional<RE::FormID> RequestedItem(const json& args) {
     if (!args.contains("itemFormId")) {
         return std::nullopt;
@@ -86,32 +97,40 @@ json ObserveInventory(const json& args, const ToolContext&) {
             {"phase", "skse_ui_task"}, {"sampleId", ++sampleId}, {"worldPaused", ui->GameIsPaused()},
             {"inventory", {{"open", open}, {"selection", {{"status", "closed"}}}}}
         };
+        const auto* player = RE::PlayerCharacter::GetSingleton();
+        if (const auto* cell = player && player->GetFormID() == 0x14 ? player->GetParentCell() : nullptr;
+            cell && cell->GetFormID() != 0) {
+            observation["worldCellFormId"] = std::format("0x{:08X}", cell->GetFormID());
+        }
         if (requestedItem) {
             observation["item"] = ObserveItem(*requestedItem);
         }
-        if (!open) {
-            return observation;
-        }
-
         auto& inventory = observation["inventory"];
-        inventory["pausesGame"] = menu->PausesGame();
-        inventory["freezeFramePause"] = menu->FreezeFramePause();
         inventory["inputBlocked"] = !ui->IsShowingMenus() || ui->IsModalMenuOpen() ||
             ui->IsMenuOpen("Console") || std::ranges::any_of(ui->menuStack, [&](const auto& other) {
                 return other && other.get() != menu.get() && other->OnStack() &&
                     (other->PausesGame() || other->FreezeFramePause() || other->Modal() ||
                      (!other->AlwaysOpen() && (other->UsesCursor() || other->UsesMenuContext())));
             });
-        auto* controls = RE::ControlMap::GetSingleton();
-        auto* events = RE::UserEvents::GetSingleton();
+        const auto* controls = RE::ControlMap::GetSingleton();
+        const auto* events = RE::UserEvents::GetSingleton();
         if (controls && events) {
-            const auto key = controls->GetMappedKey(events->accept, RE::INPUT_DEVICE::kKeyboard,
-                                                   RE::UserEvents::INPUT_CONTEXT_ID::kMenuMode);
-            if (key > 0 && key < 255) {
-                inventory["activation"] = {{"event", "Accept"}, {"context", "MenuMode"},
-                                           {"device", "keyboard"}, {"scancode", key}};
+            auto& transition = inventory["transitionControls"] = json::object();
+            ObserveBinding(transition, "open", *controls, events->quickInventory,
+                           RE::UserEvents::INPUT_CONTEXT_ID::kGameplay, "Gameplay");
+            ObserveBinding(transition, "close", *controls, events->cancel,
+                           RE::UserEvents::INPUT_CONTEXT_ID::kMenuMode, "MenuMode");
+            if (open) {
+                ObserveBinding(inventory, "activation", *controls, events->accept,
+                               RE::UserEvents::INPUT_CONTEXT_ID::kMenuMode, "MenuMode");
             }
         }
+        if (!open) {
+            return observation;
+        }
+
+        inventory["pausesGame"] = menu->PausesGame();
+        inventory["freezeFramePause"] = menu->FreezeFramePause();
         auto& selection = inventory["selection"];
         selection["status"] = "unavailable";
 
@@ -138,7 +157,7 @@ void Register(ToolRegistry& registry) {
     ToolDescriptor descriptor;
     descriptor.name = "inventory_menu";
     descriptor.readOnly = true;
-    descriptor.description = "Read native UI pause, InventoryMenu selection and optional exact player item count in one UI task.";
+    descriptor.description = "Read native InventoryMenu state, control mappings, selection and optional exact player item count in one UI task.";
     descriptor.inputSchema = {{"type", "object"}, {"properties", {{"itemFormId", {{"type", "string"}}}}}};
     registry.Register(std::move(descriptor), &ObserveInventory);
 }

@@ -998,6 +998,14 @@ def _read_named_menu(backend, name):
     return {'menu': menu, 'providerObservation': raw}
 
 
+def _inventory_binding(binding, event, context):
+    if (not isinstance(binding, dict) or binding.get('event') != event or binding.get('context') != context
+            or binding.get('device') != 'keyboard' or type(binding.get('scancode')) is not int
+            or not 1 <= binding['scancode'] <= 254):
+        raise ValueError('Exact native InventoryMenu control mapping unavailable')
+    return binding
+
+
 def read_inventory_menu(backend, item_id=None):
     raw = backend.call('inventory_menu', {'itemFormId': item_id} if item_id is not None else {})
     if (not isinstance(raw, dict) or raw.get('contract') != 'devbench.inventory_menu'
@@ -1015,9 +1023,26 @@ def read_inventory_menu(backend, item_id=None):
     opened = inventory['open']
     flags = ('pausesGame', 'freezeFramePause')
     menu = {'open': opened, 'worldPaused': raw['worldPaused'], 'flagsAvailable': opened, 'selection': selection}
+    if 'sampleId' in raw:
+        if type(raw['sampleId']) is not int or raw['sampleId'] <= 0:
+            raise ValueError('Exact native Inventory sample identity unavailable')
+        menu['sampleId'] = raw['sampleId']
+    if 'worldCellFormId' in raw:
+        menu['worldCellFormId'] = inventory_item_id(raw['worldCellFormId'])
+    if 'inputBlocked' in inventory:
+        if type(inventory['inputBlocked']) is not bool:
+            raise ValueError('Native InventoryMenu input gate unavailable')
+        menu['inputBlocked'] = inventory['inputBlocked']
+    if 'transitionControls' in inventory:
+        bindings = inventory['transitionControls']
+        allowed = {'open': ('Quick Inventory', 'Gameplay'), 'close': ('Cancel', 'MenuMode')}
+        if not isinstance(bindings, dict) or set(bindings) - allowed.keys():
+            raise ValueError('Native InventoryMenu transition mappings unavailable')
+        menu['transitionControls'] = {name: _inventory_binding(binding, *allowed[name])
+                                      for name, binding in bindings.items()}
     if item_id is not None:
         item = raw.get('item')
-        if (type(raw.get('sampleId')) is not int or raw['sampleId'] <= 0 or not isinstance(item, dict)
+        if ('sampleId' not in menu or not isinstance(item, dict)
                 or item.get('formId') != item_id or item.get('ownerFormId') != '0x00000014'
                 or type(item.get('count')) is not int or item['count'] < 0
                 or not isinstance(item.get('formType'), str) or not re.fullmatch(r'[A-Z0-9_]{4}', item['formType'])):
@@ -1025,7 +1050,7 @@ def read_inventory_menu(backend, item_id=None):
         if item['formType'] == 'ALCH' and (type(item.get('food')) is not bool or type(item.get('poison')) is not bool
                                            or (item['food'] and item['poison'])):
             raise ValueError('Exact native alchemy food/poison classification unavailable')
-        menu.update(sampleId=raw['sampleId'], item=item)
+        menu['item'] = item
     if not opened:
         if selection != {'status': 'closed'} or any(flag in inventory for flag in flags):
             raise ValueError('Closed InventoryMenu returned an inconsistent observation')
@@ -1034,17 +1059,8 @@ def read_inventory_menu(backend, item_id=None):
     if any(type(inventory.get(flag)) is not bool for flag in flags):
         raise ValueError('Native InventoryMenu pause flags unavailable')
     menu.update({flag: inventory[flag] for flag in flags})
-    if 'inputBlocked' in inventory:
-        if type(inventory['inputBlocked']) is not bool:
-            raise ValueError('Native InventoryMenu input gate unavailable')
-        menu['inputBlocked'] = inventory['inputBlocked']
     if 'activation' in inventory:
-        activation = inventory['activation']
-        if (not isinstance(activation, dict) or activation.get('event') != 'Accept'
-                or activation.get('context') != 'MenuMode' or activation.get('device') != 'keyboard'
-                or type(activation.get('scancode')) is not int or not 1 <= activation['scancode'] <= 254):
-            raise ValueError('Native InventoryMenu activation mapping unavailable')
-        menu['activation'] = activation
+        menu['activation'] = _inventory_binding(inventory['activation'], 'Accept', 'MenuMode')
     status = selection.get('status')
     if status == 'selected':
         form_id = selection.get('formId')

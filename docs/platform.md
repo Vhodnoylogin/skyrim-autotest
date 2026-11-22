@@ -195,6 +195,22 @@ Add `itemFormId` to this read to get `menu.item.formId`, `menu.item.count`, and
 `menu.item.food` and `menu.item.poison` as separate booleans. The requested item
 can still be measured if selection moves to another form or becomes unavailable.
 
+To qualify unattended opening and closing with the native UI probe, opt in on
+each transition. Use a distinct action ID for each input in the owned run.
+
+```json
+{"domain":"se-gameplay","action":"inventory-open","nativeUi":true,"actionId":"open-apple"}
+```
+
+Use `inventory-close` with its own action ID for closing. The executor requires
+an unblocked UI input stack, the opposite starting menu and pause state, fresh
+native observations and a stable cell. It pulses the actual `Quick Inventory`
+binding in Gameplay or `Cancel` binding in Menu Mode once. It verifies
+`inventory.open`, `inventory.paused`, and `inventory.worldCellFormId` after the
+pulse. Closing also requires independent gameplay readiness in the same cell.
+Calls without the opt-in use the existing adapter. This transition leaves item
+selection to a separately witnessed navigation action.
+
 After the intended item is selected, `input.perform` can request one ordinary
 native activation through the same candidate provider.
 

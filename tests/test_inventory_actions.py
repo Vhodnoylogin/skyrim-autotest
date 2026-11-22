@@ -1,6 +1,6 @@
 import copy
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from skyrim_autotest import inventory_actions, platform, se_gameplay
 
@@ -9,6 +9,9 @@ APPLE = '0x00064B2E'
 POTION = '0x0003EADD'
 REQUEST = {'domain': 'se-gameplay', 'action': 'inventory-consume-selected',
            'actionId': 'known-apple', 'itemFormId': APPLE}
+CELL = '0x00032AE7'
+OPEN = {'domain': 'se-gameplay', 'action': 'inventory-open', 'actionId': 'open-apple', 'nativeUi': True}
+CLOSE = dict(OPEN, action='inventory-close', actionId='close-apple')
 
 
 def sample(sample_id, count=1, item=APPLE, selected=APPLE, *, open=True, paused=True, poison=False):
@@ -22,6 +25,17 @@ def sample(sample_id, count=1, item=APPLE, selected=APPLE, *, open=True, paused=
             'sampleId': sample_id, 'worldPaused': paused, 'inventory': inventory,
             'item': {'formId': item, 'ownerFormId': '0x00000014', 'formType': 'ALCH',
                      'count': count, 'food': item == APPLE and not poison, 'poison': poison}}
+
+
+def transition_sample(sample_id, opened, *, paused=None, blocked=False, cell=CELL, open_key=23, close_key=15):
+    raw = sample(sample_id, open=opened, paused=opened if paused is None else paused)
+    del raw['item']
+    raw['worldCellFormId'] = cell
+    raw['inventory'].update(inputBlocked=blocked, transitionControls={
+        'open': {'event': 'Quick Inventory', 'context': 'Gameplay', 'device': 'keyboard', 'scancode': open_key},
+        'close': {'event': 'Cancel', 'context': 'MenuMode', 'device': 'keyboard', 'scancode': close_key},
+    })
+    return raw
 
 
 class Backend:
@@ -46,12 +60,13 @@ class Backend:
             return {'contract': se_gameplay.INPUT_CONTRACT, 'capabilities': {'keyboard': {
                 'version': 1, 'available': True, 'ready': True, 'injection': 'Skyrim.BSInputEventQueue',
                 'encoding': 'DirectInputScanCode', 'actions': self.actions,
-                'keys': [{'scancode': 18, 'engineDevice': 'keyboard'}]}}}
+                'keys': [{'scancode': key, 'engineDevice': 'keyboard'} for key in (15, 18, 23, 24)]}}}
         if args['action'] == 'status':
             return {'contract': se_gameplay.INPUT_CONTRACT, 'ready': True, 'held': []}
         if args['action'] != 'tapUi':
             raise AssertionError('Unexpected mutation')
-        if not self.saved or self.saved[-1]['seInventoryActions']['known-apple']['status'] != 'intent':
+        attempts = self.saved[-1]['seInventoryActions'].values() if self.saved else []
+        if not any(attempt['status'] == 'intent' and attempt['input'] == args for attempt in attempts):
             raise AssertionError('Input dispatched before durable intent')
         if self.key_timeout:
             raise TimeoutError('dispatch completion unknown')
@@ -140,3 +155,79 @@ class InventoryActionTests(unittest.TestCase):
             platform.read_inventory_menu(Backend([bad]), APPLE)
         with self.assertRaisesRegex(ValueError, 'native InventoryMenu read'):
             platform.validate({'operation': 'menu.read', 'request': {'menu': 'InventoryMenu', 'itemFormId': APPLE}})
+
+
+class InventoryTransitionTests(unittest.TestCase):
+    def perform(self, backend, request=OPEN, scene_cell=CELL):
+        scene = {'playerLoaded': True, 'cell': {'formId': scene_cell, 'editorId': 'QASmoke'}}
+        with patch.object(inventory_actions, '_guard'), patch.object(inventory_actions, '_ready', return_value=(scene, False)):
+            return inventory_actions.transition(backend, request)
+
+    def test_open_and_close_each_use_one_observed_context_specific_pulse(self):
+        for request, start, ending, key in [(OPEN, False, True, 23), (CLOSE, True, False, 15)]:
+            with self.subTest(action=request['action']):
+                backend = Backend([transition_sample(1, start), transition_sample(2, start),
+                                   transition_sample(3, start), transition_sample(4, ending)])
+                self.assertTrue(se_gameplay.validate('input.perform', request))
+                result = self.perform(backend, request)
+                self.assertEqual(result['inventory'], {'open': ending, 'paused': ending, 'worldCellFormId': CELL})
+                self.assertEqual(backend.dispatched(), [{'device': 'keyboard', 'action': 'tapUi', 'key': key,
+                                                        'owner': 'autotest-test', 'durationMs': 50}])
+                self.assertEqual(result['beforeObservation']['menu']['sampleId'], 2)
+                self.assertEqual(result['afterObservation']['menu']['sampleId'], 4)
+
+    def test_blocked_stale_remapped_or_wrong_cell_preflight_never_dispatches(self):
+        cases = [[transition_sample(1, False, blocked=True)], [transition_sample(1, True)],
+                 [transition_sample(1, False, paused=True)], [transition_sample(1, False, cell='0x00000001')],
+                 [transition_sample(1, False), transition_sample(1, False)],
+                 [transition_sample(1, False), transition_sample(2, False, open_key=24)],
+                 [transition_sample(1, False), transition_sample(2, False, blocked=True)]]
+        no_mapping = transition_sample(1, False)
+        del no_mapping['inventory']['transitionControls']
+        cases.append([no_mapping])
+        for observations in cases:
+            with self.subTest(observations=observations):
+                backend = Backend(observations)
+                with self.assertRaises(ValueError):
+                    self.perform(backend)
+                self.assertEqual(backend.dispatched(), [])
+
+    def test_diverged_world_or_closed_without_readiness_fails_after_one_dispatch(self):
+        samples = [transition_sample(1, True), transition_sample(2, True), transition_sample(3, False)]
+        for bad_cell in ('0x00000001', '0x00000002'):
+            with self.subTest(bad_cell=bad_cell):
+                backend = Backend(samples)
+                with self.assertRaisesRegex(ValueError, 'readable owned gameplay world'):
+                    self.perform(backend, CLOSE, scene_cell=bad_cell)
+                with self.assertRaisesRegex(ValueError, 'never replay'):
+                    self.perform(backend, CLOSE)
+                self.assertEqual(len(backend.dispatched()), 1)
+        backend = Backend([*samples[:2], transition_sample(3, False, cell='0x00000001')])
+        with self.assertRaisesRegex(ValueError, 'cell changed'):
+            self.perform(backend, CLOSE)
+        self.assertEqual(len(backend.dispatched()), 1)
+
+    def test_timeout_or_blocker_after_input_never_replays(self):
+        for ending in (transition_sample(3, False), transition_sample(3, True, blocked=True)):
+            with self.subTest(ending=ending):
+                backend = Backend([transition_sample(1, False), transition_sample(2, False), ending])
+                backend.timeout_on_pause = True
+                with self.assertRaises((TimeoutError, ValueError)):
+                    self.perform(backend)
+                with self.assertRaisesRegex(ValueError, 'never replay'):
+                    self.perform(backend)
+                self.assertEqual(len(backend.dispatched()), 1)
+
+    def test_opt_in_validation_preserves_existing_transition_dispatch(self):
+        legacy = {'domain': 'se-gameplay', 'action': 'inventory-open'}
+        for malformed in (dict(legacy, nativeUi=False, actionId='other'), dict(legacy, nativeUi=True),
+                          dict(legacy, actionId='unmarked'), dict(legacy, nativeUi=True, actionId='bad ID')):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                se_gameplay.validate('input.perform', malformed)
+        backend = Mock()
+        with (patch.object(se_gameplay, '_ready'), patch.object(se_gameplay, '_menus', return_value=({}, False)),
+              patch.object(se_gameplay, '_tap', return_value={'legacy': True}) as old_tap,
+              patch.object(se_gameplay, '_wait'), patch.object(se_gameplay, '_guard')):
+            result = se_gameplay.perform(backend, legacy)
+        old_tap.assert_called_once_with(backend, 'Quick Inventory', inventory=False)
+        self.assertEqual(result['inputReceipt'], {'legacy': True})
