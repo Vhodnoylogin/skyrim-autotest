@@ -28,6 +28,17 @@ one native hit to an exact actor, and same-process save/load. Equipment is
 changed between save and load, then observed restored. The independent ABI
 observation runs on both world generations.
 
+The SE archive check also validates the original look-provider registration,
+pin, nonce-bound camera geometry and exact native mouse acknowledgements.
+The off-axis dagger must produce observed camera rotation. A combat target
+already on the crosshair can be confirmed by two consecutive snapshots.
+Immediately before Activate or Attack, the executor independently checks
+the same runtime reference again. Pickup needs the original inventory and
+reference readbacks. Attack needs independent health loss and one matching
+hit in the recorded native capture window. The window uses the locally
+recorded dispatch timestamp and original native QPC data. It does not
+establish the exact order of the hit relative to processing the input edge.
+
 ## Skyrim VR
 
 Use [the full VR scenario](../skyrim_autotest/examples/vr-full-cycle.scenario.json)

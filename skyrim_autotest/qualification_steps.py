@@ -176,11 +176,14 @@ def _store_row(target, attempt, row, line_number):
     target[attempt] = (line_number, row)
 
 
-def _read_journal(path, slots, *, example_provider=None):
+def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
+    from . import qualification_se_look as se_look
+
     by_id = {slot['proof']['receiptId']: slot for slot in slots}
     hasher = hashlib.sha256()
     last_index = -1
     consumed = 0
+    retained_se_bytes = 0
     registry, capabilities, admission = None, None, None
     with _artifact(path, _JOURNAL_LIMIT) as stream:
         line_number = 0
@@ -193,6 +196,11 @@ def _read_journal(path, slots, *, example_provider=None):
             row = _decode(line)
             if type(row) is not dict:
                 raise ValueError('Malformed qualification journal row')
+            if se_admissions is not None and se_look.admission_row(row) and 'scenarioStep' not in row:
+                retained_se_bytes += len(line)
+                if retained_se_bytes > 32 * 1024**2:
+                    raise ValueError('SE qualification native evidence exceeds the archive bound')
+                se_admissions.append((line_number, row))
             if example_provider is not None:
                 kind, args = row.get('kind'), row.get('args')
                 if kind == 'tool' and row.get('tool') == 'inspect':
@@ -221,6 +229,11 @@ def _read_journal(path, slots, *, example_provider=None):
             slot['lastAttempt'], last_index = attempt, index
             if attempt:
                 slot['seenAttempts'].add(attempt)
+            if 'lookRows' in slot and attempt and se_look.native_row(row):
+                retained_se_bytes += len(line)
+                slot['lookRows'].append((line_number, row))
+            if retained_se_bytes > 32 * 1024**2:
+                raise ValueError('SE qualification native evidence exceeds the archive bound')
             _step_row(slot, attempt, row, line_number)
             if 'extension' in slot and attempt in slot['native'] and slot['native'][attempt][0] == line_number:
                 slot['admission'] = admission
@@ -310,12 +323,21 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
             or len({row['scenarioSha256'] for row in extensions}) > 1):
         raise ValueError('Qualification extension evidence reuses a nonce or changes scenario')
     context, example_provider = None, None
+    se_admissions = None
     if qualification_state is not None:
         from . import qualification_example as example
         context = _example_context(directory, scenario, qualification_state, modules, saves)
         example_provider = example.PROVIDER
+        if context['edition'] == 'se':
+            from . import qualification_se_look as se_look
+            from .qualification_run import canonical_scenario
+            if canonical_scenario('se', scenario):
+                se_admissions = []
+                for slot in slots:
+                    if se_look.tracks_step(slot):
+                        slot['lookRows'] = []
     journal = directory / 'steps.jsonl'
-    journal_hash = _read_journal(journal, slots, example_provider=example_provider)
+    journal_hash = _read_journal(journal, slots, example_provider=example_provider, se_admissions=se_admissions)
     inventory_sample = (inventory_movie or {}).get('sampleId', 0)
     for slot in slots:
         _verify_journal_result(slot)
@@ -331,6 +353,8 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
             previous = example.verify_sample(slot, context, generation, previous)
     if inventory_movie is not None and inventory_sample <= inventory_movie['sampleId']:
         raise ValueError('Full SE qualification has no witnessed Inventory action')
+    if se_admissions is not None:
+        se_look.verify(slots, qualification_state, modules, se_admissions)
     return {'schemaVersion': 1, 'section': section, 'count': len(slots),
             'journal': {'file': journal.name, 'sha256': journal_hash},
             'steps': [slot['proof'] for slot in slots]}

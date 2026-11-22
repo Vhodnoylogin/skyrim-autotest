@@ -71,6 +71,10 @@ def _image(backend, world):
 def _registry(backend, world):
     from .runner import request
     registry = request(world['port'], 'api/tools', timeout=min(3, backend.remaining()))
+    return registry_schema_digest(registry)
+
+
+def registry_schema_digest(registry):
     tools = registry.get('tools') if type(registry) is dict else None
     rows = [row for row in tools if type(row) is dict and row.get('name') == TOOL] if type(tools) is list else []
     schema = rows[0].get('inputSchema') if len(rows) == 1 and rows[0].get('readOnly') is not True else None
@@ -125,9 +129,10 @@ def _same_target(binding, expected_form, expected_handle):
             and _integer(binding.get('handle'), maximum=2**32 - 1) and binding['handle'] == expected_handle)
 
 
-def _validate_arm(reply, world, admitted, capture, player_handle, target, target_handle, maximum_ms):
+def _validate_arm(reply, world, admitted, capture, player_handle, target, target_handle, maximum_ms, *, frequency=None):
     epoch = _envelope(reply, world, 'arm')
-    frequency = native.qpc_frequency()
+    if frequency is None:
+        frequency = native.qpc_frequency()
     if (epoch != admitted['worldEpoch'] or reply.get('captureId') != capture
             or not _same_target(reply.get('player'), PLAYER, player_handle)
             or not _same_target(reply.get('target'), target, target_handle)

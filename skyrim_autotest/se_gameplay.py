@@ -232,6 +232,10 @@ def _vector(value):
 
 def _inventory(b):
     raw = b.call('inspect', {'kind': 'inventory', 'formId': PLAYER, 'limit': 256})
+    return require_inventory(raw)
+
+
+def require_inventory(raw):
     rows = raw.get('items')
     if (not isinstance(raw.get('owner'), dict) or form(raw['owner'].get('formId')) != PLAYER
             or not isinstance(rows, list) or raw.get('truncated') is not False

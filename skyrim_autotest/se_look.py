@@ -74,6 +74,12 @@ def _export(pin):
 def _input_schema(b, world):
     from .runner import request
     registry = request(world['port'], 'api/tools', timeout=min(3, b.remaining()))
+    schema = require_input_schema(registry)
+    b.s.log('se-look-input-registry', registry=registry)
+    return schema
+
+
+def require_input_schema(registry):
     rows = registry.get('tools') if type(registry) is dict else None
     matches = [row for row in rows if type(row) is dict and row.get('name') == TOOL] if type(rows) is list else []
     schema = matches[0].get('inputSchema') if len(matches) == 1 and matches[0].get('readOnly') is not True else None
@@ -95,6 +101,14 @@ def _input_schema(b, world):
     return schema
 
 
+def require_input_capability(caps):
+    expected = {'contract': DRIVER_CONTRACT, 'action': 'capabilities', 'available': True,
+                'maximumDeltaCounts': MAX_COUNTS, 'maximumTimeoutMs': MAX_TIMEOUT_MS,
+                'injection': 'Skyrim.BSInputEventQueue.MouseMoveEvent'}
+    if type(caps) is not dict or any(not json_equal(caps.get(key), value) for key, value in expected.items()):
+        raise ValueError('SE relative look input did not advertise the exact input-poll contract')
+
+
 def _admit(b, world):
     from .restart_budget import digest
     pins = policy(b.s.state['configuration'].get('se_look'))
@@ -103,11 +117,7 @@ def _admit(b, world):
     image = inspect_extension._module(b, world['game'], {'basename': 'devbench.dll', 'sha256': pins['devbenchSha256']})
     schema = _input_schema(b, world)
     caps = b.call(TOOL, {'action': 'capabilities'})
-    expected = {'contract': DRIVER_CONTRACT, 'action': 'capabilities', 'available': True,
-                'maximumDeltaCounts': MAX_COUNTS, 'maximumTimeoutMs': MAX_TIMEOUT_MS,
-                'injection': 'Skyrim.BSInputEventQueue.MouseMoveEvent'}
-    if type(caps) is not dict or any(not json_equal(caps.get(key), value) for key, value in expected.items()):
-        raise ValueError('SE relative look input did not advertise the exact input-poll contract')
+    require_input_capability(caps)
     observer = inspect_extension.admit(b, export, world['game'], b.call('inspect', {'kind': 'extensions'}), [])
     if owned_world(b) != world:
         raise ValueError('Owned world changed during SE aiming admission')
@@ -183,6 +193,44 @@ def _selected(sample):
     return hit['status'] == 'available' and hit['formId'] == target['formId']
 
 
+def observed_sample(raw, cursor, fixture, initial=None):
+    """Validate scene geometry and identity for the observed player and fixture."""
+    player, camera, target, crosshair = (raw[key] for key in ('player', 'camera', 'target', 'crosshair'))
+    status = crosshair.get('status')
+    valid_hit = (_id(crosshair.get('formId')) and type(crosshair.get('runtimeHandle')) is int
+                 and 0 < crosshair['runtimeHandle'] < 2**32) if status == 'available' else (
+                     status in ('none', 'unavailable') and crosshair.get('formId') == '0x00000000'
+                     and type(crosshair.get('runtimeHandle')) is int and crosshair['runtimeHandle'] == 0)
+    radius = target.get('radius')
+    if (raw.get('protocol') != PROTOCOL or raw.get('edition') != 'se' or raw.get('runtimeVersion') != '1.7.104.0'
+            or raw.get('units') != 'skyrim_engine_units' or not _valid_ref(player) or not _valid_ref(target)
+            or player['formId'] != '0x00000014' or player['baseFormId'] != '0x00000007'
+            or player['cellFormId'] != target['cellFormId'] or target['formId'] != fixture['reference']
+            or target['baseFormId'] != fixture['base']
+            or target['runtimeHandle'] != fixture['incarnation']['runtimeHandle']
+            or not _basis(camera) or not _vector(target.get('center'))
+            or not result_type(radius, 'number') or not 0 < radius <= 1e9 or not valid_hit):
+        raise ValueError('SE aim sample lacks the exact player, target, camera basis or native crosshair')
+    sample = {'player': player, 'camera': camera, 'target': target, 'crosshair': crosshair,
+              'nonce': raw['sample']['requestNonce'], 'sequence': cursor['sequence'],
+              'epoch': cursor['epoch'], 'producerNs': cursor['clock']}
+    if initial is not None and (
+            any(_ref_identity(sample[key]) != _ref_identity(initial[key]) for key in ('player', 'target'))
+            or sample['epoch'] != initial['epoch']):
+        raise ValueError('SE aim sample crossed the player, target or cell lifetime')
+    return sample
+
+
+def require_mouse_pulse(receipt, wire):
+    if (type(receipt) is not dict or receipt.get('contract') != DRIVER_CONTRACT
+            or receipt.get('action') != 'pulse' or receipt.get('queued') is not True
+            or receipt.get('requestNonce') != wire['requestNonce'] or type(receipt.get('frame')) is not int
+            or receipt['frame'] < 0 or not json_equal(receipt.get('dx'), wire['dx'])
+            or not json_equal(receipt.get('dy'), wire['dy'])
+            or not json_equal(receipt.get('cellId'), wire['expectedCellId'])):
+        raise ValueError('SE aim input did not return its exact queued native event')
+
+
 class Aim:
     def __init__(self, b, row):
         self.b = b
@@ -205,29 +253,7 @@ class Aim:
         state = self.session.state
         state.setdefault('testExtensionReadCursors', {})[PROVIDER] = cursor
         self.session.save()
-        player, camera, target, crosshair = (raw[key] for key in ('player', 'camera', 'target', 'crosshair'))
-        status = crosshair.get('status')
-        valid_hit = (_id(crosshair.get('formId')) and type(crosshair.get('runtimeHandle')) is int
-                     and 0 < crosshair['runtimeHandle'] < 2**32) if status == 'available' else (
-                         status in ('none', 'unavailable') and crosshair.get('formId') == '0x00000000'
-                         and type(crosshair.get('runtimeHandle')) is int and crosshair['runtimeHandle'] == 0)
-        radius = target.get('radius')
-        if (raw.get('protocol') != PROTOCOL or raw.get('edition') != 'se' or raw.get('runtimeVersion') != '1.7.104.0'
-                or raw.get('units') != 'skyrim_engine_units' or not _valid_ref(player) or not _valid_ref(target)
-                or player['formId'] != '0x00000014' or player['baseFormId'] != '0x00000007'
-                or player['cellFormId'] != target['cellFormId'] or target['formId'] != self.row['reference']
-                or target['baseFormId'] != self.row['base']
-                or target['runtimeHandle'] != self.row['incarnation']['runtimeHandle']
-                or not _basis(camera) or not _vector(target.get('center'))
-                or not result_type(radius, 'number') or not 0 < radius <= 1e9 or not valid_hit):
-            raise ValueError('SE aim sample lacks the exact player, target, camera basis or native crosshair')
-        sample = {'player': player, 'camera': camera, 'target': target, 'crosshair': crosshair,
-                  'nonce': raw['sample']['requestNonce'], 'sequence': cursor['sequence'],
-                  'epoch': cursor['epoch'], 'producerNs': cursor['clock']}
-        if self.initial is not None and (
-                any(_ref_identity(sample[key]) != _ref_identity(self.initial[key]) for key in ('player', 'target'))
-                or sample['epoch'] != self.initial['epoch']):
-            raise ValueError('SE aim sample crossed the player, target or cell lifetime')
+        sample = observed_sample(raw, cursor, self.row, self.initial)
         if self.initial is None:
             self.initial = sample
         return sample
@@ -250,13 +276,7 @@ class Aim:
         receipt = self.b.call(TOOL, wire)
         step['receipt'] = receipt
         self.session.save()
-        if (type(receipt) is not dict or receipt.get('contract') != DRIVER_CONTRACT
-                or receipt.get('action') != 'pulse' or receipt.get('queued') is not True
-                or receipt.get('requestNonce') != wire['requestNonce'] or type(receipt.get('frame')) is not int
-                or receipt['frame'] < 0 or not json_equal(receipt.get('dx'), wire['dx'])
-                or not json_equal(receipt.get('dy'), wire['dy'])
-                or not json_equal(receipt.get('cellId'), wire['expectedCellId'])):
-            raise ValueError('SE aim input did not return its exact queued native event')
+        require_mouse_pulse(receipt, wire)
         after, delta = self.settled_after(previous)
         step.update(status='observed', after=after, cameraDeltaRadians=list(delta))
         self.session.save()
