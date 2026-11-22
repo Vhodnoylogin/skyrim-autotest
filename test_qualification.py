@@ -8,6 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 import polygon as m
+from qualification_full_cycle import CONTRACT, testing_for
 
 
 FAKE_RUNNER = '''
@@ -109,6 +110,77 @@ class QualificationTests(unittest.TestCase):
         self.assertFalse(self.p.pending())
         with self.assertRaisesRegex(ValueError, 'only once'):
             self.p.qualification_run('candidate-one')
+
+    def test_full_cycle_checks_named_profile_and_collects_exact_bytes(self):
+        self.request['scenarioContract'] = CONTRACT
+        self.config.update(game_edition='se', profiles=str(self.root / 'profiles'),
+                           mo2_ini=str(self.root / 'ModOrganizer.ini'))
+        self.order['profile'] = 'Off-active source'
+        profile = Path(self.config['profiles']) / self.order['profile']
+        profile.mkdir(parents=True)
+        required = [Path(self.config['mo2_ini']),
+                    *(profile / name for name in ('modlist.txt', 'plugins.txt', 'loadorder.txt'))]
+        for path in required:
+            path.write_text('fixture\n', encoding='utf-8')
+        self.order['inputs'] = [{'path': str(path), 'sha256': m.digest(path)} for path in required]
+        self.order['profileSelection'] = {'mode': 'exclusive', 'authority': 'owner',
+                                         'reason': 'Offline fixture',
+                                         'ownerAuthorization': dict(self.request['ownerAuthorization'], messageId='other')}
+        self.order['testing'] = testing_for(self.config, self.scenario)
+        scenario_bytes = json.dumps(self.scenario, indent=3).replace('\n', '\r\n').encode('ascii') + b'\r\n'
+        (self.root / 'scenario.json').write_bytes(scenario_bytes)
+        m.write(self.root / 'config.json', self.config)
+        m.write(self.root / 'order.json', self.order)
+        with self.assertRaisesRegex(ValueError, 'same direct owner evidence'):
+            self.register()
+        self.order['profileSelection']['ownerAuthorization'] = self.request['ownerAuthorization']
+        m.write(self.root / 'order.json', self.order)
+        (self.candidate / 'run.py').write_text('''import json, sys
+assert sys.argv[3:6] == ['config-check', '--qualification', '--profile']
+assert sys.argv[6:8] == ['Off-active source', '--scenario']
+print(json.dumps({'configurationValid': True, 'scenarioValid': True, 'reservedRestarts': 0,
+                  'qualificationInputs': {'edition': 'se'},
+                  'qualificationProfile': {'edition': 'se', 'profile': 'Off-active source'}}))
+''', encoding='utf-8')
+        from qualification_full_cycle import _scenario_digest
+        # The fake executor has one harmless step. The contract's production
+        # three-scenario allowlist is tested separately on the canonical shapes.
+        with patch.dict('qualification_full_cycle.CANONICAL_SCENARIOS', se={_scenario_digest(self.scenario)}):
+            self.register()
+        self.assertTrue(self.p.qualification_check('candidate-one')['validated'])
+        packet = self.p.qualification_run('candidate-one')
+        folder = self.p.local / 'qualifications/candidate-one'
+        self.assertEqual((folder / 'scenario.json').read_bytes(), scenario_bytes)
+        self.assertIn('qualificationProfile', m.read(folder / 'qualification-inputs.json'))
+        self.assertEqual(m.read(folder / 'profile-selection.json')['sourceProfile'], 'Off-active source')
+        self.assertEqual(m.read(packet['fullCycleVerification']['path'])['qualification'], 'not-qualified')
+        row = self.p.qualification_show('candidate-one')
+        self.assertFalse(self.p.qualification_successful_result(json.loads(row['request']), packet))
+        self.assertEqual(packet['actualGameStarts'], 1)
+        self.assertEqual(len(self.p.pipeline_status()['holds']), 1)
+
+    def test_full_cycle_verdict_is_bound_to_run_and_frozen_scenario(self):
+        run = self.root / '20261122-145454-00f234'
+        original = 'a' * 64
+        plan = {'scenarioContract': CONTRACT, 'configuration': {'game_edition': 'vr'},
+                'scenarioSha256': original}
+        proof_names = ('executor-build', 'run-lifecycle', 'owned-launch', 'playable-world',
+                       'loaded-modules', 'declared-gameplay', 'vr-physical-gameplay',
+                       'owned-and-original-saves', 'shutdown-and-restoration')
+        proof = {'schemaVersion': 1, 'edition': 'vr', 'qualification': 'verified', 'runId': run.name,
+                 'scenarioSha256': original, 'checks': [{'name': name, 'status': 'verified'} for name in proof_names]}
+        review = self.root / 'full-cycle-verification.json'
+        m.write(review, proof)
+        pin = {'path': str(review), 'sha256': m.digest(review)}
+        packet = {'runDirectory': str(run), 'fullCycleVerification': pin, 'files': [pin],
+                  'executionOutcome': 'passed', 'actualGameStarts': 1, 'restored': True,
+                  'testResult': {'testingStarted': True, 'coverage': {'checks': [
+                      {'name': 'controller jump changes height', 'role': 'unknown', 'status': 'unavailable'}]}}}
+        self.assertTrue(self.p.qualification_successful_result(plan, packet))
+        self.assertFalse(self.p.qualification_successful_result(dict(plan, scenarioSha256='b' * 64), packet))
+        self.assertFalse(self.p.qualification_successful_result(plan, dict(packet, runDirectory=str(run) + 'e')))
+        m.write(review, dict(proof, runId='20261122-145454-000000'))
+        self.assertFalse(self.p.qualification_successful_result(plan, packet))
 
     def unknown_accounting_fixture(self):
         prior = self.root / 'prior-packet.json'

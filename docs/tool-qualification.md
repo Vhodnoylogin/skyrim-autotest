@@ -56,6 +56,34 @@ and introduces no new abandonment/clearance command. Dispatch rechecks the same
 historical evidence while excluding only its current qualification identity;
 changed or contradictory old evidence after registration still blocks dispatch.
 
+### Skyrim Autotest full-cycle qualification
+
+Set `scenarioContract` to `skyrim-autotest-full-cycle/1` on the operator request to
+select this route. It accepts the reviewed SE scenario and the two reviewed VR
+scenarios (stock controls and direct Vive). Each scenario is admitted by its
+edition and semantic SHA-256. The executor receives the original scenario bytes.
+The dedicated order declares the `phase` event `start-skse` and the exact check
+list. The optional controller jump remains a diagnostic.
+
+The order pins `modlist.txt`, `plugins.txt` and `loadorder.txt` from the selected
+source profile and that MO2 instance's `ModOrganizer.ini`. For a profile other
+than the active one, the order uses `profileSelection.mode: "exclusive"` and
+`profileSelection.authority: "owner"`. The `ownerAuthorization` object must
+match the operator request's direct owner evidence, including its absolute path.
+The executor creates and archives its own working profile. The enabled profile's
+files and the original save custody remain part of the native verification.
+
+The offline check validates locked input files, the named source profile and a
+zero-restart budget. Dispatch repeats that check on the frozen files and stores
+its response as `qualification-inputs.json` before native admission. Collection
+pins the complete native evidence archive, runs the frozen candidate's
+`qualify-run` verifier and retains `full-cycle-verification.json`. A successful
+tool qualification requires all matching native proofs, including the exact
+edition, run ID and source scenario SHA-256. The existing check projection is
+still retained for diagnostics. An unqualified result retains the lease and its
+archive for review. The one-start cap, deadline and independent accounting apply
+in both routes. The contract is unavailable to ordinary mod orders.
+
 ### A new qualification after an unresolved historical count
 
 Historical uncertainty does not become zero or an observed minimum when the owner

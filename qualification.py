@@ -1,11 +1,14 @@
 """Operator-only, single-start candidate qualification under the shared barrier."""
 from __future__ import annotations
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import time
+
+import qualification_full_cycle as full_cycle
 
 
 def api():
@@ -27,6 +30,29 @@ def inventory(root):
     if not files or not (root / 'skyrim_autotest/runner.py').is_file():
         raise ValueError('Candidate executor package required')
     return files
+
+
+def check_full_cycle_inputs(plan, config_path, scenario_path, timeout=30):
+    executor = Path(plan['executor'])
+    child = subprocess.run(
+        [sys.executable, '-E', '-s', '-B', '-X', 'utf8', str(executor / 'run.py'),
+         '--config', str(config_path), 'config-check', '--qualification',
+         '--profile', plan['orderData']['profile'], '--scenario', str(scenario_path)],
+        cwd=executor, capture_output=True, encoding='utf-8', timeout=timeout,
+    )
+    if child.returncode:
+        raise ValueError('Full-cycle input/profile validation refused: ' + child.stdout + child.stderr)
+    proof = json.loads(child.stdout)
+    file_proof = proof.get('qualificationInputs') if isinstance(proof, dict) else None
+    profile_proof = proof.get('qualificationProfile') if isinstance(proof, dict) else None
+    edition = plan['configuration']['game_edition']
+    if (not isinstance(file_proof, dict) or not isinstance(profile_proof, dict)
+            or file_proof.get('edition') != edition or profile_proof.get('edition') != edition
+            or profile_proof.get('profile') != plan['orderData']['profile']
+            or proof.get('configurationValid') is not True or proof.get('scenarioValid') is not True
+            or type(proof.get('reservedRestarts')) is not int or proof['reservedRestarts'] != 0):
+        raise ValueError('Full-cycle validation requires proofs for the selected edition and profile and zero restarts')
+    return proof
 
 
 class Qualifications:
@@ -79,6 +105,9 @@ class Qualifications:
                 or request.get('maximumWallSeconds') != 900):
             raise ValueError('Operator tool qualification requires one start and 900 seconds')
         m.owner_evidence(request, path)
+        scoped = request.get('scenarioContract') == full_cycle.CONTRACT
+        if 'scenarioContract' in request and not scoped:
+            raise ValueError('Unsupported qualification scenario contract')
         baseline = request.get('cumulativeActualGameStartsBefore')
         if ('cumulativeActualGameStartsBefore' not in request or
                 (baseline is not None and (type(baseline) is not int or baseline < 0))):
@@ -88,9 +117,17 @@ class Qualifications:
         for key in ('order', 'executor'):
             request[key] = str((path.parent / m.required_string(request, key)).resolve())
         order = m.read(request['order'])
+        selection = order.get('profileSelection', {'mode': 'active'})
+        allowed_selection = ('active', 'exclusive') if scoped else ('active',)
         if (order.get('schemaVersion') != 1 or order.get('mode') != 'automatic'
-                or order.get('cycle') or order.get('profileSelection', {}).get('mode', 'active') != 'active'):
-            raise ValueError('Dedicated schema1 automatic tool order, active profile only')
+                or order.get('cycle') or not isinstance(selection, dict)
+                or selection.get('mode', 'active') not in allowed_selection):
+            raise ValueError('Dedicated schema1 automatic tool order and supported profile selection required')
+        if selection.get('mode') == 'exclusive':
+            if (selection.get('authority') != 'owner'
+                    or selection.get('ownerAuthorization') != request['ownerAuthorization']):
+                raise ValueError('Exclusive qualification profile requires the same direct owner evidence')
+            self.validate_profile_selection(order)
         for key in ('id', 'sourceThreadId', 'sourceChat', 'subject', 'purpose', 'profile'):
             m.required_string(order, key)
         if not m.SAFE_ID.fullmatch(order['id']) or not order.get('testing') or not order.get('collect'):
@@ -98,15 +135,19 @@ class Qualifications:
         self.validate_testing(order['testing'])
         config_path = (Path(request['order']).parent / order['config']).resolve()
         scenario_path = (Path(request['order']).parent / order['scenario']).resolve()
-        config, scenario = m.read(config_path), m.read(scenario_path)
-        # This bounded qualification supports generic sequential operations only.
-        if scenario.get('kind') or scenario.get('postSteps') or not scenario.get('steps'):
-            raise ValueError('Qualification requires generic steps without probes/postSteps')
-        for step in scenario['steps']:
-            args = step.get('args', {})
-            if (step.get('tool') in ('console', 'game') or
-                    'restart' in json.dumps(args).lower()):
-                raise ValueError('Qualification forbids restarts and arbitrary game/console commands')
+        scenario_bytes = scenario_path.read_bytes()
+        config, scenario = m.read(config_path), json.loads(scenario_bytes.decode('utf-8-sig'))
+        if scoped:
+            full_cycle.validate(order, config, scenario, request['order'])
+            request['scenarioSha256'] = hashlib.sha256(scenario_bytes).hexdigest()
+        else:
+            if scenario.get('kind') or scenario.get('postSteps') or not scenario.get('steps'):
+                raise ValueError('Qualification requires generic steps without probes/postSteps')
+            for step in scenario['steps']:
+                args = step.get('args', {})
+                if (step.get('tool') in ('console', 'game') or
+                        'restart' in json.dumps(args).lower()):
+                    raise ValueError('Qualification forbids restarts and arbitrary game/console commands')
         pins = []
         def pin(file):
             file = Path(file).resolve()
@@ -114,6 +155,8 @@ class Qualifications:
         for file in (path, request['order'], config_path, scenario_path,
                      self.local / 'config.json', request['ownerAuthorization']['path']):
             pin(file)
+        if scoped and next(p['sha256'] for p in pins if p['path'] == str(scenario_path)) != request['scenarioSha256']:
+            raise ValueError('Qualification scenario changed during registration')
         accounting = request.get('launchAccounting')
         if not isinstance(accounting, dict):
             raise ValueError('Pinned independently reviewed launch accounting required')
@@ -223,6 +266,11 @@ class Qualifications:
         m = api()
         row = self.qualification_show(identity)
         plan = self.qualification_verify(row)
+        scenario_bytes = None
+        if plan.get('scenarioContract') == full_cycle.CONTRACT:
+            scenario_bytes = Path(plan['scenarioPath']).read_bytes()
+            if hashlib.sha256(scenario_bytes).hexdigest() != plan['scenarioSha256']:
+                raise ValueError('Qualification scenario bytes changed before dispatch')
         with self.connect() as con:
             con.execute('BEGIN IMMEDIATE')
             if con.execute('SELECT status FROM qualifications WHERE id=?', (identity,)).fetchone()[0] != 'prepared':
@@ -233,7 +281,10 @@ class Qualifications:
         folder = self.local / 'qualifications' / identity
         m.write(folder / 'plan.json', plan)
         m.write(folder / 'config.json', plan['configuration'])
-        m.write(folder / 'scenario.json', plan['scenario'])
+        if scenario_bytes is None:
+            m.write(folder / 'scenario.json', plan['scenario'])
+        else:
+            (folder / 'scenario.json').write_bytes(scenario_bytes)
         # Durable dispatch intent precedes process creation; a crash cannot imply zero starts.
         m.write(folder / 'dispatch-intent.json', {'id': identity, 'at': time.time(), 'expires': expires})
         with (folder / 'executor.log').open('w', encoding='utf-8') as log:
@@ -251,9 +302,10 @@ class Qualifications:
 
     def qualification_check(self, identity):
         m = api()
-        self.qualification_verify(self.qualification_show(identity))
+        plan = self.qualification_verify(self.qualification_show(identity))
+        timeout = 45 if plan.get('scenarioContract') == full_cycle.CONTRACT else 30
         child = subprocess.run([sys.executable, str(m.HERE / 'polygon.py'), '--root', str(self.root),
-                                '_check-qualification', identity], capture_output=True, text=True, timeout=30,
+                                '_check-qualification', identity], capture_output=True, text=True, timeout=timeout,
                                env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
         if child.returncode:
             raise ValueError('Candidate offline validation refused: ' + child.stdout + child.stderr)
@@ -261,6 +313,9 @@ class Qualifications:
 
     def child_qualification_check(self, identity):
         plan = self.qualification_verify(self.qualification_show(identity))
+        if plan.get('scenarioContract') == full_cycle.CONTRACT:
+            check_full_cycle_inputs(plan, plan['configPath'], plan['scenarioPath'])
+            return 0
         sys.path.insert(0, plan['executor'])
         from skyrim_autotest.config import load
         from skyrim_autotest.scenarios import validate
@@ -280,6 +335,12 @@ class Qualifications:
                 m.read(folder / 'plan.json') != plan or m.read(folder / 'config.json') != plan['configuration'] or
                 m.read(folder / 'scenario.json') != plan['scenario']):
             raise ValueError('Qualification ownership, deadline or frozen plan changed')
+        if plan.get('scenarioContract') == full_cycle.CONTRACT:
+            if m.digest(folder / 'scenario.json') != plan['scenarioSha256']:
+                raise ValueError('Frozen full-cycle qualification scenario bytes changed')
+            proof = check_full_cycle_inputs(plan, folder / 'config.json', folder / 'scenario.json',
+                                            min(30, max(.01, row['expires'] - time.time())))
+            m.write(folder / 'qualification-inputs.json', proof)
         sys.path.insert(0, plan['executor'])
         from skyrim_autotest import runner
         from skyrim_autotest.config import load
@@ -309,8 +370,9 @@ class Qualifications:
             con.execute('BEGIN IMMEDIATE')
             self.qualification_guard(con, identity)
             self.qualification_verify(row)
-            if con.execute('SELECT status FROM qualifications WHERE id=?', (identity,)).fetchone()[0] != 'running':
-                raise ValueError('Qualification claim changed')
+            if (con.execute('SELECT status FROM qualifications WHERE id=?', (identity,)).fetchone()[0] != 'running'
+                    or time.time() >= row['expires']):
+                raise ValueError('Qualification claim changed or deadline elapsed before native admission')
             con.execute('INSERT INTO attempts VALUES(?,?)', ('qualification-' + identity, time.time()))
         return runner.run(profile, folder / 'scenario.json', restart_idle_mo2=True,
                           order={'id': 'qualification-' + identity, 'owner': plan['orderData']['sourceChat']})
@@ -421,15 +483,34 @@ class Qualifications:
                   'cumulativeActualGameStartsAfter': (None if plan['cumulativeActualGameStartsBefore'] is None
                                                        else plan['cumulativeActualGameStartsBefore'] + starts),
                   'files': [], 'globalProviderQualified': False}
-        for directory in (folder, state_path.parent):
+        scoped = plan.get('scenarioContract') == full_cycle.CONTRACT
+        if scoped:
+            from qualification_diagnostic import archive_inventory
+            from qualification_full_cycle_result import review_archive
+            self.qualification_verify(row, authority=False)
+            all_pins, directories = archive_inventory(state_path.parent)
+            review = review_archive(plan, state_path.parent, state.get('id'))
+            if review.get('qualification') == 'verified' and (state.get('id') != state_path.parent.name
+                    or review.get('scenarioSha256') != plan['scenarioSha256']):
+                review = {**review, 'qualification': 'not-qualified',
+                          'reason': 'Archive run identity or executed scenario bytes differ from the frozen plan'}
+            if archive_inventory(state_path.parent) != (all_pins, directories):
+                raise ValueError('Native evidence archive changed during full-cycle verification')
+            review_path = folder / 'full-cycle-verification.json'
+            m.write(review_path, review)
+            packet['fullCycleVerification'] = {'path': str(review_path), 'sha256': m.digest(review_path)}
+            packet['files'].extend(all_pins)
+            packet['profileArchivePins'] = [pin for pin in all_pins if Path(pin['path']).is_relative_to(archive)]
+        else:
+            packet['files'].extend(m.raw_evidence_pins(state_path.parent))
+            packet['profileArchivePins'] = [{'path': str(p), 'sha256': m.digest(p)}
+                                            for p in sorted(archive.rglob('*')) if p.is_file()]
+            packet['files'].extend(packet['profileArchivePins'])
+        for directory in (folder,) if scoped else (folder, state_path.parent):
             for file in sorted(directory.iterdir()):
                 if file.is_file() and file.suffix in ('.json', '.jsonl', '.log') and file.name != 'packet.json':
                     packet['files'].append({'path': str(file), 'sha256': m.digest(file)})
-        packet['files'].extend(m.raw_evidence_pins(state_path.parent))
         packet['files'].extend(plan.get('accountingPins', []))
-        packet['profileArchivePins'] = [{'path': str(p), 'sha256': m.digest(p)}
-                                        for p in sorted(archive.rglob('*')) if p.is_file()]
-        packet['files'].extend(packet['profileArchivePins'])
         packet['testResult'] = self.test_projection(plan['orderData'], packet)
         packet['collectionFindings'] = self.collection_findings(state_path.parent)
         # This is evidence for operator/tool-chat review, never automatic platform acceptance.
@@ -463,6 +544,19 @@ class Qualifications:
         if packet.get('kind') == 'qualification-held-diagnostic':
             return False
         projection = packet.get('testResult', {})
+        if plan.get('scenarioContract') == full_cycle.CONTRACT:
+            from qualification_full_cycle_result import verified
+            pin = packet.get('fullCycleVerification')
+            if (not isinstance(pin, dict) or pin not in packet.get('files', ())
+                    or not packet.get('runDirectory') or packet.get('collectionFindings')
+                    or projection.get('testingStarted') is not True or packet.get('executionOutcome') != 'passed'
+                    or projection.get('subjectMismatchObserved') or projection.get('interruptionObserved')
+                    or packet.get('actualGameStarts') != 1 or packet.get('restored') is not True):
+                return False
+            if m.digest(pin['path']) != pin['sha256']:
+                return False
+            return verified(m.read(pin['path']), plan['configuration']['game_edition'],
+                            Path(packet['runDirectory']).name, plan['scenarioSha256'])
         if (projection.get('testingStarted') is not True or projection.get('interruptionObserved')
                 or projection.get('subjectMismatchObserved') or packet.get('executionOutcome') != 'passed'
                 or any(c['status'] != 'passed' for c in projection.get('auxiliaryCoverage', {}).get('checks', []))):
