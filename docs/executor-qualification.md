@@ -56,8 +56,21 @@ observations with the exact owned save pair and load lifecycle.
 
 ## Evidence and result
 
-Run `config-check --scenario <file>` against the exact extracted package before
-submitting through Polygon. It validates the scenario and declared contracts.
+Before submitting through Polygon, validate the exact extracted package and
+the local operator inputs with:
+
+```powershell
+python run.py --config <operator.json> config-check --qualification --scenario <full-cycle.scenario.json>
+```
+
+This verifies the required launch and shutdown policies, declared module pins
+and staged source files. For VR it also verifies the registered SteamVR images
+and prepared file adapter. It does not select a MO2 profile, use its Bridge,
+or establish which DLLs are loaded. The run's preflight checks the selected
+profile and requires the VR fixture DLL pins before creating the run state.
+Plain `config-check --scenario <file>` remains available for general scenarios
+and can validate a draft whose dependencies are not yet prepared.
+
 After a live attempt, keep the complete run directory. Use the same extracted
 executor that produced it to verify the original archive without opening a game,
 profile manager or live endpoint:

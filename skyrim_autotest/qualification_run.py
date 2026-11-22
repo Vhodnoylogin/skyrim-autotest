@@ -18,15 +18,23 @@ _STAGES = ['initialization', 'setup', 'launch', 'readiness', 'qualification', 's
 _PROOF_ERRORS = (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError)
 
 
+def packaged_scenario(edition, *, direct_vive=False):
+    value = json.loads(files('skyrim_autotest').joinpath('examples', _FULL[edition]).read_bytes())
+    if direct_vive:
+        if edition != 'vr':
+            raise ValueError('Direct Vive Activate requires the VR full-cycle scenario')
+        value.update(pickupBindingMode='direct-vive-primary', recordPickupInput=True)
+    return value
+
+
 def canonical_scenario(edition, scenario):
     if edition not in _FULL:
         return False
-    expected = json.loads(files('skyrim_autotest').joinpath('examples', _FULL[edition]).read_bytes())
+    expected = packaged_scenario(edition)
     if digest(scenario) == digest(expected):
         return True
     if edition == 'vr':
-        expected.update(pickupBindingMode='direct-vive-primary', recordPickupInput=True)
-        return digest(scenario) == digest(expected)
+        return digest(scenario) == digest(packaged_scenario(edition, direct_vive=True))
     return False
 
 

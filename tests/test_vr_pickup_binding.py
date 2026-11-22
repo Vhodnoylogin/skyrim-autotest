@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import vr_pickup_binding as binding
+from skyrim_autotest import qualification_run, vr_pickup_binding as binding
 from tools import prepare_vr_pickup_binding as recipe
 
 
@@ -76,6 +76,23 @@ class VRPickupBindingTests(unittest.TestCase):
         with (patch.object(recipe, 'STOCK_SHA256', digest(STOCK)),
               self.assertRaisesRegex(ValueError, 'reviewed one-token change')):
             recipe.render(STOCK)
+
+    def test_full_cycle_uses_current_packaged_case_and_preserves_save_custody(self):
+        with (TemporaryDirectory() as home,
+              patch.object(recipe, 'STOCK_SHA256', digest(STOCK)),
+              patch.object(recipe, 'SHA256', digest(EXPECTED))):
+            root = Path(home)
+            source = root / 'stock-controlmap.txt'
+            source.write_bytes(STOCK)
+            output = root / 'candidate'
+            recipe.prepare(source, output, full_cycle=True)
+            scenario = json.loads((output / 'vr-full-cycle-direct.scenario.json').read_bytes())
+        self.assertTrue(scenario['requireSaveCustody'])
+        self.assertTrue(scenario['recordPickupInput'])
+        self.assertEqual(scenario['pickupBindingMode'], 'direct-vive-primary')
+        self.assertTrue(qualification_run.canonical_scenario('vr', scenario))
+        scenario.pop('requireSaveCustody')
+        self.assertFalse(qualification_run.canonical_scenario('vr', scenario))
 
     def test_recipe_refuses_a_checkout_before_reading_or_writing(self):
         with self.assertRaisesRegex(ValueError, 'outside Git'):

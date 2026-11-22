@@ -34,9 +34,10 @@ SHA-256 is `d7d948d692ecf462dd8b21bc667c8ab0d1ebf7c279f800a1eb1181a9817be72a`.
 The executor stages it under the owned override with snapshot/restoration.
 Keep the game files and extracted control maps outside the repository.
 
-Use `pickupBindingMode: "direct-vive-primary"` and
-`controllerJumpRequired: false` to apply the same route to the full cycle.
-Retain `recordPickupInput: true` when collecting required engine button edges.
+For the full cycle, add `--full-cycle` to that command and use the generated
+`vr-full-cycle-direct.scenario.json`. It derives from the exact full-cycle
+scenario in your package, retaining original save custody and enabling the
+required engine button recorder. Recreate it when changing the executor build.
 The owned game must report the actual direct primary binding before any
 controller input begins. The old trackpad jump diagnostic is skipped because
 its pulse overlaps the activation fixture.

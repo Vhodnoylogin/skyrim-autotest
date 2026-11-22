@@ -105,14 +105,15 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
 
-def verified_driver_build():
+def verified_driver_build(runtime=None):
     """Validate the external adapter before any setup mutation can occur."""
-    build = ROOT / 'dependencies/driver-build'
+    build = (ROOT if runtime is None else Path(runtime)) / 'dependencies/driver-build'
     manifest = read_json(build / 'manifest.json')
     here = Path(__file__).resolve().parent
-    if (sha(build / 'driver_null.dll') != manifest['dllSha256'] or
-            sha(here / 'autotest_protocol.h') != manifest['ownProtocolSha256'] or
-            sha(here / 'build_driver.py') != manifest['buildScriptSha256'] or
+    if (not isinstance(manifest, dict) or
+            sha(build / 'driver_null.dll') != manifest.get('dllSha256') or
+            sha(here / 'autotest_protocol.h') != manifest.get('ownProtocolSha256') or
+            sha(here / 'build_driver.py') != manifest.get('buildScriptSha256') or
             sha(here / 'driver_sources.json') != manifest.get('sourceCatalogueSha256')):
         raise Blocked('External driver adapter is stale; run build-driver')
     if manifest.get('protocolVersion') != 2 or sha(here / 'driver_protocol_v2.h') != manifest.get('protocolV2Sha256'):
@@ -195,6 +196,13 @@ def prepare_activation_profile(test_profile, scenario, source_profile, run_id):
     return entries
 
 
+def verify_staged_sources(entries):
+    for plugin in entries:
+        if not Path(plugin['source']).is_file() or sha(plugin['source']) != plugin['sha256']:
+            raise Blocked('Missing or changed staged plugin: ' + plugin['source'], admission_code='staged_plugin_pin')
+    return len(entries)
+
+
 def preflight(profile, restart_idle_mo2=False):
     from .editions import target
     selected = target(P.snapshot())
@@ -202,9 +210,7 @@ def preflight(profile, restart_idle_mo2=False):
     if Path(profile).name != profile or profile in ('.', '..'):
         raise Blocked('Invalid profile name', admission_code='invalid_profile')
     source = P.profiles / profile
-    for plugin in P.staged_plugins:
-        if not Path(plugin['source']).is_file() or sha(plugin['source']) != plugin['sha256']:
-            raise Blocked('Missing or changed staged plugin: ' + plugin['source'], admission_code='staged_plugin_pin')
+    verify_staged_sources(P.staged_plugins)
     root_policy = P.value.get('root_builder')
     required_files = {'missing_mo2': P.mo2_exe, 'missing_mo2_ini': P.mo2_ini,
                       'missing_game': P.game / selected['executable'], 'missing_modlist': source / 'modlist.txt'}
@@ -265,14 +271,11 @@ def preflight(profile, restart_idle_mo2=False):
         if not original.is_file() or original.stat().st_size >= 2000000:
             raise Blocked('Explicit Root Builder needs its pinned game/version stock OpenVR backup')
     if vr:
+        from . import vr_startup
         vrpaths = P.openvr_paths
-        paths = read_json(vrpaths)
-        runtime = Path(paths['runtime'][0])
+        paths, runtime = vr_startup.registered_runtime(vrpaths)
         config = Path(paths['config'][0]) / 'steamvr.vrsettings'
-        if paths.get('external_drivers'):
-            raise Blocked('External SteamVR drivers require an explicit isolated test configuration')
         if P.value.get('vr_process_custody'):
-            from . import vr_startup
             try:
                 vr_custody, vr_startup_info = vr_startup.preflight(P.value['vr_process_custody'], runtime, paths)
             except (RuntimeError, OSError, ValueError) as error:
@@ -2081,6 +2084,14 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     admission.stage = 'extension_inputs'
     from . import test_extension
     extension_plan, extension_sources = test_extension.prepare(P.snapshot(), scenario)
+    from .qualification_run import canonical_scenario
+    qualifying = canonical_scenario(selected['edition'], scenario)
+    if qualifying:
+        from .qualification_inputs import plan as qualification_plan
+        admission.stage = 'qualification_inputs'
+        qualification_plan(P.snapshot(), scenario, extension_plan)
+        if selected['edition'] == 'vr':
+            verified_driver_build()
     admission.stage = 'startup_policy'
     if selected['edition'] == 'vr':
         from .vr_startup import require_configuration
@@ -2098,6 +2109,10 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         endpoint = stack.enter_context(managed_endpoint(P.value.get('interactive_session')))
         admission.stage = 'preflight'
         info = preflight(profile, restart_idle_mo2)
+        if qualifying:
+            from .qualification_modules import preflight_pins
+            admission.stage = 'qualification_preflight'
+            preflight_pins(P.snapshot(), selected['edition'], extension_plan, info)
         admission.stage = 'run_state'
         run_id = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
         directory = RUNS / run_id
@@ -2202,8 +2217,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
                     raise Blocked(f'Test extension capability admission failed: {error}') from error
             from .platform import initialize_controllers
             initialize_controllers(session, P.snapshot())
-            from .qualification_run import canonical_scenario
-            if canonical_scenario(selected['edition'], scenario):
+            if qualifying:
                 from .qualification_modules import capture as retain_qualification_modules
                 session.phase('retain-full-cycle-loaded-modules', 35)
                 try:

@@ -12,6 +12,7 @@ rendered behavior, input consumption, equipment transactions or physics.
 Never use direct run or another runtime root to bypass Polygon admission.
 
 For an executor qualification through Polygon, follow `docs/executor-qualification.md`.
+Check the operator configuration and local inputs with `config-check --qualification --scenario <FILE>`.
 Use the matching extracted package and `python run.py qualify-run --edition se|vr
 --run-directory <ARCHIVE>` to verify the complete archive from each edition
 separately. This reads preserved files only. Keep `not-qualified` outcomes and

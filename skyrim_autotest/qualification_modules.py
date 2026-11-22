@@ -31,7 +31,7 @@ _POLICIES = {
 }
 
 
-def _pins(state, edition):
+def _pins(state, edition, *, resolve_installed=True):
     configuration = state.get('configuration', {})
     if edition not in _MODULES or configuration.get('game_edition', 'vr') != edition:
         raise ValueError('Qualification module evidence has the wrong edition')
@@ -71,7 +71,7 @@ def _pins(state, edition):
         if provider:
             add(provider['basename'], provider['sha256'])
 
-    if edition == 'vr':
+    if edition == 'vr' and resolve_installed:
         installed = state.get('preflight', {}).get('dlls', {})
         for name in _VR_INSTALLED:
             if name in staged:
@@ -81,10 +81,23 @@ def _pins(state, edition):
                 raise ValueError('Qualification requires one installed preflight DLL pin for ' + name)
             add(name, candidates[0])
 
-    missing = [name for name in names if name not in pins]
+    deferred = _VR_INSTALLED if edition == 'vr' and not resolve_installed else ()
+    missing = [name for name in names if name not in pins and name not in deferred]
     if missing:
         raise ValueError('Missing qualification module SHA-256 pins: ' + ', '.join(missing))
-    return {name: pins[name] for name in names}
+    return {name: pins[name] for name in names if name in pins}
+
+
+def declared_pins(configuration, edition, extension_plan):
+    """Check matching provider declarations before any game can be started."""
+    return _pins({'configuration': configuration, 'testExtensionPlan': extension_plan}, edition,
+                 resolve_installed=False)
+
+
+def preflight_pins(configuration, edition, extension_plan, preflight):
+    """Also require physical VR fixture pins from the selected profile inventory."""
+    return _pins({'configuration': configuration, 'testExtensionPlan': extension_plan,
+                  'preflight': preflight}, edition)
 
 
 def _valid_game(game):

@@ -48,7 +48,7 @@ def _external_output(path):
     return path
 
 
-def prepare(source, output):
+def prepare(source, output, *, full_cycle=False):
     output = _external_output(output)
     candidate = render(source.expanduser().read_bytes())
     output.mkdir(parents=True, exist_ok=False)
@@ -61,6 +61,12 @@ def prepare(source, output):
     config = output / 'vr-pickup-binding.config-fragment.json'
     with config.open('x', encoding='utf-8', newline='\n') as stream:
         stream.write(json.dumps(fragment, indent=2) + '\n')
+    if full_cycle:
+        from skyrim_autotest.qualification_run import packaged_scenario
+
+        scenario = packaged_scenario('vr', direct_vive=True)
+        with (output / 'vr-full-cycle-direct.scenario.json').open('x', encoding='utf-8', newline='\n') as stream:
+            stream.write(json.dumps(scenario, indent=2) + '\n')
     return config
 
 
@@ -68,9 +74,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True, help='Extracted stock controlmapvr.txt from Skyrim_VR - Main.bsa')
     parser.add_argument('--output', type=Path, required=True, help='New external directory for the candidate and staging fragment')
+    parser.add_argument('--full-cycle', action='store_true', help='Derive the direct variant from this package full-cycle scenario')
     args = parser.parse_args()
     try:
-        print(prepare(args.source, args.output))
+        print(prepare(args.source, args.output, full_cycle=args.full_cycle))
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

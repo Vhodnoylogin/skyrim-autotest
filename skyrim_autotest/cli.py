@@ -85,12 +85,16 @@ def main(argv=None):
         value = load(args.config)
         runner.configure(value)
         if args.command == "config-check":
+            options_parser = argparse.ArgumentParser(prog='skyrim-autotest config-check')
+            options_parser.add_argument('--scenario', type=Path)
+            options_parser.add_argument('--qualification', action='store_true')
+            options = options_parser.parse_args(rest)
+            if options.qualification and options.scenario is None:
+                raise ConfigurationError('config-check --qualification requires --scenario PATH')
             result = {"schemaVersion": 1, "configurationValid": True,
                       "runtime": str(P.runtime), "windows": os.name == "nt"}
-            if rest:
-                if len(rest) != 2 or rest[0] != '--scenario':
-                    raise ConfigurationError('config-check takes only optional --scenario PATH')
-                scenario = json.loads(Path(rest[1]).read_text(encoding='utf-8-sig'))
+            if options.scenario:
+                scenario = json.loads(options.scenario.read_text(encoding='utf-8-sig'))
                 from .scenarios import validate
                 from .editions import target, validate_initial_world, validate_scenario
                 from .restart_budget import plan
@@ -104,6 +108,9 @@ def main(argv=None):
                 extensions, _ = prepare_extensions(value, scenario)
                 if extensions:
                     result['extensionSteps'] = len(extensions)
+                if options.qualification:
+                    from .qualification_inputs import check_files, plan as qualification_plan
+                    result['qualificationInputs'] = check_files(value, qualification_plan(value, scenario, extensions))
             # Tokens are paths only; their contents are never read or returned here.
             print(json.dumps(result, indent=2))
             return 0

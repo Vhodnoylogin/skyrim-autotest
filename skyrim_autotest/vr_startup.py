@@ -1,5 +1,6 @@
 """Admit SKSE only after the owned SteamVR Room Setup scene has connected."""
 import copy
+import json
 import math
 from pathlib import Path
 import time
@@ -11,6 +12,23 @@ from .vr_startup_evidence import LogTail, Refused, room_proof
 PRODUCERS = ('vrmonitor.exe', 'vrserver.exe', 'vrcompositor.exe')
 ROOM = 'steamvr_room_setup.exe'
 GAMES = {'skyrimvr.exe', 'sksevr_loader.exe', 'skyrimse.exe', 'skse64_loader.exe'}
+
+
+def registered_runtime(path):
+    """Read and validate the local OpenVR registration used by startup."""
+    from .runner import Blocked
+
+    paths = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    if not isinstance(paths, dict) or any(
+            not isinstance(paths.get(key), list) or not paths[key]
+            or not isinstance(paths[key][0], str) or not Path(paths[key][0]).is_absolute()
+            for key in ('runtime', 'config')):
+        raise Blocked('OpenVR registration requires absolute runtime and configuration directories',
+                      admission_code='steamvr')
+    if paths.get('external_drivers'):
+        raise Blocked('External SteamVR drivers require an explicit isolated test configuration',
+                      admission_code='steamvr')
+    return paths, Path(paths['runtime'][0])
 
 
 def preflight(policy, runtime, openvr_paths):
