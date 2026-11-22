@@ -233,13 +233,15 @@ class RootBuilderRunnerTests(unittest.TestCase):
             if route == 'session': return copy.deepcopy(identity)
             if route == 'run':
                 runtime_file.write_text(json.dumps({'port': 17777}))
+                fresh = session.state['launchIntents']['game']['at'] + .5
+                os.utime(runtime_file, (fresh, fresh))
                 return copy.deepcopy(receipt)
             if route == 'api/health':
                 return {'ok': True, 'pid': 13, 'port': 17777, 'exe': 'SkyrimVR.exe', 'vr': True,
                         'frame': next(frames)}
             raise AssertionError('Unexpected transport route: ' + route)
         def dispatch(send, game_directory):
-            session.state['launchIntents']['game'] = {'at': runner.time.time(), 'directory': str(game_directory)}
+            session.state['launchIntents']['game'] = {'at': runner.time.time() - 1, 'directory': str(game_directory)}
             return send(20)
 
         patches = [mock.patch.object(session, 'spawn', side_effect=spawn),

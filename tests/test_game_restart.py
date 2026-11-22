@@ -1,4 +1,5 @@
 import copy
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -72,7 +73,13 @@ class RestartTests(unittest.TestCase):
         def discover():
             if not any(p['identity']==new for p in state['owned']):state['owned'].append({'role':'game','identity':new})
         session.discover=discover
-        b=SimpleNamespace(s=session,end=time.monotonic()+30,remaining=lambda:30,pause=lambda t:None)
+        deadline = time.monotonic() + 5
+        def remaining():
+            span = deadline - time.monotonic()
+            if span <= 0:
+                raise TimeoutError('Restart test deadline expired')
+            return span
+        b=SimpleNamespace(s=session, end=deadline, remaining=remaining, pause=lambda _: time.sleep(.001))
         def call(tool,args):
             self.calls.append((tool,args))
             if tool=='console':self.old_live=False
@@ -85,6 +92,11 @@ class RestartTests(unittest.TestCase):
             if route=='ping':return {'profile':state['testProfileName'],'game':'SkyrimVR','modsPath':state['configuration']['mods']}
             if route == 'run':
                 runtime.write_text('{"port":999}')
+                # Reserve elapsed synthetic startup time to keep this fixture
+                # independent of the host's wall-clock and filesystem granularity.
+                fresh = time.time() - .5
+                state['launchIntents']['game']['at'] = fresh - .5
+                os.utime(runtime, (fresh, fresh))
                 return {'started': True, 'pid': 18}
             if route == 'api/health':
                 return {'ok': True, 'pid': 19, 'port': 999, 'exe': 'SkyrimVR.exe', 'vr': True,
