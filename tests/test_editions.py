@@ -70,6 +70,22 @@ class EditionTests(unittest.TestCase):
         for scenario in ({'kind': 'vr-hand-probe'}, {'steps': [{'tool': 'driver'}]}, {'startMode': 'new-game'}):
             with self.assertRaises(ValueError): editions.validate_scenario(self.value, scenario, 'none', 'devbench')
 
+    def test_se_blocks_legacy_fixture_photo_readback_without_blocking_devbench_capture(self):
+        create = {'tool': 'platform', 'args': {'operation': 'object.perform',
+                                              'request': {'action': 'create_fixture_actor'}}}
+        capture = {'tool': 'capture', 'args': {'kind': 'native'}}
+        frame = {'tool': 'platform', 'args': {'operation': 'object.perform',
+                                             'request': {'action': 'frame_fixture_actor'}}}
+        measure = {'tool': 'platform', 'args': {'operation': 'world.read',
+                                               'request': {'observation': 'fixture-actor-state'}}}
+        for unsupported in (frame, measure, {'tool': 'photography_readback'}):
+            with self.subTest(unsupported=unsupported):
+                steps = {'steps': [create, unsupported]}
+                with self.assertRaisesRegex(ValueError, 'Skyrim SE needs a flat camera and projection provider'):
+                    editions.validate_scenario(self.value, steps, 'none', 'devbench')
+                editions.validate_scenario(config.template('vr'), steps, 'file', 'driver')
+        editions.validate_scenario(self.value, {'steps': [create, capture]}, 'none', 'devbench')
+
     def test_vr_quit_grace_is_an_explicit_vr_only_opt_in(self):
         vr = config.template('vr')
         vr.update({key: str(self.root / key) for key in config.REQUIRED})

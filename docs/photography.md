@@ -8,6 +8,15 @@ that order. **This is source/offline support, not live qualification.** Do not
 select a passed Polygon platform manifest until its exact native/code/config
 and capture-source semantics have independently passed in the actual game.
 
+The fixture photography readback uses the VR camera and its eye frustums.
+Autotest rejects an SE scenario that requests those operations during scenario
+validation, before creating fixtures or launching the game. Ordinary DevBench
+capture remains separately available in SE. A qualified SE fixture photo needs
+the `engine` camera backend, its flat projection, and an original capture
+provider with a verified UI-exclusion receipt. Actor position and angles
+establish placement. A comparable animation pose additionally needs samples
+of the relevant named bones from the same observed actor incarnation.
+
 Operator configuration, outside Git:
 
 ```json

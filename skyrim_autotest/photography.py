@@ -17,6 +17,28 @@ ACTIONS = {'create_fixture_actor', 'configure_fixture_actor', 'set_fixture_body_
            'update_fixture_body_model', 'clear_fixture_body_morph_key', 'frame_fixture_actor',
            'capture_fixture_photo', 'restore_fixture_photography_state'}
 READS = {'fixture-actor-state', 'fixture-body-morphs'}
+_READBACK_ACTIONS = {'configure_fixture_actor', 'frame_fixture_actor', 'capture_fixture_photo',
+                     'restore_fixture_photography_state'}
+
+
+def require_readback_edition(edition):
+    if edition != 'vr':
+        raise ValueError('Fixture photography readback requires VR. Skyrim SE needs a flat camera and projection provider.')
+
+
+def validate_edition(edition, steps):
+    if edition == 'vr':
+        return
+    for step in steps:
+        tool = step.get('tool')
+        if tool == 'photography_readback':
+            require_readback_edition(edition)
+        if tool == 'platform':
+            args = step.get('args', {})
+            request = args.get('request', {})
+            if (args.get('operation') == 'object.perform' and request.get('action') in _READBACK_ACTIONS
+                    or args.get('operation') == 'world.read' and request.get('observation') in READS):
+                require_readback_edition(edition)
 
 
 def name(value):
@@ -142,6 +164,8 @@ def actor(b,spec):
 
 
 def native(b,entry):
+    from .config import P
+    require_readback_edition(b.s.state.get('gameEdition', P.value.get('game_edition', 'vr')))
     raw=b.call('photography_readback',{'actor':entry['reference'],'timeoutMs':max(1,min(3000,int(b.remaining()*1000)))})
     a=raw.get('actor',{})
     if (raw.get('protocol')!='photography-readback/1' or raw.get('phase')!='skse_main_thread_task' or
@@ -423,6 +447,8 @@ def mutate_actor(b,req):
 
 
 def restore(b):
+    from .config import P
+    require_readback_edition(b.s.state.get('gameEdition', P.value.get('game_edition', 'vr')))
     s=state(b)
     if 'initialCamera' not in s:raise ValueError('Photography camera restoration has no prior state')
     current=b.call('camera',{'action':'get'})
