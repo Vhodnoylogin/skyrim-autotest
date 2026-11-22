@@ -1,0 +1,237 @@
+"""Exercise SE startup and cleanup with synthetic Bridge and process observations."""
+
+import copy
+import json
+import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from skyrim_autotest import editions, launch_lineage, native, runner
+
+
+TARGET_FIELDS = ['expectedServerBootId', 'expectedInstance', 'expectedProfile']
+FILETIME_EPOCH = 116444736000000000
+
+
+class SELaunchBindingTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        root_mo2, root_game = root / 'MO2', root / 'Game'
+        root_mo2.mkdir()
+        root_game.mkdir()
+        ini = root_mo2 / 'ModOrganizer.ini'
+        ini.write_text(
+            '[customExecutables]\n1\\title=SKSE\n'
+            f'1\\binary={root_game / "skse64_loader.exe"}\n1\\workingDirectory={root_game}\n',
+            encoding='utf-8',
+        )
+        token = root_mo2 / 'bridge-token'
+        token.write_text('test-token', encoding='ascii')
+        paths = {'mo2': root_mo2, 'mo2_exe': root_mo2 / 'ModOrganizer.exe', 'mo2_ini': ini,
+                 'game': root_game, 'profiles': root_mo2 / 'profiles', 'mods': root_mo2 / 'mods',
+                 'bridge_token': token}
+        self.runtime = root / 'runtime.json'
+        self.configuration = {
+            **{name: str(path) for name, path in paths.items()}, 'game_edition': 'se',
+            'bridge_port': 18982, 'se_new_game_ui': True, 'devbench_runtime_files': [str(self.runtime)],
+        }
+        self.wall, self.monotonic = 1700000000., 20.
+        birth = FILETIME_EPOCH + int(self.wall * 10_000_000)
+        self.manager = {'pid': 100, 'birth': birth - 1, 'path': str(paths['mo2_exe'])}
+        self.loader = {'pid': 101, 'birth': birth + 1, 'path': str(root_game / 'skse64_loader.exe')}
+        self.game = {'pid': 102, 'birth': birth + 2, 'path': str(root_game / 'SkyrimSE.exe')}
+        self.identities = {}
+        self.parent = self.loader['pid']
+        self.calls, self.mode = [], 'success'
+        self.frames = iter((5, 6, 8))
+        self.profile, self.boot, self.instance = 'Autotest-SE', 'test-boot', 'test-instance'
+        self.bridge = {
+            'serverBootId': self.boot, 'instanceId': self.instance, 'mo2Pid': self.manager['pid'],
+            'profilesPath': str(paths['profiles']), 'protocolVersion': 1, 'bridgeVersion': '2.3.7',
+            'capabilities': {'launchOperationEvidence': True, 'expectedTargets': TARGET_FIELDS[:]},
+        }
+        self.state = {'id': 'test-se-run', 'owned': [], 'launchIntents': {}, 'snapshots': [],
+                      'testProfileName': self.profile, 'scenario': {}, 'restored': False,
+                      'preflight': {'loaderContract': editions.validate_mo2_loader(
+                          ini.read_text(encoding='utf-8'), self.configuration)}}
+        self.session = runner.Session(root, self.state)
+        self.state['configuration'] = self.configuration
+        self.patch(runner, 'P', SimpleNamespace(**paths, value=self.configuration, bridge_port=18982,
+                                                snapshot=lambda: dict(self.configuration)))
+        self.patch(runner, 'request', self.request)
+        self.patch(runner.time, 'time', lambda: self.wall)
+        self.patch(runner.time, 'monotonic', lambda: self.monotonic)
+        self.patch(runner.time, 'sleep', self.advance)
+        self.patch(native, 'identity', lambda pid: self.identities.get(pid))
+        self.patch(native, 'alive', lambda ident: bool(ident and self.identities.get(ident['pid']) == ident))
+        self.patch(native, 'processes', self.processes)
+        self.close, self.terminate, self.restore = Mock(), Mock(), Mock()
+        self.patch(native, 'close', self.close)
+        self.patch(native, 'terminate', self.terminate)
+        self.patch(native, 'focus_owned', Mock(return_value={'focused': False}))
+        self.patch(self.session, 'restore_file', self.restore)
+        self.patch(self.session, 'spawn', self.spawn)
+        self.patch(self.session, 'observe_game_exit', Mock())
+        self.patch(self.session, 'wait_task_queue', Mock(side_effect=AssertionError('SE world not loaded')))
+
+    def patch(self, owner, name, replacement):
+        patcher = patch.object(owner, name, replacement)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def spawn(self, command, role, cwd=None):
+        self.assertEqual((command, role, cwd), ([self.manager['path']], 'mo2', self.configuration['mo2']))
+        self.identities[self.manager['pid']] = self.manager
+        self.state['owned'].append({'role': 'mo2', 'identity': self.manager})
+        self.session.save()
+
+    def advance(self, seconds):
+        self.wall += seconds
+        self.monotonic += seconds
+
+    def processes(self):
+        rows = [launch_lineage.SENTINEL]
+        if self.manager['pid'] in self.identities:
+            rows.append({'pid': self.manager['pid'], 'parent': 1, 'name': 'ModOrganizer.exe'})
+        if self.game['pid'] in self.identities:
+            rows.append({'pid': self.game['pid'], 'parent': self.parent, 'name': 'SkyrimSE.exe'})
+        return rows
+
+    def receipt(self):
+        return {'key': self.boot + ':p1', 'pid': self.loader['pid'], 'serverBootId': self.boot,
+                'started': True, 'applied': True, 'processHandleOwned': True,
+                'process': {'pid': self.loader['pid'], 'path': self.loader['path'],
+                            'creationTime': self.loader['birth'], 'role': 'loader', 'alive': True,
+                            'evidence': 'startApplicationHandle'}}
+
+    def request(self, port, route, body=None, *, token=None, timeout=12):
+        self.calls.append(route)
+        self.assertGreater(timeout, 0)
+        if route.startswith('api/'):
+            self.assertEqual(port, 18888)
+            self.assertIsNone(token)
+            self.assertEqual(self.state['game'], self.game)
+            self.assertEqual(self.state['launchLineage']['status'], 'admitted')
+            if route == 'api/health':
+                return {'ok': True, 'pid': self.game['pid'], 'port': port, 'exe': 'SkyrimSE.exe',
+                        'vr': False, 'frame': next(self.frames)}
+            self.assertEqual(route, 'api/events?since=0')
+            return {'headSeq': 2, 'events': [
+                {'seq': 1, 'topic': 'lifecycle', 'data': {'event': 'dataLoaded'}},
+                {'seq': 2, 'topic': 'menu', 'data': {'name': 'Main Menu', 'opening': True}},
+            ]}
+        self.assertEqual((port, token), (18982, 'test-token'))
+        if route == 'ping':
+            return {'ok': True, 'profile': self.profile, 'game': 'SkyrimSE',
+                    'modsPath': self.configuration['mods']}
+        if route == 'session':
+            return copy.deepcopy(self.bridge)
+        if route == 'run':
+            persisted = json.loads((self.session.dir / 'state.json').read_bytes())
+            self.assertEqual(persisted['seSkseDispatch']['outcome'], 'unknown')
+            self.assertEqual(persisted['seSkseDispatch']['at'], persisted['launchIntents']['game']['at'])
+            self.assertEqual([body[field] for field in TARGET_FIELDS], [self.boot, self.instance, self.profile])
+            if self.mode == 'lost':
+                self.parent = self.manager['pid']
+                self.identities[self.game['pid']] = dict(self.game, birth=self.game['birth'] + 500)
+                raise TimeoutError('Lost test launch reply')
+            start = self.wall
+            self.advance(1)
+            self.runtime.write_text('{"port": 18888}', encoding='ascii')
+            os.utime(self.runtime, (start + .5, start + .5))
+            self.identities[self.game['pid']] = self.game
+            return self.receipt()
+        if route == 'procs':
+            receipt = self.receipt()
+            child = {'pid': self.game['pid'], 'path': self.game['path'], 'creationTime': self.game['birth'],
+                     'role': 'game', 'evidence': 'parentChain', 'parentPid': self.loader['pid'],
+                     'alive': True, 'exitTime': None, 'exit': None}
+            loader = dict(receipt['process'], alive=False, exitTime=self.loader['birth'] + 50, exit=0)
+            row = {'key': receipt['key'], 'what': 'SKSE', 'pid': self.loader['pid'], 'alive': False,
+                   'process': loader, 'exit': 0, 'gameAlive': True, 'gameChildren': [child]}
+            return {'serverBootId': self.boot, 'running': 0, 'procs': [row]}
+        raise AssertionError('Unexpected route: ' + route)
+
+    def test_old_bridge_is_refused_before_run_or_reserving_skse(self):
+        self.bridge.pop('capabilities')
+        self.bridge.pop('protocolVersion')
+        with self.assertRaisesRegex(runner.Blocked, '(?i)Bridge'):
+            self.session.launch()
+        self.assertNotIn('run', self.calls)
+        self.assertNotIn('seSkseDispatch', self.state)
+        self.assertNotIn('game', self.state['launchIntents'])
+
+    def test_lost_reply_cannot_adopt_lookalike_or_release_the_environment(self):
+        self.mode = 'lost'
+        with self.assertRaisesRegex((TimeoutError, runner.Blocked), 'Lost test launch reply'):
+            self.session.launch()
+        with self.assertRaisesRegex(runner.Blocked, '(?i)reserved'):
+            self.session.launch()
+        self.session.discover()
+        self.assertEqual(self.state['owned'], [{'role': 'mo2', 'identity': self.manager}])
+        for present in (True, False):
+            with self.subTest(present=present):
+                if not present:
+                    del self.identities[self.game['pid']]
+                with self.assertRaisesRegex(RuntimeError, 'lacks an exact loader receipt'):
+                    self.session._cleanup()
+                self.assertTrue(self.state['startupRecoveryUncertainty']['restorationDeferred'])
+        self.assertEqual(self.calls.count('run'), 1)
+        self.close.assert_not_called()
+        self.terminate.assert_not_called()
+        self.restore.assert_not_called()
+
+    def test_health_and_native_main_menu_follow_exact_skse64_child(self):
+        self.session.launch()
+        self.assertEqual(self.calls.count('run'), 1)
+        self.assertEqual(self.state['seSkseDispatch']['outcome'], 'response-observed')
+        self.assertEqual(self.state['owned'], [{'role': 'mo2', 'identity': self.manager},
+                                              {'role': 'loader', 'identity': self.loader},
+                                              {'role': 'game', 'identity': self.game}])
+        self.assertEqual(self.state['seStartupAdmission']['game'], self.game)
+        self.assertIs(self.state['seStartupAdmission']['completed'], True)
+        self.assertNotIn('gameplayBootstrap', self.state)
+        self.session.wait_task_queue.assert_not_called()
+
+    def test_se_native_close_remains_available_without_devbench_port(self):
+        from skyrim_autotest import game_shutdown
+
+        self.session.launch()
+        self.state.pop('port')
+        self.configuration['se_shutdown'] = 'window-close-v1'
+        with patch.object(game_shutdown, 'request_and_wait', side_effect=RuntimeError('Native close boundary')) as close:
+            with self.assertRaisesRegex(RuntimeError, 'Native close boundary'):
+                self.session._cleanup()
+        close.assert_called_once_with(self.session, seconds=30, route='window-close')
+
+    def test_passive_root_builder_verifies_the_same_boot_before_skse_dispatch(self):
+        from skyrim_autotest import root_builder_passive
+
+        self.state['rootBuilderPassive'] = {'phase': 'prepared'}
+        with patch.object(root_builder_passive, 'before_launch', side_effect=lambda _: self.calls.append('passive-prepare')) as prepare, \
+             patch.object(root_builder_passive, 'verify_boot', side_effect=lambda *_: self.calls.append('passive-verify')) as verify:
+            self.session.launch()
+        prepare.assert_called_once_with(self.session)
+        verify.assert_called_once_with(self.session, self.bridge)
+        stages = [route for route in self.calls if route.startswith('passive-') or route == 'run']
+        self.assertEqual(stages, ['passive-prepare', 'passive-verify', 'run'])
+
+    def test_tool_based_quit_is_skipped_until_devbench_is_attached(self):
+        from skyrim_autotest import game_shutdown, menu_shutdown
+
+        self.session.launch()
+        self.state.pop('port')
+        self.close.side_effect = RuntimeError('Native fallback boundary')
+        for setting in ({}, {'se_shutdown': 'main-menu-v1'}):
+            with self.subTest(setting=setting), patch.object(game_shutdown, 'request_and_wait') as console, \
+                 patch.object(menu_shutdown, 'request_and_wait') as menu:
+                self.configuration.update(setting)
+                with self.assertRaisesRegex(RuntimeError, 'Native fallback boundary'):
+                    self.session._cleanup()
+                console.assert_not_called()
+                menu.assert_not_called()

@@ -1,4 +1,4 @@
-"""Warm VR restart integration with one synthetic MO2 boot and actual admission logic."""
+"""Warm restart integration with one synthetic MO2 boot and actual admission logic."""
 import copy
 import os
 from pathlib import Path
@@ -16,7 +16,7 @@ else:
     import test_launch_lineage as fixture
 
 
-class VRRestartBindingTests(unittest.TestCase):
+class _RestartBindingFixture:
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -29,32 +29,44 @@ class VRRestartBindingTests(unittest.TestCase):
         self.mode = 'success'
         self.old_unclosed = False
         self.retain_new_loader_handle = False
-        self.next_stage_frames = iter((0, 26))
+        self.next_stage_frames = iter((0, 26, 27))
+        self.vr = self.edition == 'vr'
+        self.bridge_game = 'SkyrimVR' if self.vr else 'SkyrimSE'
+        self.game_directory = 'D:/' + self.bridge_game
+        self.game_exe = self.bridge_game + '.exe'
+        self.loader_exe = 'sksevr_loader.exe' if self.vr else 'skse64_loader.exe'
+        self.menu_event = 'dataLoaded'
+        self.replacement_parent_override = None
         self.manager = copy.deepcopy(fixture.MANAGER)
-        self.old_game = copy.deepcopy(fixture.GAME)
-        self.old_loader = copy.deepcopy(fixture.LOADER)
+        self.old_game = dict(fixture.GAME, path=self.game_directory + '/' + self.game_exe)
+        self.old_loader = dict(fixture.LOADER, path=self.game_directory + '/' + self.loader_exe)
         self.new_loader = dict(self.old_loader, pid=21, birth=self.old_loader['birth'] + 200_000_000)
         self.new_game = dict(self.old_game, pid=31, birth=self.new_loader['birth'] + 100)
         self.boot = fixture.BOOT
         self.old_key, self.new_key = self.boot + ':p1', self.boot + ':p2'
         self.bridge = {
             'session': {'serverBootId': self.boot, 'instanceId': 'exact-instance',
-                        'mo2Pid': self.manager['pid'], 'profilesPath': 'D:/MO2/profiles'},
-            'ping': {'ok': True, 'profile': 'Autotest-owned', 'game': 'SkyrimVR',
+                        'mo2Pid': self.manager['pid'], 'profilesPath': 'D:/MO2/profiles',
+                        'bridgeVersion': '2.3.7', 'protocolVersion': 1,
+                        'capabilities': {'launchOperationEvidence': True, 'expectedTargets': [
+                            'expectedServerBootId', 'expectedInstance', 'expectedProfile']}},
+            'ping': {'ok': True, 'profile': 'Autotest-owned', 'game': self.bridge_game,
                      'modsPath': 'D:/MO2/mods'},
         }
         self.identities = {row['pid']: row for row in (self.manager, self.old_game, self.old_loader)}
         self.inventory_game, self.inventory_loader = self.old_game, self.old_loader
         self.state = {
-            'id': 'owned-run', 'configuration': {'game_edition': 'vr', 'mo2_exe': self.manager['path'],
-                'game': 'D:/SkyrimVR', 'profiles': 'D:/MO2/profiles', 'mods': 'D:/MO2/mods',
+            'id': 'owned-run', 'configuration': {'game_edition': self.edition, 'mo2_exe': self.manager['path'],
+                'game': self.game_directory, 'profiles': 'D:/MO2/profiles', 'mods': 'D:/MO2/mods',
                 'bridge_port': 18982, 'bridge_token': str(token), 'allow_owned_save_load': True,
-                'devbench_runtime_files': [str(self.runtime)], 'vr_process_custody': {'mode': 'fixture'}},
+                'devbench_runtime_files': [str(self.runtime)]},
             'testProfileName': 'Autotest-owned', 'owned': [{'role': 'mo2', 'identity': self.manager}],
-            'launchIntents': {'game': {'at': 999.9, 'directory': 'D:/SkyrimVR'}},
+            'launchIntents': {'game': {'at': 999.9, 'directory': self.game_directory}},
             'phase': 'start-skse', 'deadline': 1180., 'snapshots': [], 'restored': False,
-            'vrSkseDispatch': {'at': 999.9, 'outcome': 'response-observed'},
         }
+        self.state[self.edition + 'SkseDispatch'] = {'at': 999.9, 'outcome': 'response-observed'}
+        if self.vr:
+            self.state['configuration']['vr_process_custody'] = {'mode': 'fixture'}
         self.session = SimpleNamespace(
             dir=self.directory, state=self.state, lock=threading.RLock(), heartbeat_thread_id=None,
             save=self.save, log=Mock(), collect=Mock(return_value=True), phase=self.phase,
@@ -124,10 +136,13 @@ class VRRestartBindingTests(unittest.TestCase):
         rows = [launch_lineage.SENTINEL, {'pid': self.manager['pid'], 'parent': 1, 'name': 'ModOrganizer.exe'}]
         if self.inventory_loader is not None:
             rows.append({'pid': self.inventory_loader['pid'], 'parent': self.manager['pid'],
-                         'name': 'sksevr_loader.exe'})
+                         'name': self.loader_exe})
         if self.inventory_game is not None:
             parent = self.old_loader if self.inventory_game == self.old_game else self.new_loader
-            rows.append({'pid': self.inventory_game['pid'], 'parent': parent['pid'], 'name': 'SkyrimVR.exe'})
+            parent_pid = parent['pid']
+            if self.inventory_game == self.new_game and self.replacement_parent_override is not None:
+                parent_pid = self.replacement_parent_override
+            rows.append({'pid': self.inventory_game['pid'], 'parent': parent_pid, 'name': self.game_exe})
         return copy.deepcopy(rows)
 
     def alive(self, identity):
@@ -156,8 +171,17 @@ class VRRestartBindingTests(unittest.TestCase):
             self.assertEqual(self.state['game'], self.new_game)
             self.assertEqual(self.state['gameRestartTransition']['launchLineage']['status'], 'admitted')
             self.assertIn({'role': 'game', 'identity': self.new_game}, self.state['owned'])
-            return {'ok': True, 'pid': self.new_game['pid'], 'port': port, 'exe': 'SkyrimVR.exe', 'vr': True,
+            return {'ok': True, 'pid': self.new_game['pid'], 'port': port, 'exe': self.game_exe, 'vr': self.vr,
                     'frame': next(self.next_stage_frames)}
+        if route == 'api/events?since=0' and not self.vr:
+            self.assertIsNone(token)
+            self.assertEqual(port, 18701)
+            self.assertEqual(self.state['game'], self.new_game)
+            self.assertEqual(self.state['gameRestartTransition']['launchLineage']['status'], 'admitted')
+            return {'headSeq': 2, 'events': [
+                {'seq': 1, 'topic': 'lifecycle', 'data': {'event': self.menu_event}},
+                {'seq': 2, 'topic': 'menu', 'data': {'name': 'Main Menu', 'opening': True}},
+            ]}
         self.assertEqual(token, 'test-token')
         self.assertEqual(port, 18982)
         if route in ('session', 'ping'):
@@ -186,7 +210,8 @@ class VRRestartBindingTests(unittest.TestCase):
             self.identities[self.new_game['pid']] = self.new_game
             if self.retain_new_loader_handle:
                 self.identities[self.new_loader['pid']] = self.new_loader
-            return self.receipt(self.new_key, self.new_loader)
+            key = self.old_key if self.mode == 'reused-key' else self.new_key
+            return self.receipt(key, self.new_loader)
         raise AssertionError(route)
 
     def tool(self, name, args, **kwargs):
@@ -195,6 +220,7 @@ class VRRestartBindingTests(unittest.TestCase):
             self.inventory_game = None
             return {}
         if (name, args) == ('inspect', {'kind': 'state'}):
+            self.assertTrue(self.vr, 'Ordinary DevBench tasks cannot be required at the SE Main Menu')
             self.assertEqual(self.state['game'], self.new_game)
             self.assertEqual(self.state['port'], 18701)
             return {}
@@ -306,6 +332,67 @@ class VRRestartBindingTests(unittest.TestCase):
         self.close.assert_not_called()
         self.terminate.assert_not_called()
         self.session.restore_file.assert_not_called()
+
+    def test_prior_slot_receipt_cannot_admit_a_replacement_or_release_recovery(self):
+        self.mode = 'reused-key'
+        with self.assertRaises(launch_lineage.Refused):
+            game_restart.start(self.backend)
+        self.assertEqual(len(self.launches()), 1)
+        self.assertEqual(self.state['launchLineage'], self.initial_lineage)
+        self.assertNotIn('launchLineage', self.state['gameRestartTransition'])
+        self.assertNotIn('api/health', (route for route, _ in self.calls))
+        with self.assertRaises(RuntimeError):
+            runner.Session._cleanup(self.session)
+        self.assertEqual(self.state['startupRecoveryUncertainty']['restartOrdinal'], 1)
+        self.assertFalse(self.state['restored'])
+        self.close.assert_not_called()
+        self.terminate.assert_not_called()
+        self.session.restore_file.assert_not_called()
+
+
+class VRRestartBindingTests(_RestartBindingFixture, unittest.TestCase):
+    edition = 'vr'
+
+
+class SERestartBindingTests(_RestartBindingFixture, unittest.TestCase):
+    edition = 'se'
+
+    def test_native_se_main_menu_precedes_the_gamesave_load_without_an_ordinary_task(self):
+        game_restart.start(self.backend)
+        routes = [route for route, _ in self.calls]
+        self.assertLess(routes.index('api/health'), routes.index('api/events?since=0'))
+        self.assertNotIn('inspect', routes)
+        self.assertEqual(self.state['seStartupAdmission']['game'], self.new_game)
+        self.assertEqual(self.state['seStartupAdmission']['cursor'], 2)
+        self.assertEqual(self.state['gameRestartTransition']['stage'], 'loading')
+        self.assertFalse(self.state['gameRestartTransition']['completed'])
+        self.assertFalse(self.state.get('gameplayBootstrap', {}).get('completed', False))
+
+    def test_se_provider_without_launch_capability_cannot_quit_or_dispatch(self):
+        self.bridge['session']['capabilities'].pop('launchOperationEvidence')
+        with self.assertRaises((ValueError, RuntimeError)):
+            game_restart.start(self.backend)
+        self.assertEqual(self.state['game'], self.old_game)
+        self.assertNotIn('console', (route for route, _ in self.calls))
+        self.assertEqual(self.launches(), [])
+
+    def test_se_world_event_before_main_menu_is_not_load_authority(self):
+        self.menu_event = 'preLoadGame'
+        with self.assertRaisesRegex(runner.Blocked, 'Unexpected world transition'):
+            game_restart.start(self.backend)
+        self.assertEqual(self.state['game'], self.new_game)
+        self.assertNotIn('seStartupAdmission', self.state)
+        self.assertFalse(self.state['gameRestartTransition']['completed'])
+        self.assertNotIn('inspect', (route for route, _ in self.calls))
+
+    def test_se_replacement_native_parent_must_agree_with_retained_proof(self):
+        self.replacement_parent_override = self.manager['pid']
+        with self.assertRaises(launch_lineage.Refused):
+            game_restart.start(self.backend)
+        self.assertEqual(len(self.launches()), 1)
+        self.assertNotIn('game', self.state)
+        self.assertNotIn('api/health', (route for route, _ in self.calls))
+        self.assertNotIn({'role': 'game', 'identity': self.new_game}, self.state['owned'])
 
 
 if __name__ == '__main__':

@@ -121,9 +121,8 @@ def verify_mo2_save_mapping(backend, target, observed):
                   basis='prelaunch unique owned pinned ESS enumerated/header-read through default game directory; observed USVFS mapping, not atomic filesystem contract')
 
 
-def directory(backend):
+def _owned_directory(state):
     from .profile_cache import regular_tree
-    state = backend.s.state
     if state.get('configuration', {}).get('allow_owned_save_load') is not True:
         raise ValueError('Owned save/load is not enabled for this executor')
     profile = Path(state['testProfile'])
@@ -135,6 +134,11 @@ def directory(backend):
     target = profile / 'saves'
     if Path(state['ownedSaveDirectory']).resolve() != target.resolve() or not target.is_dir():
         raise ValueError('Owned save directory mismatch')
+    return target
+
+
+def directory(backend):
+    target = _owned_directory(backend.s.state)
     observed = backend.pap('Utility', 'GetINIString', ['sLocalSavePath:General'])
     if isinstance(observed,str) and observed.casefold().replace('/','\\')=='__mo_saves\\':
         verify_mo2_save_mapping(backend,target,observed)
@@ -236,14 +240,55 @@ class BoundSession:
 
 
 def saved(backend, tag):
-    target = directory(backend)
-    record = backend.s.state.get('ownedSaves', {}).get(tag)
+    return _saved_pair(backend.s.state, directory(backend), tag)
+
+
+def _saved_pair(state, target, tag):
+    record = state.get('ownedSaves', {}).get(tag)
     if not record or record.get('completed') is not True:
         raise ValueError('No completed attempt-owned save for this tag')
     actual = pair(target, record['stem'])
     if actual is None or actual != record['files']:
         raise ValueError('Completed owned save changed or is still being written')
     return record
+
+
+def _stage_restart_save_probe(target, record):
+    from shutil import copyfileobj
+    from uuid import uuid4
+    marker = 'Autotest_Map_' + uuid4().hex
+    challenge = target / (marker + '.ess')
+    with challenge.open('xb') as destination, (target / (record['stem'] + '.ess')).open('rb') as stream:
+        copyfileobj(stream, destination)
+    expected = record['files']['ess']
+    with challenge.open('rb') as stream:
+        if (os.fstat(stream.fileno()).st_size != expected['bytes'] or
+                hashlib.file_digest(stream, 'sha256').hexdigest() != expected['sha256']):
+            raise ValueError('Restart save mapping probe differs from the pinned ESS')
+    return marker
+
+
+def _verify_restart_save_mapping(backend, target, marker):
+    """Enumerate a new probe through the process's default path before Papyrus is ready."""
+    result = backend.call('game', {'action': 'list', 'filter': marker, 'limit': 2, 'detail': True})
+    if not isinstance(result, dict):
+        raise ValueError('Native SE restart save list response unavailable')
+    observed = result.get('dir')
+    roster = result.get('saves')
+    if (not isinstance(observed, str) or not Path(observed).is_absolute() or
+            type(result.get('count')) is not int or result['count'] != 1 or
+            type(result.get('returned')) is not int or result['returned'] != 1 or result.get('truncated') is not False or
+            result.get('metaAvailable') is not True or not isinstance(roster, list) or len(roster) != 1 or
+            not isinstance(roster[0], dict) or roster[0].get('name') != marker or not isinstance(roster[0].get('meta'), dict)):
+        raise ValueError('Native save list did not expose the exact SE restart mapping probe')
+    actual = Path(observed).resolve()
+    if actual != target.resolve():
+        state = backend.s.state
+        alias = Path(state['configuration']['skse_logs']).parent / '__MO_Saves'
+        if actual != alias.resolve():
+            raise ValueError('Native SE restart save directory differs from the owned profile and its MO2 alias')
+    backend.s.log('owned-se-restart-save-mapping-verified', game=backend.s.state['game'],
+                  directory=str(actual), marker=marker)
 
 
 def perform(backend, req, restart_prepare=None):
@@ -306,20 +351,30 @@ def perform(backend, req, restart_prepare=None):
     b.s.save()
     if state.get('hardwareFrame'): b.call('driver', {'action':'release'})
     restarting=req['action'] in ('restart_game','restart_with_fixture_subject_settings')
+    se = state.get('configuration', {}).get('game_edition') == 'se'
+    se_restart = se and restarting
     if restarting:
         from .game_restart import start
-        from .bootstrap import prepare_startup_screen
+        if se_restart:
+            marker = _stage_restart_save_probe(target, record)
         if restart_prepare is None:start(b)
         else:start(b,before_launch=restart_prepare)
-        prepare_startup_screen(BoundSession(b), deadline=b.end)
-        saved(b,tag) # Reverify the exact owned pair and native mapping in the new process.
-        cursor=b.s.capture_probe_cursor()
+        if se:
+            from .startup_ui import listener_baseline
+            _, cursor = listener_baseline(BoundSession(b), state['seStartupAdmission']['cursor'], deadline=b.end)
+            _verify_restart_save_mapping(b, _owned_directory(state), marker)
+            _saved_pair(state, target, tag)
+        else:
+            from .bootstrap import prepare_startup_screen
+            prepare_startup_screen(BoundSession(b), deadline=b.end)
+            saved(b,tag) # Reverify the exact owned pair and native mapping in the new process.
+            cursor = b.s.capture_probe_cursor()
         transition['cursorBefore']=cursor
         transition['restartRequested']=True
         b.s.save()
         BoundSession(b).phase('gameplay-owned-restart-load',b.remaining())
     load_settings = None
-    if state.get('configuration', {}).get('game_edition') == 'se':
+    if se and not restarting:
         from . import load_modal
         load_settings = load_modal.prepare(b)
     # Persist the same-process, pinned-pair intent before the one load request.
@@ -327,7 +382,10 @@ def perform(backend, req, restart_prepare=None):
         'stem': record['stem'], 'files': copy.deepcopy(record['files']),
         'directory': state['ownedSaveDirectory'], 'requestAttempted': True, 'acknowledged': False}
     b.s.save()
-    receipt = b.call('game', {'action':'load', 'name':record['stem'], 'dir':str(target)})
+    load = {'action': 'load', 'name': record['stem']}
+    if not se_restart:
+        load['dir'] = str(target)
+    receipt = b.call('game', load)
     if (not isinstance(receipt, dict) or receipt.get('queued') is not True or receipt.get('name') != record['stem']):
         raise ValueError('Owned load acknowledgement unavailable; never replay')
     transition['loadIntent'].update(acknowledged=True, receipt=copy.deepcopy(receipt))
@@ -349,12 +407,14 @@ def perform(backend, req, restart_prepare=None):
                 if not saw_pre or len(completed_events) != 1: raise ValueError('Owned load completion lacks unique ordered preLoadGame')
                 completed_events.append(event)
         if len(completed_events) == 2: break
-        if load_settings is not None and any(
+        if se and any(
                 event.get('topic') == 'menu' and event.get('data', {}).get('name') == 'MessageBoxMenu'
                 and event['data'].get('opening') is True for event in batch):
             from .fixture_confirmation import confirm_pending_owned_load
             if not confirm_pending_owned_load(b, transition, record):
                 from . import load_modal
+                if load_settings is None:
+                    load_settings = load_modal.prepare(b)
                 load_modal.handle(b, transition, load_settings)
         b.pause(.2)
     from .bootstrap import wait_gameplay_ready

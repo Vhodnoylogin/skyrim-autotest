@@ -82,7 +82,7 @@ def start(backend,before_launch=None):
         raise ValueError('Incomplete restart cannot be replayed')
     ordinal, slot = next_slot(state)
     selected = target(state['configuration'])
-    vr = selected['edition'] == 'vr'
+    se = selected['edition'] == 'se'
     candidates = [Path(path) for path in state['configuration'].get('devbench_runtime_files', [])]
     if not candidates:
         raise ValueError('Restart requires explicit DevBench runtime paths')
@@ -98,11 +98,9 @@ def start(backend,before_launch=None):
         if (ping.get('profile')!=state['testProfileName'] or ping.get('game')!=selected['bridgeGame'] or
                 Path(ping.get('modsPath','')).resolve()!=Path(state['configuration']['mods']).resolve()):
             raise ValueError('MO2 instance/profile changed before game restart')
-        if vr:
-            reply = request(port, 'session', token=token, timeout=min(3, b.remaining()))
-            bridge = {'session': reply, 'ping': ping}
-            return bridge, launch_lineage.restart_origin(state, ordinal, before, bridge, native=native)
-        return None, None
+        reply = request(port, 'session', token=token, timeout=min(3, b.remaining()))
+        bridge = {'session': reply, 'ping': ping}
+        return bridge, launch_lineage.restart_origin(state, ordinal, before, bridge, native=native)
 
     bridge_ready()
     duration=min(179.,b.remaining())
@@ -114,10 +112,9 @@ def start(backend,before_launch=None):
     s.save()
     if s.collect(segment='before-restart-'+str(state['ownedGameRestartCount'])) is False:
         raise ValueError('Evidence collection incomplete before restart; no exit or relaunch')
-    if vr:
-        bridge_ready()
-        if not native.alive(before):
-            raise ValueError('Certified VR game exited before the requested restart')
+    bridge_ready()
+    if not native.alive(before):
+        raise ValueError('Certified Skyrim game exited before the requested restart')
     s.log('owned-game-restart-stop',identity=before,mutationPolicy='one qqq request; exact-owned fallback termination only')
     try:b.call('console',{'action':'exec','command':'qqq'})
     except (OSError,RuntimeError) as error:s.log('owned-game-exit-response',error=str(error))
@@ -129,8 +126,7 @@ def start(backend,before_launch=None):
     finish=min(time.monotonic()+4,b.end)
     while native.alive(before) and time.monotonic()<finish:b.pause(.1)
     if native.alive(before):raise ValueError('Exact owned game did not stop; no relaunch')
-    if vr:
-        s.observe_game_exit('before-owned-vr-restart-launch')
+    s.observe_game_exit('before-owned-restart-launch')
     settle_owned_loaders(b)
     if before_launch is not None:
         bridge_ready()
@@ -138,48 +134,42 @@ def start(backend,before_launch=None):
         before_launch()
         b.remaining()
     bridge, prior = bridge_ready()
+    retained = request(port, 'procs', token=token, timeout=min(3, b.remaining()))
+    closed = launch_lineage.closed_restart_origin(prior, retained)
+    bridge, prior = bridge_ready()
+    inventory = native.processes()
+    if not isinstance(inventory, list) or not inventory or any(row['name'].lower() in GAME_NAMES for row in inventory):
+        raise ValueError('Complete idle game inventory unavailable before restart dispatch')
+    context = prior['context']
     body = {'binary': 'SKSE', 'wait': False,
-            'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes'}
-    transition = {'stage': 'launching'}
-    if vr:
-        retained = request(port, 'procs', token=token, timeout=min(3, b.remaining()))
-        closed = launch_lineage.closed_restart_origin(prior, retained)
-        bridge, prior = bridge_ready()
-        inventory = native.processes()
-        if not isinstance(inventory, list) or not inventory or any(row['name'].lower() in GAME_NAMES for row in inventory):
-            raise ValueError('Complete idle game inventory unavailable before VR restart dispatch')
-        context = prior['context']
-        body.update(expectedServerBootId=context['serverBootId'], expectedInstance=context['instanceId'],
-                    expectedProfile=context['profile'])
-        transition.update(launchPhase=state.get('phase'), launchPhaseDeadline=state.get('deadline'),
-                          previousLaunchKey=prior['key'], previousClosed=closed)
+            'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes',
+            'expectedServerBootId': context['serverBootId'], 'expectedInstance': context['instanceId'],
+            'expectedProfile': context['profile']}
     timeout = min(30, b.remaining())
     with s.lock:
         at = time.time()
-        if vr:
-            transition['skseDispatch'] = {'outcome': 'unknown', 'ordinal': ordinal, 'at': at}
-        update(state, **transition)
+        dispatch = {'outcome': 'unknown', 'ordinal': ordinal, 'at': at}
+        update(state, stage='launching', launchPhase=state.get('phase'), launchPhaseDeadline=state.get('deadline'),
+               previousLaunchKey=prior['key'], previousClosed=closed, skseDispatch=dispatch)
+        if se and 'seStartupAdmission' in state:
+            update(state, beforeMainMenuAdmission=state.pop('seStartupAdmission'))
         state.pop('port', None)
         state.pop('game', None)
         state['launchIntents']['game'] = {'at': at, 'directory': state['configuration']['game']}
         s.save()
     launch = request(port, 'run', body, token=token, timeout=timeout)
     s.log('owned-game-restart-launch',result=launch)
-    if vr:
-        with s.lock:
-            update(state, skseDispatch=dict(transition['skseDispatch'], outcome='response-observed'))
-            s.save()
+    with s.lock:
+        update(state, skseDispatch=dict(dispatch, outcome='response-observed'))
+        s.save()
     if not launch.get('started') or launch.get('applied') is False:
         raise ValueError('MO2 did not start owned restart SKSE')
-    if vr:
-        launch_lineage.record(s, launch, bridge, prior['manager'], native=native, restart=True)
-    elif launch.get('pid'):
-        s.own(launch['pid'], 'loader')
+    launch_lineage.record(s, launch, bridge, prior['manager'], native=native, restart=True)
     admission = devbench_startup.Admission(s, candidates, selected,
                                           request=request, native=native, deadline=b.end)
     while True:
         b.remaining();s.discover()
-        if vr and not state.get('game'):
+        if not state.get('game'):
             game = launch_lineage.observe(s, token, b.end, request=request, native=native, restart=True)
             if game is not None:
                 s.observe_game_exit('bridge-certified-restart-before-devbench')
@@ -190,9 +180,16 @@ def start(backend,before_launch=None):
             update(state, stage='loading', afterGame=game, devbenchStartup=accepted['evidence'])
             s.save()
             s.log('devbench-startup-admitted', restartOrdinal=ordinal, evidence=accepted['evidence'], gameplayReady=False)
-            from .readiness_reads import ReadinessSession
-            ReadinessSession(s,min(b.end,time.monotonic()+35)).tool('inspect',{'kind':'state'})
-            s.log('owned-game-restart-task-ready', beforeGame=before, afterGame=game,
-                  health=accepted['evidence']['healthSamples'][-1])
+            if se:
+                from .owned_saves import BoundSession
+                from .se_startup import wait_main_menu
+                wait_main_menu(BoundSession(b), min(75, b.remaining()))
+                update(state, seStartupAdmission=copy.deepcopy(state['seStartupAdmission']))
+                s.save()
+            else:
+                from .readiness_reads import ReadinessSession
+                ReadinessSession(s,min(b.end,time.monotonic()+35)).tool('inspect',{'kind':'state'})
+                s.log('owned-game-restart-task-ready', beforeGame=before, afterGame=game,
+                      health=accepted['evidence']['healthSamples'][-1])
             return
         b.pause(.5)

@@ -186,8 +186,10 @@ compares when the Bridge observation was logged with the first verified native
 exit observation. It measures the order of observations. The native exit code
 remains independent of the Bridge report.
 
-`processStartup` separates a recorded VR loader receipt, admission of the
-native Skyrim child, DevBench frames, and verified gameplay readiness.
+`processStartup` separates a recorded loader receipt, admission of the native
+Skyrim child, DevBench frames, and verified gameplay readiness. The process
+field is `seProcessBinding` for SE and `vrProcessBinding` for VR. In SE this
+section also shows the initial SKSE dispatch state.
 `devbenchFrames` contains the two advancing samples from the same process,
 endpoint and runtime-file generation. The raw `state.json` keeps their
 identity and file evidence. `restorationDeferred` marks an unresolved VR
@@ -196,6 +198,6 @@ recovery observations. The subject's results remain under `scenarioResult`
 and `checks`.
 
 `processRestarts` records each declared replacement in order. It keeps the
-registered SKSE dispatch, exact VR process admission, advancing DevBench
+registered SKSE dispatch, exact process admission, advancing DevBench
 frames, restoration deferral and gameplay readiness after save load as
 separate observations.

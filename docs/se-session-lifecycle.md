@@ -58,6 +58,38 @@ alone cannot pass this gate. Only then may the executor enter the declared cell,
 complete common readiness and start subject checks. State records startMode and
 startupSelection separately from the original scenario.
 
+## Confirmed process and owned save mapping
+
+Before dispatching SKSE, the SE executor checks the exact owned MO2 boot,
+instance and profile. The Bridge session must advertise protocol 1,
+`launchOperationEvidence`, and guards for those three targets. The retained
+loader receipt and a native direct Skyrim child inside that loader's lifetime
+are required before DevBench attachment. A lost dispatch reply leaves shutdown
+and restoration deferred until the exact launch can be accounted for. The
+executor records one dispatch per cold launch or declared restart slot.
+
+The inspected Bridge source is the local MO2 API Bridge 2.3.7 candidate,
+commit `4822d6ea33648a249f84abadc86299ed4055688f` in
+`Vhodnoylogin/MO2-ApI-Bridge`. Use this revision in a separate checkout and
+run `python src/main/pack.py <external-output-directory>` from its root.
+Record the produced archive's SHA-256 and keep the Bridge package outside
+Autotest Git. Check the chosen MO2 instance's `/session` contract before
+testing. The v2.3.6 tag predates the required retained evidence. If a future
+SE installation starts through an intermediate process, the current direct
+parent proof will refuse it. The retained Bridge reply currently omits the
+full chain through arbitrary non-SKSE intermediates.
+
+After an owned SE restart, the executor confirms native `dataLoaded` and
+Main Menu events before asking for the saved world. From the new process's
+default DevBench save list it verifies a fresh, randomly named copy of the
+pinned ESS in the disposable profile. The listing must read its header and
+resolve the owned directory or the MO2 save alias. It then rechecks the
+original ESS/SKSE pair and requests that name once through the same default
+path. The route needs no ordinary Papyrus or scene probe before loading.
+Native lifecycle and common world readiness remain mandatory before subsequent
+subject actions. A blocking confirmation still requires the existing exact
+dialog evidence. The probe is kept with the archived disposable profile.
+
 ## Required qualification
 
 Polygon must independently select/pin the effective game/UI assets, enabled mod

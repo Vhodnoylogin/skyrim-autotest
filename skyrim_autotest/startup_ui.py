@@ -6,7 +6,7 @@ CONTRACT = 'devbench-gfx-main-menu/1'
 MOVIE = '_root.MenuHolder.Menu_mc'
 
 
-def listener_baseline(session, cursor):
+def listener_baseline(session, cursor, deadline=None):
     """Fresh owned menu/epoch proof without queuing an ordinary game task."""
     from .runner import request, native
     game = session.state.get('game')
@@ -15,7 +15,12 @@ def listener_baseline(session, cursor):
             admission.get('game') != game or type(cursor) is not int or cursor < 0 or not native.alive(game)):
         raise ValueError('Owned native Main Menu admission is unavailable; no startup action')
     end = time.monotonic() + 6
-    health = request(session.state['port'], 'api/health', timeout=3)
+    if deadline is not None:
+        end = min(end, deadline)
+    remaining = end - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('Owned startup listener deadline expired')
+    health = request(session.state['port'], 'api/health', timeout=min(3, remaining))
     if (health.get('ok') is not True or health.get('pid') != game.get('pid') or
             type(health.get('frame')) is not int or health['frame'] < 0):
         raise ValueError('Owned startup listener health identity/frame changed')

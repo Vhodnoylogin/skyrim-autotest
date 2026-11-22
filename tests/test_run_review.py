@@ -105,6 +105,13 @@ class RunReviewTests(unittest.TestCase):
              'devbenchFrames': None, 'restorationDeferred': True, 'gameplayReady': False}])
         self.assertNotIn('private', json.dumps(review))
 
+    def test_se_dispatch_without_receipt_is_visible_before_any_game_attaches(self):
+        state = {'id': 'se', 'configuration': {'game_edition': 'se'}, 'seSkseDispatch': {'outcome': 'unknown'},
+                 'startupRecoveryUncertainty': {'restorationDeferred': True}}
+        startup = summarize(state, self.ledger)['processStartup']
+        self.assertEqual(startup, {'seProcessBinding': None, 'skseDispatch': 'unknown', 'devbenchFrames': None,
+                                   'devbenchFailedPolls': None, 'restorationDeferred': True, 'gameplayReady': False})
+
     def test_recognizes_typed_papyrus_refusal_without_copying_provider_payload(self):
         request = {'kind': 'tool', 'tool': 'papyrus',
                    'args': {'action': 'call', 'script': 'DiagnosticWitness', 'function': 'Read',

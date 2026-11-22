@@ -140,6 +140,59 @@ class OwnedSaveTests(unittest.TestCase):
         self.assertTrue(value['pidChanged']);self.assertTrue(value['worldReady'])
         self.assertTrue(self.b.s.state['gameRestartTransition']['completed'])
         startup.assert_called_once();ready.assert_called_once()
+
+    def test_se_restart_load_uses_native_listener_cursor_without_pregame_papyrus(self):
+        self.complete()
+        self.b.s.state['configuration']['game_edition'] = 'se'
+        target = Path(self.b.s.state['ownedSaveDirectory'])
+        def pap(*args):
+            self.assertTrue(self.b.s.state['game']['pid'] == 17 or self.b.s.state['gameplayBootstrap']['completed'])
+            return str(target)
+        self.b.pap = pap
+        execute = self.b.call
+        def call(tool, args):
+            result = execute(tool, args)
+            if tool == 'game' and args['action'] == 'list':
+                self.assertNotIn('dir', args)
+                self.assertTrue((target / (args['filter'] + '.ess')).is_file())
+                return {'dir': str(target), 'count': 1, 'returned': 1, 'truncated': False, 'metaAvailable': True,
+                        'saves': [{'name': args['filter'], 'meta': {'playerName': 'Fixture'}}]}
+            return result
+        self.b.call = call
+        def restart(b):
+            game = {'pid': 18, 'birth': 456}
+            b.s.state.update(game=game, seStartupAdmission={'game': game, 'completed': True, 'cursor': 3},
+                             gameRestartTransition={'completed': False, 'stage': 'loading'})
+        lifecycle = [event(6, 'preLoadGame'), event(7, 'postLoadGame')]
+        with patch('skyrim_autotest.game_restart.start', side_effect=restart), \
+             patch('skyrim_autotest.startup_ui.listener_baseline', return_value=({}, 5)) as baseline, \
+             patch('skyrim_autotest.load_modal.prepare') as gmst, \
+             patch('skyrim_autotest.bootstrap.prepare_startup_screen') as startup, \
+             patch('skyrim_autotest.runner.request', side_effect=[{'headSeq': 7, 'events': lifecycle}, {'headSeq': 7, 'events': []}]), \
+             patch('skyrim_autotest.bootstrap.wait_gameplay_ready', return_value=({'playerLoaded': True}, {})), \
+             patch('skyrim_autotest.platform.initialize_controllers'):
+            value = owned_saves.perform(self.b, self.request('restart_game'))['lifecycle']
+        self.assertTrue(value['pidChanged'] and value['worldReady'])
+        self.assertEqual(self.b.s.state['ownedLoadTransition']['cursorBefore'], 5)
+        self.assertEqual(baseline.call_args.args[1], 3)
+        self.assertEqual(baseline.call_args.kwargs['deadline'], self.b.end)
+        self.assertTrue(self.b.s.state['gameRestartTransition']['completed'])
+        commands = [args for tool, args in self.b.calls if tool == 'game']
+        self.assertEqual([args['action'] for args in commands], ['save', 'list', 'load'])
+        self.assertNotIn('dir', commands[-1])
+        gmst.assert_not_called()
+        startup.assert_not_called()
+
+    def test_se_restart_mapping_refuses_a_matching_marker_in_a_foreign_native_folder(self):
+        state = self.b.s.state
+        state['configuration']['skse_logs'] = str(Path(self.tmp.name) / 'documents' / 'SKSE')
+        marker = 'Autotest_Map_nonce'
+        receipt = {'dir': str(Path(self.tmp.name) / 'foreign'), 'count': 1, 'returned': 1, 'truncated': False,
+                   'metaAvailable': True, 'saves': [{'name': marker, 'meta': {'playerName': 'Fixture'}}]}
+        with patch.object(self.b, 'call', return_value=receipt) as invoke:
+            with self.assertRaisesRegex(ValueError, 'differs from the owned profile'):
+                owned_saves._verify_restart_save_mapping(self.b, Path(state['ownedSaveDirectory']), marker)
+        invoke.assert_called_once_with('game', {'action': 'list', 'filter': marker, 'limit': 2, 'detail': True})
     def test_lifecycle_gap_and_leading_head_are_not_skipped(self):
         with patch('skyrim_autotest.runner.request',return_value={'headSeq':2,'events':[event(2,'saveGame')]}):
             with self.assertRaisesRegex(ValueError,'gap'):owned_saves.Events(self.b,0).read()

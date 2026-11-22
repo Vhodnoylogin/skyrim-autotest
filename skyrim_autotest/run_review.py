@@ -598,18 +598,24 @@ def process_startup_summary(state):
     startup = state.get('devbenchStartup') or {}
     failed = state.get('devbenchStartupFailure') or {}
     deferred = state.get('startupRecoveryUncertainty') or {}
-    if not (lineage or startup or failed or deferred):
+    se = state.get('configuration', {}).get('game_edition') == 'se'
+    dispatch = state.get('seSkseDispatch') or {}
+    if not (lineage or startup or failed or deferred or dispatch):
         return None
     status = lineage.get('status') if lineage.get('runId') == state.get('id') else None
-    return {'vrProcessBinding': status if status in ('recorded', 'admitted') else None,
+    summary = {'seProcessBinding' if se else 'vrProcessBinding': status if status in ('recorded', 'admitted') else None,
             'devbenchFrames': _startup_frames(startup),
             'devbenchFailedPolls': failed.get('polls'),
             'restorationDeferred': deferred.get('restorationDeferred') is True,
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
+    if se:
+        summary['skseDispatch'] = dispatch.get('outcome')
+    return summary
 
 
 def restart_summaries(state):
     deferred = (state.get('startupRecoveryUncertainty') or {}).get('restartOrdinal')
+    binding = 'seProcessBinding' if state.get('configuration', {}).get('game_edition') == 'se' else 'vrProcessBinding'
     output = []
     for record in state.get('gameRestartHistory', []):
         ordinal = record.get('ordinal')
@@ -618,7 +624,7 @@ def restart_summaries(state):
         load = record.get('loadTransition') or {}
         output.append({'ordinal': ordinal, 'stage': record.get('stage'),
                        'skseDispatch': (record.get('skseDispatch') or {}).get('outcome'),
-                       'vrProcessBinding': status if status in ('recorded', 'admitted') else None,
+                       binding: status if status in ('recorded', 'admitted') else None,
                        'devbenchFrames': _startup_frames(record.get('devbenchStartup') or {}),
                        'restorationDeferred': deferred is not None and ordinal == deferred,
                        'gameplayReady': record.get('completed') is True and load.get('completed') is True})
