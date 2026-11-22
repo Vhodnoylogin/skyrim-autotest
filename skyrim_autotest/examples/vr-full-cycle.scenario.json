@@ -3,6 +3,7 @@
   "name": "Skyrim VR full executor qualification with New Game",
   "kind": "vr-mobility-probe",
   "startMode": "new-game",
+  "requireSaveCustody": true,
   "cell": "RealmLorkhan",
   "observer": true,
   "physicalGrab": true,

@@ -18,6 +18,28 @@ raised an exception or stopped with a block. It omits tracebacks and error
 messages. A historical exception can have an unknown exception type, and older
 ledgers can omit explicit blocks entirely.
 
+## Original saves
+
+A scenario with `requireSaveCustody: true` records two read-only inventories.
+The baseline precedes profile and game setup writes. The final inventory follows
+game shutdown and file restoration and precedes Steam or MO2 reopening.
+The comparison covers the MO2 source and original selected profiles' `saves`
+directories and the edition's physical `Saves` and `__MO_Saves` directories
+under the Windows Documents known folder. A redirected log directory does not
+change this scope. Duplicate profile paths are checked once.
+
+The executor retains paths, file sizes, modification times and SHA-256 in
+`original-saves-before.json` and `original-saves-final.json`. A missing directory
+differs from an empty one. Open writers, reparse points and incomplete scans
+leave custody unavailable. The receipts contain no save bytes. The comparison
+observes the directories at two points in time. It cannot attribute a change
+to the game or detect every transient write between the inventories.
+
+`outcomes.originalSaves` and `result.json`'s `saveCustody` preserve the verdict
+separately from the subject result and known-file restoration. A changed or
+unavailable final comparison fails the overall run. Cleanup and archiving the
+owned profile still proceed. Recovery preserves a completed comparison.
+
 ## Original scenario step evidence
 
 Declared steps write top-level `scenario-step-*.receipt.json` files. Each

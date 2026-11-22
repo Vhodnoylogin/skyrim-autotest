@@ -52,9 +52,7 @@ For an isolated candidate with a direct controller `Activate` action, use the
 run with the full scenario once its staged control-map pin is included.
 
 Retain the raw physical input, inventory counts, and HIGGS hold/release
-observations with the exact owned save pair and load lifecycle. Compare the
-original profile's save files and the game's ordinary save directory before
-and after the run to verify that writes stayed in the disposable profile.
+observations with the exact owned save pair and load lifecycle.
 
 ## Evidence and result
 
@@ -64,5 +62,7 @@ For live acceptance retain `result.json`, `steps.jsonl`, `run-review.json`, the
 step receipts and raw replies, loaded module evidence, and profile restoration
 evidence under the same run ID. Require actual gameplay readiness, each check
 passing, controlled exit, and restored environment for each edition separately.
+Both full scenarios require [original save custody evidence](run-review.md#original-saves)
+with the verdict `unchanged` for the scoped original directories.
 Preserve negative or partial results. An ACK confirms driver application, while
 the independently observed game state establishes gameplay effects.

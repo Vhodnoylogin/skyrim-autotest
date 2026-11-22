@@ -21,6 +21,8 @@ def validate(scenario):
         raise ValueError('Unsupported scenario schema')
     if 'cell' in scenario and (not isinstance(scenario['cell'], str) or not re.fullmatch(r'[A-Za-z0-9_]+', scenario['cell'])):
         raise ValueError('Initial cell needs a safe editor id')
+    if 'requireSaveCustody' in scenario and type(scenario['requireSaveCustody']) is not bool:
+        raise ValueError('requireSaveCustody must be boolean')
     if 'allowBackgroundVR' in scenario and (type(scenario['allowBackgroundVR']) is not bool or scenario.get('kind') not in VR_PROBE_KINDS):
         raise ValueError('allowBackgroundVR is a boolean option for physical VR probes only')
     fixture = scenario.get('fixture')

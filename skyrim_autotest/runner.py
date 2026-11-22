@@ -869,11 +869,8 @@ class Session:
         manifest = verified_driver_build() if vr and self.state['driverBackend'] == 'file' else None
         self.phase('snapshot', 180)
         info = self.state['preflight']
-        if P.value.get('reuse_test_profile', False):
-            self.state['borrowedMO2'] = info['idleMO2']
-            self.save()
-            self.bridge_profile(info['originalBridgeProfile'])
-        elif info.get('idleMO2'):
+        reuse_profile = P.value.get('reuse_test_profile', False)
+        if not reuse_profile and info.get('idleMO2'):
             self.state['reopenMO2'] = True
             self.save()
             self.log('idle-mo2-graceful-close', identity=info['idleMO2'],
@@ -885,6 +882,14 @@ class Session:
                 self.state['reopenMO2'] = False
                 self.save()
                 raise Blocked('Idle MO2 did not close gracefully; refusing to force it')
+        if self.state.get('scenario', {}).get('requireSaveCustody') is True:
+            from .save_protection import begin as capture_original_saves
+            capture_original_saves(self)
+            self.phase('snapshot', 180)
+        if reuse_profile:
+            self.state['borrowedMO2'] = info['idleMO2']
+            self.save()
+            self.bridge_profile(info['originalBridgeProfile'])
         if info.get('rootBuilder'):
             from . import root_builder
             fresh_contract = root_builder.preflight(P.snapshot(), P.profiles / info['profile'])
@@ -1614,6 +1619,9 @@ class Session:
                 self.state['restoreErrors'].append({'path': 'root-builder-passive-view', 'error': str(error)})
                 self.save()
                 raise
+        if self.state.get('scenario', {}).get('requireSaveCustody') is True:
+            from .save_protection import finish as verify_original_saves
+            verify_original_saves(self)
         steam_restore.reopen(self)
         profile = self.state.get('testProfile')
         if self.state.get('reusableProfile'):
@@ -1662,6 +1670,8 @@ class Session:
             lines += ['', f'Subject verdict: **{subject["verdict"] or subject["status"]}**',
                       f'Game exit: **{outcomes["game"]["status"]}**',
                       f'Collection: **{outcomes["collection"]}**']
+            if 'originalSaves' in outcomes:
+                lines.append(f'Original saves: **{outcomes["originalSaves"]}**')
             if outcomes['game']['faultEvidence']:
                 lines.append('Game fault evidence: ' + ', '.join(outcomes['game']['faultEvidence']))
         if (not outcomes or outcomes['subject']['status'] == 'unknown') and self.state.get('scenarioResult') is not None:
@@ -1697,7 +1707,7 @@ class Session:
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
             'seInventoryActions', 'vrDriverQualification',
-            'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired')
+            'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody')
             if key in self.state)
         if outcomes is not None:
             result['outcomes'] = outcomes

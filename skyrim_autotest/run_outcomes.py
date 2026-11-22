@@ -129,10 +129,13 @@ def project(state, terminal, first_exit, collected_faults):
                 'kind', 'exceptionType', 'step', 'assertionPath', 'httpStatus', 'tool') if key in row['failure']}
         stages.append(projected)
     restore_failed = any(row['name'] in ('cleanup', 'recovery') and row['status'] == 'failed' for row in stages)
-    return {'schemaVersion': 1, 'runId': state.get('id'), 'stages': stages,
+    result = {'schemaVersion': 1, 'runId': state.get('id'), 'stages': stages,
             'subject': _subject(state, stages), 'game': _game(state, terminal, first_exit, collected_faults),
             'collection': 'complete' if state.get('collectionComplete') is True else
                           'incomplete' if state.get('collectionComplete') is False else 'unrecorded',
             'restoration': 'not_required' if state.get('restorationNotRequired') is True else
                            'restored' if state.get('restored') is True else
                            'failed' if restore_failed else 'unconfirmed'}
+    if state.get('scenario', {}).get('requireSaveCustody') is True:
+        result['originalSaves'] = state.get('saveCustody', {}).get('status', 'not-captured')
+    return result

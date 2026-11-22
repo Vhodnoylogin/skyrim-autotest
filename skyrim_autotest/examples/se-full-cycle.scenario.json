@@ -3,6 +3,7 @@
   "name": "Skyrim SE full executor qualification with New Game",
   "cell": "QASmoke",
   "startMode": "new-game",
+  "requireSaveCustody": true,
   "steps": [
     {
       "name": "Verify the common executor reached the playable QASmoke world",

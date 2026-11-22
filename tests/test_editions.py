@@ -141,6 +141,8 @@ class EditionTests(unittest.TestCase):
             with self.assertRaises(config.ConfigurationError): config.configure(dict(self.value, **change))
 
     def test_se_setup_restores_and_archives_without_vr_write_or_driver_download(self):
+        from skyrim_autotest import save_protection
+
         source_ini = '[General]\nsLanguage=ENGLISH'
         source_custom = '[General]\nbAlwaysActive=0\n'
         (self.source / 'Skyrim.ini').write_text(source_ini)
@@ -149,12 +151,13 @@ class EditionTests(unittest.TestCase):
         directory = runner.RUNS / 'se-offline'
         directory.mkdir(parents=True)
         state = dict(id='se-offline', runner=None, snapshots=[], owned=[], launchIntents={},
-                     checks=[], preflight=info, configuration=config.P.snapshot(), scenario={},
+                     checks=[], preflight=info, configuration=config.P.snapshot(), scenario={'requireSaveCustody': True},
                      driverBackend='none', inputBackend='devbench', restored=False)
         session = runner.Session(directory, state)
         original = config.P.mo2_ini.read_bytes()
-        with patch.object(runner, 'verified_driver_build', side_effect=AssertionError('VR driver accessed')), \
-             patch.object(runner.urllib.request, 'urlopen', side_effect=AssertionError('download attempted')):
+        with (patch.object(runner, 'verified_driver_build', side_effect=AssertionError('VR driver accessed')),
+              patch.object(runner.urllib.request, 'urlopen', side_effect=AssertionError('download attempted')),
+              patch.object(save_protection, 'documents_folder', return_value=self.root / 'Documents')):
             session.setup()
         paths = [p['path'] for p in state['snapshots']]
         self.assertFalse(any('openvr' in p.lower() or 'steamvr' in p.lower() for p in paths))
@@ -167,6 +170,8 @@ class EditionTests(unittest.TestCase):
         with patch.object(runner.native, 'processes', return_value=[{'pid':4,'parent':0,'name':'System'}]), patch.object(session, 'collect', return_value=True):
             session.cleanup()
         self.assertTrue(state['restored'])
+        self.assertEqual(state['saveCustody']['status'], 'unchanged')
+        self.assertEqual(set(state['saveCustody']['roots']), {'source-profile', 'documents-saves', 'documents-mo2-alias'})
         self.assertEqual(config.P.mo2_ini.read_bytes(), original)
         self.assertFalse(Path(state['testProfile']).exists())
         self.assertTrue((directory / 'test-profile/modlist.txt').exists())
@@ -181,6 +186,75 @@ class EditionTests(unittest.TestCase):
                 original = '[General]' + newline + 'sLanguage=ENGLISH'
                 actual = runner.set_ini(original, 'General', 'bAlwaysActive', '1')
                 self.assertEqual(actual, original + newline + 'bAlwaysActive=1' + newline)
+
+    def test_save_custody_failure_preserves_subject_and_finishes_restoration(self):
+        from skyrim_autotest import run_outcomes, save_protection
+
+        active = config.P.profiles / 'Original'
+        (active / 'saves').mkdir(parents=True)
+        (self.source / 'saves').mkdir()
+        (self.source / 'saves' / 'source.ess').write_bytes(b'test source bytes')
+        config.P.mo2_ini.write_text(config.P.mo2_ini.read_text().replace('@ByteArray(Source)', '@ByteArray(Original)'))
+        original_ini = config.P.mo2_ini.read_bytes()
+        doc = self.root / 'Documents'
+        physical = doc / 'My Games' / 'Skyrim Special Edition' / 'Saves'
+        physical.mkdir(parents=True)
+        existing = physical / 'original.ess'
+        existing.write_bytes(b'test original content')
+        info = self.preflight()
+        directory = runner.RUNS / 'se-custody'
+        directory.mkdir(parents=True)
+        state = dict(id='se-custody', runner=None, snapshots=[], owned=[], launchIntents={},
+                     checks=[], preflight=info, configuration=config.P.snapshot(), result='passed',
+                     scenario={'requireSaveCustody': True}, executionStages=[{'name': 'scenario', 'status': 'completed'}],
+                     driverBackend='none', inputBackend='devbench', restored=False)
+        session = runner.Session(directory, state)
+        with patch.object(save_protection, 'documents_folder', return_value=doc):
+            session.setup()
+        baseline = runner.read_json(directory / 'original-saves-before.json')['snapshot']['roots']
+        self.assertEqual(set(baseline), {'source-profile', 'original-profile', 'documents-saves', 'documents-mo2-alias'})
+        self.assertEqual(baseline['original-profile']['files'], {})
+        self.assertEqual(baseline['documents-mo2-alias']['state'], 'absent')
+        self.assertEqual(Path(baseline['source-profile']['path']), self.source / 'saves')
+        self.assertEqual(Path(baseline['original-profile']['path']), active / 'saves')
+
+        affected = active / 'saves' / 'unexpected.skse'
+        affected.write_bytes(b'test foreign save')
+        with (patch.object(runner.native, 'processes', return_value=[{'pid': 4, 'parent': 0, 'name': 'System'}]),
+              patch.object(session, 'collect', return_value=True)):
+            session.cleanup()
+        self.assertEqual(state['saveCustody']['status'], 'changed')
+        self.assertEqual(state['saveCustody']['roots']['original-profile']['added'], 1)
+        self.assertEqual(state['result'], 'failed')
+        self.assertEqual(run_outcomes.project(state, None, None, [])['subject']['verdict'], 'passed')
+        self.assertTrue(state['restored'])
+        self.assertEqual(config.P.mo2_ini.read_bytes(), original_ini)
+        self.assertEqual(affected.read_bytes(), b'test foreign save')
+        self.assertTrue((directory / 'test-profile').is_dir())
+
+        # Recovery keeps the original comparison even if the external change disappears.
+        affected.unlink()
+        state['saveCustody'] = {'status': 'baseline-recorded', 'before': state['saveCustody']['before']}
+        with patch('skyrim_autotest.save_custody.snapshot', side_effect=AssertionError('repeated sample')):
+            save_protection.finish(session)
+        self.assertEqual(state['saveCustody']['status'], 'changed')
+
+    def test_original_save_baseline_refusal_precedes_profile_mutation(self):
+        from skyrim_autotest import save_protection
+
+        info = self.preflight()
+        directory = runner.RUNS / 'se-custody-refused'
+        directory.mkdir(parents=True)
+        state = dict(id='se-custody-refused', runner=None, snapshots=[], owned=[], launchIntents={},
+                     checks=[], preflight=info, configuration=config.P.snapshot(),
+                     scenario={'requireSaveCustody': True}, driverBackend='none', inputBackend='devbench')
+        session = runner.Session(directory, state)
+        with (patch.object(save_protection, 'documents_folder', side_effect=OSError('Documents unavailable')),
+              self.assertRaisesRegex(runner.Blocked, 'Original save baseline unavailable')):
+            session.setup()
+        self.assertEqual(state['saveCustody']['status'], 'baseline-unavailable')
+        self.assertFalse(state['snapshots'])
+        self.assertNotIn('testProfile', state)
 
     def test_se_collection_does_not_require_steamvr_metadata(self):
         info = self.preflight()
