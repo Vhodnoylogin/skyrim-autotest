@@ -29,9 +29,12 @@ def fixture_response(sequence=1, clock=1100):
                      'coherence': {'mode': 'single_main_thread_task', 'physics': 'not_sampled',
                                    'render': 'not_synchronized'},
                      'refs': [{'status': 'available', 'identity': identity, 'rootIdentity': ROOT, 'loaded3D': True,
-                               'disabled': False, 'deleted': False}],
+                               'disabled': False, 'deleted': False, 'position': [1., 2., 3.],
+                               'anglesRadians': [0., 0., 0.], 'scale': 1., 'sceneTransform': TRANSFORM}],
                      'nodes': [{'status': 'available', 'identity': identity, 'rootIdentity': ROOT, 'form': REFERENCE,
-                                'name': bone, 'firstPerson': False, 'local': TRANSFORM, 'world': TRANSFORM}
+                                'name': bone, 'firstPerson': False, 'local': TRANSFORM, 'world': TRANSFORM,
+                                'worldBound': {'center': [1., 2., 3.], 'radius': 1.},
+                                'sceneCollisionObjectPresent': False}
                                for bone in BONES]})
 
 
@@ -120,7 +123,7 @@ class PhotographyPoseTests(unittest.TestCase):
 
     def test_reject_incomplete_or_untyped_native_transforms(self):
         for field, value in (('translation', [0., 0.]), ('rotationRowMajor', [1.] * 8), ('scale', True)):
-            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'finite 3-vector'):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'finite .*native node world'):
                 reply = fixture_response()
                 reply['nodes'][0]['world'] = {**TRANSFORM, field: value}
                 self.observe(reply)

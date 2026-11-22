@@ -134,8 +134,10 @@ physics contacts or other domains outside that snapshot.
 The executor validates the provider-owned scene fields even if the export does
 not select them in `resultTypes`. Positions, angles and bound centers contain
 exactly three finite numbers. Each available scene/node transform has a
-three-number translation, nine-number row-major rotation and finite positive
-scale. Node world and local transforms, nonnegative world-bound radius and a
+three-number translation, nine-number row-major rotation and finite scale.
+Zero and negative scales remain observable and callers can require a
+positive scale when their geometry operation needs it. Node world and local
+transforms, nonnegative world-bound radius and a
 boolean `sceneCollisionObjectPresent` are required. Numeric booleans, empty
 vectors and partially described transforms are refused; primitive `number[]`
 alone does not establish valid geometry. This admits a zero bound radius and a

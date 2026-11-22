@@ -290,8 +290,8 @@ def _observer_vector(value, length, name):
 
 
 def _observer_scale(value, name):
-    if not result_type(value, 'number') or value <= 0:
-        raise ValueError('World Observer requires a finite positive native ' + name)
+    if not result_type(value, 'number'):
+        raise ValueError('World Observer requires a finite native ' + name)
 
 
 def _observer_transform(value, name):

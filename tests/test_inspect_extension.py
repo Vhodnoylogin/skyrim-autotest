@@ -733,7 +733,7 @@ class ObserverGeometryContractTests(unittest.TestCase):
             for field, values in (
                 ('rotationRowMajor', ([], [1] * 8, [1] * 10, [True] + [0] * 8,
                                       [float('nan')] + [0] * 8, [float('inf')] + [0] * 8)),
-                ('scale', (None, True, '1', 0, -1, float('nan'), float('inf'))),
+                ('scale', (None, True, '1', float('nan'), float('inf'))),
             ):
                 for value in values:
                     with self.subTest(path=path, field=field, value=value):
@@ -741,12 +741,20 @@ class ObserverGeometryContractTests(unittest.TestCase):
                         self.replace(raw, (*path, field), value)
                         with self.assertRaises(ValueError):
                             self.validate(raw)
-        for value in (None, True, '1', 0, -1, float('nan'), float('inf')):
+        for value in (None, True, '1', float('nan'), float('inf')):
             with self.subTest(referenceScale=value):
                 raw = observer_snapshot()
                 raw['refs'][0]['scale'] = value
-                with self.assertRaisesRegex(ValueError, 'positive native reference scale'):
+                with self.assertRaisesRegex(ValueError, 'finite native reference scale'):
                     self.validate(raw)
+
+    def test_native_zero_and_signed_scene_scales_remain_observable(self):
+        raw = observer_snapshot()
+        raw['refs'][0]['scale'] = 0
+        raw['refs'][0]['sceneTransform']['scale'] = 0
+        raw['nodes'][0]['local']['scale'] = -1
+        raw['nodes'][0]['world']['scale'] = -1
+        self.validate(raw)
 
     def test_native_fields_cannot_be_omitted_or_retyped(self):
         fields = {'refs': ('position', 'anglesRadians', 'scale', 'sceneTransform', 'loaded3D', 'deleted', 'disabled'),
