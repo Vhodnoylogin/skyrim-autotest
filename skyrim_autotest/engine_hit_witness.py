@@ -200,7 +200,7 @@ class Capture:
         self.attempts[self.command] = self.record
         self.session.save()
 
-    def pulse(self, args):
+    def pulse(self, args, *, target_guard=None):
         self._require_fresh_attempt()
         player = self.b.reference_incarnation(PLAYER)
         if self.b.reference_incarnation(self.target) != self.incarnation or _world(self.b) != self.world:
@@ -224,12 +224,21 @@ class Capture:
             self._save('armed', arm=reply)
             if _world(self.b) != self.world:
                 raise ValueError('Owned world changed before the captured attack')
-            self._save('input-attempted')
-            self.pulse_start = native.qpc_ticks()
-            if not reply['armedQpc'] <= self.pulse_start < reply['deadlineQpc']:
+            pulse_backend = self.b
+            if target_guard is not None:
+                # The final native target sample and pulse share the capture's time budget.
+                pulse_backend = self.health_backend()
+                pulse_backend.remaining()
+                readback = target_guard(pulse_backend)
+                self._save('input-attempted', nativeTargetReadback=readback)
+            else:
+                self._save('input-attempted')
+            pulse_start = native.qpc_ticks()
+            if not reply['armedQpc'] <= pulse_start < reply['deadlineQpc']:
                 raise TimeoutError('Native hit lease elapsed before attack dispatch')
-            result = self.b.call('input', args)
-            self._save('input-attempted', pulseStartQpc=self.pulse_start, inputReceipt=result)
+            self.pulse_start = pulse_start
+            result = pulse_backend.call('input', args)
+            self._save('input-attempted', pulseStartQpc=pulse_start, inputReceipt=result)
             return result
         except Exception as error:
             try:

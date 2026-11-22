@@ -103,6 +103,12 @@ def main():
     verify('portable-se-aim-pickup-scenario',
            [sys.executable, str(portable/'run.py'), '--config', str(se_config), 'config-check',
             '--scenario', str(se_config.with_name('se-aim-pickup.scenario.json'))])
+    for directory, name in ((se_config.parent, 'se-full-cycle.scenario.json'),
+                            (config.parent, 'vr-physical-cycle.scenario.json')):
+        relative = 'skyrim_autotest/examples/' + name
+        if hashlib.sha256((directory / name).read_bytes()).hexdigest() != manifest['sourceFiles'][relative]:
+            raise RuntimeError('Init qualification scenario missing or changed: ' + name)
+    checks.append('portable-per-edition-qualification-scenarios')
     kit = work / 'agent-kit'
     with zipfile.ZipFile(next(dist.glob('*-agent-kit.zip'))) as archive:
         archive.extractall(kit)

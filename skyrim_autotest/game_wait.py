@@ -7,7 +7,7 @@ from .actor_domain import form
 from .fixture_actors import _owned
 from .readiness_state import gameplay_ready
 from .restart_budget import digest
-from .scenarios import result_type
+from .scenarios import VR_PROBE_KINDS, result_type
 
 
 ACTION = 'wait_game_hours'
@@ -102,8 +102,8 @@ def planned_hours(scenario):
             if request.get('action') == ACTION:
                 validate(args.get('operation'), request)
                 kind = scenario.get('kind')
-                if ((section == 'postSteps' and kind != 'vr-hand-probe') or
-                        (section == 'steps' and kind in ('vr-hand-probe', 'vr-mobility-probe'))):
+                if ((section == 'postSteps' and kind not in VR_PROBE_KINDS) or
+                        (section == 'steps' and kind in VR_PROBE_KINDS)):
                     raise ValueError('Game wait was placed in a section the selected scenario does not execute')
                 if request['actionId'] in action_ids:
                     raise ValueError('Game wait action IDs must be unique throughout the scenario')

@@ -23,6 +23,8 @@ class Backend:
         self.s.invalidate_probe_reference=lambda reason:self.s.state.update(probeObjectLive=False)
         self.s.log=lambda *a,**k:None
         self.calls=[];self.end=100
+        self.scene={'playerLoaded':True,'cell':{'editorId':'QASmoke','formId':'0x00032AE7'}}
+        self.menus={'messageBoxOpen':False,'openMenus':[],'menuStates':[]}
         self.s.tool=lambda *a,**k:{}
         self.pause=lambda seconds:None
         self.remaining=lambda:30
@@ -34,8 +36,8 @@ class Backend:
             (target/(args['name']+'.ess')).write_bytes(b'TESV_SAVEGAMEtest')
             (target/(args['name']+'.skse')).write_bytes(b'SKSEtest')
         if tool=='game' and args['action']=='load':return {'queued':True,'name':args['name']}
-        if tool=='inspect':return {'playerLoaded':True,'cell':{'editorId':'QASmoke'}}
-        if tool=='menu':return {'messageBoxOpen':False,'openMenus':[],'menuStates':[]}
+        if tool=='inspect':return self.scene
+        if tool=='menu':return self.menus
         return {'queued':True}
 
 
@@ -76,12 +78,13 @@ class OwnedSaveTests(unittest.TestCase):
             prepare.assert_called_once()
         self.assertTrue(self.b.s.state['ownedSaveMappingRequired'])
     def complete(self):
-        replies=[{'headSeq':1,'events':[event(1,'saveGame')]},{'headSeq':1,'events':[]}]
+        replies=[{'headSeq':1,'events':[event(1,'saveGame')]}, *[{'headSeq':1,'events':[]}]*2]
         with patch('skyrim_autotest.runner.request',side_effect=replies),patch.object(owned_saves.time,'monotonic',side_effect=[0,0,2]):
             return owned_saves.perform(self.b,self.request())
     def test_completion_requires_native_event_and_owned_pair(self):
         result=self.complete()
         self.assertTrue(result['save']['completed'])
+        self.assertEqual(result['save']['cell'], self.b.scene['cell'])
         self.assertEqual(len(result['save']['essSha256']),64)
         self.assertEqual(sum(tool=='game' and args['action']=='save' for tool,args in self.b.calls),1)
     def test_queued_save_without_event_never_claims_completion_or_retries(self):
@@ -89,7 +92,7 @@ class OwnedSaveTests(unittest.TestCase):
         with patch('skyrim_autotest.runner.request',return_value={'headSeq':0,'events':[]}):
             with self.assertRaises(TimeoutError):owned_saves.perform(self.b,self.request())
         self.assertFalse(self.b.s.state['ownedSaves']['stocked-a']['completed'])
-        self.assertEqual(len(self.b.calls),1)
+        self.assertEqual(sum(tool=='game' and args['action']=='save' for tool,args in self.b.calls),1)
     def test_duplicate_save_tag_is_refused_before_game_mutation(self):
         self.complete();count=len(self.b.calls)
         with self.assertRaisesRegex(ValueError,'already used'):owned_saves.perform(self.b,self.request())
@@ -119,6 +122,73 @@ class OwnedSaveTests(unittest.TestCase):
         self.assertIn('old-tag',self.b.s.state['invalidatedReferenceTags'])
         common.assert_called_once()
         self.assertEqual(common.call_args.kwargs['deadline'],self.b.end)
+
+    def test_load_uses_the_bound_save_cell_after_an_executor_cell_transfer(self):
+        state = self.b.s.state
+        state['scenario'] = {'cell':'RealmLorkhan', 'kind':'vr-mobility-probe', 'physicalGrab':True}
+        state['ownedWorldGeneration'] = 2
+        cell = self.b.scene['cell']
+        self.complete()
+        native = [event(1,'preLoadGame'), event(2,'postLoadGame')]
+        with patch('skyrim_autotest.runner.request', side_effect=[{'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
+             patch('skyrim_autotest.bootstrap.wait_gameplay_ready') as common, \
+             patch('skyrim_autotest.platform.initialize_controllers'):
+            lifecycle = owned_saves.perform(self.b, self.request('load_game'))['lifecycle']
+        self.assertEqual(common.call_args.args[1], 'QASmoke')
+        self.assertTrue(lifecycle['worldReady'])
+        self.assertEqual(lifecycle['destinationCell'], cell)
+        self.assertEqual(state['ownedLoadTransition']['loadIntent']['destinationCell'], cell)
+        self.assertEqual(state['ownedSaves']['stocked-a']['sourceWorldGeneration'], 2)
+        self.b.scene = {'playerLoaded':True, 'cell':{'editorId':'QASmoke', 'formId':'0x00000018'}}
+        with patch('skyrim_autotest.runner.request', return_value={'headSeq':2,'events':[]}):
+            self.assertFalse(owned_saves.observe(self.b, {'observation':'lifecycle.state',
+                                                          'afterSaveTag':'stocked-a'})['lifecycle']['worldReady'])
+
+    def test_matching_editor_id_with_another_form_cannot_complete_load(self):
+        self.complete()
+        self.b.scene['cell']['formId'] = '0x00000018'
+        native = [event(1,'preLoadGame'), event(2,'postLoadGame')]
+        with patch('skyrim_autotest.runner.request', return_value={'headSeq':2,'events':native}), \
+             patch('skyrim_autotest.bootstrap.wait_gameplay_ready'), \
+             self.assertRaisesRegex(ValueError, 'saved gameplay cell'):
+            owned_saves.perform(self.b, self.request('load_game'))
+        self.assertFalse(self.b.s.state['ownedLoadTransition']['completed'])
+        self.assertFalse(self.b.s.state['gameplayBootstrap']['completed'])
+
+    def test_save_refuses_an_unnamed_unidentified_or_blocked_cell_before_mutation(self):
+        for cell, blocked in (({'editorId':'', 'formId':'0x00032AE7'}, False),
+                              ({'editorId':'QASmoke'}, False),
+                              ({'editorId':'QASmoke', 'formId':'0x00032AE7'}, True)):
+            with self.subTest(cell=cell, blocked=blocked):
+                self.b.scene['cell'] = cell
+                self.b.menus['messageBoxOpen'] = blocked
+                with self.assertRaisesRegex(ValueError, 'ready named cell'):
+                    owned_saves.perform(self.b, self.request())
+        self.assertFalse(any(tool == 'game' for tool, _ in self.b.calls))
+
+    def test_save_does_not_complete_if_a_cell_transition_occurs_while_settling(self):
+        replies = [{'headSeq':1,'events':[event(1,'saveGame')]}, {'headSeq':1,'events':[]},
+                   {'headSeq':2,'events':[{'seq':2,'topic':'scene.cellLoaded','data':{'cell':'Other'}}]}]
+        with patch('skyrim_autotest.runner.request', side_effect=replies), \
+             patch.object(owned_saves.time, 'monotonic', side_effect=[0,0,2]), \
+             self.assertRaisesRegex(ValueError, 'World changed while saving'):
+            owned_saves.perform(self.b, self.request())
+        self.assertFalse(self.b.s.state['ownedSaves']['stocked-a']['completed'])
+
+    def test_legacy_save_retains_only_its_explicit_named_cell_contract(self):
+        state = self.b.s.state
+        self.complete()
+        del state['ownedSaves']['stocked-a']['cell']
+        with self.assertRaisesRegex(ValueError, 'no declared gameplay cell'):
+            owned_saves.perform(self.b, self.request('load_game'))
+        state['scenario'] = {'cell':'QASmoke'}
+        native = [event(1,'preLoadGame'), event(2,'postLoadGame')]
+        with patch('skyrim_autotest.runner.request', side_effect=[{'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
+             patch('skyrim_autotest.bootstrap.wait_gameplay_ready'), \
+             patch('skyrim_autotest.platform.initialize_controllers'):
+            lifecycle = owned_saves.perform(self.b, self.request('load_game'))['lifecycle']
+        self.assertTrue(lifecycle['worldReady'])
+        self.assertEqual(lifecycle['destinationCell'], {'editorId':'QASmoke'})
     def test_unordered_postload_cannot_be_completion(self):
         self.complete()
         with patch('skyrim_autotest.runner.request',return_value={'headSeq':1,'events':[event(1,'postLoadGame')]}):

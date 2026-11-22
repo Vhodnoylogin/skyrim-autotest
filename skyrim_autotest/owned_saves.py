@@ -3,9 +3,12 @@ import copy
 import hashlib
 import os
 from pathlib import Path
+import re
 import time
 
+from .actor_domain import form
 from .native_session import settings as native_settings
+from .readiness_state import gameplay_ready
 
 
 def uses_owned_saves(scenario):
@@ -302,6 +305,43 @@ def _verify_restart_save_mapping(backend, target, marker):
                   directory=str(actual), marker=marker)
 
 
+def _scene_and_menus(backend):
+    return (backend.call('inspect', {'kind':'scene'}),
+            backend.call('menu', {'action':'list','includeFlags':True}))
+
+
+def _ready_cell(scene, menus):
+    if not gameplay_ready(scene, menus):
+        return None
+    cell = scene['cell']
+    try:
+        return {'editorId':cell['editorId'], 'formId':form(cell.get('formId'))}
+    except ValueError:
+        return None
+
+
+def _saved_destination(state, record):
+    if 'cell' in record:
+        return record['cell']
+    # Older records did not capture the save cell. Retain their original
+    # named-cell requirement without treating a missing ID as a wildcard.
+    cell = state.get('scenario', {}).get('cell')
+    if not isinstance(cell, str) or not re.fullmatch(r'[A-Za-z0-9_]+', cell) or cell == 'VRPlayroom01':
+        raise ValueError('Legacy owned save has no declared gameplay cell')
+    return {'editorId':cell}
+
+
+def _destination_matches(scene, menus, destination):
+    if 'formId' in destination:
+        return _ready_cell(scene, menus) == destination
+    return gameplay_ready(scene, menus, destination['editorId'])
+
+
+def _save_world_changed(event):
+    return (event.get('topic') == 'scene.cellLoaded' or
+            lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'))
+
+
 def perform(backend, req, restart_prepare=None):
     b, state, tag = backend, backend.s.state, req['saveTag']
     target = directory(b)
@@ -312,18 +352,23 @@ def perform(backend, req, restart_prepare=None):
         marker = 'Autotest_' + state['id'].replace('-', '_') + '_' + tag.replace('-', '_')
         if any(target.glob(marker + '*')):
             raise ValueError('Attempt-owned save name already exists')
-        record = {'requestedStem': marker, 'completed': False, 'ownedByAttempt': True}
-        records[tag] = record
         events = Events(b, b.s.capture_probe_cursor())
+        source_game = copy.deepcopy(state.get('game'))
+        source_generation = state.get('ownedWorldGeneration', 0)
+        cell = _ready_cell(*_scene_and_menus(b))
+        if cell is None or state.get('gameplayBootstrap', {}).get('completed') is not True:
+            raise ValueError('Owned save requires a ready named cell with an exact form ID')
+        record = {'requestedStem': marker, 'completed': False, 'ownedByAttempt': True,
+                  'cell': cell, 'sourceGame': source_game, 'sourceWorldGeneration': source_generation}
+        records[tag] = record
         b.s.save()
         b.call('game', {'action': 'save', 'name': marker})
         saw_save, last, stable = False, None, None
         while True:
             for event in events.read():
-                name = lifecycle(event)
-                if name in ('preLoadGame', 'postLoadGame', 'newGame'):
+                if _save_world_changed(event):
                     raise ValueError('World changed while saving')
-                if name == 'saveGame': saw_save = True
+                if lifecycle(event) == 'saveGame': saw_save = True
             matches = [p for p in target.glob(marker + '*.ess')
                        if p.stem == marker or p.stem.startswith(marker + '_')]
             if len(matches) > 1: raise ValueError('Ambiguous attempt-owned save stem')
@@ -331,8 +376,13 @@ def perform(backend, req, restart_prepare=None):
             if saw_save and current is not None:
                 stable = stable if current == last and stable is not None else time.monotonic()
                 if time.monotonic() - stable >= 1:
+                    if (_ready_cell(*_scene_and_menus(b)) != cell or
+                            source_game != state.get('game') or source_generation != state.get('ownedWorldGeneration', 0) or
+                            any(_save_world_changed(event) for event in events.read())):
+                        raise ValueError('World changed while saving')
                     record.update(stem=matches[0].stem, completed=True, files=current,
-                                  eventCursor=events.cursor, completionBasis='SKSE save event + stable exclusive-readable owned ESS/SKSE pair')
+                                  eventCursor=events.cursor,
+                                  completionBasis='SKSE save event + stable owned ESS/SKSE pair + unchanged gameplay cell')
                     b.s.save()
                     return observe(b, {'observation':'save.state', 'saveTag':tag})
             else: stable = None
@@ -341,6 +391,7 @@ def perform(backend, req, restart_prepare=None):
     record = saved(b, tag)
     if state.get('ownedLoadTransition',{}).get('completed') is False:
         raise ValueError('Previous owned load is incomplete; no replay')
+    destination = _saved_destination(state, record)
     cursor = b.s.capture_probe_cursor()
     previous_game = copy.deepcopy(state['game'])
     old_tags = sorted(state.get('platformReferences', {}))
@@ -356,7 +407,8 @@ def perform(backend, req, restart_prepare=None):
     state['gameplayBootstrap']['completed'] = False
     history=state.setdefault('ownedLoadHistory',[])
     transition = {'saveTag':tag, 'completed':False, 'beforeGame':previous_game,'ordinal':len(history)+1,
-                  'oldReferenceTags':old_tags, 'cursorBefore':cursor, 'probeInvalidatedAtLoad':state.get('probeObjectLive') is False}
+                  'destinationCell':copy.deepcopy(destination), 'oldReferenceTags':old_tags,
+                  'cursorBefore':cursor, 'probeInvalidatedAtLoad':state.get('probeObjectLive') is False}
     state['ownedLoadTransition'] = transition
     history.append(copy.deepcopy(transition))
     b.s.save()
@@ -391,6 +443,7 @@ def perform(backend, req, restart_prepare=None):
     # Persist the same-process, pinned-pair intent before the one load request.
     transition['loadIntent'] = {'game': copy.deepcopy(state['game']), 'saveTag': tag,
         'stem': record['stem'], 'files': copy.deepcopy(record['files']),
+         'destinationCell': copy.deepcopy(destination),
         'directory': state['ownedSaveDirectory'], 'requestAttempted': True, 'acknowledged': False}
     b.s.save()
     load = {'action': 'load', 'name': record['stem']}
@@ -430,8 +483,10 @@ def perform(backend, req, restart_prepare=None):
         b.pause(.2)
     from .bootstrap import wait_gameplay_ready
     proxy = BoundSession(b)
-    cell = state.get('scenario', {}).get('cell')
-    scene, menus = wait_gameplay_ready(proxy, cell, False, deadline=b.end)
+    wait_gameplay_ready(proxy, destination['editorId'], False, deadline=b.end)
+    scene, menus = _scene_and_menus(b)
+    if not _destination_matches(scene, menus, destination):
+        raise ValueError('Owned load did not return to the saved gameplay cell')
     if (state['game'] != previous_game)!=restarting:
         raise ValueError('Owned load/restart process identity does not match requested transition')
     state['gameplayBootstrap'].update(completed=True, scene=scene, menus=menus, loadedOwnedSave=tag)
@@ -458,7 +513,7 @@ def observe(backend, req):
         record = saved(b, req['saveTag'])
         return {'save':{'completed':True, 'ownedByAttempt':True,
                         'essSha256':record['files']['ess']['sha256'], 'skseSha256':record['files']['skse']['sha256'],
-                        'stem':record['stem'], 'basis':record['completionBasis']}}
+                         'stem':record['stem'], 'cell':record.get('cell'), 'basis':record['completionBasis']}}
     directory(b)
     transition = state.get('ownedLoadTransition', {})
     if transition.get('completed') is not True or transition.get('saveTag') != req['afterSaveTag']:
@@ -467,10 +522,9 @@ def observe(backend, req):
     if any(lifecycle(event) in ('preLoadGame','postLoadGame','newGame') for event in events.read()):
         raise ValueError('Later world transition invalidates owned load evidence')
     transition['cursor'] = events.cursor
-    scene = b.call('inspect', {'kind':'scene'})
-    menus = b.call('menu', {'action':'list','includeFlags':True})
-    from .readiness_state import gameplay_ready
-    ready = (gameplay_ready(scene, menus, state.get('scenario', {}).get('cell'))
+    scene, menus = _scene_and_menus(b)
+    destination = transition.get('destinationCell') or _saved_destination(state, {})
+    ready = (_destination_matches(scene, menus, destination)
              and state.get('gameplayBootstrap',{}).get('completed') is True)
     invalidated = (transition.get('probeInvalidatedAtLoad') is True and
                    all(tag not in state.get('platformReferences', {}) and
@@ -479,5 +533,6 @@ def observe(backend, req):
     return {'lifecycle':{'worldReady':ready, 'pidChanged':state['game'] != transition['beforeGame'],
                          'generationChanged':len(transition['events']) == 2,
                          'oldReferenceTagsInvalidated':invalidated,
+                          'destinationCell':destination,
                          'worldGeneration':transition['worldGeneration'], 'invalidatedTags':transition['oldReferenceTags'],
                          'basis':'ordered native pre/postLoadGame and common gameplay readiness; executor epoch, not atomic engine generation'}}

@@ -240,9 +240,13 @@ non-equippable firewood, calibrates an approach, and checks exact-reference HIGG
 grab, stable one-second hold, release and continued world presence. The larger
 `NearCastRadius=0.5` is a temporary fixture setting, not general grip qualification.
 Only the exact known one-button Speech Broker startup message may be dismissed;
-unknown modals fail. Optional `postSteps` append ordinary declarative tests, with
-`{"$state":"probeObject"}` inserting the exact spawned FormID. This reference
-must not be reused after loading another world.
+unknown modals fail. Both the hand and mobility probes can run optional
+`postSteps` after passing. A direct hand probe can pass its exact spawned
+reference with `{"$state":"probeObject"}` until a world transition invalidates
+it. The mobility probe disposes of its grip fixture first.
+
+Use the [executor qualification scenarios](docs/executor-qualification.md) for
+candidate end-to-end SE and VR checks with the standalone example extension.
 
 Observation-only steps do not become success assertions. Poll only supported
 read-only inspection/status. Mutations are executed once, and whole scenarios

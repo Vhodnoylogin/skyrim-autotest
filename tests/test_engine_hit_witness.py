@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import engine_hit_witness as hit, se_gameplay
+from skyrim_autotest import engine_hit_witness as hit, se_gameplay, se_look
 from skyrim_autotest.platform import Backend
 
 
@@ -346,6 +346,24 @@ class EngineHitCaptureTests(unittest.TestCase):
             self.assertEqual(h.pulses(), [])
             self.assertEqual(h.session.state['engineHitAttempts']['scenario-one']['status'], 'uncertain')
 
+    def test_capture_expiring_during_final_native_target_readback_never_sends_input(self):
+        with Harness() as h:
+            capture = h.capture()
+
+            def expire_during_readback(backend):
+                self.assertLess(backend.remaining(), 3.95)
+                h.clock = h.armed['deadlineQpc']
+                return {'target': TARGET}
+
+            with self.assertRaisesRegex(TimeoutError, 'lease elapsed') as error:
+                capture.pulse(INPUT, target_guard=expire_during_readback)
+            capture.retain_failed_evidence(error.exception)
+            self.assertEqual(h.pulses(), [])
+            self.assertEqual(h.captures(), ['capabilities', 'arm', 'finish'])
+            self.assertIsNone(capture.pulse_start)
+            with self.assertRaisesRegex(ValueError, 'never replay'):
+                capture.pulse(INPUT, target_guard=expire_during_readback)
+
     def test_wrong_weapon_health_does_not_make_native_capture_verified(self):
         with Harness() as h:
             h.records = [event(sourceForm='0x0001397E')]
@@ -426,21 +444,80 @@ class EngineHitAdmissionTests(unittest.TestCase):
 
 
 class EngineHitSEAttackTests(unittest.TestCase):
-    def run_attack(self, h, *, require_hit=True):
+    def run_attack(self, h, *, require_hit=True, native_guard=None):
         row = {'reference': TARGET, 'base': BASE, 'incarnation': copy.deepcopy(INCARNATION)}
         request = {'domain': 'se-gameplay', 'action': 'attack', 'actorTag': 'target', 'durationSeconds': .05}
         if require_hit:
             request['requireEngineHit'] = True
+        if native_guard is not None:
+            request['nativeAim'] = True
+
         def bounded_health_wait(backend, sample, accepted):
             value = sample()
             if not accepted(value):
                 raise TimeoutError('Independent health observation did not show damage')
             return value
+
+        legacy_guard_error = AssertionError('native aim fell back to Papyrus crosshair') if native_guard else None
         with (patch.object(se_gameplay, '_guard'), patch.object(se_gameplay, '_ready', return_value=({}, False)),
-              patch.object(se_gameplay, '_entry', return_value=row), patch.object(se_gameplay, '_crosshair'),
+              patch.object(se_gameplay, '_entry', return_value=row),
+              patch.object(se_gameplay, '_crosshair', side_effect=legacy_guard_error),
+              patch.object(se_look, 'require_selection', side_effect=native_guard),
               patch.object(se_gameplay, '_pap', return_value=42),
               patch.object(se_gameplay, '_wait', side_effect=bounded_health_wait)):
             return se_gameplay.perform(h.backend, request), row
+
+    def test_attack_opt_in_requires_literal_true_and_admits_the_native_aim_provider(self):
+        request = {'domain': 'se-gameplay', 'action': 'attack', 'actorTag': 'target', 'durationSeconds': .05,
+                   'requireEngineHit': True, 'nativeAim': True}
+        self.assertTrue(se_gameplay.validate('input.perform', request))
+        scenario = {'steps': [{'tool': 'platform', 'args': {'operation': 'input.perform', 'request': request}}]}
+        self.assertTrue(se_look.planned(scenario, {'game_edition': 'se', 'se_look': {
+            'devbenchSha256': 'a' * 64, 'observerSha256': 'b' * 64}}))
+        for value in (False, None, 1, 'true'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'nativeAim:true'):
+                se_gameplay.validate('input.perform', dict(request, nativeAim=value))
+
+    def test_native_aim_checks_exact_target_at_both_boundaries_with_or_without_hit_capture(self):
+        for require_hit in (True, False):
+            with self.subTest(require_hit=require_hit), Harness() as h:
+                readbacks = []
+
+                def observe(backend, row):
+                    self.assertEqual((row['reference'], row['incarnation']), (TARGET, INCARNATION))
+                    readbacks.append({'target': TARGET, 'runtimeHandle': TARGET_HANDLE, 'sequence': len(readbacks) + 1})
+                    h.calls.append(('native-target', {'action': 'sample'}))
+                    if len(readbacks) == 1:
+                        self.assertIs(backend, h.backend)
+                        self.assertNotIn('arm', h.captures())
+                    elif require_hit:
+                        self.assertEqual(h.captures(), ['capabilities', 'arm'])
+                        self.assertLess(backend.end, h.backend.end)
+                    return readbacks[-1]
+
+                result, _ = self.run_attack(h, require_hit=require_hit, native_guard=observe)
+                self.assertEqual(len(readbacks), 2)
+                self.assertEqual(h.pulses(), [INPUT])
+                self.assertEqual(result['combat']['matchedPlayerHitObserved'], require_hit)
+                tap = h.calls.index(('input', INPUT))
+                self.assertEqual(h.calls[tap - 1], ('native-target', {'action': 'sample'}))
+                if require_hit:
+                    saved = h.session.state['engineHitAttempts']['scenario-one']
+                    self.assertEqual(saved['nativeTargetReadback'], readbacks[1])
+
+    def test_changed_native_target_after_arming_records_uncertainty_without_pulse_or_replay(self):
+        with Harness() as h:
+            guard = Mock(side_effect=[{'target': TARGET}, ValueError('changed native target')])
+            with self.assertRaisesRegex(ValueError, 'changed native target'):
+                self.run_attack(h, native_guard=guard)
+            self.assertEqual(guard.call_count, 2)
+            self.assertEqual(h.pulses(), [])
+            self.assertEqual(h.captures(), ['capabilities', 'arm', 'finish'])
+            saved = h.session.state['engineHitAttempts']['scenario-one']
+            self.assertEqual(saved['status'], 'uncertain')
+            self.assertNotIn('inputReceipt', saved)
+            with self.assertRaisesRegex(ValueError, 'never replay'):
+                h.capture()
 
     def test_real_attack_path_keeps_raw_input_native_hit_and_health_independent(self):
         with Harness() as h:

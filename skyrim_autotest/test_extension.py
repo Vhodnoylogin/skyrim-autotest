@@ -11,7 +11,7 @@ from . import inspect_extension, inspect_series
 from .native_session import settings
 from .platform import Backend
 from .restart_budget import digest, step_identity
-from .scenarios import json_equal
+from .scenarios import VR_PROBE_KINDS, json_equal
 
 
 TOOL = 'test-extension'
@@ -155,9 +155,9 @@ def prepare(configuration, scenario):
     ordered = _ordered_steps(scenario)
     if not any(step.get('tool') == TOOL for _, _, step in ordered):
         return {}, {}
-    if scenario.get('kind') != 'vr-hand-probe' and any(section == 'postSteps' for section, _, _ in ordered):
-        raise ValueError('Extension postSteps require the VR hand probe')
-    if scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe') and any(
+    if scenario.get('kind') not in VR_PROBE_KINDS and any(section == 'postSteps' for section, _, _ in ordered):
+        raise ValueError('Extension postSteps require a VR hand or mobility probe')
+    if scenario.get('kind') in VR_PROBE_KINDS and any(
             step.get('tool') == TOOL and section == 'steps' for section, _, step in ordered):
         raise ValueError('The selected VR probe does not execute main scenario steps')
 

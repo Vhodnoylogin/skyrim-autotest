@@ -730,7 +730,11 @@ The fixture can set `yawOffsetDegrees` and `pitchOffsetDegrees` within
 the validated placement bounds. `pickup` with `nativeAim:true` rechecks
 the actual crosshair and requested fixture incarnation before the mapped
 Activate pulse. The inventory delta and world reference readback establish
-the acquisition.
+the acquisition. `attack` with `nativeAim:true` applies the same exact
+selection check before recording input intent and again immediately before
+dispatch. With `requireEngineHit:true`, the last observation and the native
+attack share the hit capture deadline. Qualification also requires the matched
+event and health readback from that exact target.
 
 Use the [combined DevBench 1.36 recipe](devbench-136-se-combined.md) and
 build `AutotestSELookObserver.dll` from `native/observation/SELookObserver.cpp`

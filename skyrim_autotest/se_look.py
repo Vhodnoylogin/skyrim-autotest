@@ -309,7 +309,7 @@ def require_selection(b, row):
     aim.verify_module()
     native = aim.read()
     if not _selected(native):
-        raise ValueError('Native SE gameplay crosshair does not select the exact pickup fixture')
+        raise ValueError('Native SE gameplay crosshair does not select the exact gameplay fixture')
     b.s.log('se-look-activation-target', target=native['target'], crosshair=native['crosshair'], nonce=native['nonce'])
     return native
 

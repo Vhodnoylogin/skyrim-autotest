@@ -5,6 +5,8 @@ import json
 import math
 import re
 
+VR_PROBE_KINDS = ('vr-hand-probe', 'vr-mobility-probe')
+
 READ_ONLY_SUBJECT_CALLS = frozenset({
     ('CLAWDistributionNative', 'GetStatus'),
     ('CLAWDistributionNative', 'GetAppliedCoatPattern'),
@@ -19,7 +21,7 @@ def validate(scenario):
         raise ValueError('Unsupported scenario schema')
     if 'cell' in scenario and (not isinstance(scenario['cell'], str) or not re.fullmatch(r'[A-Za-z0-9_]+', scenario['cell'])):
         raise ValueError('Initial cell needs a safe editor id')
-    if 'allowBackgroundVR' in scenario and (type(scenario['allowBackgroundVR']) is not bool or scenario.get('kind') not in ('vr-hand-probe', 'vr-mobility-probe')):
+    if 'allowBackgroundVR' in scenario and (type(scenario['allowBackgroundVR']) is not bool or scenario.get('kind') not in VR_PROBE_KINDS):
         raise ValueError('allowBackgroundVR is a boolean option for physical VR probes only')
     fixture = scenario.get('fixture')
     if 'startMode' in scenario and scenario['startMode'] != 'new-game':
@@ -34,10 +36,12 @@ def validate(scenario):
             raise ValueError('Fixture needs safe saveStem and pinned ESS/SKSE hashes')
     kind = scenario.get('kind')
     post_steps = scenario.get('postSteps', [])
-    if not isinstance(post_steps, list) or (post_steps and kind != 'vr-hand-probe'):
-        raise ValueError('Nonempty postSteps are supported only by vr-hand-probe')
-    if kind in ('vr-hand-probe', 'vr-mobility-probe') and scenario.get('steps', []) != []:
-        raise ValueError(kind + ' cannot execute declarative steps; use its supported probe operations')
+    if not isinstance(post_steps, list) or (post_steps and kind not in VR_PROBE_KINDS):
+        raise ValueError('Nonempty postSteps require a VR hand or mobility probe')
+    if kind in VR_PROBE_KINDS and scenario.get('steps', []) != []:
+        raise ValueError(kind + ' cannot execute declarative steps before the probe; use postSteps')
+    if post_steps:
+        validate({'schemaVersion': 1, 'steps': post_steps})
     if kind == 'vr-mobility-probe':
         if not re.fullmatch(r'[A-Za-z0-9_]+', scenario.get('cell', '')):
             raise ValueError('Mobility probe needs a safe cell editor id')
@@ -52,8 +56,6 @@ def validate(scenario):
             raise ValueError('Hand probe needs a safe cell editor id')
         if scenario.get('button', 'grip') not in ('grip', 'trigger'):
             raise ValueError('Unsupported physical controller button')
-        if post_steps:
-            validate({'schemaVersion': 1, 'steps': post_steps})
         return
     steps = scenario.get('steps')
     if not isinstance(steps, list) or not steps:
@@ -193,12 +195,12 @@ def retryable_observer_read(step, error):
 
 
 def execute(session, scenario):
-    if scenario.get('kind') == 'vr-mobility-probe':
-        from .mobility_probe import execute as probe
-        probe(session, scenario)
-        return
-    if scenario.get('kind') == 'vr-hand-probe':
-        from .vr_probe import execute as probe
+    kind = scenario.get('kind')
+    if kind in VR_PROBE_KINDS:
+        if kind == 'vr-mobility-probe':
+            from .mobility_probe import execute as probe
+        else:
+            from .vr_probe import execute as probe
         probe(session, scenario)
         if scenario.get('postSteps'):
             session.state['postStepsActive'] = True

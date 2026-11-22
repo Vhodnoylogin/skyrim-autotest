@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "name": "Skyrim VR physical controls and independent ABI observation",
+  "kind": "vr-mobility-probe",
+  "cell": "RealmLorkhan",
+  "observer": true,
+  "physicalGrab": true,
+  "controllerJumpRequired": false,
+  "keyboardDiagnostics": false,
+  "postSteps": [
+    {
+      "name": "Verify the world remains playable after the grip fixture",
+      "tool": "platform",
+      "args": {"operation": "state.read"},
+      "assert": [{"path": "world.ready", "equals": true}, {"path": "scene.cell.editorId", "equals": "QASmoke"}]
+    },
+    {
+      "name": "Read the loaded player and position through the independent ABI example",
+      "tool": "test-extension",
+      "args": {"extension": "example.owned-snapshot", "version": "1.0.0", "operation": "player", "request": {}},
+      "assert": [
+        {"path": "result.player.formId", "equals": "0x00000014"},
+        {"path": "result.player.loaded3D", "equals": true},
+        {"path": "result.units", "equals": "skyrim_engine_units"},
+        {"path": "result.player.position.0", "type": "number"},
+        {"path": "result.player.position.1", "type": "number"},
+        {"path": "result.player.position.2", "type": "number"}
+      ]
+    }
+  ]
+}

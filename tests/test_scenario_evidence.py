@@ -51,6 +51,31 @@ class ScenarioEvidenceTests(unittest.TestCase):
         self.assertEqual(receipt['requestAttempts'], 1)
         self.assertEqual(receipt['response'], {'file': legacy.name, 'sha256': runner.sha(legacy)})
 
+    def test_mobility_followups_execute_only_after_success_with_post_step_identity(self):
+        from skyrim_autotest import mobility_probe
+
+        scenario = {'schemaVersion': 1, 'kind': 'vr-mobility-probe', 'cell': 'RealmLorkhan',
+                    'postSteps': [self.step]}
+        scenarios.validate(scenario)
+        with self.assertRaisesRegex(ValueError, 'Each step needs'):
+            scenarios.validate(dict(scenario, postSteps=[{}]))
+        with (patch.object(mobility_probe, 'execute', side_effect=AssertionError('Physical check failed')),
+              patch.object(runner, 'request') as request):
+            with self.assertRaisesRegex(AssertionError, 'Physical check failed'):
+                scenarios.execute(self.session, scenario)
+            request.assert_not_called()
+        self.assertFalse(self.receipts())
+
+        with (patch.object(mobility_probe, 'execute') as probe,
+              patch.object(runner, 'request', side_effect=[{'pid': 42}, {'value': 4}]),
+              patch.object(runner.native, 'alive', return_value=True)):
+            scenarios.execute(self.session, scenario)
+        probe.assert_called_once_with(self.session, scenario)
+        receipt, = self.receipts()
+        self.assertEqual(receipt['step'], step_identity('postSteps', 0, self.step))
+        self.assertEqual(receipt['status'], 'passed')
+        self.assertFalse(self.session.state['postStepsActive'])
+
     def test_failed_assertion_retains_a_raw_reply_without_legacy_success_artifact(self):
         self.step['assert'] = [{'path': 'value', 'equals': 5}]
         failing_reply = {'value': 4, 'cell': 'Тест'}

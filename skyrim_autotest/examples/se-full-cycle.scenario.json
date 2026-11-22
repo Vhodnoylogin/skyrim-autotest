@@ -1,0 +1,259 @@
+{
+  "schemaVersion": 1,
+  "name": "Skyrim SE full executor qualification with New Game",
+  "cell": "QASmoke",
+  "startMode": "new-game",
+  "steps": [
+    {
+      "name": "Verify the common executor reached the playable QASmoke world",
+      "tool": "platform",
+      "args": {"operation": "state.read"},
+      "assert": [{"path": "world.ready", "equals": true}, {"path": "scene.cell.editorId", "equals": "QASmoke"}]
+    },
+    {
+      "name": "Read the player through the standalone example extension",
+      "tool": "test-extension",
+      "args": {"extension": "example.owned-snapshot", "version": "1.0.0", "operation": "player", "request": {}},
+      "assert": [
+        {"path": "result.player.formId", "equals": "0x00000014"},
+        {"path": "result.player.loaded3D", "equals": true},
+        {"path": "result.units", "equals": "skyrim_engine_units"}
+      ]
+    },
+    {
+      "name": "Check that the player starts without the test dagger or equipped weapons",
+      "tool": "platform",
+      "args": {"operation": "world.read", "request": {
+        "domain": "se-gameplay", "observation": "snapshot",
+        "item": {"plugin": "Skyrim.esm", "localId": "01397E", "type": "WEAP"}
+      }},
+      "assert": [
+        {"path": "item.quantityItems", "equals": 0}, {"path": "equipment.right", "equals": null},
+        {"path": "equipment.left", "equals": null}
+      ]
+    },
+    {
+      "name": "Observe ordinary forward movement and exact neutral release",
+      "tool": "platform",
+      "timeout": 32,
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "move-hold", "actionId": "cycle-forward", "direction": "forward",
+        "durationSeconds": 3, "locomotion": "not-swimming", "minimumTravelGameUnits": 20
+      }},
+      "assert": [
+        {"path": "movement.distanceGameUnits", "min": 20},
+        {"path": "movement.qualifiedSampleCount", "min": 3},
+        {"path": "upReceipt.released", "equals": true},
+        {"path": "keyboardNeutral", "equals": true},
+        {"path": "settled.0.moving", "equals": false},
+        {"path": "settled.1.moving", "equals": false}
+      ]
+    },
+    {
+      "name": "Place an iron dagger away from the starting crosshair",
+      "tool": "platform",
+      "timeout": 35,
+      "args": {"operation": "object.perform", "request": {
+        "domain": "se-gameplay", "action": "create-pickup-fixture", "referenceTag": "cycle-dagger",
+        "item": {"plugin": "Skyrim.esm", "localId": "01397E", "type": "WEAP"},
+        "distanceGameUnits": 90, "yawOffsetDegrees": 23, "pitchOffsetDegrees": 11
+      }},
+      "assert": [{"path": "fixture.created", "equals": true}]
+    },
+    {
+      "name": "Aim the ordinary first-person camera at the exact dagger",
+      "tool": "platform",
+      "timeout": 55,
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "look-at-fixture", "referenceTag": "cycle-dagger",
+        "actionId": "cycle-aim-dagger", "maxPulses": 24
+      }},
+      "assert": [{"path": "aim.selected", "equals": true}, {"path": "pulses.0.status", "equals": "observed"}]
+    },
+    {
+      "name": "Pick up the aimed dagger with the ordinary Activate control",
+      "tool": "platform",
+      "timeout": 30,
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "pickup", "referenceTag": "cycle-dagger", "nativeAim": true
+      }},
+      "assert": [{"path": "pickup.quantityDeltaItems", "equals": 1}, {"path": "gameplay.completed", "equals": true}]
+    },
+    {
+      "name": "Open paused SkyUI Inventory through its mapped control",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-open", "nativeUi": true, "actionId": "cycle-open-for-equip"
+      }},
+      "assert": [{"path": "inventory.open", "equals": true}, {"path": "inventory.paused", "equals": true}]
+    },
+    {
+      "name": "Select the acquired dagger in SkyUI Weapons",
+      "tool": "platform",
+      "timeout": 40,
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-navigate-skyui", "actionId": "cycle-select-dagger-for-equip",
+        "itemFormId": "0x0001397E", "categoryFlag": 2, "maxInputs": 24
+      }},
+      "assert": [{"path": "afterObservation.menu.selection.formId", "equals": "0x0001397E"}]
+    },
+    {
+      "name": "Equip the dagger with the actual Inventory action",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-equip-selected", "actionId": "cycle-equip-dagger",
+        "itemFormId": "0x0001397E", "skyUi": true
+      }},
+      "assert": [
+        {"path": "equipment.mechanism", "equals": "inventory-ui"},
+        {"path": "equipment.equipped", "equals": true}, {"path": "equipment.itemCount", "equals": 1}
+      ]
+    },
+    {
+      "name": "Close Inventory and resume actual gameplay",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-close", "nativeUi": true, "actionId": "cycle-close-after-equip"
+      }},
+      "assert": [{"path": "inventory.open", "equals": false}, {"path": "inventory.paused", "equals": false}]
+    },
+    {
+      "name": "Verify the iron dagger as the right-hand weapon",
+      "tool": "platform",
+      "args": {"operation": "world.read", "request": {
+        "domain": "se-gameplay", "observation": "snapshot",
+        "item": {"plugin": "Skyrim.esm", "localId": "01397E", "type": "WEAP"}
+      }},
+      "assert": [
+        {"path": "equipment.right", "equals": "0x0001397E"},
+        {"path": "item.quantityItems", "equals": 1}, {"path": "item.equipped", "equals": true}
+      ]
+    },
+    {
+      "name": "Draw the equipped dagger using Ready Weapon",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {"domain": "se-gameplay", "action": "weapon-draw"}},
+      "assert": [{"path": "weapon.drawn", "equals": true}]
+    },
+    {
+      "name": "Create one nearby disposable combat actor",
+      "tool": "platform",
+      "timeout": 35,
+      "args": {"operation": "object.perform", "request": {
+        "domain": "se-gameplay", "action": "create-combat-fixture", "actorTag": "cycle-target",
+        "base": {"plugin": "Skyrim.esm", "localId": "013475"}, "distanceGameUnits": 80
+      }},
+      "assert": [{"path": "fixture.created", "equals": true}]
+    },
+    {
+      "name": "Aim at that exact disposable actor",
+      "tool": "platform",
+      "timeout": 55,
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "look-at-fixture", "referenceTag": "cycle-target",
+        "actionId": "cycle-aim-actor", "maxPulses": 24
+      }},
+      "assert": [{"path": "aim.selected", "equals": true}]
+    },
+    {
+      "name": "Correlate one ordinary dagger attack with a native hit and target health loss",
+      "tool": "platform",
+      "timeout": 30,
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "attack", "actorTag": "cycle-target", "durationSeconds": 0.05,
+        "requireEngineHit": true, "nativeAim": true
+      }},
+      "assert": [
+        {"path": "combat.attackInputs", "equals": 1},
+        {"path": "combat.matchedPlayerHitObserved", "equals": true},
+        {"path": "combat.healthDeltaPoints", "max": -0.01},
+        {"path": "combat.engineHit.event.sourceForm", "equals": "0x0001397E"}
+      ]
+    },
+    {
+      "name": "Sheathe the dagger before making an owned save",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {"domain": "se-gameplay", "action": "weapon-sheathe"}},
+      "assert": [{"path": "weapon.drawn", "equals": false}]
+    },
+    {
+      "name": "Create one complete ESS and SKSE pair in the owned profile",
+      "tool": "platform",
+      "timeout": 60,
+      "args": {"operation": "input.perform", "request": {
+        "action": "save_game", "scope": "owned-disposable-profile", "saveTag": "cycle-checkpoint"
+      }},
+      "assert": [
+        {"path": "save.completed", "equals": true}, {"path": "save.ownedByAttempt", "equals": true},
+        {"path": "save.cell.formId", "equals": "0x00032AE7"}
+      ]
+    },
+    {
+      "name": "Open Inventory to change the saved equipment state",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-open", "nativeUi": true, "actionId": "cycle-open-for-unequip"
+      }},
+      "assert": [{"path": "inventory.open", "equals": true}]
+    },
+    {
+      "name": "Select the dagger again before changing equipment",
+      "tool": "platform",
+      "timeout": 40,
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-navigate-skyui", "actionId": "cycle-select-dagger-for-unequip",
+        "itemFormId": "0x0001397E", "categoryFlag": 2, "maxInputs": 24
+      }},
+      "assert": [{"path": "afterObservation.menu.selection.formId", "equals": "0x0001397E"}]
+    },
+    {
+      "name": "Unequip the dagger through Inventory while keeping the owned copy",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-unequip-selected", "actionId": "cycle-unequip-dagger",
+        "itemFormId": "0x0001397E", "skyUi": true
+      }},
+      "assert": [{"path": "equipment.equipped", "equals": false}, {"path": "equipment.itemCount", "equals": 1}]
+    },
+    {
+      "name": "Close Inventory again before loading the owned checkpoint",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-close", "nativeUi": true, "actionId": "cycle-close-after-unequip"
+      }},
+      "assert": [{"path": "inventory.open", "equals": false}]
+    },
+    {
+      "name": "Load the verified owned save once in the same Skyrim process",
+      "tool": "platform",
+      "timeout": 120,
+      "args": {"operation": "input.perform", "request": {
+        "action": "load_game", "scope": "owned-disposable-profile", "saveTag": "cycle-checkpoint"
+      }},
+      "assert": [
+        {"path": "lifecycle.worldReady", "equals": true}, {"path": "lifecycle.pidChanged", "equals": false},
+        {"path": "lifecycle.generationChanged", "equals": true},
+        {"path": "lifecycle.oldReferenceTagsInvalidated", "equals": true},
+        {"path": "lifecycle.destinationCell.formId", "equals": "0x00032AE7"}
+      ]
+    },
+    {
+      "name": "Resolve the dagger afresh and verify its saved equipped state returned",
+      "tool": "platform",
+      "args": {"operation": "world.read", "request": {
+        "domain": "se-gameplay", "observation": "snapshot",
+        "item": {"plugin": "Skyrim.esm", "localId": "01397E", "type": "WEAP"}
+      }},
+      "assert": [
+        {"path": "equipment.right", "equals": "0x0001397E"},
+        {"path": "item.equipped", "equals": true}, {"path": "item.quantityItems", "equals": 1}
+      ]
+    },
+    {
+      "name": "Read a fresh player snapshot through the same extension after load",
+      "tool": "test-extension",
+      "args": {"extension": "example.owned-snapshot", "version": "1.0.0", "operation": "player", "request": {}},
+      "assert": [{"path": "result.player.formId", "equals": "0x00000014"}, {"path": "result.player.loaded3D", "equals": true}]
+    }
+  ]
+}

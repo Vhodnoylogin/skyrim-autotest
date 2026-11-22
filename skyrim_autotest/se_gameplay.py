@@ -79,9 +79,9 @@ def validate(operation, request):
         if request['requireEngineHit'] is not True:
             raise ValueError('Engine hit confirmation requires requireEngineHit:true')
         fields.add('requireEngineHit')
-    if action == 'pickup' and 'nativeAim' in request:
+    if action in ('pickup', 'attack') and 'nativeAim' in request:
         if request['nativeAim'] is not True:
-            raise ValueError('Native pickup aim requires nativeAim:true')
+            raise ValueError(f'Native {action} aim requires nativeAim:true')
         fields.add('nativeAim')
     if action == 'create-pickup-fixture':
         fields |= set(request) & {'yawOffsetDegrees', 'pitchOffsetDegrees'}
@@ -327,7 +327,7 @@ def _tap(b, control, seconds=.05, *, inventory=False, target=None, dispatch=None
     if _ready(b, inventory)[1] is not inventory:
         raise ValueError('Inventory state changed before the native input pulse')
     if target_guard is not None:
-        target_guard()
+        target_guard(b)
     elif target is not None:
         _crosshair(b, target)
     _guard(b)
@@ -606,10 +606,10 @@ def perform(b, request):
         if request.get('nativeAim'):
             from .se_look import require_selection
 
-            def target_guard():
-                return require_selection(b, row)
+            def target_guard(backend):
+                return require_selection(backend, row)
 
-            target_guard()
+            target_guard(b)
         else:
             _crosshair(b, row['reference'])
         row['pickupAttempted'] = True; row['status'] = 'pickup-intent'; b.s.save()
@@ -665,7 +665,18 @@ def perform(b, request):
         settled = _combat_state(b, row)
         if abs(settled['health'] - health) > .01:
             raise ValueError('Controlled target health changed before attack; no input issued')
-        _crosshair(b, row['reference'])
+        target = row['reference']
+        target_guard = None
+        if request.get('nativeAim'):
+            from .se_look import require_selection
+
+            def target_guard(backend):
+                return require_selection(backend, row)
+
+            target_guard(b)
+            target = None
+        else:
+            _crosshair(b, target)
         capture = None
         if request.get('requireEngineHit'):
             from .engine_hit_witness import Capture
@@ -677,7 +688,8 @@ def perform(b, request):
         hit = None
         try:
             if capture is None:
-                receipt = _tap(b, 'Right Attack/Block', request['durationSeconds'], target=row['reference'])
+                receipt = _tap(b, 'Right Attack/Block', request['durationSeconds'],
+                               target=target, target_guard=target_guard)
                 health_backend = b
             else:
                 def fire(args):
@@ -686,9 +698,9 @@ def perform(b, request):
                     if (not _drawn(current_player)[0] or not current_weapon
                             or form(current_weapon['formId']) != capture.weapon):
                         raise ValueError('The observed right-hand weapon changed before input')
-                    return capture.pulse(args)
+                    return capture.pulse(args, target_guard=target_guard)
                 receipt = _tap(b, 'Right Attack/Block', request['durationSeconds'],
-                               target=row['reference'], dispatch=fire)
+                               target=target, dispatch=fire)
                 health_backend = capture.health_backend()
             def health_state():
                 _entry(health_backend, request['actorTag'], 'combat')

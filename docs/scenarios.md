@@ -144,16 +144,14 @@ A physical integration scenario uses `kind:"vr-hand-probe"`, safe `cell` editor
 ID, optional `object` base FormID, `button:"grip"`, `runtimeHiggs` and an authorized
 fixture `{saveStem,essSha256,skseSha256}`. Copies are loaded in the isolated
 profile; originals are never written. `poseOnly:true` is a narrower motion probe.
-`postSteps` extends the built-in probe with generic assertions. Exact typed
-objects `{"$state":"probeObject"}` and `{"$state":"id"}` are substituted in
-args. A built-in probe owns its main actions. Use `steps` for a generic scenario
-or `postSteps` for the hand probe continuation. The scenario check rejects step
-lists placed in a section the selected route cannot execute. There is no string
-interpolation, expression evaluation or arbitrary state
-access. After a load/generation transition, typed dynamic reference substitutions fail
-closed: submit another fixture/scenario rather than reusing a prior FormID.
-The spawned reference remains live throughout postSteps and is discarded by
-owned game shutdown, without a later Delete call that could target a reused ID.
+`postSteps` runs ordinary declarative steps after a successful `vr-hand-probe`
+or `vr-mobility-probe`. The probe owns its main actions. Use `steps` for a
+generic scenario. Only structured state variables are substituted into args.
+`{"$state":"id"}` refers to the run. In a direct hand probe,
+`{"$state":"probeObject"}` refers to the exact spawned reference. It remains
+live through the continuation until shutdown or a world transition invalidates
+the binding. The mobility probe disposes of its grip fixture before its
+continuation. Dynamic references must be acquired afresh after loading.
 Typed substitutions validate contiguous DevBench lifecycle events; event gaps
 and unreconciled racing head counters invalidate the reference. Explicit game
 loads, arbitrary console execution and known Papyrus world-changing functions
