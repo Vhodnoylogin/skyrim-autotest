@@ -12,9 +12,11 @@ class OrdinarySeMenuTests(unittest.TestCase):
     def observe(self, menus, *, inventory=False):
         class Backend:
             def call(self, tool, args):
-                if tool != 'menu' or args != {'action': 'list', 'includeFlags': True}:
-                    raise AssertionError('Expected a fresh menu read')
-                return menus
+                if tool == 'menu' and args == {'action': 'list', 'includeFlags': True}:
+                    return menus
+                if tool == 'inventory_menu' and args == {}:
+                    return {}  # A bare official provider has no typed Inventory sample.
+                raise AssertionError('Unexpected menu request')
 
         return se_gameplay._menus(Backend(), inventory)
 
@@ -30,8 +32,8 @@ class OrdinarySeMenuTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'blocked'):
                 self.observe(dict(self.menus, **change))
 
-    def test_inventory_and_unidentified_contracts_require_actual_flags(self):
-        with self.assertRaisesRegex(ValueError, 'native menu identities'):
+    def test_inventory_and_unidentified_contracts_require_native_evidence(self):
+        with self.assertRaisesRegex(ValueError, 'native InventoryMenu UI-queue observation'):
             self.observe(self.menus, inventory=True)
         with self.assertRaisesRegex(ValueError, 'native menu identities'):
             self.observe(dict(self.menus, menuObservationContract=None))
