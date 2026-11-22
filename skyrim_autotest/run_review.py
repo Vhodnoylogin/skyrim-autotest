@@ -301,8 +301,11 @@ def graceful_exit_summary(state):
     start, deadline, end = (record.get(key) for key in ('startedMonotonic', 'deadlineMonotonic', 'waitFinishedMonotonic'))
     max_grace = 45 if route == 'menu-main-quit' else 30
     if (type(gone) is bool and all(type(value) in (int, float) and 0 <= value < 2**53 for value in (start, deadline, end))
-            and 0 < deadline - start <= max_grace and end >= start):
-        observation = {'elapsedSeconds': end - start, 'graceSeconds': deadline - start,
+            and start < deadline <= start + max_grace and end >= start):
+        grace = record.get('graceSeconds')
+        if (type(grace) not in (int, float) or not 0 < grace <= max_grace or start + grace != deadline):
+            grace = max_grace if deadline == start + max_grace else deadline - start
+        observation = {'elapsedSeconds': end - start, 'graceSeconds': grace,
                        'processGoneByDeadline': gone and end <= deadline}
     return {'route': route, 'requestAttempted': attempted, 'queueAcknowledged': True if queued else None,
             'observedGone': gone if type(gone) is bool else None, 'waitObservation': observation}

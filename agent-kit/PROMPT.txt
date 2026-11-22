@@ -48,7 +48,11 @@ recover with the original runtime/distribution and inspect restored/restoreError
 
 During a run, execute only the agreed subject checks and collect evidence. Log
 tool health separately. Keep game termination, tool faults, mod assertions,
-coverage and queue/delivery state distinct. Do not change subject expectations
+coverage and queue/delivery state distinct. Use result.json's outcomes.subject
+for the recorded automated verdict and its separate game, collection and
+restoration fields for the rest of the run. For an older result without typed
+stages, use the retained observations and leave uncertain outcomes explicit.
+Do not change subject expectations
 to turn failure into success. After factual test end, verified restoration and
 finished evidence collection, produce the final report and give the exact origin
 the report plus evidence. A pre-subject launch failure is an unlaunched mod test;

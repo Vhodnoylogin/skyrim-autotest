@@ -110,3 +110,8 @@ class OutcomesTests(unittest.TestCase):
             'elapsedSeconds': 5, 'graceSeconds': 45, 'processGoneByDeadline': True})
         record['command'] = 'qqq'
         self.assertIsNone(graceful_exit_summary(state)['waitObservation'])
+        record.update(command='menu-main-quit', startedMonotonic=4095.359, deadlineMonotonic=4140.359,
+                      waitFinishedMonotonic=4100.203, graceSeconds=45)
+        archived = graceful_exit_summary(state)['waitObservation']
+        self.assertEqual(archived['graceSeconds'], 45)
+        self.assertAlmostEqual(archived['elapsedSeconds'], 4.844)
