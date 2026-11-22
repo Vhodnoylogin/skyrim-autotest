@@ -16,6 +16,60 @@ def call(args, cwd, env=None, expected=0):
         raise RuntimeError(str(args) + '\n' + result.stdout + result.stderr)
     return result.stdout
 
+
+def check_snapshot_example(portable, work, cwd, env, configurations):
+    # The generator accepts an MZ header. This is a packaging fixture, never a
+    # compiled provider or evidence that a native plugin can load in Skyrim.
+    fixture = work / 'synthetic-provider'
+    fixture.mkdir()
+    dll = fixture / 'AutotestExampleObserver.dll'
+    dll.write_bytes(b'MZ synthetic ABI packaging fixture; not a PE image\n')
+    dll_sha256 = hashlib.sha256(dll.read_bytes()).hexdigest()
+    recipe = portable / 'tools/prepare_owned_snapshot_example.py'
+    checks = []
+    for edition, configuration in configurations:
+        output = work / ('example-' + edition)
+        call([sys.executable, str(recipe), '--edition', edition, '--dll', str(dll),
+              '--output', str(output)], cwd, env)
+        manifest_path = output / 'example.manifest.json'
+        manifest_bytes = manifest_path.read_bytes()
+        generated = json.loads(manifest_bytes)
+        fragment = json.loads((output / 'example.config-fragment.json').read_text(encoding='utf-8'))
+        expected_module = {'basename': dll.name, 'sha256': dll_sha256}
+        expected_stage = {'source': str(dll), 'destination': 'SKSE/Plugins/' + dll.name,
+                          'sha256': dll_sha256}
+        expected_pin = {'path': str(manifest_path), 'sha256': hashlib.sha256(manifest_bytes).hexdigest()}
+        export = generated['exports']['player']
+        if (generated['abiVersion'] != 1 or generated['editions'] != [edition]
+                or export['responseContract'] != 'owned-snapshot-v2' or export['providerModule'] != expected_module
+                or fragment['game_edition'] != edition or fragment['staged_plugins'] != [expected_stage]
+                or fragment['test_extensions'] != [expected_pin]):
+            raise RuntimeError(f'Portable {edition} ABI example generated incorrect pins or contract')
+        operator_config = output / 'offline-config.json'
+        operator = {**configuration, **fragment}
+        operator['staged_plugins'] = [*configuration.get('staged_plugins', ()), *fragment['staged_plugins']]
+        operator['test_extensions'] = [*configuration.get('test_extensions', ()), *fragment['test_extensions']]
+        operator_config.write_text(json.dumps(operator), encoding='utf-8')
+        command = [sys.executable, str(portable / 'run.py'), '--config', str(operator_config), 'config-check',
+                   '--scenario', str(output / 'example.scenario.json')]
+        proof = json.loads(call(command, cwd, env))
+        if (proof.get('configurationValid') is not True or proof.get('scenarioValid') is not True
+                or proof.get('extensionSteps') != 2 or proof.get('reservedRestarts') != 0):
+            raise RuntimeError(f'Portable {edition} ABI example failed its two-step offline admission')
+        checks.append(f'portable-{edition}-synthetic-snapshot-example')
+
+        # A semantically identical edit must still invalidate the exact frozen bytes.
+        manifest_path.write_bytes(manifest_bytes + b'\n')
+        try:
+            refusal = json.loads(call(command, cwd, env, expected=2))
+            if refusal.get('result') != 'blocked' or 'differs from its pin' not in refusal.get('reason', ''):
+                raise RuntimeError(f'Portable {edition} ABI example did not report the changed manifest pin')
+        finally:
+            manifest_path.write_bytes(manifest_bytes)
+        checks.append(f'portable-{edition}-snapshot-manifest-tamper-refused')
+    return checks
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--distribution',type=Path,required=True)
@@ -66,7 +120,8 @@ def main():
            [sys.executable, str(portable/'tools/apply_devbench_136_capture_events.py'), '--help'])
     for source in ('native/examples/OwnedSnapshotExample.cpp', 'native/photography/SEPhotographyObserver.cpp',
                    'native/observation/OwnedSnapshotProvider.h', 'native/observation/SELocomotionObserver.cpp',
-                   'native/observation/VRSaveMappingObserver.cpp'):
+                   'native/observation/VRSaveMappingObserver.cpp', 'tests/native/owned_snapshot_example.cpp',
+                   'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock'):
         if hashlib.sha256((portable/source).read_bytes()).hexdigest() != manifest['sourceFiles'][source]:
             raise RuntimeError('Portable observer source missing or changed: ' + source)
     verify('portable-owned-snapshot-example-recipe',
@@ -111,6 +166,7 @@ def main():
     verify('portable-se-aim-pickup-scenario',
            [sys.executable, str(portable/'run.py'), '--config', str(se_config), 'config-check',
             '--scenario', str(se_config.with_name('se-aim-pickup.scenario.json'))])
+    checks.extend(check_snapshot_example(portable, work, empty, env, (('se', se_value), ('vr', value))))
     for directory, name in ((se_config.parent, 'se-full-cycle.scenario.json'),
                             (config.parent, 'vr-direct-pickup.scenario.json'),
                             (config.parent, 'vr-full-cycle.scenario.json'),

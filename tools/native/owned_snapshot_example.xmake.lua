@@ -1,0 +1,26 @@
+-- Copy as xmake.lua into the standalone example build directory.
+set_xmakever("3.1.1")
+set_project("autotest-owned-snapshot-example")
+set_languages("c++23")
+set_encodings("utf-8")
+set_policy("package.requires_lock", true)
+add_rules("mode.releasedbg")
+
+local sdk = os.getenv("AUTOTEST_DEV_BENCH_SDK") or "."
+includes(path.join(sdk, "lib/commonlibsse-ng"))
+add_requires("nlohmann_json")
+
+local function snapshot_target(name, kind, source)
+    target(name)
+        set_kind(kind)
+        set_default(false)
+        add_deps("commonlibsse-ng")
+        add_packages("nlohmann_json")
+        add_defines("_WINSOCKAPI_")
+        add_includedirs(path.join(sdk, "include"), "native/examples")
+        add_files(path.join(sdk, "include/DevBenchAPI.cpp"), source)
+    target_end()
+end
+
+snapshot_target("AutotestExampleObserver", "shared", "native/examples/OwnedSnapshotExample.cpp")
+snapshot_target("owned-snapshot-check", "binary", "tests/native/owned_snapshot_example.cpp")
