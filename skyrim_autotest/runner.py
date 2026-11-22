@@ -1620,11 +1620,25 @@ class Session:
                 self.save()
         status = self.state.get('result', 'blocked')
         from .editions import target
+        from .run_review import summarize
+        try:
+            review = summarize(self.state, self.dir / 'steps.jsonl')
+        except Exception as error:
+            self.log('run-review-unavailable', reason=str(error), exceptionType=type(error).__name__)
+            review = {'schemaVersion': 1, 'runId': self.state.get('id'), 'status': 'unavailable'}
+        outcomes = review.get('outcomes')
         lines = [f'# Skyrim {target(self.state.get("configuration", {}))["edition"].upper()} run {self.state["id"]}', '', f'Result: **{status}**', '',
-                 f'Profile: {self.state["preflight"]["profile"]}',
+                 f'Profile: {(self.state.get("preflight") or {}).get("profile", "unavailable")}',
                  f'Restored: {self.state.get("restored", False)}',
                  f'Reason: {self.state.get("reason", "")}']
-        if self.state.get('scenarioResult') is not None:
+        if outcomes:
+            subject = outcomes['subject']
+            lines += ['', f'Subject verdict: **{subject["verdict"] or subject["status"]}**',
+                      f'Game exit: **{outcomes["game"]["status"]}**',
+                      f'Collection: **{outcomes["collection"]}**']
+            if outcomes['game']['faultEvidence']:
+                lines.append('Game fault evidence: ' + ', '.join(outcomes['game']['faultEvidence']))
+        if (not outcomes or outcomes['subject']['status'] == 'unknown') and self.state.get('scenarioResult') is not None:
             lines.append(f'Scenario result: **{self.state["scenarioResult"]}**')
             if self.state.get('scenarioReason'):
                 lines.append(f'Scenario reason: {self.state["scenarioReason"]}')
@@ -1654,11 +1668,12 @@ class Session:
         result.update((key, self.state[key]) for key in (
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
-            'inspectDependencyAdmission', 'inspectDependencyFailure')
+            'inspectDependencyAdmission', 'inspectDependencyFailure', 'executionStages', 'manualRecovery')
             if key in self.state)
+        if outcomes is not None:
+            result['outcomes'] = outcomes
         atomic_json(self.dir / 'result.json', result)
-        from .run_review import summarize
-        atomic_json(self.dir / 'run-review.json', summarize(self.state, self.dir / 'steps.jsonl'))
+        atomic_json(self.dir / 'run-review.json', review)
 
     def reopen_mo2(self):
         if self.state.get('reopenMO2') and self.state.get('restored'):
@@ -1866,12 +1881,17 @@ def guardian(directory):
                 session.state['guardianRecovery'] = {'trigger': reason, 'prior': previous, 'decision': decision}
                 prior_reason = previous['reason'] or ''
                 session.state.update(result='failed', reason=(prior_reason + '; ' + reason).lstrip('; '))
-                session.save()
+                from . import run_outcomes
+                run_outcomes.interrupt(session, reason)
+                run_outcomes.start(session, 'recovery')
                 try:
                     session.cleanup()
-                except Exception:
+                except Exception as error:
                     log.write_text(traceback.format_exc(), encoding='utf-8')
                     session.state['reason'] += '; recovery incomplete, run recover before retrying'
+                    run_outcomes.fail(session, error, 'failed')
+                else:
+                    run_outcomes.complete(session)
                 session.state['done'] = session.state.get('restored', False)
                 session.save()
                 session.report()
@@ -1900,8 +1920,25 @@ def recover():
                 if native.alive(state.get('runner')):
                     raise Blocked('Runner is still alive; refusing recovery takeover')
                 session = Session(directory, state)
-                session.state.update(result='failed', reason='Recovered an abandoned session')
-                session.cleanup()
+                from . import run_outcomes
+                trigger = 'Recovered an abandoned session'
+                prior = {key: session.state.get(key) for key in ('result', 'reason', 'phase')}
+                session.state.setdefault('manualRecovery', {'trigger': trigger, 'prior': prior})
+                previous = prior['reason'] or ''
+                reason = f'{previous}; {trigger}' if previous and not previous.endswith(trigger) else previous or trigger
+                session.state.update(result='failed', reason=reason)
+                run_outcomes.interrupt(session, trigger)
+                run_outcomes.start(session, 'recovery')
+                try:
+                    session.cleanup()
+                except Exception as error:
+                    run_outcomes.fail(session, error, 'failed')
+                    try:
+                        session.report()
+                    except Exception as report_error:
+                        error.add_note('Recovery report also failed: ' + str(report_error))
+                    raise
+                run_outcomes.complete(session)
                 session.state['done'] = True
                 session.save()
                 session.report()
@@ -2012,13 +2049,16 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
         heartbeat = threading.Thread(target=session.heartbeat, daemon=True)
         heartbeat.start()
         scenario_started = False
+        from . import run_outcomes
         try:
+            run_outcomes.start(session, 'setup')
             session.setup()
             if fault == 'after-setup':
                 os._exit(99)  # Acceptance test: guardian must restore without finally.
             if endpoint is not None:
                 session.state['commandEndpoint'] = endpoint.check()
                 session.log('command-endpoint-ready', phase='before-launch', **session.state['commandEndpoint'])
+            run_outcomes.start(session, 'launch')
             session.launch()
             if session.state.get('rootBuilder'):
                 from . import root_builder
@@ -2030,7 +2070,9 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
             from .scenarios import execute
             # Common launch/loading is platform work, before subject actions.
             from .bootstrap import prepare_gameplay
+            run_outcomes.start(session, 'readiness')
             prepare_gameplay(session, scenario)
+            run_outcomes.start(session, 'qualification')
             from .api_contract import qualify_declared_capabilities
             qualify_declared_capabilities(session)
             from .game_wait import qualify_scenario as qualify_game_wait
@@ -2055,33 +2097,47 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
                     raise Blocked(f'Test extension capability admission failed: {error}') from error
             from .platform import initialize_controllers
             initialize_controllers(session, P.snapshot())
+            run_outcomes.start(session, 'scenario')
             scenario_started = True
             execute(session, scenario)
             if P.value.get('interactive_session'):
                 from .interactive import run as interactive_run
+                run_outcomes.start(session, 'interactive')
                 interactive_result = interactive_run(session, P.value['interactive_session'])
                 if interactive_result.get('uncertainCommandIds'):
                     raise Blocked('Manual owner finished with uncertain command outcomes; inspect retained evidence; no replay')
             from .actor_scene import finish_captures
+            run_outcomes.start(session, 'evidence')
             finish_captures(session)
             if any(sha(Path(__file__).parent / name) != digest for name, digest in state['executorHashes'].items()):
                 raise Blocked('Executor source changed during the scenario; evidence needs a stable rerun')
             session.state['result'] = 'passed'
+            run_outcomes.complete(session)
         except Blocked as e:
             session.state.update(result='blocked', reason=str(e))
+            run_outcomes.fail(session, e, 'blocked')
             session.log('execution-blocked', exceptionType=type(e).__name__)
         except Exception as e:
             session.state.update(result='failed', reason=str(e))
+            run_outcomes.fail(session, e, 'failed')
             session.log('exception', exceptionType=type(e).__name__, trace=traceback.format_exc())
+        except BaseException as e:
+            session.state.update(result='failed', reason=str(e) or type(e).__name__)
+            run_outcomes.fail(session, e, 'interrupted')
+            raise
         finally:
             if scenario_started and 'result' in session.state:
                 session.state['scenarioResult'] = session.state['result']
                 session.state['scenarioReason'] = session.state.get('reason')
             try:
+                run_outcomes.start(session, 'cleanup')
                 session.cleanup()
             except Exception as e:
-                session.state.update(result='failed', reason=session.state.get('reason', '') + '; cleanup: ' + str(e))
+                session.state.update(result='failed', reason=((session.state.get('reason') or '') + '; cleanup: ' + str(e)).lstrip('; '))
+                run_outcomes.fail(session, e, 'failed')
                 session.log('cleanup-error', trace=traceback.format_exc())
+            else:
+                run_outcomes.complete(session)
             session.finish_heartbeat(heartbeat)
             session.state['done'] = session.state.get('restored', False)
             session.save()

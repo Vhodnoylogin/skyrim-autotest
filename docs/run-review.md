@@ -8,13 +8,42 @@ The original logs remain the evidence for mod behavior and thread ownership.
 For an instrumented cold VR run, `vrStartup` reports the recorded Room Setup
 proof, the SKSE dispatch disposition and the later gameplay readiness result.
 The executor preserves raw room, process and Bridge evidence in the run.
-The `failedChecks` list shows failed assertion names in execution order. The
-original ledger retains their reason and observed values. A process exit or
-cleanup failure is reported through its own fields.
+The legacy `failedChecks` list includes failed step records, including tool
+errors. `failedAssertions` lists only typed failures from available comparison
+evidence, in execution order. A missing property or late response stays a tool
+or observation failure. The full result retains the reason and the observed
+value. Process exit and cleanup have their own fields.
 The `execution.failures` list retains the last recorded phase when execution
 raised an exception or stopped with a block. It omits tracebacks and error
 messages. A historical exception can have an unknown exception type, and older
 ledgers can omit explicit blocks entirely.
+
+## Independent outcomes
+
+`outcomes` version 1 appears in both `result.json` and `run-review.json`.
+The executor records setup, launch, readiness, capability qualification,
+scenario execution, optional interactive work, evidence handling and cleanup.
+Recovery appends its own stage and preserves the previous failure. Each stage
+records its status and last phase. A stage with a typed failure keeps its
+failure kind and, when available, the exact scenario step or HTTP status.
+`executionStages` in the local result and the original ledger retain the full
+reasons. The condensed review omits exception text and response data.
+
+`outcomes.subject` reflects the automated scenario. Before it starts the
+status is `not_started`. A completed scenario has a passed verdict even if
+subsequent evidence collection or shutdown fails. A factual returned-state
+mismatch yields a failed verdict. For a polled assertion, a valid final
+observation that still differs at the deadline is an assertion timeout.
+Tool errors, unobservable results and interruptions leave the verdict
+inconclusive. The legacy `result` and `scenarioResult` remain available to
+existing consumers. Historical results without typed stages carry an unknown
+subject status and preserve the original `scenarioResult` separately.
+
+The native exit keeps its first and last exact retained-handle observation
+stages. A verified nonzero code alone means abnormal exit. Correlated Windows
+Application Error events and hash-verified CrashLogger files appear in
+`faultEvidence`. They leave the scenario's verdict and the restoration status
+independent. Evidence collection and restoration each record their own outcome.
 
 When the frozen native policy opts into `npcPersistence`, the executor checks
 the owned DevBench registry after gameplay readiness and before scenario

@@ -3,7 +3,7 @@ from pathlib import Path
 import copy,json,sys,tempfile,unittest
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent))
-from skyrim_autotest.exit_projection import terminal_exit_observation as select
+from skyrim_autotest.exit_projection import first_exit_observation, terminal_exit_observation as select
 from skyrim_autotest import runner
 FIXTURE=json.loads((HERE/'fixtures/vr13b-exit-observations.json').read_bytes())
 
@@ -16,6 +16,14 @@ class ExitProjectionTests(unittest.TestCase):
         result=select(self.rows,self.game)
         self.assertEqual(result,self.known);self.assertEqual(result['exitCode'],0);self.assertEqual(self.rows,before)
         result['identity']['pid']=1;self.assertEqual(self.rows,before)
+    def test_actual13b_first_retained_exit_keeps_original_observation_stage(self):
+        before = copy.deepcopy(self.rows)
+        first = first_exit_observation(self.rows, self.game)
+        self.assertEqual(first['stage'], 'owned-processes-ended')
+        self.assertEqual(first['exitCode'], 0)
+        self.assertEqual(select(self.rows, self.game)['stage'], 'cleanup-finally')
+        first['identity']['pid'] = 1
+        self.assertEqual(self.rows, before)
     def test_different_pid_birth_or_path_is_not_merged(self):
         for key,value in [('pid',self.game['pid']+1),('birth',self.game['birth']+1),('path',self.game['path'].lower())]:
             expected=dict(self.game,**{key:value})
@@ -39,6 +47,12 @@ class ExitProjectionTests(unittest.TestCase):
     def test_conflicting_trusted_exit_codes_refuse_selection(self):
         conflict=dict(self.known,exitCode=42,exitCodeHex='0x0000002A')
         self.assertIsNone(select([self.known,conflict,self.rows[-1]],self.game))
+        self.assertIsNone(first_exit_observation([self.known,conflict,self.rows[-1]],self.game))
+    def test_first_observation_skips_invalid_and_foreign_receipts(self):
+        invalid = dict(self.known, stage='invalid', handleRetained=False)
+        foreign = dict(self.known, stage='foreign', expectedIdentity=dict(self.game, birth=self.game['birth']+1))
+        first = first_exit_observation([invalid, foreign, *self.rows], self.game)
+        self.assertEqual(first['stage'], 'owned-processes-ended')
     def report(self,rows):
         state={'id':'vr13b-projection-fixture','configuration':{'game_edition':'vr'},'preflight':{'profile':'fixture'},
                'game':self.game,'result':'failed','restored':True,'reason':FIXTURE['terminationContext'],

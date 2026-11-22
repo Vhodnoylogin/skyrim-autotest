@@ -9,7 +9,8 @@ import sys
 
 from .actor_domain import form
 from .api_contract import NPC_IDENTITY_FIELDS, NPC_IDENTITY_OUTCOMES
-from .exit_projection import terminal_exit_observation
+from .exit_projection import first_exit_observation, terminal_exit_observation
+from .run_outcomes import ASSERTION_FAILURES, project as project_outcomes
 from .collected_fault import collected_game_faults
 from .readiness_reads import _abandoned_timeout
 
@@ -298,8 +299,9 @@ def graceful_exit_summary(state):
     gone = record.get('observedGone')
     observation = None
     start, deadline, end = (record.get(key) for key in ('startedMonotonic', 'deadlineMonotonic', 'waitFinishedMonotonic'))
+    max_grace = 45 if route == 'menu-main-quit' else 30
     if (type(gone) is bool and all(type(value) in (int, float) and 0 <= value < 2**53 for value in (start, deadline, end))
-            and 0 < deadline - start <= 30 and end >= start):
+            and 0 < deadline - start <= max_grace and end >= start):
         observation = {'elapsedSeconds': end - start, 'graceSeconds': deadline - start,
                        'processGoneByDeadline': gone and end <= deadline}
     return {'route': route, 'requestAttempted': attempted, 'queueAcknowledged': True if queued else None,
@@ -637,7 +639,9 @@ def restart_summaries(state):
 def summarize(state, steps_path):
     """Keep scenario, OS exit and restoration facts visible in one terminal review."""
     game = state.get('game')
-    termination = terminal_exit_observation(state.get('gameProcessObservations'), game)
+    observations = state.get('gameProcessObservations')
+    termination = terminal_exit_observation(observations, game)
+    first_exit = first_exit_observation(observations, game)
     log = read_steps(Path(steps_path), game=game, first_exit_at=first_exit_epoch(termination))
     collected_faults = collected_game_faults(state, Path(steps_path).parent, termination)
     check_rows = [row for row in (state.get('checks') or ())
@@ -645,6 +649,9 @@ def summarize(state, steps_path):
     checks = Counter(row['result'] for row in check_rows)
     failed_checks = [row['name'] for row in check_rows if row['result'] == 'failed'
                      and isinstance(row.get('name'), str) and row['name']]
+    failed_assertions = [row['name'] for row in check_rows if row['result'] == 'failed'
+                         and row.get('failureKind') in ASSERTION_FAILURES
+                         and isinstance(row.get('name'), str) and row['name']]
     collection = state.get('collectionComplete')
     restored = state.get('restored')
     improvements = []
@@ -679,7 +686,7 @@ def summarize(state, steps_path):
             'gameEdition': state.get('configuration', {}).get('game_edition', 'vr'),
             'result': state.get('result'), 'scenarioResult': state.get('scenarioResult'),
             'gameIdentityRecorded': bool(state.get('game')), 'checks': dict(checks),
-            'failedChecks': failed_checks,
+            'failedChecks': failed_checks, 'failedAssertions': failed_assertions,
             'nativeExit': None if termination is None else {
                 'code': termination['exitCode'], 'hex': termination['exitCodeHex'],
                 'stage': termination.get('stage'),
@@ -687,6 +694,7 @@ def summarize(state, steps_path):
             'processStartup': process_startup_summary(state), 'processRestarts': restart_summaries(state),
             'windowsFault': state.get('windowsFault'),
             'collectedGameFaults': collected_faults,
+            'outcomes': project_outcomes(state, termination, first_exit, collected_faults),
             'collectionComplete': collection, 'restored': restored,
             'execution': log, 'improvementCandidates': improvements}
 

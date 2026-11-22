@@ -16,11 +16,21 @@ def terminal_exit_observation(observations, expected_identity):
     PID/birth/path records are never merged. Conflicting trusted codes refuse
     selection. The raw observations and all termination context stay unchanged.
     """
+    return _select_exit_observation(observations, expected_identity, latest=True)
+
+
+def first_exit_observation(observations, expected_identity):
+    """Select the first trusted exit in observation order, using the same evidence rules."""
+    return _select_exit_observation(observations, expected_identity, latest=False)
+
+
+def _select_exit_observation(observations, expected_identity, *, latest):
     expected = expected_identity
     if not isinstance(observations, list) or not _identity(expected):
         return None
     selected = None
-    for row in reversed(observations):
+    ordered = reversed(observations) if latest else observations
+    for row in ordered:
         if (not isinstance(row, dict) or type(row.get('schemaVersion')) is not int or row['schemaVersion'] != 1
                 or row.get('status') != 'exited' or row.get('identityVerified') is not True
                 or row.get('handleRetained') is not True or row.get('exitCodeAvailable') is not True

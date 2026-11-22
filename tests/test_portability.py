@@ -181,13 +181,20 @@ class RecoveryConfigurationTests(unittest.TestCase):
         import contextlib
         old=config.P.snapshot()
         old['runtime']=str(self.root/'old-runtime')
-        self.state_file('abandoned',False,old)
+        directory = self.state_file('abandoned',False,old)
+        stored = runner.read_json(directory/'state.json')
+        stored.update(reason='DevBench registration refused', result='blocked', phase='qualify-declared-capabilities')
+        runner.atomic_json(directory/'state.json',stored)
         caller=self.selected_configuration()
         with patch.object(runner.native,'SessionMutex',return_value=contextlib.nullcontext()),patch.object(runner.native,'alive',return_value=False),patch.object(runner.Session,'cleanup',side_effect=RuntimeError('Restoration failed')):
             with self.assertRaisesRegex(RuntimeError,'Restoration failed'):
                 runner.recover()
         self.assertEqual(config.P.snapshot(),caller)
         self.assertEqual(runner.ROOT,Path(caller['runtime']))
+        result = runner.read_json(directory/'result.json')
+        self.assertEqual(result['manualRecovery']['prior']['reason'],'DevBench registration refused')
+        self.assertEqual(result['executionStages'][-1]['failure']['reason'],'Restoration failed')
+        self.assertEqual(result['outcomes']['restoration'],'failed')
     def test_live_owner_blocks_recovery_without_activating_old_environment(self):
         import contextlib
         old = config.P.snapshot()
@@ -223,7 +230,8 @@ class DeadlineTests(unittest.TestCase):
                 with self.assertRaisesRegex(TimeoutError, 'after deadline'):
                     execute(session, scenario)
             self.assertEqual(session.calls,[1])
-            self.assertEqual(session.state['checks'],[{'name':'bounded state','result':'failed','observation':{'ok':True},'reason':'Step response arrived after deadline'}])
+            self.assertEqual(session.state['checks'],[{'name':'bounded state','result':'failed','observation':{'ok':True},
+                                                       'reason':'Step response arrived after deadline','failureKind':'deadline_exceeded'}])
     def test_no_tool_call_starts_after_deadline(self):
         with tempfile.TemporaryDirectory() as directory:
             session = self.Session(directory)

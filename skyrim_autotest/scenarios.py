@@ -208,13 +208,28 @@ def execute(session, scenario):
             from .inspect_dependencies import require as require_inspect_dependencies
             require_inspect_dependencies(session, end)
         result = None
-        def fail(reason):
-            session.state['checks'].append({'name': name, 'result': 'failed', 'observation': result, 'reason': reason})
+        unsatisfied = None
+
+        def fail(reason, kind, assertion_path=None):
+            step_failure = {'step': session.state['activeScenarioStep'], 'kind': kind}
+            if assertion_path is not None:
+                step_failure['assertionPath'] = assertion_path
+            session.state['scenarioStepFailure'] = step_failure
+            session.state['checks'].append({'name': name, 'result': 'failed', 'observation': result,
+                                            'reason': reason, 'failureKind': kind})
             session.save()
+
         while True:
             remaining = end - time.monotonic()
             if remaining <= 0:
-                fail('Step deadline exceeded before request')
+                if unsatisfied is None:
+                    fail('Step deadline exceeded before request', 'deadline_exceeded')
+                else:
+                    kind, assertion_path = unsatisfied
+                    if kind == 'assertion_failed':
+                        fail('Expected state was not observed by the polling deadline', 'assertion_timeout', assertion_path)
+                    else:
+                        fail('Assertion evidence was unavailable at the polling deadline', kind, assertion_path)
                 raise TimeoutError('Step deadline exceeded: ' + name)
             try:
                 if uses_probe_reference(step.get('args', {})):
@@ -241,27 +256,29 @@ def execute(session, scenario):
                 if retryable_observer_read(step, error):
                     remaining = end - time.monotonic()
                     if remaining <= 0:
-                        fail('Observer read abandoned at or after step deadline')
+                        fail('Observer read abandoned at or after step deadline', 'deadline_exceeded')
                         raise TimeoutError('Step deadline exceeded: ' + name) from error
+                    unsatisfied = None
                     session.log('scenario-read-retry', step=name, result=result,
                                 remainingSeconds=remaining, reason='abandoned_before_start')
                     time.sleep(min(1, remaining))
                     continue
-                fail('Tool request failed: ' + str(error))
+                fail('Tool request failed: ' + str(error),
+                     'deadline_exceeded' if isinstance(error, TimeoutError) else 'tool_execution_failed')
                 raise
             # Even an affirmative response is not timely evidence if it arrives
             # after the absolute step deadline. Never accept it or retry mutation.
             if time.monotonic() > end:
-                fail('Step response arrived after deadline')
+                fail('Step response arrived after deadline', 'deadline_exceeded')
                 raise TimeoutError('Step response arrived after deadline: ' + name)
-            try:
-                passed = all(check(result, rule) for rule in step.get('assert', []))
-            except (KeyError, IndexError, TypeError):
-                passed = False
-            if passed:
+            unsatisfied = first_unsatisfied(result, step.get('assert', []))
+            if unsatisfied is None:
                 break
             if not step.get('poll'):
-                fail('Returned-state assertion failed')
+                kind, assertion_path = unsatisfied
+                reason = ('Returned-state assertion failed' if kind == 'assertion_failed'
+                          else 'Required assertion evidence is unavailable')
+                fail(reason, kind, assertion_path)
                 raise AssertionError(f'Assertion failed: {name}')
             time.sleep(min(1, max(0, end - time.monotonic())))
         session.state['checks'].append({'name': name, 'result': 'passed' if step.get('assert') else 'observed', 'observation': result})
@@ -270,6 +287,19 @@ def execute(session, scenario):
         if section == 'steps':
             from .boundary_collection import after_step
             after_step(session, index, step)
+
+
+def first_unsatisfied(value, rules):
+    for rule in rules:
+        path = rule.get('path', '')
+        try:
+            if ('min' in rule or 'max' in rule) and not result_type(field(value, path), 'number'):
+                return 'evidence_unavailable', path
+            if not check(value, rule):
+                return 'assertion_failed', path
+        except (KeyError, IndexError, TypeError, ValueError):
+            return 'evidence_unavailable', path
+    return None
 
 
 def scenario_platform_call(session, step, remaining, deadline):
