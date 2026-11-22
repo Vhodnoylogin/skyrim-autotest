@@ -1706,7 +1706,7 @@ class Session:
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
-            'seInventoryActions', 'vrDriverQualification',
+            'seInventoryActions', 'vrDriverQualification', 'qualificationModules',
             'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody')
             if key in self.state)
         if outcomes is not None:
@@ -2202,6 +2202,16 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
                     raise Blocked(f'Test extension capability admission failed: {error}') from error
             from .platform import initialize_controllers
             initialize_controllers(session, P.snapshot())
+            from .qualification_run import canonical_scenario
+            if canonical_scenario(selected['edition'], scenario):
+                from .qualification_modules import capture as retain_qualification_modules
+                session.phase('retain-full-cycle-loaded-modules', 35)
+                try:
+                    module_proof = retain_qualification_modules(session, selected['edition'])
+                except (OSError, RuntimeError, ValueError) as error:
+                    session.log('qualification-module-proof-refused', reason=str(error))
+                    raise Blocked('Full-cycle module evidence unavailable: ' + str(error)) from error
+                session.log('qualification-modules-retained', **module_proof)
             run_outcomes.start(session, 'scenario')
             scenario_started = True
             execute(session, scenario)

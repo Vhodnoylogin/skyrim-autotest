@@ -58,10 +58,25 @@ observations with the exact owned save pair and load lifecycle.
 
 Run `config-check --scenario <file>` against the exact extracted package before
 submitting through Polygon. It validates the scenario and declared contracts.
-For live acceptance retain `result.json`, `steps.jsonl`, `run-review.json`, the
-step receipts and raw replies, loaded module evidence, and profile restoration
-evidence under the same run ID. Require actual gameplay readiness, each check
-passing, controlled exit, and restored environment for each edition separately.
+After a live attempt, keep the complete run directory. Use the same extracted
+executor that produced it to verify the original archive without opening a game,
+profile manager or live endpoint:
+
+```powershell
+python run.py qualify-run --edition se --run-directory 'D:\path\to\runs\20261122-140005-5152da'
+```
+
+Select `--edition vr` for the separate VR run. The verifier reports each gate in
+JSON and exits with code 0 for `verified` or 2 for `not-qualified`. It requires
+the exact packaged scenario (including the documented direct-binding variant
+for VR), the run's executor source hashes, and the original artifacts. A full
+scenario also records the exact loaded module paths and their pinned image
+hashes in `qualification-modules.json` after world readiness. Preserve this
+receipt with `state.json`, `result.json`, `steps.jsonl`, `run-review.json`, the
+step receipts and raw replies, the collected logs, and the owned profile archive.
+Archive verification checks consistency of the recorded evidence. It cannot
+authenticate a deliberately rewritten archive or replace a live run.
+
 Both full scenarios require [original save custody evidence](run-review.md#original-saves)
 with the verdict `unchanged` for the scoped original directories.
 Preserve negative or partial results. An ACK confirms driver application, while

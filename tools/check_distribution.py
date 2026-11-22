@@ -10,9 +10,9 @@ import tempfile
 import zipfile
 
 
-def call(args, cwd, env=None):
+def call(args, cwd, env=None, expected=0):
     result = subprocess.run(args,cwd=cwd,env=env,capture_output=True,text=True,timeout=60)
-    if result.returncode:
+    if result.returncode != expected:
         raise RuntimeError(str(args) + '\n' + result.stdout + result.stderr)
     return result.stdout
 
@@ -75,6 +75,11 @@ def main():
            [sys.executable, str(portable/'tools/prepare_vr_pickup_binding.py'), '--help'])
     verify('portable-version-unrelated-cwd',[sys.executable,str(portable/'run.py'),'--version'])
     verify('portable-agent-guide',[sys.executable,str(portable/'run.py'),'guide'])
+    qualification = call([sys.executable, str(portable/'run.py'), 'qualify-run', '--edition', 'se',
+                          '--run-directory', str(empty/'no-run')], empty, env, expected=2)
+    if json.loads(qualification).get('qualification') != 'not-qualified' or (empty/'no-run').exists():
+        raise RuntimeError('Portable qualification did not reject a missing archive read-only')
+    checks.append('portable-read-only-qualification')
     verify('portable-init-unrelated-cwd',[sys.executable,str(portable/'run.py'),'init','--directory',str(work/'config')])
     config = work/'config/config.json'
     value=json.loads(config.read_text())

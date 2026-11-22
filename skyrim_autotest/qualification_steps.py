@@ -1,0 +1,271 @@
+"""Read and corroborate the original declarative receipts for a full qualification."""
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+from .restart_budget import digest, step_identity
+from .scenarios import VR_PROBE_KINDS, first_unsatisfied, validate
+
+
+_RECEIPT = re.compile(r'scenario-step-(steps|postSteps)-([0-9]{3,})-([0-9a-f]{32})\.receipt\.json\Z')
+_SHA256 = re.compile(r'[0-9a-f]{64}\Z')
+_NONCE = re.compile(r'[0-9a-f]{32}\Z')
+_JSON_LIMIT = 16 * 1024**2
+_JOURNAL_LIMIT = 512 * 1024**2
+
+
+def _is_digest(value):
+    return type(value) is str and _SHA256.fullmatch(value) is not None
+
+
+def _signature(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+@contextmanager
+def _artifact(path, limit):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
+            or not 0 < info.st_size <= limit):
+        raise ValueError('Invalid qualification evidence file: ' + path.name)
+    signature = _signature(info)
+    with path.open('rb') as stream:
+        if _signature(os.fstat(stream.fileno())) != signature:
+            raise ValueError('Qualification evidence was replaced before reading: ' + path.name)
+        yield stream
+        if _signature(os.fstat(stream.fileno())) != signature or _signature(path.lstat()) != signature:
+            raise ValueError('Qualification evidence changed during reading: ' + path.name)
+
+
+def _pairs(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError('Qualification evidence contains a duplicate JSON key')
+        result[key] = value
+    return result
+
+
+def _invalid_constant(value):
+    raise ValueError('Qualification evidence contains a non-finite JSON value: ' + value)
+
+
+def _decode(data):
+    return json.loads(data, object_pairs_hook=_pairs, parse_constant=_invalid_constant)
+
+
+def _read_json(path):
+    with _artifact(path, _JSON_LIMIT) as stream:
+        data = stream.read(_JSON_LIMIT + 1)
+    if len(data) > _JSON_LIMIT:
+        raise ValueError('Qualification response exceeds the JSON bound: ' + path.name)
+    return _decode(data), hashlib.sha256(data).hexdigest()
+
+
+def _read_receipts(directory, section, steps, run_id):
+    receipts, identifiers, used_responses = {}, set(), set()
+    for path in directory.glob('scenario-step-*.receipt.json'):
+        match = _RECEIPT.fullmatch(path.name)
+        if match is None:
+            raise ValueError('Unexpected qualification receipt filename: ' + path.name)
+        observed_section, index_text, identifier = match.groups()
+        index = int(index_text)
+        if (observed_section != section or index_text != f'{index:03d}' or index >= len(steps)
+                or index in receipts or identifier in identifiers):
+            raise ValueError('Duplicate or unexpected qualification receipt slot: ' + path.name)
+        step = steps[index]
+        expected = step_identity(section, index, step)
+        asserted = bool(step.get('assert'))
+        record, record_hash = _read_json(path)
+        if (type(record) is not dict or type(record.get('schemaVersion')) is not int
+                or record['schemaVersion'] != 1 or record.get('contract') != 'scenario-step-receipt/1'
+                or record.get('runId') != run_id or record.get('receiptId') != identifier
+                or digest(record.get('step')) != digest(expected)
+                or record.get('stepSha256') != digest(step) or record.get('tool') != step['tool']
+                or record.get('status') != ('passed' if asserted else 'observed')
+                or 'failure' in record or 'lastReply' in record):
+            raise ValueError('Qualification receipt is incomplete or differs from its declared step: ' + path.name)
+        attempts = record.get('requestAttempts')
+        started, finished = record.get('startedMonotonicNs'), record.get('finishedMonotonicNs')
+        if (type(attempts) is not int or attempts < 1 or (attempts != 1 and step.get('poll') is not True)
+                or type(started) is not int or type(finished) is not int or not 0 < started <= finished):
+            raise ValueError('Qualification receipt attempt count or timing is invalid: ' + path.name)
+        response = record.get('response')
+        filenames = {f'step-{index:03d}.json', path.name.removesuffix('.receipt.json') + '.response.json'}
+        if (type(response) is not dict or set(response) != {'file', 'sha256'}
+                or type(response['file']) is not str or response['file'] not in filenames
+                or response['file'] in used_responses or not _is_digest(response['sha256'])):
+            raise ValueError('Qualification receipt does not name its own flat response: ' + path.name)
+        raw, raw_hash = _read_json(directory / response['file'])
+        if raw_hash != response['sha256']:
+            raise ValueError('Qualification response byte hash differs: ' + response['file'])
+        failure = first_unsatisfied(raw, step.get('assert', []))
+        if failure is not None:
+            raise ValueError(f'Qualification response fails {failure[0]} at {failure[1]}: {path.name}')
+        identifiers.add(identifier)
+        used_responses.add(response['file'])
+        receipts[index] = {'declared': step, 'raw': raw, 'rawDigest': digest(raw),
+                           'started': started, 'finished': finished, 'lastAttempt': 0,
+                           'seenAttempts': set(), 'returned': {}, 'native': {},
+                           'proof': {'receiptId': identifier, 'step': expected, 'tool': step['tool'],
+                                     'status': record['status'], 'requestAttempts': attempts,
+                                     'assertionCount': len(step.get('assert', [])),
+                                     'receipt': {'file': path.name, 'sha256': record_hash},
+                                     'response': response}}
+    if len(receipts) != len(steps):
+        raise ValueError('Missing qualification step receipts')
+    ordered = [receipts[index] for index in range(len(steps))]
+    if any(before['finished'] > after['started'] for before, after in zip(ordered, ordered[1:])):
+        raise ValueError('Qualification step receipt times do not follow scenario order')
+    return ordered
+
+
+def _extension_details(slot, run_id, scenario_sha256):
+    raw, step = slot['raw'], slot['declared']
+    if type(raw) is not dict or set(raw) != {'extension', 'evidence', 'result'}:
+        raise ValueError('Qualification extension response lacks its native wrapper')
+    requested = step['args']
+    identity = {key: requested[key] for key in ('extension', 'version', 'operation')}
+    identity['abiVersion'] = 1
+    evidence, payload = raw['evidence'], raw['result']
+    if (digest(identity) != digest(raw['extension']) or type(evidence) is not dict
+            or evidence.get('runId') != run_id or digest(evidence.get('step')) != digest(slot['proof']['step'])
+            or not _is_digest(evidence.get('scenarioSha256')) or not _is_digest(evidence.get('manifestSha256'))
+            or (scenario_sha256 is not None and evidence['scenarioSha256'] != scenario_sha256)
+            or type(evidence.get('provider')) is not dict or type(payload) is not dict):
+        raise ValueError('Qualification extension response does not bind the declared ABI, run and scenario')
+    provider = evidence['provider'].get('identifier')
+    sample = payload.get('sample')
+    nonce = sample.get('requestNonce') if type(sample) is dict else None
+    if (type(provider) is not str or not provider or type(nonce) is not str or _NONCE.fullmatch(nonce) is None
+            or payload.get('ok') is not True or payload.get('available') is not True or 'sampling' in requested):
+        raise ValueError('Qualification extension requires one nonce-correlated native snapshot')
+    return {'provider': provider, 'nonce': nonce, 'resultDigest': digest(payload),
+            'contextDigest': digest({'extension': identity, 'evidence': evidence}),
+            'scenarioSha256': evidence['scenarioSha256']}
+
+
+def _step_row(slot, attempt, row, line_number):
+    kind, tool = row.get('kind'), row.get('tool')
+    expected = slot['proof']['tool']
+    extension = slot.get('extension')
+    if extension is None:
+        if kind == 'tool' and tool == expected:
+            _store_row(slot['returned'], attempt, row, line_number)
+        elif kind == 'tool-error' and tool == expected:
+            raise ValueError('Qualification journal contains a failed outer request')
+        return
+    if kind == 'test-extension-returned':
+        _store_row(slot['returned'], attempt, row, line_number)
+    elif kind in ('tool', 'tool-error') and tool == 'inspect' and type(row.get('args')) is dict:
+        args = row['args']
+        if args.get('kind') == extension['provider'] and args.get('action') == 'snapshot':
+            if kind == 'tool-error':
+                raise ValueError('Qualification extension journal contains a failed native snapshot')
+            _store_row(slot['native'], attempt, row, line_number)
+
+
+def _store_row(target, attempt, row, line_number):
+    if attempt == 0 or attempt in target:
+        raise ValueError('Duplicate or unattempted qualification journal response')
+    target[attempt] = (line_number, row)
+
+
+def _read_journal(path, slots):
+    by_id = {slot['proof']['receiptId']: slot for slot in slots}
+    hasher = hashlib.sha256()
+    last_index = -1
+    consumed = 0
+    with _artifact(path, _JOURNAL_LIMIT) as stream:
+        line_number = 0
+        while line := stream.readline(_JSON_LIMIT + 1):
+            line_number += 1
+            consumed += len(line)
+            if len(line) > _JSON_LIMIT or consumed > _JOURNAL_LIMIT or not line.endswith(b'\n'):
+                raise ValueError('Qualification journal is oversized or has a partial final line')
+            hasher.update(line)
+            row = _decode(line)
+            if type(row) is not dict:
+                raise ValueError('Malformed qualification journal row')
+            if 'scenarioStep' not in row:
+                continue
+            scope = row['scenarioStep']
+            if type(scope) is not dict or type(scope.get('receiptId')) is not str:
+                raise ValueError('Invalid qualification journal receipt scope')
+            slot = by_id.get(scope['receiptId'])
+            if slot is None:
+                raise ValueError('Qualification journal references an unknown receipt')
+            attempt, identity = scope.get('requestAttempt'), slot['proof']['step']
+            index = identity['index']
+            expected_scope = {'receiptId': slot['proof']['receiptId'], 'section': identity['section'],
+                              'index': index, 'requestAttempt': attempt}
+            if (type(attempt) is not int or not slot['lastAttempt'] <= attempt <= slot['proof']['requestAttempts']
+                    or index < last_index or digest(scope) != digest(expected_scope)):
+                raise ValueError('Qualification journal scope or attempt order differs from the receipt')
+            slot['lastAttempt'], last_index = attempt, index
+            if attempt:
+                slot['seenAttempts'].add(attempt)
+            _step_row(slot, attempt, row, line_number)
+    return hasher.hexdigest()
+
+
+def _verify_journal_result(slot):
+    proof, final = slot['proof'], slot['proof']['requestAttempts']
+    if len(slot['seenAttempts']) != final or len(slot['returned']) != final:
+        raise ValueError('Qualification journal does not corroborate every declared attempt')
+    line, returned = slot['returned'][final]
+    extension = slot.get('extension')
+    if extension is None:
+        expected_args = digest(slot['declared'].get('args', {}))
+        if any(digest(row.get('args')) != expected_args or 'result' not in row for _, row in slot['returned'].values()):
+            raise ValueError('Qualification journal request does not match the declared tool arguments')
+        if (digest(returned['result']) != slot['rawDigest']
+                or any(first_unsatisfied(slot['returned'][index][1]['result'], slot['declared'].get('assert', [])) is None
+                       for index in range(1, final))):
+            raise ValueError('Qualification journal tool response does not match the declared attempt outcome')
+        proof['journal'] = {'returnedLine': line}
+        return
+    if final != 1 or set(slot['native']) != {final}:
+        raise ValueError('Qualification extension lacks one matching native attempt')
+    native_line, native_row = slot['native'][final]
+    context = {key: returned.get(key) for key in ('extension', 'evidence')}
+    if (native_line >= line or digest(context) != extension['contextDigest']
+            or native_row['args'].get('requestNonce') != extension['nonce'] or 'result' not in native_row
+            or digest(native_row['result']) != extension['resultDigest']):
+        raise ValueError('Qualification extension journal does not match its native response or wrapper')
+    proof['journal'] = {'returnedLine': line, 'providerLine': native_line}
+
+
+def verify(directory, scenario, run_id, *, scenario_sha256=None):
+    """Return compact, hash-pinned step evidence after checking the original journal."""
+    if type(run_id) is not str or not run_id or (scenario_sha256 is not None and not _is_digest(scenario_sha256)):
+        raise ValueError('Invalid qualification run identity or scenario hash')
+    validate(scenario)
+    section = 'postSteps' if scenario.get('kind') in VR_PROBE_KINDS else 'steps'
+    steps = scenario.get(section, [])
+    if not steps:
+        raise ValueError('Full qualification needs declarative scenario steps')
+    directory = Path(directory)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        raise ValueError('Qualification evidence root must be a regular directory')
+    slots = _read_receipts(directory, section, steps, run_id)
+    for slot in slots:
+        if slot['proof']['tool'] == 'test-extension':
+            slot['extension'] = _extension_details(slot, run_id, scenario_sha256)
+    extensions = [slot['extension'] for slot in slots if 'extension' in slot]
+    if (len({row['nonce'] for row in extensions}) != len(extensions)
+            or len({row['scenarioSha256'] for row in extensions}) > 1):
+        raise ValueError('Qualification extension evidence reuses a nonce or changes scenario')
+    journal = directory / 'steps.jsonl'
+    journal_hash = _read_journal(journal, slots)
+    for slot in slots:
+        _verify_journal_result(slot)
+    return {'schemaVersion': 1, 'section': section, 'count': len(slots),
+            'journal': {'file': journal.name, 'sha256': journal_hash},
+            'steps': [slot['proof'] for slot in slots]}

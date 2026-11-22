@@ -152,7 +152,9 @@ class Admission:
         self.session.save()
         try:
             proof = self.wait()
-            intent['dispatchRoomProofSha256'] = proof['recordSha256']
+            intent.update(dispatchRoomProof=copy.deepcopy(proof), dispatchRoomProofSha256=proof['recordSha256'],
+                          dispatchRoomObservedAt=self.clock.time())
+            self.session.save()
             timeout = min(30, self.remaining())
         except (OSError, RuntimeError, ValueError) as error:
             intent.update(outcome='not-sent', reason=str(error))

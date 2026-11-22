@@ -65,7 +65,11 @@ class StartupTests(unittest.TestCase):
         self.gate.ready()
         self.assertEqual(self.state['vrStartupAdmission']['proof']['roomPid'], 13)
         def send(timeout):
-            self.assertEqual(self.state['vrSkseDispatch']['outcome'], 'unknown')
+            dispatch = self.state['vrSkseDispatch']
+            self.assertEqual(dispatch['outcome'], 'unknown')
+            self.assertEqual(dispatch['dispatchRoomProof'], self.state['vrStartupAdmission']['proof'])
+            self.assertEqual(dispatch['dispatchRoomProofSha256'], dispatch['dispatchRoomProof']['recordSha256'])
+            self.assertGreaterEqual(dispatch['dispatchRoomObservedAt'], dispatch['at'])
             self.assertEqual(timeout, 5)
             self.session.save.assert_called()
             raise TimeoutError('unknown launch outcome')

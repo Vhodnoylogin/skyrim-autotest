@@ -11,6 +11,12 @@ validation, command receipts and diagnostic history do not prove gameplay,
 rendered behavior, input consumption, equipment transactions or physics.
 Never use direct run or another runtime root to bypass Polygon admission.
 
+For an executor qualification through Polygon, follow `docs/executor-qualification.md`.
+Use the matching extracted package and `python run.py qualify-run --edition se|vr
+--run-directory <ARCHIVE>` to verify the complete archive from each edition
+separately. This reads preserved files only. Keep `not-qualified` outcomes and
+their specific failed gates rather than inferring acceptance from `passed`.
+
 For either Skyrim SE or VR, read docs/toolchain-refresh.md and the distributed
 agent-kit/PROMPT.txt. Select the target explicitly (`init --edition se|vr`), keep
 independent configurations and never install VR runtime resources for SE. Use
