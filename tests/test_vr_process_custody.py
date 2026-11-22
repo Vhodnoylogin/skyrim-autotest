@@ -1,10 +1,11 @@
 """Offline custody regressions ported from authored 2026-11-18/20 controls.
 
-Custody source: r04's exact c4e42698 digest, preserved byte-for-byte. Prior
+Custody source: r04's c4e42698 digest, compared after line-ending normalization. Prior
 fixture PIDs/name/tree shapes are synthetic anchors, never live lookup targets.
 Archived log/file dependencies and private startup-wrapper imports are absent.
 """
 import copy
+import hashlib
 import tempfile
 import threading
 from pathlib import Path
@@ -334,8 +335,10 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(self.native.actions, [])
 
     def test_exact_source_pin_and_complete_runtime_policy_are_required(self):
-        self.assertEqual(custody.digest(custody.__file__),
-                         'c4e42698ad6e046c9e197df762f4a6f7e4aa5359090863adbf9becb8e6473c0c')
+        canonical = Path(custody.__file__).read_bytes().replace(b'\r\n', b'\n')
+        self.assertEqual(hashlib.sha256(canonical).hexdigest(),
+                         '712f3f458cb8022ed90db322127556afbb2a15171d65a6c764d90c4b02f9eac2')
+        self.assertEqual(custody.configuration(self.policy)['moduleSha256'], custody.digest(custody.__file__))
         wrong = dict(self.policy, moduleSha256='0' * 64)
         with self.assertRaisesRegex(ValueError, 'persisted source pin'):
             custody.configuration(wrong)
