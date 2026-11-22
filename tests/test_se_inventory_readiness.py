@@ -32,13 +32,15 @@ def native(opened=False):
 
 
 class OfficialInventoryReadinessTests(unittest.TestCase):
-    def backend(self, menus, probe):
+    def backend(self, menus, probe, *, movie=None):
         backend = Mock()
+        if movie is not None:
+            backend.s.state = {'configuration': {'inventory_movie': {'sha256': movie}}}
         def call(tool, args):
             if tool == 'menu':
                 return copy.deepcopy(menus)
             if tool == 'inventory_menu':
-                self.assertEqual(args, {})
+                self.assertEqual(args, {'assetIdentity': True} if movie is not None else {})
                 return copy.deepcopy(probe)
             if tool == 'inspect' and args == {'kind': 'scene'}:
                 return copy.deepcopy(SCENE)
@@ -56,6 +58,19 @@ class OfficialInventoryReadinessTests(unittest.TestCase):
                 self.assertEqual(raw['inventoryObservation']['providerObservation'], probe)
                 self.assertNotIn('menuStates', raw)
                 self.assertEqual([call.args[0] for call in b.call.call_args_list], ['menu', 'inventory_menu'])
+
+    def test_pinned_inventory_attaches_movie_identity_without_changing_menu_readiness(self):
+        pin = 'a' * 64
+        probe = native(True)
+        probe['assetIdentity'] = {'status': 'available', 'resourcePath': 'Interface/InventoryMenu.swf',
+                                  'source': 'bethesda-resource-stream', 'sha256': pin, 'bytes': 70488,
+                                  'movieUrl': 'Interface/InventoryMenu.swf'}
+        observed, opened = se_gameplay._menus(self.backend(official(True), probe, movie=pin), True)
+        self.assertIs(opened, True)
+        self.assertEqual(observed['inventoryObservation']['menu']['assetIdentity']['sha256'], pin)
+        probe['assetIdentity']['sha256'] = 'b' * 64
+        with self.assertRaisesRegex(ValueError, 'SHA-256 differs'):
+            se_gameplay._menus(self.backend(official(True), probe, movie=pin), True)
 
     def test_readiness_allows_only_the_typed_inventory_pause_exception(self):
         for opened in (False, True):

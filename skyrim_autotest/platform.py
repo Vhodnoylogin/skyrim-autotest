@@ -1027,7 +1027,8 @@ def _inventory_binding(binding, event, context):
 
 def read_inventory_menu(backend, item_id=None, *, navigation=False, equipment=False):
     args = {'itemFormId': item_id} if item_id is not None else {}
-    movie = backend.s.state.get('configuration', {}).get('inventory_movie')
+    state = getattr(getattr(backend, 's', None), 'state', None)
+    movie = state.get('configuration', {}).get('inventory_movie') if isinstance(state, dict) else None
     if movie is not None:
         args['assetIdentity'] = True
     if navigation:
