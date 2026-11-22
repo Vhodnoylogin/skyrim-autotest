@@ -466,7 +466,6 @@ class Session:
         # Launch intents are durable before spawning. Discover children even if the
         # runner dies in the small interval before recording the returned PID.
         use_custody = self.state.get('configuration', {}).get('vr_process_custody')
-        initial_vr = use_custody and not self.state.get('ownedGameRestartCount')
         if use_custody:
             from . import vr_process_custody
             items = vr_process_custody.discover(self, native)
@@ -480,8 +479,8 @@ class Session:
             name = item['name'].lower()
             if use_custody and name in vr_process_custody.IMAGES:
                 continue  # SteamVR ownership comes only from its exact custody ledger.
-            if initial_vr and name in GAME_NAMES:
-                continue  # Only the retained Bridge launch can certify the initial VR loader and game.
+            if use_custody and name in GAME_NAMES:
+                continue  # Cold and warm VR game ownership comes from the retained Bridge launch.
             intent = self.state.get('launchIntents', {}).get('game' if name in GAME_NAMES else 'vr' if name in VR_NAMES else 'mo2' if name == 'modorganizer.exe' else '')
             if not intent:
                 continue
@@ -1281,17 +1280,9 @@ class Session:
         This read never claims a process by path/time or closes a foreign game.
         Check before any shutdown, including again between owned role groups.
         """
-        vr_dispatch = self.state.get('vrSkseDispatch')
-        lineage = self.state.get('launchLineage')
-        recorded_loader = (isinstance(lineage, dict) and lineage.get('schemaVersion') == 1
-                           and lineage.get('runId') == self.state.get('id')
-                           and lineage.get('status') in ('recorded', 'admitted')
-                           and isinstance(lineage.get('loader'), dict)
-                           and any(row.get('role') == 'loader' and row.get('identity') == lineage.get('loader')
-                                   for row in self.state.get('owned', [])))
-        if (isinstance(vr_dispatch, dict) and vr_dispatch.get('outcome') != 'not-sent'
-                and not recorded_loader):
-            uncertainty = {'outcome': vr_dispatch.get('outcome'), 'restorationDeferred': True}
+        from .launch_lineage import recovery_uncertainty
+        uncertainty = recovery_uncertainty(self.state)
+        if uncertainty:
             self.state['startupRecoveryUncertainty'] = uncertainty
             self.save()
             self.log('startup-recovery-refused', **uncertainty)

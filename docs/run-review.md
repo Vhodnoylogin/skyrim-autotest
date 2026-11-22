@@ -194,3 +194,8 @@ identity and file evidence. `restorationDeferred` marks an unresolved VR
 launch that prevents shutdown and restoration. These are startup and
 recovery observations. The subject's results remain under `scenarioResult`
 and `checks`.
+
+`processRestarts` records each declared replacement in order. It keeps the
+registered SKSE dispatch, exact VR process admission, advancing DevBench
+frames, restoration deferral and gameplay readiness after save load as
+separate observations.

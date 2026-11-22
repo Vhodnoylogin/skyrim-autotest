@@ -89,6 +89,22 @@ class RunReviewTests(unittest.TestCase):
                                                    'gameplayReady': False})
         self.assertNotIn('private', json.dumps(review))
 
+    def test_restart_review_keeps_provider_attachment_and_recovery_separate_from_load(self):
+        self.ledger.touch()
+        state = {'id': 'vr', 'gameRestartHistory': [
+            {'ordinal': 1, 'stage': 'loading', 'skseDispatch': {'outcome': 'response-observed'},
+             'launchLineage': {'runId': 'vr', 'status': 'admitted', 'certificate': 'private'},
+             'devbenchStartup': {'healthSamples': [{'frame': 0}, {'frame': 18}]}},
+            {'ordinal': 2, 'stage': 'launching', 'skseDispatch': {'outcome': 'unknown'}}],
+            'startupRecoveryUncertainty': {'outcome': 'unknown', 'restorationDeferred': True, 'restartOrdinal': 2}}
+        review = summarize(state, self.ledger)
+        self.assertEqual(review['processRestarts'], [
+            {'ordinal': 1, 'stage': 'loading', 'skseDispatch': 'response-observed', 'vrProcessBinding': 'admitted',
+             'devbenchFrames': [0, 18], 'restorationDeferred': False, 'gameplayReady': False},
+            {'ordinal': 2, 'stage': 'launching', 'skseDispatch': 'unknown', 'vrProcessBinding': None,
+             'devbenchFrames': None, 'restorationDeferred': True, 'gameplayReady': False}])
+        self.assertNotIn('private', json.dumps(review))
+
     def test_recognizes_typed_papyrus_refusal_without_copying_provider_payload(self):
         request = {'kind': 'tool', 'tool': 'papyrus',
                    'args': {'action': 'call', 'script': 'DiagnosticWitness', 'function': 'Read',

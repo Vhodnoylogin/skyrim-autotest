@@ -8,6 +8,11 @@ import os
 import time
 
 
+QUERY_LIMITED_INFORMATION = 0x1000
+SYNCHRONIZE = 0x00100000
+WAIT_TIMEOUT = 258
+
+
 class PROCESSENTRY32W(C.Structure):
     _fields_ = [('dwSize', W.DWORD), ('cntUsage', W.DWORD), ('th32ProcessID', W.DWORD),
                 ('th32DefaultHeapID', C.c_size_t), ('th32ModuleID', W.DWORD),
@@ -27,6 +32,8 @@ if os.name == 'nt':
     U = C.WinDLL('user32', use_last_error=True)
     K.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
     K.OpenProcess.restype = W.HANDLE
+    K.GetProcessId.argtypes = [W.HANDLE]
+    K.GetProcessId.restype = W.DWORD
     K.CloseHandle.argtypes = [W.HANDLE]
     K.CreateToolhelp32Snapshot.argtypes = [W.DWORD, W.DWORD]
     K.CreateToolhelp32Snapshot.restype = W.HANDLE
@@ -38,6 +45,7 @@ if os.name == 'nt':
     K.CreateMutexW.argtypes = [C.c_void_p, W.BOOL, W.LPCWSTR]
     K.CreateMutexW.restype = W.HANDLE
     K.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    K.WaitForSingleObject.restype = W.DWORD
     K.ReleaseMutex.argtypes = [W.HANDLE]
     for query in (K.QueryPerformanceCounter, K.QueryPerformanceFrequency):
         query.argtypes = [C.POINTER(C.c_longlong)]
@@ -67,26 +75,45 @@ def qpc_frequency():
     return frequency
 
 
+def _identity_from_handle(h):
+    pid = K.GetProcessId(h)
+    if not pid:
+        return None
+    values = [W.FILETIME() for _ in range(4)]
+    if not K.GetProcessTimes(h, *(C.byref(v) for v in values)):
+        return None
+    birth = (values[0].dwHighDateTime << 32) | values[0].dwLowDateTime
+    path = C.create_unicode_buffer(32768)
+    size = W.DWORD(len(path))
+    if not K.QueryFullProcessImageNameW(h, 0, path, C.byref(size)):
+        return None
+    return {'pid': int(pid), 'birth': birth, 'path': path.value}
+
+
 def identity(pid):
-    h = K.OpenProcess(0x1000, False, int(pid))
+    h = K.OpenProcess(QUERY_LIMITED_INFORMATION, False, int(pid))
     if not h:
         return None
     try:
-        values = [W.FILETIME() for _ in range(4)]
-        if not K.GetProcessTimes(h, *(C.byref(v) for v in values)):
-            return None
-        birth = (values[0].dwHighDateTime << 32) | values[0].dwLowDateTime
-        path = C.create_unicode_buffer(32768)
-        n = W.DWORD(len(path))
-        if not K.QueryFullProcessImageNameW(h, 0, path, C.byref(n)):
-            return None
-        return {'pid': int(pid), 'birth': birth, 'path': path.value}
+        return _identity_from_handle(h)
     finally:
         K.CloseHandle(h)
 
 
 def alive(ident):
-    return bool(ident and identity(ident['pid']) == {k: ident[k] for k in ('pid', 'birth', 'path')})
+    """Observe this exact process running on both sides of the identity read."""
+    if not ident:
+        return False
+    expected = {key: ident[key] for key in ('pid', 'birth', 'path')}
+    h = K.OpenProcess(QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, int(expected['pid']))
+    if not h:
+        return False
+    try:
+        return (K.WaitForSingleObject(h, 0) == WAIT_TIMEOUT
+                and _identity_from_handle(h) == expected
+                and K.WaitForSingleObject(h, 0) == WAIT_TIMEOUT)
+    finally:
+        K.CloseHandle(h)
 
 
 def focus_owned(ident, timeout=3, *, activate=True):

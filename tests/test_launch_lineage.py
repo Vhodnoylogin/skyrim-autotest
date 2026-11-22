@@ -57,6 +57,7 @@ class LaunchLineageTests(unittest.TestCase):
         self.rows = [lineage.SENTINEL, {'pid': 10, 'parent': 1, 'name': 'ModOrganizer.exe'},
                      {'pid': 30, 'parent': 20, 'name': 'SkyrimVR.exe'}]
         self.native = SimpleNamespace(identity=Mock(side_effect=lambda pid: self.identities.get(pid)),
+                                      alive=Mock(side_effect=lambda identity: self.identities.get(identity['pid']) == identity),
                                       processes=Mock(side_effect=lambda: copy.deepcopy(self.rows)))
         self.request = Mock(side_effect=self.read)
 

@@ -184,11 +184,13 @@ class RecoveryTests(unittest.TestCase):
 
     def test_pid_reuse_does_not_qualify_as_owned(self):
         old = {'pid': 1, 'birth': 100, 'path': 'old.exe'}
-        with patch.object(native, 'identity', return_value={'pid': 1, 'birth': 101, 'path': 'old.exe'}):
+        with patch.object(native, '_identity_from_handle', return_value=dict(old, birth=101)), \
+             patch.object(native.K, 'WaitForSingleObject', return_value=native.WAIT_TIMEOUT), \
+             patch.object(native.K, 'CloseHandle'), patch.object(native.K, 'OpenProcess', return_value=23) as opened:
             self.assertFalse(native.alive(old))
-            with patch.object(native.K, 'OpenProcess') as open_process:
-                native.terminate(old)
-                open_process.assert_not_called()
+            opened.reset_mock()
+            native.terminate(old)
+            opened.assert_called_once_with(native.QUERY_LIMITED_INFORMATION | native.SYNCHRONIZE, False, 1)
 
     def test_assertions_use_returned_state_not_request_success(self):
         self.assertFalse(check({'returned': None}, {'path': 'returned', 'exists': True}))

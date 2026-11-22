@@ -60,8 +60,17 @@ DevBench attachment. The latter requires two advancing game-frame samples
 from one endpoint and one fresh runtime-file generation tied to the exact
 owned game. The common bootstrap verifies gameplay readiness afterwards.
 The retained `20261122-134215-068e08` evidence contains this Bridge contract
-from version 2.3.7. VR restarts use the same DevBench check. The initial
-retained loader binding applies to the first launch of the run.
+from version 2.3.7.
+
+An in-scenario restart uses the same retained loader and DevBench checks. It
+consumes a declared restart slot and checks the immediately preceding game and
+loader against the same MO2 boot, instance and profile. The executor reads
+their closed Bridge record and confirms an idle game process inventory before
+dispatching SKSE once. `processRestarts` records each restart separately from
+the initial launch. A verified save load and world readiness are still required
+before scenario actions resume. Historical VR restart archives verify that the
+process was replaced and the test environment restored. They predate the full
+retained-handle proof, so the updated restart needs live qualification.
 
 This admission currently covers the automatic calibration201 scene route.
 Other calibration routes need their own positive evidence. The source makes no

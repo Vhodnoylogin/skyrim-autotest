@@ -586,6 +586,13 @@ def vr_startup_summary(state):
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
 
 
+def _startup_frames(startup):
+    frames = [sample.get('frame') for sample in startup.get('healthSamples', []) if isinstance(sample, dict)]
+    if len(frames) == 2 and all(type(frame) is int for frame in frames) and 0 <= frames[0] < frames[1]:
+        return frames
+    return None
+
+
 def process_startup_summary(state):
     lineage = state.get('launchLineage') or {}
     startup = state.get('devbenchStartup') or {}
@@ -594,14 +601,28 @@ def process_startup_summary(state):
     if not (lineage or startup or failed or deferred):
         return None
     status = lineage.get('status') if lineage.get('runId') == state.get('id') else None
-    samples = startup.get('healthSamples') or []
-    frames = [sample.get('frame') for sample in samples if isinstance(sample, dict)]
-    advancing = len(frames) == 2 and all(type(frame) is int for frame in frames) and 0 <= frames[0] < frames[1]
     return {'vrProcessBinding': status if status in ('recorded', 'admitted') else None,
-            'devbenchFrames': frames if advancing else None,
+            'devbenchFrames': _startup_frames(startup),
             'devbenchFailedPolls': failed.get('polls'),
             'restorationDeferred': deferred.get('restorationDeferred') is True,
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
+
+
+def restart_summaries(state):
+    deferred = (state.get('startupRecoveryUncertainty') or {}).get('restartOrdinal')
+    output = []
+    for record in state.get('gameRestartHistory', []):
+        ordinal = record.get('ordinal')
+        lineage = record.get('launchLineage') or {}
+        status = lineage.get('status') if lineage.get('runId') == state.get('id') else None
+        load = record.get('loadTransition') or {}
+        output.append({'ordinal': ordinal, 'stage': record.get('stage'),
+                       'skseDispatch': (record.get('skseDispatch') or {}).get('outcome'),
+                       'vrProcessBinding': status if status in ('recorded', 'admitted') else None,
+                       'devbenchFrames': _startup_frames(record.get('devbenchStartup') or {}),
+                       'restorationDeferred': deferred is not None and ordinal == deferred,
+                       'gameplayReady': record.get('completed') is True and load.get('completed') is True})
+    return output
 
 
 def summarize(state, steps_path):
@@ -654,7 +675,7 @@ def summarize(state, steps_path):
                 'code': termination['exitCode'], 'hex': termination['exitCodeHex'],
                 'stage': termination.get('stage'),
             }, 'gracefulExit': graceful_exit_summary(state), 'vrStartup': vr_startup_summary(state),
-            'processStartup': process_startup_summary(state),
+            'processStartup': process_startup_summary(state), 'processRestarts': restart_summaries(state),
             'windowsFault': state.get('windowsFault'),
             'collectedGameFaults': collected_faults,
             'collectionComplete': collection, 'restored': restored,

@@ -65,9 +65,8 @@ def _context(session_reply, ping):
 
 def _configuration(state):
     config = state.get('configuration', {})
-    _require(config.get('game_edition') == 'vr' and
-             type(state.get('id')) is str and state['id'] and state.get('ownedGameRestartCount', 0) == 0,
-             'Original owned VR run required for loader binding')
+    _require(config.get('game_edition') == 'vr' and type(state.get('id')) is str and state['id'],
+             'Owned VR run required for loader binding')
     _require(type(state.get('testProfileName')) is str and state['testProfileName'], 'Owned test profile unavailable')
     result = {key: _path(config.get(key)) for key in ('mo2_exe', 'game', 'profiles', 'mods')}
     _require(type(config.get('bridge_port')) is int and 0 < config['bridge_port'] <= 65535,
@@ -91,10 +90,82 @@ def _intent(state, config):
     return copy.deepcopy(value)
 
 
-def record(session, launch, bridge, manager, *, native):
+def restart_origin(state, ordinal, before, bridge, *, native):
+    """Bind a declared warm restart to the immediately preceding certified game."""
+    from .restart_budget import verify
+    try:
+        frozen = verify(state)
+    except ValueError as error:
+        raise Refused(str(error)) from error
+    _require(type(ordinal) is int and 0 < ordinal <= frozen['maximum'] and
+             state.get('activeScenarioStep') == frozen['slots'][ordinal - 1],
+             'Original VR restart slot unavailable')
+    original = state.get('launchLineage') or {}
+    prior = original
+    if ordinal > 1:
+        history = state.get('gameRestartHistory', [])
+        _require(len(history) >= ordinal - 1 and history[ordinal - 2].get('ordinal') == ordinal - 1 and
+                 history[ordinal - 2].get('completed') is True, 'Previous VR restart was not completed')
+        prior = history[ordinal - 2].get('launchLineage') or {}
+    _require(prior.get('status') == 'admitted' and prior.get('runId') == state.get('id') and
+             prior.get('configuration') == _configuration(state) and
+             _same(prior.get('certificate', {}).get('proof', {}).get('game'), before),
+             'Preceding certified VR game unavailable')
+    manager = original.get('manager')
+    context = _context(bridge['session'], bridge['ping'])
+    _require(context == original.get('context') == prior.get('context') and
+             _same(prior.get('manager'), manager) and native.identity(manager['pid']) == manager,
+             'VR restart Bridge boot, manager or test profile changed')
+    return prior
+
+
+def _scope(state, restart):
+    if not restart:
+        _require(state.get('ownedGameRestartCount', 0) == 0, 'Initial launch scope is no longer active')
+        return state
+    transition = state.get('gameRestartTransition') or {}
+    ordinal = transition.get('ordinal')
+    _require(type(ordinal) is int and ordinal > 0 and state.get('ownedGameRestartCount') == ordinal and
+             transition.get('stage') == 'launching' and transition.get('completed') is False and
+             transition.get('launchPhase') == state.get('phase') and
+             transition.get('launchPhaseDeadline') == state.get('deadline'), 'VR restart launch scope changed')
+    return transition
+
+
+def recovery_uncertainty(state):
+    """Require the exact cold/warm receipt before shutting down shared state."""
+    restart = state.get('gameRestartTransition') or {}
+    scopes = [(state.get('vrSkseDispatch'), state.get('launchLineage'), False),
+              (restart.get('skseDispatch'), restart.get('launchLineage'), True)]
+    for dispatch, lineage, warm in scopes:
+        if not isinstance(dispatch, dict) or dispatch.get('outcome') == 'not-sent':
+            continue
+        recorded_loader = (isinstance(lineage, dict) and lineage.get('schemaVersion') == 1 and
+                           lineage.get('runId') == state.get('id') and lineage.get('status') in ('recorded', 'admitted') and
+                           isinstance(lineage.get('loader'), dict) and
+                           any(row.get('role') == 'loader' and row.get('identity') == lineage['loader']
+                               for row in state.get('owned', [])))
+        ordinal = restart.get('ordinal')
+        if warm:
+            recorded_loader = (recorded_loader and dispatch.get('outcome') == 'response-observed' and
+                               type(ordinal) is int and ordinal > 0 and ordinal == state.get('ownedGameRestartCount') and
+                               ordinal == dispatch.get('ordinal') == lineage.get('restartOrdinal') and
+                               dispatch.get('at') == lineage.get('intent', {}).get('at') and
+                               lineage.get('previousLaunchKey') and
+                               lineage['previousLaunchKey'] == restart.get('previousLaunchKey'))
+        if not recorded_loader:
+            uncertainty = {'outcome': dispatch.get('outcome'), 'restorationDeferred': True}
+            if warm:
+                uncertainty['restartOrdinal'] = ordinal
+            return uncertainty
+    return None
+
+
+def record(session, launch, bridge, manager, *, native, restart=False):
     """Freeze one observed /run reply and {'session': ..., 'ping': ...} context."""
     state = session.state
-    _require('launchLineage' not in state, 'Launch lineage cannot be recorded twice')
+    scope = _scope(state, restart)
+    _require('launchLineage' not in scope, 'Launch lineage cannot be recorded twice')
     cfg = _configuration(state)
     intent = _intent(state, cfg)
     _require(type(bridge) is dict and set(bridge) == {'session', 'ping'}, 'Explicit Bridge session/ping replies required')
@@ -119,12 +190,24 @@ def record(session, launch, bridge, manager, *, native):
     key = launch.get('key')
     _require(type(key) is str and re.fullmatch(re.escape(context['serverBootId']) + r':p[1-9][0-9]*', key),
              'Exact retained launch key unavailable')
+    if restart:
+        prior = restart_origin(state, scope['ordinal'], scope['beforeGame'], bridge, native=native)
+        dispatch = scope.get('skseDispatch') or {}
+        previous_keys = [state['launchLineage']['key']]
+        previous_keys.extend(row['launchLineage']['key'] for row in state['gameRestartHistory'][:-1])
+        _require(prior['key'] == scope.get('previousLaunchKey') and key not in previous_keys and
+                 dispatch.get('outcome') == 'response-observed' and dispatch.get('ordinal') == scope['ordinal'] and
+                 dispatch.get('at') == intent['at'], 'Fresh VR restart receipt does not match its reserved dispatch')
     process = launch.get('process')
     loader = _process(process)
     _require(type(launch.get('pid')) is int and launch['pid'] == loader['pid'] and
              process.get('role') == 'loader' and process.get('evidence') == 'startApplicationHandle' and
              _path(loader['path']) == _path(str(PureWindowsPath(cfg['game']) / 'sksevr_loader.exe')),
              'Exact SKSE loader handle receipt unavailable')
+    if restart:
+        closed = scope['previousClosed']
+        _require(loader['birth'] >= max(closed['process']['exitTime'], closed['gameChildren'][0]['exitTime']),
+                 'Restart loader predates the preceding VR process exits')
     current = native.identity(loader['pid'])
     _require(current is None or _same(current, loader), 'Loader PID reused or identity differs')
     born = loader['birth'] / 10_000_000 - 11_644_473_600
@@ -133,15 +216,28 @@ def record(session, launch, bridge, manager, *, native):
     value = {'schemaVersion': 1, 'status': 'recorded', 'runId': state['id'], 'configuration': cfg,
              'intent': intent, 'context': context, 'manager': copy.deepcopy(manager),
              'loader': copy.deepcopy(loader), 'key': key, 'polls': 0}
+    if restart:
+        value.update(restartOrdinal=scope['ordinal'], previousLaunchKey=prior['key'])
     with session.lock:
-        _require('launchLineage' not in state and _configuration(state) == cfg and _intent(state, cfg) == intent,
+        _require(_scope(state, restart) is scope and 'launchLineage' not in scope and
+                 _configuration(state) == cfg and _intent(state, cfg) == intent,
                  'Launch authority changed before recording')
         prior = [row for row in state.get('owned', []) if row.get('identity', {}).get('pid') == loader['pid']]
+        if restart:
+            # Historic dead identities may use the same PID, but a previously
+            # registered exact loader can never acknowledge a new dispatch.
+            _require(not any(_same(row['identity'], loader) or row['role'] not in ('game', 'loader') for row in prior),
+                     'VR restart reused an owned process identity')
+            prior = []
         _require(not prior or len(prior) == 1 and prior[0].get('role') == 'loader' and
                  _same(prior[0]['identity'], loader), 'Conflicting owned loader identity')
         if not prior:
             state.setdefault('owned', []).append({'role': 'loader', 'identity': copy.deepcopy(loader)})
-        state['launchLineage'] = value
+        if restart:
+            from .restart_budget import update
+            update(state, launchLineage=value)
+        else:
+            state['launchLineage'] = value
         session.save()
     session.log('launch-lineage-recorded', loader=loader, key=key, context=context)
     return copy.deepcopy(value)
@@ -165,16 +261,38 @@ def _closed(row, boot):
                  ident['birth'] <= child['exitTime'] < 2**64, 'Another retained game child is unresolved')
 
 
-def _candidate(record, reply):
-    _require(type(reply) is dict and reply.get('serverBootId') == record['context']['serverBootId'],
+def closed_restart_origin(prior, reply):
+    boot, key = prior['context']['serverBootId'], prior['key']
+    rows, row = _registry(reply, boot, key)
+    for entry in rows:
+        _closed(entry, boot)
+    children = row['gameChildren']
+    preceding = prior['certificate']['proof']
+    _require(_same(_process(row['process']), prior['loader']) and
+             row['process']['exitTime'] == preceding['loaderExitTime'] and len(children) == 1 and
+             children[0].get('role') == 'game' and children[0].get('parentPid') == preceding['parentPid'] and
+             _same(_process(children[0]), preceding['game']),
+             'Preceding retained VR process identities changed')
+    return copy.deepcopy(row)
+
+
+def _registry(reply, boot, key):
+    _require(type(reply) is dict and reply.get('serverBootId') == boot,
              'Retained launch Bridge boot changed')
     rows = reply.get('procs')
     _require(type(rows) is list and 1 <= len(rows) <= 128 and all(type(row) is dict for row in rows),
              'Retained launch registry unavailable or excessive')
     keys = [row.get('key') for row in rows]
-    _require(all(type(key) is str for key in keys) and len(set(keys)) == len(keys) and keys.count(record['key']) == 1,
+    _require(all(type(value) is str for value in keys) and len(set(keys)) == len(keys) and keys.count(key) == 1,
              'Exact retained launch key is missing or ambiguous')
-    row = rows[keys.index(record['key'])]
+    return rows, rows[keys.index(key)]
+
+
+def _candidate(record, reply):
+    rows, row = _registry(reply, record['context']['serverBootId'], record['key'])
+    if 'previousLaunchKey' in record:
+        _require(any(item['key'] == record['previousLaunchKey'] for item in rows),
+                 'Preceding VR launch disappeared from the retained registry')
     for other in rows:
         if other is not row:
             _closed(other, record['context']['serverBootId'])
@@ -226,7 +344,8 @@ def _inventory(rows, proof, game, parent):
                  'Malformed complete native process inventory')
         _require(row['pid'] not in pids, 'Duplicate PID in native process inventory')
         pids.add(row['pid'])
-    _require(parent is None and proof['parentPid'] not in pids, 'Certified loader is live, reused or unresolved')
+    _require((parent is None or _same(parent, proof['loader'])) and proof['parentPid'] not in pids,
+             'Certified loader is live, reused or unresolved')
     _require(_same(game, proof['game']), 'Current native game identity differs from the certificate')
     games = [row for row in rows if row['name'].casefold() in GAMES]
     _require(len(games) == 1 and games[0]['pid'] == game['pid'] and
@@ -234,24 +353,26 @@ def _inventory(rows, proof, game, parent):
              'Foreign/ambiguous game or direct native parent differs')
 
 
-def observe(session, token, deadline, *, request, native):
+def observe(session, token, deadline, *, request, native, restart=False):
     """One bounded read attempt; return admitted identity, or None for known pending."""
     state = session.state
-    record = state.get('launchLineage')
+    scope = _scope(state, restart)
+    record = scope.get('launchLineage')
     _require(type(record) is dict and record.get('status') == 'recorded' and
              record.get('runId') == state.get('id'), 'Original recorded launch binding unavailable')
     _require(getattr(session, 'heartbeat_thread_id', None) != threading.get_ident(),
              'Loader binding cannot run on the heartbeat thread')
     cfg = record['configuration']
     def authority():
-        _require(state.get('phase') == 'wait-devbench' and not state.get('game') and
-                 not any(row.get('role') == 'game' for row in state.get('owned', [])) and
+        _require(_scope(state, restart) is scope and (restart or state.get('phase') == 'wait-devbench') and
+                 not state.get('game') and (restart or not any(row.get('role') == 'game' for row in state.get('owned', []))) and
                  _configuration(state) == cfg and _intent(state, cfg) == record['intent'] and
-                 state.get('launchLineage') is record,
+                 scope.get('launchLineage') is record,
                  'Original run/phase/launch authority changed')
         loaders = [row['identity'] for row in state.get('owned', []) if row.get('role') == 'loader']
         managers = [row['identity'] for row in state.get('owned', []) if row.get('role') == 'mo2']
-        _require(len(loaders) == 1 and _same(loaders[0], record['loader']), 'Original owned loader authority changed')
+        _require((restart or len(loaders) == 1) and sum(_same(loader, record['loader']) for loader in loaders) == 1,
+                 'Original owned loader authority changed')
         if cfg['managerMode'] == 'borrowed':
             _require(not managers and _same(state.get('borrowedMO2'), record['manager']),
                      'Original borrowed manager authority changed')
@@ -264,8 +385,9 @@ def observe(session, token, deadline, *, request, native):
              type(state.get('deadline')) in (int, float) and math.isfinite(state['deadline']) and state['deadline'] > wall,
              'Original launch wait deadline unavailable')
     if 'budget' not in record:
-        record['budget'] = {'phaseDeadlineWall': state['deadline'], 'endWall': min(state['deadline'], wall + 150),
-                            'endMonotonic': min(deadline, now + 150, now + state['deadline'] - wall)}
+        end_wall = min(state['deadline'], scope['expiresAt'] if restart else wall + 150, wall + 150)
+        record['budget'] = {'phaseDeadlineWall': state['deadline'], 'endWall': end_wall,
+                            'endMonotonic': min(deadline, now + end_wall - wall)}
     budget = record['budget']
     def remaining():
         authority()
@@ -301,20 +423,24 @@ def observe(session, token, deadline, *, request, native):
         game = native.identity(proof['game']['pid']); remaining()
         parent = native.identity(proof['parentPid']); remaining()
         _inventory(rows, proof, game, parent)
+        _require(native.alive(game), 'Certified Skyrim VR process exited during native observation')
         return {'rows': rows, 'game': game, 'parent': parent}
     initial_native = native_proof()
     final_raw = read('procs')
     _require(_candidate(record, final_raw) == proof, 'Retained child/lifetime certificate changed')
     _require(context() == before, 'Owned Bridge context changed before commit')
     final_native = native_proof()
+    _require(not any(row.get('role') == 'game' and _same(row['identity'], proof['game'])
+                     for row in state.get('owned', [])), 'Previously owned game cannot acknowledge a new VR launch')
     certificate = {'scope': 'exact original dead-loader direct child', 'proof': proof,
                    'context': before, 'firstRetainedProcs': first_raw, 'finalRetainedProcs': final_raw,
                    'initialNative': initial_native, 'finalNative': final_native, 'noRestartOrReplay': True}
     with session.lock:
         remaining()
+        parent = native.identity(proof['parentPid'])
         _require(native.identity(record['manager']['pid']) == record['manager'] and
-                 native.identity(proof['game']['pid']) == final_native['game'] and
-                 native.identity(proof['parentPid']) is None, 'Native launch authority changed before commit')
+                 native.alive(final_native['game']) and
+                 (parent is None or _same(parent, proof['loader'])), 'Native launch authority changed before commit')
         record.update(status='admitted', certificate=certificate)
         state.setdefault('owned', []).append({'role': 'game', 'identity': copy.deepcopy(final_native['game'])})
         state['game'] = copy.deepcopy(final_native['game'])

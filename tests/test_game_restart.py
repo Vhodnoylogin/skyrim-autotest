@@ -2,6 +2,7 @@ import copy
 import os
 from pathlib import Path
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -57,6 +58,7 @@ class RestartTests(unittest.TestCase):
     def backend(self, directory):
         state=self.state();state.pop('gameRestartTransition')
         state.update(testProfileName='Autotest-unit',launchIntents={})
+        state['game']['path'] = 'SkyrimSE.exe'
         step={'name':'restart','tool':'platform','args':{'operation':'input.perform',
               'request':{'action':'restart_game','saveTag':'fixture','scope':'owned-disposable-profile'}}}
         state['scenario']={'schemaVersion':1,'steps':[step]}
@@ -64,11 +66,11 @@ class RestartTests(unittest.TestCase):
         state['activeScenarioStep']=restart_budget.step_identity('steps',0,step)
         token=directory/'private-token';token.write_text('unit-only')
         runtime=directory/'runtime.json'
-        state['configuration'].update(bridge_token=str(token),bridge_port=8930,
+        state['configuration'].update(game_edition='se',bridge_token=str(token),bridge_port=8930,
                                        mods=str(directory/'mods'),game=str(directory),devbench_runtime_files=[str(runtime)])
         self.old_live=True;self.calls=[];self.segments=[]
-        new={'pid':19,'birth':2,'path':'SkyrimVR.exe'}
-        session=SimpleNamespace(state=state,save=lambda:None,log=lambda *a,**k:None,
+        new={'pid':19,'birth':2,'path':'SkyrimSE.exe'}
+        session=SimpleNamespace(state=state,lock=threading.RLock(),save=lambda:None,log=lambda *a,**k:None,
                                 collect=lambda segment=None:self.segments.append(segment),own=lambda *a:None)
         def discover():
             if not any(p['identity']==new for p in state['owned']):state['owned'].append({'role':'game','identity':new})
@@ -89,7 +91,7 @@ class RestartTests(unittest.TestCase):
         self.frames=iter([3,4])
         def request(port,route,body=None,**kwargs):
             self.calls.append((route,body))
-            if route=='ping':return {'profile':state['testProfileName'],'game':'SkyrimVR','modsPath':state['configuration']['mods']}
+            if route=='ping':return {'profile':state['testProfileName'],'game':'SkyrimSE','modsPath':state['configuration']['mods']}
             if route == 'run':
                 runtime.write_text('{"port":999}')
                 # Reserve elapsed synthetic startup time to keep this fixture
@@ -99,7 +101,7 @@ class RestartTests(unittest.TestCase):
                 os.utime(runtime, (fresh, fresh))
                 return {'started': True, 'pid': 18}
             if route == 'api/health':
-                return {'ok': True, 'pid': 19, 'port': 999, 'exe': 'SkyrimVR.exe', 'vr': True,
+                return {'ok': True, 'pid': 19, 'port': 999, 'exe': 'SkyrimSE.exe', 'vr': False,
                         'frame': next(self.frames)}
             raise AssertionError(route)
         return b,new,request
@@ -139,7 +141,7 @@ class RestartTests(unittest.TestCase):
             b,new,request=self.backend(Path(tmp))
             def stale(port,route,body=None,**kwargs):
                 if route == 'api/health':
-                    return {'ok': True, 'pid': 17, 'port': 999, 'exe': 'SkyrimVR.exe', 'vr': True, 'frame': 999}
+                    return {'ok': True, 'pid': 17, 'port': 999, 'exe': 'SkyrimSE.exe', 'vr': False, 'frame': 999}
                 return request(port,route,body,**kwargs)
             b.pause=lambda t:(_ for _ in ()).throw(TimeoutError('bounded stop'))
             with patch.object(native,'alive',side_effect=lambda i:self.old_live if i['pid']==17 else True), \
