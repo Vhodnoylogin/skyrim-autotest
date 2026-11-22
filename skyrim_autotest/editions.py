@@ -55,6 +55,8 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
     validate_hit_witness(scenario, configuration)
     from .se_motion import planned as validate_motion_hold
     validate_motion_hold(scenario, configuration)
+    from .se_look import planned as validate_gameplay_aim
+    validate_gameplay_aim(scenario, configuration)
     from .inspect_dependencies import planned as validate_inspect_dependencies
     validate_inspect_dependencies(scenario, configuration)
     if configuration.get('se_fixture_anchor') is not None:

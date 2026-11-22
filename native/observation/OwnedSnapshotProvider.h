@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <concepts>
 #include <cstdint>
 #include <exception>
 #include <future>
@@ -20,10 +21,15 @@ namespace autotest::observation {
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
-// A policy describes one read-only, argument-free SKSE snapshot. Its Sample
-// callback reads engine state only from the fenced main-thread task.
+// A policy describes one read-only SKSE snapshot. Policies with ParseTarget
+// admit one additional targetFormId and sample it inside the same fenced task.
 template <class Policy>
 class Provider {
+    static constexpr bool requiresTarget = requires(const Json& field, Json& reply, std::uint32_t target) {
+        { Policy::ParseTarget(field) } -> std::same_as<std::uint32_t>;
+        { Policy::Sample(reply, target) } -> std::same_as<const char*>;
+    };
+
 public:
     explicit Provider(const SKSE::TaskInterface* tasks = nullptr, DWORD gameThread = 0) :
         tasks_(tasks), gameThread_(gameThread) {}
@@ -78,7 +84,8 @@ public:
         }
         for (const auto& field : input.items()) {
             const auto& key = field.key();
-            if (key != "kind" && key != "action" && key != "timeoutMs" && key != "requestNonce") {
+            if (key != "kind" && key != "action" && key != "timeoutMs" && key != "requestNonce" &&
+                !(requiresTarget && key == "targetFormId")) {
                 return Failure(world, "invalid_request_key");
             }
         }
@@ -91,7 +98,7 @@ public:
             return Failure(world, "invalid_timeout");
         }
         const auto action = input.at("action").get<std::string>();
-        if (action == "capabilities" && !input.contains("requestNonce")) {
+        if (action == "capabilities" && !input.contains("requestNonce") && !input.contains("targetFormId")) {
             if ((world & active) == 0) {
                 return Failure(world, "world_unavailable");
             }
@@ -103,7 +110,13 @@ public:
         if (action != "snapshot" || !nonce.is_string() || !ValidNonce(nonce.get_ref<const std::string&>())) {
             return Failure(world, "invalid_snapshot_request");
         }
-        return Snapshot(world, std::chrono::milliseconds(timeoutMs), nonce.get<std::string>());
+        std::uint32_t target = 0;
+        if constexpr (requiresTarget) {
+            if (!input.contains("targetFormId") || !(target = Policy::ParseTarget(input.at("targetFormId")))) {
+                return Failure(world, "invalid_snapshot_target");
+            }
+        }
+        return Snapshot(world, std::chrono::milliseconds(timeoutMs), nonce.get<std::string>(), target);
     }
 
 private:
@@ -114,6 +127,7 @@ private:
         std::uint64_t world;
         Clock::time_point deadline;
         std::string nonce;
+        std::uint32_t target = 0;
     };
 
     static bool ValidNonce(std::string_view value)
@@ -162,7 +176,13 @@ private:
         if (reply.at("ok") != true) {
             return Failure(world, "process_identity_unavailable");
         }
-        if (const auto* error = Policy::Sample(reply)) {
+        const char* error = nullptr;
+        if constexpr (requiresTarget) {
+            error = Policy::Sample(reply, request.target);
+        } else {
+            error = Policy::Sample(reply);
+        }
+        if (error) {
             return Failure(world, error);
         }
         const auto observed = Clock::now();
@@ -178,7 +198,7 @@ private:
         return reply;
     }
 
-    Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::string nonce)
+    Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::string nonce, std::uint32_t target)
     {
         if ((world & active) == 0) {
             return Failure(world, "world_unavailable");
@@ -189,7 +209,7 @@ private:
         if (!tasks_) {
             return Failure(world, "skse_tasks_unavailable");
         }
-        auto request = std::make_shared<Request>(Request{{}, world, Clock::now() + timeout, std::move(nonce)});
+        auto request = std::make_shared<Request>(Request{{}, world, Clock::now() + timeout, std::move(nonce), target});
         auto future = request->response.get_future();
         {
             std::scoped_lock lock(pendingMutex_);

@@ -714,3 +714,37 @@ intermediate DLL from the pinned upstream archive, only with no owned processes,
 launch intents, game or hardware frame and a hash-matching archive/member. All
 ordinary snapshot, client identity/module, graceful shutdown and restoration
 guards remain enforced; arbitrary driver bytes cannot authorize client shutdown.
+
+## Aiming the SE gameplay camera
+
+`se-gameplay look-at-fixture` uses the regular first-person camera and
+requires `referenceTag`, a unique `actionId` and `maxPulses` from 3 through 32.
+The executor calibrates each relative mouse axis with a small native
+input-poll pulse and fresh observed camera movement. It steers in bounded
+increments and requires two fresh native crosshair samples of the same
+target handle. A target whose crosshair is already verified needs no turn.
+
+For a full path from placement to ordinary pickup, use the
+[off-axis QASmoke candidate](../skyrim_autotest/examples/se-aim-pickup.scenario.json).
+The fixture can set `yawOffsetDegrees` and `pitchOffsetDegrees` within
+the validated placement bounds. `pickup` with `nativeAim:true` rechecks
+the actual crosshair and requested fixture incarnation before the mapped
+Activate pulse. The inventory delta and world reference readback establish
+the acquisition.
+
+Use the [combined DevBench 1.36 recipe](devbench-136-se-combined.md) and
+build `AutotestSELookObserver.dll` from `native/observation/SELookObserver.cpp`
+using the [standalone observer build recipe](owned-snapshot-example.md).
+Use target name `AutotestSELookObserver` and keep its neighboring headers.
+Pin both actual DLLs as `se_look.devbenchSha256` and
+`se_look.observerSha256` in the SE operator configuration. This candidate
+uses Skyrim SE 1.7.104.0. Movement, hit and aim witnesses in one profile
+must select the same DevBench binary. Stage the independent observer through
+the standard profile and plugin pins.
+
+The target bound is a steering measurement. Occlusion or a competing
+reference can prevent selection, in which case the step preserves the
+observations and stops within its budget. Inspect `seLookAttempts` for
+each input and observed response, and the native observer nonce and scope
+in the original journal. Live camera response and pickup with these exact
+DLLs need independent gameplay qualification.

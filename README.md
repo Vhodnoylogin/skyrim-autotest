@@ -81,6 +81,9 @@ readback builds offline; actual render/provider qualification is still required.
 The [SE locomotion observer](docs/se-locomotion.md) supplies raw player movement,
 swimming, position and pause samples through the read-only DevBench extension
 ABI. It supports the exact flat 1.7.104.0 runtime and needs in-game qualification.
+The [SE gameplay aim candidate](docs/platform.md#aiming-the-se-gameplay-camera)
+uses ordinary relative input, independent camera measurements and exact
+crosshair identities for an off-axis pickup.
 Do not treat these source capabilities as a ready photography platform.
 
 A standalone Windows executor for bounded Skyrim SE and VR functional tests. It owns an

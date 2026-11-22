@@ -63,6 +63,11 @@ def planned(scenario, configuration):
         for name, sha in staged_pins(configuration['se_motion']).items():
             if name in pins and pins[name] != sha:
                 raise ValueError('Inspect dependency pin conflicts with the SE movement hold pin: ' + name)
+    if 'se_look' in configuration:
+        from .se_look import staged_pins
+        for name, sha in staged_pins(configuration['se_look']).items():
+            if name in pins and pins[name] != sha:
+                raise ValueError('Inspect dependency pin conflicts with the SE gameplay aim pin: ' + name)
 
 
 def _context(state, dependencies):

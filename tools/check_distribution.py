@@ -98,6 +98,11 @@ def main():
     verify('portable-se-movement-hold-scenario',
            [sys.executable, str(portable/'run.py'), '--config', str(se_config), 'config-check',
             '--scenario', str(se_config.with_name('se-movement-hold.scenario.json'))])
+    se_value['se_look'] = {'devbenchSha256': 'a' * 64, 'observerSha256': 'c' * 64}
+    se_config.write_text(json.dumps(se_value), encoding='utf-8')
+    verify('portable-se-aim-pickup-scenario',
+           [sys.executable, str(portable/'run.py'), '--config', str(se_config), 'config-check',
+            '--scenario', str(se_config.with_name('se-aim-pickup.scenario.json'))])
     kit = work / 'agent-kit'
     with zipfile.ZipFile(next(dist.glob('*-agent-kit.zip'))) as archive:
         archive.extractall(kit)

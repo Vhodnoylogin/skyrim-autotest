@@ -6,9 +6,11 @@ from tools import apply_devbench_136_se_combined as recipe
 
 
 TOOLS = b'#include "Tools.h"\n\n{\n\t\tRegisterInputTool(a_registry, a_events);\n}\n'
-MAIN = (b'#include "GameEvents.h"\n\n'
+MAIN = (b'#include "GameEvents.h"\n#include "KeyboardInput.h"\n\n'
         b'\tvoid OnMessage(SKSE::MessagingInterface::Message* a_msg)\n\t{\n'
-        b'\t\tif (!a_msg)\n\t\t\treturn;\n\t\tdvb::OnSKSEMessage(a_msg->type);\n\t}\n\n'
+        b'\t\tif (!a_msg)\n\t\t\treturn;\n\t\tdvb::OnSKSEMessage(a_msg->type);\n'
+        b'\t\tif (a_msg->type == SKSE::MessagingInterface::kPostLoadGame)\n'
+        b'\t\t\tdvb::FreeCamera::EndLoad();\n\t}\n\n'
         b'SKSEPluginLoad(const SKSE::LoadInterface* a_skse)\n{\n\tSKSE::Init(a_skse);\n\tInitLogging();\n}\n')
 
 
@@ -29,6 +31,8 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(main.count(b'dvb::OnSKSEMessage(a_msg->type);'), 1)
         self.assertEqual(main.count(b'dvb::NPCPersistence::OnSKSEMessage(a_msg);'), 1)
         self.assertEqual(main.count(b'dvb::EngineHitWitness::OnMessage(a_msg);'), 1)
+        self.assertEqual(main.count(b'#include "SEGameplayLook.h"'), 1)
+        self.assertEqual(main.count(b'dvb::SEGameplayLook::Lifecycle(a_msg->type);'), 1)
         self.assertIn(b'return;\n\t\tif (!REL::Module::IsVR()) {\n'
                       b'\t\t\tdvb::EngineHitWitness::OnMessage(a_msg);\n'
                       b'\t\t\tdvb::NPCPersistence::OnSKSEMessage(a_msg);', main)

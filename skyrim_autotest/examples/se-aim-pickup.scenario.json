@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "name": "SE gameplay camera aims at an off-axis dagger and picks it up",
+  "cell": "QASmoke",
+  "startMode": "new-game",
+  "steps": [
+    {
+      "name": "Place one disposable dagger away from the starting crosshair",
+      "tool": "platform",
+      "timeout": 35,
+      "args": {"operation": "object.perform", "request": {
+        "domain": "se-gameplay", "action": "create-pickup-fixture", "referenceTag": "aim-dagger",
+        "item": {"plugin": "Skyrim.esm", "localId": "01397E", "type": "WEAP"},
+        "distanceGameUnits": 90, "yawOffsetDegrees": 23, "pitchOffsetDegrees": 11
+      }},
+      "assert": [{"path": "fixture.created", "equals": true}]
+    },
+    {
+      "name": "Turn the first-person camera to the exact dagger",
+      "tool": "platform",
+      "timeout": 55,
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "look-at-fixture", "referenceTag": "aim-dagger",
+        "actionId": "aim-at-off-axis-dagger", "maxPulses": 24
+      }},
+      "assert": [
+        {"path": "aim.selected", "equals": true},
+        {"path": "pulses.0.status", "equals": "observed"}
+      ]
+    },
+    {
+      "name": "Use mapped Activate and observe the original dagger enter inventory",
+      "tool": "platform",
+      "timeout": 30,
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "pickup", "referenceTag": "aim-dagger", "nativeAim": true
+      }},
+      "assert": [{"path": "pickup.quantityDeltaItems", "equals": 1}]
+    }
+  ]
+}

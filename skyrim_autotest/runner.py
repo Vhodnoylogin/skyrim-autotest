@@ -1695,7 +1695,8 @@ class Session:
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
-            'seMotionCapability', 'seMotionAttempts', 'seInventoryActions', 'vrDriverQualification',
+            'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
+            'seInventoryActions', 'vrDriverQualification',
             'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired')
             if key in self.state)
         if outcomes is not None:
@@ -2167,6 +2168,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             qualify_engine_hit(session, scenario)
             from .se_motion import qualify_scenario as qualify_motion_hold
             qualify_motion_hold(session, scenario)
+            from .se_look import qualify_scenario as qualify_gameplay_aim
+            qualify_gameplay_aim(session, scenario)
             from .vr_control import qualify_probe as qualify_vr_driver
             qualify_vr_driver(session, scenario)
             if photo_operations:

@@ -17,7 +17,7 @@ from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block
 DOMAIN = 'se-gameplay'
 INVENTORY_EQUIPMENT_ACTIONS = frozenset(('inventory-equip-selected', 'inventory-unequip-selected'))
 INVENTORY_ACTIVATIONS = INVENTORY_EQUIPMENT_ACTIONS | {'inventory-consume-selected'}
-ACTIONS = frozenset(('move', 'move-hold', 'inventory-open', 'inventory-close', 'pickup', 'equip',
+ACTIONS = frozenset(('move', 'move-hold', 'look-at-fixture', 'inventory-open', 'inventory-close', 'pickup', 'equip',
                      'inventory-navigate-skyui', 'unequip', 'weapon-draw',
                      'weapon-sheathe', 'attack',
                      'create-pickup-fixture', 'create-combat-fixture')) | INVENTORY_ACTIVATIONS
@@ -58,6 +58,7 @@ def validate(operation, request):
     fields = {
         'move': {'direction', 'durationSeconds'},
         'move-hold': {'actionId', 'direction', 'durationSeconds', 'locomotion', 'minimumTravelGameUnits'},
+        'look-at-fixture': {'actionId', 'referenceTag', 'maxPulses'},
         'inventory-navigate-skyui': {'itemFormId', 'actionId', 'categoryFlag', 'maxInputs'},
         'pickup': {'referenceTag'}, 'equip': {'referenceTag', 'mechanism'},
         'unequip': {'referenceTag', 'mechanism'}, 'attack': {'actorTag', 'durationSeconds'},
@@ -78,6 +79,12 @@ def validate(operation, request):
         if request['requireEngineHit'] is not True:
             raise ValueError('Engine hit confirmation requires requireEngineHit:true')
         fields.add('requireEngineHit')
+    if action == 'pickup' and 'nativeAim' in request:
+        if request['nativeAim'] is not True:
+            raise ValueError('Native pickup aim requires nativeAim:true')
+        fields.add('nativeAim')
+    if action == 'create-pickup-fixture':
+        fields |= set(request) & {'yawOffsetDegrees', 'pitchOffsetDegrees'}
     if set(request) != {'domain', 'action'} | fields:
         raise ValueError('Unsupported/missing SE gameplay request fields')
     for name in ('referenceTag', 'actorTag', 'actionId'):
@@ -88,6 +95,8 @@ def validate(operation, request):
     if action == 'move-hold':
         from .se_motion import validate_request
         validate_request(request)
+    if action == 'look-at-fixture' and (type(request['maxPulses']) is not int or not 3 <= request['maxPulses'] <= 32):
+        raise ValueError('SE fixture aim requires maxPulses in [3, 32]')
     if action == 'attack': bounded(request['durationSeconds'], .01, .15)
     if action in ('equip', 'unequip') and request['mechanism'] != 'papyrus-native':
         raise ValueError('Equipment requires the explicit papyrus-native mechanism')
@@ -98,7 +107,10 @@ def validate(operation, request):
         from .skyui_navigation import validate_target
         validate_target(request)
     if action == 'create-pickup-fixture':
-        _selector(request['item'], True); bounded(request['distanceGameUnits'], 50, 120)
+        _selector(request['item'], True)
+        bounded(request['distanceGameUnits'], 50, 120)
+        bounded(request.get('yawOffsetDegrees', 0), -60, 60)
+        bounded(request.get('pitchOffsetDegrees', 0), -25, 25)
     if action == 'create-combat-fixture':
         _selector(request['base']); bounded(request['distanceGameUnits'], 60, 100)
     return True
@@ -295,7 +307,7 @@ def _verify_keyboard_tap(receipt, code, owner, action):
         raise ValueError('Native input completion/release unavailable; never replay')
 
 
-def _tap(b, control, seconds=.05, *, inventory=False, target=None, dispatch=None):
+def _tap(b, control, seconds=.05, *, inventory=False, target=None, dispatch=None, target_guard=None):
     """Use observed control mapping and native game queue; no desktop input."""
     _guard(b)
     keyboard = _keyboard_capabilities(b, 'tap')
@@ -314,7 +326,10 @@ def _tap(b, control, seconds=.05, *, inventory=False, target=None, dispatch=None
     # current menus and target after those roundtrips, immediately before input.
     if _ready(b, inventory)[1] is not inventory:
         raise ValueError('Inventory state changed before the native input pulse')
-    if target is not None: _crosshair(b, target)
+    if target_guard is not None:
+        target_guard()
+    elif target is not None:
+        _crosshair(b, target)
     _guard(b)
     # The optional witness arms its capture at the input boundary.
     receipt = b.call('input', args) if dispatch is None else dispatch(args)
@@ -486,6 +501,8 @@ def _create(b, request):
             camera = _wait(b, lambda: b.call('camera', {'action': 'get'}), lambda r: r.get('pov') == 'first' and r.get('freeCam') is False)
             row['steps']['setPov'] = 'returned'; b.s.save()
         eye = [bounded(camera.get('cam' + axis), -1e7, 1e7) for axis in 'XYZ']
+        yaw += math.radians(request.get('yawOffsetDegrees', 0))
+        pitch -= math.radians(request.get('pitchOffsetDegrees', 0))
         destination = [eye[0] + math.sin(yaw) * math.cos(pitch) * distance,
                        eye[1] + math.cos(yaw) * math.cos(pitch) * distance,
                        eye[2] - math.sin(pitch) * distance]
@@ -541,6 +558,9 @@ def perform(b, request):
     if action == 'move-hold':
         from . import se_motion
         return se_motion.perform(b, request)
+    if action == 'look-at-fixture':
+        from . import se_look
+        return se_look.perform(b, request)
     if action == 'inventory-consume-selected':
         from .inventory_actions import consume_selected
         return consume_selected(b, request)
@@ -582,9 +602,21 @@ def perform(b, request):
         row = _entry(b, request['referenceTag'], 'pickup')
         before = _item_count(_inventory(b), row['base'])
         _ref(b, row['reference'])
-        _crosshair(b, row['reference'])
+        target_guard = None
+        if request.get('nativeAim'):
+            from .se_look import require_selection
+
+            def target_guard():
+                return require_selection(b, row)
+
+            target_guard()
+        else:
+            _crosshair(b, row['reference'])
         row['pickupAttempted'] = True; row['status'] = 'pickup-intent'; b.s.save()
-        receipt = _tap(b, 'Activate', target=row['reference'])
+        if target_guard is None:
+            receipt = _tap(b, 'Activate', target=row['reference'])
+        else:
+            receipt = _tap(b, 'Activate', target_guard=target_guard)
         inventory = _wait(b, lambda: _inventory(b), lambda inv: _item_count(inv, row['base']) != before)
         after = _item_count(inventory, row['base'])
         if after - before != 1: raise ValueError('Pickup did not produce the exact actual inventory delta1')

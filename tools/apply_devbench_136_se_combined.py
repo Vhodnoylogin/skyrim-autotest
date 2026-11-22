@@ -9,11 +9,13 @@ if __package__:
     from . import apply_devbench_136_hit_witness as hit
     from . import apply_devbench_136_inventory_menu as inventory
     from . import devbench_136_papyrus_text as papyrus_text
+    from . import devbench_136_se_look as look
 else:
     import apply_devbench_136_arraydecode as decoder
     import apply_devbench_136_hit_witness as hit
     import apply_devbench_136_inventory_menu as inventory
     import devbench_136_papyrus_text as papyrus_text
+    import devbench_136_se_look as look
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +84,7 @@ def _decoder_inputs(source):
 
 def _combined_core(tools, main):
     return (hit._patch(tools, tools, TOOLS_EDITS, 'Tools.cpp'),
-            hit._patch(main, main, (*hit.MAIN_EDITS, *MAIN_EDITS), 'main.cpp'))
+            hit._patch(main, main, (*hit.MAIN_EDITS, *MAIN_EDITS, *look.MAIN_EDITS), 'main.cpp'))
 
 
 def prepare(path):
@@ -96,10 +98,10 @@ def prepare(path):
             raise ValueError('Native source escapes the checkout: ' + target.name)
         inputs[target] = target.read_bytes()
     outputs[keyboard] = inventory._patch(inputs[keyboard], _stock(source, 'src/KeyboardInput.cpp'),
-                                         inventory.KEYBOARD_EDITS, keyboard.name)
+                                         (*inventory.KEYBOARD_EDITS, *look.KEYBOARD_EDITS), keyboard.name)
     outputs[papyrus] = papyrus_text.transform(inputs[papyrus])
     outputs[source / 'src/PapyrusText.h'] = papyrus_text.header_bytes()
-    for name in (*INVENTORY_SOURCE, *NPC_SOURCE):
+    for name in (*INVENTORY_SOURCE, *NPC_SOURCE, look.HEADER):
         owned = ROOT / 'native/devbench' / name
         if owned.is_symlink() or not owned.is_file():
             raise ValueError('Owned native source unavailable: ' + name)
@@ -113,7 +115,7 @@ def prepare(path):
     return source, inputs, outputs, receipt, {
         'schemaVersion': 1, 'composition': 'devbench-136-se-combined', 'source': str(source),
         'devBenchCommit': hit.DEV_BENCH, 'submodules': hit.SUBMODULES, 'npcSourceBase': NPC_BASE,
-        'features': ['npc_persistence', 'inventory_menu', 'input.tapUi', 'input.fencedHold', 'engine_hits',
+        'features': ['npc_persistence', 'inventory_menu', 'input.tapUi', 'input.fencedHold', 'se_look_input', 'engine_hits',
                      'papyrus.Game.GetGameSettingString.utf8'],
         'buildPerformed': False, 'gameValidated': False, 'installedFilesChanged': False,
         'decoderSha256': decoder_hashes,
