@@ -91,8 +91,8 @@ def _qualify(backend, world, hours):
     backend.s.log('game-wait-capability', **state['gameWaitCapability'])
 
 
-def qualify_scenario(session, scenario):
-    hours = []
+def planned_hours(scenario):
+    hours, action_ids = [], set()
     for section in ('steps', 'postSteps'):
         for step in scenario.get(section) or ():
             if step.get('tool') != 'platform':
@@ -101,7 +101,19 @@ def qualify_scenario(session, scenario):
             request = args.get('request', {})
             if request.get('action') == ACTION:
                 validate(args.get('operation'), request)
+                kind = scenario.get('kind')
+                if ((section == 'postSteps' and kind != 'vr-hand-probe') or
+                        (section == 'steps' and kind in ('vr-hand-probe', 'vr-mobility-probe'))):
+                    raise ValueError('Game wait was placed in a section the selected scenario does not execute')
+                if request['actionId'] in action_ids:
+                    raise ValueError('Game wait action IDs must be unique throughout the scenario')
+                action_ids.add(request['actionId'])
                 hours.append(request['hours'])
+    return hours
+
+
+def qualify_scenario(session, scenario):
+    hours = planned_hours(scenario)
     if not hours:
         return
     from .platform import Backend

@@ -406,8 +406,8 @@ class GameWaitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'registered DevBench bounds'): self.perform()
         self.assertFalse(self.transport.waits)
 
-    def test_qualification_reads_both_scenario_sections_and_reports_unavailable(self):
-        scenario = {'steps': [read_step('calendar')], 'postSteps': [wait_step()]}
+    def test_qualification_reads_executable_post_steps_and_reports_unavailable(self):
+        scenario = {'kind': 'vr-hand-probe', 'postSteps': [read_step('calendar'), wait_step()]}
         game_wait.qualify_scenario(self.session, scenario)
         admitted = self.session.state['gameWaitCapability']['hours']
         self.assertEqual((admitted['minimum'], admitted['maximum']), (1, 100000))
@@ -419,6 +419,14 @@ class GameWaitTests(unittest.TestCase):
             game_wait.qualify_scenario(self.session, scenario)
         self.assertTrue(any(event == 'game-wait-capability-refused' for event, _ in self.session.logs))
         self.assertFalse(self.transport.waits)
+
+    def test_offline_plan_rejects_duplicate_ids_and_ignored_sections(self):
+        from skyrim_autotest.editions import validate_scenario
+        configuration = {'game_edition': 'se'}
+        with self.assertRaisesRegex(ValueError, 'IDs must be unique'):
+            validate_scenario(configuration, {'steps': [wait_step(), wait_step()]}, 'none', 'devbench')
+        with self.assertRaisesRegex(ValueError, 'scenario does not execute'):
+            validate_scenario(configuration, {'kind': 'vr-hand-probe', 'steps': [wait_step()]}, 'none', 'devbench')
 
 
 if __name__ == '__main__':

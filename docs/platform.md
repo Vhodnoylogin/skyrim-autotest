@@ -270,6 +270,8 @@ unavailable. An unchanged elapsed-days reading cannot pass a wait.
 
 To read the calendar independently use `world.read` with
 `{"observation":"game.calendar"}`. Two waits use two distinct action IDs.
+Duplicate IDs and steps outside the executable scenario section are rejected
+before setup.
 Retain `wait.before.daysPassed` and `wait.after.daysPassed` for each. This
 proves measured calendar passage for the controlled wait. A mod test still
 needs its own observables for activity, updates and the effect being tested.
