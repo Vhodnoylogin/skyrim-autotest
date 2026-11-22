@@ -1,0 +1,250 @@
+#pragma once
+
+#include "DevBenchAPI.h"
+
+#include <Windows.h>
+#include <nlohmann/json.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <exception>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace autotest::observation {
+using Json = nlohmann::json;
+using Clock = std::chrono::steady_clock;
+
+// A policy describes one read-only, argument-free SKSE snapshot. Its Sample
+// callback reads engine state only from the fenced main-thread task.
+template <class Policy>
+class Provider {
+public:
+    explicit Provider(const SKSE::TaskInterface* tasks = nullptr, DWORD gameThread = 0) :
+        tasks_(tasks), gameThread_(gameThread) {}
+
+    bool Initialize(const SKSE::LoadInterface* load)
+    {
+        SKSE::Init(load);
+        tasks_ = SKSE::GetTaskInterface();
+        return tasks_ != nullptr;
+    }
+
+    void OnMessage(SKSE::MessagingInterface::Message* message)
+    {
+        if (!message) {
+            return;
+        }
+        switch (message->type) {
+        case SKSE::MessagingInterface::kDataLoaded:
+            Register();
+            break;
+        case SKSE::MessagingInterface::kPreLoadGame:
+            Transition(false);
+            break;
+        case SKSE::MessagingInterface::kPostLoadGame:
+            Transition(message->data != nullptr);
+            break;
+        case SKSE::MessagingInterface::kNewGame:
+            Transition(true);
+            break;
+        }
+    }
+
+    static void Handle(void* user, const char* args, void* sink, DevBenchAPI::WriteFn write)
+    {
+        std::string payload;
+        try {
+            payload = static_cast<Provider*>(user)->HandleRequest(args).dump();
+        } catch (...) {
+            write(sink, R"({"ok":false,"available":false,"error":"provider_exception"})");
+            return;
+        }
+        write(sink, payload.c_str());
+    }
+
+    Json HandleRequest(const char* args)
+    {
+        const auto world = world_.load();
+        const auto input = Json::parse(args ? args : "", nullptr, false);
+        if (!input.is_object() || !input.contains("kind") || input.at("kind") != Policy::kind ||
+            !input.contains("action") || !input.at("action").is_string()) {
+            return Failure(world, "invalid_request");
+        }
+        for (const auto& field : input.items()) {
+            const auto& key = field.key();
+            if (key != "kind" && key != "action" && key != "timeoutMs" && key != "requestNonce") {
+                return Failure(world, "invalid_request_key");
+            }
+        }
+        const auto timeout = input.value("timeoutMs", Json(2000));
+        if (!timeout.is_number_integer()) {
+            return Failure(world, "invalid_timeout");
+        }
+        const auto timeoutMs = timeout.get<std::uint64_t>();
+        if (timeoutMs < 100 || timeoutMs > 3000) {
+            return Failure(world, "invalid_timeout");
+        }
+        const auto action = input.at("action").get<std::string>();
+        if (action == "capabilities" && !input.contains("requestNonce")) {
+            if ((world & active) == 0) {
+                return Failure(world, "world_unavailable");
+            }
+            auto reply = Envelope(world);
+            reply["actions"] = Json::array({"capabilities", "snapshot"});
+            return reply;
+        }
+        const auto nonce = input.value("requestNonce", Json());
+        if (action != "snapshot" || !nonce.is_string() || !ValidNonce(nonce.get_ref<const std::string&>())) {
+            return Failure(world, "invalid_snapshot_request");
+        }
+        return Snapshot(world, std::chrono::milliseconds(timeoutMs), nonce.get<std::string>());
+    }
+
+private:
+    static constexpr std::uint64_t active = 1;
+
+    struct Request {
+        std::promise<Json> response;
+        std::uint64_t world;
+        Clock::time_point deadline;
+        std::string nonce;
+    };
+
+    static bool ValidNonce(std::string_view value)
+    {
+        return value.size() == 32 && value.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+    }
+
+    static Json Envelope(std::uint64_t world)
+    {
+        FILETIME creation{}, exit{}, kernel{}, user{};
+        const bool identified = GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user) != FALSE;
+        const auto birth = (std::uint64_t{creation.dwHighDateTime} << 32) | creation.dwLowDateTime;
+        Json reply = {
+            {"schemaVersion", 2}, {"contract", "owned-snapshot-v2"}, {"provider", Policy::kind},
+            {"providerVersion", Policy::version}, {"ok", identified}, {"readOnly", true},
+            {"lifecycleEpoch", world >> 1}, {"process", {
+                {"identityAvailable", identified}, {"pid", GetCurrentProcessId()}, {"createdFileTime100ns", birth}
+            }}
+        };
+        Policy::Describe(reply);
+        return reply;
+    }
+
+    static Json Failure(std::uint64_t world, const char* reason)
+    {
+        auto reply = Envelope(world);
+        reply["ok"] = false;
+        reply["available"] = false;
+        reply["error"] = reason;
+        return reply;
+    }
+
+    Json Observe(const Request& request)
+    {
+        const auto world = world_.load();
+        if (GetCurrentThreadId() != gameThread_) {
+            return Failure(world, "wrong_task_thread");
+        }
+        if (Clock::now() >= request.deadline) {
+            return Failure(world, "snapshot_deadline_elapsed");
+        }
+        if (world != request.world || (world & active) == 0) {
+            return Failure(world, "world_changed_before_snapshot");
+        }
+        auto reply = Envelope(world);
+        if (reply.at("ok") != true) {
+            return Failure(world, "process_identity_unavailable");
+        }
+        if (const auto* error = Policy::Sample(reply)) {
+            return Failure(world, error);
+        }
+        const auto observed = Clock::now();
+        if (observed >= request.deadline) {
+            return Failure(world, "snapshot_deadline_elapsed");
+        }
+        reply["available"] = true;
+        reply["sample"] = {
+            {"lifecycleEpoch", world >> 1}, {"sequence", ++sequence_},
+            {"producerMonotonicNs", std::chrono::duration_cast<std::chrono::nanoseconds>(observed.time_since_epoch()).count()},
+            {"clock", "steady_clock"}, {"phase", "skse_main_thread_task"}, {"requestNonce", request.nonce}
+        };
+        return reply;
+    }
+
+    Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::string nonce)
+    {
+        if ((world & active) == 0) {
+            return Failure(world, "world_unavailable");
+        }
+        if (GetCurrentThreadId() == gameThread_) {
+            return Failure(world, "listener_on_game_thread");
+        }
+        if (!tasks_) {
+            return Failure(world, "skse_tasks_unavailable");
+        }
+        auto request = std::make_shared<Request>(Request{{}, world, Clock::now() + timeout, std::move(nonce)});
+        auto future = request->response.get_future();
+        {
+            std::scoped_lock lock(pendingMutex_);
+            if (!pending_.expired()) {
+                return Failure(world, "snapshot_already_pending");
+            }
+            pending_ = request;
+        }
+        tasks_->AddTask([this, request] {
+            try {
+                request->response.set_value(Observe(*request));
+            } catch (...) {
+                request->response.set_exception(std::current_exception());
+            }
+        });
+        if (future.wait_until(request->deadline) != std::future_status::ready || Clock::now() >= request->deadline) {
+            return Failure(world_.load(), "snapshot_deadline_elapsed");
+        }
+        const auto latest = world_.load();
+        if (latest != world) {
+            return Failure(latest, "world_changed_after_snapshot");
+        }
+        return future.get();
+    }
+
+    void Transition(bool loaded)
+    {
+        const auto epoch = (world_.load() >> 1) + 1;
+        world_.store((epoch << 1) | (loaded ? active : 0));
+    }
+
+    void Register()
+    {
+        if (registered_) {
+            return;
+        }
+        registered_ = true;
+        gameThread_ = GetCurrentThreadId();
+        try {
+            auto* host = DevBenchAPI::GetDevBenchInterface001();
+            if (host && host->GetBuildNumber() >= 10500 &&
+                !host->RegisterToolExtension("inspect", Policy::kind, Policy::descriptor, Handle, this)) {
+                OutputDebugStringA("Autotest snapshot: DevBench rejected inspect registration.\n");
+            }
+        } catch (...) {
+            OutputDebugStringA("Autotest snapshot: DevBench inspect registration failed.\n");
+        }
+    }
+
+    const SKSE::TaskInterface* tasks_;
+    DWORD gameThread_;
+    bool registered_ = false;
+    std::atomic<std::uint64_t> world_{0};
+    std::uint64_t sequence_ = 0;
+    std::mutex pendingMutex_;
+    std::weak_ptr<Request> pending_;
+};
+}

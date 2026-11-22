@@ -9,10 +9,11 @@ import json
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import inspect_extension, scenarios, test_extension
+from skyrim_autotest import inspect_extension, inspect_series, scenarios, test_extension
 from skyrim_autotest.platform import Backend
 from skyrim_autotest.restart_budget import step_identity
 
@@ -127,7 +128,7 @@ class InspectExtensionTests(unittest.TestCase):
         self.module_paths = [MODULE]
         self.image = copy.deepcopy(IMAGE)
 
-    def prepare_session(self, repetitions=1):
+    def prepare_session(self, repetitions=1, *, sampling=None, timeout=5):
         manifest = {'abiVersion': 1, 'id': 'example.inspection', 'version': '1.0.0',
                     'editions': ['se', 'vr'], 'exports': {'snapshot': self.export}}
         raw = json.dumps(manifest).encode('utf-8')
@@ -139,11 +140,14 @@ class InspectExtensionTests(unittest.TestCase):
         assertion = ('result.refs.0.position' if self.export['provider'] == 'world_observer'
                      else 'result.subject.runtime.assignmentCount')
         expected = [1.0, 2.0, 3.0] if self.export['provider'] == 'world_observer' else 0
-        steps = [{'name': f'snapshot-{i}', 'tool': 'test-extension', 'timeout': 5,
+        steps = [{'name': f'snapshot-{i}', 'tool': 'test-extension', 'timeout': timeout,
                   'args': {'extension': manifest['id'], 'version': '1.0.0',
                            'operation': 'snapshot', 'request': copy.deepcopy(self.request)},
                   'assert': [{'path': assertion, 'equals': expected}]}
                  for i in range(repetitions)]
+        if sampling is not None:
+            steps[0]['args']['sampling'] = sampling
+            steps[0]['assert'] = [{'path': 'result.complete', 'equals': True}]
         self.scenario = {'schemaVersion': 1, 'steps': steps}
         scenarios.validate(self.scenario)
         plan, sources = test_extension.prepare(configuration, self.scenario)
@@ -178,7 +182,10 @@ class InspectExtensionTests(unittest.TestCase):
             self.assertEqual(args['action'], 'snapshot')
             self.assertGreaterEqual(args['timeoutMs'], 100)
             self.assertLessEqual(args['timeoutMs'], 3000)
-            return copy.deepcopy(next(replies))
+            reply = copy.deepcopy(next(replies))
+            if 'requestNonce' in args:
+                reply['sample'].setdefault('requestNonce', args['requestNonce'])
+            return reply
 
         session.tool.side_effect = tool
         return session
@@ -194,6 +201,139 @@ class InspectExtensionTests(unittest.TestCase):
         self.export, self.request = owned_export(), {}
         self.capabilities, self.snapshots = owned_capabilities(), [owned_snapshot()]
         self.module_paths = [r'C:\Synthetic\ExampleState.dll']
+
+    def use_owned_series(self, times):
+        self.use_owned()
+        contract = 'owned-snapshot-v2'
+        self.export['responseContract'] = contract
+        self.export['inputSchema']['properties']['requestNonce'] = {
+            'type': 'string', 'pattern': '^[0-9a-f]{32}$'}
+        self.capabilities.update(schemaVersion=2, contract=contract)
+        self.snapshots = [{**owned_snapshot(i, clock), 'schemaVersion': 2, 'contract': contract}
+                          for i, clock in enumerate(times, 1)]
+
+    def test_series_retains_individual_nonce_bound_snapshots_and_producer_timing(self):
+        self.use_owned_series([1000, 2200, 4900])
+        session = self.prepare_session(sampling={'samples': 3, 'intervalSeconds': .2})
+        self.run_scenario(session)
+        saved = json.loads((self.directory / 'step-000.json').read_text())
+        series = saved['result']
+        self.assertTrue(series['complete'])
+        self.assertEqual(series['count'], 3)
+        self.assertEqual(series['producerSpanNs'], 3900)
+        self.assertEqual(series['maximumProducerGapNs'], 2700)
+        self.assertEqual([row['sample']['sequence'] for row in series['samples']], [1, 2, 3])
+        self.assertTrue(all(row['receivedAtMonotonicNs'] >= row['requestedAtMonotonicNs']
+                            for row in series['samples']))
+        nonces = [row['result']['sample']['requestNonce'] for row in series['samples']]
+        self.assertEqual(len(set(nonces)), 3)
+        retained = [call.kwargs for call in session.log.call_args_list
+                    if call.args[0] == 'test-extension-series-sample']
+        self.assertEqual([event['requestNonce'] for event in retained], nonces)
+        self.assertEqual([event['sampleNumber'] for event in retained], [1, 2, 3])
+        self.assertTrue(all('result' not in event for event in retained))
+        self.assertEqual(session.state['testExtensionReadCursors']['example_state']['sequence'], 3)
+        self.assertEqual(session.state['testExtensionAttempts']['steps:0']['status'], 'returned')
+
+    def test_failed_series_preserves_partial_without_dispatching_remaining_samples(self):
+        self.use_owned_series([1000, 2000, 3000, 4000])
+        self.snapshots[2]['sample']['requestNonce'] = '1' * 32
+        session = self.prepare_session(sampling={'samples': 4, 'intervalSeconds': .2})
+        with self.assertRaisesRegex(ValueError, 'requestNonce'):
+            self.run_scenario(session)
+        attempt = session.state['testExtensionAttempts']['steps:0']
+        self.assertEqual(attempt['status'], 'failed')
+        artifact = json.loads((self.directory / attempt['seriesArtifact']).read_text())
+        self.assertEqual(artifact['failure'], {'stage': 'snapshot', 'sampleNumber': 3, 'exceptionType': 'ValueError'})
+        self.assertFalse(artifact['result']['complete'])
+        self.assertEqual(artifact['result']['count'], 2)
+        self.assertEqual(artifact['result']['maximumProducerGapNs'], 1000)
+        self.assertFalse((self.directory / 'step-000.json').exists())
+        self.assertEqual(sum(c.args[1].get('action') == 'snapshot' for c in session.tool.call_args_list), 3)
+
+    def test_series_rejects_a_distinct_nonce_with_a_nonadvancing_clock(self):
+        self.use_owned_series([1000, 1000])
+        session = self.prepare_session(sampling={'samples': 2, 'intervalSeconds': .2})
+        with self.assertRaisesRegex(ValueError, 'advancing producer monotonic'):
+            self.run_scenario(session)
+        self.assertEqual(session.state['testExtensionReadCursors']['example_state']['sequence'], 1)
+
+    def test_series_stops_when_a_slow_read_consumes_the_next_slot(self):
+        self.use_owned_series([1000, 2000, 3000])
+        session = self.prepare_session(sampling={'samples': 3, 'intervalSeconds': .2})
+        now = time.monotonic()
+        actual_tool = session.tool.side_effect
+
+        def slow(name, args, **kwargs):
+            nonlocal now
+            if args.get('action') == 'snapshot':
+                now += .45
+            return actual_tool(name, args, **kwargs)
+
+        session.tool.side_effect = slow
+        clock = SimpleNamespace(monotonic=lambda: now, monotonic_ns=lambda: int(now * 1e9))
+        with patch.object(inspect_series, 'time', clock):
+            with self.assertRaisesRegex(TimeoutError, 'scheduled slot'):
+                self.run_scenario(session)
+        self.assertEqual(sum(c.args[1].get('action') == 'snapshot' for c in session.tool.call_args_list), 1)
+
+    def test_series_does_not_dispatch_when_runtime_admission_consumes_schedule_slack(self):
+        self.use_owned_series([1000, 2000])
+        session = self.prepare_session(sampling={'samples': 2, 'intervalSeconds': .2}, timeout=.5)
+        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + .3, monotonic_ns=time.monotonic_ns)
+        with patch.object(inspect_series, 'time', clock):
+            with self.assertRaisesRegex(TimeoutError, 'remaining inspect schedule'):
+                self.run_scenario(session)
+        self.assertFalse(any(c.args[1].get('action') == 'snapshot' for c in session.tool.call_args_list))
+
+    def test_series_does_not_accept_a_valid_native_sample_across_host_world_change(self):
+        self.use_owned_series([1000, 2000, 3000])
+        session = self.prepare_session(sampling={'samples': 3, 'intervalSeconds': .2})
+        actual_tool = session.tool.side_effect
+
+        def change_world(name, args, **kwargs):
+            reply = actual_tool(name, args, **kwargs)
+            if reply.get('sample', {}).get('sequence') == 2:
+                session.state['ownedWorldGeneration'] += 1
+            return reply
+
+        session.tool.side_effect = change_world
+        with self.assertRaisesRegex(ValueError, 'world changed during an inspect sample'):
+            self.run_scenario(session)
+        attempt = session.state['testExtensionAttempts']['steps:0']
+        artifact = json.loads((self.directory / attempt['seriesArtifact']).read_text())
+        self.assertEqual(artifact['result']['count'], 1)
+        self.assertEqual(artifact['failure']['stage'], 'world_after')
+        self.assertEqual(session.state['testExtensionReadCursors']['example_state']['sequence'], 1)
+
+    def test_series_persists_partial_on_keyboard_interrupt(self):
+        self.use_owned_series([1000, 2000, 3000])
+        session = self.prepare_session(sampling={'samples': 3, 'intervalSeconds': .2})
+        actual_tool = session.tool.side_effect
+
+        def interrupt(name, args, **kwargs):
+            reply = actual_tool(name, args, **kwargs)
+            if reply.get('sample', {}).get('sequence') == 2:
+                raise KeyboardInterrupt
+            return reply
+
+        session.tool.side_effect = interrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_scenario(session)
+        attempt = session.state['testExtensionAttempts']['steps:0']
+        artifact = json.loads((self.directory / attempt['seriesArtifact']).read_text())
+        self.assertEqual(artifact['result']['count'], 1)
+        self.assertEqual(artifact['failure']['exceptionType'], 'KeyboardInterrupt')
+
+    def test_series_requires_explicit_time_and_the_nonce_owned_export(self):
+        self.use_owned()
+        with self.assertRaisesRegex(ValueError, 'owned-snapshot-v2'):
+            self.prepare_session(sampling={'samples': 2, 'intervalSeconds': .2})
+        self.use_owned_series([1000, 2000])
+        with self.assertRaisesRegex(ValueError, 'explicit timeout'):
+            self.prepare_session(sampling={'samples': 3, 'intervalSeconds': .2}, timeout=.5)
+        with self.assertRaisesRegex(ValueError, '2..64 samples'):
+            self.prepare_session(sampling={'samples': True, 'intervalSeconds': .2})
 
     def test_disposable_alias_must_name_an_earlier_fixture(self):
         self.request['refs'] = [{'fixtureTag': 'TestNpc'}]

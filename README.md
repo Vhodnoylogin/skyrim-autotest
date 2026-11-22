@@ -77,6 +77,10 @@ This version also includes the previously prepared [generic disposable NPC photo
 tagged actors, keyed morph readback, owned VR camera framing, original PNG custody,
 paired metadata, complete shot index/contact sheet and restoration. Its native
 readback builds offline; actual render/provider qualification is still required.
+
+The [SE locomotion observer](docs/se-locomotion.md) supplies raw player movement,
+swimming, position and pause samples through the read-only DevBench extension
+ABI. It supports the exact flat 1.7.104.0 runtime and needs in-game qualification.
 Do not treat these source capabilities as a ready photography platform.
 
 A standalone Windows executor for bounded Skyrim SE and VR functional tests. It owns an

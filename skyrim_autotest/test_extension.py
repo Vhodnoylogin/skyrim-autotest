@@ -7,7 +7,7 @@ import stat
 import time
 
 from . import actor_domain, fixture_actors, interactive_bindings as bindings, native
-from . import inspect_extension
+from . import inspect_extension, inspect_series
 from .native_session import settings
 from .platform import Backend
 from .restart_budget import digest, step_identity
@@ -101,12 +101,15 @@ def _read(pin):
 
 def validate_step(step):
     args = step.get('args')
-    if (type(args) is not dict or set(args) != {'extension', 'version', 'operation', 'request'}
+    required = {'extension', 'version', 'operation', 'request'}
+    if (type(args) is not dict or not required <= args.keys() or args.keys() - required - {'sampling'}
             or not _matches(IDENTIFIER, args['extension']) or not _matches(VERSION, args['version'])
             or not _matches(IDENTIFIER, args['operation']) or type(args['request']) is not dict):
         raise ValueError('Extension step requires an explicit id, version, operation and request')
     if step.get('poll'):
         raise ValueError('Extension calls are single-attempt steps')
+    if 'sampling' in args:
+        inspect_series.validate(args['sampling'], step.get('timeout'))
     try:
         size = len(json.dumps(args, allow_nan=False, ensure_ascii=True).encode('ascii'))
     except (ValueError, TypeError, RecursionError) as error:
@@ -194,6 +197,10 @@ def prepare(configuration, scenario):
         export = manifest['exports'].get(args['operation'])
         if export is None:
             raise ValueError(f'Extension {key} does not export {args["operation"]}')
+        if 'sampling' in args:
+            if export['kind'] != inspect_extension.KIND or export['responseContract'] != 'owned-snapshot-v2':
+                raise ValueError('Extension sampling requires a read-only owned-snapshot-v2 inspect export')
+            inspect_series.validate(args['sampling'], step['timeout'], inspect_series.reserve(export))
         if export['kind'] == 'fixture-npc':
             request = fixture_actors.validate_request(args['request'], policy)
             if request['tag'] in fixtures or len(fixtures) >= 16:
@@ -341,11 +348,15 @@ def execute(session, step, deadline):
                 raise ValueError('Extension fixture has no native incarnation witness')
             return spec['reference'], incarnation
         request, witnesses = inspect_extension.bind_observer_targets(export, args, resolve_fixture)
-        result, cursor = inspect_extension.snapshot(Backend(session, child_deadline), export, request, game,
-                                                    generation, admitted, witnesses)
         evidence['provider'] = {'identifier': provider, 'version': export['providerVersion'],
-                                'module': admitted['module'], 'inputSchemaSha256': admitted['inputSchemaSha256'],
-                                'sample': cursor}
+                                'module': admitted['module'], 'inputSchemaSha256': admitted['inputSchemaSha256']}
+        if 'sampling' in step['args']:
+            result = inspect_series.collect(backend, export, request, admitted, step['args']['sampling'],
+                                            evidence, attempts[attempt], _world)
+        else:
+            result, cursor = inspect_extension.snapshot(Backend(session, child_deadline), export, request, game,
+                                                        generation, admitted, witnesses)
+            evidence['provider']['sample'] = cursor
     elif export['kind'] == 'fixture-npc':
         policy = settings(state['configuration'])['nativeBindings']
         result = fixture_actors.create(session, args, child_deadline, policy)
@@ -356,7 +367,7 @@ def execute(session, step, deadline):
             return {'reference': fixture.get('reference'), 'base': fixture.get('base')}
         request = _binding_request(export['binding'], args, policy, actor)
         result = bindings.guarded_call(session, request, child_deadline, policy)
-    if _world(backend) != (game, generation):
+    if 'sampling' not in step['args'] and _world(backend) != (game, generation):
         raise ValueError('Owned world changed during extension call; never replay')
     if cursor is not None and export['responseContract'] == 'world-observer-v1':
         cursor['observerLifecycleSequence'] = inspect_extension.confirm_observer_epoch(state, cursor)

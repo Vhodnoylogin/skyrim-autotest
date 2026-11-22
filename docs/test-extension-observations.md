@@ -156,3 +156,22 @@ or a completed owned world transition requires new admission. Raw arguments
 are checked against the admitted schema before each declared call. Use the
 versioned observation export above for per-sample process, lifecycle and
 producer-clock evidence.
+## Bounded sample series
+
+For a read-only `devbench-inspect` export using `owned-snapshot-v2`, put
+`"sampling":{"samples":8,"intervalSeconds":0.5}` in the step's `args`.
+Select 2 through 64 samples, a 0.2 through 5 second interval and an explicit step
+timeout that covers their schedule and the provider's minimum timeout. The
+extension checks the owned world across each independent request and admits the
+expected process, provider, sample sequence, monotonic time and nonce. Missed
+slots or unusable samples stop the series. There is no catch-up burst or replay.
+
+Assertions for successful series can address `result.count`, `result.complete`
+and `result.samples.0.result`. The sampled result and provenance stay together
+in each row. `producerSpanNs` and `maximumProducerGapNs` measure the sample
+times. Each row also retains the host request and receive times. The manifest's
+typed fields apply to each raw result. A stopped series writes a partial JSON
+artifact when storage is available. Accepted rows are also recorded in the
+durable run log and can be joined to raw replies using their request nonces.
+
+This feature is used by the [SE player locomotion observer](se-locomotion.md).

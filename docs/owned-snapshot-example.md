@@ -9,6 +9,9 @@ It takes the snapshot through a bounded `SKSE::GetTaskInterface()->AddTask`
 call, then returns the request nonce with the data copied on the game thread.
 It reports unavailable before New Game, during a save load and after a failed
 load. Keep your own provider kind distinct from existing registrations.
+The [reused header](../native/observation/OwnedSnapshotProvider.h) keeps the
+bounded task, nonce and native lifecycle checks with the provider. The small
+example supplies just the readout policy used by those checks.
 
 ## Acquire the SDK and build
 

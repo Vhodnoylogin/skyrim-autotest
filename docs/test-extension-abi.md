@@ -99,7 +99,9 @@ document does not authorize a launch or select a live platform.
 ## Requests, identity and evidence
 
 A step uses `tool: "test-extension"` and exact arguments `extension`, `version`,
-`operation` and `request`. Native requests contain `args`, plus `self` only
+`operation` and `request`. A read-only inspect step with the `owned-snapshot-v2`
+envelope can also request a [bounded sample series](test-extension-observations.md#bounded-sample-series).
+Native requests contain `args`, plus `self` only
 when the frozen binding requires an actor self. Both actor self and each
 declared actor argument use the exact object `{"fixtureTag":"EarlierTag"}`.
 The tag must resolve to a previously witnessed owned creation; callers do not
