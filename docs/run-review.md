@@ -201,3 +201,8 @@ and `checks`.
 registered SKSE dispatch, exact process admission, advancing DevBench
 frames, restoration deferral and gameplay readiness after save load as
 separate observations.
+
+The dispatch status `operation-readback` means the original terminal Bridge
+receipt was recovered using the reserved caller and operation IDs. The ledger
+still counts a single dispatch. `shutdownReadback` separately records the
+result of reconciliation while cleaning up an abandoned or failed launch.

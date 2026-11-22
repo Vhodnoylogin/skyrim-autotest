@@ -57,7 +57,7 @@ class RestartTests(unittest.TestCase):
 
     def backend(self, directory):
         state=self.state();state.pop('gameRestartTransition')
-        state.update(testProfileName='Autotest-unit',launchIntents={})
+        state.update(id='unit', testProfileName='Autotest-unit', launchIntents={})
         step={'name':'restart','tool':'platform','args':{'operation':'input.perform',
               'request':{'action':'restart_game','saveTag':'fixture','scope':'owned-disposable-profile'}}}
         state['scenario']={'schemaVersion':1,'steps':[step]}
@@ -76,7 +76,7 @@ class RestartTests(unittest.TestCase):
             state['owned'].append({'role': 'game', 'identity': new})
             state['game'] = new
             return new
-        prior = {'key': 'boot:p1', 'manager': {'pid': 10},
+        prior = {'key': 'boot:p1', 'manager': {'pid': 10, 'birth': 1, 'path': 'D:/MO2/ModOrganizer.exe'},
                  'context': {'serverBootId': 'boot', 'instanceId': 'instance', 'profile': state['testProfileName']}}
         for name, options in [('restart_origin', {'return_value': prior}), ('closed_restart_origin', {'return_value': {}}),
                               ('record', {}), ('observe', {'side_effect': certify})]:
@@ -100,7 +100,9 @@ class RestartTests(unittest.TestCase):
         def request(port,route,body=None,**kwargs):
             self.calls.append((route,body))
             if route=='ping':return {'profile':state['testProfileName'],'game':'SkyrimVR','modsPath':state['configuration']['mods']}
-            if route in ('session', 'procs'):
+            if route == 'session':
+                return {'serverBootId': 'boot', 'instanceId': 'instance', 'mo2Pid': 10}
+            if route == 'procs':
                 return {}
             if route == 'run':
                 runtime.write_text('{"port":999}')

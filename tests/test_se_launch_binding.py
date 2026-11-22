@@ -105,6 +105,7 @@ class SELaunchBindingTests(unittest.TestCase):
     def receipt(self):
         return {'key': self.boot + ':p1', 'pid': self.loader['pid'], 'serverBootId': self.boot,
                 'started': True, 'applied': True, 'processHandleOwned': True,
+                'op': 'run', 'binary': 'SKSE', **self.operation,
                 'process': {'pid': self.loader['pid'], 'path': self.loader['path'],
                             'creationTime': self.loader['birth'], 'role': 'loader', 'alive': True,
                             'evidence': 'startApplicationHandle'}}
@@ -136,6 +137,10 @@ class SELaunchBindingTests(unittest.TestCase):
             self.assertEqual(persisted['seSkseDispatch']['outcome'], 'unknown')
             self.assertEqual(persisted['seSkseDispatch']['at'], persisted['launchIntents']['game']['at'])
             self.assertEqual([body[field] for field in TARGET_FIELDS], [self.boot, self.instance, self.profile])
+            self.operation = {field: body[field] for field in ('callerRunId', 'operationId')}
+            self.operation['operationRecordId'] = self.boot + ':' + 'a' * 32
+            for field in ('callerRunId', 'operationId'):
+                self.assertEqual(persisted['seSkseDispatch']['correlation'][field], body[field])
             if self.mode == 'lost':
                 self.parent = self.manager['pid']
                 self.identities[self.game['pid']] = dict(self.game, birth=self.game['birth'] + 500)
@@ -145,17 +150,37 @@ class SELaunchBindingTests(unittest.TestCase):
             self.runtime.write_text('{"port": 18888}', encoding='ascii')
             os.utime(self.runtime, (start + .5, start + .5))
             self.identities[self.game['pid']] = self.game
+            if self.mode == 'lost-after-start':
+                raise TimeoutError('Confirmed launch reply lost in transport')
             return self.receipt()
         if route == 'procs':
-            receipt = self.receipt()
-            child = {'pid': self.game['pid'], 'path': self.game['path'], 'creationTime': self.game['birth'],
-                     'role': 'game', 'evidence': 'parentChain', 'parentPid': self.loader['pid'],
-                     'alive': True, 'exitTime': None, 'exit': None}
-            loader = dict(receipt['process'], alive=False, exitTime=self.loader['birth'] + 50, exit=0)
-            row = {'key': receipt['key'], 'what': 'SKSE', 'pid': self.loader['pid'], 'alive': False,
-                   'process': loader, 'exit': 0, 'gameAlive': True, 'gameChildren': [child]}
-            return {'serverBootId': self.boot, 'running': 0, 'procs': [row]}
+            return {'serverBootId': self.boot, 'running': 0,
+                    'procs': [] if self.mode == 'lost' else [self.retained_row()]}
+        if route == 'operations?id=' + self.boot + '%3A' + 'a' * 32:
+            return {'route': '/run', 'id': self.operation['operationRecordId'], 'serverBootId': self.boot,
+                    'callerRunId': self.operation['callerRunId'], 'operationId': self.operation['operationId'],
+                    'terminal': True, 'state': 'succeeded', 'httpStatus': 200,
+                    'result': self.receipt(), 'launch': self.retained_row()}
         raise AssertionError('Unexpected route: ' + route)
+
+    def retained_row(self):
+        receipt = self.receipt()
+        child = {'pid': self.game['pid'], 'path': self.game['path'], 'creationTime': self.game['birth'],
+                 'role': 'game', 'evidence': 'parentChain', 'parentPid': self.loader['pid'],
+                 'alive': True, 'exitTime': None, 'exit': None}
+        loader = dict(receipt['process'], alive=False, exitTime=self.loader['birth'] + 50, exit=0)
+        return {'key': receipt['key'], 'what': 'SKSE', 'pid': self.loader['pid'], 'alive': False,
+                'process': loader, 'exit': 0, 'gameAlive': True, 'gameChildren': [child], **self.operation}
+
+    def test_lost_reply_reconciles_the_original_operation_then_admits_the_game(self):
+        self.mode = 'lost-after-start'
+        self.session.launch()
+        self.assertEqual(self.calls.count('run'), 1)
+        lookup = 'operations?id=' + self.boot + '%3A' + 'a' * 32
+        self.assertLess(self.calls.index(lookup), self.calls.index('api/health'))
+        self.assertEqual(self.state['seSkseDispatch']['outcome'], 'operation-readback')
+        self.assertEqual(self.state['launchLineage']['receiptSource'], 'bridge-operation-status')
+        self.assertEqual(self.state['seStartupAdmission']['game'], self.game)
 
     def test_old_bridge_is_refused_before_run_or_reserving_skse(self):
         self.bridge.pop('capabilities')

@@ -82,6 +82,7 @@ class _RestartBindingFixture:
         self.terminate = Mock()
         self.patch(game_restart.time, 'time', lambda: self.wall)
         self.patch(game_restart.time, 'monotonic', lambda: self.monotonic)
+        self.patch(game_restart.time, 'sleep', self.advance)
         self.patch(native, 'identity', lambda pid: copy.deepcopy(self.identities.get(pid)))
         self.patch(native, 'alive', self.alive)
         self.patch(native, 'processes', self.inventory)
@@ -190,17 +191,26 @@ class _RestartBindingFixture:
             old = self.row(self.old_key, self.old_loader, self.old_game,
                            self.inventory_game == self.old_game or self.old_unclosed)
             rows = [old]
-            if self.inventory_game == self.new_game:
+            if self.inventory_game == self.new_game and (self.mode != 'readback-at-cleanup' or
+                                                        self.state['phase'] == 'stop-and-restore'):
                 replacement = self.row(self.new_key, self.new_loader, self.new_game, True)
+                replacement.update(self.operation)
                 if self.mode == 'late-child':
                     replacement['process']['exitTime'] = self.new_game['birth'] - 1
                 rows.append(replacement)
             return {'serverBootId': self.boot, 'running': 0, 'procs': rows}
+        if route == 'operations?id=' + self.boot + '%3A' + 'a' * 32:
+            return {'route': '/run', 'id': self.operation['operationRecordId'], 'serverBootId': self.boot,
+                    'callerRunId': self.operation['callerRunId'], 'operationId': self.operation['operationId'],
+                    'terminal': True, 'state': 'succeeded', 'httpStatus': 200,
+                    'result': self.launch_reply, 'launch': dict(self.row(self.new_key, self.new_loader, self.new_game, True), **self.operation)}
         if route == 'run':
             self.assertEqual(self.saved[-1]['gameRestartTransition']['skseDispatch']['outcome'], 'unknown')
             self.assertEqual(self.saved[-1]['gameRestartTransition']['skseDispatch']['ordinal'], 1)
             self.assertIsNone(self.inventory_game)
             self.assertIsNone(self.inventory_loader)
+            self.operation = {field: body[field] for field in ('callerRunId', 'operationId')}
+            self.operation['operationRecordId'] = self.boot + ':' + 'a' * 32
             if self.mode == 'lost':
                 raise TimeoutError('Lost registered SKSE reply')
             self.advance(1.)
@@ -211,7 +221,10 @@ class _RestartBindingFixture:
             if self.retain_new_loader_handle:
                 self.identities[self.new_loader['pid']] = self.new_loader
             key = self.old_key if self.mode == 'reused-key' else self.new_key
-            return self.receipt(key, self.new_loader)
+            self.launch_reply = dict(self.receipt(key, self.new_loader), binary='SKSE', op='run', **self.operation)
+            if self.mode in ('lost-after-start', 'readback-at-cleanup'):
+                raise TimeoutError('Confirmed replacement launch reply lost in transport')
+            return self.launch_reply
         raise AssertionError(route)
 
     def tool(self, name, args, **kwargs):
@@ -228,6 +241,31 @@ class _RestartBindingFixture:
 
     def launches(self):
         return [body for route, body in self.calls if route == 'run']
+
+    def test_lost_reply_reconciles_only_the_current_replacement(self):
+        self.mode = 'lost-after-start'
+        game_restart.start(self.backend)
+        self.assertEqual(len(self.launches()), 1)
+        transition = self.state['gameRestartTransition']
+        self.assertEqual(transition['skseDispatch']['outcome'], 'operation-readback')
+        self.assertEqual(transition['launchLineage']['previousLaunchKey'], self.old_key)
+        self.assertEqual(transition['launchLineage']['key'], self.new_key)
+        self.assertEqual(self.state['launchLineage']['key'], self.old_key)
+
+    def test_cleanup_can_reconcile_an_abandoned_replacement_without_resuming_gameplay(self):
+        self.mode = 'readback-at-cleanup'
+        with self.assertRaisesRegex(TimeoutError, 'lost in transport'):
+            game_restart.start(self.backend)
+        self.state.pop('activeScenarioStep')
+        with patch.object(native, 'close', side_effect=RuntimeError('Native close boundary')) as close:
+            with self.assertRaisesRegex(RuntimeError, 'Native close boundary'):
+                runner.Session._cleanup(self.session)
+        close.assert_called_once_with(self.new_game)
+        self.assertEqual(len(self.launches()), 1)
+        self.assertNotIn('api/health', [route for route, _ in self.calls])
+        transition = self.state['gameRestartTransition']
+        self.assertEqual(transition['stage'], 'launching')
+        self.assertEqual(self.state['launchReadbackRecovery']['outcome'], 'live-process-bound')
 
     def test_restart_admits_exact_new_game_before_contacting_devbench(self):
         # The Bridge still owns the signaled loader object. Its exact identity

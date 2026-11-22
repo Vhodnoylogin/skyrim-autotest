@@ -64,9 +64,12 @@ Before dispatching SKSE, the SE executor checks the exact owned MO2 boot,
 instance and profile. The Bridge session must advertise protocol 1,
 `launchOperationEvidence`, and guards for those three targets. The retained
 loader receipt and a native direct Skyrim child inside that loader's lifetime
-are required before DevBench attachment. A lost dispatch reply leaves shutdown
-and restoration deferred until the exact launch can be accounted for. The
-executor records one dispatch per cold launch or declared restart slot.
+are required before DevBench attachment. The executor records one dispatch per
+cold launch or declared restart slot. A lost reply can be reconciled through
+the same Bridge boot's retained process and original terminal operation
+records. An unavailable or ambiguous receipt leaves shutdown and restoration
+deferred. An abandoned attempt uses a separate bounded readback during cleanup
+to establish exact live or closed custody, without resuming scenario work.
 
 The inspected Bridge source is the local MO2 API Bridge 2.3.7 candidate,
 commit `4822d6ea33648a249f84abadc86299ed4055688f` in

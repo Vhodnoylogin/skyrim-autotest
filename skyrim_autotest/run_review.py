@@ -582,7 +582,7 @@ def vr_startup_summary(state):
     proof = admission.get('proof', {}) if isinstance(admission, dict) else {}
     outcome = dispatch.get('outcome') if isinstance(dispatch, dict) else None
     return {'roomProofRecorded': isinstance(proof, dict) and proof.get('calibrationState') == 201,
-            'skseDispatch': outcome if outcome in ('unknown', 'not-sent', 'response-observed') else 'not-reserved',
+            'skseDispatch': outcome if outcome in ('unknown', 'not-sent', 'response-observed', 'operation-readback') else 'not-reserved',
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
 
 
@@ -610,6 +610,9 @@ def process_startup_summary(state):
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
     if se:
         summary['skseDispatch'] = dispatch.get('outcome')
+    if state.get('launchReadbackRecovery'):
+        recovery = state['launchReadbackRecovery']
+        summary['shutdownReadback'] = {name: recovery[name] for name in ('outcome', 'restartOrdinal') if name in recovery}
     return summary
 
 

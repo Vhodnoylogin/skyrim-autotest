@@ -67,7 +67,7 @@ def settle_owned_loaders(backend):
 
 
 def start(backend,before_launch=None):
-    from . import devbench_startup, launch_lineage, native
+    from . import devbench_startup, launch_lineage, launch_receipts, native
     from .editions import target
     from .runner import request, GAME_NAMES
     b,s,state=backend,backend.s,backend.s.state
@@ -145,10 +145,12 @@ def start(backend,before_launch=None):
             'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes',
             'expectedServerBootId': context['serverBootId'], 'expectedInstance': context['instanceId'],
             'expectedProfile': context['profile']}
+    correlation = launch_receipts.reserve(state['id'], bridge['session'], prior['manager'], state['testProfileName'])
+    body.update(launch_receipts.fields(correlation))
     timeout = min(30, b.remaining())
     with s.lock:
         at = time.time()
-        dispatch = {'outcome': 'unknown', 'ordinal': ordinal, 'at': at}
+        dispatch = {'outcome': 'unknown', 'ordinal': ordinal, 'at': at, 'correlation': correlation}
         update(state, stage='launching', launchPhase=state.get('phase'), launchPhaseDeadline=state.get('deadline'),
                previousLaunchKey=prior['key'], previousClosed=closed, skseDispatch=dispatch)
         if se and 'seStartupAdmission' in state:
@@ -157,10 +159,13 @@ def start(backend,before_launch=None):
         state.pop('game', None)
         state['launchIntents']['game'] = {'at': at, 'directory': state['configuration']['game']}
         s.save()
-    launch = request(port, 'run', body, token=token, timeout=timeout)
+    def send(limit):
+        return request(port, 'run', body, token=token, timeout=limit)
+    launch, outcome = launch_receipts.send_once(s, send, timeout, token, correlation, b.end,
+                                               request=request, native=native)
     s.log('owned-game-restart-launch',result=launch)
     with s.lock:
-        update(state, skseDispatch=dict(dispatch, outcome='response-observed'))
+        update(state, skseDispatch=dict(dispatch, outcome=outcome))
         s.save()
     if not launch.get('started') or launch.get('applied') is False:
         raise ValueError('MO2 did not start owned restart SKSE')

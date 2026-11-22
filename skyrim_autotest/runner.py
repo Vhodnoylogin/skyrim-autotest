@@ -1083,7 +1083,7 @@ class Session:
         self.log('configured', driverHash=DRIVER_DLL_HASH, stockOpenVRHash=info['stockOpenVRHash'], profile=profile_name)
 
     def launch(self):
-        from . import devbench_startup, launch_lineage
+        from . import devbench_startup, launch_lineage, launch_receipts
         from .editions import target, runtime_candidates
         selected = target(P.snapshot())
         startup = None
@@ -1159,24 +1159,32 @@ class Session:
             'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes',
             'expectedServerBootId': bridge_identity['serverBootId'], 'expectedInstance': bridge_identity['instanceId'],
             'expectedProfile': self.state['testProfileName']}
+        correlation = launch_receipts.reserve(self.state['id'], bridge_identity, manager, self.state['testProfileName'])
+        launch_body.update(launch_receipts.fields(correlation))
         def send_launch(timeout):
-            return request(P.bridge_port, 'run', launch_body, token=token, timeout=timeout)
+            deadline = time.monotonic() + max(0, self.state['deadline'] - time.time())
+            if startup:
+                deadline = min(deadline, time.monotonic() + startup.remaining())
+            def send(limit):
+                return request(P.bridge_port, 'run', launch_body, token=token, timeout=limit)
+            return launch_receipts.send_once(self, send, timeout, token, correlation, deadline,
+                                             request=request, native=native)
 
         if startup:
             try:
-                launch = startup.dispatch(send_launch, P.game)
+                launch = startup.dispatch(send_launch, P.game, correlation=correlation)
             except vr_startup.Refused as error:
                 raise Blocked('SteamVR startup admission: ' + str(error)) from error
         else:
             with self.lock:
                 at = time.time()
-                dispatch = {'at': at, 'outcome': 'unknown'}
+                dispatch = {'at': at, 'outcome': 'unknown', 'correlation': correlation}
                 self.state['seSkseDispatch'] = dispatch
                 self.state['launchIntents']['game'] = {'at': at, 'directory': str(P.game)}
                 self.save()
-            launch = send_launch(30)
+            launch, outcome = send_launch(30)
             with self.lock:
-                dispatch['outcome'] = 'response-observed'
+                dispatch['outcome'] = outcome
                 self.save()
         self.log('mo2-launch', result=launch)
         if not launch.get('started') or launch.get('applied') is False:
@@ -1293,6 +1301,8 @@ class Session:
             self.state['startupRecoveryUncertainty'] = uncertainty
             self.save()
             self.log('startup-recovery-refused', **uncertainty)
+            if uncertainty.get('processBindingPending'):
+                raise RuntimeError('Reconciled Skyrim launch lacks an exact live or closed child proof; restoration deferred')
             raise RuntimeError('Registered Skyrim launch lacks an exact loader receipt; shutdown and restoration deferred')
         owned = [row['identity'] for row in self.state.get('owned', [])
                  if row.get('role') in ('game', 'loader')]
@@ -1370,6 +1380,8 @@ class Session:
                 hardware.release(self.state['hardwareFrame'])
                 self.publish_hardware(self.state['hardwareFrame'], new_command=True)
                 self.save()
+        from .launch_recovery import recover_pending
+        recover_pending(self, request=request, native=native)
         self.discover()
         self.guard_shutdown()
         from .photography import cleanup as cleanup_photography
@@ -1641,7 +1653,7 @@ class Session:
         result = {k: self.state.get(k) for k in ('id', 'result', 'reason', 'restored', 'checks', 'restoreErrors', 'preflight', 'collectionComplete', 'collectionErrors','heartbeatHealth','guardianRecovery','interactiveSession','interactiveArtifacts','interactiveActorFixtures','gameProcessObservations','gameProcessObservationError','crashCapture','crashCaptureStopError','gameTermination','gracefulGameExit','forcedGameStop')}
         result.update((key, self.state[key]) for key in (
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
-            'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty')
+            'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery')
             if key in self.state)
         atomic_json(self.dir / 'result.json', result)
         from .run_review import summarize

@@ -138,13 +138,15 @@ class Admission:
         self.session.save()
         self.session.log('vr-room-startup-admitted', proof=proof, gameplayReady=False)
 
-    def dispatch(self, send, game_directory):
+    def dispatch(self, send, game_directory, *, correlation=None):
         state = self.session.state
         if 'vrSkseDispatch' in state or 'game' in state['launchIntents']:
             raise Refused('Registered Skyrim VR SKSE launch previously reserved; never replay')
         proof = self.wait()
         at = self.clock.time()
         intent = {'at': at, 'outcome': 'unknown', 'roomProofSha256': proof['recordSha256']}
+        if correlation is not None:
+            intent['correlation'] = correlation
         state['vrSkseDispatch'] = intent
         state['launchIntents']['game'] = {'at': at, 'directory': str(game_directory)}
         self.session.save()
@@ -157,6 +159,10 @@ class Admission:
             self.session.save()
             raise
         response = send(timeout)  # The durable unknown intent survives a lost response.
-        intent['outcome'] = 'response-observed'
+        if correlation is not None:
+            response, outcome = response
+        else:
+            outcome = 'response-observed'
+        intent['outcome'] = outcome
         self.session.save()
         return response

@@ -41,8 +41,9 @@ requires the populated configuration and the verified preflight paths.
 The startup checks use the original phase deadline and fresh complete log
 records. A same-process Room Setup reconnect may settle under that deadline.
 The executor records a single durable SKSE dispatch intent and checks the room
-again before the one guarded MO2 request. A lost request response remains
-unknown. The ledger retains the exact process and log evidence for this
+again before the one guarded MO2 request. For a lost reply, the executor reads
+back the original operation using its reserved caller and operation IDs.
+An unavailable or ambiguous receipt remains unknown. The ledger retains the exact process and log evidence for this
 decision. `run-review.json` summarizes whether room proof was recorded, the
 SKSE request disposition, and whether gameplay readiness was later recorded.
 
@@ -50,7 +51,8 @@ After the initial VR dispatch, the executor requires the Bridge's retained
 launch key and handle-backed SKSE loader receipt. The same Bridge boot, MO2
 process and profile must still own the record. The reported Skyrim VR child
 must have been born during the retained loader's lifetime and agree with a
-fresh native process inventory. An unresolved dispatch without an exact
+fresh native process inventory. A reconciled operation still needs that exact
+live child or an exact already-closed child during recovery. An unresolved dispatch without an exact
 loader receipt defers shutdown and restoration, even if Skyrim is absent from
 the process list. Use the original attempt and its retained evidence when
 reviewing this state. The executor does not repeat the launch request.

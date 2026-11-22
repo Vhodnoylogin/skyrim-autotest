@@ -105,15 +105,16 @@ def _intent(state, config):
     return copy.deepcopy(value)
 
 
-def restart_origin(state, ordinal, before, bridge, *, native):
+def restart_origin(state, ordinal, before, bridge, *, native, cleanup=False):
     """Bind a declared warm restart to the immediately preceding certified game."""
     from .restart_budget import verify
     try:
         frozen = verify(state)
     except ValueError as error:
         raise Refused(str(error)) from error
+    planned_step = state.get('gameRestartTransition', {}).get('plannedStep') if cleanup else state.get('activeScenarioStep')
     _require(type(ordinal) is int and 0 < ordinal <= frozen['maximum'] and
-             state.get('activeScenarioStep') == frozen['slots'][ordinal - 1],
+             planned_step == frozen['slots'][ordinal - 1],
              'Original Skyrim restart slot unavailable')
     original = state.get('launchLineage') or {}
     prior = original
@@ -134,7 +135,9 @@ def restart_origin(state, ordinal, before, bridge, *, native):
     return prior
 
 
-def _scope(state, restart):
+def _scope(state, restart, cleanup=False):
+    if cleanup:
+        _require(state.get('phase') == 'stop-and-restore', 'Launch recovery is outside owned shutdown')
     if not restart:
         _require(state.get('ownedGameRestartCount', 0) == 0, 'Initial launch scope is no longer active')
         return state
@@ -142,8 +145,8 @@ def _scope(state, restart):
     ordinal = transition.get('ordinal')
     _require(type(ordinal) is int and ordinal > 0 and state.get('ownedGameRestartCount') == ordinal and
              transition.get('stage') == 'launching' and transition.get('completed') is False and
-             transition.get('launchPhase') == state.get('phase') and
-             transition.get('launchPhaseDeadline') == state.get('deadline'), 'Restart launch scope changed')
+             (cleanup or (transition.get('launchPhase') == state.get('phase') and
+                          transition.get('launchPhaseDeadline') == state.get('deadline'))), 'Restart launch scope changed')
     return transition
 
 
@@ -163,7 +166,7 @@ def recovery_uncertainty(state):
                                for row in state.get('owned', [])))
         ordinal = restart.get('ordinal')
         if strict:
-            recorded_loader = (recorded_loader and dispatch.get('outcome') == 'response-observed' and
+            recorded_loader = (recorded_loader and dispatch.get('outcome') in ('response-observed', 'operation-readback') and
                                dispatch.get('at') is not None and dispatch['at'] == lineage.get('intent', {}).get('at'))
         if warm:
             recorded_loader = (recorded_loader and
@@ -171,8 +174,12 @@ def recovery_uncertainty(state):
                                ordinal == dispatch.get('ordinal') == lineage.get('restartOrdinal') and
                                lineage.get('previousLaunchKey') and
                                lineage['previousLaunchKey'] == restart.get('previousLaunchKey'))
-        if not recorded_loader:
+        pending_child = (recorded_loader and lineage.get('receiptSource') == 'bridge-operation-status' and
+                         lineage['status'] == 'recorded' and not lineage.get('closedProcessProof'))
+        if not recorded_loader or pending_child:
             uncertainty = {'outcome': dispatch.get('outcome'), 'restorationDeferred': True}
+            if pending_child:
+                uncertainty['processBindingPending'] = True
             if warm:
                 uncertainty['restartOrdinal'] = ordinal
             return uncertainty
@@ -201,16 +208,16 @@ def verify_context(state, bridge, manager, *, native):
     return cfg, context
 
 
-def record(session, launch, bridge, manager, *, native, restart=False):
+def record(session, launch, bridge, manager, *, native, restart=False, cleanup=False):
     """Freeze one observed /run reply and {'session': ..., 'ping': ...} context."""
     state = session.state
-    scope = _scope(state, restart)
+    scope = _scope(state, restart, cleanup)
     _require('launchLineage' not in scope, 'Launch lineage cannot be recorded twice')
     cfg, context = verify_context(state, bridge, manager, native=native)
     intent = _intent(state, cfg)
+    dispatch = scope.get('skseDispatch' if restart else cfg['edition'] + 'SkseDispatch') or {}
     if cfg['edition'] == 'se' and not restart:
-        dispatch = state.get('seSkseDispatch') or {}
-        _require(dispatch.get('outcome') == 'response-observed' and dispatch.get('at') == intent['at'],
+        _require(dispatch.get('outcome') in ('response-observed', 'operation-readback') and dispatch.get('at') == intent['at'],
                  'SE loader receipt does not match its reserved dispatch')
     _require(type(launch) is dict and launch.get('started') is True and launch.get('applied') is True and
              launch.get('processHandleOwned') is True and launch.get('serverBootId') == context['serverBootId'],
@@ -218,13 +225,24 @@ def record(session, launch, bridge, manager, *, native, restart=False):
     key = launch.get('key')
     _require(type(key) is str and re.fullmatch(re.escape(context['serverBootId']) + r':p[1-9][0-9]*', key),
              'Exact retained launch key unavailable')
+    correlation = dispatch.get('correlation')
+    if correlation:
+        _require(dispatch.get('at') == intent['at'] and
+                 all(launch.get(field) == correlation.get(field) for field in ('callerRunId', 'operationId')) and
+                 correlation.get('callerRunId') == state['id'] and
+                 _same(correlation.get('manager'), manager) and
+                 all(correlation.get(field) == context[field] for field in ('serverBootId', 'instanceId', 'profile')) and
+                 _operation_record_id(launch.get('operationRecordId'), context['serverBootId']),
+                 'Loader receipt differs from reserved Bridge operation')
+    if cleanup:
+        _require(correlation and dispatch.get('outcome') == 'operation-readback',
+                 'Shutdown may only recover the original correlated launch')
     if restart:
-        prior = restart_origin(state, scope['ordinal'], scope['beforeGame'], bridge, native=native)
-        dispatch = scope.get('skseDispatch') or {}
+        prior = restart_origin(state, scope['ordinal'], scope['beforeGame'], bridge, native=native, cleanup=cleanup)
         previous_keys = [state['launchLineage']['key']]
         previous_keys.extend(row['launchLineage']['key'] for row in state['gameRestartHistory'][:-1])
         _require(prior['key'] == scope.get('previousLaunchKey') and key not in previous_keys and
-                 dispatch.get('outcome') == 'response-observed' and dispatch.get('ordinal') == scope['ordinal'] and
+                 dispatch.get('outcome') in ('response-observed', 'operation-readback') and dispatch.get('ordinal') == scope['ordinal'] and
                  dispatch.get('at') == intent['at'], 'Fresh restart receipt does not match its reserved dispatch')
     process = launch.get('process')
     loader = _process(process)
@@ -246,8 +264,12 @@ def record(session, launch, bridge, manager, *, native, restart=False):
              'loader': copy.deepcopy(loader), 'key': key, 'polls': 0}
     if restart:
         value.update(restartOrdinal=scope['ordinal'], previousLaunchKey=prior['key'])
+    if correlation:
+        value['operation'] = {field: launch[field] for field in ('callerRunId', 'operationId', 'operationRecordId')}
+        if dispatch.get('outcome') == 'operation-readback':
+            value['receiptSource'] = 'bridge-operation-status'
     with session.lock:
-        _require(_scope(state, restart) is scope and 'launchLineage' not in scope and
+        _require(_scope(state, restart, cleanup) is scope and 'launchLineage' not in scope and
                  _configuration(state) == cfg and _intent(state, cfg) == intent,
                  'Launch authority changed before recording')
         prior = [row for row in state.get('owned', []) if row.get('identity', {}).get('pid') == loader['pid']]
@@ -316,6 +338,14 @@ def _registry(reply, boot, key):
     return rows, rows[keys.index(key)]
 
 
+def _operation_record_id(value, boot):
+    return type(value) is str and re.fullmatch(re.escape(boot) + r':[0-9a-f]{32}', value) is not None
+
+
+def _matches_operation(record, row):
+    return all(row.get(field) == value for field, value in record.get('operation', {}).items())
+
+
 def _candidate(record, reply):
     rows, row = _registry(reply, record['context']['serverBootId'], record['key'])
     if 'previousLaunchKey' in record:
@@ -326,7 +356,8 @@ def _candidate(record, reply):
             _closed(other, record['context']['serverBootId'])
     process = row.get('process')
     loader = _process(process)
-    _require(_same(loader, record['loader']) and row.get('pid') == loader['pid'] and row.get('what') == 'SKSE' and
+    _require(_matches_operation(record, row) and _same(loader, record['loader']) and
+             row.get('pid') == loader['pid'] and row.get('what') == 'SKSE' and
              process.get('role') == 'loader' and process.get('evidence') == 'startApplicationHandle' and
              type(row.get('alive')) is bool and
              process.get('alive') is row['alive'], 'Retained loader identity/operation changed')
@@ -362,6 +393,39 @@ def _candidate(record, reply):
             'parentPid': loader['pid'], 'key': record['key'], 'boot': reply['serverBootId']}
 
 
+def close_reconciled_processes(session, reply, *, restart=False):
+    """Record a correlated loader and its already exited child for shutdown only."""
+    with session.lock:
+        scope = _scope(session.state, restart, cleanup=True)
+        record = scope.get('launchLineage') or {}
+        _require(record.get('status') == 'recorded' and record.get('receiptSource') == 'bridge-operation-status',
+                 'No reconciled launch to settle during shutdown')
+        boot = record['context']['serverBootId']
+        rows, row = _registry(reply, boot, record['key'])
+        for item in rows:
+            _closed(item, boot)
+        loader = _process(row['process'])
+        children = row['gameChildren']
+        _require(_matches_operation(record, row) and row.get('what') == 'SKSE' and
+                 _same(loader, record['loader']) and row['process'].get('evidence') == 'startApplicationHandle' and
+                 len(children) == 1, 'Closed correlated loader and its sole game child are unavailable')
+        child = children[0]
+        game = _process(child)
+        configuration = record['configuration']
+        _require(child.get('role') == 'game' and child.get('evidence') == 'parentChain' and
+                 child.get('parentPid') == loader['pid'] and game['pid'] != loader['pid'] and
+                 loader['birth'] <= game['birth'] <= row['process']['exitTime'] and
+                 _path(game['path']) == _path(str(PureWindowsPath(configuration['game']) /
+                     TARGETS[configuration['edition']]['executable'])), 'Closed Skyrim child lineage differs')
+        record['closedProcessProof'] = {'boot': boot, 'entry': copy.deepcopy(row)}
+        if restart:
+            from .restart_budget import update
+            update(session.state, launchLineage=record)
+        session.save()
+    session.log('launch-lineage-closed-for-shutdown', key=record['key'], game=game, noLaunchReplay=True)
+    return True
+
+
 def _inventory(rows, proof, game, parent, executable):
     _require(type(rows) is list and rows, 'Complete native process inventory unavailable')
     pids = set()
@@ -382,10 +446,10 @@ def _inventory(rows, proof, game, parent, executable):
              'Foreign/ambiguous game or direct native parent differs')
 
 
-def observe(session, token, deadline, *, request, native, restart=False):
+def observe(session, token, deadline, *, request, native, restart=False, cleanup=False):
     """One bounded read attempt; return admitted identity, or None for known pending."""
     state = session.state
-    scope = _scope(state, restart)
+    scope = _scope(state, restart, cleanup)
     record = scope.get('launchLineage')
     _require(type(record) is dict and record.get('status') == 'recorded' and
              record.get('runId') == state.get('id'), 'Original recorded launch binding unavailable')
@@ -393,7 +457,7 @@ def observe(session, token, deadline, *, request, native, restart=False):
              'Loader binding cannot run on the heartbeat thread')
     cfg = record['configuration']
     def authority():
-        _require(_scope(state, restart) is scope and (restart or state.get('phase') == 'wait-devbench') and
+        _require(_scope(state, restart, cleanup) is scope and (cleanup or restart or state.get('phase') == 'wait-devbench') and
                  not state.get('game') and (restart or not any(row.get('role') == 'game' for row in state.get('owned', []))) and
                  _configuration(state) == cfg and _intent(state, cfg) == record['intent'] and
                  scope.get('launchLineage') is record,
@@ -413,11 +477,12 @@ def observe(session, token, deadline, *, request, native, restart=False):
     _require(type(deadline) in (int, float) and math.isfinite(deadline) and deadline > now and
              type(state.get('deadline')) in (int, float) and math.isfinite(state['deadline']) and state['deadline'] > wall,
              'Original launch wait deadline unavailable')
-    if 'budget' not in record:
-        end_wall = min(state['deadline'], scope['expiresAt'] if restart else wall + 150, wall + 150)
-        record['budget'] = {'phaseDeadlineWall': state['deadline'], 'endWall': end_wall,
+    budget_key = 'cleanupBudget' if cleanup else 'budget'
+    if budget_key not in record or (cleanup and record[budget_key]['phaseDeadlineWall'] != state['deadline']):
+        end_wall = min(state['deadline'], scope['expiresAt'] if restart and not cleanup else wall + 150, wall + 150)
+        record[budget_key] = {'phaseDeadlineWall': state['deadline'], 'endWall': end_wall,
                             'endMonotonic': min(deadline, now + end_wall - wall)}
-    budget = record['budget']
+    budget = record[budget_key]
     def remaining():
         authority()
         _require(state['deadline'] == budget['phaseDeadlineWall'], 'Original launch phase deadline changed')
@@ -426,8 +491,10 @@ def observe(session, token, deadline, *, request, native, restart=False):
         _require(math.isfinite(value) and value > 0, 'Original launch binding deadline expired')
         return value
     remaining()
-    _require(type(record.get('polls')) is int and 0 <= record['polls'] < 32, 'Bounded launch binding polls exhausted')
-    record['polls'] += 1
+    polls = 'cleanupPolls' if cleanup else 'polls'
+    count = record.get(polls, 0)
+    _require(type(count) is int and 0 <= count < 32, 'Bounded launch binding polls exhausted')
+    record[polls] = count + 1
     session.save()
     def read(route):
         value = request(cfg['bridgePort'], route, token=token, timeout=min(2., remaining()))
@@ -445,7 +512,7 @@ def observe(session, token, deadline, *, request, native, restart=False):
     proof = _candidate(record, first_raw)
     _require(context() == before, 'Owned Bridge context changed across retained read')
     if proof is None:
-        session.log('launch-lineage-pending', key=record['key'], poll=record['polls'], noLaunchReplay=True)
+        session.log('launch-lineage-pending', key=record['key'], poll=record[polls], noLaunchReplay=True)
         return None
     def native_proof():
         rows = native.processes(); remaining()
@@ -471,10 +538,13 @@ def observe(session, token, deadline, *, request, native, restart=False):
                  native.alive(final_native['game']) and
                  (parent is None or _same(parent, proof['loader'])), 'Native launch authority changed before commit')
         record.update(status='admitted', certificate=certificate)
+        if restart:
+            from .restart_budget import update
+            update(state, launchLineage=record)
         state.setdefault('owned', []).append({'role': 'game', 'identity': copy.deepcopy(final_native['game'])})
         state['game'] = copy.deepcopy(final_native['game'])
         session.save()
     _require(time.monotonic() < min(deadline, budget['endMonotonic']) and time.time() < budget['endWall'],
              'Launch binding deadline expired while persisting admission')
-    session.log('launch-lineage-admitted', proof=proof, poll=record['polls'], noLaunchReplay=True)
+    session.log('launch-lineage-admitted', proof=proof, poll=record[polls], noLaunchReplay=True)
     return copy.deepcopy(final_native['game'])

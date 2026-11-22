@@ -240,9 +240,9 @@ class RootBuilderRunnerTests(unittest.TestCase):
                 return {'ok': True, 'pid': 13, 'port': 17777, 'exe': 'SkyrimVR.exe', 'vr': True,
                         'frame': next(frames)}
             raise AssertionError('Unexpected transport route: ' + route)
-        def dispatch(send, game_directory):
+        def dispatch(send, game_directory, *, correlation):
             session.state['launchIntents']['game'] = {'at': runner.time.time() - 1, 'directory': str(game_directory)}
-            return send(20)
+            return send(20)[0]
 
         patches = [mock.patch.object(session, 'spawn', side_effect=spawn),
                    mock.patch.object(session, 'discover'),
@@ -250,7 +250,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
                    mock.patch.object(session, 'wait_task_queue'),
                    mock.patch.object(runner, 'request', side_effect=request),
                    mock.patch('skyrim_autotest.vr_startup.require_configuration'),
-                   mock.patch('skyrim_autotest.vr_startup.Admission', return_value=mock.Mock(dispatch=dispatch)),
+                   mock.patch('skyrim_autotest.vr_startup.Admission', return_value=mock.Mock(dispatch=dispatch, remaining=lambda: 60)),
                    mock.patch('skyrim_autotest.launch_lineage.record'),
                    mock.patch('skyrim_autotest.launch_lineage.observe', side_effect=observe),
                    mock.patch('skyrim_autotest.editions.runtime_candidates', return_value=[runtime_file]),
