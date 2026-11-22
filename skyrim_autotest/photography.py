@@ -368,9 +368,17 @@ def close_numbers(a,b,tolerance=1e-4):
 
 
 def frame(b,req):
-    c=enabled(b);e,_,_=actor(b,req['actor']);n=native(b,e);s=state(b);f=req['framing'];group=f['comparisonGroup']
     from . import se_photography, photography_pose
+    c=enabled(b);s=state(b);f=req['framing'];group=f['comparisonGroup']
+    status = s.get('cameraStatus')
     policy = c.get('seReadback')
+    if status not in (None, 'enabled', 'restored') or (status is None and 'initialCamera' in s):
+        raise ValueError('Photography camera transition was not verified')
+    if status == 'restored':
+        if not policy:
+            raise ValueError('Photography camera reacquisition requires the SE engine backend')
+        se_photography.validate_camera(s.get('restorationReadback'), False)
+    e,_,_=actor(b,req['actor']);n=native(b,e)
     subject_key = actor_key(req['actor'])
     previous=s['groups'].get(group)
     initial_pose = se_photography.pose(b, policy, e) if policy else None
@@ -379,22 +387,36 @@ def frame(b,req):
         raise ValueError('Comparison group/actor pose changed; never reframe a changed variant')
     if previous and policy and not photography_pose.matches(previous.get('pose'), initial_pose, policy['pose']):
         raise ValueError('Sampled skeleton pose differs from the comparison baseline')
-    if 'initialCamera' not in s:
+    acquiring = status != 'enabled'
+    if acquiring:
         prior=b.call('camera',{'action':'get'})
+        context = None
         if policy:
             se_photography.validate_camera(prior, False)
-            s['ownedCameraContext'] = copy.deepcopy(b.s.state['sePhotographyAdmission']['context'])
+            context = (s.get('ownedCameraContext') if status == 'restored'
+                       else b.s.state['sePhotographyAdmission']['context'])
+            se_photography.validate_owned_camera(b, policy, context)
         elif prior.get('freeCam') is not False or prior.get('freeCamBackend')!='vr-state':
             raise ValueError('Known normal VR camera required')
+        else:
+            b.guard_world()
+        s.pop('currentGroup', None)
+        s.pop('restorationReadback', None)
+        s['ownedCameraContext'] = copy.deepcopy(context)
         s['cameraActor']=actor_selector(req['actor'],allow_player=True)
-        s['initialCamera']=prior;s['initialUi']=copy.deepcopy(n['ui']);s['cameraStatus']='enabling';save(b)
+        s['initialCamera']=copy.deepcopy(prior);s['initialUi']=copy.deepcopy(n['ui']);s['cameraStatus']='enabling';save(b)
         b.call('camera',{'action':'freecam','on':True})
-        s['cameraStatus']='enabled';save(b)
     current=b.call('camera',{'action':'get'})
     if policy:
         se_photography.validate_camera(current, True)
+        if not acquiring:
+            se_photography.validate_owned_camera(b, policy, s.get('ownedCameraContext'))
     elif current.get('freeCam') is not True or current.get('freeCamOwned') is not True:
         raise ValueError('Owned VR free camera unavailable')
+    b.guard_world()
+    if acquiring:
+        s['cameraStatus'] = 'enabled'
+    s.pop('currentGroup', None)
     if previous:
         command=previous['command']
     else:
@@ -402,7 +424,8 @@ def frame(b,req):
         command={'action':'drive','x':centre[0]+math.sin(angle)*distance,'y':centre[1]+math.cos(angle)*distance,
                  'z':centre[2],'pitch':0.,'yaw':(angle+math.pi)%(2*math.pi)}
         s['groups'][group]={'status':'driving','command':command,'actorTag':subject_key,
-                            'framing':copy.deepcopy(f),'actor':copy.deepcopy(n['actor'])};save(b)
+                            'framing':copy.deepcopy(f),'actor':copy.deepcopy(n['actor'])}
+    save(b)
     b.call('camera',command)  # Once per requested framing; never retry a timeout.
     b.pause(.2);now=native(b,e);observed=b.call('camera',{'action':'get'})
     if policy:
@@ -416,19 +439,21 @@ def frame(b,req):
     lights=lighting(b)
     if previous and not close_numbers(lights['sampledSceneLights'],previous['lighting']['sampledSceneLights']):
         raise ValueError('Paired sampled light configuration changed')
-    framed=s['groups'][group]
     if policy:
         current_pose = se_photography.pose(b, policy, e)
         if not photography_pose.matches(initial_pose, current_pose, policy['pose']):
             raise ValueError('Sampled skeleton pose changed during framing')
         if previous and not photography_pose.matches(previous['pose'], current_pose, policy['pose']):
             raise ValueError('Sampled skeleton pose differs from the comparison baseline')
+    actor(b,req['actor'])
+    framed=s['groups'][group]
+    if policy:
         framed.setdefault('pose', current_pose)
         framed['lastFramingPose'] = current_pose
     framed.update(status='framed',readback=now)
     if not previous:
         framed.update(signature=signature,lighting=lights)
-    s['currentGroup']=group;save(b);actor(b,req['actor'])
+    s['currentGroup']=group;save(b)
     return {'camera':{'framing':{'completed':True},'target':{'inFrame':True}},'nativePhotography':now,
             'projectionBasis':'primary-camera enclosing bound; rendered provider alignment requires live qualification'}
 
@@ -436,6 +461,8 @@ def frame(b,req):
 def photo(b,req):
     from . import capture_artifact, capture_events, photography_pose, se_photography
     c=enabled(b);s=state(b);photo_id=req['photoId']
+    if s.get('cameraStatus') != 'enabled':
+        raise ValueError('Photography requires a verified active camera')
     if c.get('seReadback') and 'capture' not in c['seReadback']:
         raise ValueError('SE fixture photography requires a pinned original capture provider')
     if photo_id in s['photos'] or len(s['photos'])>=c['maximumPhotos']:raise ValueError('Photo already attempted or limit reached; no replay')
@@ -460,6 +487,7 @@ def photo(b,req):
             raise ValueError('Sampled skeleton pose differs from the framed baseline before capture')
         se_photography.capture_binding(b,policy,c['captureProvider'])
         se_photography.validate_camera(b.call('camera',{'action':'get'}),True)
+        se_photography.validate_owned_camera(b,policy,s.get('ownedCameraContext'))
     entry={'status':'capture_requested','actorTag':subject_key,'actorSelector':actor_selector(req['actor'],allow_player=True),'group':s['currentGroup'],
            'morphKey':key,'morphs':measured,'before':before,'at':time.time(),
            'runId':b.s.state['id'],'gameIdentity':copy.deepcopy(b.s.state.get('game')),
@@ -594,16 +622,22 @@ def mutate_actor(b,req):
 def restore(b):
     s=state(b)
     if 'initialCamera' not in s:raise ValueError('Photography camera restoration has no prior state')
+    if s.get('cameraStatus') not in ('enabled', 'enabling'):
+        raise ValueError('Photography camera cannot repeat restoration or restore an inactive camera')
     is_se = game_edition(b) == 'se'
     if is_se:
         from . import se_photography
         policy = enabled(b).get('seReadback')
         if not policy:
             require_readback_edition('se')
-        se_photography.validate_owned_camera(b,policy,s.get('ownedCameraContext'))
     current=b.call('camera',{'action':'get'})
     if current.get('freeCam') is not True or current.get('freeCamOwned') is not True:raise ValueError('Owned camera changed; do not restore another owner')
-    if is_se:se_photography.validate_camera(current,True)
+    if is_se:
+        se_photography.validate_camera(current,True)
+        se_photography.validate_owned_camera(b,policy,s.get('ownedCameraContext'))
+    else:
+        b.guard_world()
+    s.pop('currentGroup', None)
     s['cameraStatus']='restoring';save(b);b.call('camera',{'action':'freecam','on':False})
     final=b.call('camera',{'action':'get'})
     if is_se:
@@ -617,6 +651,15 @@ def restore(b):
         if not restore_actor:raise ValueError('No exact native actor for UI restoration readback')
     observed=native(b,restore_actor)
     if observed['ui']!=s['initialUi']:raise ValueError('UI state changed; photography does not toggle HUD/time/physics')
+    if is_se:
+        se_photography.validate_owned_camera(b,policy,s.get('ownedCameraContext'))
+    else:
+        b.guard_world()
+    s.setdefault('cameraRestorations', []).append({
+        'initialCamera': copy.deepcopy(s['initialCamera']), 'initialUi': copy.deepcopy(s['initialUi']),
+        'cameraActor': copy.deepcopy(s.get('cameraActor')), 'context': copy.deepcopy(s.get('ownedCameraContext')),
+        'restorationReadback': copy.deepcopy(final),
+    })
     s['cameraStatus']='restored';s['restorationReadback']=final;save(b)
     return {'camera':{'restored':True},'hud':{'restored':True}}
 

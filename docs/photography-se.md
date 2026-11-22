@@ -59,6 +59,13 @@ comparison framing. Its original projection and pose stay fixed throughout the
 comparison group. The game camera restore checks the original world, backend,
 point of view, state ID and UI state.
 
+After a verified restore, a later frame may acquire the SE camera in the same
+admitted world. It records the current normal camera and UI as the return state
+for that interval. Reusing a comparison group retains its original camera,
+lighting and pose baseline. Each successful restore is recorded in
+`photography.json` under `cameraRestorations`. A restore with an uncertain
+result prevents further photography in that session.
+
 To frame or photograph the existing player, supply
 `"actor":{"reference":"0x00000014","base":"0x00000007"}` if the observed
 base is `0x00000007`. The executor verifies the actual base and retains the

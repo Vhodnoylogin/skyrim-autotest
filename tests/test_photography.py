@@ -106,6 +106,7 @@ class PhotographyTests(unittest.TestCase):
         patch.object(p,'measure',side_effect=lambda *a:copy.deepcopy(measured)).start()
         self.morphs=patch.object(p,'read_morphs',return_value={'Ear':0.}).start()
         s=p.state(self.b);s['initialCamera']={'stateId':13};s['initialUi']=copy.deepcopy(self.b.n['ui'])
+        s['cameraStatus']='enabled'
         s['groups']['pair']={'status':'framed','framing':copy.deepcopy(self.f),'actorTag':SPEC['referenceTag'],
                              'actor':copy.deepcopy(self.b.n['actor']),'signature':p.camera_signature(self.b.n),
                              'lighting':{'sampledSceneLights':[]},
@@ -154,11 +155,12 @@ class PhotographyTests(unittest.TestCase):
                              orbit={'on':False},pov='third',stateId=13)
         state=p.state(self.b)
         del state['initialCamera']
+        del state['cameraStatus']
         state['actors'].clear()
         state['groups'].clear()
         self.req['actor']=PLAYER
         self.anchor.return_value=INC,{'baseForm':PLAYER['base'],'loaded3D':True},{}
-        poses=[{'ordinal':number} for number in range(1,5)]
+        poses=[{'ordinal':number} for number in range(1,9)]
         with (patch.object(p,'enabled',return_value=config_value), patch.object(p,'native',return_value=self.b.n),
               patch.object(se_photography,'pose',side_effect=poses),
               patch.object(photography_pose,'matches',return_value=True),
@@ -173,8 +175,16 @@ class PhotographyTests(unittest.TestCase):
             self.assertEqual(photo['artifact']['actorSelector'],PLAYER)
             self.assertEqual(state['actors'],{})
             self.assertTrue(p.restore(self.b)['camera']['restored'])
+            p.frame(self.b,{'actor':PLAYER,'framing':self.f})
+            next_photo = p.photo(self.b,{**self.req,'photoId':'after-restore'})
+            self.assertEqual(next_photo['artifact']['poseBefore'],poses[6])
+            self.assertEqual(next_photo['artifact']['poseAfter'],poses[7])
+            self.assertNotEqual(next_photo['artifact']['image'],photo['artifact']['image'])
+            self.assertTrue(Path(next_photo['artifact']['image']).is_file())
+            self.assertEqual(capture_binding.call_count,4)
+            self.assertTrue(p.restore(self.b)['camera']['restored'])
         self.assertEqual([args for tool,args in self.b.calls if tool=='camera' and args['action']=='freecam'],
-                         [{'action':'freecam','on':True},{'action':'freecam','on':False}])
+                         [{'action':'freecam','on':True},{'action':'freecam','on':False}]*2)
 
     def test_existing_player_requires_exact_base_and_incarnation_and_cannot_mutate(self):
         self.anchor.return_value=INC,{'baseForm':PLAYER['base'],'loaded3D':True},{}
@@ -226,6 +236,118 @@ class PhotographyTests(unittest.TestCase):
     def test_restore_verifies_normal_state_and_unchanged_ui(self):
         r=p.restore(self.b);self.assertTrue(r['camera']['restored']);self.assertTrue(r['hud']['restored'])
         self.assertFalse(any(c[0] in ('console','input') for c in self.b.calls))
+
+    def test_se_reacquires_camera_after_restore_and_retains_each_pair_baseline(self):
+        from skyrim_autotest import photography_pose, se_photography
+        context = {'worldGeneration': 1}
+        self.b.s.state.update(gameEdition='se', sePhotographyAdmission={'context':context})
+        self.b.camera.update(freeCam=False, freeCamOwned=False, freeCamBackend='engine',
+                             orbit={'on':False}, pov='third', stateId=13)
+        state = p.state(self.b)
+        del state['initialCamera'], state['cameraStatus']
+        state['groups'].clear()
+        self.anchor.return_value = INC, {'baseForm':PLAYER['base'], 'loaded3D':True}, {}
+        policy = {'pose':{}}
+        config_value = {**config.P.value['photography'], 'seReadback':policy}
+        request = {'actor':PLAYER, 'framing':self.f}
+        second_request = {'actor':PLAYER, 'framing':{**self.f, 'comparisonGroup':'new-pair'}}
+        with (patch.object(p,'enabled',return_value=config_value), patch.object(p,'native',return_value=self.b.n),
+              patch.object(se_photography,'pose',return_value={'stable':True}),
+              patch.object(photography_pose,'matches',return_value=True),
+              patch.object(se_photography,'validate_owned_camera') as validate_owner):
+            p.frame(self.b, request)
+            baseline = copy.deepcopy(state['groups']['pair'])
+            p.frame(self.b, request)
+            p.restore(self.b)
+            self.assertNotIn('currentGroup', state)
+            with self.assertRaisesRegex(ValueError, 'verified active camera'):
+                p.photo(self.b, self.req)
+            self.b.camera.update(freeCam=True, freeCamOwned=False)
+            with self.assertRaisesRegex(ValueError, 'expected engine free camera'):
+                p.frame(self.b, request)
+            self.assertEqual(state['cameraStatus'], 'restored')
+            self.b.camera.update(freeCam=False, pov='first')
+            validate_owner.side_effect = ValueError('wrong world or endpoint')
+            with self.assertRaisesRegex(ValueError, 'wrong world'):
+                p.frame(self.b, request)
+            validate_owner.side_effect = None
+            p.frame(self.b, request)
+            self.assertEqual(state['groups']['pair'], baseline)
+            p.restore(self.b)
+            p.frame(self.b, second_request)
+            self.assertEqual(state['groups']['pair'], baseline)
+            self.assertEqual(state['currentGroup'], 'new-pair')
+            p.restore(self.b)
+        toggles = [args['on'] for tool,args in self.b.calls if tool == 'camera' and args['action'] == 'freecam']
+        self.assertEqual(toggles, [True, False, True, False, True, False])
+        self.assertEqual([interval['initialCamera']['pov'] for interval in state['cameraRestorations']],
+                         ['third', 'first', 'first'])
+        self.assertEqual(state['restorationReadback']['pov'], 'first')
+        self.assertNotIn('currentGroup', state)
+
+    def test_uncertain_camera_restore_cannot_dispatch_again_or_authorize_a_photo(self):
+        call = self.b.call
+
+        def lose_restore_reply(tool, args):
+            result = call(tool, args)
+            if tool == 'camera' and args == {'action':'freecam', 'on':False}:
+                raise TimeoutError('lost restoration response')
+            return result
+
+        self.b.call = lose_restore_reply
+        with self.assertRaises(TimeoutError):
+            p.restore(self.b)
+        state = p.state(self.b)
+        self.assertEqual(state['cameraStatus'], 'restoring')
+        self.assertNotIn('currentGroup', state)
+        calls = len(self.b.calls)
+        p.cleanup(self.b.s)
+        with self.assertRaisesRegex(ValueError, 'cannot repeat restoration'):
+            p.restore(self.b)
+        with self.assertRaisesRegex(ValueError, 'transition was not verified'):
+            p.frame(self.b, {'actor':SPEC, 'framing':self.f})
+        with self.assertRaisesRegex(ValueError, 'verified active camera'):
+            p.photo(self.b, self.req)
+        self.assertEqual(len(self.b.calls), calls)
+
+    def test_uncertain_enable_is_not_repeated_and_owned_camera_can_be_restored(self):
+        state = p.state(self.b)
+        del state['initialCamera'], state['cameraStatus']
+        self.b.camera.update(freeCam=False, freeCamOwned=False, stateId=13)
+        call = self.b.call
+
+        def lose_enable_reply(tool, args):
+            result = call(tool, args)
+            if tool == 'camera' and args == {'action':'freecam', 'on':True}:
+                raise TimeoutError('lost enable response')
+            return result
+
+        self.b.call = lose_enable_reply
+        with self.assertRaises(TimeoutError):
+            p.frame(self.b, {'actor':SPEC, 'framing':self.f})
+        self.assertEqual(state['cameraStatus'], 'enabling')
+        with self.assertRaisesRegex(ValueError, 'transition was not verified'):
+            p.frame(self.b, {'actor':SPEC, 'framing':self.f})
+        p.restore(self.b)
+        self.assertEqual(state['cameraStatus'], 'restored')
+        toggles = [args['on'] for tool,args in self.b.calls if tool == 'camera' and args['action'] == 'freecam']
+        self.assertEqual(toggles, [True, False])
+
+    def test_uncertain_reframe_invalidates_previous_capture_authorization(self):
+        call = self.b.call
+
+        def lose_drive_reply(tool, args):
+            result = call(tool, args)
+            if tool == 'camera' and args['action'] == 'drive':
+                raise TimeoutError('lost drive response')
+            return result
+
+        self.b.call = lose_drive_reply
+        with self.assertRaises(TimeoutError):
+            p.frame(self.b, {'actor':SPEC, 'framing':self.f})
+        with self.assertRaisesRegex(ValueError, 'Exact actor framing unavailable'):
+            p.photo(self.b, self.req)
+        self.assertFalse(any(tool == 'capture' for tool,_ in self.b.calls))
 
     def test_same_pair_reuses_fixed_command(self):
         self.assertTrue(p.frame(self.b,{'actor':SPEC,'framing':self.f})['camera']['target']['inFrame'])

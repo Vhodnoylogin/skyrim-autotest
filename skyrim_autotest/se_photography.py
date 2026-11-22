@@ -196,10 +196,10 @@ def validate_owned_camera(backend, policy, prior_context):
     backend.guard_world()
     admitted = _admission(backend, policy)
     if admitted['context'] != prior_context:
-        raise ValueError('Owned SE camera restoration requires the original world and endpoint')
+        raise ValueError('Owned SE camera operation requires the original world and endpoint')
     pin = {'basename': 'DevBench.dll', 'sha256': policy['devbenchSha256']}
     if inspect_extension._module(backend, admitted['context']['game'], pin) != admitted['devbench']:
-        raise ValueError('Owned SE camera restoration requires the original DevBench image')
+        raise ValueError('Owned SE camera operation requires the original DevBench image')
 
 
 def validate_capture_receipt(receipt, photo_id, size, info):
