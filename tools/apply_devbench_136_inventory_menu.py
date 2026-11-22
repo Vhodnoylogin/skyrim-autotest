@@ -12,10 +12,56 @@ COMMON_LIB = 'abe9ca7b7318dbc04bccfcd59fc3fb670244c2d7'
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _insert(data, anchor, addition):
-    if data.count(anchor) != 1:
-        raise ValueError('DevBench Inventory probe registration seam is unavailable')
-    return data.replace(anchor, anchor + addition, 1)
+TOOLS_EDITS = (
+    (b'#include "Tools.h"\n', b'#include "Tools.h"\n#include "InventoryMenuReadback.h"\n'),
+    (b'\t\tRegisterInputTool(a_registry, a_events);\n',
+     b'\t\tRegisterInputTool(a_registry, a_events);\n\t\tInventoryMenuReadback::Register(a_registry);\n'),
+)
+
+KEYBOARD_EDITS = (
+    (b'"status", "down", "up", "tap", "sequence", "releaseAll"',
+     b'"status", "down", "up", "tap", "tapUi", "sequence", "releaseAll"'),
+    (b'bool a_requireFresh = false)', b'bool a_requireFresh = false, bool a_repeat = true)'),
+    (b'QueueButton(acquired.lease, true, 0.0F)', b'QueueButton(acquired.lease, true, 0.0F, a_repeat)'),
+    (b'json Tap(const KeyboardKey& a_key, const std::string& a_owner, int a_durationMs)',
+     b'json Tap(const KeyboardKey& a_key, const std::string& a_owner, int a_durationMs, bool a_uiPulse = false)'),
+    (b'a_durationMs + 2000), true);', b'a_durationMs + 2000), true, !a_uiPulse);'),
+    (b'const bool stalled = !GameClock::SleepMs(a_durationMs);',
+     b'bool stalled = false;\n'
+     b'\t\t\t\tif (a_uiPulse) {\n'
+     b'\t\t\t\t\t// The gameplay clock can stop while the UI handles normal key events.\n'
+     b'\t\t\t\t\tstd::this_thread::sleep_for(milliseconds(a_durationMs));\n'
+     b'\t\t\t\t} else {\n'
+     b'\t\t\t\t\tstalled = !GameClock::SleepMs(a_durationMs);\n'
+     b'\t\t\t\t}'),
+    (b'{ "action", "tap" },\n\t\t\t\t\t{ "durationMs", a_durationMs }',
+     b'{ "action", a_uiPulse ? "tapUi" : "tap" },\n\t\t\t\t\t{ "durationMs", a_durationMs }'),
+    (b'QueueResult QueueButton(const KeyboardLease& a_lease, bool a_down, float a_heldSecs)',
+     b'QueueResult QueueButton(const KeyboardLease& a_lease, bool a_down, float a_heldSecs, bool a_repeat = true)'),
+    (b'if (a_down) {\n\t\t\t\t\t\tg_repeatingKeys.push_back',
+     b'if (a_down && a_repeat) {\n\t\t\t\t\t\tg_repeatingKeys.push_back'),
+    (b'EngageForHold();\n\t\t\t\t\t} else {\n\t\t\t\t\t\tstd::erase_if(g_repeatingKeys',
+     b'EngageForHold();\n\t\t\t\t\t} else if (!a_down) {\n\t\t\t\t\t\tstd::erase_if(g_repeatingKeys'),
+    (b'if (action == "tap")\n\t\t\t\treturn KeyboardManager::Get().Tap(ParseKey(a_args), owner,\n'
+     b'\t\t\t\t\tBoundedInteger(a_args, "durationMs", kDefaultTapMs, 10, 5000));',
+     b'if (action == "tap" || action == "tapUi")\n\t\t\t\treturn KeyboardManager::Get().Tap(ParseKey(a_args), owner,\n'
+     b'\t\t\t\t\tBoundedInteger(a_args, "durationMs", kDefaultTapMs, 10, action == "tapUi" ? 100 : 5000),\n'
+     b'\t\t\t\t\taction == "tapUi");'),
+    (b'"down", "up", "tap", "click", "move", "sequence", "stop", "releaseAll"',
+     b'"down", "up", "tap", "tapUi", "click", "move", "sequence", "stop", "releaseAll"'),
+)
+
+
+def _patch(original, pinned, edits, name):
+    lf = original.replace(b'\r\n', b'\n')
+    if lf != pinned.replace(b'\r\n', b'\n') or (b'\r\n' in original and original != lf.replace(b'\n', b'\r\n')):
+        raise ValueError(f'DevBench {name} differs from its exact input')
+    output = lf
+    for before, after in edits:
+        if output.count(before) != 1:
+            raise ValueError(f'DevBench {name} Inventory patch seam is unavailable')
+        output = output.replace(before, after, 1)
+    return output.replace(b'\n', b'\r\n') if b'\r\n' in original else output
 
 
 def prepare(source, apply=False):
@@ -33,36 +79,31 @@ def prepare(source, apply=False):
     if git(source / 'lib/commonlibsse-ng', 'rev-parse', 'HEAD').decode().strip() != COMMON_LIB:
         raise ValueError('Exact CommonLib commit required')
 
-    tools = source / 'src/Tools.cpp'
-    original = tools.read_bytes()
-    lf = original.replace(b'\r\n', b'\n')
-    pinned = git(source, 'show', DEV_BENCH + ':src/Tools.cpp').replace(b'\r\n', b'\n')
-    if lf != pinned or (b'\r\n' in original and original != lf.replace(b'\n', b'\r\n')):
-        raise ValueError('DevBench Tools.cpp differs from its exact input')
-    patched = _insert(lf, b'#include "Tools.h"\n', b'#include "InventoryMenuReadback.h"\n')
-    patched = _insert(patched, b'\t\tRegisterInputTool(a_registry, a_events);\n',
-                      b'\t\tInventoryMenuReadback::Register(a_registry);\n')
-    if b'\r\n' in original:
-        patched = patched.replace(b'\n', b'\r\n')
-
+    originals = {}
+    patched = {}
+    for name, edits in [('Tools.cpp', TOOLS_EDITS), ('KeyboardInput.cpp', KEYBOARD_EDITS)]:
+        path = source / 'src' / name
+        originals[path] = path.read_bytes()
+        patched[path] = _patch(originals[path], git(source, 'show', f'{DEV_BENCH}:src/{name}'), edits, name)
     payload = {source / 'src' / name: (ROOT / 'native/devbench' / name).read_bytes()
                for name in ('InventoryMenuReadback.h', 'InventoryMenuReadback.cpp')}
-    temporary = tools.with_name('Tools.cpp.inventory-menu.tmp')
-    if any(path.exists() for path in (*payload, temporary)):
+    temporary = {path: path.with_name(path.name + '.inventory-menu.tmp') for path in patched}
+    if any(path.exists() for path in (*payload, *temporary.values())):
         raise ValueError('Probe staging files already exist in the external checkout')
     if apply:
-        for path, data in payload.items():
+        pending = {**payload, **{temporary[path]: data for path, data in patched.items()}}
+        for path, data in pending.items():
             with path.open('xb') as stream:
                 stream.write(data)
-        with temporary.open('xb') as stream:
-            stream.write(patched)
-        if tools.read_bytes() != original:
-            raise ValueError('DevBench Tools.cpp changed during staging')
-        temporary.replace(tools)
+        if any(path.read_bytes() != data for path, data in originals.items()):
+            raise ValueError('DevBench source changed during staging')
+        for path, staged in temporary.items():
+            staged.replace(path)
     return {'devBenchCommit': DEV_BENCH, 'commonLibCommit': COMMON_LIB, 'applied': apply,
-            'toolsBeforeSha256': hashlib.sha256(original).hexdigest(),
+            'beforeSha256': {str(path.relative_to(source)): hashlib.sha256(data).hexdigest()
+                             for path, data in originals.items()},
             'stagedSha256': {str(path.relative_to(source)): hashlib.sha256(data).hexdigest()
-                             for path, data in {tools: patched, **payload}.items()}}
+                             for path, data in {**patched, **payload}.items()}}
 
 
 if __name__ == '__main__':

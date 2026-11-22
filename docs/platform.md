@@ -190,6 +190,26 @@ entry has its actual `menu.selection.formId`. A consumption test still needs
 ordinary input and an observed inventory change. Qualify the mapping and its
 exact provider together before use in a subject order.
 
+Add `itemFormId` to this read to get `menu.item.formId`, `menu.item.count`, and
+`menu.item.formType` for that exact player inventory form. Alchemy items expose
+`menu.item.food` and `menu.item.poison` as separate booleans. The requested item
+can still be measured if selection moves to another form or becomes unavailable.
+
+After the intended item is selected, `input.perform` can request one ordinary
+native activation through the same candidate provider.
+
+```json
+{"domain":"se-gameplay","action":"inventory-consume-selected","actionId":"known-apple","itemFormId":"0x00064B2E"}
+```
+
+Pin the fixture and installed item identity as usual. The action verifies an
+unblocked, paused Inventory menu and a positive count of the exact selected
+non-poison alchemy form. It records the action ID and intent before one native
+Accept key press and release. It checks a fresh paused sample of the same item
+for an exact decrement of one, retaining the selection and count evidence and
+input receipt separately. A refused, stale, or uncertain activation does not
+retry. The last UI observation and queued input are separate game operations.
+
 Reference stack quantity requires the owner DevBench fork's `quantityItems`
 native field; a PlaceAtMe requested count is never substituted. Papyrus reports
 numeric form types, so requested four-character type checks use inspect refs.

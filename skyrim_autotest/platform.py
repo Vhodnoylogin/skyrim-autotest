@@ -24,6 +24,12 @@ from .native_session import settings as native_settings
 from .readiness_state import OFFICIAL_MENU_CONTRACT, menus_block_gameplay, world_loaded, gameplay_ready
 
 
+def inventory_item_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r'0x[0-9A-F]{8}', value) or int(value, 16) == 0:
+        raise ValueError('Inventory item requires a canonical runtime FormID')
+    return value
+
+
 def number(value, low, high):
     if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
         raise ValueError('Semantic numeric value outside bounded domain')
@@ -48,11 +54,15 @@ def validate(args):
     if operation == 'menu.read':
         if req:
             name = req.get('menu')
-            if (set(req) - {'menu', 'inventorySelection'} or not isinstance(name, str) or not 1 <= len(name) <= 128
+            if (set(req) - {'menu', 'inventorySelection', 'itemFormId'} or not isinstance(name, str) or not 1 <= len(name) <= 128
                     or name != name.strip() or not name.isprintable()):
                 raise ValueError('Named menu read requires one exact menu name')
             if 'inventorySelection' in req and (name != 'InventoryMenu' or req['inventorySelection'] is not True):
                 raise ValueError('Native selection read requires inventorySelection:true for InventoryMenu')
+            if 'itemFormId' in req:
+                if req.get('inventorySelection') is not True:
+                    raise ValueError('Exact item count requires the native InventoryMenu read')
+                inventory_item_id(req['itemFormId'])
         return
     from . import frame_progress
     if frame_progress.validate(operation, req): return
@@ -954,7 +964,7 @@ def execute(session, args, deadline):
         if not req:
             return backend.call('menu', {'action': 'list'})
         if req.get('inventorySelection'):
-            return _read_inventory_menu(backend)
+            return read_inventory_menu(backend, req.get('itemFormId'))
         return _read_named_menu(backend, req['menu'])
     if op == 'controller.perform': return backend.controller(req)
     return backend.mutate(req)
@@ -988,8 +998,8 @@ def _read_named_menu(backend, name):
     return {'menu': menu, 'providerObservation': raw}
 
 
-def _read_inventory_menu(backend):
-    raw = backend.call('inventory_menu', {})
+def read_inventory_menu(backend, item_id=None):
+    raw = backend.call('inventory_menu', {'itemFormId': item_id} if item_id is not None else {})
     if (not isinstance(raw, dict) or raw.get('contract') != 'devbench.inventory_menu'
             or type(raw.get('schemaVersion')) is not int or raw['schemaVersion'] != 1
             or raw.get('phase') != 'skse_ui_task' or type(raw.get('worldPaused')) is not bool):
@@ -1005,6 +1015,17 @@ def _read_inventory_menu(backend):
     opened = inventory['open']
     flags = ('pausesGame', 'freezeFramePause')
     menu = {'open': opened, 'worldPaused': raw['worldPaused'], 'flagsAvailable': opened, 'selection': selection}
+    if item_id is not None:
+        item = raw.get('item')
+        if (type(raw.get('sampleId')) is not int or raw['sampleId'] <= 0 or not isinstance(item, dict)
+                or item.get('formId') != item_id or item.get('ownerFormId') != '0x00000014'
+                or type(item.get('count')) is not int or item['count'] < 0
+                or not isinstance(item.get('formType'), str) or not re.fullmatch(r'[A-Z0-9_]{4}', item['formType'])):
+            raise ValueError('Exact native paused player inventory count unavailable')
+        if item['formType'] == 'ALCH' and (type(item.get('food')) is not bool or type(item.get('poison')) is not bool
+                                           or (item['food'] and item['poison'])):
+            raise ValueError('Exact native alchemy food/poison classification unavailable')
+        menu.update(sampleId=raw['sampleId'], item=item)
     if not opened:
         if selection != {'status': 'closed'} or any(flag in inventory for flag in flags):
             raise ValueError('Closed InventoryMenu returned an inconsistent observation')
@@ -1013,6 +1034,17 @@ def _read_inventory_menu(backend):
     if any(type(inventory.get(flag)) is not bool for flag in flags):
         raise ValueError('Native InventoryMenu pause flags unavailable')
     menu.update({flag: inventory[flag] for flag in flags})
+    if 'inputBlocked' in inventory:
+        if type(inventory['inputBlocked']) is not bool:
+            raise ValueError('Native InventoryMenu input gate unavailable')
+        menu['inputBlocked'] = inventory['inputBlocked']
+    if 'activation' in inventory:
+        activation = inventory['activation']
+        if (not isinstance(activation, dict) or activation.get('event') != 'Accept'
+                or activation.get('context') != 'MenuMode' or activation.get('device') != 'keyboard'
+                or type(activation.get('scancode')) is not int or not 1 <= activation['scancode'] <= 254):
+            raise ValueError('Native InventoryMenu activation mapping unavailable')
+        menu['activation'] = activation
     status = selection.get('status')
     if status == 'selected':
         form_id = selection.get('formId')

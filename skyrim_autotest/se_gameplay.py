@@ -16,7 +16,7 @@ from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block
 
 DOMAIN = 'se-gameplay'
 ACTIONS = frozenset(('move', 'inventory-open', 'inventory-close', 'pickup', 'equip',
-                     'unequip', 'weapon-draw', 'weapon-sheathe', 'attack',
+                     'inventory-consume-selected', 'unequip', 'weapon-draw', 'weapon-sheathe', 'attack',
                      'create-pickup-fixture', 'create-combat-fixture'))
 FIXTURES = frozenset(('create-pickup-fixture', 'create-combat-fixture'))
 INPUT_CONTRACT = {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}}
@@ -53,6 +53,7 @@ def validate(operation, request):
         raise ValueError('Unsupported SE gameplay operation/action')
     fields = {
         'move': {'direction', 'durationSeconds'},
+        'inventory-consume-selected': {'itemFormId', 'actionId'},
         'pickup': {'referenceTag'}, 'equip': {'referenceTag', 'mechanism'},
         'unequip': {'referenceTag', 'mechanism'}, 'attack': {'actorTag', 'durationSeconds'},
         'create-pickup-fixture': {'referenceTag', 'item', 'distanceGameUnits'},
@@ -68,6 +69,10 @@ def validate(operation, request):
     if action == 'attack': bounded(request['durationSeconds'], .01, .15)
     if action in ('equip', 'unequip') and request['mechanism'] != 'papyrus-native':
         raise ValueError('Equipment requires the explicit papyrus-native mechanism')
+    if action == 'inventory-consume-selected':
+        from .platform import inventory_item_id
+        inventory_item_id(request['itemFormId'])
+        _tag(request['actionId'])
     if action == 'create-pickup-fixture':
         _selector(request['item'], True); bounded(request['distanceGameUnits'], 50, 120)
     if action == 'create-combat-fixture':
@@ -203,16 +208,43 @@ def _drawn(raw):
     return state == 'drawn', state == 'sheathed'
 
 
-def _tap(b, control, seconds=.05, *, inventory=False, target=None):
-    """Use observed control mapping and native game queue; no desktop input."""
-    _guard(b)
+def _keyboard_capabilities(b, action):
     caps = b.call('input', {'action': 'capabilities'})
     keyboard = caps.get('capabilities', {}).get('keyboard', {})
     if (caps.get('contract') != INPUT_CONTRACT or type(keyboard.get('version')) is not int or keyboard['version'] != 1
             or keyboard.get('available') is not True or keyboard.get('ready') is not True
             or keyboard.get('injection') != 'Skyrim.BSInputEventQueue'
-            or keyboard.get('encoding') != 'DirectInputScanCode' or 'tap' not in keyboard.get('actions', [])):
+            or keyboard.get('encoding') != 'DirectInputScanCode' or action not in keyboard.get('actions', [])):
         raise ValueError('Qualified native SE input contract unavailable')
+    return keyboard
+
+
+def _require_neutral_keyboard(b):
+    status = b.call('input', {'action': 'status'})
+    if (status.get('contract') != INPUT_CONTRACT or status.get('ready') is not True
+            or not isinstance(status.get('held'), list) or status['held']):
+        raise ValueError('Native input must report readiness and no held synthetic controls')
+
+
+def _verify_keyboard_tap(receipt, code, owner, action):
+    if not isinstance(receipt, dict):
+        raise ValueError('Native input completion/release unavailable; never replay')
+    down, up = receipt.get('down'), receipt.get('up')
+    if (receipt.get('contract') != INPUT_CONTRACT or receipt.get('action') != action
+            or type(receipt.get('scancode')) is not int or receipt['scancode'] != code
+            or receipt.get('stalled', False) is not False
+            or any(not isinstance(edge, dict) or type(edge.get('generation')) is not int
+                   or edge['generation'] <= 0 or edge.get('owner') != owner or edge.get('accepted') is not True
+                   or edge.get('pending') is not False or type(edge.get('scancode')) is not int
+                   or edge['scancode'] != code for edge in (down, up))
+            or down['generation'] != up['generation'] or up.get('released') is not True):
+        raise ValueError('Native input completion/release unavailable; never replay')
+
+
+def _tap(b, control, seconds=.05, *, inventory=False, target=None):
+    """Use observed control mapping and native game queue; no desktop input."""
+    _guard(b)
+    keyboard = _keyboard_capabilities(b, 'tap')
     code = _pap(b, 'Input', 'GetMappedKey', ['string', 'int'], 'int', [control, 0])
     if type(code) is not int or not 1 <= code <= 255:
         code = _pap(b, 'Input', 'GetMappedKey', ['string', 'int'], 'int', [control, 1])
@@ -221,10 +253,7 @@ def _tap(b, control, seconds=.05, *, inventory=False, target=None):
     keys = [r for r in keyboard.get('keys', []) if r.get('scancode') == code]
     if len(keys) != 1: raise ValueError('Observed mapped key is missing from native input catalog')
     owner = 'autotest-' + b.s.state['id']
-    status = b.call('input', {'action': 'status'})
-    if (status.get('contract') != INPUT_CONTRACT or status.get('ready') is not True
-            or not isinstance(status.get('held'), list) or status['held']):
-        raise ValueError('Native input must start with no held synthetic controls')
+    _require_neutral_keyboard(b)
     args = {'device': 'keyboard', 'action': 'tap', 'key': code, 'owner': owner,
             'durationMs': max(10, round(seconds * 1000))}
     # Mapping/metadata/status are separate native reads. Recheck the owned scene,
@@ -235,19 +264,8 @@ def _tap(b, control, seconds=.05, *, inventory=False, target=None):
     _guard(b)
     receipt = b.call('input', args)  # Once, including a lost/uncertain callback.
     b.s.log('se-gameplay-input', control=control, request=args, receipt=receipt, gameplayProven=False)
-    if (receipt.get('contract') != INPUT_CONTRACT or receipt.get('action') != 'tap'
-            or receipt.get('scancode') != code or receipt.get('stalled', False) is not False
-            or type(receipt.get('down', {}).get('generation')) is not int or receipt['down']['generation'] <= 0
-            or receipt.get('up', {}).get('generation') != receipt['down']['generation']
-            or any(receipt.get(part, {}).get('owner') != owner
-                   or receipt[part].get('accepted') is not True or receipt[part].get('pending') is not False
-                   or receipt[part].get('scancode') != code for part in ('down', 'up'))
-            or receipt['up'].get('released') is not True):
-        raise ValueError('Native input completion/release unavailable; never replay')
-    final = b.call('input', {'action': 'status'})
-    if (final.get('contract') != INPUT_CONTRACT or final.get('ready') is not True
-            or not isinstance(final.get('held'), list) or final['held']):
-        raise ValueError('Native input release readback unavailable')
+    _verify_keyboard_tap(receipt, code, owner, 'tap')
+    _require_neutral_keyboard(b)
     _guard(b)
     return receipt
 
@@ -465,6 +483,9 @@ def observe(b, request):
 def perform(b, request):
     action = request.get('action')
     validate('object.perform' if action in FIXTURES else 'input.perform', request)
+    if action == 'inventory-consume-selected':
+        from .inventory_actions import consume_selected
+        return consume_selected(b, request)
     _ready(b, action == 'inventory-close')
     if action in FIXTURES:
         result = _create(b, request)
