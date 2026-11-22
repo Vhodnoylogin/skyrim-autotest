@@ -5,6 +5,7 @@ import re
 import uuid
 
 from . import native, observer_query
+from .initial_world import current_transition_key
 from .native14_live import _hash_image
 from .restart_budget import digest
 from .scenarios import RESULT_TYPES, field, json_equal, result_type
@@ -245,7 +246,16 @@ def admit(backend, export, game, registry, requests):
     image = _module(backend, game, export['providerModule'])
     capabilities = backend.call('inspect', {'kind': export['provider'], 'action': 'capabilities'})
     token, epoch = require_capabilities(export, capabilities, game, requests)
-    return {'module': image, 'session': token, 'epoch': epoch, 'inputSchemaSha256': digest(export['inputSchema'])}
+    admission = {'module': image, 'session': token, 'epoch': epoch,
+                 'inputSchemaSha256': digest(export['inputSchema'])}
+    if export['responseContract'] == 'world-observer-v1':
+        state = backend.s.state
+        scenario = state.get('scenario', {})
+        if (state.get('gameEdition') == 'vr' and scenario.get('kind') == 'vr-mobility-probe'
+                and scenario.get('physicalGrab') is True and not scenario.get('fixture')
+                and scenario.get('cell') != 'QASmoke' and current_transition_key(state) == 'initialWorldTransition'):
+            _seed_observer_epoch(backend, export, game, admission)
+    return admission
 
 
 def require_capabilities(export, capabilities, game, requests):
@@ -305,19 +315,70 @@ def _observer_rows(request, result, witnesses):
                 raise ValueError('World Observer snapshot refers to a different disposable actor incarnation')
 
 
+def _completed_observer_transition(transition, game, generation):
+    return (type(transition) is dict and transition.get('completed') is True
+            and transition.get('worldInvalidated', False) is False
+            and json_equal(transition.get('afterGame'), game)
+            and json_equal(transition.get('worldGeneration'), generation))
+
+
 def _observer_transition(state, game, generation):
-    owned_load = bool(state.get('ownedLoadTransition'))
-    transition = state.get('ownedLoadTransition' if owned_load else 'initialWorldTransition', {})
-    if (transition.get('completed') is not True or transition.get('afterGame') != game
-            or transition.get('worldGeneration') != generation):
+    key = current_transition_key(state)
+    transition = state.get(key, {})
+    if (not game or not json_equal(state.get('game'), game) or not _bounded(generation, 1)
+            or not json_equal(state.get('ownedWorldGeneration'), generation)
+            or not _completed_observer_transition(transition, game, generation)):
         raise ValueError('World Observer requires the exact completed owned world transition')
-    return transition, owned_load or transition.get('mode') == 'fixture'
+    return key, transition
+
+
+def _probe_cell_origin(state, transition, game, generation):
+    from .owned_saves import lifecycle
+    from .readiness_state import gameplay_ready
+
+    origin = state.get('initialWorldTransition', {})
+    request = transition.get('cellRequest')
+    if type(request) is not dict:
+        raise ValueError('World Observer requires a fresh load-free VR probe cell transition')
+    cell, since = request.get('cell'), request.get('cursorBefore')
+    start, head = transition.get('cursorBefore'), transition.get('cursor')
+    events = transition.get('events')
+    if (state.get('gameEdition') != 'vr' or not _completed_observer_transition(origin, game, generation - 1)
+            or not json_equal(transition.get('beforeGame'), game)
+            or not _bounded(start) or not _bounded(head, start) or not _bounded(since, start, head)
+            or not _bounded(origin.get('cursor'), maximum=start)
+            or not isinstance(cell, str) or not gameplay_ready(transition.get('scene'), transition.get('menus'), cell)
+            or type(events) is not list or len(events) > head - start
+            or any(type(row) is not dict or not _bounded(row.get('seq'), start + index, start + index)
+                   or lifecycle(row) in ('preLoadGame', 'postLoadGame', 'newGame')
+                   for index, row in enumerate(events, 1))
+            or not any(row['seq'] > since and row.get('topic') == 'scene.cellLoaded'
+                       and type(row.get('data')) is dict and row['data'].get('cell') == cell for row in events)):
+        raise ValueError('World Observer requires a fresh load-free VR probe cell transition')
+    return origin
+
+
+def _latest_observer_lifecycle(transition):
+    return max((row for row in [*transition.get('events', []), *transition.get('observerLifecycleEvents', [])]
+                if row.get('topic') == 'world_observer.lifecycle' and _bounded(row.get('seq'), 1)),
+               key=lambda row: row['seq'], default={})
+
+
+def _require_observer_lifecycle(event, cursor, from_save):
+    payload = event.get('data')
+    if (type(payload) is not dict or type(payload.get('schemaVersion')) is not int or payload['schemaVersion'] != 1
+            or payload.get('sessionId') != cursor['session'] or payload.get('loading') is not False
+            or (from_save and payload.get('loadSucceeded') is not True)
+            or not _bounded(payload.get('loadGeneration'), 1) or payload['loadGeneration'] != cursor['epoch']
+            or not _bounded(payload.get('producerMonotonicNs'), 1, cursor['clock'])):
+        raise ValueError('World Observer snapshot does not match the current native lifecycle epoch')
+    return event['seq']
 
 
 def retain_observer_lifecycle(state, game, generation, batch):
     rows = [event for event in batch if event.get('topic') == 'world_observer.lifecycle']
     if rows:
-        transition, _ = _observer_transition(state, game, generation)
+        _, transition = _observer_transition(state, game, generation)
         retained = transition.setdefault('observerLifecycleEvents', [])
         seen = {event['seq'] for event in retained}
         retained.extend(event for event in rows if event['seq'] not in seen)
@@ -327,18 +388,38 @@ def retain_observer_lifecycle(state, game, generation, batch):
 
 def confirm_observer_epoch(state, cursor):
     """Bind even the first snapshot to a native event in the current owned transition."""
-    transition, from_save = _observer_transition(state, cursor['game'], cursor['worldGeneration'])
-    candidates = [row for row in [*transition.get('events', []), *transition.get('observerLifecycleEvents', [])]
-                  if row.get('topic') == 'world_observer.lifecycle' and type(row.get('data')) is dict
-                  and row['data'].get('sessionId') == cursor['session'] and _bounded(row.get('seq'), 1)]
-    latest = max(candidates, key=lambda row: row['seq'], default={})
-    payload = latest.get('data', {})
-    if (type(payload.get('schemaVersion')) is not int or payload['schemaVersion'] != 1
-            or payload.get('loading') is not False or (from_save and payload.get('loadSucceeded') is not True)
-            or not _bounded(payload.get('loadGeneration'), 1) or payload['loadGeneration'] != cursor['epoch']
-            or not _bounded(payload.get('producerMonotonicNs'), 1, cursor['clock'])):
-        raise ValueError('World Observer snapshot does not match the current native lifecycle epoch')
-    return latest['seq']
+    game, generation = cursor['game'], cursor['worldGeneration']
+    key, transition = _observer_transition(state, game, generation)
+    latest = _latest_observer_lifecycle(transition)
+    if key == 'probeFixtureTransition' and transition.get('mode') == 'cell':
+        origin = _probe_cell_origin(state, transition, game, generation)
+        initial = _latest_observer_lifecycle(origin)
+        if latest:
+            raise ValueError('Unexpected native World Observer lifecycle during a load-free probe cell transition')
+        if not _bounded(initial.get('seq'), 1, origin['cursor']):
+            raise ValueError('World Observer requires a retained event from the current native lifecycle epoch')
+        return _require_observer_lifecycle(initial, cursor, origin.get('mode') == 'fixture')
+    return _require_observer_lifecycle(latest, cursor, key == 'ownedLoadTransition' or transition.get('mode') == 'fixture')
+
+
+def _seed_observer_epoch(backend, export, game, admission):
+    """Retain the VR provider's initial epoch before the probe can drain the stream."""
+    state = backend.s.state
+    generation = state['ownedWorldGeneration']
+    _, transition = _observer_transition(state, game, generation)
+    if 'observerSeedCursor' in transition:
+        return
+    wire = _snapshot_wire(backend, export, {})
+    raw = backend.call('inspect', wire)
+    cursor = snapshot_cursor({**export, 'resultTypes': {}}, {}, raw, game, generation, admission, None)
+    batch = backend.guard_world()
+    retain_observer_lifecycle(state, game, generation, batch)
+    confirm_observer_epoch(state, cursor)
+    if _module(backend, game, export['providerModule']) != admission['module']:
+        raise ValueError('Inspect provider module changed during the initial World Observer observation')
+    backend.remaining()
+    transition['observerSeedCursor'] = cursor
+    backend.s.save()
 
 
 def snapshot_cursor(export, request, raw, game, world_generation, admission, nonce, witnesses=None):
@@ -380,35 +461,49 @@ def snapshot_cursor(export, request, raw, game, world_generation, admission, non
             'sequence': sequence, 'epoch': epoch, 'clock': clock, 'clockId': clock_id}
 
 
-def require_fresh_snapshot(previous, cursor):
+def require_fresh_snapshot(previous, cursor, *, cell_transition=False):
     if previous and previous['game'] == cursor['game']:
         same_world = cursor['worldGeneration'] == previous['worldGeneration']
         if (previous['session'] != cursor['session'] or previous['clockId'] != cursor['clockId']
                 or cursor['sequence'] <= previous['sequence'] or cursor['clock'] < previous['clock']
-                or cursor['epoch'] < previous['epoch'] or (same_world and cursor['epoch'] != previous['epoch'])
-                or (not same_world and cursor['epoch'] <= previous['epoch'])):
+                or ((same_world or cell_transition) and cursor['epoch'] != previous['epoch'])
+                or (not same_world and not cell_transition and cursor['epoch'] <= previous['epoch'])
+                or (cell_transition and cursor['clock'] <= previous['clock'])):
             raise ValueError('Inspect snapshot replay or unexpected native world transition')
+
+
+def _snapshot_wire(backend, export, request):
+    timeout = export['inputSchema']['properties']['timeoutMs']
+    limit = min(timeout['maximum'], int((backend.remaining() - .05) * 1000))
+    if limit < timeout['minimum']:
+        raise TimeoutError('Insufficient time for the bounded inspect snapshot')
+    wire = {**request, 'kind': export['provider'], 'action': 'snapshot', 'timeoutMs': limit}
+    if export['responseContract'] == _OWNED_V2:
+        wire['requestNonce'] = uuid.uuid4().hex
+    if not _matches(export['inputSchema'], wire):
+        raise ValueError('Bounded inspect invocation violates the pinned schema')
+    return wire
 
 
 def snapshot(backend, export, request, game, world_generation, admission, witnesses=None):
     state = backend.s.state
     provider = export['provider']
-    timeout = export['inputSchema']['properties']['timeoutMs']
     if _module(backend, game, export['providerModule']) != admission['module']:
         raise ValueError('Inspect provider module changed after admission')
-    limit = min(timeout['maximum'], int((backend.remaining() - .05) * 1000))
-    if limit < timeout['minimum']:
-        raise TimeoutError('Insufficient time for the bounded inspect snapshot')
-    wire = {**request, 'kind': provider, 'action': 'snapshot', 'timeoutMs': limit}
-    nonce = None
-    if export['responseContract'] == _OWNED_V2:
-        nonce = uuid.uuid4().hex
-        wire['requestNonce'] = nonce
-    if not _matches(export['inputSchema'], wire):
-        raise ValueError('Bounded inspect invocation violates the pinned schema')
+    wire = _snapshot_wire(backend, export, request)
     raw = backend.call('inspect', wire)
-    cursor = snapshot_cursor(export, request, raw, game, world_generation, admission, nonce, witnesses)
-    require_fresh_snapshot(state.get('testExtensionReadCursors', {}).get(provider), cursor)
+    cursor = snapshot_cursor(export, request, raw, game, world_generation, admission, wire.get('requestNonce'), witnesses)
+    previous = state.get('testExtensionReadCursors', {}).get(provider)
+    cell_transition = False
+    if export['responseContract'] == 'world-observer-v1':
+        key, transition = _observer_transition(state, game, world_generation)
+        if key == 'probeFixtureTransition' and transition.get('mode') == 'cell':
+            origin = _probe_cell_origin(state, transition, game, world_generation)
+            previous = previous or origin.get('observerSeedCursor')
+            if previous is not None and not json_equal(previous['game'], game):
+                raise ValueError('World Observer retained sample belongs to a different process')
+            cell_transition = previous is not None and previous['worldGeneration'] == origin['worldGeneration']
+    require_fresh_snapshot(previous, cursor, cell_transition=cell_transition)
     if _module(backend, game, export['providerModule']) != admission['module']:
         raise ValueError('Inspect provider module changed during observation')
     backend.remaining()

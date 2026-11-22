@@ -131,6 +131,14 @@ Choose result paths such as `refs.0.position` or
 describe the copied engine state. A test needs separate evidence for pixels,
 physics contacts or other domains outside that snapshot.
 
+In a VR mobility probe that transfers to its grip cell, the executor captures
+the Observer's native lifecycle and sample cursor before the transfer. The
+destination must have a fresh native cell-loaded event, ready gameplay and
+the original bounded process and Observer session. This cell transfer
+advances the executor's world generation and keeps the Observer's native load
+epoch. An actual owned save load requires a successful native load event
+and a new Observer epoch.
+
 ## Prerequisites for an existing inspect handler
 
 When an existing scenario calls a mod's `inspect` kind directly, the operator

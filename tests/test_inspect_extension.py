@@ -13,7 +13,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import inspect_extension, inspect_series, scenarios, test_extension
+from skyrim_autotest import inspect_extension, inspect_series, runner, scenarios, test_extension
+from skyrim_autotest.initial_world import InitialWorld
 from skyrim_autotest.platform import Backend
 from skyrim_autotest.restart_budget import step_identity
 
@@ -128,14 +129,14 @@ class InspectExtensionTests(unittest.TestCase):
         self.module_paths = [MODULE]
         self.image = copy.deepcopy(IMAGE)
 
-    def prepare_session(self, repetitions=1, *, sampling=None, timeout=5):
+    def prepare_session(self, repetitions=1, *, sampling=None, timeout=5, edition='se', probe=False):
         manifest = {'abiVersion': 1, 'id': 'example.inspection', 'version': '1.0.0',
                     'editions': ['se', 'vr'], 'exports': {'snapshot': self.export}}
         raw = json.dumps(manifest).encode('utf-8')
         manifest_path = self.directory / 'inspect.json'
         manifest_path.write_bytes(raw)
         # Inspection alone must not require a nativeBindings or native_session.
-        configuration = {'game_edition': 'se', 'test_extensions': [
+        configuration = {'game_edition': edition, 'test_extensions': [
             {'path': str(manifest_path), 'sha256': hashlib.sha256(raw).hexdigest()}]}
         assertion = ('result.refs.0.position' if self.export['provider'] == 'world_observer'
                      else 'result.subject.runtime.assignmentCount')
@@ -148,17 +149,22 @@ class InspectExtensionTests(unittest.TestCase):
         if sampling is not None:
             steps[0]['args']['sampling'] = sampling
             steps[0]['assert'] = [{'path': 'result.complete', 'equals': True}]
-        self.scenario = {'schemaVersion': 1, 'steps': steps}
+        self.scenario = ({'schemaVersion': 1, 'kind': 'vr-mobility-probe', 'physicalGrab': True,
+                          'cell': 'RealmLorkhan', 'postSteps': steps}
+                         if probe else {'schemaVersion': 1, 'steps': steps})
         scenarios.validate(self.scenario)
         plan, sources = test_extension.prepare(configuration, self.scenario)
         session = Mock()
         session.dir = self.directory
-        session.state = {'id': 'synthetic-run', 'scenarioHash': '1' * 64, 'gameEdition': 'se',
-                         'ownedWorldGeneration': 1, 'game': copy.deepcopy(GAME),
+        game = {**GAME, 'path': r'C:\Synthetic\SkyrimVR.exe'} if edition == 'vr' else copy.deepcopy(GAME)
+        session.state = {'id': 'synthetic-run', 'scenarioHash': '1' * 64, 'gameEdition': edition,
+                         'scenario': self.scenario,
+                         'ownedWorldGeneration': 1, 'game': game,
                          'configuration': configuration, 'checks': [], 'testProfile': 'owned',
                          'gameplayBootstrap': {'completed': True}}
         session.state['initialWorldTransition'] = {
-            'mode': 'fixture', 'completed': True, 'afterGame': copy.deepcopy(GAME), 'worldGeneration': 1,
+            'mode': 'fixture', 'completed': True, 'beforeGame': copy.deepcopy(game),
+            'afterGame': copy.deepcopy(game), 'worldGeneration': 1,
             'events': [{'seq': 10, 'topic': 'world_observer.lifecycle',
                         'data': {'schemaVersion': 1, 'sessionId': 'synthetic-session', 'loadGeneration': 1,
                                  'loading': False, 'loadSucceeded': True, 'producerMonotonicNs': 999}}],
@@ -345,6 +351,130 @@ class InspectExtensionTests(unittest.TestCase):
             self.run_scenario(session)
         self.assertNotIn('testExtensionReadCursors', session.state)
         self.assertEqual(session.state['testExtensionAttempts']['steps:0']['status'], 'intent')
+
+    def run_vr_cell_example(self, reply, *, bad_transition=None):
+        anchor = observer_snapshot()
+        anchor.update(refs=[], nodes=[])
+        self.snapshots = [anchor, reply]
+        self.export['providerVersion'] = self.capabilities['observerVersion'] = '0.2.6'
+        for sample in self.snapshots:
+            sample['observerVersion'] = '0.2.6'
+        session = self.prepare_session(edition='vr', probe=True)
+        self.probe_session = session
+        state = session.state
+        state['port'] = 8931
+        origin = state['initialWorldTransition']
+        origin.update(mode='new-game', cursorBefore=8, cursor=9, events=[{
+            'seq': 9, 'topic': 'scene.cellLoaded', 'data': {'cell': 'RealmLorkhan'}}])
+        bus = []
+        native_epoch = {'seq': 10, 'topic': 'world_observer.lifecycle', 'data': {
+            'schemaVersion': 1, 'sessionId': 'synthetic-session', 'loadGeneration': 1,
+            'loading': False, 'event': 'initialWorldObserved', 'producerMonotonicNs': 999}}
+        session.capture_probe_cursor.side_effect = lambda: bus[-1]['seq'] if bus else 9
+        regular_answer = session.tool.side_effect
+
+        def answer(name, wire, **kwargs):
+            response = regular_answer(name, wire, **kwargs)
+            if wire.get('action') == 'snapshot' and 'refs' not in wire:
+                bus.append(native_epoch)
+            return response
+
+        def events(port, route, *, timeout):
+            since = int(route.split('since=')[-1])
+            self.assertEqual(port, state['port'])
+            return {'events': [row for row in bus if row['seq'] > since], 'headSeq': session.capture_probe_cursor()}
+
+        def probe_to_qasmoke(_session, _scenario):
+            transition = InitialWorld(session, 'cell', probe_fixture=True)
+            transition.record['cellRequest'] = {'cell': 'QASmoke', 'cursorBefore': transition.record['cursor']}
+            bus.append({'seq': 11, 'topic': 'scene.cellLoaded', 'data': {'cell': 'QASmoke'}})
+            transition.complete({'playerLoaded': True, 'cell': {'editorId': 'QASmoke'}},
+                                {'messageBoxOpen': False, 'openMenus': [], 'menuStates': []}, expected_cell='QASmoke')
+            if bad_transition:
+                bad_transition(transition.record, origin, bus)
+
+        session.tool.side_effect = answer
+        with (patch.object(runner, 'request', side_effect=events),
+              patch('skyrim_autotest.mobility_probe.execute', side_effect=probe_to_qasmoke),
+              patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(inspect_extension.native, 'modules', return_value=self.module_paths),
+              patch.object(inspect_extension, '_hash_image', return_value=self.image)):
+            test_extension.qualify(session, time.monotonic() + 5)
+            self.assertEqual(origin['observerSeedCursor']['sequence'], 1)
+            self.assertEqual(origin['observerLifecycleEvents'], [native_epoch])
+            scenarios.execute(session, self.scenario)
+        return state
+
+    def test_vr_probe_cell_continuation_retains_the_native_epoch(self):
+        state = self.run_vr_cell_example(observer_snapshot(sequence=2, clock=2000))
+        self.assertEqual(state['checks'][-1]['result'], 'passed')
+        self.assertEqual(state['probeFixtureTransition']['worldGeneration'], 2)
+        saved = json.loads((self.directory / 'step-000.json').read_bytes())
+        cursor = saved['evidence']['provider']['sample']
+        self.assertEqual((cursor['worldGeneration'], cursor['epoch'], cursor['sequence']), (2, 1, 2))
+        self.assertEqual(cursor['observerLifecycleSequence'], 10)
+        self.assertEqual(state['testExtensionAttempts']['postSteps:0']['status'], 'returned')
+
+    def test_vr_probe_cell_refuses_replayed_and_foreign_samples(self):
+        bad = [(observer_snapshot(), 'replay'), (observer_snapshot(sequence=2), 'replay')]
+        foreign = observer_snapshot(sequence=2, clock=2000)
+        foreign['sessionId'] = 'unrelated-session'
+        bad.append((foreign, 'session changed'))
+        newer = observer_snapshot(sequence=2, clock=2000)
+        newer['loadGeneration'] = 2
+        for result in newer['refs'] + newer['nodes']:
+            result['identity']['loadGeneration'] = 2
+        bad.append((newer, 'unexpected native world transition'))
+        for reply, reason in bad:
+            with self.subTest(reason=reason, sequence=reply['sampleId']):
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.run_vr_cell_example(reply)
+                self.assertNotIn('testExtensionReadCursors', self.probe_session.state)
+                for manifest in (self.directory / 'test-extensions').iterdir():
+                    manifest.unlink()
+                (self.directory / 'test-extensions').rmdir()
+
+    def test_vr_probe_cell_requires_original_native_lifecycle_and_clean_cell_request(self):
+        def unexpected_native_load(transition, origin, bus):
+            transition['events'][0]['topic'] = 'lifecycle'
+            transition['events'][0]['data']['event'] = 'preLoadGame'
+
+        def native_epoch_after_cell(transition, origin, bus):
+            bus.append({'seq': 12, 'topic': 'world_observer.lifecycle', 'data': {
+                'schemaVersion': 1, 'sessionId': 'synthetic-session', 'loadGeneration': 1, 'loading': False,
+                'event': 'initialWorldObserved', 'producerMonotonicNs': 1500}})
+
+        cases = ((lambda t, o, b: t['cellRequest'].update(cursorBefore=11), 'fresh load-free'),
+                 (lambda t, o, b: t['beforeGame'].update(birth=999), 'fresh load-free'),
+                 (lambda t, o, b: o['observerSeedCursor']['game'].update(birth=999), 'different process'),
+                 (lambda t, o, b: o['observerLifecycleEvents'].clear(), 'current native lifecycle epoch'),
+                 (unexpected_native_load, 'fresh load-free'),
+                 (native_epoch_after_cell, 'Unexpected native World Observer lifecycle'))
+        for mutate, reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.run_vr_cell_example(observer_snapshot(sequence=2, clock=2000), bad_transition=mutate)
+                self.assertNotIn('testExtensionReadCursors', self.probe_session.state)
+                for manifest in (self.directory / 'test-extensions').iterdir():
+                    manifest.unlink()
+                (self.directory / 'test-extensions').rmdir()
+
+    def test_real_save_load_after_the_probe_still_needs_a_new_successful_native_epoch(self):
+        state = self.run_vr_cell_example(observer_snapshot(sequence=2, clock=2000))
+        previous = state['testExtensionReadCursors']['world_observer']
+        state['ownedWorldGeneration'] = 3
+        lifecycle = {'schemaVersion': 1, 'sessionId': previous['session'], 'loadGeneration': 2,
+                     'loading': False, 'loadSucceeded': True, 'producerMonotonicNs': 2500}
+        state['ownedLoadTransition'] = {'completed': True, 'worldGeneration': 3, 'afterGame': state['game'],
+                                        'events': [{'seq': 13, 'topic': 'world_observer.lifecycle', 'data': lifecycle}]}
+        current = {**previous, 'worldGeneration': 3, 'epoch': 2, 'sequence': 3, 'clock': 3000}
+        self.assertEqual(inspect_extension.confirm_observer_epoch(state, current), 13)
+        inspect_extension.require_fresh_snapshot(previous, current)
+        with self.assertRaisesRegex(ValueError, 'unexpected native world transition'):
+            inspect_extension.require_fresh_snapshot(previous, {**current, 'epoch': 1})
+        lifecycle['loadSucceeded'] = False
+        with self.assertRaisesRegex(ValueError, 'current native lifecycle epoch'):
+            inspect_extension.confirm_observer_epoch(state, current)
 
     def test_first_snapshot_requires_an_observed_lifecycle_event(self):
         session = self.prepare_session()
