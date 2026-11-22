@@ -26,19 +26,31 @@ def require_readback_edition(edition):
         raise ValueError('Fixture photography readback requires VR. Skyrim SE needs a flat camera and projection provider.')
 
 
-def validate_edition(edition, steps):
-    if edition == 'vr':
-        return
+def readback_steps(steps):
+    operations = set()
     for step in steps:
         tool = step.get('tool')
         if tool == 'photography_readback':
-            require_readback_edition(edition)
+            operations.add(tool)
         if tool == 'platform':
             args = step.get('args', {})
             request = args.get('request', {})
-            if (args.get('operation') == 'object.perform' and request.get('action') in _READBACK_ACTIONS
-                    or args.get('operation') == 'world.read' and request.get('observation') in READS):
-                require_readback_edition(edition)
+            if args.get('operation') == 'object.perform' and request.get('action') in _READBACK_ACTIONS:
+                operations.add(request['action'])
+            if args.get('operation') == 'world.read' and request.get('observation') in READS:
+                operations.add(request['observation'])
+    return operations
+
+
+def validate_edition(edition, steps, config):
+    if edition == 'vr':
+        return
+    operations = readback_steps(steps)
+    if 'photography_readback' in operations or (operations and 'seReadback' not in config):
+        require_readback_edition(edition)
+    if ('capture_fixture_photo' in operations
+            and ('capture' not in config['seReadback'] or 'captureProvider' not in config)):
+        raise ValueError('SE fixture photography requires a pinned original capture provider')
 
 
 def name(value):
@@ -110,8 +122,18 @@ def validate(operation, req):
         bounded(f['azimuthDegrees'],0,360);bounded(f['marginFraction'],.01,.3);name(f['comparisonGroup'])
     if kind == 'capture_fixture_photo':
         name(req['photoId']);c=req['configuration']
-        if not isinstance(c,dict) or set(c)!={'morphKey','expectedMorphs'}:raise ValueError('Explicit configuration required')
-        morph_name(c['morphKey']);values(c['expectedMorphs'])
+        if not isinstance(c,dict) or set(c) not in (set(), {'morphKey','expectedMorphs'}, {'morphKey','morphs'}):
+            raise ValueError('Photo configuration must declare keyed expected or observed morphs, or be empty')
+        if c:
+            morph_name(c['morphKey'])
+        if 'expectedMorphs' in c:
+            values(c['expectedMorphs'])
+        if 'morphs' in c:
+            names=c['morphs']
+            if (not isinstance(names,list) or not 1<=len(names)<=64
+                    or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names)):
+                raise ValueError('Photo observation requires 1..64 unique morph names')
+            for morph in names:morph_name(morph)
         for k in ('minimumWidthPixels','minimumHeightPixels'):
             if type(req[k]) is not int or not 1<=req[k]<=8192:raise ValueError('Bounded original image dimensions required')
         bounded(req['settleSeconds'],0,5)
@@ -127,23 +149,41 @@ def values(value):
     for k,v in value.items():morph_name(k);bounded(v,-10,10)
 
 
-def configuration(value):
-    if not isinstance(value,dict) or set(value)!={'captureProvider','distanceGameUnits','maximumPhotos'}:
-        raise ValueError('Photography configuration needs captureProvider/distanceGameUnits/maximumPhotos')
-    if not isinstance(value['captureProvider'],str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',value['captureProvider']) or value['captureProvider'] in ('auto','native','providers','extensions'):
+def configuration(value, edition='vr'):
+    required = {'distanceGameUnits','maximumPhotos'}
+    if not isinstance(value,dict) or not required <= set(value) <= required | {'captureProvider','seReadback'}:
+        raise ValueError('Photography configuration needs distanceGameUnits and maximumPhotos')
+    provider = value.get('captureProvider')
+    if 'captureProvider' in value and (not isinstance(provider,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',provider)
+                                       or provider in ('auto','native','providers','extensions')):
         raise ValueError('Explicit registered original PNG provider required')
     bounded(value['distanceGameUnits'],300,10000)
     if type(value['maximumPhotos']) is not int or not 1<=value['maximumPhotos']<=32:raise ValueError('1..32photos required')
+    if 'seReadback' in value:
+        if edition != 'se':
+            raise ValueError('SE photography readback configuration requires the SE game target')
+        from .se_photography import configuration as configure_se
+        configure_se(value['seReadback'])
+        if 'capture' in value['seReadback'] and provider is None:
+            raise ValueError('Pinned SE capture requires an explicit registered captureProvider')
+    elif provider is None:
+        raise ValueError('Explicit registered original PNG provider required')
 
 
 def enabled(b):
     from .config import P
-    c=P.value.get('photography')
-    configuration(c)
+    c=b.s.state.get('configuration',P.value).get('photography')
+    configuration(c, game_edition(b))
     if not b.s.state.get('testProfile') or b.s.state.get('gameplayBootstrap',{}).get('completed') is not True:
         raise ValueError('Photography requires owned disposable profile and common gameplay readiness')
     b.guard_world()
     return c
+
+
+def game_edition(b):
+    from .config import P
+    state = b.s.state
+    return state.get('gameEdition', state.get('configuration', P.value).get('game_edition', 'vr'))
 
 
 def state(b):return b.s.state.setdefault('photography',{'actors':{},'groups':{},'photos':{},'morphKeys':{}})
@@ -164,11 +204,19 @@ def actor(b,spec):
 
 
 def native(b,entry):
-    from .config import P
-    require_readback_edition(b.s.state.get('gameEdition', P.value.get('game_edition', 'vr')))
-    raw=b.call('photography_readback',{'actor':entry['reference'],'timeoutMs':max(1,min(3000,int(b.remaining()*1000)))})
+    edition = game_edition(b)
+    if edition == 'se':
+        from .se_photography import read
+        policy = enabled(b).get('seReadback')
+        if not policy:
+            require_readback_edition(edition)
+        raw = read(b, policy, entry['reference'])
+        protocol = 'photography-readback/2'
+    else:
+        raw=b.call('photography_readback',{'actor':entry['reference'],'timeoutMs':max(1,min(3000,int(b.remaining()*1000)))})
+        protocol = 'photography-readback/1'
     a=raw.get('actor',{})
-    if (raw.get('protocol')!='photography-readback/1' or raw.get('phase')!='skse_main_thread_task' or
+    if (raw.get('protocol')!=protocol or raw.get('phase')!='skse_main_thread_task' or
         form(a.get('reference'))!=entry['reference'] or a.get('runtimeHandle')!=entry['incarnation']['runtimeHandle']):
         raise ValueError('Exact native photography measurement unavailable')
     for k in ('restrained','aiEnabled','collisionsEnabled'):
@@ -299,18 +347,31 @@ def close_numbers(a,b,tolerance=1e-4):
 
 def frame(b,req):
     c=enabled(b);e,_,_=actor(b,req['actor']);n=native(b,e);s=state(b);f=req['framing'];group=f['comparisonGroup']
+    from . import se_photography, photography_pose
+    policy = c.get('seReadback')
+    previous=s['groups'].get(group)
+    initial_pose = se_photography.pose(b, policy, e) if policy else None
+    if previous and (previous.get('status')!='framed' or previous['actorTag']!=req['actor']['referenceTag']
+                     or previous['framing']!=f or not same_pose(previous['actor'],n['actor'])):
+        raise ValueError('Comparison group/actor pose changed; never reframe a changed variant')
+    if previous and policy and not photography_pose.matches(previous.get('pose'), initial_pose, policy['pose']):
+        raise ValueError('Sampled skeleton pose differs from the comparison baseline')
     if 'initialCamera' not in s:
         prior=b.call('camera',{'action':'get'})
-        if prior.get('freeCam') is not False or prior.get('freeCamBackend')!='vr-state':raise ValueError('Known normal VR camera required')
+        if policy:
+            se_photography.validate_camera(prior, False)
+            s['ownedCameraContext'] = copy.deepcopy(b.s.state['sePhotographyAdmission']['context'])
+        elif prior.get('freeCam') is not False or prior.get('freeCamBackend')!='vr-state':
+            raise ValueError('Known normal VR camera required')
         s['initialCamera']=prior;s['initialUi']=copy.deepcopy(n['ui']);s['cameraStatus']='enabling';save(b)
         b.call('camera',{'action':'freecam','on':True})
         s['cameraStatus']='enabled';save(b)
     current=b.call('camera',{'action':'get'})
-    if current.get('freeCam') is not True or current.get('freeCamOwned') is not True:raise ValueError('Owned VR free camera unavailable')
-    previous=s['groups'].get(group)
+    if policy:
+        se_photography.validate_camera(current, True)
+    elif current.get('freeCam') is not True or current.get('freeCamOwned') is not True:
+        raise ValueError('Owned VR free camera unavailable')
     if previous:
-        if previous.get('status')!='framed' or previous['actorTag']!=req['actor']['referenceTag'] or previous['framing']!=f or not same_pose(previous['actor'],n['actor']):
-            raise ValueError('Comparison group/actor pose changed; never reframe a changed variant')
         command=previous['command']
     else:
         centre=n['actor']['bound']['center'];angle=n['actor']['angles'][2]+math.radians(f['azimuthDegrees']);distance=c['distanceGameUnits']
@@ -320,6 +381,8 @@ def frame(b,req):
                             'framing':copy.deepcopy(f),'actor':copy.deepcopy(n['actor'])};save(b)
     b.call('camera',command)  # Once per requested framing; never retry a timeout.
     b.pause(.2);now=native(b,e);observed=b.call('camera',{'action':'get'})
+    if policy:
+        se_photography.validate_camera(observed, True)
     if observed.get('freeCamOwned') is not True or observed.get('camAngles')!='freeCameraState':raise ValueError('Native owned camera readback unavailable')
     for k,native_key in (('x','camX'),('y','camY'),('z','camZ'),('pitch','camPitch'),('yaw','camYaw')):
         if abs(bounded(observed.get(native_key),-1e7,1e7)-command[k])>1e-3:raise ValueError('Camera drive did not match readback')
@@ -329,7 +392,18 @@ def frame(b,req):
     lights=lighting(b)
     if previous and not close_numbers(lights['sampledSceneLights'],previous['lighting']['sampledSceneLights']):
         raise ValueError('Paired sampled light configuration changed')
-    s['groups'][group].update(status='framed',signature=signature,readback=now,lighting=lights)
+    framed=s['groups'][group]
+    if policy:
+        current_pose = se_photography.pose(b, policy, e)
+        if not photography_pose.matches(initial_pose, current_pose, policy['pose']):
+            raise ValueError('Sampled skeleton pose changed during framing')
+        if previous and not photography_pose.matches(previous['pose'], current_pose, policy['pose']):
+            raise ValueError('Sampled skeleton pose differs from the comparison baseline')
+        framed.setdefault('pose', current_pose)
+        framed['lastFramingPose'] = current_pose
+    framed.update(status='framed',readback=now)
+    if not previous:
+        framed.update(signature=signature,lighting=lights)
     s['currentGroup']=group;save(b);actor(b,req['actor'])
     return {'camera':{'framing':{'completed':True},'target':{'inFrame':True}},'nativePhotography':now,
             'projectionBasis':'primary-camera enclosing bound; rendered provider alignment requires live qualification'}
@@ -337,21 +411,35 @@ def frame(b,req):
 
 def photo(b,req):
     c=enabled(b);s=state(b);photo_id=req['photoId']
+    if c.get('seReadback') and 'capture' not in c['seReadback']:
+        raise ValueError('SE fixture photography requires a pinned original capture provider')
     if photo_id in s['photos'] or len(s['photos'])>=c['maximumPhotos']:raise ValueError('Photo already attempted or limit reached; no replay')
     group=s['groups'].get(s.get('currentGroup'))
     if not group or group.get('status')!='framed' or group['actorTag']!=req['actor']['referenceTag']:raise ValueError('Exact actor framing unavailable')
     b.pause(req['settleSeconds']);before=measure(b,req['actor']);n=before['nativePhotography']
-    key=req['configuration']['morphKey'];expected=req['configuration']['expectedMorphs']
-    measured=read_morphs(b,req['actor'],key,list(expected))
-    if not close_numbers(expected,measured,1e-6):raise ValueError('Actual morph configuration differs')
+    declared=req['configuration'];key=declared.get('morphKey');expected=declared.get('expectedMorphs')
+    names=list(expected) if expected is not None else declared.get('morphs', [])
+    measured=read_morphs(b,req['actor'],key,names) if names else {}
+    if expected is not None and not close_numbers(expected,measured,1e-6):
+        raise ValueError('Actual morph configuration differs')
     if (not same_pose(n['actor'],group['actor']) or not close_numbers(camera_signature(n),group['signature']) or
         not in_frame(n,group['framing']['marginFraction'])):raise ValueError('Fixed camera/actor framing changed')
     if not close_numbers(before['lighting']['sampledSceneLights'],group['lighting']['sampledSceneLights']):
         raise ValueError('Sampled scene light configuration changed before capture')
+    from . import se_photography, photography_pose
+    policy=c.get('seReadback');pose_before=None
+    if policy:
+        e,_,_=actor(b,req['actor'])
+        pose_before=se_photography.pose(b,policy,e)
+        if not photography_pose.matches(group.get('pose'),pose_before,policy['pose']):
+            raise ValueError('Sampled skeleton pose differs from the framed baseline before capture')
+        se_photography.capture_binding(b,policy,c['captureProvider'])
+        se_photography.validate_camera(b.call('camera',{'action':'get'}),True)
     entry={'status':'capture_requested','actorTag':req['actor']['referenceTag'],'group':s['currentGroup'],
            'morphKey':key,'morphs':measured,'before':before,'at':time.time(),
            'runId':b.s.state['id'],'gameIdentity':copy.deepcopy(b.s.state.get('game')),
            'profile':b.s.state.get('profile'),'testProfileName':b.s.state.get('testProfileName')}
+    if pose_before is not None:entry['poseBefore']=pose_before
     s['photos'][photo_id]=entry;save(b)
     folder=b.s.dir/'photography-artifacts';folder.mkdir(exist_ok=True)
     try:
@@ -373,12 +461,23 @@ def photo(b,req):
         from .assisted_capture import image_info
         info=image_info(data)
         if info['format']!='png' or info['width']<req['minimumWidthPixels'] or info['height']<req['minimumHeightPixels']:raise ValueError('Original image resolution below request')
-        after=measure(b,req['actor']);final=read_morphs(b,req['actor'],key,list(expected));now=after['nativePhotography']
+        if policy:
+            se_photography.validate_capture_receipt(receipt,photo_id,len(data),info)
+        after=measure(b,req['actor']);final=read_morphs(b,req['actor'],key,names) if names else {};now=after['nativePhotography']
+        if names:entry['morphsAfter']=final
         if (not close_numbers(final,measured,1e-6) or not same_pose(n['actor'],now['actor']) or
             not close_numbers(camera_signature(now),group['signature']) or not in_frame(now,group['framing']['marginFraction'])):
             raise ValueError('Configuration/camera/actor changed across capture')
         if after['cell']!=before['cell'] or not close_numbers(after['lighting']['sampledSceneLights'],before['lighting']['sampledSceneLights']):
             raise ValueError('Cell or sampled scene light configuration changed across capture')
+        if policy:
+            pose_after=se_photography.pose(b,policy,e)
+            entry['poseAfter']=pose_after
+            if (not photography_pose.matches(pose_before,pose_after,policy['pose'])
+                    or not photography_pose.matches(group['pose'],pose_after,policy['pose'])):
+                raise ValueError('Sampled skeleton pose changed across capture')
+            se_photography.capture_binding(b,policy,c['captureProvider'])
+            se_photography.validate_camera(b.call('camera',{'action':'get'}),True)
         # Pair resolution is observed, not requested or resampled.
         peers=[v for v in s['photos'].values() if v is not entry and v.get('status')=='verified' and v['group']==entry['group']]
         if peers and any(p['imageInfo']!=info for p in peers):raise ValueError('Paired original resolution differs')
@@ -387,7 +486,9 @@ def photo(b,req):
         from .runner import atomic_json
         metadata=b.s.dir/('photo-'+photo_id+'.json');atomic_json(metadata,entry)
         entry['metadataName']=metadata.name;entry['metadataSha256']=hashlib.sha256(metadata.read_bytes()).hexdigest();save(b)
-        return {'photo':{'saved':True,'decoded':True,'configuration':{'matchesReadback':True},
+        config_evidence = {'matchesReadback': True} if expected is not None else {
+            'observed': bool(names), **({'stableAcrossCapture': True} if names else {})}
+        return {'photo':{'saved':True,'decoded':True,'configuration':config_evidence,
                          'camera':{'matchesReadback':True},'target':{'inFrame':True},'hud':{'hidden':True}},
                 'artifact':copy.deepcopy(entry)}
     except Exception as error:
@@ -447,15 +548,24 @@ def mutate_actor(b,req):
 
 
 def restore(b):
-    from .config import P
-    require_readback_edition(b.s.state.get('gameEdition', P.value.get('game_edition', 'vr')))
     s=state(b)
     if 'initialCamera' not in s:raise ValueError('Photography camera restoration has no prior state')
+    is_se = game_edition(b) == 'se'
+    if is_se:
+        from . import se_photography
+        policy = enabled(b).get('seReadback')
+        if not policy:
+            require_readback_edition('se')
+        se_photography.validate_owned_camera(b,policy,s.get('ownedCameraContext'))
     current=b.call('camera',{'action':'get'})
     if current.get('freeCam') is not True or current.get('freeCamOwned') is not True:raise ValueError('Owned camera changed; do not restore another owner')
+    if is_se:se_photography.validate_camera(current,True)
     s['cameraStatus']='restoring';save(b);b.call('camera',{'action':'freecam','on':False})
     final=b.call('camera',{'action':'get'})
-    if final.get('freeCam') is not False or final.get('stateId')!=s['initialCamera']['stateId']:raise ValueError('Normal VR camera restoration failed')
+    if is_se:
+        se_photography.validate_camera(final,False)
+        if final.get('pov')!=s['initialCamera']['pov']:raise ValueError('SE photography did not restore the prior point of view')
+    if final.get('freeCam') is not False or final.get('stateId')!=s['initialCamera']['stateId']:raise ValueError('Normal camera restoration failed')
     first=next((v for v in s['actors'].values() if v.get('status')=='created'),None)
     if not first:raise ValueError('No exact native actor for UI restoration readback')
     observed=native(b,first)

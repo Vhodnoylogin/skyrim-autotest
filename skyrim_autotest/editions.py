@@ -78,7 +78,7 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
            for s in scenario.get('steps', [])):
         raise ValueError('Physical VR controller operations cannot run against Skyrim SE')
     from .photography import validate_edition as validate_photography
-    validate_photography(edition, steps)
+    validate_photography(edition, steps, configuration.get('photography', {}))
     if configuration.get('se_new_game_ui'):
         if not scenario.get('cell') or scenario.get('fixture'):
             raise ValueError('SE UI New Game requires a cell and cannot substitute for a pinned save fixture')

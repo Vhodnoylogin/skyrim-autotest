@@ -57,15 +57,18 @@ class Backend:
         if tool=='photography_readback':return copy.deepcopy(self.n)
         if tool=='camera':
             if args['action']=='get':return copy.deepcopy(self.camera)
-            if args['action']=='freecam':self.camera.update(freeCam=args['on'],stateId=3 if args['on'] else 13)
+            if args['action']=='freecam':
+                self.camera.update(freeCam=args['on'],freeCamOwned=args['on'],stateId=3 if args['on'] else 13)
             return {'queued':False}
         if tool=='inspect':
             if args.get('kind')=='lights':return {'scope':'scene','truncated':False,'coverage':{'truncated':False},'count':0,'lights':[]}
             return {'refs':[{'formType':'NPC_','position':[0.,0.,0.],'rotation':[0.,0.,0.]}]}
         if tool=='capture':
             path=Path(args['outDir'])/'photography/original'/(args['checkpointId']+'.png');path.parent.mkdir(parents=True,exist_ok=True)
-            path.write_bytes(png(self.width));return {'ok':True,'provider':'provider','uiExcluded':True,'inconclusive':False,
-                'degraded':[],'sceneMismatch':False,'path':str(path)}
+            data=png(self.width);path.write_bytes(data)
+            return {'ok':True,'provider':'provider','uiExcluded':True,'inconclusive':False,
+                    'degraded':[],'sceneMismatch':False,'path':str(path),'kind':'screenshot',
+                    'checkpointId':args['checkpointId'],'requestId':args['checkpointId']+'#0#1','bytes':len(data)}
         raise AssertionError(tool)
 
 
@@ -115,6 +118,40 @@ class PhotographyTests(unittest.TestCase):
         self.morphs.return_value={'Ear':.9}
         with self.assertRaisesRegex(ValueError,'morph configuration'):p.photo(self.b,self.req)
         self.assertFalse(any(c[0]=='capture' for c in self.b.calls))
+
+    def test_capture_with_observed_morphs_preserves_both_reads_without_mutation(self):
+        self.req['configuration']={'morphKey':'ObservedKey','morphs':['Ear']}
+        self.morphs.return_value={'Ear':.9}
+        platform.validate({'operation':'object.perform','request':self.req})
+        result=p.photo(self.b,self.req)
+        self.assertEqual(result['photo']['configuration'],{'observed':True,'stableAcrossCapture':True})
+        self.assertEqual(result['artifact']['morphs'],{'Ear':.9})
+        self.assertEqual(result['artifact']['morphsAfter'],{'Ear':.9})
+        self.assertFalse(any(c[0]=='pap' for c in self.b.calls))
+
+    def test_confirmed_flat_camera_and_pose_bracket_are_used_for_an_original(self):
+        from skyrim_autotest import photography_pose, se_photography
+        self.b.s.state.update(gameEdition='se',sePhotographyAdmission={'context':{'worldGeneration':1}})
+        config_value={**config.P.value['photography'],'seReadback':{'pose':{},'capture':{}}}
+        self.b.camera.update(freeCam=False,freeCamOwned=False,freeCamBackend='engine',
+                             orbit={'on':False},pov='third',stateId=13)
+        state=p.state(self.b)
+        del state['initialCamera']
+        state['groups'].clear()
+        poses=[{'ordinal':number} for number in range(1,5)]
+        with (patch.object(p,'enabled',return_value=config_value), patch.object(p,'native',return_value=self.b.n),
+              patch.object(se_photography,'pose',side_effect=poses),
+              patch.object(photography_pose,'matches',return_value=True),
+              patch.object(se_photography,'capture_binding') as capture_binding,
+              patch.object(se_photography,'validate_owned_camera')):
+            self.assertTrue(p.frame(self.b,{'actor':SPEC,'framing':self.f})['camera']['target']['inFrame'])
+            photo=p.photo(self.b,self.req)
+            self.assertEqual(photo['artifact']['poseBefore'],poses[2])
+            self.assertEqual(photo['artifact']['poseAfter'],poses[3])
+            self.assertEqual(capture_binding.call_count,2)
+            self.assertTrue(p.restore(self.b)['camera']['restored'])
+        self.assertEqual([args for tool,args in self.b.calls if tool=='camera' and args['action']=='freecam'],
+                         [{'action':'freecam','on':True},{'action':'freecam','on':False}])
 
     def test_changed_baseline_camera_stops_before_capture(self):
         p.state(self.b)['groups']['pair']['signature']['worldToCam'][0]=1.

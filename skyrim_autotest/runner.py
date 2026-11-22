@@ -1954,6 +1954,13 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
     driver_backend = driver_backend or ('file' if selected['edition'] == 'vr' else 'none')
     input_backend = input_backend or ('driver' if driver_backend == 'file' else 'devbench')
     validate_scenario(P.snapshot(), scenario, driver_backend, input_backend)
+    photography_config = P.value.get('photography', {})
+    se_photography_policy = photography_config.get('seReadback')
+    if se_photography_policy:
+        from .photography import readback_steps
+        photo_operations = readback_steps([*scenario.get('steps', []), *scenario.get('postSteps', [])])
+    else:
+        photo_operations = set()
     from . import test_extension
     extension_plan, extension_sources = test_extension.prepare(P.snapshot(), scenario)
     if selected['edition'] == 'se' and fault == 'while-held':
@@ -2030,6 +2037,10 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
             qualify_game_wait(session, scenario)
             from .engine_hit_witness import qualify_scenario as qualify_engine_hit
             qualify_engine_hit(session, scenario)
+            if photo_operations:
+                from .se_photography import require as qualify_se_photography
+                capture_provider = photography_config['captureProvider'] if 'capture_fixture_photo' in photo_operations else None
+                qualify_se_photography(session, se_photography_policy, capture_provider)
             if P.value.get('inspect_dependencies'):
                 from .inspect_dependencies import require as require_inspect_dependencies
                 session.phase('qualify-inspect-dependencies', 25)

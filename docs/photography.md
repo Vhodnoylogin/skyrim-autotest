@@ -8,14 +8,11 @@ that order. **This is source/offline support, not live qualification.** Do not
 select a passed Polygon platform manifest until its exact native/code/config
 and capture-source semantics have independently passed in the actual game.
 
-The fixture photography readback uses the VR camera and its eye frustums.
-Autotest rejects an SE scenario that requests those operations during scenario
-validation, before creating fixtures or launching the game. Ordinary DevBench
-capture remains separately available in SE. A qualified SE fixture photo needs
-the `engine` camera backend, its flat projection, and an original capture
-provider with a verified UI-exclusion receipt. Actor position and angles
-establish placement. A comparable animation pose additionally needs samples
-of the relevant named bones from the same observed actor incarnation.
+The original `photography_readback` provider uses the VR camera and its eye
+frustums. The [SE candidate](photography-se.md) uses a separate pinned observer,
+DevBench's `engine` camera backend and named skeleton measurements. Autotest
+still rejects SE fixture photo orders without the applicable provider policy
+during scenario validation. Ordinary DevBench capture remains available in SE.
 
 Operator configuration, outside Git:
 
@@ -86,8 +83,11 @@ sample, not a renderer fence. Before/after agreement brackets capture; it does
 not attest every intervening rendered frame. `photo.camera.matchesReadback`
 means measured bracket agreement. Pixel/view qualification remains separate.
 
-Morphs come from actual keyed `NiOverride.GetBodyMorph`; expected coefficients
-are compared with them, never substituted. Model update means native function
+Morphs come from actual keyed `NiOverride.GetBodyMorph`. The optional
+`configuration` mapping within a capture request may specify `morphKey` with
+`expectedMorphs` to assert coefficients or `morphs` to record the same named
+reads before and after capture. Use an empty mapping for image and pose work
+without morph reads. Model update means native function
 completion and loaded-incarnation continuity, not proof of TRI deformation or
 the renderer consuming the latest mesh. The source chat must inspect photographs.
 

@@ -164,7 +164,7 @@ def configure(value, base=None):
         raise ConfigurationError('Skyrim SE must not configure VR controls or SteamVR recovery')
     if 'photography' in result:
         from .photography import configuration
-        try:configuration(result['photography'])
+        try:configuration(result['photography'], selected['edition'])
         except (ValueError,TypeError,KeyError) as error:raise ConfigurationError('Invalid photography configuration: '+str(error)) from error
     if 'fixture_actor_base_allowlist' in result:
         from .actor_scene import selector
