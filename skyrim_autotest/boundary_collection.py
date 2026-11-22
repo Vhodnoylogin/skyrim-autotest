@@ -107,12 +107,13 @@ def initialize(session, plan):
 
 
 def identity(session):
+    from .initial_world import current_transition_key
     state = session.state
     return copy.deepcopy({'game': state.get('game'),
         'executorWorldGeneration': state.get('ownedWorldGeneration'),
         'referenceTags': state.get('platformReferences', {}),
         'nativeSubjectCursors': state.get('subjectStateReadCursors', {}),
-        'lifecycleCursor': (state.get('ownedLoadTransition') or state.get('initialWorldTransition', {})).get('cursor'),
+        'lifecycleCursor': state.get(current_transition_key(state), {}).get('cursor'),
         'probeLifecycle': {k: state[k] for k in ('probeObject', 'probeObjectLive', 'probeWorldCursor') if k in state}})
 
 

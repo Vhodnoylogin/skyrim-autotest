@@ -1,4 +1,7 @@
 """Initial native world continuity must work without spawning a probe or reloading."""
+from hashlib import sha256
+from pathlib import Path
+import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -17,7 +20,7 @@ def event(seq, name):
 
 class Session:
     def __init__(self):
-        self.state = dict(game=dict(pid=17, birth=3, path='SkyrimVR.exe'), port=1,
+        self.state = dict(game=dict(pid=17, birth=3, path='SkyrimVR.exe'), gameEdition='vr', port=1,
                           scenario=dict(cell='QASmoke'), probeObjectLive=False)
         self.save = Mock()
         self.log = Mock()
@@ -52,6 +55,75 @@ class InitialWorldTests(unittest.TestCase):
         s.tool.assert_called_once_with('game', dict(action='load', name='pinned'))
         self.assertTrue(any(c.kwargs.get('transition', {}).get('completed')
                             for c in s.log.call_args_list if c.args == ('initial-world-completed',)))
+
+    def test_mobility_grip_prepares_qasmoke_after_the_existing_world(self):
+        for pinned in (False, True):
+            with self.subTest(pinned=pinned), tempfile.TemporaryDirectory() as directory:
+                s = Session()
+                realm = dict(playerLoaded=True, cell=dict(editorId='RealmLorkhan'))
+                scenario = dict(kind='vr-mobility-probe', cell='RealmLorkhan', physicalGrab=True)
+                initial = dict(completed=True, afterGame=s.state['game'], cursor=10, worldGeneration=1,
+                               scene=realm, menus=MENUS)
+                s.state.update(scenario=scenario, gameplayBootstrap=dict(completed=True, scene=realm, menus=MENUS,
+                               loadedFixture=pinned), initialWorldTransition=initial, ownedWorldGeneration=1)
+                if pinned:
+                    profile = Path(directory)
+                    (profile / 'saves').mkdir()
+                    fixture = {'saveStem': 'pinned'}
+                    for extension, content in [('ess', b'TESV_SAVEGAME baseline'), ('skse', b'SKSE baseline')]:
+                        (profile / 'saves' / ('pinned.' + extension)).write_bytes(content)
+                        fixture[extension + 'Sha256'] = sha256(content).hexdigest()
+                    scenario['fixture'] = fixture
+                    s.state.update(fixture=fixture.copy(), testProfile=str(profile))
+                native_events = []
+
+                def native_request(port, path, **kwargs):
+                    last = (s.state.get('probeFixtureTransition') or initial)['cursor']
+                    return dict(headSeq=native_events[-1]['seq'] if native_events else 10,
+                                events=[row for row in native_events if row['seq'] > last])
+
+                def call(name, args, **kwargs):
+                    if name == 'game':
+                        native_events.extend([event(11, 'preLoadGame'), event(12, 'postLoadGame')])
+                        return {'queued':True, 'name':args['name']}
+                    if name == 'console':
+                        serial = native_events[-1]['seq'] if native_events else 10
+                        native_events.append(dict(seq=serial+1, topic='scene.cellLoaded', data=dict(cell='QASmoke')))
+                    return {}
+
+                s.tool.side_effect = call
+                with patch.object(runner, 'request', side_effect=native_request), \
+                     patch.object(bootstrap.vr_probe, 'guard_fixture_modal', return_value=False), \
+                     patch.object(bootstrap.vr_probe, 'wait_test_cell', return_value=SCENE), \
+                     patch.object(bootstrap, 'wait_gameplay_ready', side_effect=lambda _s,cell,new,**k: (SCENE if cell else realm, MENUS)):
+                    self.assertEqual(bootstrap.prepare_vr_grip_cell(s, scenario), 'QASmoke')
+                    self.assertEqual(bootstrap.vr_probe.require_probe_world(s, {'cell':'QASmoke'}), SCENE)
+                    with self.assertRaisesRegex(ValueError, 'once'):
+                        bootstrap.prepare_vr_grip_cell(s, scenario)
+                mutations = [(call.args[0], call.args[1]) for call in s.tool.call_args_list if call.args[0] in ('game', 'console')]
+                loads = [('game', {'action':'load', 'name':'pinned'})] if pinned else []
+                self.assertEqual(mutations, loads + [('console', {'action':'exec', 'command':'coc QASmoke'})])
+                self.assertEqual(s.state['ownedWorldGeneration'], 2)
+                self.assertEqual(s.state['initialWorldTransition']['worldGeneration'], 1)
+                self.assertEqual(s.state['probeFixtureTransition']['scene'], SCENE)
+
+    def test_probe_transfer_rejects_earlier_cell_events_and_cannot_fall_back_to_initial_world(self):
+        s = Session()
+        realm = dict(playerLoaded=True, cell=dict(editorId='RealmLorkhan'))
+        scenario = dict(kind='vr-mobility-probe', cell='RealmLorkhan', physicalGrab=True)
+        s.state.update(scenario=scenario, gameplayBootstrap=dict(completed=True, scene=realm, menus=MENUS),
+                       initialWorldTransition=dict(completed=True, afterGame=s.state['game'], worldGeneration=1, cursor=10),
+                       ownedWorldGeneration=1)
+        with patch.object(runner, 'request', return_value=dict(headSeq=10, events=[])), \
+             patch.object(bootstrap.vr_probe, 'guard_fixture_modal', return_value=False), \
+             patch.object(bootstrap.vr_probe, 'wait_test_cell', return_value=SCENE), \
+             patch.object(bootstrap, 'wait_gameplay_ready', return_value=(SCENE, MENUS)):
+            with self.assertRaisesRegex(ValueError, 'fresh native destination event'):
+                bootstrap.prepare_vr_grip_cell(s, scenario)
+            with self.assertRaisesRegex(ValueError, 'world generation'):
+                platform.Backend(s, time.monotonic()+10).guard_world()
+        s.tool.assert_called_once_with('console', {'action':'exec', 'command':'coc QASmoke'})
+        self.assertFalse(s.state['probeFixtureTransition']['completed'])
 
     def prepared(self):
         s = Session()

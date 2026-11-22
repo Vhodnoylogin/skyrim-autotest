@@ -20,7 +20,8 @@ def validate_descriptor(registry):
 
 
 def _cursor(state):
-    transition = state.get('ownedLoadTransition') or state.get('initialWorldTransition') or {}
+    from .initial_world import current_transition_key
+    transition = state.get(current_transition_key(state), {})
     cursor = transition.get('cursor')
     if type(cursor) is not int or cursor < 0:
         raise ValueError('Capture needs the contiguous owned world event cursor')

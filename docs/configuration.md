@@ -182,8 +182,10 @@ remain enabled and collected; do not solve this by terminating an unrelated
 editor or disabling the logger. Record crash-spawned viewer identity/ancestry
 when reviewing a blocked historical session.
 
-`config-check` validates schema and path policy without launching programs. It
-is not live dependency readiness. `preflight` checks actual configured binaries,
+`config-check` validates schema and path policy without launching programs.
+With `--scenario`, it also checks the initial gameplay source, executable step
+sections, known edition restrictions, and required owned-save authorization.
+`preflight` checks actual configured binaries,
 profile, busy processes, SteamVR input profile, Root Builder stock DLL and
 selected mod configurations. Each run stores its resolved config for recovery.
 Do not move runtime or installed code before recovery finishes.

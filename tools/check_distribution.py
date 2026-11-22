@@ -79,6 +79,8 @@ def main():
     value['fixture_dir']=str(work/'environment/fixture')
     config.write_text(json.dumps(value),encoding='utf-8')
     verify('portable-config-check',[sys.executable,str(portable/'run.py'),'--config',str(config),'config-check'])
+    verify('portable-vr-startup-scenario', [sys.executable, str(portable/'run.py'), '--config', str(config),
+                                          'config-check', '--scenario', str(config.with_name('startup.json'))])
     verify('portable-empty-status',[sys.executable,str(portable/'run.py'),'--config',str(config),'status'])
     verify('portable-se-init',[sys.executable,str(portable/'run.py'),'init','--edition','se','--directory',str(work/'seconfig')])
     kit = work / 'agent-kit'

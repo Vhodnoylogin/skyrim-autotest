@@ -7,15 +7,26 @@ import time
 
 from .native_session import settings as native_settings
 
+
+def uses_owned_saves(scenario):
+    from .subject_state import ACTION as RESTART_WITH_SETTINGS
+
+    for section in ('steps', 'postSteps'):
+        for step in scenario.get(section, []):
+            if step.get('tool') != 'platform':
+                continue
+            request = step.get('args', {}).get('request', {})
+            if (request.get('action') in ('save_game', 'load_game', 'restart_game', RESTART_WITH_SETTINGS)
+                    or request.get('observation') in ('save.state', 'lifecycle.state')):
+                return True
+    return False
+
+
 def prepare_required_mapping_probe(session, target):
     """Capability opt-in alone must not require a save in a no-save new game."""
     scenario = session.state['scenario']
-    save_actions = {'save_game', 'load_game', 'restart_game'}
-    steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
     npc = native_settings(session.state.get('configuration',{})).get('npcPersistence') is True
-    required = npc or bool(scenario.get('fixture')) or any(
-        step.get('tool') == 'platform' and step.get('args', {}).get('operation') == 'input.perform'
-        and step['args'].get('request', {}).get('action') in save_actions for step in steps)
+    required = npc or bool(scenario.get('fixture')) or uses_owned_saves(scenario)
     session.state['ownedSaveMappingRequired'] = required
     session.save()
     if required:

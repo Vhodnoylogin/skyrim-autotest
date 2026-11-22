@@ -124,31 +124,14 @@ class SceneReadinessTests(unittest.TestCase):
             vr_probe.wait_test_cell(session, 'QASmoke')
         self.assertEqual(session.logs[-1][1]['reason'], 'response-after-deadline')
 
-    def test_bootstrap_retry_does_not_repeat_load_or_coc(self):
-        clock = self.clock
-        class FixtureSession(Session):
-            def __init__(self):
-                super().__init__(clock, [runner.HTTPResponseError(500, 'api/tool/inspect', '')])
-                self.state = {'port': 1, 'checks': []}
-                self.mutations = []
-            def phase(self, *args): pass
-            def save(self): pass
-            def tool(self, name, args, **options):
-                if name == 'inspect' and args['kind'] == 'scene':
-                    return super().tool(name, args, **options)
-                if name == 'inspect': return {'frame': 100}
-                if name == 'menu': return {'messageBoxOpen': False}
-                self.mutations.append((name, args))
-                return {'queued': True}
-        session = FixtureSession()
-        lifecycle = {'events': [{'topic': 'lifecycle', 'event': 'postLoadGame', 'frame': 101}]}
-        with patch.object(runner, 'request', return_value=lifecycle), \
-             patch.object(vr_probe, 'ensure_owned_focus', side_effect=runner.Blocked('stop after readiness')):
-            with self.assertRaisesRegex(runner.Blocked, 'stop after readiness'):
+    def test_hand_probe_does_not_load_or_transfer_without_common_readiness(self):
+        session = Session(self.clock, [])
+        session.state = {'port': 1, 'checks': [], 'gameplayBootstrap': {'completed': False}}
+        with patch.object(session, 'tool') as tool:
+            with self.assertRaisesRegex(AssertionError, 'verify the probe cell'):
                 vr_probe.execute(session, {'fixture': {'saveStem': 'pinned'}, 'cell': 'QASmoke'})
-        self.assertEqual(session.mutations, [('game', {'action': 'load', 'name': 'pinned'}),
-                                             ('console', {'action': 'exec', 'command': 'coc QASmoke'})])
-        self.assertEqual(session.state['checks'][0]['name'], 'test cell loaded')
+            tool.assert_not_called()
+        self.assertEqual(session.state['checks'], [])
 
     def test_http_exception_keeps_status_route_and_exact_body(self):
         error = urllib.error.HTTPError('http://127.0.0.1:1', 500, 'server failure', {},

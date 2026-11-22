@@ -1,10 +1,9 @@
 """Bounded gameplay input observations independent of VRIK/HIGGS in a minimal world."""
 import copy
-import json
 import math
 import time
 
-from . import hardware, runner, vr_probe
+from . import hardware, vr_probe
 
 
 def tracked_xyz(device):
@@ -184,6 +183,7 @@ class ActivationHandFixture:
 def execute(session, scenario):
     if session.state.get('inputBackend') != 'driver' or session.state.get('driverBackend') != 'file':
         raise ValueError('Mobility probe requires the physical file adapter')
+    scene = vr_probe.require_probe_world(session, scenario)
     from .api_contract import qualify
     qualify(session, mobility=True, hand=scenario.get('physicalGrab', False))
     failed = []
@@ -210,32 +210,6 @@ def execute(session, scenario):
     def publish(frame, seconds=6):
         session.tool('driver', {'action': 'publish', 'holdSeconds': seconds, 'frame': frame})
 
-    fixture = scenario.get('fixture')
-    initialized = session.state.get('gameplayBootstrap', {})
-    if fixture and not initialized.get('loadedFixture'):
-        session.phase('mobility-load-fixture', 120)
-        before = session.tool('inspect', {'kind': 'state'})
-        session.tool('game', {'action': 'load', 'name': fixture['saveStem']})
-        end = time.monotonic() + 90
-        while time.monotonic() < end:
-            events = runner.request(session.state['port'], 'api/events')
-            loaded = [event for event in events.get('events', [])
-                      if event.get('topic') == 'lifecycle' and 'postLoadGame' in json.dumps(event)
-                      and event.get('frame', 0) >= before['frame']]
-            if loaded:
-                session.log('fixture-loaded', events=loaded)
-                break
-            time.sleep(1)
-        else:
-            raise AssertionError('Mobility fixture did not finish loading')
-    try:
-        if initialized.get('completed') and initialized.get('cell') == scenario['cell']:
-            scene = initialized['scene']
-        else:
-            raise AssertionError('Common gameplay bootstrap must complete before mobility actions')
-    except AssertionError as error:
-        record('mobility cell ready', False, {'reason': str(error)})
-        raise
     record('mobility cell ready', True, scene)
     vr_probe.ensure_owned_focus(session, scenario, 'mobility-owned-focus')
     papyrus('Game', 'EnablePlayerControls', [True] * 8 + [0])
@@ -462,12 +436,12 @@ def execute(session, scenario):
                 minimalUnavailableReason=None if scenario.get('physicalGrab') else
                 'Pure Realm profile has no HIGGS physical holding provider; no scripted substitute')
     if scenario.get('physicalGrab'):
+        from .bootstrap import prepare_vr_grip_cell
         session.phase('mobility-physical-grab-fixture', 120)
-        grab = {'schemaVersion': 1, 'kind': 'vr-hand-probe', 'cell': 'QASmoke',
+        grip_cell = prepare_vr_grip_cell(session, scenario)
+        grab = {'schemaVersion': 1, 'kind': 'vr-hand-probe', 'cell': grip_cell,
                 'allowBackgroundVR': scenario.get('allowBackgroundVR', False),
                 'runtimeHiggs': {'NearCastRadius': .5}, 'button': 'grip'}
-        if fixture:
-            grab['fixture'] = fixture
         vr_probe.execute(session, grab)
     if failed:
         raise AssertionError('Mobility smoke mismatches: ' + ', '.join(failed))

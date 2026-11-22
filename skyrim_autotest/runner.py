@@ -1986,11 +1986,12 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
             file = folder / (fixture['saveStem'] + '.' + ext)
             if not file.is_file() or sha(file) != fixture[ext + 'Sha256']:
                 raise Blocked('Missing or changed authorized fixture: ' + str(file))
-    from .editions import target, validate_scenario
+    from .editions import target, validate_initial_world, validate_scenario
     selected = target(P.snapshot())
     driver_backend = driver_backend or ('file' if selected['edition'] == 'vr' else 'none')
     input_backend = input_backend or ('driver' if driver_backend == 'file' else 'devbench')
     validate_scenario(P.snapshot(), scenario, driver_backend, input_backend)
+    validate_initial_world(scenario)
     photography_config = P.value.get('photography', {})
     se_photography_policy = photography_config.get('seReadback')
     if se_photography_policy:

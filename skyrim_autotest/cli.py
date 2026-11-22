@@ -90,13 +90,14 @@ def main(argv=None):
                     raise ConfigurationError('config-check takes only optional --scenario PATH')
                 scenario = json.loads(Path(rest[1]).read_text(encoding='utf-8-sig'))
                 from .scenarios import validate
-                from .editions import target, validate_scenario
+                from .editions import target, validate_initial_world, validate_scenario
                 from .restart_budget import plan
                 from .test_extension import prepare as prepare_extensions
                 validate(scenario)
                 edition = target(value)['edition']
                 validate_scenario(value, scenario, 'none' if edition == 'se' else 'file',
                                   'devbench' if edition == 'se' else 'driver')
+                validate_initial_world(scenario)
                 result.update(scenarioValid=True, reservedRestarts=plan(scenario)['maximum'])
                 extensions, _ = prepare_extensions(value, scenario)
                 if extensions:

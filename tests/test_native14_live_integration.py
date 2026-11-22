@@ -18,7 +18,7 @@ def policy(root):
 
 
 def scenario(args=None, **fields):
-    return {'schemaVersion': 1, 'steps': [dict(name='Observe copied native14 facts',
+    return {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [dict(name='Observe copied native14 facts',
         tool='native14', args=args or {'select': {'enabled': 'frame.holstersEnabled'}},
         **fields)]}
 

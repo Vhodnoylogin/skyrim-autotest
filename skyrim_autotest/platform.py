@@ -277,7 +277,8 @@ class Backend:
         if state.get('probeObjectLive') is True:
             return self.s.validate_probe_reference(timeout=min(self.remaining(),3))
         # An attempted later load must never fall back to the earlier bootstrap.
-        key = 'ownedLoadTransition' if state.get('ownedLoadTransition') else 'initialWorldTransition'
+        from .initial_world import current_transition_key
+        key = current_transition_key(state)
         transition = state.get(key,{})
         if (transition.get('completed') is not True or transition.get('worldInvalidated') is True or
                 state.get('gameplayBootstrap',{}).get('completed') is not True or

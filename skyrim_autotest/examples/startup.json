@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "Fresh Skyrim VR and DevBench startup",
+  "cell": "QASmoke",
   "scope": "Startup and capability discovery only; does not claim hand interaction coverage.",
   "steps": [
     {
@@ -12,12 +13,21 @@
       "assert": [
         {
           "path": "version",
-          "equals": "1.22.0"
+          "type": "string"
         },
         {
           "path": "vr",
           "equals": true
         }
+      ]
+    },
+    {
+      "name": "Verified gameplay cell",
+      "tool": "inspect",
+      "args": {"kind": "scene"},
+      "assert": [
+        {"path": "playerLoaded", "equals": true},
+        {"path": "cell.editorId", "equals": "QASmoke"}
       ]
     },
     {

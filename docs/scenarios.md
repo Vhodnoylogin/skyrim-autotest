@@ -146,7 +146,10 @@ fixture `{saveStem,essSha256,skseSha256}`. Copies are loaded in the isolated
 profile; originals are never written. `poseOnly:true` is a narrower motion probe.
 `postSteps` extends the built-in probe with generic assertions. Exact typed
 objects `{"$state":"probeObject"}` and `{"$state":"id"}` are substituted in
-args. There is no string interpolation, expression evaluation or arbitrary state
+args. A built-in probe owns its main actions. Use `steps` for a generic scenario
+or `postSteps` for the hand probe continuation. The scenario check rejects step
+lists placed in a section the selected route cannot execute. There is no string
+interpolation, expression evaluation or arbitrary state
 access. After a load/generation transition, typed dynamic reference substitutions fail
 closed: submit another fixture/scenario rather than reusing a prior FormID.
 The spawned reference remains live throughout postSteps and is discarded by
@@ -196,8 +199,12 @@ pickup is distinct from HIGGS holding. If the ray is unavailable/misses, pickup
 is explicitly unavailable, with no activation sent to an unknown object.
 `physicalGrab:true` additionally executes the existing QASmoke hand/grip/hold/
 release probe and therefore requires its VRIK/HIGGS dependencies. With a pinned
-fixture that phase reloads the copied save once; no dynamic reference from the
-mobility world is reused afterward. Minimal mode makes no HIGGS hold claim.
+fixture the common executor checks the copied files and deliberately reloads
+them once for this separate diagnostic phase. It requires a new ordered native
+load. If a cell transfer is needed, it dispatches one `coc QASmoke` and verifies
+a fresh destination event and settled gameplay. Both phases keep their own
+world-transition evidence. The grip probe uses the newly verified world and
+creates its own reference. Minimal mode makes no HIGGS hold claim.
 OpenVR tracking reads do not prove rendered hand animation. World probes use
 engine units; tracking matrices use metres. Boolean scope options and safe cell
 IDs are validated before launch. A fixture remains optional and pinned when used.
@@ -212,8 +219,10 @@ loads the pinned save once when provided, observes postLoadGame, selects the
 declared cell once, and requires loaded scene data outside the playroom with no
 calibration/main/loading/race menu or message box. Unknown UI receives no guessed
 input. Readiness failures never replay load/input/coc mutations. The platform
-logs `gameplay-ready` separately from subject assertions. A scenario with neither
-cell nor pinned save cannot dispatch mod-test actions. This common path still
+logs `gameplay-ready` separately from subject assertions. `config-check --scenario`
+and `run` both require an initial gameplay cell or pinned save. Semantic owned-save
+actions and observations require `allow_owned_save_load:true` in the operator
+configuration. This common path still
 needs live qualification; API responsiveness alone cannot establish readiness.
 Before mobility mutations the executor reads live `papyrus describe` metadata
 and verifies required member/global signatures, including atomic

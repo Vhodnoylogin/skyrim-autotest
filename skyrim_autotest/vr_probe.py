@@ -288,37 +288,23 @@ def guard_fixture_modal(session):
     raise AssertionError('Recognized startup notification queue exceeded bounded handling')
 
 
-def execute(session, scenario):
+def require_probe_world(session, scenario):
+    """Use the executor's verified gameplay and current lifecycle evidence."""
+    from .platform import Backend
+    from .readiness_state import gameplay_ready
+
     initialized = session.state.get('gameplayBootstrap', {})
-    already_ready = initialized.get('completed') and initialized.get('cell') == scenario['cell']
-    if scenario.get('fixture') and not already_ready:
-        session.phase('load-pinned-fixture', 120)
-        before = session.tool('inspect', {'kind': 'state'})
-        session.tool('game', {'action': 'load', 'name': scenario['fixture']['saveStem']})
-        end = time.monotonic() + 90
-        while time.monotonic() < end:
-            events = __import__('skyrim_autotest.runner', fromlist=['request']).request(session.state['port'], 'api/events')
-            lifecycle = [e for e in events.get('events', []) if e.get('topic') == 'lifecycle' and 'postLoadGame' in json.dumps(e) and e.get('frame', 0) >= before['frame']]
-            if lifecycle:
-                session.log('fixture-loaded', events=lifecycle)
-                break
-            time.sleep(1)
-        else:
-            raise AssertionError('Pinned fixture did not finish loading')
-    if already_ready:
-        scene = initialized['scene']
-    else:
-        session.phase('bootstrap-test-cell', 120)
-        if guard_fixture_modal(session):
-            time.sleep(1)
-    if not already_ready and not scenario.get('fixture') and not initialized.get('completed'):
-        # A fresh game's alternate-start quest can change cells after the first
-        # coc. Initialize that world, then deliberately enter the test cell.
-        session.tool('console', {'action': 'exec', 'command': 'coc ' + scenario['cell']})
-        time.sleep(8)
-    if not already_ready:
-        session.tool('console', {'action': 'exec', 'command': 'coc ' + scenario['cell']})
-        scene = wait_test_cell(session, scenario['cell'])
+    current = session.state.get('probeFixtureTransition', initialized)
+    if (not scenario.get('cell') or initialized.get('completed') is not True or current.get('completed') is not True
+            or (scenario.get('fixture') and initialized.get('loadedFixture') is not True)
+            or not gameplay_ready(current.get('scene'), current.get('menus'), scenario.get('cell'))):
+        raise AssertionError('Common gameplay bootstrap must verify the probe cell before VR probe actions')
+    Backend(session, time.monotonic() + 6).guard_world()
+    return current['scene']
+
+
+def execute(session, scenario):
+    scene = require_probe_world(session, scenario)
     session.state['checks'].append({'name': 'test cell loaded', 'result': 'passed', 'observation': scene})
     session.save()
 

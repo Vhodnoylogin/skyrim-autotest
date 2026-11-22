@@ -61,6 +61,21 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
                 scenario.get('cell') != 'QASmoke' or scenario.get('fixture')):
             raise ValueError('SE fixture anchor requires an explicit native New Game QASmoke scenario')
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
+    from .owned_saves import uses_owned_saves
+    if uses_owned_saves(scenario):
+        if configuration.get('allow_owned_save_load') is not True:
+            raise ValueError('Scenario owned-save operations require allow_owned_save_load:true')
+        if edition == 'vr' and not scenario.get('fixture'):
+            from .native_session import settings
+            if settings(configuration).get('npcPersistence') is not True:
+                raise ValueError('VR owned-save operations require a pinned fixture or the native save mapping provider')
+    if edition == 'vr':
+        from .se_gameplay import DOMAIN as SE_GAMEPLAY
+        if any(step.get('tool') == 'platform' and step.get('args', {}).get('request', {}).get('domain') == SE_GAMEPLAY
+               for step in steps):
+            raise ValueError('The se-gameplay domain requires the Skyrim SE target')
+        if scenario.get('kind') == 'vr-mobility-probe' and (driver_backend, input_backend) != ('file', 'driver'):
+            raise ValueError('Mobility probe requires the physical file adapter')
     if any(step.get('tool') == 'native14' for step in steps):
         if edition != 'vr':
             raise ValueError('Native14 scenario reads require the VR target')
@@ -84,3 +99,11 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('SE UI New Game requires a cell and cannot substitute for a pinned save fixture')
     elif scenario.get('startMode') == 'new-game':
         raise ValueError('SE New Game UI is not qualified; use a declared cell or pinned save fixture')
+
+
+def validate_initial_world(scenario):
+    cell = scenario.get('cell')
+    if not cell and not scenario.get('fixture'):
+        raise ValueError('Gameplay scenario requires an initial cell or pinned save')
+    if cell and cell.casefold() == 'vrplayroom01':
+        raise ValueError('VRPlayroom01 is a startup screen, not a gameplay cell')

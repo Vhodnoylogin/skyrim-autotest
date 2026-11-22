@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -69,6 +70,37 @@ class EditionTests(unittest.TestCase):
             with self.assertRaises(config.ConfigurationError): config.configure(value)
         for scenario in ({'kind': 'vr-hand-probe'}, {'steps': [{'tool': 'driver'}]}, {'startMode': 'new-game'}):
             with self.assertRaises(ValueError): editions.validate_scenario(self.value, scenario, 'none', 'devbench')
+
+    def test_config_check_and_run_reject_orders_without_executable_readiness_and_steps(self):
+        config_path, scenario_path = self.root / 'operator.json', self.root / 'scenario.json'
+        config_path.write_text(json.dumps(self.value), encoding='utf-8')
+        inspection = {'name':'world', 'tool':'inspect', 'assert':[{'exists':True}]}
+        base = {'schemaVersion':1, 'steps':[inspection]}
+        save_step = {'name':'save', 'tool':'platform', 'args':{'operation':'object.perform', 'request':{
+            'action':'save_game', 'saveTag':'sample', 'scope':'owned-disposable-profile'}}, 'assert':[{'exists':True}]}
+        for scenario, reason in (
+                (base, 'initial cell or pinned save'),
+                (dict(base, cell='VRPlayroom01'), 'startup screen'),
+                (dict(base, cell='QASmoke', postSteps=[inspection]), 'postSteps'),
+                (dict(base, cell='QASmoke', kind='vr-mobility-probe'), 'cannot execute declarative steps'),
+                (dict(base, cell='QASmoke', steps=[save_step]), 'allow_owned_save_load')):
+            with self.subTest(reason=reason), patch.object(runner, 'recover') as recover:
+                scenario_path.write_text(json.dumps(scenario), encoding='utf-8')
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    code = cli.main(['--config', str(config_path), 'config-check', '--scenario', str(scenario_path)])
+                self.assertEqual(code, 2)
+                self.assertIn(reason, json.loads(output.getvalue())['reason'])
+                with self.assertRaisesRegex(ValueError, reason):
+                    runner.run('Source', scenario_path)
+                recover.assert_not_called()
+
+    def test_offline_edition_rejects_flat_gameplay_and_diagnostic_mobility_backend(self):
+        vr = config.template('vr')
+        move = {'tool':'platform', 'args':{'operation':'input.perform', 'request':{'domain':'se-gameplay'}}}
+        with self.assertRaisesRegex(ValueError, 'Skyrim SE target'):
+            editions.validate_scenario(vr, {'cell':'QASmoke', 'steps':[move]}, 'file', 'driver')
+        with self.assertRaisesRegex(ValueError, 'physical file adapter'):
+            editions.validate_scenario(vr, {'cell':'QASmoke', 'kind':'vr-mobility-probe'}, 'file', 'devbench')
 
     def test_se_blocks_legacy_fixture_photo_readback_without_blocking_devbench_capture(self):
         create = {'tool': 'platform', 'args': {'operation': 'object.perform',

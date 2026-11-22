@@ -5,12 +5,21 @@ import time
 from .owned_saves import Events, lifecycle
 
 
+def current_transition_key(state):
+    for key in ('ownedLoadTransition', 'probeFixtureTransition'):
+        if state.get(key):
+            return key
+    return 'initialWorldTransition'
+
+
 class InitialWorld:
-    def __init__(self, session, mode):
+    def __init__(self, session, mode, *, probe_fixture=False):
         from .platform import Backend
         self.s, self.mode = session, mode
-        if session.state.get('initialWorldTransition'):
-            raise ValueError('Initial world transition already requested; no replay')
+        self.probe_fixture = probe_fixture
+        key = 'probeFixtureTransition' if probe_fixture else 'initialWorldTransition'
+        if session.state.get(key):
+            raise ValueError('World transition already requested; no replay')
         game = copy.deepcopy(session.state.get('game'))
         if not isinstance(game, dict) or not game.get('pid') or not game.get('birth'):
             raise ValueError('Initial world requires an exact owned game identity')
@@ -18,7 +27,7 @@ class InitialWorld:
         self.events = Events(Backend(session, time.monotonic()+360), cursor)
         self.record = dict(completed=False, mode=mode, beforeGame=game,
                            cursorBefore=cursor, cursor=cursor, events=[])
-        session.state['initialWorldTransition'] = self.record
+        session.state[key] = self.record
         session.save()
 
     def read(self):
@@ -32,6 +41,8 @@ class InitialWorld:
         if self.mode == 'fixture':
             if names not in ([], ['preLoadGame'], ['preLoadGame', 'postLoadGame']):
                 raise ValueError('Initial fixture lacks a unique ordered native load transition')
+        elif self.probe_fixture and names:
+            raise ValueError('Unexpected lifecycle change during probe cell transfer')
         elif any(n != 'newGame' for n in names) or len(names) > 1:
             raise ValueError('Unexpected save load or repeated New Game during initial world')
         self.s.save()
@@ -40,7 +51,7 @@ class InitialWorld:
     def fixture_loaded(self):
         return self.read() == ['preLoadGame', 'postLoadGame']
 
-    def complete(self, scene, menus):
+    def complete(self, scene, menus, *, expected_cell=None):
         if self.record['completed']:
             raise ValueError('Initial world transition already completed; no replay')
         names = self.read()
@@ -48,7 +59,7 @@ class InitialWorld:
         if self.mode == 'fixture' and names != ['preLoadGame', 'postLoadGame']:
             raise ValueError('Initial fixture has no native pre/post load completion')
         from .readiness_state import gameplay_ready
-        if not gameplay_ready(scene, menus, state.get('scenario', {}).get('cell')):
+        if not gameplay_ready(scene, menus, expected_cell or state.get('scenario', {}).get('cell')):
             raise ValueError('Initial world is not actual gameplay')
         if self.mode == 'new-game':
             if state.get('configuration', {}).get('game_edition') == 'se' and names != ['newGame']:
@@ -80,4 +91,5 @@ class InitialWorld:
                            menus=copy.deepcopy(menus),
                            basis='contiguous native initial transition and common settled gameplay; executor epoch, not atomic engine generation')
         self.s.save()
-        self.s.log('initial-world-completed', transition=copy.deepcopy(self.record))
+        event = 'probe-fixture-world-completed' if self.probe_fixture else 'initial-world-completed'
+        self.s.log(event, transition=copy.deepcopy(self.record))

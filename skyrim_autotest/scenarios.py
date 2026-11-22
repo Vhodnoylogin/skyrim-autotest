@@ -15,9 +15,9 @@ READ_ONLY_SUBJECT_CALLS = frozenset({
 
 def validate(scenario):
     """Reject malformed or observation-only tests before launching or mutating files."""
-    if scenario.get('schemaVersion') != 1:
+    if not isinstance(scenario, dict) or type(scenario.get('schemaVersion')) is not int or scenario['schemaVersion'] != 1:
         raise ValueError('Unsupported scenario schema')
-    if 'cell' in scenario and not re.fullmatch(r'[A-Za-z0-9_]+', scenario.get('cell', '')):
+    if 'cell' in scenario and (not isinstance(scenario['cell'], str) or not re.fullmatch(r'[A-Za-z0-9_]+', scenario['cell'])):
         raise ValueError('Initial cell needs a safe editor id')
     if 'allowBackgroundVR' in scenario and (type(scenario['allowBackgroundVR']) is not bool or scenario.get('kind') not in ('vr-hand-probe', 'vr-mobility-probe')):
         raise ValueError('allowBackgroundVR is a boolean option for physical VR probes only')
@@ -26,10 +26,19 @@ def validate(scenario):
         raise ValueError('Unsupported initial startMode')
     if scenario.get('startMode') == 'new-game' and (fixture or not scenario.get('cell')):
         raise ValueError('New Game requires a declared cell and cannot load a save fixture')
-    if fixture:
-        if not isinstance(fixture, dict) or not re.fullmatch(r'[A-Za-z0-9_-]+', fixture.get('saveStem', '')) or any(not re.fullmatch(r'[0-9a-f]{64}', fixture.get(ext + 'Sha256', '')) for ext in ('ess', 'skse')):
+    if fixture is not None:
+        if (not isinstance(fixture, dict) or not isinstance(fixture.get('saveStem'), str)
+                or not re.fullmatch(r'[A-Za-z0-9_-]+', fixture['saveStem'])
+                or any(not isinstance(fixture.get(key), str) or not re.fullmatch(r'[0-9a-f]{64}', fixture[key])
+                       for key in ('essSha256', 'skseSha256'))):
             raise ValueError('Fixture needs safe saveStem and pinned ESS/SKSE hashes')
-    if scenario.get('kind') == 'vr-mobility-probe':
+    kind = scenario.get('kind')
+    post_steps = scenario.get('postSteps', [])
+    if not isinstance(post_steps, list) or (post_steps and kind != 'vr-hand-probe'):
+        raise ValueError('Nonempty postSteps are supported only by vr-hand-probe')
+    if kind in ('vr-hand-probe', 'vr-mobility-probe') and scenario.get('steps', []) != []:
+        raise ValueError(kind + ' cannot execute declarative steps; use its supported probe operations')
+    if kind == 'vr-mobility-probe':
         if not re.fullmatch(r'[A-Za-z0-9_]+', scenario.get('cell', '')):
             raise ValueError('Mobility probe needs a safe cell editor id')
         for key in ('physicalGrab', 'observer', 'keyboardDiagnostics', 'controllerJumpRequired', 'recordPickupInput', 'recordPickupHandlers', 'activationHandFixture', 'activationHandStartupFixture'):
@@ -38,21 +47,24 @@ def validate(scenario):
         if scenario.get('activationHandStartupFixture') and not scenario.get('activationHandFixture'):
             raise ValueError('Startup activation fixture requires explicit activationHandFixture')
         return
-    if scenario.get('kind') == 'vr-hand-probe':
+    if kind == 'vr-hand-probe':
         if not re.fullmatch(r'[A-Za-z0-9_]+', scenario.get('cell', '')):
             raise ValueError('Hand probe needs a safe cell editor id')
         if scenario.get('button', 'grip') not in ('grip', 'trigger'):
             raise ValueError('Unsupported physical controller button')
-        if scenario.get('postSteps'):
-            validate({'schemaVersion': 1, 'steps': scenario['postSteps']})
+        if post_steps:
+            validate({'schemaVersion': 1, 'steps': post_steps})
         return
     steps = scenario.get('steps')
     if not isinstance(steps, list) or not steps:
         raise ValueError('Scenario needs nonempty steps')
     assertion_count = 0
     for step in steps:
-        if not isinstance(step.get('name'), str) or not step['name'] or not isinstance(step.get('tool'), str):
+        if (not isinstance(step, dict) or not isinstance(step.get('name'), str) or not step['name']
+                or not isinstance(step.get('tool'), str) or not step['tool']):
             raise ValueError('Each step needs a name and tool')
+        if not isinstance(step.get('args', {}), dict):
+            raise ValueError('Step args must be an object')
         validate_refs(step.get('args', {}))
         timeout = step.get('timeout', 20)
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 180:
@@ -63,6 +75,8 @@ def validate(scenario):
         if not rules and (step.get('observe') is not True or step.get('poll')):
             raise ValueError('A step needs assertions, or explicit non-polling observe:true')
         for rule in rules:
+            if not isinstance(rule, dict):
+                raise ValueError('Each assertion must be an object')
             operators = [k for k in ('equals', 'contains', 'min', 'max', 'exists', 'type') if k in rule]
             if len(operators) != 1 or not isinstance(rule.get('path', ''), str):
                 raise ValueError('Assertion needs exactly one operator and a string path')

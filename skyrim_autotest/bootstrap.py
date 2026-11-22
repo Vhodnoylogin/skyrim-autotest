@@ -455,6 +455,97 @@ def prepare_startup_screen(session, deadline=None):
         time.sleep(.25)
 
 
+def load_pinned_fixture(session, fixture, transition, *, startup_listener=False, probe_fixture=False):
+    """Dispatch one pinned load and return only after the native world settles."""
+    purpose = 'grip-probe' if probe_fixture else 'gameplay'
+    key = 'probeFixtureLoadIntent' if probe_fixture else 'initialFixtureLoadIntent'
+    session.phase(purpose + '-load-pinned-fixture', 120)
+    if session.state.get(key) is not None:
+        raise ValueError('Pinned fixture load was already requested for this stage; no replay')
+    intent = {'fixture': dict(fixture), 'game': dict(session.state['game']),
+              'cursor': transition.record['cursorBefore'], 'requestAttempted': True,
+              'transport': 'official game/load', 'acknowledged': False}
+    session.state[key] = intent
+    session.save()
+    session.log('probe-fixture-load-intent' if probe_fixture else 'initial-fixture-load-intent', intent=intent)
+    acknowledgement = session.tool('game', {'action': 'load', 'name': fixture['saveStem']})
+    if (not isinstance(acknowledgement, dict) or acknowledgement.get('queued') is not True or
+            acknowledgement.get('name') != fixture['saveStem']):
+        raise ValueError('Pinned fixture load acknowledgement unavailable; no replay')
+    intent.update(acknowledged=True, receipt=acknowledgement)
+    session.save()
+    end = time.monotonic() + 90
+    while time.monotonic() < end:
+        if not probe_fixture:
+            from .fixture_confirmation import confirm_pending_fixture
+            confirm_pending_fixture(session, end)
+        if transition.fixture_loaded():
+            session.log(purpose + '-fixture-loaded', events=transition.record['events'])
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError('Common gameplay fixture did not finish loading')
+    if startup_listener:
+        session.wait_task_queue()
+    session.phase(purpose + '-loaded-fixture-stabilization', 120)
+    scene, _ = wait_gameplay_ready(session, None, False, lifecycle_poll=transition.read)
+    session.log(purpose + '-fixture-stable', scene=scene)
+    return scene
+
+
+def prepare_vr_grip_cell(session, scenario):
+    """Prepare the built-in mobility probe's distinct grip fixture after mobility."""
+    from .initial_world import InitialWorld
+    from .platform import Backend
+    from .readiness_state import world_loaded
+
+    state = session.state
+    if (scenario != state.get('scenario') or scenario.get('kind') != 'vr-mobility-probe'
+            or scenario.get('physicalGrab') is not True or state.get('gameEdition') != 'vr'
+            or state.get('probeFixtureTransition') or state.get('ownedLoadTransition')):
+        raise ValueError('Only the VR mobility probe can prepare its grip fixture once')
+    vr_probe.require_probe_world(session, scenario)
+    cell = 'QASmoke'
+    fixture = scenario.get('fixture')
+    if fixture:
+        from pathlib import Path
+        from .owned_saves import pair
+        from .profile_cache import regular_tree
+        profile = Path(state['testProfile'])
+        regular_tree(profile)
+        files = pair(profile / 'saves', fixture['saveStem'])
+        if state.get('fixture') != fixture or not files or any(
+                files[ext]['sha256'] != fixture[ext + 'Sha256'] for ext in ('ess', 'skse')):
+            raise ValueError('Owned grip fixture save pair differs from the pinned copy')
+    if not fixture and scenario['cell'] == cell:
+        session.phase('probe-fixture-verify-existing-cell', 120)
+        wait_gameplay_ready(session, cell, False)
+        Backend(session, time.monotonic() + 5).guard_world()
+        return cell
+
+    transition = InitialWorld(session, 'fixture' if fixture else 'cell', probe_fixture=True)
+    loaded_scene = load_pinned_fixture(session, fixture, transition, probe_fixture=True) if fixture else None
+    session.phase('probe-fixture-destination', 120)
+    cursor = None
+    if not world_loaded(loaded_scene, cell):
+        vr_probe.guard_fixture_modal(session)
+        transition.read()
+        cursor = transition.record['cursor']
+        transition.record.update(cellRequest={'cell': cell, 'cursorBefore': cursor})
+        session.save()
+        session.tool('console', {'action': 'exec', 'command': 'coc ' + cell})
+        vr_probe.wait_test_cell(session, cell)
+    scene, menus = wait_gameplay_ready(session, cell, False, lifecycle_poll=transition.read)
+    if cursor is not None:
+        transition.read()
+        if not any(event['seq'] > cursor and event.get('topic') == 'scene.cellLoaded'
+                   and isinstance(event.get('data'), dict) and event['data'].get('cell') == cell
+                   for event in transition.record['events']):
+            raise ValueError('Grip fixture transfer has no fresh native destination event')
+    transition.complete(scene, menus, expected_cell=cell)
+    return cell
+
+
 def prepare_gameplay(session, scenario):
     """Resolve the declared initial state once, without knowing a subject mod."""
     cell = scenario.get('cell')
@@ -493,37 +584,7 @@ def prepare_gameplay(session, scenario):
         session.log('gameplay-new-game-initial-world-ready', scene=loaded_scene,
                     requestedFixtureCell=cell, subjectStarted=False)
     if fixture:
-        session.phase('gameplay-load-pinned-fixture', 120)
-        if session.state.get('initialFixtureLoadIntent') is not None:
-            raise ValueError('Initial fixture load was already requested; no replay')
-        session.state['initialFixtureLoadIntent'] = {'fixture': dict(fixture), 'game': dict(session.state['game']),
-            'cursor': initial.record['cursorBefore'], 'requestAttempted': True,
-            'transport': 'official game/load', 'acknowledged': False}
-        session.save()
-        session.log('initial-fixture-load-intent', intent=session.state['initialFixtureLoadIntent'])
-        acknowledgement = session.tool('game', {'action': 'load', 'name': fixture['saveStem']})
-        if (not isinstance(acknowledgement, dict) or acknowledgement.get('queued') is not True or
-                acknowledgement.get('name') != fixture['saveStem']):
-            raise ValueError('Pinned fixture load acknowledgement unavailable; no replay')
-        session.state['initialFixtureLoadIntent'].update(acknowledged=True, receipt=acknowledgement)
-        session.save()
-        end = time.monotonic() + 90
-        while time.monotonic() < end:
-            from .fixture_confirmation import confirm_pending_fixture
-            confirm_pending_fixture(session, end)
-            if initial.fixture_loaded():
-                session.log('gameplay-fixture-loaded', events=initial.record['events'])
-                break
-            time.sleep(1)
-        else:
-            raise AssertionError('Common gameplay fixture did not finish loading')
-        # postLoadGame is a lifecycle signal, not settled render/gameplay state.
-        # Never overlap a second world transition with save initialization.
-        if fixture_boot:
-            session.wait_task_queue()
-        session.phase('gameplay-loaded-fixture-stabilization', 120)
-        loaded_scene, _ = wait_gameplay_ready(session, None, False, lifecycle_poll=initial.read)
-        session.log('gameplay-fixture-stable', scene=loaded_scene)
+        loaded_scene = load_pinned_fixture(session, fixture, initial, startup_listener=fixture_boot)
     session.phase('gameplay-world-ready', 120)
     vr_probe.guard_fixture_modal(session)
     if cell:
