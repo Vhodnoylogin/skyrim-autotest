@@ -37,6 +37,24 @@ the selected enabled entry. The effective Inventory movie controls how a key
 changes focus or acts on a row. SkyUI and other replacements require their own
 in-game activation and navigation evidence.
 
+For the SkyUI candidate, pass `navigation: true` to read the category, ordered
+filtered rows, first visible row and selected ordinal in the same sample. This
+route requires SkyUI 6.11 SE in keyboard mode, focus on the items list, an open
+and paused Inventory, no input-stack block and at most 64 item rows. The probe
+requires the selected movie row to agree with the actual selected native
+FormID. When a category changes, the executor requires selection to clear and
+scroll to start at the first row, or to have no visible row in an empty
+category. For an existing category that has scrolled, Down with no selection
+uses the first visible row.
+
+The movie version and layout checks do not measure the loaded SWF hash. Pin the
+winning Inventory movie in the profile before qualification. The audited
+SkyUI 6.11 SE member in `SkyUI_SE.bsa` has SHA-256
+`9225ed93e1589e69f6d5305299e8e6847aaaea1323a3c39ba88360803c3d49a6`.
+The offline build and synthetic checks cover the candidate contract. Live
+focus, category, keyboard and exact count behavior remain to be qualified with
+the pinned SE profile and a generic provider build.
+
 Both open and closed samples include the native input-stack gate, the player's
 current cell FormID when available, and the live keyboard mappings for `Quick
 Inventory` in Gameplay and `Cancel` in Menu Mode when available. These are

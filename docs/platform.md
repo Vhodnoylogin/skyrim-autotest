@@ -226,6 +226,22 @@ for an exact decrement of one, retaining the selection and count evidence and
 input receipt separately. A refused, stale, or uncertain activation does not
 retry. The last UI observation and queued input are separate game operations.
 
+The [SkyUI 6.11 SE candidate](devbench-136-inventory-menu.md) can select an
+exact item using one observed keyboard movement at a time. Supply the
+observed category flag, a distinct action ID and a limit of 1 to 32 inputs.
+This example assumes the profile was qualified with Food flag 16.
+
+```json
+{"domain":"se-gameplay","action":"inventory-navigate-skyui","actionId":"select-apple","itemFormId":"0x00064B2E","categoryFlag":16,"maxInputs":8}
+```
+
+Use `inventory-consume-selected` with `"skyUi":true` and a second action ID to
+activate the witnessed item using the physical Enter key. The action verifies
+the exact selected FormID immediately before dispatch and then checks the
+quantity change in the same open, paused Inventory. An unexpected selection,
+layout change, missing receipt or wrong quantity leaves the outcome for review.
+This route needs its exact movie and provider qualified on SE before use.
+
 Reference stack quantity requires the owner DevBench fork's `quantityItems`
 native field; a PlaceAtMe requested count is never substituted. Papyrus reports
 numeric form types, so requested four-character type checks use inspect refs.

@@ -43,6 +43,10 @@ def operations():
                       'menu.worldPaused', 'menu.selection.status', 'menu.selection.formId', 'menu.selection.reason',
                       'menu.sampleId', 'menu.inputBlocked', 'menu.activation.scancode', 'menu.item.formId',
                       'menu.worldCellFormId', 'menu.transitionControls.open.scancode', 'menu.transitionControls.close.scancode',
+                      'menu.navigation.status', 'menu.navigation.reason', 'menu.navigation.layout', 'menu.navigation.focus',
+                      'menu.navigation.reportedMovieVersion', 'menu.navigation.category.index', 'menu.navigation.category.flag',
+                      'menu.navigation.category.entries', 'menu.navigation.rows', 'menu.navigation.selectedOrdinal',
+                      'menu.navigation.firstVisibleOrdinal',
                       'menu.item.ownerFormId', 'menu.item.formType', 'menu.item.count', 'menu.item.food', 'menu.item.poison']
     }
     # Explicit SE domain actions retain measured effects and their mechanism.
@@ -52,7 +56,9 @@ def operations():
         'inventory.open', 'equipment.equipped', 'equipment.mechanism', 'weapon.drawn',
         'combat.healthDeltaPoints', 'combat.targetAlive', 'combat.attackInputs',
         'inventory.consumed', 'inventory.itemFormId', 'inventory.beforeCount', 'inventory.afterCount',
-        'inventory.quantityDeltaItems', 'inventory.paused', 'inventory.worldCellFormId'])
+        'inventory.quantityDeltaItems', 'inventory.paused', 'inventory.worldCellFormId',
+        'inventory.activation',
+        'inventory.navigation.selected', 'inventory.navigation.categoryFlag', 'inventory.navigation.inputCount'])
     fields['object.perform'].extend(['gameplay.completed', 'fixture.created', 'fixture.reference', 'fixture.base'])
     fields['world.read'].extend(['gameplay.completed', 'player.currentHealthPoints', 'inventory.open',
                                  'item.runtimeId', 'item.quantityItems', 'item.equipped',

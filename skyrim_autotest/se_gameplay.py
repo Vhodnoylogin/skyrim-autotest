@@ -16,7 +16,8 @@ from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block
 
 DOMAIN = 'se-gameplay'
 ACTIONS = frozenset(('move', 'inventory-open', 'inventory-close', 'pickup', 'equip',
-                     'inventory-consume-selected', 'unequip', 'weapon-draw', 'weapon-sheathe', 'attack',
+                     'inventory-consume-selected', 'inventory-navigate-skyui', 'unequip', 'weapon-draw',
+                     'weapon-sheathe', 'attack',
                      'create-pickup-fixture', 'create-combat-fixture'))
 FIXTURES = frozenset(('create-pickup-fixture', 'create-combat-fixture'))
 INVENTORY_TRANSITIONS = frozenset(('inventory-open', 'inventory-close'))
@@ -55,6 +56,7 @@ def validate(operation, request):
     fields = {
         'move': {'direction', 'durationSeconds'},
         'inventory-consume-selected': {'itemFormId', 'actionId'},
+        'inventory-navigate-skyui': {'itemFormId', 'actionId', 'categoryFlag', 'maxInputs'},
         'pickup': {'referenceTag'}, 'equip': {'referenceTag', 'mechanism'},
         'unequip': {'referenceTag', 'mechanism'}, 'attack': {'actorTag', 'durationSeconds'},
         'create-pickup-fixture': {'referenceTag', 'item', 'distanceGameUnits'},
@@ -64,6 +66,10 @@ def validate(operation, request):
         if request['nativeUi'] is not True:
             raise ValueError('Native Inventory transition requires nativeUi:true')
         fields = {'nativeUi', 'actionId'}
+    if action == 'inventory-consume-selected' and 'skyUi' in request:
+        if request['skyUi'] is not True:
+            raise ValueError('SkyUI consumption requires skyUi:true')
+        fields.add('skyUi')
     if set(request) != {'domain', 'action'} | fields:
         raise ValueError('Unsupported/missing SE gameplay request fields')
     for name in ('referenceTag', 'actorTag', 'actionId'):
@@ -74,9 +80,12 @@ def validate(operation, request):
     if action == 'attack': bounded(request['durationSeconds'], .01, .15)
     if action in ('equip', 'unequip') and request['mechanism'] != 'papyrus-native':
         raise ValueError('Equipment requires the explicit papyrus-native mechanism')
-    if action == 'inventory-consume-selected':
+    if action in ('inventory-consume-selected', 'inventory-navigate-skyui'):
         from .platform import inventory_item_id
         inventory_item_id(request['itemFormId'])
+    if action == 'inventory-navigate-skyui':
+        from .skyui_navigation import validate_target
+        validate_target(request)
     if action == 'create-pickup-fixture':
         _selector(request['item'], True); bounded(request['distanceGameUnits'], 50, 120)
     if action == 'create-combat-fixture':
@@ -490,6 +499,9 @@ def perform(b, request):
     if action == 'inventory-consume-selected':
         from .inventory_actions import consume_selected
         return consume_selected(b, request)
+    if action == 'inventory-navigate-skyui':
+        from .skyui_navigation import navigate
+        return navigate(b, request)
     if action in INVENTORY_TRANSITIONS and request.get('nativeUi'):
         from .inventory_actions import transition
         return transition(b, request)

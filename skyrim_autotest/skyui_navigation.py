@@ -1,0 +1,208 @@
+"""Bounded SkyUI PC Inventory movement against native and Scaleform witnesses."""
+
+from .inventory_actions import _begin, _dispatch, _native_input, _sample
+from .platform import inventory_item_id
+
+
+SCANCODES = {'left': 203, 'right': 205, 'up': 200, 'down': 208, 'accept': 28}
+MAX_INPUTS = 32
+UNAVAILABLE = frozenset(('closed', 'input_blocked', 'world_not_paused', 'updating', 'unsupported_layout',
+                         'controls_unavailable', 'focus_unavailable', 'category_unavailable',
+                         'rows_unavailable', 'selection_mismatch'))
+
+
+def _uint32(value):
+    return type(value) is int and 0 <= value <= 0xFFFFFFFF
+
+
+def validate_target(request):
+    if not _uint32(request['categoryFlag']):
+        raise ValueError('SkyUI navigation requires an observed unsigned category flag')
+    maximum = request['maxInputs']
+    if type(maximum) is not int or not 1 <= maximum <= MAX_INPUTS:
+        raise ValueError(f'SkyUI navigation maxInputs must be between 1 and {MAX_INPUTS}')
+
+
+def _ordered_indices(rows, field):
+    indices = [row[field] for row in rows]
+    return indices == sorted(set(indices))
+
+
+def parse_navigation(navigation, menu):
+    if not isinstance(navigation, dict):
+        raise ValueError('Exact SkyUI navigation observation unavailable')
+    if navigation.get('status') == 'unavailable':
+        reason = navigation.get('reason')
+        if set(navigation) != {'status', 'reason'} or not isinstance(reason, str) or reason not in UNAVAILABLE:
+            raise ValueError('Invalid SkyUI navigation availability')
+        return navigation
+    if (navigation.get('status') != 'ready' or navigation.get('layout') != 'skyui-pc'
+            or navigation.get('reportedMovieVersion') != '6.11 SE' or navigation.get('focus') != 'items'
+            or navigation.get('scancodes') != SCANCODES or menu['open'] is not True
+            or menu['worldPaused'] is not True or menu.get('inputBlocked') is not False):
+        raise ValueError('Exact focused SkyUI 6.11 SE PC navigation contract unavailable')
+
+    category = navigation.get('category')
+    if not isinstance(category, dict) or not _uint32(category.get('index')) or not _uint32(category.get('flag')):
+        raise ValueError('Actual SkyUI current category unavailable')
+    categories = category.get('entries')
+    if (not isinstance(categories, list) or not 1 <= len(categories) <= 32
+            or type(category.get('count')) is not int or category['count'] != len(categories)
+            or any(not isinstance(row, dict) or not _uint32(row.get('index')) or not _uint32(row.get('flag'))
+                   or type(row.get('selectable')) is not bool for row in categories)
+            or not _ordered_indices(categories, 'index')):
+        raise ValueError('Complete ordered SkyUI categories unavailable')
+    active = [row for row in categories if row['index'] == category['index']]
+    if len(active) != 1 or active[0]['flag'] != category['flag'] or active[0]['selectable'] is not True:
+        raise ValueError('Actual SkyUI category does not match its selectable entry')
+
+    rows = navigation.get('rows')
+    if (not isinstance(rows, list) or len(rows) > 64
+            or any(not isinstance(row, dict) or not _uint32(row.get('rawIndex'))
+                   or type(row.get('enabled')) is not bool for row in rows)
+            or len({row['rawIndex'] for row in rows}) != len(rows)):
+        raise ValueError('Complete ordered SkyUI displayed item rows unavailable')
+    for row in rows:
+        inventory_item_id(row.get('formId'))
+    if 'firstVisibleOrdinal' not in navigation:
+        raise ValueError('SkyUI first visible row unavailable')
+    first_visible = navigation['firstVisibleOrdinal']
+    if (rows and (type(first_visible) is not int or not 0 <= first_visible < len(rows))
+            or not rows and first_visible is not None):
+        raise ValueError('SkyUI first visible row unavailable')
+    if 'selectedOrdinal' not in navigation:
+        raise ValueError('SkyUI displayed selection unavailable')
+    selected = navigation['selectedOrdinal']
+    if selected is None:
+        if menu['selection']['status'] != 'unavailable':
+            raise ValueError('SkyUI displayed selection differs from native Inventory selection')
+    elif (type(selected) is not int or not 0 <= selected < len(rows)
+          or menu['selection'] != {'status': 'selected', 'formId': rows[selected]['formId']}):
+        raise ValueError('SkyUI displayed selection differs from native Inventory selection')
+    return navigation
+
+
+def _ready(menu):
+    observed = menu['navigation']
+    if observed['status'] != 'ready' or not menu.get('worldCellFormId'):
+        raise ValueError('Settled SkyUI item-list focus and native gameplay cell required')
+    return observed
+
+
+def _target_row(navigation, item_id):
+    matches = [index for index, row in enumerate(navigation['rows']) if row['formId'] == item_id]
+    if len(matches) != 1 or not navigation['rows'][matches[0]]['enabled']:
+        raise ValueError('SkyUI target must identify one enabled displayed item row')
+    return matches[0]
+
+
+def selected_for_use(menu, item_id):
+    navigation = _ready(menu)
+    if navigation['selectedOrdinal'] != _target_row(navigation, item_id):
+        raise ValueError('Actual focused SkyUI row differs from the requested item')
+    return {'scancode': navigation['scancodes']['accept']}
+
+
+def _next_movement(navigation, request, remaining):
+    category = navigation['category']
+    categories = [entry for entry in category['entries'] if entry['selectable']]
+    targets = [position for position, entry in enumerate(categories) if entry['flag'] == request['categoryFlag']]
+    if len(targets) != 1:
+        raise ValueError('SkyUI target category flag must identify one selectable category')
+    current = next(position for position, entry in enumerate(categories) if entry['index'] == category['index'])
+    distance = targets[0] - current
+    if distance:
+        if abs(distance) > remaining:
+            raise ValueError('SkyUI navigation input cap cannot reach the requested category')
+        direction = 'right' if distance > 0 else 'left'
+        return {'axis': 'category', 'direction': direction, 'expected': categories[current + (1 if distance > 0 else -1)]}
+    target = _target_row(navigation, request['itemFormId'])
+    current = navigation['selectedOrdinal']
+    if current is None:
+        first_visible = navigation['firstVisibleOrdinal']
+        if 1 + abs(target - first_visible) > remaining:
+            raise ValueError('SkyUI navigation input cap cannot reach the requested row')
+        # Down with no selection chooses the top visible row in this movie.
+        return {'axis': 'row', 'direction': 'down', 'expected': first_visible}
+    distance = target - current
+    if abs(distance) > remaining:
+        raise ValueError('SkyUI navigation input cap cannot reach the requested row')
+    if not distance:
+        return None
+    direction = 'down' if distance > 0 else 'up'
+    return {'axis': 'row', 'direction': direction, 'expected': current + (1 if distance > 0 else -1)}
+
+
+def _expected_movement(before, after, movement):
+    if movement['axis'] == 'category':
+        expected = movement['expected']
+        return (after['category']['entries'] == before['category']['entries']
+                and after['category']['index'] == expected['index'] and after['category']['flag'] == expected['flag']
+                and after['selectedOrdinal'] is None
+                and after['firstVisibleOrdinal'] == (0 if after['rows'] else None))
+    return (after['category'] == before['category'] and after['rows'] == before['rows']
+            and after['selectedOrdinal'] == movement['expected'])
+
+
+def _fresh(backend, request, world, previous_id, baseline=None):
+    result = _sample(backend, request['itemFormId'], world, previous_id, navigation=True)
+    observed = result['menu']
+    if baseline is not None and (observed.get('worldCellFormId') != baseline['worldCellFormId']
+                                 or observed['item'] != baseline['item']):
+        raise ValueError('SkyUI navigation changed the owned cell or exact target item count/identity')
+    return result
+
+
+def _observe_movement(backend, request, world, previous, movement, baseline):
+    initial = previous['menu']['navigation']
+    while True:
+        after = _fresh(backend, request, world, previous['menu']['sampleId'], baseline)
+        observed = after['menu']['navigation']
+        if observed['status'] == 'ready' and _expected_movement(initial, observed, movement):
+            return after
+        if observed != initial and observed != {'status': 'unavailable', 'reason': 'updating'}:
+            raise ValueError('SkyUI input did not produce the exact expected adjacent movement')
+        previous = after
+        backend.pause(.1)
+
+
+def navigate(backend, request):
+    world, actions, keyboard = _begin(backend, request)
+    before = _fresh(backend, request, world, 0)
+    baseline = before['menu']
+    _ready(baseline)
+    if baseline['item']['count'] <= 0:
+        raise ValueError('Exact SkyUI target item is absent from player inventory')
+
+    steps = []
+    attempt = {'status': 'intent', 'request': request, 'worldGeneration': world[2],
+               'before': before, 'steps': steps}
+    actions[request['actionId']] = attempt
+    current = before
+    while (movement := _next_movement(current['menu']['navigation'], request, request['maxInputs'] - len(steps))) is not None:
+        direction = movement['direction']
+        native_input = _native_input(backend, world, keyboard, SCANCODES[direction])
+        step = {'movement': movement, 'before': current, 'input': native_input}
+        steps.append(step)
+        backend.s.save()
+        pre_input = _fresh(backend, request, world, current['menu']['sampleId'], baseline)
+        if pre_input['menu']['navigation'] != current['menu']['navigation']:
+            raise ValueError('SkyUI focus, categories or visible rows changed before input')
+
+        receipt = _dispatch(backend, request, step['input'], pre_input)
+        current = _observe_movement(backend, request, world, pre_input, movement, baseline)
+        step.update(after=current, receipt=receipt)
+        backend.s.save()
+
+    final = _fresh(backend, request, world, current['menu']['sampleId'], baseline)
+    if current['menu']['navigation'] != final['menu']['navigation']:
+        raise ValueError('Final SkyUI selection or visible rows changed before completion')
+    selected_for_use(final['menu'], request['itemFormId'])
+    result = {'gameplay': {'completed': True, 'action': request['action']},
+              'inventory': {'itemFormId': request['itemFormId'], 'open': True, 'paused': True,
+                            'worldCellFormId': baseline['worldCellFormId'], 'navigation': {
+                                'selected': True, 'categoryFlag': request['categoryFlag'], 'inputCount': len(steps)}},
+              'beforeObservation': before, 'afterObservation': final, 'inputSteps': steps}
+    attempt.update(status='completed', result=result)
+    backend.s.save()
+    return result

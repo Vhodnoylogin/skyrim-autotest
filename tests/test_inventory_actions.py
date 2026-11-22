@@ -47,6 +47,7 @@ class Backend:
         self.saved = []
         self.samples = iter(samples)
         self.actions = ['tapUi', 'tap'] if actions is None else actions
+        self.keys = (15, 18, 23, 24)
         self.key_timeout = False
         self.change_world_on_input = False
         self.uncertain_release = False
@@ -60,13 +61,15 @@ class Backend:
             return {'contract': se_gameplay.INPUT_CONTRACT, 'capabilities': {'keyboard': {
                 'version': 1, 'available': True, 'ready': True, 'injection': 'Skyrim.BSInputEventQueue',
                 'encoding': 'DirectInputScanCode', 'actions': self.actions,
-                'keys': [{'scancode': key, 'engineDevice': 'keyboard'} for key in (15, 18, 23, 24)]}}}
+                'keys': [{'scancode': key, 'engineDevice': 'keyboard'} for key in self.keys]}}}
         if args['action'] == 'status':
             return {'contract': se_gameplay.INPUT_CONTRACT, 'ready': True, 'held': []}
         if args['action'] != 'tapUi':
             raise AssertionError('Unexpected mutation')
         attempts = self.saved[-1]['seInventoryActions'].values() if self.saved else []
-        if not any(attempt['status'] == 'intent' and attempt['input'] == args for attempt in attempts):
+        if not any(attempt['status'] == 'intent' and
+                   (attempt.get('input') == args or (attempt.get('steps') or [{}])[-1].get('input') == args)
+                   for attempt in attempts):
             raise AssertionError('Input dispatched before durable intent')
         if self.key_timeout:
             raise TimeoutError('dispatch completion unknown')

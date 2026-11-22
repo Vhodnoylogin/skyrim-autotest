@@ -54,7 +54,8 @@ def validate(args):
     if operation == 'menu.read':
         if req:
             name = req.get('menu')
-            if (set(req) - {'menu', 'inventorySelection', 'itemFormId'} or not isinstance(name, str) or not 1 <= len(name) <= 128
+            if (set(req) - {'menu', 'inventorySelection', 'itemFormId', 'navigation'}
+                    or not isinstance(name, str) or not 1 <= len(name) <= 128
                     or name != name.strip() or not name.isprintable()):
                 raise ValueError('Named menu read requires one exact menu name')
             if 'inventorySelection' in req and (name != 'InventoryMenu' or req['inventorySelection'] is not True):
@@ -63,6 +64,8 @@ def validate(args):
                 if req.get('inventorySelection') is not True:
                     raise ValueError('Exact item count requires the native InventoryMenu read')
                 inventory_item_id(req['itemFormId'])
+            if 'navigation' in req and (req.get('inventorySelection') is not True or req['navigation'] is not True):
+                raise ValueError('SkyUI navigation requires the native InventoryMenu read and navigation:true')
         return
     from . import frame_progress
     if frame_progress.validate(operation, req): return
@@ -964,7 +967,7 @@ def execute(session, args, deadline):
         if not req:
             return backend.call('menu', {'action': 'list'})
         if req.get('inventorySelection'):
-            return read_inventory_menu(backend, req.get('itemFormId'))
+            return read_inventory_menu(backend, req.get('itemFormId'), navigation=req.get('navigation', False))
         return _read_named_menu(backend, req['menu'])
     if op == 'controller.perform': return backend.controller(req)
     return backend.mutate(req)
@@ -1006,8 +1009,11 @@ def _inventory_binding(binding, event, context):
     return binding
 
 
-def read_inventory_menu(backend, item_id=None):
-    raw = backend.call('inventory_menu', {'itemFormId': item_id} if item_id is not None else {})
+def read_inventory_menu(backend, item_id=None, *, navigation=False):
+    args = {'itemFormId': item_id} if item_id is not None else {}
+    if navigation:
+        args['navigation'] = True
+    raw = backend.call('inventory_menu', args)
     if (not isinstance(raw, dict) or raw.get('contract') != 'devbench.inventory_menu'
             or type(raw.get('schemaVersion')) is not int or raw['schemaVersion'] != 1
             or raw.get('phase') != 'skse_ui_task' or type(raw.get('worldPaused')) is not bool):
@@ -1054,6 +1060,9 @@ def read_inventory_menu(backend, item_id=None):
     if not opened:
         if selection != {'status': 'closed'} or any(flag in inventory for flag in flags):
             raise ValueError('Closed InventoryMenu returned an inconsistent observation')
+        if navigation:
+            from .skyui_navigation import parse_navigation
+            menu['navigation'] = parse_navigation(inventory.get('navigation'), menu)
         return {'menu': menu, 'providerObservation': raw}
 
     if any(type(inventory.get(flag)) is not bool for flag in flags):
@@ -1070,4 +1079,7 @@ def read_inventory_menu(backend, item_id=None):
     elif (status != 'unavailable' or set(selection) != {'status', 'reason'}
           or selection['reason'] not in ('item_list_unavailable_or_updating', 'selected_form_unavailable')):
         raise ValueError('Invalid native InventoryMenu selection status')
+    if navigation:
+        from .skyui_navigation import parse_navigation
+        menu['navigation'] = parse_navigation(inventory.get('navigation'), menu)
     return {'menu': menu, 'providerObservation': raw}

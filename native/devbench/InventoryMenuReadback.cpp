@@ -5,6 +5,7 @@
 
 #include <RE/A/AlchemyItem.h>
 #include <RE/C/ControlMap.h>
+#include <RE/G/GFxMovieView.h>
 #include <RE/I/InventoryEntryData.h>
 #include <RE/I/InventoryMenu.h>
 #include <RE/I/ItemList.h>
@@ -15,15 +16,227 @@
 #include <RE/U/UserEvents.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace dvb::InventoryMenuReadback {
 namespace {
+constexpr std::int64_t kMaxCategories = 32;
+constexpr std::int64_t kMaxRows = 64;
+constexpr std::int64_t kEnterScanCode = 0x1C;
+constexpr std::string_view kSkyUiVersion = "6.11 SE";
+
+std::string FormIdText(RE::FormID id) {
+    return std::format("0x{:08X}", id);
+}
+
+RE::FormID ItemFormId(const RE::ItemList::Item* item) {
+    const auto* entry = item ? item->data.objDesc : nullptr;
+    const auto* object = entry ? entry->object : nullptr;
+    return object ? object->GetFormID() : 0;
+}
+
+std::optional<std::int64_t> ReadInteger(const RE::GFxValue& scope, const char* name,
+                                        std::int64_t low, std::int64_t high) {
+    RE::GFxValue value;
+    if (!scope.GetMember(name, &value) || !value.IsNumber()) {
+        return std::nullopt;
+    }
+    const auto number = value.GetNumber();
+    if (!std::isfinite(number) || std::trunc(number) != number ||
+        number < static_cast<double>(low) || number > static_cast<double>(high)) {
+        return std::nullopt;
+    }
+    return static_cast<std::int64_t>(number);
+}
+
+std::optional<std::uint32_t> ReadUnsignedBits(const RE::GFxValue& scope, const char* name) {
+    // AS2 bit operations can expose a 32-bit mask as either a signed or unsigned Number.
+    const auto value = ReadInteger(scope, name, std::numeric_limits<std::int32_t>::min(),
+                                   std::numeric_limits<std::uint32_t>::max());
+    return value ? std::optional{static_cast<std::uint32_t>(*value)} : std::nullopt;
+}
+
+std::optional<bool> ReadBool(const RE::GFxValue& scope, const char* name) {
+    RE::GFxValue value;
+    if (!scope.GetMember(name, &value) || !value.IsBool()) {
+        return std::nullopt;
+    }
+    return value.GetBool();
+}
+
+bool ReadObject(const RE::GFxValue& scope, const char* name, RE::GFxValue& out) {
+    return scope.GetMember(name, &out) && out.IsObject();
+}
+
+json Unavailable(const char* reason) {
+    return {{"status", "unavailable"}, {"reason", reason}};
+}
+
+bool ListUpdating(const RE::GFxValue& list) {
+    return ReadBool(list, "_bRequestInvalidate") == true || ReadBool(list, "_bRequestUpdate") == true;
+}
+
+bool ListReady(const RE::GFxValue& list) {
+    return ReadBool(list, "_bRequestInvalidate") == false && ReadBool(list, "_bRequestUpdate") == false &&
+           ReadBool(list, "suspended") == false && ReadBool(list, "disableInput") == false &&
+           ReadBool(list, "disableSelection") == false && ReadBool(list, "isListAnimating") == false;
+}
+
+bool FocusMatches(const RE::GFxMovieView& movie, const RE::GFxValue& itemList) {
+    // Read the live controller-zero focus arrays without calling Scaleform methods.
+    RE::GFxValue current, actual, currentItem, actualItem;
+    return movie.GetVariable(&current, "_global.gfx.managers.FocusHandler._instance.currentFocusLookup") &&
+           current.IsArray() && current.GetElement(0, &currentItem) && currentItem == itemList &&
+           movie.GetVariable(&actual, "_global.gfx.managers.FocusHandler._instance.actualFocusLookup") &&
+           actual.IsArray() && actual.GetElement(0, &actualItem) && actualItem == itemList;
+}
+
+std::optional<json> ReadCategory(const RE::GFxValue& categories) {
+    const auto offset = ReadInteger(categories, "_segmentOffset", 0, kMaxCategories - 1);
+    const auto count = ReadInteger(categories, "_segmentLength", 1, kMaxCategories);
+    const auto index = ReadInteger(categories, "selectedIndex", 0, kMaxCategories - 1);
+    RE::GFxValue entries, selected;
+    if (!offset || !count || !index || *index < *offset || *index >= *offset + *count ||
+        !categories.GetMember("entryList", &entries) || !entries.IsArray() ||
+        entries.GetArraySize() > kMaxCategories || *offset + *count > entries.GetArraySize() ||
+        !ReadObject(categories, "selectedEntry", selected)) {
+        return std::nullopt;
+    }
+    json observed = json::array();
+    std::optional<std::uint32_t> selectedFlag;
+    for (auto rawIndex = *offset; rawIndex < *offset + *count; ++rawIndex) {
+        RE::GFxValue entry;
+        if (!entries.GetElement(static_cast<std::uint32_t>(rawIndex), &entry) || !entry.IsObject()) {
+            return std::nullopt;
+        }
+        const auto flag = ReadUnsignedBits(entry, "flag");
+        const auto filterFlag = ReadInteger(entry, "filterFlag", 0, 1);
+        const auto dontHide = ReadBool(entry, "bDontHide");
+        if (!flag || !filterFlag || !dontHide) {
+            return std::nullopt;
+        }
+        const bool selectable = *filterFlag == 1 || *dontHide;
+        if (rawIndex == *index && selectable && entry == selected) {
+            selectedFlag = *flag;
+        }
+        observed.push_back({{"index", rawIndex}, {"flag", *flag}, {"selectable", selectable}});
+    }
+    if (!selectedFlag) {
+        return std::nullopt;
+    }
+    return json{{"index", *index}, {"flag", *selectedFlag}, {"count", *count}, {"entries", std::move(observed)}};
+}
+
+json ObserveRows(const RE::GFxValue& items, const RE::ItemList& nativeList, RE::FormID nativeSelection) {
+    RE::GFxValue enumeration, filtered, selected;
+    const auto count = ReadInteger(items, "itemCount", 0, kMaxRows);
+    const auto rawSelected = ReadInteger(items, "selectedIndex", -1, kMaxRows - 1);
+    if (!count || !rawSelected || nativeList.items.size() > kMaxRows ||
+        !ReadObject(items, "listEnumeration", enumeration) ||
+        !enumeration.GetMember("_filteredData", &filtered) || !filtered.IsArray() ||
+        filtered.GetArraySize() != *count) {
+        return Unavailable("rows_unavailable");
+    }
+    if ((*rawSelected == -1) != (nativeSelection == 0) ||
+        (*rawSelected >= 0 && !ReadObject(items, "selectedEntry", selected))) {
+        return Unavailable("selection_mismatch");
+    }
+    json firstVisibleOrdinal = nullptr;
+    if (*count > 0) {
+        const auto firstVisible = ReadInteger(items, "scrollPosition", 0, *count - 1);
+        const auto visibleCount = ReadInteger(items, "_listIndex", 1, *count);
+        if (!firstVisible || !visibleCount || *firstVisible + *visibleCount > *count) {
+            return Unavailable("rows_unavailable");
+        }
+        firstVisibleOrdinal = *firstVisible;
+    }
+    std::array<bool, kMaxRows> seen{};
+    json rows = json::array();
+    json selectedOrdinal = nullptr;
+    for (std::int64_t ordinal = 0; ordinal < *count; ++ordinal) {
+        RE::GFxValue row;
+        if (!filtered.GetElement(static_cast<std::uint32_t>(ordinal), &row) || !row.IsObject()) {
+            return Unavailable("rows_unavailable");
+        }
+        const auto rawIndex = ReadInteger(row, "itemIndex", 0, kMaxRows - 1);
+        const auto filteredIndex = ReadInteger(row, "filteredIndex", 0, kMaxRows - 1);
+        const auto rowForm = ReadUnsignedBits(row, "formId");
+        const auto enabled = ReadBool(row, "enabled");
+        if (!rawIndex || !filteredIndex || *filteredIndex != ordinal || !rowForm || !*rowForm || !enabled) {
+            return Unavailable("rows_unavailable");
+        }
+        const auto raw = static_cast<std::uint32_t>(*rawIndex);
+        if (raw >= nativeList.items.size() || seen[raw] || ItemFormId(nativeList.items[raw]) != *rowForm) {
+            return Unavailable("rows_unavailable");
+        }
+        seen[raw] = true;
+        if (*rawIndex == *rawSelected && *rowForm == nativeSelection && row == selected) {
+            selectedOrdinal = ordinal;
+        }
+        rows.push_back({{"formId", FormIdText(*rowForm)}, {"rawIndex", *rawIndex}, {"enabled", *enabled}});
+    }
+    if (*rawSelected >= 0 && selectedOrdinal.is_null()) {
+        return Unavailable("selection_mismatch");
+    }
+    return {{"status", "ready"}, {"rows", std::move(rows)}, {"selectedOrdinal", selectedOrdinal},
+            {"firstVisibleOrdinal", firstVisibleOrdinal}};
+}
+
+json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList, RE::FormID nativeSelection) {
+    // This is a layout probe. The declared version cannot replace a pinned winning movie and live qualification.
+    const auto& root = menu.GetRuntimeData().root;
+    const auto* movie = menu.uiMovie.get();
+    RE::GFxValue version, panel, categories, items, nameFilter;
+    if (!movie || !root.IsObject() ||
+        !movie->GetVariable(&version, "_global.InventoryLists.SKYUI_VERSION_STRING") || !version.IsString() ||
+        !version.GetString() || std::string_view(version.GetString()) != kSkyUiVersion ||
+        !ReadObject(root, "inventoryLists", panel) || !ReadObject(panel, "categoryList", categories) ||
+        !ReadObject(panel, "itemList", items) || items != nativeList.root ||
+        !ReadObject(panel, "_nameFilter", nameFilter)) {
+        return Unavailable("unsupported_layout");
+    }
+    const auto state = ReadInteger(panel, "currentState", 0, 3);
+    if (state == 3 || ListUpdating(categories) || ListUpdating(items)) {
+        return Unavailable("updating");
+    }
+    const auto search = ReadInteger(panel, "_searchKey", -1, 255);
+    const auto switchTab = ReadInteger(root, "_switchTabKey", -1, 255);
+    if (state != 1 || ReadBool(root, "bFadedIn") != true || ReadBool(root, "bPCControlsReady") != true ||
+        ReadInteger(items, "platform", 0, 0) != 0 || ReadInteger(categories, "platform", 0, 0) != 0 ||
+        ReadInteger(nameFilter, "_filterLength", 0, 0) != 0 || !search || *search == kEnterScanCode ||
+        !switchTab || *switchTab == kEnterScanCode || !ListReady(categories) || !ListReady(items) ||
+        ReadInteger(items, "scrollDelta", 1, 1) != 1 || ReadBool(items, "isPressOnMove") != false) {
+        return Unavailable("controls_unavailable");
+    }
+    if (!FocusMatches(*movie, items)) {
+        return Unavailable("focus_unavailable");
+    }
+    auto category = ReadCategory(categories);
+    if (!category) {
+        return Unavailable("category_unavailable");
+    }
+    auto navigation = ObserveRows(items, nativeList, nativeSelection);
+    if (navigation["status"] == "ready") {
+        navigation["layout"] = "skyui-pc";
+        navigation["reportedMovieVersion"] = kSkyUiVersion;
+        navigation["focus"] = "items";
+        navigation["category"] = std::move(*category);
+        // The audited PC movie maps raw arrow/Return keys. MenuMode Accept may be a different key.
+        navigation["scancodes"] = {{"left", 0xCB}, {"right", 0xCD}, {"up", 0xC8}, {"down", 0xD0},
+                                    {"accept", kEnterScanCode}};
+    }
+    return navigation;
+}
+
 void ObserveBinding(json& result, const char* name, const RE::ControlMap& controls,
                     const RE::BSFixedString& event, RE::UserEvents::INPUT_CONTEXT_ID context,
                     const char* contextName) {
@@ -49,7 +262,7 @@ std::optional<RE::FormID> RequestedItem(const json& args) {
     }
     const auto* end = text.data() + text.size();
     const auto parsed = std::from_chars(text.data() + 2, end, id, 16);
-    if (parsed.ec != std::errc{} || parsed.ptr != end || id == 0 || text != std::format("0x{:08X}", id)) {
+    if (parsed.ec != std::errc{} || parsed.ptr != end || id == 0 || text != FormIdText(id)) {
         throw ToolError(400, "Expected a canonical Inventory item runtime FormID");
     }
     return id;
@@ -71,7 +284,7 @@ json ObserveItem(RE::FormID itemId) {
     if (count < 0) {
         throw ToolError(409, "Native exact inventory count is invalid");
     }
-    json result{{"formId", std::format("0x{:08X}", item->GetFormID())},
+    json result{{"formId", FormIdText(item->GetFormID())},
                 {"formType", std::string(RE::FormTypeToString(item->GetFormType()))},
                 {"count", count}, {"ownerFormId", "0x00000014"}};
     if (const auto* alchemy = item->As<RE::AlchemyItem>()) {
@@ -83,7 +296,12 @@ json ObserveItem(RE::FormID itemId) {
 
 json ObserveInventory(const json& args, const ToolContext&) {
     const auto requestedItem = RequestedItem(args);
-    return MainThread::RunAndWait([requestedItem]() -> json {
+    const auto navigationArg = args.find("navigation");
+    if (navigationArg != args.end() && !navigationArg->is_boolean()) {
+        throw ToolError(400, "Inventory navigation must be a boolean");
+    }
+    const bool wantsNavigation = navigationArg != args.end() && navigationArg->get<bool>();
+    return MainThread::RunAndWait([requestedItem, wantsNavigation]() -> json {
         static std::uint64_t sampleId = 0;  // Accessed only on the UI task queue.
         auto* ui = RE::UI::GetSingleton();
         if (!ui) {
@@ -92,26 +310,28 @@ json ObserveInventory(const json& args, const ToolContext&) {
 
         const auto menu = ui->GetMenu<RE::InventoryMenu>();
         const bool open = menu && menu->OnStack();
+        const bool worldPaused = ui->GameIsPaused();
         json observation{
             {"contract", "devbench.inventory_menu"}, {"schemaVersion", 1},
-            {"phase", "skse_ui_task"}, {"sampleId", ++sampleId}, {"worldPaused", ui->GameIsPaused()},
+            {"phase", "skse_ui_task"}, {"sampleId", ++sampleId}, {"worldPaused", worldPaused},
             {"inventory", {{"open", open}, {"selection", {{"status", "closed"}}}}}
         };
         const auto* player = RE::PlayerCharacter::GetSingleton();
         if (const auto* cell = player && player->GetFormID() == 0x14 ? player->GetParentCell() : nullptr;
             cell && cell->GetFormID() != 0) {
-            observation["worldCellFormId"] = std::format("0x{:08X}", cell->GetFormID());
+            observation["worldCellFormId"] = FormIdText(cell->GetFormID());
         }
         if (requestedItem) {
             observation["item"] = ObserveItem(*requestedItem);
         }
         auto& inventory = observation["inventory"];
-        inventory["inputBlocked"] = !ui->IsShowingMenus() || ui->IsModalMenuOpen() ||
+        const bool inputBlocked = !ui->IsShowingMenus() || ui->IsModalMenuOpen() ||
             ui->IsMenuOpen("Console") || std::ranges::any_of(ui->menuStack, [&](const auto& other) {
                 return other && other.get() != menu.get() && other->OnStack() &&
                     (other->PausesGame() || other->FreezeFramePause() || other->Modal() ||
                      (!other->AlwaysOpen() && (other->UsesCursor() || other->UsesMenuContext())));
             });
+        inventory["inputBlocked"] = inputBlocked;
         const auto* controls = RE::ControlMap::GetSingleton();
         const auto* events = RE::UserEvents::GetSingleton();
         if (controls && events) {
@@ -126,28 +346,40 @@ json ObserveInventory(const json& args, const ToolContext&) {
             }
         }
         if (!open) {
+            if (wantsNavigation) {
+                inventory["navigation"] = Unavailable("closed");
+            }
             return observation;
         }
 
         inventory["pausesGame"] = menu->PausesGame();
         inventory["freezeFramePause"] = menu->FreezeFramePause();
+        const bool canObserveNavigation = wantsNavigation && !inputBlocked && worldPaused && menu->PausesGame();
+        if (wantsNavigation && !canObserveNavigation) {
+            inventory["navigation"] = Unavailable(inputBlocked ? "input_blocked" : "world_not_paused");
+        }
         auto& selection = inventory["selection"];
         selection["status"] = "unavailable";
 
         auto* list = menu->GetRuntimeData().itemList;
         if (!list || list->updatePending || !list->root.IsObject()) {
             selection["reason"] = "item_list_unavailable_or_updating";
+            if (canObserveNavigation) {
+                inventory["navigation"] = Unavailable(list && list->updatePending ? "updating" : "rows_unavailable");
+            }
             return observation;
         }
-        const auto* item = list->GetSelectedItem();
-        const auto* entry = item ? item->data.objDesc : nullptr;
-        const auto* object = entry ? entry->object : nullptr;
-        const auto formId = object ? object->GetFormID() : 0;
+        // Guard the engine helper's conversion from an arbitrary ActionScript Number to int32.
+        const auto selectedIndex = ReadInteger(list->root, "selectedIndex", 0, std::numeric_limits<std::int32_t>::max());
+        const auto formId = selectedIndex ? ItemFormId(list->GetSelectedItem()) : 0;
         if (!formId) {
             selection["reason"] = "selected_form_unavailable";
-            return observation;
+        } else {
+            selection = {{"status", "selected"}, {"formId", FormIdText(formId)}};
         }
-        selection = {{"status", "selected"}, {"formId", std::format("0x{:08X}", formId)}};
+        if (canObserveNavigation) {
+            inventory["navigation"] = ObserveSkyUi(*menu, *list, formId);
+        }
         return observation;
     }, std::chrono::milliseconds(1500), nullptr, MainThread::Queue::kUi);
 }
@@ -157,8 +389,9 @@ void Register(ToolRegistry& registry) {
     ToolDescriptor descriptor;
     descriptor.name = "inventory_menu";
     descriptor.readOnly = true;
-    descriptor.description = "Read native InventoryMenu state, control mappings, selection and optional exact player item count in one UI task.";
-    descriptor.inputSchema = {{"type", "object"}, {"properties", {{"itemFormId", {{"type", "string"}}}}}};
+    descriptor.description = "Read native InventoryMenu state, control mappings, selection and optional SkyUI navigation or exact player item count in one UI task.";
+    descriptor.inputSchema = {{"type", "object"}, {"properties", {{"itemFormId", {{"type", "string"}}},
+                                                                 {"navigation", {{"type", "boolean"}}}}}};
     registry.Register(std::move(descriptor), &ObserveInventory);
 }
 }
