@@ -335,6 +335,14 @@ def execute(session, scenario):
         session.state['checks'].append({'name': name, 'result': 'passed', 'observation': observation})
         session.save()
 
+    geometry_enabled = 'vrGripCapability' in session.state
+
+    def grip_geometry(reference, stage):
+        if geometry_enabled:
+            from .platform import Backend
+            from .vr_grip_observation import collect
+            collect(Backend(session, time.monotonic() + 7), reference, stage)
+
     # This fixture isolates physical HIGGS input from holster gestures. Body tracking
     # remains enabled. Change runtime settings only; never call VrikSaveSlots.
     for name, value in scenario.get('runtimeSlots', {}).items():
@@ -541,6 +549,7 @@ def execute(session, scenario):
     with posed(copy.deepcopy(moved)):
         time.sleep(.5)
         guard_fixture_modal(session)
+        grip_geometry(ref, 'before-grip')
         start_pose(copy.deepcopy(gripping))
         session.log('grip-menus', result=session.tool('menu', {'action': 'list'}))
         end = time.monotonic() + 8
@@ -578,6 +587,11 @@ def execute(session, scenario):
             if not isinstance(held, dict) or held.get('formId') != ref:
                 raise AssertionError('Owned reference did not remain held while button stayed down: ' + str(held))
             time.sleep(.1)
+        grip_geometry(ref, 'grip-held')
+        if geometry_enabled:
+            held = papyrus('HiggsVR', 'GetGrabbedObject', [False])
+            if not isinstance(held, dict) or held.get('formId') != ref:
+                raise AssertionError('Owned reference stopped being held during geometry observation')
         if controller:
             controller.confirm_current()
         record('owned reference remains held with button down', held)
@@ -593,6 +607,7 @@ def execute(session, scenario):
         dropped_3d = papyrus('ObjectReference', 'Is3DLoaded', target=ref)
         if dropped_3d is not True:
             raise AssertionError('Released test reference is not in the loaded world; pickup/equip is not a drop')
+        grip_geometry(ref, 'after-release')
         record('released reference remains in the loaded world', {'form': ref, 'loaded3D': dropped_3d})
         finish_probe_reference(session, scenario, papyrus, ref)
     if body_distance < 5:

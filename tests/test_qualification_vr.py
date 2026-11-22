@@ -5,9 +5,11 @@ import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
-from skyrim_autotest import hardware, mobility_probe, qualification_vr, vr_pickup
+from skyrim_autotest import hardware, mobility_probe, qualification_vr, vr_grip_observation, vr_pickup
 
 
 GAME = {'pid': 40, 'birth': 100, 'path': r'D:\Synthetic\SkyrimVR.exe'}
@@ -24,6 +26,24 @@ COUNT = {'action': 'call', 'script': 'ObjectReference', 'function': 'GetItemCoun
 GRABBED = {'action': 'call', 'script': 'HiggsVR', 'function': 'GetGrabbedObject', 'args': [False]}
 SCENARIO = {'kind': 'vr-mobility-probe', 'physicalGrab': True, 'recordPickupInput': True,
             'pickupBindingMode': 'direct-vive-primary'}
+IMAGE = {'path': r'D:\Synthetic\SkyrimWorldObserver.dll', 'sha256': 'b' * 64,
+         'basis': 'unique loaded module path and stable disk image',
+         'fileIdentity': {'device': '1', 'inode': '2', 'size': '1234', 'mtimeNs': '1000'}}
+FORM_SCHEMA = {'oneOf': [{'type': 'integer', 'minimum': 1, 'maximum': 0xffffffff},
+                         {'type': 'string', 'pattern': '^0x[0-9a-fA-F]{1,8}$'}]}
+OBSERVER_SCHEMA = {'type': 'object', 'additionalProperties': False, 'properties': {
+    'kind': {'const': 'world_observer'}, 'action': {'enum': ['snapshot', 'capabilities']},
+    'timeoutMs': {'type': 'integer', 'minimum': 100, 'maximum': 3000},
+    'refs': {'type': 'array', 'maxItems': 16, 'items': FORM_SCHEMA},
+    'nodes': {'type': 'array', 'maxItems': 64, 'items': {
+        'type': 'object', 'additionalProperties': False, 'required': ['ref', 'name'],
+        'properties': {'ref': FORM_SCHEMA, 'name': {'type': 'string', 'minLength': 1, 'maxLength': 128},
+                       'firstPerson': {'type': 'boolean'}}}}}}
+REGISTRY = {'extensions': [{'kind': 'world_observer',
+                            'descriptor': {'readOnly': True, 'inputSchema': OBSERVER_SCHEMA}}]}
+CAPABILITIES = {'schemaVersion': 1, 'ok': True, 'readOnly': True, 'phase': 'skse_main_thread_task',
+                'sessionId': '40-observer', 'observerVersion': '0.2.6',
+                'domains': {'references': True, 'nodes': True, 'physics': False, 'render': False}}
 
 
 def publication(sequence, tick, neutral):
@@ -75,6 +95,26 @@ def pickup_sample(sample, present):
             'producerMonotonicNs': 100 + sample}
 
 
+def grip_sample(sample, hand, position):
+    """Synthetic geometry copied in one producer task; never a contact witness."""
+    raw = native_sample(sample, [15, 1, 4])
+    raw['schemaVersion'] = 1
+    raw['refs'][0]['cellForm'] = QASMO
+    item = actor(GRIP, BASE, 24, position)
+    item['cellForm'] = QASMO
+    item['sceneTransform'] = {'translation': position.copy(), 'rotationRowMajor': [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                              'scale': 1}
+    raw['refs'].append(item)
+    raw['nodes'] = [{**vr_grip_observation.HAND, 'form': PLAYER, 'status': 'available',
+                     'identity': deepcopy(raw['refs'][0]['identity']),
+                     'world': {'translation': hand, 'rotationRowMajor': [1, 0, 0, 0, 1, 0, 0, 0, 1], 'scale': 1}}]
+    raw['coherence'] = {'mode': 'single_main_thread_task', 'physics': 'not_sampled',
+                        'render': 'not_synchronized'}
+    raw['physics'] = {'status': 'unavailable', 'reason': 'Synthetic geometry only'}
+    raw['render'] = {'status': 'unavailable', 'reason': 'Synthetic geometry only'}
+    return raw
+
+
 def frame(role=None, key=None, *, axis=None, move=False):
     result = hardware.neutral()
     for hand in ('left', 'right'):
@@ -96,6 +136,7 @@ class QualificationVRTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
         self.rows = []
+        self.modules = {'images': {'skyrimworldobserver.dll': deepcopy(IMAGE)}}
         self.state = {'checks': [], 'id': RUN, 'game': GAME, 'port': 8921,
                       'gameEdition': 'vr', 'driverBackend': 'file', 'inputBackend': 'driver',
                       'hardwareOwner': OWNER, 'owned': [{'role': 'vr', 'identity': SERVER}],
@@ -128,6 +169,12 @@ class QualificationVRTests(unittest.TestCase):
 
     def prepare(self):
         plain, moved = frame(), frame(move=True)
+        self.phase('qualify-vr-grip-observer')
+        self.tool('inspect', vr_grip_observation.REGISTRY, deepcopy(REGISTRY))
+        self.tool('inspect', vr_grip_observation.CAPABILITIES, deepcopy(CAPABILITIES))
+        self.state['vrGripCapability'] = {'world': deepcopy(WORLD),
+                                         **vr_grip_observation.capability(REGISTRY, CAPABILITIES, IMAGE)}
+        self.rows.append({'kind': 'vr-grip-observer-admitted', **deepcopy(self.state['vrGripCapability'])})
         self.observe(plain)
         self.observe(moved)
         for role in ('left', 'right'):
@@ -200,9 +247,11 @@ class QualificationVRTests(unittest.TestCase):
                                   publication(13, 31_000, True))
         self.driver('publish', neutral, plain)
         self.rows.append({'kind': 'vr-controller-transition', 'action': 'publish', **neutral})
+        self.grip_geometry('before-grip', 6, [10, 0, 5], [10, 0, 2])
         self.driver('publish', grip, frame('right', 2))
         self.rows.append({'kind': 'vr-controller-transition', 'action': 'publish', **grip})
         self.tool('papyrus', GRABBED, {'returned': held})
+        self.grip_geometry('grip-held', 7, [12, 1, 5], [12, 1, 2])
         self.tool('papyrus', GRABBED, {'returned': held})
         self.rows.append({'kind': 'vr-controller-command-current', **grip})
         self.driver('release', finish, plain)
@@ -211,11 +260,23 @@ class QualificationVRTests(unittest.TestCase):
         self.tool('papyrus', GRABBED, {'returned': None})
         self.tool('papyrus', {'action': 'call', 'script': 'ObjectReference', 'function': 'Is3DLoaded',
                               'args': [], 'self': {'form': GRIP}}, {'returned': True})
+        self.grip_geometry('after-release', 8, [14, 1, 5], [12, 1, 2])
+
+    def grip_geometry(self, stage, sequence, hand, position):
+        world = {**deepcopy(WORLD), 'worldGeneration': 2}
+        raw = grip_sample(sequence, hand, position)
+        previous = next(reversed(self.state.get('vrGripGeometry', {}).values()), None)
+        measured = vr_grip_observation.measure(raw, world, GRIP, self.state['vrGripCapability'], previous)
+        self.state.setdefault('vrGripGeometry', {})[stage] = measured
+        self.tool('inspect', vr_grip_observation.request(GRIP), deepcopy(raw))
+        self.rows.append({'kind': 'vr-grip-geometry', 'stage': stage, 'sampleId': measured['sampleId'],
+                          'producerMonotonicNs': measured['producerMonotonicNs'],
+                          'runtimeHandle': measured['itemHandle'], 'worldGeneration': 2})
 
     def verify(self):
         (self.directory / 'steps.jsonl').write_text(
             ''.join(json.dumps(row) + '\n' for row in self.rows), encoding='utf-8')
-        return qualification_vr.verify(self.directory, self.state, self.scenario)
+        return qualification_vr.verify(self.directory, self.state, self.scenario, modules=self.modules)
 
     def test_current_full_records_prove_both_native_paths_and_ignore_optional_jump(self):
         self.state['checks'].append({'name': 'controller jump changes height', 'result': 'unavailable'})
@@ -226,6 +287,101 @@ class QualificationVRTests(unittest.TestCase):
         self.assertEqual(proof['pickup']['recording']['events'], 3)
         self.assertEqual(proof['higgs']['reference'], GRIP)
         self.assertEqual(proof['higgs']['heldSamples'], 2)
+        self.assertEqual([row['stage'] for row in proof['higgs']['geometry']], list(vr_grip_observation.PHASES))
+        for row in proof['higgs']['geometry']:
+            sample = self.state['vrGripGeometry'][row['stage']]
+            self.assertEqual(row['world'], sample['world'])
+            self.assertEqual(row['itemHandle'], 24)
+            self.assertEqual(row['handWorldPosition'], sample['raw']['nodes'][0]['world']['translation'])
+            self.assertEqual(row['referenceSceneOrigin'], sample['raw']['refs'][1]['sceneTransform']['translation'])
+            self.assertEqual(row['handToSceneOriginGameUnits'], sample['handToSceneOriginGameUnits'])
+
+    def geometry_row(self, stage):
+        sample = self.state['vrGripGeometry'][stage]
+        return next(row for row in self.rows if row.get('tool') == 'inspect'
+                    and row.get('args') == vr_grip_observation.request(GRIP)
+                    and row['result']['sampleId'] == sample['sampleId'])
+
+    def test_grip_geometry_cannot_be_claimed_without_the_original_native_row(self):
+        self.rows.remove(self.geometry_row('grip-held'))
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_grip_geometry_rejects_ambiguous_duplicate_original_rows(self):
+        row = self.geometry_row('grip-held')
+        self.rows.insert(self.rows.index(row), deepcopy(row))
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_grip_geometry_rejects_a_hand_from_another_incarnation_or_tree(self):
+        original_rows, original_state = deepcopy(self.rows), deepcopy(self.state)
+        for field, value in (('runtimeHandle', 500), ('loadGeneration', 2), ('form', ITEM),
+                             ('firstPerson', False), ('name', 'NPC L Hand [LHnd]')):
+            with self.subTest(field=field):
+                self.rows, self.state = deepcopy(original_rows), deepcopy(original_state)
+                raw = self.geometry_row('grip-held')['result']
+                node = raw['nodes'][0]
+                if field in ('runtimeHandle', 'loadGeneration', 'form'):
+                    node['identity'][field] = value
+                else:
+                    node[field] = value
+                self.state['vrGripGeometry']['grip-held']['raw'] = deepcopy(raw)
+                with self.assertRaises(ValueError):
+                    self.verify()
+
+    def test_grip_geometry_stale_sample_is_rejected_even_with_matching_retained_raw(self):
+        sample = self.state['vrGripGeometry']['grip-held']
+        raw = self.geometry_row('grip-held')['result']
+        raw['sampleId'] = self.state['vrGripGeometry']['before-grip']['sampleId']
+        sample['sampleId'] = raw['sampleId']
+        sample['raw'] = deepcopy(raw)
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_grip_geometry_requires_the_same_loaded_module_as_admission(self):
+        self.modules['images']['skyrimworldobserver.dll']['sha256'] = 'c' * 64
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_grip_geometry_admission_cannot_omit_original_capabilities(self):
+        self.rows = [row for row in self.rows
+                     if not (row.get('tool') == 'inspect'
+                             and row.get('args') == vr_grip_observation.CAPABILITIES)]
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_grip_geometry_cannot_move_held_sample_outside_the_live_hold(self):
+        row = self.geometry_row('grip-held')
+        self.rows.remove(row)
+        self.rows.append(row)
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_grip_geometry_keeps_physics_and_render_unavailable(self):
+        self.verify()
+        for sample in self.state['vrGripGeometry'].values():
+            self.assertEqual(sample['raw']['physics']['status'], 'unavailable')
+            self.assertEqual(sample['raw']['render']['status'], 'unavailable')
+            self.assertEqual(sample['raw']['coherence']['physics'], 'not_sampled')
+            self.assertNotIn('engineReach', sample)
+            self.assertNotIn('noContacts', sample)
+            self.assertNotIn('solverAccepted', sample)
+
+    def test_grip_collector_persists_progress_and_rejects_replaying_a_phase(self):
+        expected = self.state.pop('vrGripGeometry')
+        world = {**WORLD, 'worldGeneration': 2}
+        session = SimpleNamespace(state=self.state, save=Mock(), log=Mock())
+        backend = SimpleNamespace(s=session, call=Mock(side_effect=[sample['raw'] for sample in expected.values()]))
+        image = self.modules['images']['skyrimworldobserver.dll']
+        with (patch.object(vr_grip_observation, 'owned_world', return_value=world),
+              patch.object(vr_grip_observation.inspect_extension, '_module', return_value=image)):
+            for stage in vr_grip_observation.PHASES:
+                self.assertEqual(vr_grip_observation.collect(backend, GRIP, stage), expected[stage])
+            with self.assertRaisesRegex(ValueError, 'one ordered sample'):
+                vr_grip_observation.collect(backend, GRIP, 'grip-held')
+        self.assertEqual(backend.call.call_count, 3)
+        self.assertEqual(session.save.call_count, 3)
+        self.assertEqual(session.state['vrGripGeometry'], expected)
 
     def test_same_game_but_wrong_world_identity_or_stale_sample_is_rejected(self):
         sample = self.movement['worldSamples'][1]

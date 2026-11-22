@@ -31,6 +31,14 @@ def read_sample(backend, reference, base, previous=None):
 
     world = owned_world(backend)
     raw = backend.call('inspect', {'kind': 'world_observer', 'refs': ['0x00000014', reference]})
+    sample = reference_sample(raw, world, reference, base, previous)
+    if owned_world(backend) != world:
+        raise ValueError('Owned world changed during VR pickup observation')
+    return sample
+
+
+def reference_sample(raw, world, reference, base, previous=None):
+    """Describe one Observer player/reference pair without using a live endpoint."""
     if (type(raw) is not dict or raw.get('ok') is not True or raw.get('phase') != 'skse_main_thread_task'
             or raw.get('space') != 'world' or raw.get('units') != 'skyrim_engine_units'
             or type(raw.get('sessionId')) is not str or not raw['sessionId']
@@ -68,8 +76,6 @@ def read_sample(backend, reference, base, previous=None):
         raise ValueError('The VR pickup fixture absence is unverified')
     if previous is None and not sample['itemInWorld']:
         raise ValueError('The VR pickup fixture was not loaded and enabled before input')
-    if owned_world(backend) != world:
-        raise ValueError('Owned world changed during VR pickup observation')
     return sample
 
 

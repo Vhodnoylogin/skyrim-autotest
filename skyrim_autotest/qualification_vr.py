@@ -6,7 +6,7 @@ import math
 from pathlib import Path, PureWindowsPath
 import stat
 
-from . import hardware, mobility_probe, vr_control, vr_pickup, vr_pickup_binding
+from . import hardware, mobility_probe, vr_control, vr_grip_observation as grip_observer, vr_pickup, vr_pickup_binding
 from .reference_state import form
 from .restart_budget import digest
 from .runner import Blocked
@@ -19,7 +19,7 @@ _HIGGS = ('test cell loaded', 'test object has physics mass', 'dynamic test obje
           'controller grip causes HIGGS grab', 'owned reference remains held with button down',
           'controller release causes HIGGS drop', 'released reference remains in the loaded world')
 _PHASES = {'mobility-controller-forward', 'mobility-vanilla-pickup',
-           'prove-controller-grab', 'prove-controller-release'}
+           'qualify-vr-grip-observer', 'prove-controller-grab', 'prove-controller-release'}
 
 
 def _require(value, reason):
@@ -72,7 +72,7 @@ def _journal(directory):
                 phase = row.get('name')
             if phase in result:
                 result[phase].append(row)
-            elif not result['mobility-controller-forward'] and _tool(row, 'input', _INPUT):
+            if not result['mobility-controller-forward'] and _tool(row, 'input', _INPUT):
                 tracker.append(row)
         _require(stream.tell() == size == path.stat().st_size, 'VR journal changed while reading')
     return result, tracker
@@ -347,7 +347,48 @@ def _pickup(directory, state, scenario, rows, check, world, motion):
             'role': role, 'event': binding['event'], 'recording': recording}
 
 
-def _higgs(state, checks, journal, pickup):
+def _grip_admission(state, modules, rows):
+    rows = [row for row in rows if row.get('kind') == 'vr-grip-observer-admitted'
+            or _tool(row, 'inspect', grip_observer.REGISTRY) or _tool(row, 'inspect', grip_observer.CAPABILITIES)]
+    _require(modules is not None and len(rows) == 3 and _tool(rows[0], 'inspect', grip_observer.REGISTRY)
+             and _tool(rows[1], 'inspect', grip_observer.CAPABILITIES)
+             and rows[2]['kind'] == 'vr-grip-observer-admitted',
+             'Original VR grip Observer registration and loaded module evidence are missing')
+    world, _ = _world(state)
+    image = modules['images']['skyrimworldobserver.dll']
+    proof = {'world': world, **grip_observer.capability(rows[0]['result'], rows[1]['result'], image)}
+    _require(_same(state.get('vrGripCapability'), proof)
+             and _same({key: value for key, value in rows[2].items() if key not in ('kind', 'at')}, proof),
+             'VR grip Observer admission differs from the verified world and loaded module')
+    return proof
+
+
+def _grip_geometry(state, modules, journal, world, reference, previous_pickup):
+    admitted = _grip_admission(state, modules, journal['qualify-vr-grip-observer'])
+    samples = state.get('vrGripGeometry')
+    _require(type(samples) is dict and set(samples) == set(grip_observer.PHASES),
+             'VR grip needs original geometry for each controller phase')
+    previous, proof, indexes = None, [], {}
+    for stage in grip_observer.PHASES:
+        saved = samples[stage]
+        rows = journal['prove-controller-release' if stage == 'after-release' else 'prove-controller-grab']
+        matches = _outputs(rows, 'inspect', grip_observer.request(reference), saved['raw'])
+        _require(len(matches) == 1, 'VR grip geometry has no unique original native reply: ' + stage)
+        index = matches[0]
+        sample = grip_observer.measure(rows[index]['result'], world, reference, admitted, previous)
+        _require(_same(sample, saved) and form(state['probeFixtureTransition']['scene']['cell']['formId']) == sample['cell']
+                 and all(sample[key] == previous_pickup[key] for key in ('playerHandle', 'sessionId', 'loadGeneration'))
+                 and all(sample[key] > previous_pickup[key] for key in ('sampleId', 'producerMonotonicNs')),
+                 'VR grip geometry does not belong to the observed player and current QASmoke fixture')
+        indexes[stage] = index
+        proof.append({'stage': stage, **{key: sample[key] for key in (
+            'world', 'itemHandle', 'sessionId', 'loadGeneration', 'producerMonotonicNs', 'sampleId',
+            'handWorldPosition', 'referenceWorldPosition', 'referenceSceneOrigin', 'handToSceneOriginGameUnits')}})
+        previous = sample
+    return proof, indexes
+
+
+def _higgs(state, checks, journal, pickup, modules):
     world, cell = _world(state, grip=True)
     scene = checks['test cell loaded']
     ref = checks['dynamic test object settled']['form']
@@ -378,6 +419,8 @@ def _higgs(state, checks, journal, pickup):
                     'self': {'form': ref}}
     hold_rows = [index for index, row in enumerate(grabbing) if _tool(row, 'papyrus', held_query)
                  and type(row['result'].get('returned')) is dict and row['result']['returned'].get('formId') == ref]
+    geometry, observations = _grip_geometry(state, modules, journal, world, ref,
+                                            checks['vanilla physical inventory pickup']['observationAfterPress'])
     _require(prior < start < stop and initial_ack['sequence'] < active['sequence']
              and initial['command'] != active['command'] and instance == during[0]['driverReceipt']['driverInstance']
              and not hardware.active(neutral['frame']) and not hardware.active(stopped['frame'])
@@ -386,14 +429,17 @@ def _higgs(state, checks, journal, pickup):
              and all(start < index < stop for index in hold_rows)
              and not any(row.get('tool') == 'papyrus' and row.get('args', {}).get('script') == 'HiggsVR'
                          and row['args'].get('function') == 'GrabObject' for row in (*grabbing, *dropping))
-             and any(empty < loaded for empty in _outputs(dropping, 'papyrus', held_query, None, 'returned')
+             and prior < observations['before-grip'] < start
+             and hold_rows[0] < observations['grip-held'] < hold_rows[-1]
+             and any(empty < loaded < observations['after-release']
+                     for empty in _outputs(dropping, 'papyrus', held_query, None, 'returned')
                      for loaded in _outputs(dropping, 'papyrus', loaded_query, True, 'returned')),
              'HIGGS journal has no physical hold followed by an empty hand and the same loaded object')
     return {'reference': ref, 'cell': cell, 'heldSamples': len(hold_rows),
-            'worldGeneration': world['worldGeneration']}
+            'worldGeneration': world['worldGeneration'], 'geometry': geometry}
 
 
-def verify(directory, state, scenario):
+def verify(directory, state, scenario, *, modules=None):
     """Return corroborated VR observations without repeating a controller action."""
     try:
         _require(scenario.get('kind') == 'vr-mobility-probe' and state.get('gameEdition') == 'vr'
@@ -412,6 +458,6 @@ def verify(directory, state, scenario):
                                           movement_role, world, cell)
         pickup = _pickup(directory, state, scenario, journal['mobility-vanilla-pickup'], pickup_check, world, motion)
         return {'tracking': tracking, 'movement': movement, 'pickup': pickup,
-                'higgs': _higgs(state, checks, journal, pickup) if physical_grab else None}
+                'higgs': _higgs(state, checks, journal, pickup, modules) if physical_grab else None}
     except (AssertionError, Blocked, KeyError, TypeError, IndexError, OverflowError) as error:
         raise ValueError('Invalid VR physical qualification evidence: ' + str(error)) from error

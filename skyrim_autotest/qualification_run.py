@@ -319,7 +319,7 @@ def verify(directory, edition):
                                                                saves=saves if playable is not None else None))
     if edition == 'vr':
         from .qualification_vr import verify as verify_physical
-        check('vr-physical-gameplay', lambda: verify_physical(directory, state, scenario))
+        check('vr-physical-gameplay', lambda: verify_physical(directory, state, scenario, modules=modules))
     check('shutdown-and-restoration', lambda: _shutdown(directory, state, result, edition))
     if all(row['status'] == 'verified' for row in output['checks']):
         output['qualification'] = 'verified'

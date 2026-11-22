@@ -56,6 +56,14 @@ run with the full scenario once its staged control-map pin is included.
 
 Retain the raw physical input, inventory counts, and HIGGS hold/release
 observations with the exact owned save pair and load lifecycle.
+The full probe also admits the pinned World Observer reference and node
+schema before scenario actions. It logs one main-thread sample of the
+player, first-person right hand, and exact loaded object before grip, during
+the verified hold, and after release. The archive matches the three raw
+replies to the controller phases, the same world and the object's runtime
+handle. The positions describe scene geometry and the distance from the
+hand node to the object's scene origin. Havok contacts and continuous
+attachment require their own observations.
 
 ## Evidence and result
 

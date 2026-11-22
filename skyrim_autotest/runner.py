@@ -1661,7 +1661,7 @@ class Session:
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
-            'seInventoryActions', 'vrDriverQualification', 'qualificationModules',
+            'seInventoryActions', 'vrDriverQualification', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
             'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody')
             if key in self.state)
         if outcomes is not None:
@@ -2179,6 +2179,13 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
                     session.log('qualification-module-proof-refused', reason=str(error))
                     raise Blocked('Full-cycle module evidence unavailable: ' + str(error)) from error
                 session.log('qualification-modules-retained', **module_proof)
+                if selected['edition'] == 'vr':
+                    from .vr_grip_observation import admit as admit_vr_grip_observer
+                    session.phase('qualify-vr-grip-observer', 25)
+                    try:
+                        admit_vr_grip_observer(session, module_proof)
+                    except (OSError, RuntimeError, TypeError, KeyError, ValueError, AssertionError) as error:
+                        raise Blocked('VR grip geometry capability unavailable: ' + str(error)) from error
             run_outcomes.start(session, 'scenario')
             scenario_started = True
             execute(session, scenario)
