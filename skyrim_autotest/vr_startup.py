@@ -1,0 +1,162 @@
+"""Admit SKSE only after the owned SteamVR Room Setup scene has connected."""
+import copy
+import math
+from pathlib import Path
+import time
+
+from . import vr_process_custody as custody
+from .vr_startup_evidence import LogTail, Refused, room_proof
+
+
+PRODUCERS = ('vrmonitor.exe', 'vrserver.exe', 'vrcompositor.exe')
+ROOM = 'steamvr_room_setup.exe'
+GAMES = {'skyrimvr.exe', 'sksevr_loader.exe', 'skyrimse.exe', 'skse64_loader.exe'}
+
+
+def preflight(policy, runtime, openvr_paths):
+    contract = custody.preflight(policy, runtime)
+    candidates = openvr_paths.get('log')
+    if (not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], str)
+            or not Path(candidates[0]).is_absolute()):
+        raise Refused('OpenVR log directory unavailable for SteamVR startup admission')
+    directory = Path(candidates[0]).resolve()
+    if not directory.is_dir():
+        raise Refused('OpenVR log directory does not exist for SteamVR startup admission')
+    return contract, {'monitorLog': str(directory / 'vrmonitor.txt'), 'serverLog': str(directory / 'vrserver.txt')}
+
+
+def require_configuration(configuration, preflight_info=None):
+    from .runner import Blocked
+    if not configuration.get('vr_process_custody') or (
+            preflight_info is not None and not preflight_info.get('vrStartup')):
+        raise Blocked('VR launch requires pinned SteamVR custody and Room Setup startup evidence')
+
+
+class Admission:
+    def __init__(self, session, native, clock=time):
+        info = session.state['preflight']
+        self.session, self.native, self.clock = session, native, clock
+        self.runtime = Path(info['runtime'])
+        self.wall_deadline = session.state['deadline']
+        self.armed = clock.time()
+        self.deadline = clock.monotonic() + (self.wall_deadline - self.armed)
+        self.remaining()
+        self.monitor = LogTail(info['vrStartup']['monitorLog'])
+        self.server = LogTail(info['vrStartup']['serverLog'])
+        self.identities = None
+        self.pending_observation = None
+
+    def remaining(self):
+        left = min(self.deadline - self.clock.monotonic(), self.wall_deadline - self.clock.time())
+        if not math.isfinite(left) or left <= 0:
+            raise Refused('SteamVR startup deadline expired before registered SKSE dispatch')
+        return left
+
+    def _inventory(self):
+        try:
+            rows = custody.discover(self.session, self.native, self.clock)
+        except custody.Refused as error:
+            raise Refused(str(error)) from error
+        if not isinstance(rows, list) or not rows:
+            raise Refused('Complete SteamVR process inventory unavailable')
+        by_pid = {row['pid']: row for row in rows}
+        if len(by_pid) != len(rows):
+            raise Refused('Ambiguous SteamVR process inventory')
+        owned = [row['identity'] for row in custody.active_owned(self.session) if row['role'] == 'vr']
+        owned_by_pid = {item['pid']: item for item in owned}
+        if len(owned_by_pid) != len(owned):
+            raise Refused('Ambiguous owned SteamVR process identities')
+        live, pending = {}, []
+        for row in rows:
+            name, pid = row['name'].casefold(), row['pid']
+            if name in GAMES:
+                raise Refused('A Skyrim process or SKSE loader already exists before dispatch')
+            if name not in custody.IMAGES:
+                continue
+            known = owned_by_pid.get(pid)
+            current = self.native.identity(pid)
+            if current is None and known and Path(known['path']).name.casefold() == name:
+                pending.append(pid)  # A certified PID is only grounds to reobserve; never to pass.
+                continue
+            if current is None or current != known:
+                raise Refused('Foreign or unverified SteamVR process before dispatch: ' + name)
+            if name in (*PRODUCERS, ROOM) and name in live:
+                raise Refused('Multiple live exact SteamVR processes for ' + name)
+            live[name] = current
+        return live, pending
+
+    def sample(self):
+        self.remaining()
+        live, pending = self._inventory()
+        proof = room_proof(self.monitor.read(), self.server.read(), self.armed, self.clock.time())
+        self.remaining()
+        self.pending_observation = None
+        if pending:
+            self.pending_observation = {'state': 'owned-identity-pending', 'pids': pending}
+            return None
+        if proof is None:
+            self.pending_observation = {'state': 'room-dispatch-not-observed'}
+            return None
+        if any(name not in live for name in (*PRODUCERS, ROOM)):
+            self.pending_observation = {'state': 'owned-room-or-producer-pending'}
+            return None
+        expected = self.runtime / 'tools/steamvr_room_setup/win64' / ROOM
+        room = live[ROOM]
+        room_born = room['birth'] / 10_000_000 - 11_644_473_600
+        if (room['pid'] != proof['roomPid'] or live['vrmonitor.exe']['pid'] != proof['vrmonitorPid']
+                or custody.normalized(proof['roomPath']) != custody.normalized(expected)
+                or custody.normalized(room['path']) != custody.normalized(expected)
+                or not self.armed <= room_born <= proof['connectedAt'] + 1):
+            raise Refused('Room Setup log proof differs from the current verified process')
+        identities = {name: live[name] for name in (*PRODUCERS, ROOM)}
+        if self.identities is not None and self.identities != identities:
+            raise Refused('Owned Room Setup or producer changed identity before registered SKSE dispatch')
+        self.identities = copy.deepcopy(identities)
+        if any(self.native.identity(item['pid']) != item for item in identities.values()):
+            raise Refused('SteamVR identity changed during final Room Setup observation')
+        self.remaining()
+        if proof.get('pendingDisconnect'):
+            self.pending_observation = {'state': 'room-reconnect-pending', 'roomPid': room['pid']}
+            return None
+        return {**proof, 'identities': identities}
+
+    def wait(self):
+        last_state = None
+        while True:
+            proof = self.sample()
+            if proof is not None:
+                return proof
+            if self.pending_observation != last_state:
+                last_state = self.pending_observation
+                self.session.log('vr-room-startup-pending', observation=last_state)
+            self.clock.sleep(min(.1, self.remaining()))
+
+    def ready(self):
+        proof = self.wait()
+        self.session.state['vrStartupAdmission'] = {'proof': proof, 'armedAt': self.armed,
+                                                     'originalDeadline': self.wall_deadline}
+        self.session.save()
+        self.session.log('vr-room-startup-admitted', proof=proof, gameplayReady=False)
+
+    def dispatch(self, send, game_directory):
+        state = self.session.state
+        if 'vrSkseDispatch' in state or 'game' in state['launchIntents']:
+            raise Refused('Registered Skyrim VR SKSE launch previously reserved; never replay')
+        proof = self.wait()
+        at = self.clock.time()
+        intent = {'at': at, 'outcome': 'unknown', 'roomProofSha256': proof['recordSha256']}
+        state['vrSkseDispatch'] = intent
+        state['launchIntents']['game'] = {'at': at, 'directory': str(game_directory)}
+        self.session.save()
+        try:
+            proof = self.wait()
+            intent['dispatchRoomProofSha256'] = proof['recordSha256']
+            timeout = min(30, self.remaining())
+        except (OSError, RuntimeError, ValueError) as error:
+            intent.update(outcome='not-sent', reason=str(error))
+            self.session.save()
+            raise
+        response = send(timeout)  # The durable unknown intent survives a lost response.
+        intent['outcome'] = 'response-observed'
+        self.session.save()
+        return response

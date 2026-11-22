@@ -23,8 +23,9 @@ atomic frame for the same owner. System date changes cannot extend a lease.
 FILETIME joined by a hyphen, owner, sequence, command, ACK boot tick, validity-end
 boot tick, updated-role mask, error-role mask and expiry flag. HMD/left/right
 roles use bits 0/1/2. The client retains raw ACK bytes in the driver step log,
-requires the exact owned VR process, matching owner/command and a sequence at
-least the selected publication, fresh boot ticks, all three roles and no errors.
+requires the exact owned VR process, matching owner and command, the selected
+publication's exact sequence and lease expiry, and an ACK tick inside that
+publication's current lease. It also requires all three roles and zero errors.
 Unsupported requested components set an error rather than produce a full ACK.
 This adapter supports pressed bits 0..7,32,33, touched bit32 and axes0..2.
 

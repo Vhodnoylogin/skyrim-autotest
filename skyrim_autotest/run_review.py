@@ -574,6 +574,18 @@ def read_steps(path, *, game=None, first_exit_at=None):
             'ownedGameWindowClose': window_close, 'malformedRows': malformed}
 
 
+def vr_startup_summary(state):
+    admission, dispatch = state.get('vrStartupAdmission'), state.get('vrSkseDispatch')
+    if not isinstance(admission, dict) and not isinstance(dispatch, dict) and not (
+            state.get('preflight', {}).get('vrStartup') and state.get('launchIntents', {}).get('vr')):
+        return None
+    proof = admission.get('proof', {}) if isinstance(admission, dict) else {}
+    outcome = dispatch.get('outcome') if isinstance(dispatch, dict) else None
+    return {'roomProofRecorded': isinstance(proof, dict) and proof.get('calibrationState') == 201,
+            'skseDispatch': outcome if outcome in ('unknown', 'not-sent', 'response-observed') else 'not-reserved',
+            'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
+
+
 def summarize(state, steps_path):
     """Keep scenario, OS exit and restoration facts visible in one terminal review."""
     game = state.get('game')
@@ -623,7 +635,8 @@ def summarize(state, steps_path):
             'nativeExit': None if termination is None else {
                 'code': termination['exitCode'], 'hex': termination['exitCodeHex'],
                 'stage': termination.get('stage'),
-            }, 'gracefulExit': graceful_exit_summary(state), 'windowsFault': state.get('windowsFault'),
+            }, 'gracefulExit': graceful_exit_summary(state), 'vrStartup': vr_startup_summary(state),
+            'windowsFault': state.get('windowsFault'),
             'collectedGameFaults': collected_faults,
             'collectionComplete': collection, 'restored': restored,
             'execution': log, 'improvementCandidates': improvements}

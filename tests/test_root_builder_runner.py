@@ -234,12 +234,17 @@ class RootBuilderRunnerTests(unittest.TestCase):
             if route == 'run': return copy.deepcopy(receipt)
             if route == 'api/health': return {'pid': 13, 'frame': next(frames)}
             raise AssertionError('Unexpected transport route: ' + route)
+        def dispatch(send, game_directory):
+            session.state['launchIntents']['game'] = {'at': runner.time.time(), 'directory': str(game_directory)}
+            return send(20)
+
         patches = [mock.patch.object(session, 'spawn', side_effect=spawn),
                    mock.patch.object(session, 'discover', side_effect=discover),
                    mock.patch.object(session, 'own', side_effect=AssertionError('PID-only ownership forbidden')),
                    mock.patch.object(session, 'wait_task_queue'),
                    mock.patch.object(runner, 'request', side_effect=request),
-                   mock.patch.object(native, 'processes', return_value=[{'pid': 21, 'parent': 20, 'name': 'vrcompositor.exe'}]),
+                   mock.patch('skyrim_autotest.vr_startup.require_configuration'),
+                   mock.patch('skyrim_autotest.vr_startup.Admission', return_value=mock.Mock(dispatch=dispatch)),
                    mock.patch('skyrim_autotest.editions.runtime_candidates', return_value=[runtime_file]),
                    mock.patch.object(runner.time, 'sleep')]
         return calls, patches

@@ -11,7 +11,8 @@ from . import native
 
 HELPERS = {'steamwebhelper.exe', 'steamerrorreporter.exe', 'steamerrorreporter64.exe'}
 VR_GAME_NAMES = {'skyrimvr.exe', 'sksevr_loader.exe', 'vrserver.exe', 'vrmonitor.exe',
-                 'vrcompositor.exe', 'vrstartup.exe', 'vrdashboard.exe', 'vrwebhelper.exe', 'vrprismhost.exe'}
+                 'vrcompositor.exe', 'vrstartup.exe', 'vrdashboard.exe', 'vrwebhelper.exe', 'vrprismhost.exe',
+                 'steamvr_room_setup.exe'}
 
 
 class ClientInventoryUnavailable(RuntimeError):

@@ -5,6 +5,9 @@ results as an owned session runs. Its terminal report writes `run-review.json`
 alongside the original `result.json` and `steps.jsonl`. The review separates
 scenario checks, the exact native exit when available, collection and restoration.
 The original logs remain the evidence for mod behavior and thread ownership.
+For an instrumented cold VR run, `vrStartup` reports the recorded Room Setup
+proof, the SKSE dispatch disposition and the later gameplay readiness result.
+The executor preserves raw room, process and Bridge evidence in the run.
 The `failedChecks` list shows failed assertion names in execution order. The
 original ledger retains their reason and observed values. A process exit or
 cleanup failure is reported through its own fields.

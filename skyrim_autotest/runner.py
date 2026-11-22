@@ -37,6 +37,7 @@ DRIVER_ZIP_HASH = '4a4015b710e0b764f4d61ad642e3e3dbba59e5100749e43e7853e1f4e6fe4
 DRIVER_DLL_HASH = '798a148e3579bb790070d1800b0c753d814acdf46c010984f6c81969fd71b939'
 VR_NAMES = {'vrserver.exe', 'vrmonitor.exe', 'vrcompositor.exe', 'vrstartup.exe',
             'vrdashboard.exe', 'vrwebhelper.exe', 'vrprismhost.exe'}
+VR_ACTIVE_NAMES = VR_NAMES | {'steamvr_room_setup.exe'}
 GAME_NAMES = {'skyrimvr.exe', 'sksevr_loader.exe', 'skyrimse.exe', 'skse64_loader.exe'}
 OCU = {'OpenComposite Unleashed for Skyrim VR', 'OpenComposite Unleashed for Skyrim VR - No Grip Ready Weapon'}
 ROOT = P.runtime
@@ -209,13 +210,13 @@ def preflight(profile, restart_idle_mo2=False):
         if not path.is_file():
             raise Blocked(f'Missing required file: {path}')
     loader_contract = None
-    if not vr:
+    if not vr or P.value.get('vr_process_custody'):
         from .editions import validate_mo2_loader
         try:
             loader_contract = validate_mo2_loader(P.mo2_ini.read_text(encoding='utf-8-sig'), P.snapshot())
         except ValueError as error:
             raise Blocked(str(error)) from error
-    busy = [p for p in native.processes() if p['name'].lower() in VR_NAMES | GAME_NAMES | {'modorganizer.exe'}]
+    busy = [p for p in native.processes() if p['name'].lower() in VR_ACTIVE_NAMES | GAME_NAMES | {'modorganizer.exe'}]
     idle_mo2 = [p for p in busy if p['name'].lower() == 'modorganizer.exe']
     reuse = P.value.get('reuse_test_profile', False)
     if reuse and not idle_mo2:
@@ -246,6 +247,7 @@ def preflight(profile, restart_idle_mo2=False):
         if caps.get('profileSelect') != 'nativeQt':
             raise Blocked('Reusable profiles require native Bridge profile selection')
     vrpaths = runtime = config = vive_profile = original = rbdata = None
+    vr_custody = vr_startup_info = None
     passive_contract = None
     root_contract = None
     if root_policy:
@@ -265,6 +267,12 @@ def preflight(profile, restart_idle_mo2=False):
         config = Path(paths['config'][0]) / 'steamvr.vrsettings'
         if paths.get('external_drivers'):
             raise Blocked('External SteamVR drivers require an explicit isolated test configuration')
+        if P.value.get('vr_process_custody'):
+            from . import vr_startup
+            try:
+                vr_custody, vr_startup_info = vr_startup.preflight(P.value['vr_process_custody'], runtime, paths)
+            except (RuntimeError, OSError, ValueError) as error:
+                raise Blocked('SteamVR preflight: ' + str(error)) from error
         vive_profile = runtime / 'drivers/htc/resources/input/vive_controller_profile.json'
         if not vive_profile.is_file():
             raise Blocked('The adapter requires the installed SteamVR Vive input profile')
@@ -316,6 +324,7 @@ def preflight(profile, restart_idle_mo2=False):
             'rootBuilder': root_contract, 'rootBuilderPassive': passive_contract,
             'steamClientRestart': steam_client,
             'runtime': str(runtime) if runtime else None, 'settings': str(config) if config else None,
+            'vrProcessCustody': vr_custody, 'vrStartup': vr_startup_info,
             'viveInputProfile': str(vive_profile) if vive_profile else None, 'viveInputProfileHash': sha(vive_profile) if vive_profile else None,
             'idleMO2': native.identity(idle_mo2[0]['pid']) if idle_mo2 else None,
             'vrpaths': str(vrpaths) if vrpaths else None, 'stockOpenVR': str(original) if original else None, 'stockOpenVRHash': sha(original) if original else None,
@@ -456,10 +465,20 @@ class Session:
     def discover(self):
         # Launch intents are durable before spawning. Discover children even if the
         # runner dies in the small interval before recording the returned PID.
-        items = native.processes()
+        use_custody = self.state.get('configuration', {}).get('vr_process_custody')
+        if use_custody:
+            from . import vr_process_custody
+            items = vr_process_custody.discover(self, native)
+            # A SteamVR child cannot establish ownership of a later Skyrim launch.
+            authority = [row for row in vr_process_custody.active_owned(self) if row['role'] != 'vr']
+        else:
+            items = native.processes()
+            authority = self.state['owned']
         by_pid = {p['pid']: p for p in items}
         for item in items:
             name = item['name'].lower()
+            if use_custody and name in vr_process_custody.IMAGES:
+                continue  # SteamVR ownership comes only from its exact custody ledger.
             intent = self.state.get('launchIntents', {}).get('game' if name in GAME_NAMES else 'vr' if name in VR_NAMES else 'mo2' if name == 'modorganizer.exe' else '')
             if not intent:
                 continue
@@ -475,7 +494,7 @@ class Session:
             # Matching name/path/time is insufficient: a later manual launch is
             # foreign. Require ancestry through a recorded launch identity. A
             # dead launcher's PID is allowed only when no reused PID conflicts.
-            ancestors = {p['identity']['pid']: p['identity'] for p in self.state['owned']}
+            ancestors = {p['identity']['pid']: p['identity'] for p in authority}
             if self.state.get('borrowedMO2'):
                 borrowed = self.state['borrowedMO2']
                 if native.alive(borrowed):
@@ -508,7 +527,11 @@ class Session:
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         process = subprocess.Popen(command, cwd=cwd, creationflags=flags,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.own(process.pid, role)
+        if role == 'vr' and self.state.get('configuration', {}).get('vr_process_custody'):
+            from . import vr_process_custody
+            vr_process_custody.seed(self, process.pid, native)
+        else:
+            self.own(process.pid, role)
         return process
 
     def heartbeat(self):
@@ -789,7 +812,7 @@ class Session:
                 break
             if not restoring:
                 raise Blocked('MO2 is busy; profile selection refused')
-            if any(p['name'].lower() in GAME_NAMES | VR_NAMES for p in native.processes()):
+            if any(p['name'].lower() in GAME_NAMES | VR_ACTIVE_NAMES for p in native.processes()):
                 raise Blocked('Unexpected game/VR process during MO2 idle wait')
             if time.monotonic() >= idle_deadline:
                 raise Blocked('MO2 remained busy after bounded restoration idle wait')
@@ -1059,11 +1082,18 @@ class Session:
     def launch(self):
         from .editions import target, runtime_candidates
         selected = target(P.snapshot())
-        if selected['edition'] == 'se':
+        startup = None
+        vr = selected['edition'] == 'vr'
+        if vr:
+            from . import vr_startup
+            vr_startup.require_configuration(self.state.get('configuration', {}), self.state['preflight'])
+            if 'vrSkseDispatch' in self.state or 'vr' in self.state['launchIntents']:
+                raise Blocked('This Skyrim VR startup attempt is already reserved; recover its state')
+        if not vr or self.state['preflight'].get('loaderContract') is not None:
             from .editions import validate_mo2_loader
             contract = validate_mo2_loader(P.mo2_ini.read_text(encoding='utf-8-sig'), P.snapshot())
-            if self.state.get('borrowedMO2') or contract != self.state['preflight'].get('loaderContract'):
-                raise Blocked('SE registered loader changed or cannot be verified from a newly owned MO2')
+            if (not vr and self.state.get('borrowedMO2')) or contract != self.state['preflight'].get('loaderContract'):
+                raise Blocked('Registered SKSE loader changed or cannot be verified for this MO2 instance')
         self.phase('start-mo2', 90)
         if self.state.get('borrowedMO2'):
             self.bridge_profile(self.state['testProfileName'])
@@ -1092,38 +1122,46 @@ class Session:
         if ping.get('game') != selected['bridgeGame'] or Path(ping.get('modsPath', '')).resolve() != P.mods.resolve():
             raise Blocked('MO2 bridge belongs to a different game/instance')
         bridge_identity = None
-        if self.state.get('rootBuilder') or self.state.get('rootBuilderPassive'):
+        if vr or self.state.get('rootBuilder') or self.state.get('rootBuilderPassive'):
             bridge_identity = request(P.bridge_port, 'session', token=token, timeout=3)
             owned_mo2 = [row['identity'] for row in self.state['owned'] if row['role'] == 'mo2']
+            if vr and self.state.get('borrowedMO2'):
+                owned_mo2.append(self.state['borrowedMO2'])
             if (len(owned_mo2) != 1 or bridge_identity.get('mo2Pid') != owned_mo2[0]['pid'] or
                     native.identity(owned_mo2[0]['pid']) != owned_mo2[0] or
                     not bridge_identity.get('serverBootId') or not bridge_identity.get('instanceId') or
                     Path(bridge_identity.get('profilesPath', '')).resolve() != P.profiles.resolve()):
-                raise Blocked('Root Builder requires the exact live owned MO2 Bridge boot')
+                raise Blocked('SKSE startup requires the exact live owned MO2 Bridge boot and profile directory')
         if self.state.get('rootBuilderPassive'):
             from . import root_builder_passive
             root_builder_passive.verify_boot(self, bridge_identity)
-        if selected['edition'] == 'vr':
+        if vr:
             self.phase('start-steamvr', 90)
-            self.spawn([str(Path(self.state['preflight']['runtime']) / 'bin/win64/vrstartup.exe')], 'vr')
-            end = time.monotonic() + 45
-            while time.monotonic() < end:
-                self.discover()
-                if any(p['name'].lower() == 'vrcompositor.exe' for p in native.processes()):
-                    break
-                time.sleep(1)
-            else:
-                raise Blocked('SteamVR compositor readiness timeout')
+            try:
+                startup = vr_startup.Admission(self, native)
+                self.spawn([str(Path(self.state['preflight']['runtime']) / 'bin/win64/vrstartup.exe')], 'vr')
+                startup.ready()
+            except (RuntimeError, OSError, ValueError) as error:
+                raise Blocked('SteamVR startup admission: ' + str(error)) from error
         self.phase('start-skse', 180)
-        self.state['launchIntents']['game'] = {'at': time.time(), 'directory': str(P.game)}
-        self.save()
         launch_body = {'binary': 'SKSE', 'wait': False,
             'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes'}
         if bridge_identity:
             launch_body.update(expectedServerBootId=bridge_identity['serverBootId'],
                                expectedInstance=bridge_identity['instanceId'],
                                expectedProfile=self.state['testProfileName'])
-        launch = request(P.bridge_port, 'run', launch_body, token=token, timeout=30)
+        def send_launch(timeout):
+            return request(P.bridge_port, 'run', launch_body, token=token, timeout=timeout)
+
+        if startup:
+            try:
+                launch = startup.dispatch(send_launch, P.game)
+            except vr_startup.Refused as error:
+                raise Blocked('SteamVR startup admission: ' + str(error)) from error
+        else:
+            self.state['launchIntents']['game'] = {'at': time.time(), 'directory': str(P.game)}
+            self.save()
+            launch = send_launch(30)
         self.log('mo2-launch', result=launch)
         if not launch.get('started') or launch.get('applied') is False:
             raise Blocked('MO2 did not start registered SKSE')
@@ -1342,6 +1380,10 @@ class Session:
         for role in roles:
             self.discover()
             self.guard_shutdown()
+            if role == 'vr' and self.state.get('configuration', {}).get('vr_process_custody'):
+                from . import vr_process_custody
+                vr_process_custody.shutdown(self, native, time)
+                continue
             owned = [p['identity'] for p in self.state['owned'] if p['role'] == role and native.alive(p['identity'])]
             for ident in owned:
                 self.guard_shutdown()
@@ -1422,7 +1464,7 @@ class Session:
             self.state['reason'] = (self.state.get('reason', '') + '; evidence collection incomplete').lstrip('; ')
             self.save()
         # New unrelated sessions block restore: never change settings under another game.
-        busy = [p for p in native.processes() if p['name'].lower() in VR_NAMES | GAME_NAMES | {'modorganizer.exe'}]
+        busy = [p for p in native.processes() if p['name'].lower() in VR_ACTIVE_NAMES | GAME_NAMES | {'modorganizer.exe'}]
         # A refused graceful restart precedes every live setup mutation. Recovery
         # must preserve that exact preflight MO2 rather than treating it as an
         # unknown new session, but only when there is literally nothing to undo.
@@ -1881,6 +1923,9 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
         raise Blocked('allowBackgroundVR requires the physical file-adapter backend')
     if input_backend == 'driver' and driver_backend != 'file':
         raise Blocked('Physical frame control requires the file adapter driver')
+    if selected['edition'] == 'vr':
+        from .vr_startup import require_configuration
+        require_configuration(P.snapshot())
     requested_configuration = P.snapshot()
     recover()
     configure(requested_configuration)

@@ -118,12 +118,21 @@ def acknowledgement(frame):
         result.update(rawAcknowledgement=raw,observedTickMs=tick_ms())
         if len(fields)!=11 or fields[:2]!=['SKYRIM_AUTOTEST_ACK','2']:
             raise ValueError('Unknown driver acknowledgement format')
+        if (type(expected) is not dict or type(expected.get('version')) is not int or expected['version']!=2 or
+                any(not isinstance(expected.get(key),str) or not re.fullmatch(r'[0-9a-f]{32}',expected[key])
+                    for key in ('owner','command')) or
+                any(type(expected.get(key)) is not int for key in ('sequence','publishedTickMs','expiresTickMs')) or
+                not 0<expected['sequence']<2**63 or
+                not 0<=expected['publishedTickMs']<expected['expiresTickMs']<2**64 or
+                not 1<=expected['expiresTickMs']-expected['publishedTickMs']<=5000):
+            raise ValueError('Exact driver publication receipt unavailable')
         instance,owner,sequence,command,at,until,roles,errors,expired=fields[2:]
         if not re.fullmatch(r'[1-9][0-9]*-[1-9][0-9]*',instance):raise ValueError('Driver identity unavailable')
         sequence,at,until,roles,errors,expired=map(int,(sequence,at,until,roles,errors,expired))
         now=tick_ms()
         if (owner!=expected.get('owner') or command!=expected.get('command') or
-                sequence<expected.get('sequence',2**63) or not 0<=now-at<=2000 or
+                sequence!=expected['sequence'] or until!=expected['expiresTickMs'] or
+                not expected['publishedTickMs']<=at<=now or not 0<=now-at<=2000 or
                 not now<until<=now+5000 or not 0<=roles<=7 or not 0<=errors<=7 or expired not in (0,1)):
             raise ValueError('Stale, foreign, expired or mismatched driver acknowledgement')
         result.update(driverInstance=instance,sequence=sequence,command=command,rolesUpdated=roles,

@@ -42,3 +42,28 @@ class ProtocolTests(unittest.TestCase):
         with patch('skyrim_autotest.native.identity',return_value=session.state['owned'][0]['identity']):
             ack=session.driver_acknowledgement();self.assertTrue(ack['acknowledgedByDriver'])
             self.assertFalse(ack['gameConsumptionProven'])
+
+    def test_ack_is_bound_to_exact_publication_sequence_lease_and_start_tick(self):
+        path,frame=self.fixture();hardware.publish(frame)
+        self.ack(path,frame)
+        self.assertTrue(hardware.acknowledgement(frame)['acknowledgedByDriver'])
+        sequence=frame['_publication']['sequence']
+        for change in ({'sequence':sequence+1},{'until':5999},{'at':999}):
+            with self.subTest(change=change):
+                self.ack(path,frame,**change)
+                result=hardware.acknowledgement(frame)
+                self.assertFalse(result['acknowledgedByDriver'])
+                self.assertIn('rawAcknowledgement',result)
+        self.ack(path,frame)
+        for field,value in (('version',1),('sequence',True),('sequence',2**63),
+                            ('publishedTickMs','1000'),('expiresTickMs',6001)):
+            changed=copy.deepcopy(frame);changed['_publication'][field]=value
+            with self.subTest(receiptField=field,value=value):
+                self.assertFalse(hardware.acknowledgement(changed)['acknowledgedByDriver'])
+        # A heartbeat publishes a new sequence for the same command. An older
+        # receipt is transiently unavailable, then that exact frame can be ACKed.
+        hardware.publish(frame)
+        self.assertGreater(frame['_publication']['sequence'],sequence)
+        self.assertFalse(hardware.acknowledgement(frame)['acknowledgedByDriver'])
+        self.ack(path,frame)
+        self.assertTrue(hardware.acknowledgement(frame)['acknowledgedByDriver'])

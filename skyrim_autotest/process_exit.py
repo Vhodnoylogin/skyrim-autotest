@@ -56,12 +56,16 @@ class _Win32:
 
     def identity(self, handle):
         pid = int(self._require(self.k.GetProcessId(handle), 'GetProcessId'))
-        times = [W.FILETIME() for _ in range(4)]
-        self._require(self.k.GetProcessTimes(handle, *(C.byref(value) for value in times)), 'GetProcessTimes')
+        birth, _ = self.process_filetimes(handle)
         path = C.create_unicode_buffer(32768)
         size = W.DWORD(len(path))
         self._require(self.k.QueryFullProcessImageNameW(handle, 0, path, C.byref(size)), 'QueryFullProcessImageNameW')
-        return {'pid': pid, 'birth': (int(times[0].dwHighDateTime) << 32) | int(times[0].dwLowDateTime), 'path': path.value}
+        return {'pid': pid, 'birth': birth, 'path': path.value}
+
+    def process_filetimes(self, handle):
+        times = [W.FILETIME() for _ in range(4)]
+        self._require(self.k.GetProcessTimes(handle, *(C.byref(value) for value in times)), 'GetProcessTimes')
+        return tuple((int(value.dwHighDateTime) << 32) | int(value.dwLowDateTime) for value in times[:2])
 
     def wait(self, handle):
         value = int(self.k.WaitForSingleObject(handle, 0))
@@ -176,6 +180,22 @@ class ProcessExitTelemetry:
             else:
                 result['diagnostic'] = {'operation': 'WaitForSingleObject', 'reason': 'unexpected-wait-result', 'waitResult': state}
             return result
+
+    def exact_exit_filetime(self):
+        """Read the kernel exit time from the same retained, verified process handle."""
+        with self._lock:
+            if self._closed or self._handle is None or self.verified is None:
+                return None
+            try:
+                if self._api.wait(self._handle) != WAIT_OBJECT_0:
+                    return None
+                birth, exit_time = self._api.process_filetimes(self._handle)
+            except (OSError, ValueError):
+                return None
+            if (type(birth) is int and birth == self.verified['birth'] and type(exit_time) is int
+                    and birth < exit_time < 2**64):
+                return exit_time
+            return None
 
     def close(self):
         """Retire the object and attempt CloseHandle once; failures are diagnostic."""

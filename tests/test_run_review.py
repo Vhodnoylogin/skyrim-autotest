@@ -65,6 +65,20 @@ class RunReviewTests(unittest.TestCase):
         ])
         self.assertNotIn('private', json.dumps(review))
 
+    def test_steamvr_admission_does_not_count_as_skse_dispatch_or_gameplay(self):
+        self.ledger.touch()
+        state = {'id': 'vr', 'preflight': {'vrStartup': {'monitorLog': 'private'}},
+                 'launchIntents': {'vr': {'directory': 'private'}}, 'result': 'blocked'}
+        self.assertEqual(summarize(state, self.ledger)['vrStartup'], {
+            'roomProofRecorded': False, 'skseDispatch': 'not-reserved', 'gameplayReady': False})
+        state['vrStartupAdmission'] = {'proof': {'calibrationState': 201, 'records': ['private']}}
+        state['vrSkseDispatch'] = {'outcome': 'not-sent', 'reason': 'private'}
+        report = summarize(state, self.ledger)
+        self.assertEqual(report['vrStartup'], {
+            'roomProofRecorded': True, 'skseDispatch': 'not-sent', 'gameplayReady': False})
+        self.assertIsNone(report['scenarioResult'])
+        self.assertNotIn('private', json.dumps(report))
+
     def test_recognizes_typed_papyrus_refusal_without_copying_provider_payload(self):
         request = {'kind': 'tool', 'tool': 'papyrus',
                    'args': {'action': 'call', 'script': 'DiagnosticWitness', 'function': 'Read',
