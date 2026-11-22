@@ -190,6 +190,26 @@ class RunReviewTests(unittest.TestCase):
         ])
         self.assertNotIn('private-', json.dumps(review))
 
+    def test_game_wait_review_separates_observed_elapsed_from_unknown_completion(self):
+        self.append({'kind': 'phase', 'name': 'scenario: first rest'},
+                    {'kind': 'game-wait-outcome', 'status': 'verified', 'reasonCode': 'elapsed-time-observed',
+                     'requestedGameHours': 24, 'elapsedGameHours': 24.01, 'private': 'private-scene'},
+                    {'kind': 'phase', 'name': 'scenario: second rest'},
+                    {'kind': 'game-wait-outcome', 'status': 'uncertain', 'reasonCode': 'wait-call-failed',
+                     'requestedGameHours': 24, 'elapsedGameHours': 24},
+                    {'kind': 'game-wait-outcome', 'status': 'verified', 'reasonCode': 'elapsed-time-observed',
+                     'requestedGameHours': 24, 'elapsedGameHours': True},
+                    {'kind': 'phase', 'name': 'stop-and-restore'})
+        review = summarize({'result': 'failed', 'restored': True}, self.ledger)
+        self.assertEqual(review['execution']['gameWaitOutcomes'], [
+            {'phase': 'scenario: first rest', 'status': 'verified', 'reasonCode': 'elapsed-time-observed',
+             'requestedGameHours': 24, 'elapsedGameHours': 24.01},
+            {'phase': 'scenario: second rest', 'status': 'uncertain', 'reasonCode': 'wait-call-failed',
+             'requestedGameHours': 24, 'elapsedGameHours': None},
+        ])
+        self.assertEqual((review['result'], review['restored']), ('failed', True))
+        self.assertNotIn('private-scene', json.dumps(review))
+
     def test_old_exception_and_new_block_keep_independent_observations(self):
         self.append({'kind': 'exception', 'trace': 'private-result'},
                     {'kind': 'phase', 'name': 'wait-devbench'},

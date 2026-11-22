@@ -242,6 +242,42 @@ quantity change in the same open, paused Inventory. An unexpected selection,
 layout change, missing receipt or wrong quantity leaves the outcome for review.
 This route needs its exact movie and provider qualified on SE before use.
 
+For an ordinary engine wait, use `input.perform` with a unique action ID and
+an explicit calendar tolerance in game hours.
+
+```json
+{"action":"wait_game_hours","actionId":"first-rest-day","hours":24,"toleranceGameHours":0.1}
+```
+
+Autotest verifies the owned DevBench `wait` descriptor before scenario
+actions, including the integer hours range. At the action it requires an
+owned, ready world with unblocked menus. It records the calendar and durable
+intent, then sends one `wait {"hours":24}` request within the step's deadline.
+The engine uses its native wait gate and temporarily suppresses its wait
+autosave on this route. A typed completion reply is a transport receipt.
+Autotest reads the calendar separately afterward in the same owned world
+and cell.
+
+`wait.elapsedGameHours` is the change in fractional `daysPassed` multiplied
+by 24. `wait.clockDisagreementGameHours` checks how that change agrees with
+the wrapped `gameHour` reading. A sample needs both measurements, and
+`wait.completed` requires them to agree within the declared tolerance.
+Choose a tolerance smaller than the requested hours and half the day-clock
+cycle. The 0.1 in the example is a test parameter. Qualify it with the
+selected runtime and timescale. DevBench's scene tool does not report
+whether Skyrim substituted its fallback hour when the underlying global is
+unavailable. An unchanged elapsed-days reading cannot pass a wait.
+
+To read the calendar independently use `world.read` with
+`{"observation":"game.calendar"}`. Two waits use two distinct action IDs.
+Retain `wait.before.daysPassed` and `wait.after.daysPassed` for each. This
+proves measured calendar passage for the controlled wait. A mod test still
+needs its own observables for activity, updates and the effect being tested.
+An interrupted request or missing evidence never triggers another wait.
+A game-seconds setter, actual sleep and real-time pause are separate
+operations. This candidate supports the ordinary executor and its compiled
+Polygon scenarios. The current held-session companion does not admit this action.
+
 Reference stack quantity requires the owner DevBench fork's `quantityItems`
 native field; a PlaceAtMe requested count is never substituted. Papyrus reports
 numeric form types, so requested four-character type checks use inspect refs.

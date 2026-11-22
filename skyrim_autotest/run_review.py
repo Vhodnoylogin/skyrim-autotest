@@ -81,6 +81,23 @@ def scenario_gate(row, phase):
     return {'phase': phase, 'name': name, 'disposition': disposition, 'reasonCode': code, 'required': required}
 
 
+def game_wait_outcome(row, phase):
+    from .game_wait import OUTCOMES
+    from .scenarios import result_type
+    status, code = row.get('status'), row.get('reasonCode')
+    hours, elapsed = row.get('requestedGameHours'), row.get('elapsedGameHours')
+    if (not isinstance(status, str) or not isinstance(code, str) or code not in OUTCOMES.get(status, ())
+            or type(hours) is not int or not 1 <= hours <= 100_000):
+        return None
+    if status in ('verified', 'calendar-mismatch'):
+        if not result_type(elapsed, 'number'):
+            return None
+    else:
+        elapsed = None
+    return {'phase': phase, 'status': status, 'reasonCode': code, 'requestedGameHours': hours,
+            'elapsedGameHours': elapsed}
+
+
 def native_papyrus_refusal(args, result):
     """Recognize a provider refusal inside a successfully returned typed call."""
     if (not isinstance(args, dict) or args.get('action') != 'call'
@@ -365,6 +382,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
     driver_acknowledgements = {}
     sampling_windows = []
     scenario_gates = []
+    wait_outcomes = []
     capability_checks = []
     native_refusals = Counter()
     observer_availability = Counter()
@@ -443,6 +461,10 @@ def read_steps(path, *, game=None, first_exit_at=None):
                     gate = scenario_gate(row, phase)
                     if gate is not None:
                         scenario_gates.append(gate)
+                if kind == 'game-wait-outcome':
+                    outcome = game_wait_outcome(row, phase)
+                    if outcome is not None:
+                        wait_outcomes.append(outcome)
                 if kind in ('devbench-capability', 'tool-error'):
                     capability = devbench_capability_check(row, phase)
                     if capability is not None:
@@ -479,7 +501,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
                 'bridgeGameObservations': None, 'shutdownConsoleRequests': None,
                 'taskQueue': None, 'abandonedStartupReads': None, 'gatewayDispositions': None,
                 'driver': None, 'driverAcknowledgementTiming': None, 'nativeSamplingWindows': None,
-                'scenarioGates': None, 'devbenchCapabilities': None, 'nativePapyrusRefusals': None,
+                'scenarioGates': None, 'gameWaitOutcomes': None, 'devbenchCapabilities': None, 'nativePapyrusRefusals': None,
                 'worldObserverAvailability': None, 'worldObserverReference3D': None, 'captureReceipts': None,
                 'captureOperationIntervals': None}
     joined = sum(gateway_requests[key] == 1 for key in resolved_gateways if key is not None)
@@ -514,6 +536,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
                                            for (phase, exact), delays in driver_timing.items()],
             'nativeSamplingWindows': sampling_windows,
             'scenarioGates': scenario_gates,
+            'gameWaitOutcomes': wait_outcomes,
             'devbenchCapabilities': capability_checks,
             'nativePapyrusRefusals': [{'phase': phase, 'script': script, 'function': function,
                                       'reasonCode': reason, 'count': count}

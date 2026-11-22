@@ -27,6 +27,11 @@ outcome only when the HTTP route, tool name and DevBench registry error all
 agree. The summary keeps the observed result, native exit and restoration
 independent. An arbitrary HTTP 404 remains an HTTP error.
 
+`execution.gameWaitOutcomes` records the phase and observed calendar result
+for each instrumented wait. A native refusal, uncertain request and completed
+request with mismatched calendar or cell have separate codes. The original
+ledger retains the intent, native completion receipt and actual snapshots.
+
 A scenario can log `scenario-gate` with `name`, `disposition`, `reasonCode` and
 Boolean `required`. The name and reason use short lowercase codes, and the
 disposition is `passed`, `failed`, `blocked` or `unavailable`. The review lists

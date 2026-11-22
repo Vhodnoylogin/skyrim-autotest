@@ -60,6 +60,12 @@ def operations():
         'inventory.activation',
         'inventory.navigation.selected', 'inventory.navigation.categoryFlag', 'inventory.navigation.inputCount'])
     fields['object.perform'].extend(['gameplay.completed', 'fixture.created', 'fixture.reference', 'fixture.base'])
+    fields['input.perform'].extend(['wait.completed', 'wait.nativeCompleted', 'wait.requestedGameHours',
+                                   'wait.elapsedGameHours', 'wait.clockDisagreementGameHours',
+                                   'wait.before.daysPassed', 'wait.after.daysPassed',
+                                   'wait.before.gameHour', 'wait.after.gameHour',
+                                   'wait.before.cellFormId', 'wait.after.cellFormId'])
+    fields['world.read'].extend(['calendar.daysPassed', 'calendar.gameHour', 'calendar.cellFormId'])
     fields['world.read'].extend(['gameplay.completed', 'player.currentHealthPoints', 'inventory.open',
                                  'item.runtimeId', 'item.quantityItems', 'item.equipped',
                                  'equipment.right', 'equipment.left', 'equipment.ammo'])
