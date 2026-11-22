@@ -71,6 +71,8 @@ def main():
             raise RuntimeError('Portable observer source missing or changed: ' + source)
     verify('portable-owned-snapshot-example-recipe',
            [sys.executable, str(portable/'tools/prepare_owned_snapshot_example.py'), '--help'])
+    verify('portable-vr-direct-pickup-recipe',
+           [sys.executable, str(portable/'tools/prepare_vr_pickup_binding.py'), '--help'])
     verify('portable-version-unrelated-cwd',[sys.executable,str(portable/'run.py'),'--version'])
     verify('portable-agent-guide',[sys.executable,str(portable/'run.py'),'guide'])
     verify('portable-init-unrelated-cwd',[sys.executable,str(portable/'run.py'),'init','--directory',str(work/'config')])
@@ -105,6 +107,7 @@ def main():
            [sys.executable, str(portable/'run.py'), '--config', str(se_config), 'config-check',
             '--scenario', str(se_config.with_name('se-aim-pickup.scenario.json'))])
     for directory, name in ((se_config.parent, 'se-full-cycle.scenario.json'),
+                            (config.parent, 'vr-direct-pickup.scenario.json'),
                             (config.parent, 'vr-full-cycle.scenario.json'),
                             (config.parent, 'vr-physical-cycle.scenario.json')):
         relative = 'skyrim_autotest/examples/' + name

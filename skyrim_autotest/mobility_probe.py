@@ -271,6 +271,15 @@ def execute(session, scenario):
     motion = PlayerMotion(session)
     initial_player = motion.read()
 
+    direct_pickup = scenario.get('pickupBindingMode') == 'direct-vive-primary'
+    movement_role = 'left'
+    if direct_pickup:
+        from .vr_pickup_binding import matches
+        direct_binding = vive_activation(session.tool('inspect', {'kind': 'world_observer', 'refs': ['0x14']}))
+        if not matches(direct_binding):
+            raise ValueError('The game did not load the exact direct Vive-primary Activate mapping')
+        movement_role = 'left' if direct_binding['role'] == 'right' else 'right'
+
     record('mobility cell ready', True, scene)
     vr_probe.ensure_owned_focus(session, scenario, 'mobility-owned-focus')
     papyrus('Game', 'EnablePlayerControls', [True] * 8 + [0])
@@ -301,7 +310,7 @@ def execute(session, scenario):
         session.phase('mobility-controller-forward', 35)
         start = motion.read()
         forward = copy.deepcopy(frame)
-        forward['left']['controller'].update(pressed=1 << 32, touched=1 << 32,
+        forward[movement_role]['controller'].update(pressed=1 << 32, touched=1 << 32,
                                               axes=[[0, 1], [0, 0], [0, 0], [0, 0], [0, 0]])
         publication = controller.publish(forward, 4)
         time.sleep(1.5)
@@ -312,7 +321,7 @@ def execute(session, scenario):
            {'start': start['position'], 'end': end['position'], 'horizontalDistanceEngineUnits': distance,
             'worldSamples': [start, end], 'driverInput': publication, 'driverDuring': during,
             'driverNeutral': controller.release_receipt,
-            'input': 'left Vive trackpad north pressed/touched; net displacement in one owned cell'})
+            'input': f'{movement_role} Vive trackpad north pressed/touched; net displacement in one owned cell'})
 
     if scenario.get('keyboardDiagnostics', True):
         session.phase('mobility-keyboard-forward', 35)
@@ -335,88 +344,105 @@ def execute(session, scenario):
                {'start': start, 'samples': samples, 'maxRiseEngineUnits': rise,
                 'input': 'one DevBench SPACE down/up, no scripted jump'})
 
-    session.phase('mobility-controller-jump', 35)
-    start = motion.read()
-    jump = copy.deepcopy(frame)
-    jump['right']['controller'].update(pressed=1 << 32, touched=1 << 32,
-                                       axes=[[0, 1], [0, 0], [0, 0], [0, 0], [0, 0]])
-    samples = []
-    with controller.scope():
-        publication = controller.publish(jump, .6)
-        time.sleep(.12)
-    end_time = time.monotonic() + 1.2
-    while time.monotonic() < end_time:
-        samples.append(motion.read())
-        time.sleep(.05)
-    rise = max([p['position'][2] for p in samples] + [start['position'][2]]) - start['position'][2]
-    record('controller jump changes height', rise >= 5,
-           {'start': start['position'], 'samples': [p['position'] for p in samples], 'maxRiseEngineUnits': rise,
-            'worldSamples': [start, *samples], 'driverInput': publication, 'driverNeutral': controller.release_receipt,
-            'input': 'one right Vive trackpad north press/release; binding candidate explicitly tested',
-            'required': scenario.get('controllerJumpRequired', True)},
-           required=scenario.get('controllerJumpRequired', True))
+    if direct_pickup:
+        session.state['checks'].append({'name': 'controller jump changes height', 'result': 'unavailable',
+                                        'observation': {'reason': 'Primary trackpad reserved for direct Activate',
+                                                        'required': False}})
+        session.save()
+    else:
+        session.phase('mobility-controller-jump', 35)
+        start = motion.read()
+        jump = copy.deepcopy(frame)
+        jump['right']['controller'].update(pressed=1 << 32, touched=1 << 32,
+                                           axes=[[0, 1], [0, 0], [0, 0], [0, 0], [0, 0]])
+        samples = []
+        with controller.scope():
+            publication = controller.publish(jump, .6)
+            time.sleep(.12)
+        end_time = time.monotonic() + 1.2
+        while time.monotonic() < end_time:
+            samples.append(motion.read())
+            time.sleep(.05)
+        rise = max([p['position'][2] for p in samples] + [start['position'][2]]) - start['position'][2]
+        record('controller jump changes height', rise >= 5,
+               {'start': start['position'], 'samples': [p['position'] for p in samples], 'maxRiseEngineUnits': rise,
+                'worldSamples': [start, *samples], 'driverInput': publication, 'driverNeutral': controller.release_receipt,
+                'input': 'one right Vive trackpad north press/release; binding candidate explicitly tested',
+                'required': scenario.get('controllerJumpRequired', True)},
+               required=scenario.get('controllerJumpRequired', True))
 
     if scenario.get('observer', True):
         session.phase('mobility-observer', 35)
         record('mobility observer player available', True, initial_player)
 
     session.phase('mobility-vanilla-pickup', 60)
+    from . import vr_pickup
+    from .platform import Backend
+    from .reference_state import form
+    backend = Backend(session, time.monotonic() + 55)
     base = {'form': '0x0006F993'}
-    item_count = papyrus('ObjectReference', 'GetItemCount', [base], target='0x14')
-    placed = papyrus('ObjectReference', 'PlaceAtMe', [base, 1, False, False], target='0x14')
+
+    def read_count():
+        count = backend.pap('ObjectReference', 'GetItemCount', [base], target='0x14')
+        if type(count) is not int or count < 0:
+            raise ValueError('Actual VR inventory count unavailable')
+        return count
+
+    item_count = read_count()
+    backend.guard_world()
+    placed = backend.pap('ObjectReference', 'PlaceAtMe', [base, 1, False, False], target='0x14')
     ref = placed.get('formId') if isinstance(placed, dict) else None
-    if not isinstance(ref, str):
-        raise AssertionError('Vanilla pickup fixture returned no exact reference')
+    if not isinstance(ref, str) or form(ref) >> 24 != 0xFF:
+        raise AssertionError('Vanilla pickup fixture returned no exact dynamic reference')
     recorder_started = False
-    activation_fixture = ActivationHandFixture(papyrus, session.log)
+    activation_fixture = ActivationHandFixture(backend.pap, session.log)
     try:
         end = time.monotonic() + 10
-        while not papyrus('ObjectReference', 'Is3DLoaded', target=ref):
+        while not backend.pap('ObjectReference', 'Is3DLoaded', target=ref):
             if time.monotonic() >= end:
                 raise AssertionError('Vanilla pickup fixture 3D did not load')
             time.sleep(.1)
-        # Actual installed ObjectReference.psc: Motion_Keyframed=4. This keeps
-        # the inventory fixture from falling; dynamic HIGGS uses a separate object.
-        papyrus('ObjectReference', 'SetMotionType', [4, True], target=ref)
-        time.sleep(.3)
-        aim = session.tool('inspect', {'kind': 'world_observer', 'refs': ['0x14']})
-        binding = vive_activation(aim)
-        # Stock picking follows the dominant aim; the combined activation button
-        # may live on the secondary controller. Input and selection are separate.
-        settings = {name: papyrus('Utility', 'GetINIBool', [name]) for name in (
+        # Admit the spawned identity before changing its physics state.
+        fixture = vr_pickup.read_sample(backend, ref, base['form'])
+        # Keep the inventory fixture from falling. HIGGS uses a separate dynamic object.
+        backend.pap('ObjectReference', 'SetMotionType', [4, True], target=ref)
+        settings = {name: backend.pap('Utility', 'GetINIBool', [name]) for name in (
             'bActivateWithBothWands:VRInput', 'bDirectMovementWithWands:VRInput',
             'bLeftHandedMode:VRInput', 'bEnableTouchpadQuickTeleport:VRInput',
             'bImmediatelyGrabObjectOnActivate:VR')}
-        settings.update({name: papyrus('Utility', 'GetINIFloat', [name]) for name in (
+        settings.update({name: backend.pap('Utility', 'GetINIFloat', [name]) for name in (
             'fThumbstickTeleportActivateZone:VRInput', 'fThumbstickTeleportDeadzone:VRInput',
             'fDeadzonePercent:VRInput')})
-        fixture_name = 'bActivateWithBothWands:VRInput'
+        fixture = vr_pickup.read_sample(backend, ref, base['form'], fixture)
+        binding = vive_activation(fixture['raw'])
         if activation_fixture.apply(binding, settings, scenario.get('activationHandFixture', False)):
-            aim = session.tool('inspect', {'kind':'world_observer', 'refs':['0x14']})
-        selection_role = binding['role'] if settings[fixture_name] is True else binding['primaryRole']
+            fixture = vr_pickup.read_sample(backend, ref, base['form'], fixture)
+            binding = vive_activation(fixture['raw'])
+        if direct_pickup and not matches(binding):
+            raise ValueError('The game did not retain the exact direct Vive-primary Activate mapping')
+        selection_role = binding['role'] if settings[activation_fixture.name] is True else binding['primaryRole']
         aim_name = 'primaryAim' if selection_role == binding['primaryRole'] else 'secondaryAim'
         session.log('vanilla-pickup-live-settings', settings=settings,
                     runtimeFixtureApplied=activation_fixture.original is not None,
                     copiedProfileFixture=session.state.get('activationHandStartupFixture'),
                     domain='live Utility INI read; declared runtime/copied-profile fixture recorded separately')
-        target = aim_fixture_position(aim, aim_name)
-        place_owned_fixture(papyrus, ref, target)
+        target = aim_fixture_position(fixture['raw'], aim_name)
+        place_owned_fixture(backend.pap, ref, target)
         time.sleep(.5)
-        selected = session.tool('inspect', {'kind': 'world_observer', 'refs': [ref]})
-        crosshair = papyrus('Game', 'GetCurrentCrosshairRef')
-        session.log('vanilla-pickup-aim', reference=ref, position=target, before=aim,
-                    selected=selected, cachedPapyrusCrosshair=crosshair, fixtureMotionType=4,
+        selected = vr_pickup.read_sample(backend, ref, base['form'], fixture)
+        exact = vr_pickup.exact_selection(selected, ref, selection_role)
+        session.log('vanilla-pickup-aim', reference=ref, position=target, before=fixture['raw'],
+                    selected=selected['raw'], fixtureMotionType=4, exactSelection=exact,
                     placementBasis='actual '+aim_name+' local +Y; exact active-hand target required',
                     binding=binding, settings=settings)
-        exact = exact_device_pick(aim, selected, ref, selection_role)
+
         if scenario.get('recordPickupHandlers', False):
             from . import vr_handler_debug
             vr_handler_debug.collect(session)
         if exact:
-            fresh_binding = vive_activation(selected)
-            if fresh_binding != binding:
-                raise AssertionError('Loaded activation mapping changed before input; no press sent')
-            activate = copy.deepcopy(frame)
+            activate = copy.deepcopy(session.state['hardwareFrame'])
+            if hardware.active(activate) or not vr_pickup.input_matches(observed(), activate, binding['role']):
+                raise ValueError('VR input must be neutral before the activation pulse')
             trackpad = activation_trackpad(binding, settings)
             activate[binding['role']]['controller'].update(
                 pressed=1 << binding['key'], touched=(1 << 32) if binding['key'] == 32 else 0,
@@ -427,51 +453,46 @@ def execute(session, scenario):
                 from . import input_activity
                 input_activity.start(session)
                 recorder_started = True
-            with controller.scope():
-                pickup_input = controller.publish(activate, 2)
-                time.sleep(.12)
-                input_observed = observed()
-                pickup_current = controller.confirm_current()
-                grabbed_during_press = papyrus('Game', 'GetPlayerGrabbedRef')
-                if scenario.get('recordPickupHandlers', False):
-                    vr_handler_debug.collect_runtime(session, 'held')
-                selected_during_press = session.tool('inspect', {'kind':'world_observer', 'refs':[ref]})
-                actual = input_observed.get(binding['role'], {}).get('controller', {})
-                received = (input_observed.get(binding['role'], {}).get('valid') is True
-                            and type(actual.get('pressed')) is int
-                            and bool(actual['pressed'] & (1 << binding['key'])))
-                session.log('vanilla-pickup-physical-input-observed', binding=binding,
-                            received=received, frame=input_observed,
-                            domain='game-accessed physical OpenVR state, not engine user-event consumption')
-                time.sleep(.13)
+            if read_count() != item_count:
+                raise ValueError('VR pickup inventory baseline changed before input')
+            final = vr_pickup.read_sample(backend, ref, base['form'], selected)
+            if (not vr_pickup.exact_selection(final, ref, selection_role)
+                    or vr_pickup.binding_identity(vive_activation(final['raw'])) != vr_pickup.binding_identity(binding)):
+                raise ValueError('VR pickup target or loaded activation binding changed before input')
+            if 'vrPickupIntent' in session.state:
+                raise ValueError('VR pickup activation was already attempted')
+            session.state['vrPickupIntent'] = {'reference': ref, 'runtimeHandle': final['itemHandle'],
+                'sampleId': final['sampleId'], 'binding': binding, 'selectionRole': selection_role,
+                'beforeItems': item_count, 'dispatchAttempted': True}
+            session.save()
+            pulse = vr_pickup.tap(session, controller, activate, binding['role'])
+            session.log('vanilla-pickup-physical-input-observed', binding=binding, **pulse)
             if scenario.get('recordPickupHandlers', False):
-                time.sleep(.1)
                 vr_handler_debug.collect_runtime(session, 'released')
             end = time.monotonic() + 3
-            grabbed_samples = []
+            latest = final
             while True:
-                current = papyrus('ObjectReference', 'GetItemCount', [base], target='0x14')
-                grabbed_samples.append(papyrus('Game', 'GetPlayerGrabbedRef'))
-                if current > item_count or time.monotonic() >= end:
+                current = read_count()
+                latest = vr_pickup.read_sample(backend, ref, base['form'], latest)
+                if (current != item_count and not latest['itemInWorld']) or time.monotonic() >= end:
                     break
                 time.sleep(.1)
-            record('vanilla physical inventory pickup', received and current == item_count + 1,
-                   {'reference': ref, 'crosshair': crosshair, 'selected': selected, 'beforeCount': item_count,
-                    'afterCount': current, 'input': 'one mapped physical Vive press/release', 'binding': binding,
-                    'physicalInputObserved': received, 'observedFrame': input_observed,
-                    'driverInput': pickup_input, 'driverDuring': pickup_current,
-                    'driverNeutral': controller.release_receipt,
-                    'settings': settings, 'nativeGrabbedReferenceSamples': grabbed_samples,
-                    'requestedTrackpad': trackpad,
-                    'nativeGrabbedReferenceDuringPress': grabbed_during_press,
-                    'selectionDuringPress': selected_during_press,
-                    'domain': 'inventory acquisition, not HIGGS physical hold'})
+            bus = None
+            if recorder_started:
+                recorder_started = False
+                bus = vr_pickup.input_edges(input_activity.finish(session), binding)
+            received = pulse['physicalPressObserved'] and pulse['physicalReleaseObserved']
+            acquired = current == item_count + 1 and not latest['itemInWorld']
+            record('vanilla physical inventory pickup', received and acquired and (bus is None or bus['complete']),
+                   {'reference': ref, 'beforeCount': item_count, 'afterCount': current,
+                    'input': 'one mapped physical Vive press/release', 'binding': binding, 'settings': settings,
+                    'requestedTrackpad': trackpad, 'effectObserved': acquired, 'engineInputBus': bus,
+                    'selectionBeforePress': final, 'observationAfterPress': latest, **pulse})
         else:
-            # Never activate another target or turn a scripted Activate into input proof.
             session.state['checks'].append({'name': 'vanilla physical inventory pickup',
                                             'result': 'unavailable', 'observation': {
-                                                'reference': ref, 'crosshair': crosshair,
-                                                'selected': selected, 'placementSample': aim, 'position': target,
+                                                'reference': ref, 'selected': selected['raw'],
+                                                'placementSample': fixture['raw'], 'position': target,
                                                 'binding': binding, 'settings': settings,
                                                 'reason': 'Exact fixture not selected by actual '+selection_role+' activation ray; input not sent'}})
             session.save()

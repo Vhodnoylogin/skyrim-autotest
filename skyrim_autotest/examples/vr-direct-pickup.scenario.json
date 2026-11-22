@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "name": "Skyrim VR direct Vive Activate qualification",
+  "kind": "vr-mobility-probe",
+  "startMode": "new-game",
+  "cell": "RealmLorkhan",
+  "pickupBindingMode": "direct-vive-primary",
+  "observer": true,
+  "physicalGrab": false,
+  "controllerJumpRequired": false,
+  "keyboardDiagnostics": false,
+  "recordPickupInput": true
+}

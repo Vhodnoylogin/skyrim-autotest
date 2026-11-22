@@ -59,17 +59,20 @@ before/after hashes. It requires `activationHandFixture:true`; original profiles
 are never targets. Ordinary restoration/archive/removal ends that fixture. Use
 this explicit self-test scope when the native picking pipeline needs the setting
 at startup, and verify loaded state instead of assuming hot INI changes rebuild it.
-Live settings and native grabbed references never substitute for the required
-increase in inventory. `recordPickupInput:true`
-adds an owned raw DevBench event recording with transfer and ownership checks.
+Pickup requires the exact live fixture handle before dispatch, a leased
+physical press and neutral release, an inventory gain of one and an observation
+that the same fixture is no longer loaded and enabled. `recordPickupInput:true`
+also requires the recorded down and up for the loaded engine mapping. The
+raw event bus confirms delivery to that bus. The inventory and world reads
+establish the observed effect. See the [direct Activate qualification](vr-pickup.md)
+for the optional test binding.
 `recordPickupHandlers:true` is a diagnostic for the hash-qualified VR1.4.15
 engine only: it reads fixed input-handler tables and at most80KiB of their code
 from the unchanged owned process into external run evidence. No callbacks,
 hooks or memory writes occur. Analyze the retained data offline; code presence
 is not proof that a handler consumed the input. Exact-vtable-guarded runtime flags,
-target handles and physical routing code are sampled before/held/released. These
-raw memory samples are not atomic world evidence. Native grabbing is sampled
-both during the press and after release.
+target handles and physical routing code are collected outside the active pulse.
+Raw memory samples are separate from the atomic world observations.
 
 A generic scenario contains `name` and nonempty `steps`. Each step needs `name`,
 `tool`, `args` (object), a finite `timeout` in (0,180] seconds (default20), and

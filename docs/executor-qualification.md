@@ -47,6 +47,10 @@ other count. The independent ABI example reads the player before and after the
 load. A separate [physical-only scenario](../skyrim_autotest/examples/vr-physical-cycle.scenario.json)
 covers controller gameplay without the save/load check.
 
+For an isolated candidate with a direct controller `Activate` action, use the
+[VR pickup qualification](vr-pickup.md). The same explicit mapping option can
+run with the full scenario once its staged control-map pin is included.
+
 Retain the raw physical input, inventory counts, and HIGGS hold/release
 observations with the exact owned save pair and load lifecycle. Compare the
 original profile's save files and the game's ordinary save directory before

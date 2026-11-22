@@ -35,6 +35,11 @@ def validate(scenario):
                        for key in ('essSha256', 'skseSha256'))):
             raise ValueError('Fixture needs safe saveStem and pinned ESS/SKSE hashes')
     kind = scenario.get('kind')
+    if 'pickupBindingMode' in scenario:
+        if kind != 'vr-mobility-probe' or scenario['pickupBindingMode'] != 'direct-vive-primary':
+            raise ValueError('Explicit direct Vive activation requires the VR mobility probe')
+        if scenario.get('controllerJumpRequired') is not False:
+            raise ValueError('Direct Vive activation occupies the diagnostic jump pulse; set controllerJumpRequired:false')
     post_steps = scenario.get('postSteps', [])
     if not isinstance(post_steps, list) or (post_steps and kind not in VR_PROBE_KINDS):
         raise ValueError('Nonempty postSteps require a VR hand or mobility probe')

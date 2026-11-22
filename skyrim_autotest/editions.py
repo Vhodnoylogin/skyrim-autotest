@@ -86,6 +86,12 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('Native Inventory equipment observation requires the Skyrim SE target')
         if scenario.get('kind') == 'vr-mobility-probe' and (driver_backend, input_backend) != ('file', 'driver'):
             raise ValueError('Mobility probe requires the physical file adapter')
+        if scenario.get('kind') == 'vr-mobility-probe':
+            from . import vr_pickup_binding
+            if scenario.get('pickupBindingMode') == 'direct-vive-primary':
+                vr_pickup_binding.require_fixture(configuration)
+            elif vr_pickup_binding.is_staged(configuration):
+                raise ValueError('Staged direct Vive pickup binding requires explicit pickupBindingMode')
     if any(step.get('tool') == 'native14' for step in steps):
         if edition != 'vr':
             raise ValueError('Native14 scenario reads require the VR target')
