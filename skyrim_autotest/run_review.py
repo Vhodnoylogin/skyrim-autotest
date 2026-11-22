@@ -679,6 +679,9 @@ def summarize(state, steps_path):
     if any(row['outcome'] != 'schema-compatible' for row in log['devbenchCapabilities'] or []):
         improvements.append({'area': 'native-provider', 'trigger': 'devbench-capability-unverified',
                              'suggestion': 'Compare the owning DevBench build and its registered request schema.'})
+    inventory_equipment = state.get('inventoryEquipmentCapability')
+    if isinstance(inventory_equipment, dict):
+        log['inventoryEquipmentCapability'] = inventory_equipment
     if log['available'] and any(not row['meetsDeclaredTiming'] for row in log['nativeSamplingWindows']):
         improvements.append({'area': 'sampling', 'trigger': 'declared-native-window-timing-missed',
                              'suggestion': 'Use the source-clock span and largest gap to review sampling cadence.'})

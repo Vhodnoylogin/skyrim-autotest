@@ -55,11 +55,10 @@ def main(argv=None):
             from importlib.resources import files
             examples = files("skyrim_autotest").joinpath("examples")
             for file in examples.iterdir():
-                if file.name.endswith(".json"):
-                    if options.edition == 'se':
-                        continue
-                    with (directory / file.name).open("x", encoding="utf-8") as stream:
-                        stream.write(file.read_text(encoding="utf-8"))
+                if not file.name.endswith(".json") or file.name.startswith('se-') != (options.edition == 'se'):
+                    continue
+                with (directory / file.name).open("x", encoding="utf-8") as stream:
+                    stream.write(file.read_text(encoding="utf-8"))
             if options.edition == 'se':
                 with (directory / 'se-world-smoke.json').open('x', encoding='utf-8') as stream:
                     json.dump({'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [

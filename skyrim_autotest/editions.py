@@ -74,6 +74,9 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
         if any(step.get('tool') == 'platform' and step.get('args', {}).get('request', {}).get('domain') == SE_GAMEPLAY
                for step in steps):
             raise ValueError('The se-gameplay domain requires the Skyrim SE target')
+        if any(step.get('tool') == 'platform' and step.get('args', {}).get('request', {}).get('inventoryEquipment') is True
+               for step in steps):
+            raise ValueError('Native Inventory equipment observation requires the Skyrim SE target')
         if scenario.get('kind') == 'vr-mobility-probe' and (driver_backend, input_backend) != ('file', 'driver'):
             raise ValueError('Mobility probe requires the physical file adapter')
     if any(step.get('tool') == 'native14' for step in steps):

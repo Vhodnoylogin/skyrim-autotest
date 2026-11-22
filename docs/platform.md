@@ -242,6 +242,35 @@ quantity change in the same open, paused Inventory. An unexpected selection,
 layout change, missing receipt or wrong quantity leaves the outcome for review.
 This route needs its exact movie and provider qualified on SE before use.
 
+With the equipment-aware Inventory provider in SE, request one ordinary
+equip or unequip from the already selected row through `input.perform`.
+
+```json
+{"domain":"se-gameplay","action":"inventory-equip-selected","actionId":"equip-dagger","itemFormId":"0x0001397E","skyUi":true}
+```
+
+Use `inventory-unequip-selected` with a different action ID for the reverse
+transition. `skyUi:true` uses physical Enter with the verified SkyUI item-list
+focus and row. For a stock Inventory scenario select the row separately and
+omit `skyUi` to use the current Menu Mode Accept binding. Qualify each movie
+and binding in its own test profile.
+
+The action requires a single copy of a weapon or armor and the opposite actual
+worn state. It verifies the same game, endpoint, world and menu cell. After one
+key press and release it checks the exact unchanged count and the native worn
+flag while the menu is paused. A weapon also needs matching engine hand evidence.
+`equipment.observedHands` records observed sides without assigning a hand in
+the request. For armor the evidence establishes worn state. Biped slots require
+their own observation. An unknown action outcome remains recorded and blocks
+replay.
+
+To observe the same facts independently use `menu.read` with `inventorySelection:true`,
+`inventoryEquipment:true` and `itemFormId` for `InventoryMenu`. The read-only data
+is under `menu.item.equipment`. The capability gate verifies the owned
+DevBench schema before the scenario begins. The example
+[SE SkyUI equipment scenario](../skyrim_autotest/examples/se-inventory-equipment.scenario.json)
+also closes Inventory and corroborates equipment in the resumed game world.
+
 An SE attack can request `requireEngineHit:true` to collect a matching
 [native hit witness](devbench-136-engine-hit.md). The result exposes the
 observed engine event and the target's health delta separately.

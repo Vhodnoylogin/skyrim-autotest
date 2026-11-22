@@ -71,6 +71,14 @@ The ordinary `tap` retains the existing game-clock timing. A typed `tapUi`
 receipt proves queued input and release. Subsequent UI and exact inventory
 state establish the observed effect.
 
+An equipment-aware build also advertises `equipment` as a boolean on
+`inventory_menu`. Use `equipment:true` with `itemFormId` for an exact weapon
+or armor form. In the same UI task, the filtered player inventory entry
+provides the count and native `IsWorn()` result. The two hands use the actual
+equipped engine objects and return a canonical FormID or null for each side.
+The probe requires the existing player inventory and a loaded equipment
+process. The read has no equip command.
+
 For live SE qualification, record the owned gameplay state before opening
 Inventory, open it through an ordinary input binding, and identify two different
 known selected forms by navigating the real menu. Read each identity along with

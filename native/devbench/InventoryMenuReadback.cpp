@@ -268,7 +268,18 @@ std::optional<RE::FormID> RequestedItem(const json& args) {
     return id;
 }
 
-json ObserveItem(RE::FormID itemId) {
+json EquippedFormId(const RE::TESForm* equipped) {
+    if (!equipped) {
+        return nullptr;
+    }
+    const auto id = equipped->GetFormID();
+    if (!id || RE::TESForm::LookupByID(id) != equipped) {
+        throw ToolError(409, "Native equipped form identity is unavailable");
+    }
+    return FormIdText(id);
+}
+
+json ObserveItem(RE::FormID itemId, bool wantsEquipment) {
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* item = RE::TESForm::LookupByID<RE::TESBoundObject>(itemId);
     if (!player || player->GetFormID() != 0x14 || !player->GetParentCell() || !item ||
@@ -276,11 +287,35 @@ json ObserveItem(RE::FormID itemId) {
         throw ToolError(409, "Native player inventory or exact item is unavailable");
     }
 
-    const auto counts = player->GetInventoryCounts([item](RE::TESBoundObject& candidate) {
-        return &candidate == item;
-    }, true);  // Use existing inventory data only. Never initialize inventory here.
-    const auto found = counts.find(item);
-    const auto count = found == counts.end() ? 0 : found->second;
+    const auto matchesItem = [item](RE::TESBoundObject& candidate) { return &candidate == item; };
+    std::int32_t count = 0;
+    json equipment;
+    // Use existing inventory data only. Never initialize inventory here.
+    if (wantsEquipment) {
+        const auto type = item->GetFormType();
+        if (type != RE::FormType::Weapon && type != RE::FormType::Armor) {
+            throw ToolError(400, "Native equipment observations require a weapon or armor form");
+        }
+        if (!player->Get3D(false) || !player->GetActorRuntimeData().currentProcess) {
+            throw ToolError(409, "Native player equipment process is unavailable");
+        }
+        const auto items = player->GetInventory(matchesItem, true);
+        const auto found = items.find(item);
+        if (found == items.end() || !found->second.second ||
+            found->second.second->object != item || found->second.first <= 0) {
+            throw ToolError(409, "Native exact equipment inventory entry is unavailable");
+        }
+        count = found->second.first;
+        equipment = {
+            {"worn", found->second.second->IsWorn()},
+            {"rightHandFormId", EquippedFormId(player->GetEquippedObject(false))},
+            {"leftHandFormId", EquippedFormId(player->GetEquippedObject(true))}
+        };
+    } else {
+        const auto counts = player->GetInventoryCounts(matchesItem, true);
+        const auto found = counts.find(item);
+        count = found == counts.end() ? 0 : found->second;
+    }
     if (count < 0) {
         throw ToolError(409, "Native exact inventory count is invalid");
     }
@@ -290,6 +325,9 @@ json ObserveItem(RE::FormID itemId) {
     if (const auto* alchemy = item->As<RE::AlchemyItem>()) {
         result["food"] = alchemy->IsFood();
         result["poison"] = alchemy->IsPoison();
+    }
+    if (wantsEquipment) {
+        result["equipment"] = std::move(equipment);
     }
     return result;
 }
@@ -301,7 +339,15 @@ json ObserveInventory(const json& args, const ToolContext&) {
         throw ToolError(400, "Inventory navigation must be a boolean");
     }
     const bool wantsNavigation = navigationArg != args.end() && navigationArg->get<bool>();
-    return MainThread::RunAndWait([requestedItem, wantsNavigation]() -> json {
+    const auto equipmentArg = args.find("equipment");
+    if (equipmentArg != args.end() && !equipmentArg->is_boolean()) {
+        throw ToolError(400, "Inventory equipment must be a boolean");
+    }
+    const bool wantsEquipment = equipmentArg != args.end() && equipmentArg->get<bool>();
+    if (wantsEquipment && !requestedItem) {
+        throw ToolError(400, "Inventory equipment observations require itemFormId");
+    }
+    return MainThread::RunAndWait([requestedItem, wantsNavigation, wantsEquipment]() -> json {
         static std::uint64_t sampleId = 0;  // Accessed only on the UI task queue.
         auto* ui = RE::UI::GetSingleton();
         if (!ui) {
@@ -322,7 +368,7 @@ json ObserveInventory(const json& args, const ToolContext&) {
             observation["worldCellFormId"] = FormIdText(cell->GetFormID());
         }
         if (requestedItem) {
-            observation["item"] = ObserveItem(*requestedItem);
+            observation["item"] = ObserveItem(*requestedItem, wantsEquipment);
         }
         auto& inventory = observation["inventory"];
         const bool inputBlocked = !ui->IsShowingMenus() || ui->IsModalMenuOpen() ||
@@ -389,9 +435,10 @@ void Register(ToolRegistry& registry) {
     ToolDescriptor descriptor;
     descriptor.name = "inventory_menu";
     descriptor.readOnly = true;
-    descriptor.description = "Read native InventoryMenu state, control mappings, selection and optional SkyUI navigation or exact player item count in one UI task.";
+    descriptor.description = "Read native InventoryMenu state, control mappings, selection and optional SkyUI navigation, exact player item count or equipment in one UI task.";
     descriptor.inputSchema = {{"type", "object"}, {"properties", {{"itemFormId", {{"type", "string"}}},
-                                                                 {"navigation", {{"type", "boolean"}}}}}};
+                                                                 {"navigation", {{"type", "boolean"}}},
+                                                                 {"equipment", {{"type", "boolean"}}}}}};
     registry.Register(std::move(descriptor), &ObserveInventory);
 }
 }

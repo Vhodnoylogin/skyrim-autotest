@@ -84,6 +84,15 @@ def main():
                                           'config-check', '--scenario', str(config.with_name('startup.json'))])
     verify('portable-empty-status',[sys.executable,str(portable/'run.py'),'--config',str(config),'status'])
     verify('portable-se-init',[sys.executable,str(portable/'run.py'),'init','--edition','se','--directory',str(work/'seconfig')])
+    se_config = work / 'seconfig' / 'config.json'
+    se_value = json.loads(se_config.read_text(encoding='utf-8'))
+    for key in ('runtime', 'mo2', 'game', 'mods', 'profiles', 'overwrite', 'bridge_token', 'skse_logs'):
+        se_value[key] = str(work / 'se-environment' / key)
+    se_value['se_new_game_ui'] = True
+    se_config.write_text(json.dumps(se_value), encoding='utf-8')
+    verify('portable-se-inventory-equipment-scenario',
+           [sys.executable, str(portable/'run.py'), '--config', str(se_config), 'config-check',
+            '--scenario', str(se_config.with_name('se-inventory-equipment.scenario.json'))])
     kit = work / 'agent-kit'
     with zipfile.ZipFile(next(dist.glob('*-agent-kit.zip'))) as archive:
         archive.extractall(kit)

@@ -1,4 +1,5 @@
 """Read live provider contracts before test fixture/input mutations."""
+import copy
 import time
 
 
@@ -84,6 +85,143 @@ def qualify_declared_capabilities(session):
         require_npc_identity(session, time.monotonic() + 7, stage='before-scenario')
     except CapabilityError as error:
         raise Blocked(str(error)) from error
+
+
+def _inventory_equipment_requests(scenario):
+    from .se_gameplay import INVENTORY_EQUIPMENT_ACTIONS
+
+    requested = set()
+    for section in ('steps', 'postSteps'):
+        for step in scenario.get(section, []):
+            if step.get('tool') != 'platform':
+                continue
+            args = step.get('args', {})
+            operation, request = args.get('operation'), args.get('request', {})
+            action = request.get('action')
+            if (operation == 'input.perform' and request.get('domain') == 'se-gameplay'
+                    and action in INVENTORY_EQUIPMENT_ACTIONS):
+                requested.add(action)
+            elif (operation == 'menu.read' and request.get('menu') == 'InventoryMenu'
+                  and request.get('inventoryEquipment') is True):
+                requested.add('inventory-equipment-read')
+    return requested
+
+
+def _inventory_equipment_schema(registry, require_input):
+    """Return bounded evidence and an explicit diagnosis for the exact registry."""
+    from .restart_budget import digest
+
+    rows = registry.get('tools') if isinstance(registry, dict) else None
+    if not isinstance(rows, list):
+        return {'outcome': 'invalid-registry'}
+    tools = {}
+    for name in (('inventory_menu', 'input') if require_input else ('inventory_menu',)):
+        found = [row for row in rows if isinstance(row, dict) and isinstance(row.get('name'), str)
+                 and row['name'].casefold() == name]
+        if len(found) != 1:
+            return {'outcome': 'ambiguous-registration' if found else 'tool-not-registered', 'tool': name}
+        descriptor = found[0]
+        schema = descriptor.get('inputSchema')
+        fields = schema.get('properties') if isinstance(schema, dict) and schema.get('type') == 'object' else None
+        mismatches = []
+        if descriptor['name'] != name:
+            mismatches.append('name')
+        if not isinstance(fields, dict):
+            mismatches.append('inputSchema')
+        elif name == 'inventory_menu':
+            equipment, item_id = fields.get('equipment'), fields.get('itemFormId')
+            if (not isinstance(equipment, dict) or equipment.get('type') != 'boolean'
+                    or equipment.get('const', True) is not True or ('enum' in equipment and
+                        (not isinstance(equipment['enum'], list) or not any(v is True for v in equipment['enum'])))):
+                mismatches.append('equipment')
+            if not isinstance(item_id, dict) or item_id.get('type') != 'string':
+                mismatches.append('itemFormId')
+        else:
+            action = fields.get('action')
+            if (not isinstance(action, dict) or action.get('type') != 'string'
+                    or not isinstance(action.get('enum'), list) or 'tapUi' not in action['enum']
+                    or action.get('const', 'tapUi') != 'tapUi'):
+                mismatches.append('action.tapUi')
+        version = descriptor.get('schemaVersion')
+        if name == 'inventory_menu':
+            if descriptor.get('readOnly') is not True:
+                mismatches.append('readOnly')
+            if 'schemaVersion' in descriptor and (type(version) is not int or version != 1):
+                mismatches.append('schemaVersion')
+        elif descriptor.get('readOnly', False) is not False:
+            mismatches.append('readOnly')
+        if mismatches:
+            return {'outcome': 'incompatible-schema', 'tool': name, 'mismatchedFields': mismatches}
+        tools[name] = {'inputSchemaSha256': digest(schema)}
+        if name == 'inventory_menu':
+            tools[name].update(readOnly=True, advertisedSchemaVersion=version)
+        else:
+            tools[name]['action'] = 'tapUi'
+    return {'outcome': 'schema-compatible', 'tools': tools}
+
+
+def qualify_inventory_equipment(session, scenario):
+    """Check the owned registry before any scenario step relying on native equip UI."""
+    requested = _inventory_equipment_requests(scenario)
+    if not requested:
+        return
+
+    from .fixture_actors import _owned
+    from .platform import Backend
+    from .runner import Blocked, HTTPResponseError, request
+    from .se_gameplay import INVENTORY_EQUIPMENT_ACTIONS
+
+    session.phase('qualify-inventory-equipment', 8)
+    backend = Backend(session, time.monotonic() + 7)
+    state = session.state
+    game, port = copy.deepcopy(state.get('game')), state.get('port')
+    generation = state.get('ownedWorldGeneration')
+    run_id = state.get('id')
+    evidence = {'schemaVersion': 1, 'stage': 'before-scenario', 'runId': run_id, 'game': game,
+                'port': port, 'worldGeneration': generation, 'requested': sorted(requested)}
+    outcome = 'owned-world-unverified'
+    try:
+        if (state.get('configuration', {}).get('game_edition') != 'se'
+                or type(port) is not int or not 0 < port <= 65535):
+            raise CapabilityError('Inventory equipment qualification requires the owned SE endpoint')
+        _owned(backend, game)
+        outcome = 'registry-unavailable'
+        registry = request(port, 'api/tools', timeout=min(3, backend.remaining()))
+        outcome = 'endpoint-identity-unverified'
+        health = request(port, 'api/health', timeout=min(3, backend.remaining()))
+        if (not isinstance(health, dict) or health.get('ok') is not True or type(health.get('pid')) is not int
+                or health['pid'] != game['pid'] or type(health.get('port')) is not int or health['port'] != port
+                or health.get('vr') is not False or health.get('exe') != 'SkyrimSE.exe'
+                or state.get('port') != port or state.get('ownedWorldGeneration') != generation
+                or state.get('id') != run_id):
+            raise CapabilityError('Inventory equipment registry lost the exact owned SE endpoint or world')
+        outcome = 'owned-world-unverified'
+        _owned(backend, game)
+        if state.get('port') != port or state.get('ownedWorldGeneration') != generation or state.get('id') != run_id:
+            raise CapabilityError('Inventory equipment world changed during discovery')
+        outcome = 'invalid-registry'
+        evidence.update(_inventory_equipment_schema(registry, bool(requested & INVENTORY_EQUIPMENT_ACTIONS)))
+        version = health.get('version')
+        if isinstance(version, str) and 0 < len(version) <= 128 and version.isprintable():
+            evidence['devbenchVersion'] = version
+        backend.remaining()
+    except (Blocked, HTTPResponseError, OSError, ValueError) as error:
+        evidence.update(outcome='deadline-exceeded' if isinstance(error, TimeoutError) else outcome,
+                        exceptionType=type(error).__name__)
+        if isinstance(error, HTTPResponseError):
+            evidence.update(httpStatus=error.status, route=error.route)
+        error_cause = error
+    else:
+        error_cause = None
+
+    state['inventoryEquipmentCapability'] = evidence
+    session.save()
+    session.log('inventory-equipment-capability', **evidence)
+    if evidence['outcome'] != 'schema-compatible':
+        tool = evidence.get('tool', 'registry')
+        fields = evidence.get('mismatchedFields', ())
+        suffix = f" ({', '.join(fields)})" if fields else ''
+        raise Blocked(f'DevBench inventory equipment {tool}: {evidence["outcome"]}{suffix}') from error_cause
 
 
 def validate_menu_shutdown_descriptor(descriptor):

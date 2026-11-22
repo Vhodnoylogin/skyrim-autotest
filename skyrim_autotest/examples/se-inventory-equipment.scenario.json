@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "name": "SE SkyUI Inventory equip and unequip qualification",
+  "cell": "QASmoke",
+  "startMode": "new-game",
+  "steps": [
+    {
+      "name": "Resolve the vanilla iron dagger in this load order",
+      "tool": "platform",
+      "args": {"operation": "world.read", "request": {
+        "observation": "form.identity", "form": {"plugin": "Skyrim.esm", "localId": "01397E", "type": "WEAP"}
+      }},
+      "assert": [{"path": "form.runtimeId", "equals": "0x0001397E"}]
+    },
+    {
+      "name": "Seed exactly one iron dagger in the disposable player inventory",
+      "tool": "platform",
+      "args": {"operation": "object.perform", "request": {
+        "action": "set_fixture_inventory_quantity", "owner": "player", "quantityItems": 1,
+        "item": {"plugin": "Skyrim.esm", "localId": "01397E", "type": "WEAP"}
+      }},
+      "assert": [{"path": "inventory.quantity.items", "equals": 1}]
+    },
+    {
+      "name": "Open the real paused Inventory menu",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-open", "nativeUi": true, "actionId": "open-for-equip"
+      }},
+      "assert": [{"path": "inventory.open", "equals": true}, {"path": "inventory.paused", "equals": true}]
+    },
+    {
+      "name": "Navigate to the enabled iron dagger row in SkyUI Weapons",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-navigate-skyui", "actionId": "select-dagger-for-equip",
+        "itemFormId": "0x0001397E", "categoryFlag": 2, "maxInputs": 24
+      }},
+      "assert": [{"path": "afterObservation.menu.selection.formId", "equals": "0x0001397E"}]
+    },
+    {
+      "name": "Equip the selected dagger and observe its actual equipped hand",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-equip-selected", "actionId": "equip-dagger",
+        "itemFormId": "0x0001397E", "skyUi": true
+      }},
+      "assert": [
+        {"path": "equipment.mechanism", "equals": "inventory-ui"},
+        {"path": "equipment.runtimeId", "equals": "0x0001397E"},
+        {"path": "equipment.equipped", "equals": true},
+        {"path": "equipment.observedHands.0", "exists": true},
+        {"path": "equipment.itemCount", "equals": 1}
+      ]
+    },
+    {
+      "name": "Close Inventory and return to gameplay",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-close", "nativeUi": true, "actionId": "close-after-equip"
+      }},
+      "assert": [{"path": "inventory.open", "equals": false}, {"path": "inventory.paused", "equals": false}]
+    },
+    {
+      "name": "Corroborate equipment in the resumed world",
+      "tool": "platform",
+      "args": {"operation": "world.read", "request": {
+        "domain": "se-gameplay", "observation": "snapshot",
+        "item": {"plugin": "Skyrim.esm", "localId": "01397E", "type": "WEAP"}
+      }},
+      "assert": [{"path": "item.equipped", "equals": true}, {"path": "item.quantityItems", "equals": 1}]
+    },
+    {
+      "name": "Reopen Inventory for unequip",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-open", "nativeUi": true, "actionId": "open-for-unequip"
+      }},
+      "assert": [{"path": "inventory.open", "equals": true}]
+    },
+    {
+      "name": "Select the same dagger again",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-navigate-skyui", "actionId": "select-dagger-for-unequip",
+        "itemFormId": "0x0001397E", "categoryFlag": 2, "maxInputs": 24
+      }},
+      "assert": [{"path": "afterObservation.menu.selection.formId", "equals": "0x0001397E"}]
+    },
+    {
+      "name": "Unequip the dagger while retaining the inventory copy",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-unequip-selected", "actionId": "unequip-dagger",
+        "itemFormId": "0x0001397E", "skyUi": true
+      }},
+      "assert": [
+        {"path": "equipment.mechanism", "equals": "inventory-ui"},
+        {"path": "equipment.equipped", "equals": false},
+        {"path": "equipment.observedHands", "equals": []},
+        {"path": "equipment.itemCount", "equals": 1}
+      ]
+    },
+    {
+      "name": "Close Inventory after unequip",
+      "tool": "platform",
+      "args": {"operation": "input.perform", "request": {
+        "domain": "se-gameplay", "action": "inventory-close", "nativeUi": true, "actionId": "close-after-unequip"
+      }},
+      "assert": [{"path": "inventory.open", "equals": false}]
+    },
+    {
+      "name": "Corroborate unequip in the resumed world",
+      "tool": "platform",
+      "args": {"operation": "world.read", "request": {
+        "domain": "se-gameplay", "observation": "snapshot",
+        "item": {"plugin": "Skyrim.esm", "localId": "01397E", "type": "WEAP"}
+      }},
+      "assert": [{"path": "item.equipped", "equals": false}, {"path": "item.quantityItems", "equals": 1}]
+    }
+  ]
+}

@@ -197,4 +197,5 @@ class EditionTests(unittest.TestCase):
         value = json.loads((dest / 'config.json').read_text())
         self.assertEqual(value['game_edition'], 'se')
         self.assertNotIn('openvr_paths', value)
-        self.assertEqual(sorted(p.name for p in dest.glob('*.json')), ['config.json', 'se-world-smoke.json'])
+        self.assertEqual(sorted(p.name for p in dest.glob('*.json')),
+                         ['config.json', 'se-inventory-equipment.scenario.json', 'se-world-smoke.json'])

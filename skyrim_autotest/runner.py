@@ -1677,7 +1677,7 @@ class Session:
         result.update((key, self.state[key]) for key in (
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
-            'inspectDependencyAdmission', 'inspectDependencyFailure', 'executionStages', 'manualRecovery',
+            'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
             'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired')
             if key in self.state)
         if outcomes is not None:
@@ -2140,8 +2140,9 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             run_outcomes.start(session, 'readiness')
             prepare_gameplay(session, scenario)
             run_outcomes.start(session, 'qualification')
-            from .api_contract import qualify_declared_capabilities
+            from .api_contract import qualify_declared_capabilities, qualify_inventory_equipment
             qualify_declared_capabilities(session)
+            qualify_inventory_equipment(session, scenario)
             from .game_wait import qualify_scenario as qualify_game_wait
             qualify_game_wait(session, scenario)
             from .engine_hit_witness import qualify_scenario as qualify_engine_hit

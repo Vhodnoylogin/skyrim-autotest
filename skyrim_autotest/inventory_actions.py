@@ -1,4 +1,4 @@
-"""Witnessed Inventory transitions and consumption over ordinary native UI input."""
+"""Witnessed Inventory actions over ordinary native UI input."""
 
 import copy
 
@@ -8,14 +8,14 @@ from .se_gameplay import _guard, _keyboard_capabilities, _ready, _require_neutra
 
 
 def _world(state):
-    return state.get('id'), state.get('game'), state.get('ownedWorldGeneration')
+    return state.get('id'), state.get('game'), state.get('ownedWorldGeneration'), state.get('port')
 
 
-def _sample(backend, item_id, world, previous_id=0, *, navigation=False):
+def _sample(backend, item_id, world, previous_id=0, *, navigation=False, equipment=False):
     _guard(backend)
     if _world(backend.s.state) != world:
         raise ValueError('Owned Inventory world changed')
-    observation = read_inventory_menu(backend, item_id, navigation=navigation)
+    observation = read_inventory_menu(backend, item_id, navigation=navigation, equipment=equipment)
     menu = observation['menu']
     if _world(backend.s.state) != world or menu.get('sampleId', 0) <= previous_id:
         raise ValueError('Fresh Inventory observation in the same owned world required')
@@ -30,6 +30,10 @@ def _selected(menu, item_id, *, sky_ui=False):
     item = menu['item']
     if item['formType'] != 'ALCH' or item['poison'] is not False or item['count'] < 1:
         raise ValueError('Inventory activation requires a present non-poison alchemy item')
+    return _activation_binding(menu, item_id, sky_ui)
+
+
+def _activation_binding(menu, item_id, sky_ui):
     if menu['selection'] != {'status': 'selected', 'formId': item_id}:
         raise ValueError('Actual selected Inventory item differs from the exact requested form')
     if sky_ui:
@@ -67,7 +71,7 @@ def _native_input(backend, world, keyboard, scancode):
 def _record_intent(backend, request, world, actions, keyboard, before, binding):
     native_input = _native_input(backend, world, keyboard, binding['scancode'])
     attempt = {'status': 'intent', 'request': request, 'game': world[1], 'worldGeneration': world[2],
-               'before': before, 'input': native_input}
+               'port': world[3], 'before': before, 'input': native_input}
     actions[request['actionId']] = attempt
     backend.s.save()
     return attempt
@@ -123,6 +127,60 @@ def consume_selected(backend, request):
               'beforeObservation': current, 'afterObservation': after, 'inputReceipt': receipt}
     if sky_ui:
         result['inventory']['activation'] = 'skyui-pc-enter'
+    attempt.update(status='completed', result=result)
+    backend.s.save()
+    return result
+
+
+def _equipment_state(menu, item_id, cell, form_type=None):
+    if (not cell or menu.get('worldCellFormId') != cell or menu.get('pausesGame') is not True):
+        raise ValueError('Equipment requires a paused Inventory in the same owned gameplay cell')
+    item = menu['item']
+    if item['count'] != 1 or (form_type is not None and item['formType'] != form_type):
+        raise ValueError('Equipment requires the same form type and exactly one inventory copy')
+    readback = item['equipment']
+    return readback['worn'], [hand for hand in ('right', 'left') if readback[hand + 'HandFormId'] == item_id]
+
+
+def change_selected_equipment(backend, request):
+    world, actions, keyboard = _begin(backend, request)
+    item_id = request['itemFormId']
+    sky_ui = request.get('skyUi', False)
+    want_worn = request['action'] == 'inventory-equip-selected'
+    before = _sample(backend, item_id, world, navigation=sky_ui, equipment=True)
+    menu = before['menu']
+    cell = menu.get('worldCellFormId')
+    form_type = menu['item']['formType']
+    worn, hands = _equipment_state(menu, item_id, cell)
+    if worn is want_worn or (form_type == 'WEAP' and worn != bool(hands)):
+        raise ValueError('Equipment action requires the opposite verified worn and hand state')
+    binding = _activation_binding(menu, item_id, sky_ui)
+    attempt = _record_intent(backend, request, world, actions, keyboard, before, binding)
+    current = _sample(backend, item_id, world, menu['sampleId'], navigation=sky_ui, equipment=True)
+    current_menu = current['menu']
+    _equipment_state(current_menu, item_id, cell, form_type)
+    if (current_menu['item'] != menu['item'] or _activation_binding(current_menu, item_id, sky_ui) != binding
+            or sky_ui and current_menu['navigation'] != menu['navigation']):
+        raise ValueError('Inventory selection, mapping or equipment evidence changed before input')
+
+    receipt = _dispatch(backend, request, attempt['input'], current)
+    attempt['inputReceipt'] = receipt
+    backend.s.save()
+    sample_id = current_menu['sampleId']
+    while True:
+        after = _sample(backend, item_id, world, sample_id, equipment=True)
+        observed = after['menu']
+        worn, hands = _equipment_state(observed, item_id, cell, form_type)
+        if worn is want_worn and (form_type != 'WEAP' or bool(hands) is want_worn):
+            break
+        sample_id = observed['sampleId']
+        backend.pause(.1)
+
+    result = {'gameplay': {'completed': True, 'action': request['action']},
+              'equipment': {'equipped': worn, 'runtimeId': item_id, 'formType': form_type, 'itemCount': 1,
+                            'observedHands': hands, 'mechanism': 'inventory-ui', 'menuSelectionProven': True,
+                            'activation': 'skyui-pc-enter' if sky_ui else 'menu-mode-accept'},
+              'beforeObservation': current, 'afterObservation': after, 'inputReceipt': receipt}
     attempt.update(status='completed', result=result)
     backend.s.save()
     return result

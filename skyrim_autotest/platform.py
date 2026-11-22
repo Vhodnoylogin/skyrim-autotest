@@ -57,7 +57,7 @@ def validate(args):
     if operation == 'menu.read':
         if req:
             name = req.get('menu')
-            if (set(req) - {'menu', 'inventorySelection', 'itemFormId', 'navigation'}
+            if (set(req) - {'menu', 'inventorySelection', 'itemFormId', 'navigation', 'inventoryEquipment'}
                     or not isinstance(name, str) or not 1 <= len(name) <= 128
                     or name != name.strip() or not name.isprintable()):
                 raise ValueError('Named menu read requires one exact menu name')
@@ -69,6 +69,9 @@ def validate(args):
                 inventory_item_id(req['itemFormId'])
             if 'navigation' in req and (req.get('inventorySelection') is not True or req['navigation'] is not True):
                 raise ValueError('SkyUI navigation requires the native InventoryMenu read and navigation:true')
+            if 'inventoryEquipment' in req and (req['inventoryEquipment'] is not True or
+                                                req.get('inventorySelection') is not True or 'itemFormId' not in req):
+                raise ValueError('Inventory equipment observation requires inventoryEquipment:true and an exact itemFormId')
         return
     from . import frame_progress
     if frame_progress.validate(operation, req): return
@@ -975,7 +978,12 @@ def execute(session, args, deadline):
         if not req:
             return backend.call('menu', {'action': 'list'})
         if req.get('inventorySelection'):
-            return read_inventory_menu(backend, req.get('itemFormId'), navigation=req.get('navigation', False))
+            equipment = req.get('inventoryEquipment', False)
+            if equipment:
+                from .se_gameplay import _guard
+                _guard(backend)
+            return read_inventory_menu(backend, req.get('itemFormId'), navigation=req.get('navigation', False),
+                                       equipment=equipment)
         return _read_named_menu(backend, req['menu'])
     if op == 'controller.perform': return backend.controller(req)
     return backend.mutate(req)
@@ -1017,10 +1025,13 @@ def _inventory_binding(binding, event, context):
     return binding
 
 
-def read_inventory_menu(backend, item_id=None, *, navigation=False):
+def read_inventory_menu(backend, item_id=None, *, navigation=False, equipment=False):
     args = {'itemFormId': item_id} if item_id is not None else {}
     if navigation:
         args['navigation'] = True
+    if equipment:
+        inventory_item_id(item_id)
+        args['equipment'] = True
     raw = backend.call('inventory_menu', args)
     if (not isinstance(raw, dict) or raw.get('contract') != 'devbench.inventory_menu'
             or type(raw.get('schemaVersion')) is not int or raw['schemaVersion'] != 1
@@ -1064,6 +1075,15 @@ def read_inventory_menu(backend, item_id=None, *, navigation=False):
         if item['formType'] == 'ALCH' and (type(item.get('food')) is not bool or type(item.get('poison')) is not bool
                                            or (item['food'] and item['poison'])):
             raise ValueError('Exact native alchemy food/poison classification unavailable')
+        if equipment:
+            readback = item.get('equipment')
+            if (item['formType'] not in ('WEAP', 'ARMO') or not isinstance(readback, dict)
+                    or set(readback) != {'worn', 'rightHandFormId', 'leftHandFormId'}
+                    or type(readback['worn']) is not bool):
+                raise ValueError('Exact native weapon or armor equipment observation unavailable')
+            for slot in ('rightHandFormId', 'leftHandFormId'):
+                if readback[slot] is not None:
+                    inventory_item_id(readback[slot])
         menu['item'] = item
     if not opened:
         if selection != {'status': 'closed'} or any(flag in inventory for flag in flags):

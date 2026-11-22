@@ -1,7 +1,7 @@
 """Bounded SE gameplay over native input, with separate witnessed fixtures.
 
 Input acknowledgements are retained separately from actual game observations.
-Equipment uses an explicit native Papyrus operation; it is not menu navigation.
+Native Papyrus equipment and ordinary Inventory input have separate receipts.
 All fixture tags expire on a load, even if the game later reuses their FormIDs.
 """
 from __future__ import annotations
@@ -15,10 +15,12 @@ from .actor_domain import bounded, form, returned_form
 from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block_gameplay
 
 DOMAIN = 'se-gameplay'
+INVENTORY_EQUIPMENT_ACTIONS = frozenset(('inventory-equip-selected', 'inventory-unequip-selected'))
+INVENTORY_ACTIVATIONS = INVENTORY_EQUIPMENT_ACTIONS | {'inventory-consume-selected'}
 ACTIONS = frozenset(('move', 'inventory-open', 'inventory-close', 'pickup', 'equip',
-                     'inventory-consume-selected', 'inventory-navigate-skyui', 'unequip', 'weapon-draw',
+                     'inventory-navigate-skyui', 'unequip', 'weapon-draw',
                      'weapon-sheathe', 'attack',
-                     'create-pickup-fixture', 'create-combat-fixture'))
+                     'create-pickup-fixture', 'create-combat-fixture')) | INVENTORY_ACTIVATIONS
 FIXTURES = frozenset(('create-pickup-fixture', 'create-combat-fixture'))
 INVENTORY_TRANSITIONS = frozenset(('inventory-open', 'inventory-close'))
 INPUT_CONTRACT = {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}}
@@ -55,21 +57,22 @@ def validate(operation, request):
         raise ValueError('Unsupported SE gameplay operation/action')
     fields = {
         'move': {'direction', 'durationSeconds'},
-        'inventory-consume-selected': {'itemFormId', 'actionId'},
         'inventory-navigate-skyui': {'itemFormId', 'actionId', 'categoryFlag', 'maxInputs'},
         'pickup': {'referenceTag'}, 'equip': {'referenceTag', 'mechanism'},
         'unequip': {'referenceTag', 'mechanism'}, 'attack': {'actorTag', 'durationSeconds'},
         'create-pickup-fixture': {'referenceTag', 'item', 'distanceGameUnits'},
         'create-combat-fixture': {'actorTag', 'base', 'distanceGameUnits'},
     }.get(action, set())
+    if action in INVENTORY_ACTIVATIONS:
+        fields = {'itemFormId', 'actionId'}
+        if 'skyUi' in request:
+            if request['skyUi'] is not True:
+                raise ValueError('SkyUI activation requires skyUi:true')
+            fields.add('skyUi')
     if action in INVENTORY_TRANSITIONS and 'nativeUi' in request:
         if request['nativeUi'] is not True:
             raise ValueError('Native Inventory transition requires nativeUi:true')
         fields = {'nativeUi', 'actionId'}
-    if action == 'inventory-consume-selected' and 'skyUi' in request:
-        if request['skyUi'] is not True:
-            raise ValueError('SkyUI consumption requires skyUi:true')
-        fields.add('skyUi')
     if action == 'attack' and 'requireEngineHit' in request:
         if request['requireEngineHit'] is not True:
             raise ValueError('Engine hit confirmation requires requireEngineHit:true')
@@ -84,7 +87,7 @@ def validate(operation, request):
     if action == 'attack': bounded(request['durationSeconds'], .01, .15)
     if action in ('equip', 'unequip') and request['mechanism'] != 'papyrus-native':
         raise ValueError('Equipment requires the explicit papyrus-native mechanism')
-    if action in ('inventory-consume-selected', 'inventory-navigate-skyui'):
+    if action in INVENTORY_ACTIVATIONS or action == 'inventory-navigate-skyui':
         from .platform import inventory_item_id
         inventory_item_id(request['itemFormId'])
     if action == 'inventory-navigate-skyui':
@@ -534,6 +537,9 @@ def perform(b, request):
     if action == 'inventory-consume-selected':
         from .inventory_actions import consume_selected
         return consume_selected(b, request)
+    if action in INVENTORY_EQUIPMENT_ACTIONS:
+        from .inventory_actions import change_selected_equipment
+        return change_selected_equipment(b, request)
     if action == 'inventory-navigate-skyui':
         from .skyui_navigation import navigate
         return navigate(b, request)
