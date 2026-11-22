@@ -1935,6 +1935,8 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
             # Common launch/loading is platform work, before subject actions.
             from .bootstrap import prepare_gameplay
             prepare_gameplay(session, scenario)
+            from .api_contract import qualify_declared_capabilities
+            qualify_declared_capabilities(session)
             from .platform import initialize_controllers
             initialize_controllers(session, P.snapshot())
             scenario_started = True

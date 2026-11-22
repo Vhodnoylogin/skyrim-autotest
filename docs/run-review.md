@@ -13,6 +13,20 @@ raised an exception or stopped with a block. It omits tracebacks and error
 messages. A historical exception can have an unknown exception type, and older
 ledgers can omit explicit blocks entirely.
 
+When the frozen native policy opts into `npcPersistence`, the executor checks
+the owned DevBench registry after gameplay readiness and before scenario
+actions. A missing, ambiguous or incompatible `npc_persistence` request schema
+blocks the run at `qualify-declared-capabilities`. A persistent fixture also
+checks the current descriptor before creation. The request schema confirms
+discovery only. Persistent reference and VM identity still require actual
+readback from the created actor.
+
+`execution.devbenchCapabilities` retains the phase, check stage, outcome and
+names of incompatible fields. Older logs can contribute a `tool-not-registered`
+outcome only when the HTTP route, tool name and DevBench registry error all
+agree. The summary keeps the observed result, native exit and restoration
+independent. An arbitrary HTTP 404 remains an HTTP error.
+
 A scenario can log `scenario-gate` with `name`, `disposition`, `reasonCode` and
 Boolean `required`. The name and reason use short lowercase codes, and the
 disposition is `passed`, `failed`, `blocked` or `unavailable`. The review lists

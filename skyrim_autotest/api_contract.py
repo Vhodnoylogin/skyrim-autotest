@@ -1,4 +1,89 @@
 """Read live provider contracts before test fixture/input mutations."""
+import time
+
+
+NPC_IDENTITY_FIELDS = {'action': 'string', 'reference': 'string', 'base': 'string', 'timeoutMs': 'integer'}
+NPC_IDENTITY_OUTCOMES = frozenset({
+    'registry-unavailable', 'endpoint-identity-unverified', 'invalid-registry',
+    'tool-not-registered', 'ambiguous-registration', 'incompatible-schema', 'schema-compatible',
+})
+
+
+class CapabilityError(ValueError):
+    pass
+
+
+def npc_identity_schema(descriptor):
+    tools = descriptor.get('tools') if isinstance(descriptor, dict) else None
+    if not isinstance(tools, list):
+        return 'invalid-registry', []
+    matches = [row for row in tools if isinstance(row, dict) and row.get('name') == 'npc_persistence']
+    if len(matches) != 1:
+        return ('ambiguous-registration' if matches else 'tool-not-registered'), []
+    schema = matches[0].get('inputSchema')
+    fields = schema.get('properties') if isinstance(schema, dict) else None
+    if not isinstance(fields, dict) or schema.get('type') != 'object':
+        return 'incompatible-schema', ['inputSchema']
+    mismatches = [key for key, kind in NPC_IDENTITY_FIELDS.items()
+                  if not isinstance(fields.get(key), dict) or fields[key].get('type') != kind]
+    if 'action' not in mismatches:
+        action = fields['action']
+        choices = action.get('enum', ['identity'])
+        if not isinstance(choices, list) or 'identity' not in choices or action.get('const', 'identity') != 'identity':
+            mismatches.append('action')
+    required = schema.get('required', [])
+    if not isinstance(required, list) or any(not isinstance(key, str) or key not in NPC_IDENTITY_FIELDS for key in required):
+        mismatches.append('required')
+    return ('incompatible-schema' if mismatches else 'schema-compatible'), mismatches
+
+
+def require_npc_identity(session, deadline, *, stage):
+    """Verify the published request schema within the existing owned deadline."""
+    from . import native
+    from .runner import HTTPResponseError, request
+    game = dict(session.state.get('game') or {})
+    port = session.state['port']
+
+    def read(route):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('DevBench discovery deadline elapsed')
+        return request(port, route, timeout=min(3, remaining))
+
+    def record(outcome, fields=()):
+        session.log('devbench-capability', tool='npc_persistence', action='identity', stage=stage,
+                    outcome=outcome, mismatchedFields=list(fields))
+
+    try:
+        descriptor = read('api/tools')
+        health = read('api/health')
+    except (HTTPResponseError, OSError, ValueError) as error:
+        record('registry-unavailable')
+        raise CapabilityError('DevBench npc_persistence identity registry unavailable: ' + str(error)) from error
+    if (not isinstance(health, dict) or type(health.get('pid')) is not int or health['pid'] != game.get('pid')
+            or game != session.state.get('game') or port != session.state.get('port') or not native.alive(game)):
+        record('endpoint-identity-unverified')
+        raise CapabilityError('DevBench npc_persistence identity discovery lost the owned endpoint')
+    if time.monotonic() >= deadline:
+        record('registry-unavailable')
+        raise CapabilityError('DevBench npc_persistence identity discovery exceeded the deadline')
+    outcome, fields = npc_identity_schema(descriptor)
+    record(outcome, fields)
+    if outcome != 'schema-compatible':
+        suffix = f" ({', '.join(fields)})" if fields else ''
+        raise CapabilityError(f'DevBench npc_persistence identity capability: {outcome}{suffix}')
+
+
+def qualify_declared_capabilities(session):
+    from .native_session import settings
+    from .runner import Blocked
+    if settings(session.state.get('configuration', {})).get('npcPersistence') is not True:
+        return
+    session.phase('qualify-declared-capabilities', 8)
+    try:
+        require_npc_identity(session, time.monotonic() + 7, stage='before-scenario')
+    except CapabilityError as error:
+        raise Blocked(str(error)) from error
 
 
 def validate_menu_shutdown_descriptor(descriptor):

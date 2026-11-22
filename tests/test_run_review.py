@@ -155,6 +155,30 @@ class RunReviewTests(unittest.TestCase):
         self.assertEqual({row['area'] for row in review['improvementCandidates']}, {'transport', 'launch'})
         self.assertNotIn('private-', json.dumps(review))
 
+    def test_registry_refusal_retains_phase_without_reclassifying_the_run(self):
+        error = ('HTTP 404 api/tool/npc_persistence: '
+                 '{"code":404,"error":"unknown tool \'npc_persistence\' (not registered in this game; '
+                 'see inspect kind=registrants)"} {"Content-Type": "application/json"}')
+        refused = {'kind': 'tool-error', 'tool': 'npc_persistence',
+                   'args': {'action': 'identity', 'reference': 'private-form'}, 'error': error}
+        self.append({'kind': 'phase', 'name': 'qualify-declared-capabilities'},
+                    {'kind': 'devbench-capability', 'tool': 'npc_persistence', 'action': 'identity',
+                     'stage': 'before-scenario', 'outcome': 'incompatible-schema', 'mismatchedFields': ['base']},
+                    {'kind': 'phase', 'name': 'fixture-setup'}, refused,
+                    {**refused, 'tool': 'inspect'}, {**refused, 'error': error.replace('unknown tool', 'failed tool')},
+                    {'kind': 'exception', 'exceptionType': 'HTTPResponseError'},
+                    {'kind': 'phase', 'name': 'stop-and-restore'})
+        result = summarize({'result': 'failed', 'scenarioResult': None, 'restored': True}, self.ledger)
+        self.assertEqual(result['execution']['devbenchCapabilities'], [
+            {'phase': 'qualify-declared-capabilities', 'tool': 'npc_persistence', 'action': 'identity',
+             'stage': 'before-scenario', 'outcome': 'incompatible-schema', 'mismatchedFields': ['base']},
+            {'phase': 'fixture-setup', 'tool': 'npc_persistence', 'action': 'identity',
+             'stage': 'tool-call', 'outcome': 'tool-not-registered', 'mismatchedFields': []},
+        ])
+        self.assertEqual(result['execution']['failures'][0]['phase'], 'fixture-setup')
+        self.assertEqual((result['result'], result['scenarioResult'], result['restored']), ('failed', None, True))
+        self.assertNotIn('private-form', json.dumps(result))
+
     def test_execution_failure_retains_phase_without_trace_or_cleanup(self):
         self.append({'kind': 'phase', 'name': 'subject-measurement'},
                     {'kind': 'exception', 'exceptionType': 'RuntimeError', 'trace': 'private-result'},

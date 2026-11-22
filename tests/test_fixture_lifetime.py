@@ -77,9 +77,10 @@ class PersistentFixtureAdmissionTests(unittest.TestCase):
                  'properties': {key: {'type': kind} for key, kind in types.items()}}}
         invalid = {'name': 'npc_persistence', 'inputSchema': {'type': 'object',
                    'properties': {**valid['inputSchema']['properties'], 'reference': {'type': 'integer'}}}}
-        cases = [(True, [], False), (True, [invalid], False), (True, [valid, valid], False),
-                 (True, [valid], True), (False, [], True)]
-        for persistent, tools, admitted in cases:
+        cases = [(True, [], 41, 'tool-not-registered'), (True, [invalid], 41, 'incompatible-schema'),
+                 (True, [valid, valid], 41, 'ambiguous-registration'), (True, [valid], 42, 'owned endpoint'),
+                 (True, [valid], 41, None), (False, [], 41, None)]
+        for persistent, tools, pid, refusal in cases:
             with self.subTest(persistent=persistent, tools=tools):
                 session = Mock()
                 session.state = {'id': 'current-run', 'port': 8920, 'game': {'pid': 41}, 'configuration': {
@@ -90,20 +91,43 @@ class PersistentFixtureAdmissionTests(unittest.TestCase):
                 request = {'tag': 'wolf', 'base': base, 'forwardGameUnits': 100, 'rightGameUnits': 0,
                            'persistentForOwnedSave': persistent}
                 with (patch.object(fixture_actors, '_owned'),
+                      patch.object(fixture_actors.native, 'alive', return_value=True),
                       patch.object(fixture_actors, '_qualify', side_effect=RuntimeError('fixture metadata reached')),
                       patch.object(fixture_actors, '_native_call') as mutation,
-                      patch.object(runner, 'request', return_value={'tools': tools}) as registry):
-                    error = RuntimeError if admitted else fixture_actors.BindingError
-                    message = 'fixture metadata reached' if admitted else 'npc_persistence.*identity'
+                      patch.object(runner, 'request', side_effect=[{'tools': tools}, {'pid': pid}]) as registry):
+                    error = fixture_actors.BindingError if refusal else RuntimeError
+                    message = refusal or 'fixture metadata reached'
                     with self.assertRaisesRegex(error, message):
                         fixture_actors.create(session, request, time.monotonic() + 10, policy)
                 if persistent:
-                    registry.assert_called_once_with(8920, 'api/tools', timeout=3)
+                    self.assertEqual([call.args for call in registry.call_args_list],
+                                     [(8920, 'api/tools'), (8920, 'api/health')])
                 else:
                     registry.assert_not_called()
                 mutation.assert_not_called()
                 session.save.assert_not_called()
                 self.assertFalse(session.state.get('interactiveActorFixtures'))
+
+    def test_declared_persistence_blocks_at_common_gate_before_first_fixture(self):
+        from skyrim_autotest.api_contract import NPC_IDENTITY_FIELDS, qualify_declared_capabilities
+        session = Mock()
+        session.state = {'port': 8920, 'game': {'pid': 41}, 'configuration': {'interactive_session': {}}}
+        fields = {key: {'type': kind} for key, kind in NPC_IDENTITY_FIELDS.items()}
+        fields['action']['enum'] = ['read', 'bind']
+        old_schema = {'name': 'npc_persistence', 'inputSchema': {'type': 'object', 'properties': fields}}
+        with (patch.object(fixture_actors.native, 'alive', return_value=True),
+              patch.object(runner, 'request', side_effect=[{'tools': [old_schema]}, {'pid': 41}]) as registry):
+            qualify_declared_capabilities(session)
+            registry.assert_not_called()
+            session.phase.assert_not_called()
+            session.state['configuration']['interactive_session']['npcPersistence'] = True
+            with self.assertRaisesRegex(runner.Blocked, 'incompatible-schema.*action'):
+                qualify_declared_capabilities(session)
+        session.phase.assert_called_once_with('qualify-declared-capabilities', 8)
+        session.log.assert_called_once_with('devbench-capability', tool='npc_persistence', action='identity',
+                                            stage='before-scenario', outcome='incompatible-schema',
+                                            mismatchedFields=['action'])
+        session.tool.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

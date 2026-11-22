@@ -15,7 +15,7 @@ import uuid
 
 from .native_session import settings as native_settings
 from . import actor_domain, native
-from .api_contract import validate_description
+from .api_contract import CapabilityError, require_npc_identity, validate_description
 from .interactive_bindings import BindingError, _native_call, bounded_deadline, frozen_policy, validate
 from .platform import Backend
 from .readiness_state import gameplay_ready
@@ -207,21 +207,10 @@ def _pose(backend, ref):
 
 
 def _qualify_persistent_identity(backend):
-    from .runner import request
-    descriptor = request(backend.s.state["port"], "api/tools", timeout=min(3, backend.remaining()))
-    backend.remaining()
-    tools = descriptor.get("tools") if isinstance(descriptor, dict) else None
-    rows = [row for row in tools if isinstance(row, dict) and row.get("name") == "npc_persistence"] \
-        if isinstance(tools, list) else []
-    schema = rows[0].get("inputSchema") if len(rows) == 1 else None
-    fields = schema.get("properties") if isinstance(schema, dict) else None
-    expected = {"action": "string", "reference": "string", "base": "string", "timeoutMs": "integer"}
-    if (not isinstance(fields, dict) or schema.get("type") != "object" or
-            any(not isinstance(fields.get(key), dict) or fields[key].get("type") != kind
-                for key, kind in expected.items())):
-        raise BindingError("Live npc_persistence identity descriptor is missing, ambiguous or incompatible")
-    backend.s.log("interactive-fixture-persistence-api-qualified", tool="npc_persistence", action="identity",
-                  basis="Current DevBench tool registry request schema")
+    try:
+        require_npc_identity(backend.s, backend.end, stage='before-fixture-creation')
+    except CapabilityError as error:
+        raise BindingError(str(error)) from error
 
 
 def _persistent_identity(backend, spec, observation, expected=None):

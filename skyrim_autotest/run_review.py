@@ -8,6 +8,7 @@ import re
 import sys
 
 from .actor_domain import form
+from .api_contract import NPC_IDENTITY_FIELDS, NPC_IDENTITY_OUTCOMES
 from .exit_projection import terminal_exit_observation
 from .collected_fault import collected_game_faults
 from .readiness_reads import _abandoned_timeout
@@ -101,6 +102,38 @@ def native_papyrus_refusal(args, result):
             and isinstance(reason, str) and len(reason) <= 96 and SCENARIO_GATE_CODE.fullmatch(reason)):
         return script, function, reason
     return None
+
+
+def devbench_capability_check(row, phase):
+    tool = row.get('tool')
+    if row.get('kind') == 'devbench-capability' and tool == 'npc_persistence':
+        stage, outcome, fields = row.get('stage'), row.get('outcome'), row.get('mismatchedFields')
+        if (row.get('action') == 'identity' and stage in ('before-scenario', 'before-fixture-creation')
+                and isinstance(outcome, str) and outcome in NPC_IDENTITY_OUTCOMES
+                and isinstance(fields, list) and len(fields) <= len(NPC_IDENTITY_FIELDS) + 1
+                and all(isinstance(key, str) and (key in NPC_IDENTITY_FIELDS or key in ('inputSchema', 'required'))
+                        for key in fields)):
+            return {'phase': phase, 'tool': tool, 'action': 'identity', 'stage': stage,
+                    'outcome': outcome, 'mismatchedFields': fields}
+        return None
+    if not (row.get('kind') == 'tool-error' and isinstance(tool, str)
+            and len(tool) <= 96 and SCENARIO_GATE_CODE.fullmatch(tool)):
+        return None
+    error = row.get('error')
+    prefix = f'HTTP 404 api/tool/{tool}: '
+    if not isinstance(error, str) or len(error) > 4096 or not error.startswith(prefix):
+        return None
+    # Historical step ledgers serialize the response body followed by optional HTTP headers.
+    try:
+        body, _ = json.JSONDecoder().raw_decode(error[len(prefix):].lstrip())
+    except (ValueError, RecursionError):
+        return None
+    if body != {'code': 404, 'error': f"unknown tool '{tool}' (not registered in this game; see inspect kind=registrants)"}:
+        return None
+    args = row.get('args')
+    action = 'identity' if tool == 'npc_persistence' and isinstance(args, dict) and args.get('action') == 'identity' else None
+    return {'phase': phase, 'tool': tool, 'action': action, 'stage': 'tool-call',
+            'outcome': 'tool-not-registered', 'mismatchedFields': []}
 
 
 def world_observer_availability(row, phase, counts, reference_counts):
@@ -332,6 +365,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
     driver_acknowledgements = {}
     sampling_windows = []
     scenario_gates = []
+    capability_checks = []
     native_refusals = Counter()
     observer_availability = Counter()
     observer_references = Counter()
@@ -409,6 +443,10 @@ def read_steps(path, *, game=None, first_exit_at=None):
                     gate = scenario_gate(row, phase)
                     if gate is not None:
                         scenario_gates.append(gate)
+                if kind in ('devbench-capability', 'tool-error'):
+                    capability = devbench_capability_check(row, phase)
+                    if capability is not None:
+                        capability_checks.append(capability)
                 if kind == 'tool' and row.get('tool') == 'papyrus':
                     refusal = native_papyrus_refusal(row.get('args'), row.get('result'))
                     if refusal is not None:
@@ -441,7 +479,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
                 'bridgeGameObservations': None, 'shutdownConsoleRequests': None,
                 'taskQueue': None, 'abandonedStartupReads': None, 'gatewayDispositions': None,
                 'driver': None, 'driverAcknowledgementTiming': None, 'nativeSamplingWindows': None,
-                'scenarioGates': None, 'nativePapyrusRefusals': None,
+                'scenarioGates': None, 'devbenchCapabilities': None, 'nativePapyrusRefusals': None,
                 'worldObserverAvailability': None, 'worldObserverReference3D': None, 'captureReceipts': None,
                 'captureOperationIntervals': None}
     joined = sum(gateway_requests[key] == 1 for key in resolved_gateways if key is not None)
@@ -476,6 +514,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
                                            for (phase, exact), delays in driver_timing.items()],
             'nativeSamplingWindows': sampling_windows,
             'scenarioGates': scenario_gates,
+            'devbenchCapabilities': capability_checks,
             'nativePapyrusRefusals': [{'phase': phase, 'script': script, 'function': function,
                                       'reasonCode': reason, 'count': count}
                                      for (phase, script, function, reason), count in native_refusals.items()],
@@ -525,6 +564,9 @@ def summarize(state, steps_path):
     if log['nativePapyrusRefusals']:
         improvements.append({'area': 'native-provider', 'trigger': 'typed-papyrus-refusal',
                              'suggestion': 'Use the provider reason code when diagnosing the failed scenario phase.'})
+    if any(row['outcome'] != 'schema-compatible' for row in log['devbenchCapabilities'] or []):
+        improvements.append({'area': 'native-provider', 'trigger': 'devbench-capability-unverified',
+                             'suggestion': 'Compare the owning DevBench build and its registered request schema.'})
     if log['available'] and any(not row['meetsDeclaredTiming'] for row in log['nativeSamplingWindows']):
         improvements.append({'area': 'sampling', 'trigger': 'declared-native-window-timing-missed',
                              'suggestion': 'Use the source-clock span and largest gap to review sampling cadence.'})
