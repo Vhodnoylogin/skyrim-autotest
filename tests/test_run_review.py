@@ -79,6 +79,16 @@ class RunReviewTests(unittest.TestCase):
         self.assertIsNone(report['scenarioResult'])
         self.assertNotIn('private', json.dumps(report))
 
+    def test_process_and_provider_startup_are_distinct_from_gameplay(self):
+        self.ledger.touch()
+        state = {'id': 'vr', 'launchLineage': {'runId': 'vr', 'status': 'admitted', 'certificate': 'private'},
+                 'devbenchStartup': {'healthSamples': [{'frame': 0}, {'frame': 26}], 'runtimeFile': 'private'}}
+        review = summarize(state, self.ledger)
+        self.assertEqual(review['processStartup'], {'vrProcessBinding': 'admitted', 'devbenchFrames': [0, 26],
+                                                   'devbenchFailedPolls': None, 'restorationDeferred': False,
+                                                   'gameplayReady': False})
+        self.assertNotIn('private', json.dumps(review))
+
     def test_recognizes_typed_papyrus_refusal_without_copying_provider_payload(self):
         request = {'kind': 'tool', 'tool': 'papyrus',
                    'args': {'action': 'call', 'script': 'DiagnosticWitness', 'function': 'Read',

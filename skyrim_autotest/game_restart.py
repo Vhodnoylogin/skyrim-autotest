@@ -67,8 +67,9 @@ def settle_owned_loaders(backend):
 
 
 def start(backend,before_launch=None):
-    from . import native
-    from .runner import request, read_json, GAME_NAMES
+    from . import devbench_startup, native
+    from .editions import target
+    from .runner import request, GAME_NAMES
     b,s,state=backend,backend.s,backend.s.state
     from .restart_budget import next_slot, update
     if state.get('configuration',{}).get('allow_owned_save_load') is not True:
@@ -135,26 +136,20 @@ def start(backend,before_launch=None):
     if launch.get('pid'):s.own(launch['pid'],'loader')
     candidates=[Path(p) for p in state['configuration'].get('devbench_runtime_files',[])]
     if not candidates:raise ValueError('Restart requires explicit DevBench runtime paths')
-    first=None
+    admission = devbench_startup.Admission(s, candidates, target(state['configuration']),
+                                          request=request, native=native, deadline=b.end)
     while True:
         b.remaining();s.discover()
-        games=[p['identity'] for p in state['owned'] if p['role']=='game' and native.alive(p['identity']) and p['identity']!=before]
-        for path in candidates:
-            try:
-                if path.stat().st_mtime<state['launchIntents']['game']['at']-1:continue
-                game_port=int(read_json(path)['port'])
-                health=request(game_port,'api/health',timeout=min(3,b.remaining()))
-            except (OSError,ValueError,RuntimeError):continue
-            game=next((p for p in games if p['pid']==health.get('pid')),None)
-            if game is None:continue
-            marker=(game['pid'],game['birth'],health.get('frame'))
-            if first is not None and marker[:2]==first[:2] and marker[2]!=first[2]:
-                state.update(game=game,port=game_port)
-                update(state, stage='loading',afterGame=game)
-                s.save()
-                from .readiness_reads import ReadinessSession
-                ReadinessSession(s,min(b.end,time.monotonic()+35)).tool('inspect',{'kind':'state'})
-                s.log('owned-game-restart-task-ready',beforeGame=before,afterGame=game,health=health)
-                return
-            first=marker
+        accepted = admission.poll()
+        if accepted is not None and accepted['game'] != before:
+            game = accepted['game']
+            state.update(game=game, port=accepted['port'])
+            update(state, stage='loading', afterGame=game, devbenchStartup=accepted['evidence'])
+            s.save()
+            s.log('devbench-startup-admitted', restartOrdinal=ordinal, evidence=accepted['evidence'], gameplayReady=False)
+            from .readiness_reads import ReadinessSession
+            ReadinessSession(s,min(b.end,time.monotonic()+35)).tool('inspect',{'kind':'state'})
+            s.log('owned-game-restart-task-ready', beforeGame=before, afterGame=game,
+                  health=accepted['evidence']['healthSamples'][-1])
+            return
         b.pause(.5)

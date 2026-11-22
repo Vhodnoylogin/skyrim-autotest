@@ -46,6 +46,23 @@ unknown. The ledger retains the exact process and log evidence for this
 decision. `run-review.json` summarizes whether room proof was recorded, the
 SKSE request disposition, and whether gameplay readiness was later recorded.
 
+After the initial VR dispatch, the executor requires the Bridge's retained
+launch key and handle-backed SKSE loader receipt. The same Bridge boot, MO2
+process and profile must still own the record. The reported Skyrim VR child
+must have been born during the retained loader's lifetime and agree with a
+fresh native process inventory. An unresolved dispatch without an exact
+loader receipt defers shutdown and restoration, even if Skyrim is absent from
+the process list. Use the original attempt and its retained evidence when
+reviewing this state. The executor does not repeat the launch request.
+
+`processStartup` in the run review records the loader binding separately from
+DevBench attachment. The latter requires two advancing game-frame samples
+from one endpoint and one fresh runtime-file generation tied to the exact
+owned game. The common bootstrap verifies gameplay readiness afterwards.
+The retained `20261122-134215-068e08` evidence contains this Bridge contract
+from version 2.3.7. VR restarts use the same DevBench check. The initial
+retained loader binding applies to the first launch of the run.
+
 This admission currently covers the automatic calibration201 scene route.
 Other calibration routes need their own positive evidence. The source makes no
 chaperone or physical room calibration changes. It still checks the loaded

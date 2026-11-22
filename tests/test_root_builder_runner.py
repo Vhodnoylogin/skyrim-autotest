@@ -205,7 +205,6 @@ class RootBuilderRunnerTests(unittest.TestCase):
     def launch_transport(self, session, *, changed_session=None, changed_ping=None, changed_receipt=None):
         session.state.update(testProfileName='Autotest-' + session.state['id'])
         runtime_file = self.root / 'devbench-runtime.json'
-        runtime_file.write_text(json.dumps({'port': 17777}))
         mo2 = {'pid': 11, 'birth': 100, 'path': str(config.P.mo2_exe)}
         game = {'pid': 13, 'birth': 102, 'path': str(config.P.game / 'SkyrimVR.exe')}
         ping = {'profile': session.state['testProfileName'], 'game': 'SkyrimVR', 'modsPath': str(config.P.mods)}
@@ -223,28 +222,35 @@ class RootBuilderRunnerTests(unittest.TestCase):
             if role == 'mo2':
                 self.fixture.identities[11] = mo2
                 session.state['owned'].append({'role': 'mo2', 'identity': mo2})
-        def discover():
-            if session.state['launchIntents'].get('game') and not any(row['role'] == 'game' for row in session.state['owned']):
-                self.fixture.identities[13] = game
-                session.state['owned'].append({'role': 'game', 'identity': game})
+        def observe(*args, **kwargs):
+            self.fixture.identities[13] = game
+            session.state['owned'].append({'role': 'game', 'identity': game})
+            session.state['game'] = game
+            return game
         def request(port, route, body=None, **kwargs):
             calls.append((port, route, copy.deepcopy(body)))
             if route == 'ping': return copy.deepcopy(ping)
             if route == 'session': return copy.deepcopy(identity)
-            if route == 'run': return copy.deepcopy(receipt)
-            if route == 'api/health': return {'pid': 13, 'frame': next(frames)}
+            if route == 'run':
+                runtime_file.write_text(json.dumps({'port': 17777}))
+                return copy.deepcopy(receipt)
+            if route == 'api/health':
+                return {'ok': True, 'pid': 13, 'port': 17777, 'exe': 'SkyrimVR.exe', 'vr': True,
+                        'frame': next(frames)}
             raise AssertionError('Unexpected transport route: ' + route)
         def dispatch(send, game_directory):
             session.state['launchIntents']['game'] = {'at': runner.time.time(), 'directory': str(game_directory)}
             return send(20)
 
         patches = [mock.patch.object(session, 'spawn', side_effect=spawn),
-                   mock.patch.object(session, 'discover', side_effect=discover),
+                   mock.patch.object(session, 'discover'),
                    mock.patch.object(session, 'own', side_effect=AssertionError('PID-only ownership forbidden')),
                    mock.patch.object(session, 'wait_task_queue'),
                    mock.patch.object(runner, 'request', side_effect=request),
                    mock.patch('skyrim_autotest.vr_startup.require_configuration'),
                    mock.patch('skyrim_autotest.vr_startup.Admission', return_value=mock.Mock(dispatch=dispatch)),
+                   mock.patch('skyrim_autotest.launch_lineage.record'),
+                   mock.patch('skyrim_autotest.launch_lineage.observe', side_effect=observe),
                    mock.patch('skyrim_autotest.editions.runtime_candidates', return_value=[runtime_file]),
                    mock.patch.object(runner.time, 'sleep')]
         return calls, patches

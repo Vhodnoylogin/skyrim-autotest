@@ -62,7 +62,7 @@ class RestartTests(unittest.TestCase):
         state['ownedGameRestartBudget']=restart_budget.plan(state['scenario'])
         state['activeScenarioStep']=restart_budget.step_identity('steps',0,step)
         token=directory/'private-token';token.write_text('unit-only')
-        runtime=directory/'runtime.json';runtime.write_text('{"port":999}')
+        runtime=directory/'runtime.json'
         state['configuration'].update(bridge_token=str(token),bridge_port=8930,
                                        mods=str(directory/'mods'),game=str(directory),devbench_runtime_files=[str(runtime)])
         self.old_live=True;self.calls=[];self.segments=[]
@@ -83,20 +83,30 @@ class RestartTests(unittest.TestCase):
         def request(port,route,body=None,**kwargs):
             self.calls.append((route,body))
             if route=='ping':return {'profile':state['testProfileName'],'game':'SkyrimVR','modsPath':state['configuration']['mods']}
-            if route=='run':return {'started':True,'pid':18}
-            if route=='api/health':return {'pid':19,'frame':next(self.frames)}
+            if route == 'run':
+                runtime.write_text('{"port":999}')
+                return {'started': True, 'pid': 18}
+            if route == 'api/health':
+                return {'ok': True, 'pid': 19, 'port': 999, 'exe': 'SkyrimVR.exe', 'vr': True,
+                        'frame': next(self.frames)}
             raise AssertionError(route)
         return b,new,request
 
     def test_restart_one_owned_exit_and_one_launch_waits_for_fresh_matching_health(self):
         with tempfile.TemporaryDirectory() as tmp:
             b,new,request=self.backend(Path(tmp))
+            original = {'healthSamples': [{'frame': 0}, {'frame': 2}]}
+            b.s.state['devbenchStartup'] = original
             with patch.object(native,'alive',side_effect=lambda i:self.old_live if i['pid']==17 else True), \
                  patch.object(native,'processes',return_value=[{'pid':4,'parent':0,'name':'System'}]),patch.object(runner,'request',side_effect=request), \
                  patch.object(native,'terminate') as terminate:
                 game_restart.start(b)
             self.assertEqual(b.s.state['game'],new)
             self.assertEqual(b.s.state['gameRestartTransition']['stage'],'loading')
+            proof = b.s.state['gameRestartTransition']['devbenchStartup']
+            self.assertEqual([sample['frame'] for sample in proof['healthSamples']], [3, 4])
+            self.assertEqual(b.s.state['gameRestartHistory'][-1]['devbenchStartup'], proof)
+            self.assertEqual(b.s.state['devbenchStartup'], original)
             self.assertEqual(sum(route=='run' for route,args in self.calls),1)
             self.assertEqual(sum(route=='console' for route,args in self.calls),1)
             self.assertEqual(self.segments,['before-restart-1'])
@@ -116,7 +126,8 @@ class RestartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             b,new,request=self.backend(Path(tmp))
             def stale(port,route,body=None,**kwargs):
-                if route=='api/health':return {'pid':17,'frame':999}
+                if route == 'api/health':
+                    return {'ok': True, 'pid': 17, 'port': 999, 'exe': 'SkyrimVR.exe', 'vr': True, 'frame': 999}
                 return request(port,route,body,**kwargs)
             b.pause=lambda t:(_ for _ in ()).throw(TimeoutError('bounded stop'))
             with patch.object(native,'alive',side_effect=lambda i:self.old_live if i['pid']==17 else True), \

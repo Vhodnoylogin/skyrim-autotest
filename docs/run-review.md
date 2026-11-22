@@ -185,3 +185,12 @@ the Bridge's reported game state occupy separate fields. The signed time offset
 compares when the Bridge observation was logged with the first verified native
 exit observation. It measures the order of observations. The native exit code
 remains independent of the Bridge report.
+
+`processStartup` separates a recorded VR loader receipt, admission of the
+native Skyrim child, DevBench frames, and verified gameplay readiness.
+`devbenchFrames` contains the two advancing samples from the same process,
+endpoint and runtime-file generation. The raw `state.json` keeps their
+identity and file evidence. `restorationDeferred` marks an unresolved VR
+launch that prevents shutdown and restoration. These are startup and
+recovery observations. The subject's results remain under `scenarioResult`
+and `checks`.

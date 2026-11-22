@@ -81,6 +81,45 @@ class ShutdownBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Unexpected session'):
                 self.session.guard_shutdown()
 
+    def test_vr_dispatch_without_exact_receipt_defers_cleanup_even_with_an_empty_game_inventory(self):
+        self.state['owned'] = []
+        self.state['vrSkseDispatch'] = {'outcome': 'unknown'}
+        with patch.object(self.session, 'discover'), \
+             patch.object(native, 'processes', return_value=[self.system]) as inventory, \
+             patch.object(native, 'close') as close, patch.object(native, 'terminate') as terminate, \
+             patch.object(self.session, 'restore_file') as restore:
+            with self.assertRaisesRegex(RuntimeError, 'lacks an exact loader receipt'):
+                self.session._cleanup()
+        self.assertEqual(self.state['startupRecoveryUncertainty'],
+                         {'outcome': 'unknown', 'restorationDeferred': True})
+        for action in (inventory, close, terminate, restore):
+            action.assert_not_called()
+
+    def test_vr_dispatch_guard_accepts_unsent_or_recorded_loader_and_still_checks_inventory(self):
+        loader = dict(self.game, pid=18, path='game/sksevr_loader.exe')
+        self.state['owned'].append({'role': 'loader', 'identity': loader})
+        for outcome in ('not-sent', 'response-observed'):
+            with self.subTest(outcome=outcome), patch.object(native, 'processes', return_value=[self.system]) as inventory:
+                self.state['vrSkseDispatch'] = {'outcome': outcome}
+                if outcome == 'response-observed':
+                    self.state['launchLineage'] = {'schemaVersion': 1, 'status': 'recorded',
+                                                  'runId': self.state['id'], 'loader': loader}
+                self.session.guard_shutdown()
+                inventory.assert_called_once()
+
+    def test_initial_vr_discovery_cannot_adopt_a_child_by_parent_pid(self):
+        loader = {'pid': 7, 'birth': 99, 'path': 'game/sksevr_loader.exe'}
+        owned = [{'role': 'loader', 'identity': loader}]
+        child = dict(self.row, name='SkyrimVR.exe')
+        self.state.update(owned=owned[:], configuration={'vr_process_custody': {'mode': 'test'}},
+                          launchIntents={'game': {'at': time.time(), 'directory': 'game'}})
+        with patch('skyrim_autotest.vr_process_custody.discover', return_value=[self.system, child]), \
+             patch('skyrim_autotest.vr_process_custody.active_owned', return_value=owned), \
+             patch.object(native, 'identity') as identity:
+            self.session.discover()
+        self.assertEqual(self.state['owned'], owned)
+        identity.assert_not_called()
+
     def guardian_fixture(self, current):
         initial = {'id': 'handoff', 'runner': {'pid': 1}, 'done': False,
                    'phase': 'stop-and-restore', 'deadline': time.time()+100}

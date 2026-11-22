@@ -466,6 +466,7 @@ class Session:
         # Launch intents are durable before spawning. Discover children even if the
         # runner dies in the small interval before recording the returned PID.
         use_custody = self.state.get('configuration', {}).get('vr_process_custody')
+        initial_vr = use_custody and not self.state.get('ownedGameRestartCount')
         if use_custody:
             from . import vr_process_custody
             items = vr_process_custody.discover(self, native)
@@ -479,6 +480,8 @@ class Session:
             name = item['name'].lower()
             if use_custody and name in vr_process_custody.IMAGES:
                 continue  # SteamVR ownership comes only from its exact custody ledger.
+            if initial_vr and name in GAME_NAMES:
+                continue  # Only the retained Bridge launch can certify the initial VR loader and game.
             intent = self.state.get('launchIntents', {}).get('game' if name in GAME_NAMES else 'vr' if name in VR_NAMES else 'mo2' if name == 'modorganizer.exe' else '')
             if not intent:
                 continue
@@ -1080,6 +1083,7 @@ class Session:
         self.log('configured', driverHash=DRIVER_DLL_HASH, stockOpenVRHash=info['stockOpenVRHash'], profile=profile_name)
 
     def launch(self):
+        from . import devbench_startup
         from .editions import target, runtime_candidates
         selected = target(P.snapshot())
         startup = None
@@ -1122,6 +1126,7 @@ class Session:
         if ping.get('game') != selected['bridgeGame'] or Path(ping.get('modsPath', '')).resolve() != P.mods.resolve():
             raise Blocked('MO2 bridge belongs to a different game/instance')
         bridge_identity = None
+        manager = None
         if vr or self.state.get('rootBuilder') or self.state.get('rootBuilderPassive'):
             bridge_identity = request(P.bridge_port, 'session', token=token, timeout=3)
             owned_mo2 = [row['identity'] for row in self.state['owned'] if row['role'] == 'mo2']
@@ -1132,6 +1137,7 @@ class Session:
                     not bridge_identity.get('serverBootId') or not bridge_identity.get('instanceId') or
                     Path(bridge_identity.get('profilesPath', '')).resolve() != P.profiles.resolve()):
                 raise Blocked('SKSE startup requires the exact live owned MO2 Bridge boot and profile directory')
+            manager = owned_mo2[0]
         if self.state.get('rootBuilderPassive'):
             from . import root_builder_passive
             root_builder_passive.verify_boot(self, bridge_identity)
@@ -1165,41 +1171,37 @@ class Session:
         self.log('mo2-launch', result=launch)
         if not launch.get('started') or launch.get('applied') is False:
             raise Blocked('MO2 did not start registered SKSE')
+        if vr:
+            from . import launch_lineage
+            try:
+                launch_lineage.record(self, launch, {'session': bridge_identity, 'ping': ping}, manager, native=native)
+            except launch_lineage.Refused as error:
+                raise Blocked('Skyrim VR loader receipt: ' + str(error)) from error
         if self.state.get('rootBuilder'):
             from . import root_builder
             root_builder.record_launch(self, launch, bridge_identity)
-        elif launch.get('pid'):
+        elif not vr and launch.get('pid'):
             self.own(launch['pid'], 'loader')
         self.phase('wait-devbench', 180)
-        candidates = runtime_candidates(P.snapshot())
         end = time.monotonic() + 150
-        first_frame = None
+        admission = devbench_startup.Admission(self, runtime_candidates(P.snapshot()), selected,
+                                              request=request, native=native, deadline=end)
         while time.monotonic() < end:
             self.discover()
-            advancing = False
-            games = [x['identity'] for x in self.state['owned'] if Path(x['identity']['path']).name.lower() == selected['executable'].lower() and native.alive(x['identity'])]
-            for file in candidates:
+            if vr and not self.state.get('game'):
                 try:
-                    if file.stat().st_mtime < self.state['launchIntents']['game']['at'] - 1:
-                        continue
-                    port = int(read_json(file)['port'])
-                    health = request(port, 'api/health', timeout=3)
-                    matching = next((g for g in games if g['pid'] == health.get('pid')), None)
-                    if not matching:
-                        continue
-                    self.state.update(port=port, game=matching)
-                    if getattr(self, '_game_exit_identity', None) != matching:
-                        Session.observe_game_exit(self, 'matching-game-attached')
-                    self.save()
-                    self.log('health', result=health)
-                    frame = health.get('frame')
-                    if first_frame is not None and frame != first_frame:
-                        advancing = True
-                        break
-                    first_frame = frame
-                except (OSError, ValueError, KeyError, RuntimeError):
-                    continue
-            if advancing:
+                    child = launch_lineage.observe(self, token, end, request=request, native=native)
+                except launch_lineage.Refused as error:
+                    raise Blocked('Skyrim VR process handoff: ' + str(error)) from error
+                if child is not None:
+                    self.observe_game_exit('bridge-certified-game-before-devbench')
+            accepted = admission.poll()
+            if accepted is not None:
+                self.state.update(game=accepted['game'], port=accepted['port'], devbenchStartup=accepted['evidence'])
+                self.save()
+                self.log('devbench-startup-admitted', evidence=accepted['evidence'], gameplayReady=False)
+                if getattr(self, '_game_exit_identity', None) != accepted['game']:
+                    self.observe_game_exit('matching-game-attached')
                 if selected['edition'] == 'se':
                     from .se_startup import wait_main_menu
                     wait_main_menu(self)
@@ -1214,7 +1216,12 @@ class Session:
                     self.phase('startup-crash-capture', 30)
                     start_crash_capture(self)
                 return
-            time.sleep(1)
+            time.sleep(min(1, max(0, end - time.monotonic())))
+        if vr and not self.state.get('game'):
+            raise Blocked('Registered VR SKSE responded, but MO2 did not certify an exact live Skyrim child')
+        self.state['devbenchStartupFailure'] = {'polls': admission.polls, 'lastErrors': admission.last_errors[:8]}
+        self.save()
+        self.log('devbench-startup-unavailable', **self.state['devbenchStartupFailure'])
         raise Blocked('Fresh matching DevBench with advancing game frames not found')
 
     def complete_startup_admission(self, selected):
@@ -1274,6 +1281,21 @@ class Session:
         This read never claims a process by path/time or closes a foreign game.
         Check before any shutdown, including again between owned role groups.
         """
+        vr_dispatch = self.state.get('vrSkseDispatch')
+        lineage = self.state.get('launchLineage')
+        recorded_loader = (isinstance(lineage, dict) and lineage.get('schemaVersion') == 1
+                           and lineage.get('runId') == self.state.get('id')
+                           and lineage.get('status') in ('recorded', 'admitted')
+                           and isinstance(lineage.get('loader'), dict)
+                           and any(row.get('role') == 'loader' and row.get('identity') == lineage.get('loader')
+                                   for row in self.state.get('owned', [])))
+        if (isinstance(vr_dispatch, dict) and vr_dispatch.get('outcome') != 'not-sent'
+                and not recorded_loader):
+            uncertainty = {'outcome': vr_dispatch.get('outcome'), 'restorationDeferred': True}
+            self.state['startupRecoveryUncertainty'] = uncertainty
+            self.save()
+            self.log('startup-recovery-refused', **uncertainty)
+            raise RuntimeError('Registered Skyrim VR launch lacks an exact loader receipt; shutdown and restoration deferred')
         owned = [row['identity'] for row in self.state.get('owned', [])
                  if row.get('role') in ('game', 'loader')]
         deadline = time.monotonic() + 2
@@ -1368,6 +1390,8 @@ class Session:
                         request_and_wait(self, seconds=30, route='window-close')
                     else:
                         request_and_wait(self)
+            elif not self.state.get('port'):
+                self.log('devbench-quit-unavailable', reason='Startup had no admitted DevBench endpoint')
             elif configuration.get('vr_shutdown') == 'console-qqq-grace-v1':
                 from .game_shutdown import request_and_wait
                 request_and_wait(self)
@@ -1616,7 +1640,10 @@ class Session:
                          f'{fault["module"]}+{fault["offsetHex"]} ({fault["exceptionHex"]})')
         (self.dir / 'report.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
         result = {k: self.state.get(k) for k in ('id', 'result', 'reason', 'restored', 'checks', 'restoreErrors', 'preflight', 'collectionComplete', 'collectionErrors','heartbeatHealth','guardianRecovery','interactiveSession','interactiveArtifacts','interactiveActorFixtures','gameProcessObservations','gameProcessObservationError','crashCapture','crashCaptureStopError','gameTermination','gracefulGameExit','forcedGameStop')}
-        result.update((key, self.state[key]) for key in ('scenarioResult', 'scenarioReason') if key in self.state)
+        result.update((key, self.state[key]) for key in (
+            'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
+            'vrSkseDispatch', 'startupRecoveryUncertainty')
+            if key in self.state)
         atomic_json(self.dir / 'result.json', result)
         from .run_review import summarize
         atomic_json(self.dir / 'run-review.json', summarize(self.state, self.dir / 'steps.jsonl'))
@@ -1670,7 +1697,7 @@ def _guardian_recheck(directory, previous, last_health, health_changed, connecti
         if not result['gameAlive']:
             reason = 'Owned game process exited unexpectedly (CTD or external termination)'
             result['reasons'].append('owned-game-unavailable')
-        else:
+        elif state.get('port'):
             try:
                 health = request(state['port'], 'api/health', timeout=2)
                 result['health'] = health
@@ -1740,7 +1767,7 @@ def guardian(directory):
         if state.get('game') and not state.get('phase', '').startswith('stop-and-restore') and not restarting:
             if not native.alive(state['game']):
                 reason, expired = 'Owned game process exited unexpectedly (CTD or external termination)', True
-            else:
+            elif state.get('port'):
                 try:
                     health = request(state['port'], 'api/health', timeout=2)
                     if health.get('pid') != state['game']['pid']:

@@ -586,6 +586,24 @@ def vr_startup_summary(state):
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
 
 
+def process_startup_summary(state):
+    lineage = state.get('launchLineage') or {}
+    startup = state.get('devbenchStartup') or {}
+    failed = state.get('devbenchStartupFailure') or {}
+    deferred = state.get('startupRecoveryUncertainty') or {}
+    if not (lineage or startup or failed or deferred):
+        return None
+    status = lineage.get('status') if lineage.get('runId') == state.get('id') else None
+    samples = startup.get('healthSamples') or []
+    frames = [sample.get('frame') for sample in samples if isinstance(sample, dict)]
+    advancing = len(frames) == 2 and all(type(frame) is int for frame in frames) and 0 <= frames[0] < frames[1]
+    return {'vrProcessBinding': status if status in ('recorded', 'admitted') else None,
+            'devbenchFrames': frames if advancing else None,
+            'devbenchFailedPolls': failed.get('polls'),
+            'restorationDeferred': deferred.get('restorationDeferred') is True,
+            'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
+
+
 def summarize(state, steps_path):
     """Keep scenario, OS exit and restoration facts visible in one terminal review."""
     game = state.get('game')
@@ -636,6 +654,7 @@ def summarize(state, steps_path):
                 'code': termination['exitCode'], 'hex': termination['exitCodeHex'],
                 'stage': termination.get('stage'),
             }, 'gracefulExit': graceful_exit_summary(state), 'vrStartup': vr_startup_summary(state),
+            'processStartup': process_startup_summary(state),
             'windowsFault': state.get('windowsFault'),
             'collectedGameFaults': collected_faults,
             'collectionComplete': collection, 'restored': restored,

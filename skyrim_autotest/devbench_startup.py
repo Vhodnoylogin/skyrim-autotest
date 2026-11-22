@@ -1,0 +1,198 @@
+"""Read-only startup admission for one coherent owned DevBench observation.
+
+Runtime files publish a port, not a boot identity. Two health observations must
+therefore retain the exact game identity, endpoint and observed file generation.
+This is a bracketed observation, not an atomic endpoint/process lifetime claim.
+"""
+import copy
+import hashlib
+import json
+import math
+import ntpath
+import os
+from pathlib import Path
+import stat
+import time
+
+
+LIMIT = 64 * 1024
+
+
+def _finite(value):
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _identity(game):
+    if (not isinstance(game, dict) or type(game.get('pid')) is not int or
+            not 0 < game['pid'] <= 0xffffffff or type(game.get('birth')) is not int or
+            game['birth'] <= 0 or type(game.get('path')) is not str or not game['path']):
+        raise ValueError('Malformed owned game identity')
+    return {key: game[key] for key in ('pid', 'birth', 'path')}
+
+
+def _file_id(info):
+    return info.st_dev, info.st_ino
+
+
+def _metadata(info):
+    # Python 3.12 Windows lstat/fstat can disagree on st_ctime_ns after writes;
+    # their explicit birth time agrees. On other hosts ctime remains useful.
+    return (*_file_id(info), info.st_size, info.st_mtime_ns,
+            getattr(info, 'st_birthtime_ns', info.st_ctime_ns))
+
+
+def _regular(info):
+    return stat.S_ISREG(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400
+
+
+def _object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('Duplicate runtime discovery field')
+        result[key] = value
+    return result
+
+
+def _runtime(path, launched, now):
+    selected = path.lstat()
+    if not _regular(selected):
+        raise ValueError('Runtime discovery is not an unlinked regular file')
+    with path.open('rb', buffering=0) as stream:
+        before = os.fstat(stream.fileno())
+        if not _regular(before) or _metadata(before) != _metadata(selected) or before.st_size > LIMIT:
+            raise ValueError('Runtime discovery changed or exceeds its bound')
+        if before.st_mtime < launched or before.st_mtime > now:
+            raise ValueError('Runtime discovery is outside this launch boundary')
+        raw = stream.read(LIMIT + 1)
+        stream.seek(0)
+        if len(raw) > LIMIT or stream.read(LIMIT + 1) != raw:
+            raise ValueError('Runtime discovery bytes changed during observation')
+        after, current = os.fstat(stream.fileno()), path.lstat()
+        if (not _regular(current) or _metadata(after) != _metadata(before) or
+                _metadata(current) != _metadata(before) or len(raw) != before.st_size):
+            raise ValueError('Runtime discovery handle/path generation changed')
+    value = json.loads(raw.decode('utf-8'), object_pairs_hook=_object)
+    port = value.get('port') if isinstance(value, dict) else None
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError('Runtime discovery port is not a bounded integer')
+    return {'path': str(path), 'port': port,
+            'fileIdentity': {'device': before.st_dev, 'inode': before.st_ino},
+            'mtimeNs': before.st_mtime_ns, 'creationNs': _metadata(before)[-1],
+            'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+
+class Admission:
+    """Poll existing discovery files; never attach or mutate session game/port.
+
+    None means no qualifying observation yet, including an elapsed deadline.
+    last_errors contains bounded diagnostics from the latest poll. A regressed
+    counter remains unavailable for that exact binding until its file generation
+    or full owned process identity changes.
+    """
+    def __init__(self, session, candidates, selected, *, request, native, deadline):
+        if not _finite(deadline):
+            raise ValueError('DevBench startup needs a finite monotonic deadline')
+        if (not isinstance(selected, dict) or selected.get('edition') not in ('se', 'vr') or
+                selected.get('executable') != ('SkyrimVR.exe' if selected['edition'] == 'vr' else 'SkyrimSE.exe')):
+            raise ValueError('DevBench startup requires an exact selected game target')
+        self.session, self.request, self.native = session, request, native
+        self.selected, self.deadline = dict(selected), deadline
+        self.run = copy.deepcopy(session.state.get('id'))
+        self.launch = copy.deepcopy(session.state.get('launchIntents', {}).get('game'))
+        if not isinstance(self.launch, dict) or not _finite(self.launch.get('at')):
+            raise ValueError('DevBench startup requires the retained game launch intent')
+        self.candidates = []
+        for index, candidate in enumerate(candidates):
+            if index >= 64:
+                raise ValueError('Too many DevBench discovery candidates')
+            path = Path(candidate).absolute()
+            if path not in self.candidates:
+                self.candidates.append(path)
+            if len(self.candidates) > 64:
+                raise ValueError('Too many DevBench discovery candidates')
+        self._previous, self._regressed = {}, set()
+        self.last_errors, self.polls = [], 0
+
+    def _current(self):
+        return (self.session.state.get('id') == self.run and
+                self.session.state.get('launchIntents', {}).get('game') == self.launch)
+
+    def _games(self):
+        result = []
+        for row in self.session.state.get('owned', []):
+            if not isinstance(row, dict) or row.get('role') != 'game':
+                continue
+            try:
+                game = _identity(row.get('identity'))
+            except ValueError:
+                continue
+            if (ntpath.basename(game['path']).casefold() == self.selected['executable'].casefold()
+                    and game not in result and self.native.alive(game)):
+                result.append(game)
+        return result
+
+    def poll(self):
+        self.last_errors, self.polls = [], self.polls + 1
+        if time.monotonic() >= self.deadline or not self._current():
+            self._previous.clear()
+            return None
+        valid, physical = {}, set()
+        for path in self.candidates:
+            source = str(path)
+            try:
+                if time.monotonic() >= self.deadline:
+                    break
+                discovery = _runtime(path, self.launch['at'], time.time())
+                file_id = tuple(discovery['fileIdentity'].values())
+                if file_id in physical:
+                    continue
+                physical.add(file_id)
+                games = self._games()
+                if len(games) != 1:
+                    raise ValueError('DevBench startup requires exactly one live owned game')
+                remaining = self.deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                health = self.request(discovery['port'], 'api/health', timeout=min(3, remaining))
+                if (not isinstance(health, dict) or health.get('ok') is not True or
+                        type(health.get('pid')) is not int or type(health.get('port')) is not int or
+                        health['port'] != discovery['port'] or
+                        health.get('exe') != self.selected['executable'] or
+                        type(health.get('vr')) is not bool or health['vr'] != (self.selected['edition'] == 'vr') or
+                        type(health.get('frame')) is not int or not 0 <= health['frame'] <= 0xffffffffffffffff):
+                    raise ValueError('DevBench health identity or frame is malformed')
+                matching = [game for game in games if game['pid'] == health['pid']]
+                if len(matching) != 1:
+                    raise ValueError('DevBench health does not identify one exact owned game')
+                game = matching[0]
+                after = _runtime(path, self.launch['at'], time.time())
+                if (after != discovery or self._games() != [game] or not self._current() or
+                        time.monotonic() >= self.deadline):
+                    raise ValueError('DevBench startup binding changed across health observation')
+                key = ((game['pid'], game['birth'], game['path']), discovery['port'], file_id,
+                       discovery['mtimeNs'], discovery['creationNs'], discovery['bytes'], discovery['sha256'])
+                if key in self._regressed:
+                    raise ValueError('DevBench startup frame regressed for this binding')
+                sample = {'game': game, 'runtimeFile': discovery, 'health': copy.deepcopy(health),
+                          'observedAt': time.time(), 'poll': self.polls, 'binding': key}
+                previous = self._previous.get(source)
+                if previous and previous['binding'] == key:
+                    if health['frame'] < previous['health']['frame']:
+                        self._regressed.add(key)
+                        raise ValueError('DevBench startup frame regressed for this binding')
+                    if health['frame'] > previous['health']['frame']:
+                        return {'game': copy.deepcopy(game), 'port': discovery['port'],
+                                'evidence': {'launch': copy.deepcopy(self.launch),
+                                    'runtimeFile': discovery, 'healthSamples': [previous['health'], copy.deepcopy(health)],
+                                    'observedAt': [previous['observedAt'], sample['observedAt']],
+                                    'polls': [previous['poll'], self.polls],
+                                    'basis': 'same owned process, endpoint and coherent runtime-file generation across two health observations; not an atomic lifetime guarantee'}}
+                valid[source] = sample
+            except (OSError, ValueError, KeyError, RuntimeError) as error:
+                self.last_errors.append({'path': source, 'error': str(error)[:512]})
+        self._previous = valid
+        return None

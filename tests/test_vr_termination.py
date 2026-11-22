@@ -109,6 +109,7 @@ class VrTerminationTests(unittest.TestCase):
 
     def test_opted_in_cleanup_uses_shared_grace_before_any_window_close(self):
         self.session.state['configuration']['vr_shutdown'] = 'console-qqq-grace-v1'
+        self.session.state['port'] = 17777
         self.session.phase = Mock()
         self.session.discover = Mock()
         self.session.guard_shutdown = Mock(side_effect=[None, None, RuntimeError('after grace')])
@@ -120,6 +121,20 @@ class VrTerminationTests(unittest.TestCase):
                 self.session._cleanup()
         grace.assert_called_once_with(self.session)
         window.assert_not_called()
+
+    def test_exact_game_without_devbench_never_requests_console_quit(self):
+        self.session.state['configuration']['vr_shutdown'] = 'console-qqq-grace-v1'
+        self.session.state.pop('port', None)
+        self.session.phase = Mock()
+        self.session.discover = Mock()
+        self.session.guard_shutdown = Mock(side_effect=[None, None, RuntimeError('before native close')])
+        with patch('skyrim_autotest.photography.cleanup'), \
+             patch.object(runner.native, 'alive', return_value=True), \
+             patch.object(game_shutdown, 'request_and_wait') as grace:
+            with self.assertRaisesRegex(RuntimeError, 'before native close'):
+                self.session._cleanup()
+        grace.assert_not_called()
+        self.session.log.assert_called_with('devbench-quit-unavailable', reason='Startup had no admitted DevBench endpoint')
 
     def test_console_quit_is_durable_and_recovery_cannot_resend_it(self):
         self.session.guard_shutdown = Mock()
