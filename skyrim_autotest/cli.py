@@ -57,8 +57,8 @@ def main(argv=None):
             for file in examples.iterdir():
                 if not file.name.endswith(".json") or file.name.startswith('se-') != (options.edition == 'se'):
                     continue
-                with (directory / file.name).open("x", encoding="utf-8") as stream:
-                    stream.write(file.read_text(encoding="utf-8"))
+                with (directory / file.name).open("xb") as stream:
+                    stream.write(file.read_bytes())
             if options.edition == 'se':
                 with (directory / 'se-world-smoke.json').open('x', encoding='utf-8') as stream:
                     json.dump({'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [
