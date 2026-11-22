@@ -208,12 +208,16 @@ def _motion_checks(state, checks, rows, role, world, cell):
              'VR forward movement lacks the observed displacement')
     active, release = _driver_chain(state, record['driverInput'], record['driverNeutral'], record['driverDuring'])
     start, command = _driver_row(rows, active, 'publish')
-    stop, _ = _driver_row(rows, release, 'release')
+    stop, stopped = _driver_row(rows, release, 'release')
     frame = command['frame']
     expected = {'pressed': 1 << 32, 'touched': 1 << 32, 'axes': [[0, 1], [0, 0], [0, 0], [0, 0], [0, 0]]}
     other = 'right' if role == 'left' else 'left'
     _require(start < stop and all(_same(frame[role]['controller'].get(key), value) for key, value in expected.items())
              and not hardware.active({role: hardware.neutral()[role], other: frame[other]})
+             and not hardware.active(stopped['frame'])
+             and any(start < index < stop and row.get('kind') == 'vr-controller-command-current'
+                     and all(_same(row.get(key), value) for key, value in record['driverDuring'].items())
+                     for index, row in enumerate(rows))
              and any(index < start for index in _motion_sample_rows(rows, first))
              and any(start < index < stop for index in _motion_sample_rows(rows, last)),
              'VR movement publication is not the declared forward controller pulse')
@@ -227,6 +231,7 @@ def _sample(observed, reference, world, motion, previous=None):
     _require(raw.get('ok') is True and raw.get('phase') == 'skse_main_thread_task'
              and raw.get('space') == 'world' and raw.get('units') == 'skyrim_engine_units'
              and _same(observed.get('world'), world) and observed['playerHandle'] == motion['runtimeHandle']
+             and raw['observerVersion'] == motion['observerVersion']
              and raw['sessionId'] == observed['sessionId'] == motion['sessionId']
              and type(generation) is int and generation == observed['loadGeneration'] == motion['loadGeneration']
              and type(observed['cell']) is int and observed['cell'] == form(motion['cell']) == form(player['cellForm'])
@@ -271,7 +276,8 @@ def _recording(directory, state, rows, binding, expected):
              'VR input recording evidence is not a regular directory')
     path = evidence / 'pickup-input-recording.json'
     size = _regular(path, 8 * 1024**2)
-    blob = path.read_bytes()
+    with path.open('rb') as stream:
+        blob = stream.read(8 * 1024**2 + 1)
     digest_bytes = hashlib.sha256(blob).hexdigest()
     value = json.loads(blob)
     meta = value['meta']
@@ -316,12 +322,13 @@ def _pickup(directory, state, scenario, rows, check, world, motion):
                                       axes=[pad, [1 if key == 33 else 0, 0], [0, 0], [0, 0], [0, 0]])
     active, neutral = _driver_chain(state, check['driverInput'], check['driverNeutral'])
     start, issued = _driver_row(rows, active, 'publish')
-    stop, _ = _driver_row(rows, neutral, 'release')
+    stop, stopped = _driver_row(rows, neutral, 'release')
     press, release = check['observedPress'], check['observedRelease']
     native_pick = {'kind': 'world_observer', 'refs': ['0x00000014', reference]}
     native_count = {'action': 'call', 'script': 'ObjectReference', 'function': 'GetItemCount',
                     'self': {'form': '0x14'}, 'args': [{'form': _BASE}]}
     _require(_same(check['requestedTrackpad'], pad) and stop > start
+             and not hardware.active(stopped['frame'])
              and _same({hand: issued['frame'][hand]['controller'] for hand in ('left', 'right')},
                        {hand: frame[hand]['controller'] for hand in ('left', 'right')})
              and check.get('physicalPressObserved') is True and check.get('physicalReleaseObserved') is True
@@ -360,16 +367,21 @@ def _higgs(state, checks, journal, pickup):
     during = [row for row in grabbing if row.get('kind') == 'vr-controller-command-current']
     _require([row['action'] for row in transitions] == ['publish', 'publish', 'release'] and len(during) == 1,
              'VR HIGGS lacks the ordered neutral, grip and release transitions')
+    initial, initial_ack, instance = _ack(state, transitions[0], True)
     active, release = _driver_chain(state, transitions[1], transitions[2], during[0])
+    prior, neutral = _driver_row(grabbing, initial, 'publish')
     start, command = _driver_row(grabbing, active, 'publish')
-    stop, _ = _driver_row(grabbing, release, 'release')
+    stop, stopped = _driver_row(grabbing, release, 'release')
     frame = command['frame']
     held_query = {'action': 'call', 'script': 'HiggsVR', 'function': 'GetGrabbedObject', 'args': [False]}
     loaded_query = {'action': 'call', 'script': 'ObjectReference', 'function': 'Is3DLoaded', 'args': [],
                     'self': {'form': ref}}
     hold_rows = [index for index, row in enumerate(grabbing) if _tool(row, 'papyrus', held_query)
                  and type(row['result'].get('returned')) is dict and row['result']['returned'].get('formId') == ref]
-    _require(frame['right']['controller']['pressed'] == 4 and frame['right']['controller']['touched'] == 0
+    _require(prior < start < stop and initial_ack['sequence'] < active['sequence']
+             and initial['command'] != active['command'] and instance == during[0]['driverReceipt']['driverInstance']
+             and not hardware.active(neutral['frame']) and not hardware.active(stopped['frame'])
+             and frame['right']['controller']['pressed'] == 4 and frame['right']['controller']['touched'] == 0
              and frame['left']['controller']['pressed'] == 0 and len(hold_rows) >= 2
              and all(start < index < stop for index in hold_rows)
              and not any(row.get('tool') == 'papyrus' and row.get('args', {}).get('script') == 'HiggsVR'

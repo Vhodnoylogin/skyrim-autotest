@@ -142,6 +142,7 @@ class QualificationVRTests(unittest.TestCase):
         self.tool('inspect', native_motion, first_raw)
         self.driver('publish', drive, frame('left', 32, axis=[0, 1]))
         self.tool('inspect', native_motion, last_raw)
+        self.rows.append({'kind': 'vr-controller-command-current', **drive})
         self.driver('release', neutral, plain)
         self.movement = self.check('controller forward movement', {
             'start': first['position'], 'end': last['position'], 'horizontalDistanceEngineUnits': 15,
@@ -197,6 +198,7 @@ class QualificationVRTests(unittest.TestCase):
         self.phase('prove-controller-grab')
         neutral, grip, finish = (publication(10, 28_000, True), publication(11, 29_000, False),
                                   publication(13, 31_000, True))
+        self.driver('publish', neutral, plain)
         self.rows.append({'kind': 'vr-controller-transition', 'action': 'publish', **neutral})
         self.driver('publish', grip, frame('right', 2))
         self.rows.append({'kind': 'vr-controller-transition', 'action': 'publish', **grip})
