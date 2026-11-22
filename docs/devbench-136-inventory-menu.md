@@ -5,6 +5,8 @@ The Autotest source includes a read-only Inventory probe for the exact
 Copy the pinned source and its initialized submodules into a disposable
 external build directory. The probe can also use a copy of the exact separately
 prepared decoder repair. Keep the original checkout and installed plugin intact.
+Use the [combined SE recipe](devbench-136-se-combined.md) if the same provider
+also needs the persistent NPC and hit tools.
 
 ```powershell
 python tools/apply_devbench_136_inventory_menu.py --source '<build>/source'

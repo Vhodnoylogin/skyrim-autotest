@@ -93,14 +93,19 @@ def prepare(path):
 
 
 def apply(path):
-    source, inputs, outputs, receipt, result = prepare(path)
+    return stage(prepare(path))
+
+
+def stage(plan):
+    """Persist an exclusive, reversible external-source staging plan."""
+    source, inputs, outputs, receipt, result = plan
     state = {**result, 'applied': False, 'completed': False, 'operations': [], 'rollback': []}
     handles, attempted = {}, []
     with ExitStack() as leases:
         for target, original in inputs.items():
             handles[target] = leases.enter_context(safety.exclusive_file(target))
             if safety.contents(handles[target]) != original:
-                raise ValueError('Source changed before hit-witness staging')
+                raise ValueError('Source changed before native staging')
         safety.checkpoint(receipt, state, initial=True)
         try:
             # Stage/verify new sources before changing either existing translation unit.

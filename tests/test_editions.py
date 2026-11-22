@@ -43,6 +43,18 @@ class EditionTests(unittest.TestCase):
         self.assertEqual(config.P.required_mods, ['DevBench'])
         self.assertNotIn('openvr_paths', config.P.value)
 
+    def test_staged_devbench_and_hit_witness_must_pin_the_same_image(self):
+        witness_pin = 'a' * 64
+        value = dict(self.value, engine_hit_witness={'devbenchSha256': witness_pin})
+        self.assertEqual(config.configure(value)['staged_plugins'], [])
+        staged = {'source': str(self.root / 'owned.dll'), 'destination': r'skse\Plugins\DEVBENCH.dll',
+                  'sha256': 'b' * 64}
+        with self.assertRaisesRegex(config.ConfigurationError, 'Staged DevBench DLL SHA-256 conflicts'):
+            config.configure(dict(value, staged_plugins=[staged]))
+        staged['sha256'] = witness_pin
+        self.assertEqual(config.configure(dict(value, staged_plugins=[staged]))['staged_plugins'][0]['sha256'],
+                         witness_pin)
+
     def test_vr_default_and_discovery_paths_remain_separate(self):
         self.assertEqual(editions.target({})['executable'], 'SkyrimVR.exe')
         for edition in ('se', 'vr'):

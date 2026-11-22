@@ -58,8 +58,8 @@ disposable external checkout. The hit staging recipe uses official DevBench
 `cb0c0a9898f656e6df9697570026e7ef2705c44f` and its recorded CommonLib and
 submodule commits. It requires stock `Tools.cpp` and `main.cpp` at their
 reviewed preimages. The independent CommonLib decoder repair can be applied
-in the same checkout. Inventory or NPC integration recipes that edit the same
-files need a reviewed composition.
+in the same checkout. Use the [combined SE recipe](devbench-136-se-combined.md)
+when the same provider also needs inventory and persistent NPC fixtures.
 
 ```powershell
 python tools/apply_devbench_136_hit_witness.py --source '<build>/source'

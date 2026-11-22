@@ -46,7 +46,9 @@ def main():
         call(command,empty,env)
         checks.append(label)
     for name in ('RuntimeFixtures.cpp', 'RuntimeFixtures.h', 'PhotographyReadback.cpp', 'PhotographyReadback.h',
-                 'EngineHitWitness.cpp', 'EngineHitWitness.h', 'EngineHitBuffer.h'):
+                 'EngineHitWitness.cpp', 'EngineHitWitness.h', 'EngineHitBuffer.h', 'InventoryMenuReadback.cpp',
+                 'InventoryMenuReadback.h', 'NPCPersistence.cpp', 'NPCPersistence.h', 'CharacterCollision.h',
+                 'PapyrusText.h'):
         relative='native/devbench/'+name
         if hashlib.sha256((portable/relative).read_bytes()).hexdigest()!=manifest['sourceFiles'][relative]:
             raise RuntimeError('Native integration input missing or changed: '+relative)
@@ -58,6 +60,8 @@ def main():
     verify('portable-native-recipe-unrelated-cwd',[sys.executable,str(portable/'tools/apply_devbench_fixture_provider.py'),'--help'])
     verify('portable-hit-witness-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_hit_witness.py'), '--help'])
+    verify('portable-combined-se-recipe-unrelated-cwd',
+           [sys.executable, str(portable/'tools/apply_devbench_136_se_combined.py'), '--help'])
     verify('portable-version-unrelated-cwd',[sys.executable,str(portable/'run.py'),'--version'])
     verify('portable-agent-guide',[sys.executable,str(portable/'run.py'),'guide'])
     verify('portable-init-unrelated-cwd',[sys.executable,str(portable/'run.py'),'init','--directory',str(work/'config')])

@@ -278,6 +278,10 @@ def configure(value, base=None):
             raise ConfigurationError("Staged plugin destination must remain under overwrite")
         if not re.fullmatch(r"[0-9a-f]{64}", plugin["sha256"]):
             raise ConfigurationError("Staged plugin needs a lower-case SHA256")
+        hit_witness = result.get('engine_hit_witness')
+        if (hit_witness is not None and PureWindowsPath(destination) == PureWindowsPath('SKSE/Plugins/devbench.dll')
+                and plugin['sha256'] != hit_witness['devbenchSha256']):
+            raise ConfigurationError('Staged DevBench DLL SHA-256 conflicts with the engine hit witness pin')
         normalized.append({**plugin, "source": str((base / Path(plugin["source"]).expanduser()).resolve()), "destination": destination.replace("\\", "/")})
     result["staged_plugins"] = normalized
     runtime = Path(result["runtime"])

@@ -129,10 +129,33 @@ def _pap(b, script, function, params, result, args=(), target=None, *, nullable=
 
 def _menus(b, inventory=False):
     raw = b.call('menu', {'action': 'list', 'includeFlags': True})
-    if not inventory and raw.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
-        if menus_block_gameplay(raw):
+    if raw.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
+        if not inventory:
+            if menus_block_gameplay(raw):
+                raise ValueError('SE gameplay is blocked by an unexpected menu')
+            return raw, False
+        names, blockers = raw.get('openMenus'), raw.get('blockedBy', [])
+        if (not isinstance(names, list) or any(not isinstance(name, str) for name in names)
+                or len(names) != len(set(names)) or not isinstance(blockers, list)
+                or any(not isinstance(row, dict) or not isinstance(row.get('name'), str) for row in blockers)):
+            raise ValueError('Complete official menu identities unavailable')
+        opened = 'InventoryMenu' in names
+        filtered = copy.deepcopy(raw)
+        filtered['openMenus'] = [name for name in names if name != 'InventoryMenu']
+        filtered['blockedBy'] = [row for row in blockers if row['name'] != 'InventoryMenu']
+        if menus_block_gameplay(filtered):
             raise ValueError('SE gameplay is blocked by an unexpected menu')
-        return raw, False
+        from .platform import read_inventory_menu
+        observation = read_inventory_menu(b)
+        observed = observation['menu']
+        if (observed['open'] is not opened or observed['worldPaused'] is not opened
+                or observed.get('inputBlocked') is not False
+                or type(observed.get('sampleId')) is not int or observed['sampleId'] <= 0
+                or opened and (observed.get('pausesGame') is not True
+                               or type(observed.get('freezeFramePause')) is not bool)):
+            raise ValueError('Exact native Inventory pause, input gate or current open state unavailable')
+        # Keep the UI-task evidence distinct; do not invent legacy menu flag rows.
+        return dict(raw, inventoryObservation=observation), opened
     names, states = raw.get('openMenus'), raw.get('menuStates')
     if (not isinstance(names, list) or not isinstance(states, list)
             or any(not isinstance(n, str) for n in names)
@@ -162,8 +185,15 @@ def _ready(b, inventory=False):
     filtered = copy.deepcopy(menus)
     if inventory:
         filtered['openMenus'] = [n for n in menus['openMenus'] if n != 'InventoryMenu']
-        filtered['menuStates'] = [r for r in menus['menuStates'] if r['name'] != 'InventoryMenu']
+        if menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
+            filtered['blockedBy'] = [r for r in menus.get('blockedBy', []) if r['name'] != 'InventoryMenu']
+        else:
+            filtered['menuStates'] = [r for r in menus['menuStates'] if r['name'] != 'InventoryMenu']
     if not gameplay_ready(scene, filtered): raise ValueError('Current owned gameplay world is not ready')
+    if inventory and menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
+        inventory_cell = menus['inventoryObservation']['menu'].get('worldCellFormId')
+        if inventory_cell != form(scene['cell'].get('formId')):
+            raise ValueError('Native Inventory sample belongs to a different gameplay cell')
     return scene, opened
 
 
@@ -521,7 +551,10 @@ def perform(b, request):
                               'distanceGameUnits': math.dist(before[:2], after[:2])}, 'inputReceipt': receipt}
     elif action in INVENTORY_TRANSITIONS:
         want = action == 'inventory-open'
-        if _menus(b, True)[1] is want: raise ValueError('Inventory action requires the opposite actual starting state')
+        observed, opened = _menus(b, True)
+        if observed.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
+            raise ValueError('Official DevBench Inventory input requires explicit nativeUi:true and actionId')
+        if opened is want: raise ValueError('Inventory action requires the opposite actual starting state')
         receipt = _tap(b, 'Quick Inventory', inventory=not want)
         _wait(b, lambda: _menus(b, True), lambda pair: pair[1] is want)
         result = {'inventory': {'open': want}, 'inputReceipt': receipt}

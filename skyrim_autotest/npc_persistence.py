@@ -472,13 +472,53 @@ def observe(session, request, deadline, policy):
 
 
 def execute_generic(session, args, deadline, policy):
-    """Existing semantic save/read/load, independent of OBody and morph ledgers."""
+    """Owned fixture creation/identity/save/load without subject morph ledgers."""
     from .interactive_bindings import child_deadline
-    if generic_roster(session.state.get("configuration", {})) is None:
-        raise BindingError("Generic save-state requires its explicit frozen roster")
+    from .morph_session import validate as validate_semantic
+    roster = generic_roster(session.state.get("configuration", {}))
+    if roster is None:
+        raise BindingError("Generic NPC semantics require their explicit frozen roster")
     request = args["request"]
-    if request.get("domain") != "save-state":
-        raise BindingError("Generic persistence admits only save-state semantics")
+    domain = request.get("domain")
+    if (domain not in ("save-state", "actor-fixture", "actor-fixture-identity") or
+            not validate_semantic(args.get("operation"), request)):
+        raise BindingError("Generic persistence admits only fixture and save-state semantics")
+    policy = frozen_policy(session, policy)
+    if domain == "actor-fixture":
+        tag = request["actor"]["fixtureTag"]
+        if request["maximumCreations"] != 2 or tag not in roster["fixtures"]:
+            raise BindingError("Generic creation requires its exact two-actor roster and creation bound")
+        # Resolve the declared installed plugin record before the one creation.
+        # Both resolution and mutation retain this one bounded absolute budget.
+        child = child_deadline(deadline)
+        backend = Backend(session, child)
+        fixture_actors._owned(backend, copy.deepcopy(session.state.get("game")))
+        base = actor_domain.form(backend.resolve({"plugin": request["base"]["plugin"],
+            "localId": f'{int(request["base"]["formId"], 16):06X}'}))
+        translated = {"tag": tag, "base": base, **request["placement"], "persistentForOwnedSave": True}
+        validate_generic_creation(session.state.get("configuration", {}), translated)
+        return fixture_actors.create(session, translated, child, policy)
+    if domain == "actor-fixture-identity":
+        tag = request["actor"]["fixtureTag"]
+        fixtures = session.state.get("interactiveActorFixtures", {})
+        _generic_fixtures(session, fixtures, complete=False)
+        entry = fixtures.get(tag)
+        if type(entry) is not dict:
+            raise BindingError("No actual same-run creation witness for fixture " + tag)
+        spec = {"reference": entry.get("reference"), "base": entry.get("base")}
+        child = child_deadline(deadline)
+        observation = fixture_actors.guard(session, spec, child, policy)
+        expected_identity = copy.deepcopy(entry.get("nativePersistentIdentity"))
+        if type(expected_identity) is not dict:
+            raise BindingError("Created fixture has no native persistent identity witness")
+        if "restorationWitness" in entry:
+            restored = require_restoration(session, entry)["native"]
+            expected_identity.update(currentReference=restored["currentReference"],
+                currentVmHandle=restored["currentVmHandle"], runtimeHandle=restored["runtimeHandle"])
+        identity = fixture_actors._persistent_identity(Backend(session, child), spec, observation, expected_identity)
+        return {"actor": {**observation["actor"], "baseFormId": spec["base"], "sameRunCreationWitnessCount": 1,
+                          "persistentSaveWitnessAvailable": identity.get("persistent") is True},
+                "nativePersistentIdentity": identity, "creationWitness": copy.deepcopy(entry["creationWitness"])}
     action = request.get("action")
     if action is None:
         return observe(session, {"saveTag": request["saveLabel"]}, child_deadline(deadline), policy)

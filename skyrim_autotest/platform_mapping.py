@@ -72,6 +72,11 @@ def operations():
     fields['world.read'].extend(['gameplay.completed', 'player.currentHealthPoints', 'inventory.open',
                                  'item.runtimeId', 'item.quantityItems', 'item.equipped',
                                  'equipment.right', 'equipment.left', 'equipment.ammo'])
+    persistence = ['save.ownedPairCount', 'save.actorWitnessCount', 'save.actorRemapWitnessCount',
+                   'save.worldReady', 'load.completed', 'load.sameProcess', 'load.actorWitnessCount']
+    fields['object.perform'].extend(['save.completed', 'lifecycle.worldReady', *persistence])
+    fields['world.read'].extend([*persistence, 'actor.sameRunCreationWitnessCount',
+                                 'actor.persistentSaveWitnessAvailable'])
     result = {}
     for op, names in fields.items():
         args = {'operation': op}
@@ -98,12 +103,9 @@ def matrix_operations():
               'matrix.counterfactual', 'actor.weightRaw', 'actor.weightNormalized')
     result['world.read']['fields'].update({field: field for field in fields})
     result['world.read']['fields'].update({field: field for field in (
-        'fixture.visualFrozen', 'fixture.dontMove', 'actor.referenceCollisionsEnabled', 'inspectionFreeze',
-        'save.actorWitnessCount', 'save.actorRemapWitnessCount', 'save.worldReady', 'load.actorWitnessCount',
-        'load.completed', 'load.sameProcess', 'actor.sameRunCreationWitnessCount')})
+        'fixture.visualFrozen', 'fixture.dontMove', 'actor.referenceCollisionsEnabled', 'inspectionFreeze')})
     result['object.perform']['fields'].update({field: field for field in (
         'fixture.visualFrozen', 'fixture.dontMove', 'actor.aiEnabled', 'actor.collisionsEnabled',
         'actor.referenceCollisionsEnabled', 'inspectionFreeze', 'freezeEvidence', 'preparation.completed',
-        'save.completed', 'save.actorWitnessCount', 'load.completed', 'load.actorWitnessCount',
         'request.admitted', 'request.completed')})
     return result
