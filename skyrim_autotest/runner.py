@@ -65,7 +65,7 @@ _devbench_fence = ContextVar('devbench_fence', default=None)
 def devbench_endpoint(session):
     """Return the request port and whether the current operation froze that endpoint."""
     state = session.state
-    port = state['port']
+    port = state.get('port')
     fence = _devbench_fence.get()
     scoped = fence is not None and fence[0] is session
     if scoped and (type(port) is not int or

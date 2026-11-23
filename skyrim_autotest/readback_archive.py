@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from . import inspect_dependencies, inspect_extension, inventory_events
 from .qualification_modules import require_image
-from .qualification_run import _require
+from .qualification_run import _require, archived_evidence_marker
 from .restart_budget import digest
 from .save_archive import _checkpoint, _kind, _one, _tool
 from .scenarios import first_unsatisfied, json_equal
@@ -23,11 +23,19 @@ def _same_world(guard, world):
             and guard.get('basis') == 'ownedLoadTransition and contiguous native lifecycle; old probe remains invalid')
 
 
-def _wire(row, request, ids):
+def _require_endpoint(row, port, required, source):
+    if required or 'port' in row:
+        observed = row.get('port')
+        _require(type(observed) is int and observed == port,
+                 f'{source} lacks the original owned DevBench port')
+
+
+def _wire(row, request, ids, port, endpoint_required):
     identifier = row.get('clientRequestId')
     _require(row['kind'] == 'tool' and json_equal(row['args'], request)
              and type(identifier) is str and _REQUEST_ID.fullmatch(identifier) and identifier not in ids,
              'Inspect uses a missing, different or repeated native request')
+    _require_endpoint(row, port, endpoint_required, 'Inspect wire response')
     reply = row['result']
     _require(not isinstance(reply, dict) or not (reply.get('error') or reply.get('isError')),
              'Inspect original native response was an error')
@@ -35,7 +43,7 @@ def _wire(row, request, ids):
     return reply
 
 
-def _admission(rows, load_line, first_read_line, context, dependencies, ids):
+def _admission(rows, load_line, first_read_line, context, dependencies, ids, endpoint_required):
     window = [(line, row) for line, row in rows if load_line < line < first_read_line]
     begin, start = _one(window, _kind(_STARTED), 'post-load inspect dependency admission start')
     end, admitted = _one(window, _kind(_ADMITTED), 'post-load inspect dependency admission')
@@ -53,19 +61,23 @@ def _admission(rows, load_line, first_read_line, context, dependencies, ids):
              and all(_same_world(row, context) and json_equal(row.get('scenarioStep'), scope)
                      for row in (guard, end_guard)),
              'Inspect admission lacks both original world guards')
+    port = context['port']
+    for row in (guard, end_guard):
+        _require_endpoint(row, port, endpoint_required, 'Inspect admission world guard')
     native = [(line, row) for line, row in between if _tool(row, 'inspect')]
     _require(len(native) == len(dependencies) + 1 and native[-1][0] < after
              and all(json_equal(row.get('scenarioStep'), scope) for _, row in native),
              'Inspect dependency admission lacks the original ordered registry and probe responses')
     registry_line, registry = native[0]
-    providers, pins = inspect_dependencies.registry_proof(dependencies, _wire(registry, {'kind': 'extensions'}, ids))
+    registry_reply = _wire(registry, {'kind': 'extensions'}, ids, port, endpoint_required)
+    providers, pins = inspect_dependencies.registry_proof(dependencies, registry_reply)
     # Config object ordering can change on serialization. Match each original
     # probe by its declared kind after the registry and before the final guard.
     probes = {}
     for kind, declaration in dependencies.items():
         line, row = _one(native[1:], lambda row: _tool(row, 'inspect', kind=kind),
                          'native dependency probe for ' + kind)
-        reply = _wire(row, inspect_dependencies.probe_request(kind, declaration), ids)
+        reply = _wire(row, inspect_dependencies.probe_request(kind, declaration), ids, port, endpoint_required)
         inspect_dependencies.require_probe(kind, declaration, reply)
         probes[kind] = line
     images = admitted['modules']
@@ -87,7 +99,7 @@ def _attempt_rows(scoped, kind):
     return groups
 
 
-def _read_attempt(entries, context, request, admission_sha, ids):
+def _read_attempt(entries, context, request, admission_sha, ids, endpoint_required):
     _require(len(entries) == 4,
              'Inspect step needs two guards, one original wire response and one accepted observation per attempt')
     (before_line, before), (line, raw), (after_line, after), (accepted, observed) = entries
@@ -97,9 +109,12 @@ def _read_attempt(entries, context, request, admission_sha, ids):
              and observed.get('admissionSha256') == admission_sha
              and all(_same_world(row, context) for row in (before, after)),
              'Inspect observation is detached from its wire response, admission or loaded world')
+    port = context['port']
+    for row in (before, after):
+        _require_endpoint(row, port, endpoint_required, 'Inspect readback world guard')
     checkpoint = {'transitionKey': 'ownedLoadTransition', 'game': context['game'],
                   'worldGeneration': context['worldGeneration'], 'port': context['port']}
-    reply = _wire(raw, request, ids)
+    reply = _wire(raw, request, ids, port, endpoint_required)
     _require(json_equal(observed.get('before'), {**checkpoint, 'cursor': before['cursor']})
              and json_equal(observed.get('after'), {**checkpoint, 'cursor': after['cursor']})
              and observed.get('requestSha256') == digest(request)
@@ -109,8 +124,12 @@ def _read_attempt(entries, context, request, admission_sha, ids):
                                       'clientRequestId': raw['clientRequestId']}
 
 
-def verify_readback(state, rows, scoped, slot, load, dependencies):
+def verify_readback(directory, state, rows, scoped, slot, load, dependencies):
     dependencies = inspect_dependencies.policy(dependencies)
+    endpoint_required = archived_evidence_marker(
+        directory, state, 'inspect_dependencies.py', 'inspectDependencyEndpointEvidenceVersion',
+        'INSPECT_ENDPOINT_EVIDENCE', inspect_dependencies.INSPECT_ENDPOINT_EVIDENCE,
+    )
     request = slot['declared']['args']
     kind = request['kind']
     context = {'game': load['afterWorld']['game'], 'port': load['afterWorld']['port'],
@@ -120,13 +139,15 @@ def verify_readback(state, rows, scoped, slot, load, dependencies):
     _require(len(attempts) == final and all(index in attempts for index in range(1, final + 1)),
              'Inspect journal does not corroborate all declared readback attempts')
     ids = set()
-    admission, proof = _admission(rows, load['completedLine'], attempts[1][0][0], context, dependencies, ids)
+    admission, proof = _admission(rows, load['completedLine'], attempts[1][0][0], context,
+                                  dependencies, ids, endpoint_required)
     _require(inspect_extension._matches(admission['providers'][kind]['inputSchema'], request),
              'Selected static inspect request does not match the admitted input schema')
     admission_sha = digest(admission)
     answers = []
     for index in range(1, final + 1):
-        reply, last_checkpoint, attempt = _read_attempt(attempts[index], context, request, admission_sha, ids)
+        reply, last_checkpoint, attempt = _read_attempt(attempts[index], context, request, admission_sha, ids,
+                                                        endpoint_required)
         _require((first_unsatisfied(reply, slot['declared'].get('assert', [])) is None) == (index == final),
                  'Original replies do not corroborate when the readback assertions passed')
         answers.append(attempt)
@@ -134,5 +155,6 @@ def verify_readback(state, rows, scoped, slot, load, dependencies):
     end_guard, ordinal = _checkpoint(rows, scoped, answers[-1]['line'], last_checkpoint, state)
     _require(ordinal == load['ordinal'] and end_guard == answers[-1]['guards'][-1],
              'Selected inspect reading no longer belongs to the requested load')
+    endpoint = {'status': 'verified', 'port': context['port']} if endpoint_required else {'status': 'legacy-unrecorded'}
     return {'kind': kind, 'worldGeneration': context['worldGeneration'], 'loadOrdinal': ordinal,
-            'receipt': slot['proof'], 'admission': proof, 'attempts': answers}
+            'receipt': slot['proof'], 'admission': proof, 'attempts': answers, 'devbenchEndpoint': endpoint}

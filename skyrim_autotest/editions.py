@@ -98,7 +98,9 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
         from .native14_live import configuration as native14_policy
         native14_policy(configuration.get('native14_live'))
     from .photography import validate_edition as validate_photography
-    validate_photography(edition, steps, configuration.get('photography', {}))
+    validate_photography(edition, steps, configuration.get('photography', {}),
+                         staged_plugins=configuration.get('staged_plugins', ()),
+                         inspect_dependencies=configuration.get('inspect_dependencies', {}))
     if edition != 'se':
         return
     if (scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe') or

@@ -190,6 +190,10 @@ registry, probe and module evidence for that load's world to the original
 request and accepted response. The verifier requires literal wire arguments
 and verifies the guards around each archived polling response. A probe with
 identical arguments is separate from the actual scenario read.
+New recordings bind the registry, each probe and every accepted readback to
+the DevBench port recorded by the original transport. A different port stops
+the operation. Older archives retain their world and response checks with
+`readback.devbenchEndpoint.status` set to `legacy-unrecorded`.
 
 The VR grip fixture starts its controlled transfer from the existing verified
 world cursor. A retained probe reference has a separate creation and binding

@@ -6,6 +6,9 @@ import time
 from .restart_budget import digest
 
 
+INSPECT_ENDPOINT_EVIDENCE = 1
+
+
 def policy(value):
     from .inspect_extension import _DLL, _PATH, _PROVIDER, _SHA256, _name
     from .scenarios import result_type
@@ -126,8 +129,17 @@ def ensure(session, deadline):
     dependencies = state.get('configuration', {}).get('inspect_dependencies')
     if not dependencies:
         return
+    from .runner import fence_devbench
+
+    with fence_devbench(session):
+        _ensure(session, deadline, dependencies)
+
+
+def _ensure(session, deadline, dependencies):
+    state = session.state
     context = _context(state, dependencies)
-    if state.get('inspectDependencyAdmission', {}).get('context') == context:
+    if (state.get('inspectDependencyEndpointEvidenceVersion') == INSPECT_ENDPOINT_EVIDENCE
+            and state.get('inspectDependencyAdmission', {}).get('context') == context):
         return
     from . import native
     from .inspect_extension import _module
@@ -160,6 +172,7 @@ def ensure(session, deadline):
         raise ValueError('Owned inspect dependency world changed during admission')
     result = {'context': context, 'providers': providers, 'modules': pinned_images}
     state['inspectDependencyAdmission'] = result
+    state['inspectDependencyEndpointEvidenceVersion'] = INSPECT_ENDPOINT_EVIDENCE
     session.save()
     session.log('inspect-dependencies-admitted', **result)
 
@@ -180,8 +193,16 @@ def validate_request(session, args):
 
 def observe(session, args, deadline):
     """Read a configured provider between live guards in the same owned world."""
+    from .runner import fence_devbench
+
+    with fence_devbench(session):
+        return _observe(session, args, deadline)
+
+
+def _observe(session, args, deadline):
     from .initial_world import guard_checkpoint
     from .platform import Backend
+    from .runner import devbench_endpoint
 
     admission = validate_request(session, args)
     backend = Backend(session, deadline)
@@ -191,6 +212,7 @@ def observe(session, args, deadline):
         raise ValueError('Owned inspect dependency world changed before reading: ' + args['kind'])
     observed = backend.call('inspect', args)
     after = guard_checkpoint(backend)
+    devbench_endpoint(session)
     if (admission is not validate_request(session, args) or
             any(after[key] != before[key] for key in (*keys, 'transitionKey'))):
         raise ValueError('Owned inspect dependency world changed while reading: ' + args['kind'])

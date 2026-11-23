@@ -91,6 +91,25 @@ def _archived_source_proof(directory, source):
     return {'files': len(source), 'catalogueSha256': digest(source)}
 
 
+def archived_evidence_marker(directory, state, producer, state_key, constant, version):
+    """Check that a durable evidence version matches its pinned producer."""
+    recorded = state.get(state_key)
+    current = type(recorded) is int and recorded == version
+    if state_key in state and not current:
+        raise ValueError('Unknown archived evidence version: ' + state_key)
+    if 'executorHashes' in state:
+        expected = state['executorHashes'].get(producer)
+        if expected is None:
+            raise ValueError('Run lacks an archived producer source pin: ' + producer)
+        source = _bytes(Path(directory) / 'executor-source' / producer)
+        if _sha(source) != expected:
+            raise ValueError('Archived producer source differs from the run pin: ' + producer)
+        marker = f'{constant} = {version}'.encode('ascii')
+        if (marker in source.splitlines()) != current:
+            raise ValueError('Archived evidence version differs from its producer: ' + producer)
+    return current
+
+
 def _lifecycle(state, result, review, edition):
     game = state['game']
     own = [row['identity'] for row in state['owned'] if row.get('role') == 'game']

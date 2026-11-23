@@ -318,23 +318,10 @@ def preserve(session, plan, sources):
 
 def archive_endpoint_evidence(directory, state):
     """Require the archived producer and run state to agree on endpoint evidence."""
-    version = state.get('testExtensionEvidenceVersion')
-    current = type(version) is int and version == EXTENSION_ENDPOINT_EVIDENCE
-    if 'testExtensionEvidenceVersion' in state and not current:
-        raise ValueError('Unknown archived test extension evidence version')
-    if 'executorHashes' in state:
-        from .qualification_run import _bytes
+    from .qualification_run import archived_evidence_marker
 
-        expected = state['executorHashes'].get('test_extension.py')
-        if expected is None:
-            raise ValueError('Run lacks an archived test extension producer source pin')
-        source = _bytes(Path(directory) / 'executor-source' / 'test_extension.py')
-        if hashlib.sha256(source).hexdigest() != expected:
-            raise ValueError('Archived test extension producer source differs from the run pin')
-        marker = f'EXTENSION_ENDPOINT_EVIDENCE = {EXTENSION_ENDPOINT_EVIDENCE}'.encode('ascii')
-        if (marker in source.splitlines()) != current:
-            raise ValueError('Archived test extension evidence version differs from its producer')
-    return current
+    return archived_evidence_marker(directory, state, 'test_extension.py', 'testExtensionEvidenceVersion',
+                                    'EXTENSION_ENDPOINT_EVIDENCE', EXTENSION_ENDPOINT_EVIDENCE)
 
 
 def qualify(session, deadline):

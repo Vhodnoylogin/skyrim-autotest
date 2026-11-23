@@ -1,5 +1,6 @@
 """Provider admission and correlated camera measurements for SE fixture photography."""
 import copy
+from pathlib import PureWindowsPath
 import re
 import time
 
@@ -9,6 +10,7 @@ from .restart_budget import digest
 
 _PROVIDER = 'autotest_se_photography'
 _DLL = 'AutotestSEPhotographyObserver.dll'
+_DEVBENCH_DLL = 'DevBench.dll'
 _FLAT_PROJECTION = 'primary-flat-ni-camera-world-to-cam'
 _INPUT_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['kind', 'action'],
@@ -51,6 +53,31 @@ def configuration(value):
 def pose_query(policy):
     return {'refs': ['0x00000014'], 'nodes': [
         {'ref': '0x00000014', 'name': name, 'firstPerson': False} for name in policy['pose']['bones']]}
+
+
+def validate_module_pins(policy, *, capture, staged_plugins, inspect_dependencies):
+    """Refuse conflicting requirements for one loaded DLL before launching Skyrim."""
+    observer = policy['observer']['providerModule']
+    providers = [(_DEVBENCH_DLL, policy['devbenchSha256']), (_DLL, policy['readbackSha256']),
+                 (observer['basename'], observer['sha256'])]
+    if capture:
+        renderer = policy['capture']
+        providers.append((renderer['basename'], renderer['sha256']))
+    pins = {}
+    for name, sha256 in providers:
+        if pins.setdefault(name.casefold(), sha256) != sha256:
+            raise ValueError('Conflicting SE photography provider SHA-256 pins for ' + name)
+    plugin_root = PureWindowsPath('SKSE/Plugins')
+    for staged in staged_plugins:
+        destination = PureWindowsPath(staged['destination'])
+        expected = pins.get(destination.name.casefold())
+        if destination.parent == plugin_root and expected is not None and staged['sha256'] != expected:
+            raise ValueError('Staged DLL SHA-256 conflicts with the SE photography provider pin: ' + destination.name)
+    for provider, dependency in inspect_dependencies.items():
+        for name, sha256 in dependency['modules'].items():
+            expected = pins.get(name.casefold())
+            if expected is not None and sha256 != expected:
+                raise ValueError(f'Inspect dependency {provider} conflicts with the SE photography SHA-256 pin for {name}')
 
 
 def export(sha256, *, regional=False):
@@ -125,7 +152,7 @@ def qualify(session, policy, capture_provider, deadline, *, owned_load=None):
 
     guard()
     session.log('se-photography-admission-started', context=context)
-    devbench_pin = {'basename': 'DevBench.dll', 'sha256': policy['devbenchSha256']}
+    devbench_pin = {'basename': _DEVBENCH_DLL, 'sha256': policy['devbenchSha256']}
     devbench = inspect_extension._module(backend, game, devbench_pin)
     registry = backend.call('inspect', {'kind': 'extensions'})
     regional = 'regionProjection' in policy
@@ -359,7 +386,7 @@ def validate_owned_camera(backend, policy, prior_context):
     admitted = _admission(backend, policy)
     if admitted['context'] != prior_context:
         raise ValueError('Owned SE camera operation requires the original world and endpoint')
-    pin = {'basename': 'DevBench.dll', 'sha256': policy['devbenchSha256']}
+    pin = {'basename': _DEVBENCH_DLL, 'sha256': policy['devbenchSha256']}
     if inspect_extension._module(backend, admitted['context']['game'], pin) != admitted['devbench']:
         raise ValueError('Owned SE camera operation requires the original DevBench image')
 

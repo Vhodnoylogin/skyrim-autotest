@@ -457,7 +457,7 @@ def verify(directory, section, index, readback_index=None):
         load = _load(directory, state, rows, groups[1], slots[1], tag, record, save)
         if readback_index is not None:
             from .readback_archive import verify_readback
-            output['readback'] = verify_readback(state, rows, groups[2], slots[2], load, dependencies)
+            output['readback'] = verify_readback(directory, state, rows, groups[2], slots[2], load, dependencies)
         output.update(status='verified', game=load['afterWorld']['game'], saveTag=tag, save=save, load=load,
                       executorSource=source, journalSha256=journal_hash)
     except _ReceiptIssue as error:

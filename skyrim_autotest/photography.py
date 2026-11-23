@@ -53,7 +53,7 @@ def fixture_requests(steps):
             yield request
 
 
-def validate_edition(edition, steps, config):
+def validate_edition(edition, steps, config, *, staged_plugins=(), inspect_dependencies=None):
     ids = []
     for request in fixture_requests(steps):
         framing = request.get('framing', {})
@@ -67,6 +67,10 @@ def validate_edition(edition, steps, config):
             require_readback_edition(edition)
         if ids and ('capture' not in config['seReadback'] or 'captureProvider' not in config):
             raise ValueError('SE fixture photography requires a pinned original capture provider')
+        if operations:
+            from .se_photography import validate_module_pins
+            validate_module_pins(config['seReadback'], capture='capture_fixture_photo' in operations,
+                                 staged_plugins=staged_plugins, inspect_dependencies=inspect_dependencies or {})
     if ids:
         limit = config.get('maximumPhotos')
         if type(limit) is not int or not 1 <= limit <= 32:

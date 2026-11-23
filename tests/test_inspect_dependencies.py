@@ -145,6 +145,37 @@ class InspectDependencyTests(unittest.TestCase):
         self.assertEqual(self.events, [{'kind': 'extensions'}, {'kind': PROVIDER, **REQUEST}])
         self.assertNotEqual(self.session.state['inspectDependencyAdmission'], first)
 
+    def test_changed_listener_requalifies_inspect_in_the_same_owned_world(self):
+        inspect_dependencies.ensure(self.session, self.deadline())
+        state = self.session.state
+        self.assertEqual(state['inspectDependencyEndpointEvidenceVersion'], 1)
+        self.events.clear()
+        state['port'] += 1
+        inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.events, [{'kind': 'extensions'}, {'kind': PROVIDER, **REQUEST}])
+        self.assertEqual(state['inspectDependencyAdmission']['context']['port'], state['port'])
+
+    def test_readback_refuses_transient_transport_retarget_between_world_guards(self):
+        inspect_dependencies.ensure(self.session, self.deadline())
+        state = self.session.state
+        checkpoint = {**state['inspectDependencyAdmission']['context'], 'transitionKey': 'ownedLoadTransition'}
+        self.session.heartbeat_failed.is_set.return_value = False
+
+        def retarget(name, args):
+            state['port'] += 1
+            try:
+                return runner.Session.tool(self.session, name, args)
+            finally:
+                state['port'] -= 1
+
+        self.backend.call.side_effect = retarget
+        with (patch('skyrim_autotest.initial_world.guard_checkpoint', return_value=checkpoint),
+              patch.object(runner, 'request') as request):
+            with self.assertRaisesRegex(runner.Blocked, 'endpoint or owned world changed'):
+                inspect_dependencies.observe(self.session, {'kind': PROVIDER, **REQUEST}, self.deadline())
+        request.assert_not_called()
+        self.assertFalse(any(call.args[0] == 'inspect-dependency-observed' for call in self.session.log.call_args_list))
+
     def test_world_change_during_probe_cannot_be_committed(self):
         state = self.session.state
         self.on_probe = lambda: state.update(ownedWorldGeneration=state['ownedWorldGeneration'] + 1)
