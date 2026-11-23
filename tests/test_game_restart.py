@@ -78,6 +78,12 @@ class RestartTests(unittest.TestCase):
             return new
         prior = {'key': 'boot:p1', 'manager': {'pid': 10, 'birth': 1, 'path': 'D:/MO2/ModOrganizer.exe'},
                  'context': {'serverBootId': 'boot', 'instanceId': 'instance', 'profile': state['testProfileName']}}
+        state['configuration'].update(mo2_exe=prior['manager']['path'], profiles='D:/MO2/profiles',
+                                      mods='D:/MO2/mods', game='D:/SkyrimVR')
+        state['owned'].append({'role': 'mo2', 'identity': prior['manager']})
+        identity = patch.object(native, 'identity', return_value=prior['manager'])
+        identity.start()
+        self.addCleanup(identity.stop)
         for name, options in [('restart_origin', {'return_value': prior}), ('closed_restart_origin', {'return_value': {}}),
                               ('record', {}), ('observe', {'side_effect': certify})]:
             seam = patch.object(launch_lineage, name, **options)
@@ -99,9 +105,12 @@ class RestartTests(unittest.TestCase):
         self.frames=iter([3,4])
         def request(port,route,body=None,**kwargs):
             self.calls.append((route,body))
-            if route=='ping':return {'profile':state['testProfileName'],'game':'SkyrimVR','modsPath':state['configuration']['mods']}
+            if route=='ping':return {'ok':True,'profile':state['testProfileName'],'game':'SkyrimVR','modsPath':state['configuration']['mods']}
             if route == 'session':
-                return {'serverBootId': 'boot', 'instanceId': 'instance', 'mo2Pid': 10}
+                return {'serverBootId': 'boot', 'instanceId': 'instance', 'mo2Pid': 10,
+                        'profilesPath': state['configuration']['profiles'], 'bridgeVersion': '2.3.7', 'protocolVersion': 1,
+                        'capabilities': {'launchOperationEvidence': True,
+                                         'expectedTargets': ['expectedServerBootId', 'expectedInstance', 'expectedProfile']}}
             if route == 'procs':
                 return {}
             if route == 'run':

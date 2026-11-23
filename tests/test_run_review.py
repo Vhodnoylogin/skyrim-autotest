@@ -79,6 +79,12 @@ class RunReviewTests(unittest.TestCase):
         self.assertIsNone(report['scenarioResult'])
         self.assertNotIn('private', json.dumps(report))
 
+        state['vrSkseDispatch'].update(predispatchRefusal='bridge-target', prelaunchTarget={'context': 'private'})
+        report = summarize(state, self.ledger)
+        self.assertEqual(report['vrStartup']['skseDispatchRefusal'], 'bridge-target')
+        self.assertTrue(report['vrStartup']['bridgeTargetVerified'])
+        self.assertNotIn('private', json.dumps(report))
+
     def test_process_and_provider_startup_are_distinct_from_gameplay(self):
         self.ledger.touch()
         state = {'id': 'vr', 'launchLineage': {'runId': 'vr', 'status': 'admitted', 'certificate': 'private'},

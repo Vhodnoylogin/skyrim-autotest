@@ -1,4 +1,4 @@
-"""Read-only reconciliation of one guarded, already reserved Bridge /run."""
+"""Verify and send one reserved Bridge /run, with read-only reconciliation."""
 from http.client import HTTPException
 import math
 from pathlib import PureWindowsPath
@@ -167,29 +167,127 @@ def readback(session, token, reservation, deadline, *, request, native, operatio
     raise Refused('Bridge did not retain a confirmed launch receipt within the original readback budget')
 
 
-def _remember_pending(session, reservation, identifier):
+def _reserved_dispatch(state, reservation):
+    warm = state.get('gameRestartTransition', {}).get('skseDispatch')
+    scopes = [(False, state.get('vrSkseDispatch')), (False, state.get('seSkseDispatch')), (True, warm)]
+    matches = [(restart, item) for restart, item in scopes
+               if isinstance(item, dict) and item.get('correlation') == reservation]
+    if len(matches) != 1:
+        raise Refused('Bridge operation has no exact durable dispatch')
+    return matches[0]
+
+
+def _save_dispatch(session, restart, dispatch):
     from .restart_budget import update
 
+    if restart:
+        update(session.state, skseDispatch=dispatch)
+    session.save()
+
+
+def _remember_pending(session, reservation, identifier):
     state = session.state
     with session.lock:
-        warm = state.get('gameRestartTransition', {}).get('skseDispatch')
-        scopes = [(False, state.get('vrSkseDispatch')), (False, state.get('seSkseDispatch')), (True, warm)]
-        matches = [(restart, item) for restart, item in scopes
-                   if isinstance(item, dict) and item.get('correlation') == reservation]
-        if len(matches) != 1:
-            raise Refused('Pending Bridge operation has no exact durable dispatch')
-        restart, dispatch = matches[0]
+        restart, dispatch = _reserved_dispatch(state, reservation)
         if dispatch.get('outcome') != 'unknown' or dispatch.get('operationRecordId', identifier) != identifier:
             raise Refused('Pending Bridge operation differs from the durable dispatch')
         dispatch['operationRecordId'] = identifier
-        if restart:
-            update(state, skseDispatch=dispatch)
-        session.save()
+        _save_dispatch(session, restart, dispatch)
 
 
-def send_once(session, send, timeout, token, reservation, deadline, *, request, native):
+def _refresh_target(state, original, token, reservation, deadline, *, request, native):
+    manager = reservation['manager']
+    cfg, expected = launch_lineage.verify_context(state, original, manager, native=native)
+    version = launch_lineage.require_dispatch_capabilities(original['session'])
+    if (state['id'] != reservation['callerRunId']
+            or any(expected[key] != reservation[key] for key in ('serverBootId', 'instanceId', 'profile'))):
+        raise Refused('Original Bridge context differs from the reserved SKSE target')
+    port = cfg['bridgePort']
+
+    def read(route):
+        return request(port, route, token=token, timeout=min(3, _remaining(deadline)))
+
+    before, ping, after = read('session'), read('ping'), read('session')
+    for reply in (before, after):
+        actual = launch_lineage.verify_context(state, {'session': reply, 'ping': ping}, manager, native=native)
+        if actual != (cfg, expected) or launch_lineage.require_dispatch_capabilities(reply) != version:
+            raise Refused('Bridge boot, instance or profile changed before SKSE dispatch')
+    return {'runId': state['id'], 'bridgePort': port, 'manager': dict(manager), 'context': expected,
+            'bridgeVersion': version, 'operationId': reservation['operationId'], 'observedAt': time.time()}
+
+
+def _authorize_send(session, original, token, reservation, deadline, *, request, native, room_check):
+    state = session.state
+    with session.lock:
+        _, dispatch = _reserved_dispatch(state, reservation)
+        if dispatch.get('outcome') != 'unknown' or 'prelaunchTarget' in dispatch:
+            raise Refused('Bridge launch authorization already used or closed; never replay')
+    proof, room, reason = None, None, None
+    gate = 'ownership'
+    try:
+        if state.get('phase', '').startswith('stop-and-restore'):
+            raise Refused('Owned shutdown began before SKSE dispatch')
+        gate = 'bridge-target'
+        proof = _refresh_target(state, original, token, reservation, deadline, request=request, native=native)
+        if room_check is not None:
+            gate = 'steamvr-room'
+            room = room_check()
+    except TRANSPORT_ERRORS as error:
+        proof = None
+        reason = 'SKSE predispatch verification: ' + str(error)
+    with session.lock:
+        restart, current = _reserved_dispatch(state, reservation)
+        if current is not dispatch or dispatch.get('outcome') != 'unknown' or 'prelaunchTarget' in dispatch:
+            raise Refused('Durable SKSE dispatch changed during target verification')
+        if proof is not None:
+            try:
+                gate = 'ownership'
+                if state.get('phase', '').startswith('stop-and-restore'):
+                    raise Refused('Owned shutdown began before SKSE dispatch')
+                gate = 'deadline'
+                _remaining(deadline)
+            except Refused as error:
+                reason = str(error)
+                proof = None
+        if proof is None:
+            dispatch.update(outcome='not-sent', reason=reason, predispatchRefusal=gate)
+        else:
+            dispatch['prelaunchTarget'] = proof
+            if room is not None:
+                dispatch.update(dispatchRoomProof=room, dispatchRoomProofSha256=room['recordSha256'],
+                                dispatchRoomObservedAt=time.time())
+        _save_dispatch(session, restart, dispatch)
+    if proof is None:
+        session.log('skse-predispatch-bridge-refused', operationId=reservation['operationId'], gate=gate, reason=reason)
+        raise Refused(reason)
+    session.log('skse-predispatch-bridge-verified', **proof)
+    return dispatch
+
+
+def send_once(session, send, timeout, token, reservation, deadline, *, bridge, request, native, room_check=None):
     """Call the launch transport once and reconcile uncertain replies with GET only."""
-    bounded = min(timeout, _remaining(deadline))
+    dispatch = _authorize_send(session, bridge, token, reservation, deadline, request=request, native=native,
+                               room_check=room_check)
+    state = session.state
+    with session.lock:
+        restart, current = _reserved_dispatch(state, reservation)
+        if current is not dispatch or dispatch['outcome'] != 'unknown':
+            raise Refused('Durable SKSE dispatch changed before transport')
+        try:
+            gate = 'ownership'
+            if state.get('phase', '').startswith('stop-and-restore'):
+                raise Refused('Owned shutdown began before SKSE dispatch')
+            proof = dispatch['prelaunchTarget']
+            cfg, context = launch_lineage.verify_context(state, bridge, reservation['manager'], native=native)
+            if (state['id'] != proof['runId'] or cfg['bridgePort'] != proof['bridgePort'] or context != proof['context']):
+                raise Refused('Owned Bridge authority changed before SKSE transport')
+            gate = 'deadline'
+            bounded = min(timeout, _remaining(deadline))
+        except TRANSPORT_ERRORS as error:
+            dispatch.update(outcome='not-sent', reason=str(error), predispatchRefusal=gate)
+            _save_dispatch(session, restart, dispatch)
+            session.log('skse-predispatch-bridge-refused', operationId=reservation['operationId'], gate=gate, reason=str(error))
+            raise
     try:
         reply = send(bounded)
     except TRANSPORT_ERRORS as original:

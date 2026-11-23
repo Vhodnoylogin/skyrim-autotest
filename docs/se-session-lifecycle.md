@@ -62,7 +62,12 @@ startupSelection separately from the original scenario.
 
 Before dispatching SKSE, the SE executor checks the exact owned MO2 boot,
 instance and profile. The Bridge session must advertise protocol 1,
-`launchOperationEvidence`, and guards for those three targets. The retained
+`launchOperationEvidence`, and guards for those three targets. After reserving
+the operation, the executor brackets the final profile read with two Bridge
+session reads, checks the live MO2 process identity and retains the checked
+context with that operation. The same gate protects initial launches and
+owned restarts in both editions. A predispatch refusal records `not-sent`
+before restoration checks. The retained
 loader receipt and a native direct Skyrim child inside that loader's lifetime
 are required before DevBench attachment. The executor records one dispatch per
 cold launch or declared restart slot. A lost reply can be reconciled through
@@ -77,7 +82,7 @@ commit `4822d6ea33648a249f84abadc86299ed4055688f` in
 run `python src/main/pack.py <external-output-directory>` from its root.
 Record the produced archive's SHA-256 and keep the Bridge package outside
 Autotest Git. Check the chosen MO2 instance's `/session` contract before
-testing. The v2.3.6 tag predates the required retained evidence. If a future
+testing either edition. The v2.3.6 tag predates the required retained evidence. If a future
 SE installation starts through an intermediate process, the current direct
 parent proof will refuse it. The retained Bridge reply currently omits the
 full chain through arbitrary non-SKSE intermediates.

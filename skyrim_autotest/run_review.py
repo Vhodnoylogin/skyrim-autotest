@@ -647,7 +647,19 @@ def vr_startup_summary(state):
     outcome = dispatch.get('outcome') if isinstance(dispatch, dict) else None
     return {'roomProofRecorded': isinstance(proof, dict) and proof.get('calibrationState') == 201,
             'skseDispatch': outcome if outcome in ('unknown', 'not-sent', 'response-observed', 'operation-readback') else 'not-reserved',
-            'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
+            'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True,
+            **_predispatch_fields(dispatch)}
+
+
+def _predispatch_fields(dispatch):
+    fields = {}
+    if isinstance(dispatch, dict):
+        if isinstance(dispatch.get('prelaunchTarget'), dict):
+            fields['bridgeTargetVerified'] = True
+        cause = dispatch.get('predispatchRefusal')
+        if dispatch.get('outcome') == 'not-sent' and cause in ('ownership', 'bridge-target', 'steamvr-room', 'deadline'):
+            fields['skseDispatchRefusal'] = cause
+    return fields
 
 
 def _startup_frames(startup):
@@ -674,6 +686,7 @@ def process_startup_summary(state):
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
     if se:
         summary['skseDispatch'] = dispatch.get('outcome')
+        summary.update(_predispatch_fields(dispatch))
     if state.get('launchReadbackRecovery'):
         recovery = state['launchReadbackRecovery']
         summary['shutdownReadback'] = {name: recovery[name] for name in ('outcome', 'restartOrdinal') if name in recovery}
@@ -689,12 +702,14 @@ def restart_summaries(state):
         lineage = record.get('launchLineage') or {}
         status = lineage.get('status') if lineage.get('runId') == state.get('id') else None
         load = record.get('loadTransition') or {}
+        dispatch = record.get('skseDispatch') or {}
         output.append({'ordinal': ordinal, 'stage': record.get('stage'),
-                       'skseDispatch': (record.get('skseDispatch') or {}).get('outcome'),
+                       'skseDispatch': dispatch.get('outcome'),
                        binding: status if status in ('recorded', 'admitted') else None,
                        'devbenchFrames': _startup_frames(record.get('devbenchStartup') or {}),
                        'restorationDeferred': deferred is not None and ordinal == deferred,
-                       'gameplayReady': record.get('completed') is True and load.get('completed') is True})
+                       'gameplayReady': record.get('completed') is True and load.get('completed') is True,
+                       **_predispatch_fields(dispatch)})
     return output
 
 

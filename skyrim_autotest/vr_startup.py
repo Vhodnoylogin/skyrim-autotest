@@ -156,6 +156,12 @@ class Admission:
         self.session.save()
         self.session.log('vr-room-startup-admitted', proof=proof, gameplayReady=False)
 
+    def confirm_dispatch_room(self):
+        proof = self.sample()
+        if proof is None:
+            raise Refused('SteamVR Room Setup became unavailable before registered SKSE dispatch')
+        return proof
+
     def dispatch(self, send, game_directory, *, correlation=None, verify_payload=None):
         state = self.session.state
         if 'vrSkseDispatch' in state or 'game' in state['launchIntents']:

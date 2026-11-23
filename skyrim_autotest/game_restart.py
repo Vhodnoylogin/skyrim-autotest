@@ -99,6 +99,7 @@ def start(backend,before_launch=None):
                 Path(ping.get('modsPath','')).resolve()!=Path(state['configuration']['mods']).resolve()):
             raise ValueError('MO2 instance/profile changed before game restart')
         reply = request(port, 'session', token=token, timeout=min(3, b.remaining()))
+        launch_lineage.require_dispatch_capabilities(reply)
         bridge = {'session': reply, 'ping': ping}
         return bridge, launch_lineage.restart_origin(state, ordinal, before, bridge, native=native)
 
@@ -164,7 +165,7 @@ def start(backend,before_launch=None):
     def send(limit):
         return request(port, 'run', body, token=token, timeout=limit)
     launch, outcome = launch_receipts.send_once(s, send, timeout, token, correlation, b.end,
-                                               request=request, native=native)
+                                               bridge=bridge, request=request, native=native)
     s.log('owned-game-restart-launch',result=launch)
     with s.lock:
         update(state, skseDispatch=dict(dispatch, outcome=outcome))

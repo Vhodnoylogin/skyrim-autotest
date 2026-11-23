@@ -1259,11 +1259,11 @@ class Session:
             raise Blocked('SKSE startup requires the exact live owned MO2 Bridge boot and profile directory')
         manager = owned_mo2[0]
         bridge = {'session': bridge_identity, 'ping': ping}
-        if not vr:
-            try:
-                launch_lineage.verify_context(self.state, bridge, manager, native=native)
-            except launch_lineage.Refused as error:
-                raise Blocked('Skyrim SE launch capability: ' + str(error)) from error
+        try:
+            launch_lineage.verify_context(self.state, bridge, manager, native=native)
+            launch_lineage.require_dispatch_capabilities(bridge_identity)
+        except launch_lineage.Refused as error:
+            raise Blocked('Skyrim launch capability: ' + str(error)) from error
         if self.state.get('rootBuilderPassive'):
             from . import root_builder_passive
             root_builder_passive.verify_boot(self, bridge_identity)
@@ -1288,8 +1288,12 @@ class Session:
                 deadline = min(deadline, time.monotonic() + startup.remaining())
             def send(limit):
                 return request(P.bridge_port, 'run', launch_body, token=token, timeout=limit)
-            return launch_receipts.send_once(self, send, timeout, token, correlation, deadline,
-                                             request=request, native=native)
+            try:
+                return launch_receipts.send_once(self, send, timeout, token, correlation, deadline,
+                                                 bridge=bridge, request=request, native=native,
+                                                 room_check=startup.confirm_dispatch_room if startup else None)
+            except launch_lineage.Refused as error:
+                raise Blocked('Skyrim SKSE dispatch: ' + str(error)) from error
 
         if startup:
             try:

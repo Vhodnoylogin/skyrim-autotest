@@ -29,7 +29,7 @@ class BridgeReceiptTests(unittest.TestCase):
                                    'capabilities': {'launchOperationEvidence': True,
                                                     'expectedTargets': ['expectedServerBootId', 'expectedInstance', 'expectedProfile']}},
                        'ping': {'ok': True, 'game': 'SkyrimSE', 'profile': 'Autotest-May', 'modsPath': 'D:/MO2/mods'}}
-        self.session = SimpleNamespace(lock=RLock(), save=Mock(), state={
+        self.session = SimpleNamespace(lock=RLock(), save=Mock(), log=Mock(), state={
             'id': 'TestRun-A', 'testProfileName': self.bridge['ping']['profile'],
             'owned': [{'role': 'mo2', 'identity': MANAGER}],
             'configuration': {'game_edition': 'se', 'bridge_port': PORT, 'game': GAME,
@@ -76,7 +76,7 @@ class BridgeReceiptTests(unittest.TestCase):
 
     def send_once(self, send):
         return receipts.send_once(self.session, send, 30., 'test-token', self.reservation, 103.,
-                                  request=self.get, native=self.native)
+                                  bridge=self.bridge, request=self.get, native=self.native)
 
     def test_returns_original_receipt_despite_fresh_exit_observation(self):
         accepted, current = self.readback()
@@ -86,13 +86,15 @@ class BridgeReceiptTests(unittest.TestCase):
         self.assertEqual([route.split('?')[0] for route in self.queries],
                          ['session', 'ping', 'procs', 'operations', 'session', 'ping'])
 
-    def test_timeout_or_truncated_response_do_not_resend_launch(self):
-        for error in (TimeoutError('POST response was lost'), IncompleteRead(b'{')):
-            with self.subTest(error=type(error).__name__):
-                send = Mock(side_effect=error)
-                result, outcome = self.send_once(send)
-                self.assertEqual((result, outcome), (self.result, 'operation-readback'))
-                send.assert_called_once_with(3.)
+    def test_timeout_does_not_resend_launch(self):
+        send = Mock(side_effect=TimeoutError('POST response was lost'))
+        self.assertEqual(self.send_once(send), (self.result, 'operation-readback'))
+        send.assert_called_once_with(3.)
+
+    def test_truncated_response_does_not_resend_launch(self):
+        send = Mock(side_effect=IncompleteRead(b'{'))
+        self.assertEqual(self.send_once(send), (self.result, 'operation-readback'))
+        send.assert_called_once_with(3.)
 
     def test_pending_reply_uses_expected_opaque_id_without_a_second_dispatch(self):
         send = Mock(return_value={'pending': True, 'serverBootId': BOOT,
@@ -100,7 +102,7 @@ class BridgeReceiptTests(unittest.TestCase):
         result, outcome = self.send_once(send)
         self.assertEqual((result, outcome), (self.result, 'operation-readback'))
         self.assertEqual(self.session.state['seSkseDispatch']['operationRecordId'], ID)
-        self.session.save.assert_called_once()
+        self.assertEqual(self.session.save.call_count, 2)
         send.assert_called_once()
 
     def test_pending_reply_persists_operation_id_in_the_exact_restart_slot(self):
@@ -113,11 +115,12 @@ class BridgeReceiptTests(unittest.TestCase):
                                   'operation': dict(self.status, terminal=False, state='running')})
         self.registry['procs'] = []
         received = self.get
-        def get(*args, **kwargs):
-            self.session.save.assert_called_once()
-            self.assertEqual(state['gameRestartHistory'][1]['skseDispatch']['operationRecordId'], ID)
-            self.assertEqual(state['gameRestartTransition']['skseDispatch']['operationRecordId'], ID)
-            return received(*args, **kwargs)
+        def get(port, route, **kwargs):
+            if route == 'procs':
+                self.assertEqual(self.session.save.call_count, 2)
+                self.assertEqual(state['gameRestartHistory'][1]['skseDispatch']['operationRecordId'], ID)
+                self.assertEqual(state['gameRestartTransition']['skseDispatch']['operationRecordId'], ID)
+            return received(port, route, **kwargs)
         self.get = get
         with self.assertRaisesRegex(receipts.Refused, 'deadline expired'):
             self.send_once(send)
@@ -127,7 +130,59 @@ class BridgeReceiptTests(unittest.TestCase):
         send = Mock(return_value=self.result)
         self.assertEqual(self.send_once(send), (self.result, 'response-observed'))
         send.assert_called_once()
-        self.assertEqual(self.queries, [])
+        self.assertEqual(self.queries, ['session', 'ping', 'session'])
+        checked = self.session.state['seSkseDispatch']['prelaunchTarget']
+        self.assertEqual(checked['operationId'], self.reservation['operationId'])
+        self.assertEqual(checked['context']['serverBootId'], BOOT)
+        with self.assertRaisesRegex(receipts.Refused, 'never replay'):
+            self.send_once(send)
+        send.assert_called_once()
+
+    def test_fresh_context_drift_is_not_sent(self):
+        read = self.get
+
+        def changed(port, route, **kwargs):
+            actual = read(port, route, **kwargs)
+            if self.queries == ['session', 'ping', 'session']:
+                actual['serverBootId'] = 'boot-changed'
+            return actual
+
+        send = Mock()
+        self.get = changed
+        with self.assertRaisesRegex(receipts.Refused, 'changed before SKSE dispatch'):
+            self.send_once(send)
+        send.assert_not_called()
+        self.assertEqual(self.session.state['seSkseDispatch']['outcome'], 'not-sent')
+        self.assertIsNone(receipts.launch_lineage.recovery_uncertainty(self.session.state))
+
+    def test_expiry_during_proof_save_is_not_sent(self):
+        self.session.save.side_effect = lambda: self.advance(3.)
+        send = Mock()
+        with self.assertRaisesRegex(receipts.Refused, 'deadline expired'):
+            self.send_once(send)
+        send.assert_not_called()
+        self.assertEqual(self.session.state['seSkseDispatch']['outcome'], 'not-sent')
+
+    def test_shutdown_during_target_recording_is_not_sent(self):
+        self.session.save.side_effect = lambda: self.session.state.update(phase='stop-and-restore')
+        send = Mock()
+        with self.assertRaisesRegex(receipts.Refused, 'shutdown began'):
+            self.send_once(send)
+        send.assert_not_called()
+        self.assertEqual(self.session.state['seSkseDispatch']['outcome'], 'not-sent')
+
+    def test_room_is_rechecked_after_bridge_reads_without_sending_when_it_is_lost(self):
+        send = Mock()
+
+        def room():
+            self.assertEqual(self.queries, ['session', 'ping', 'session'])
+            raise receipts.Refused('Room proof unavailable')
+
+        with self.assertRaisesRegex(receipts.Refused, 'Room proof unavailable'):
+            receipts.send_once(self.session, send, 30., 'test-token', self.reservation, 103.,
+                               bridge=self.bridge, request=self.get, native=self.native, room_check=room)
+        send.assert_not_called()
+        self.assertEqual(self.session.state['seSkseDispatch']['outcome'], 'not-sent')
 
     def test_no_match_is_unknown_and_keeps_original_transport_exception(self):
         self.registry['procs'].pop()
@@ -146,7 +201,7 @@ class BridgeReceiptTests(unittest.TestCase):
         send = Mock(side_effect=TimeoutError('original lost POST response'))
         with self.assertRaises(TimeoutError):
             receipts.send_once(self.session, send, 30., 'test-token', self.reservation, 250.,
-                               request=self.get, native=self.native)
+                               bridge=self.bridge, request=self.get, native=self.native)
         self.assertEqual(self.now, 108.)
         send.assert_called_once_with(30.)
 

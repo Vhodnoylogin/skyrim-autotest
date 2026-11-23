@@ -40,8 +40,14 @@ requires the populated configuration and the verified preflight paths.
 
 The startup checks use the original phase deadline and fresh complete log
 records. A same-process Room Setup reconnect may settle under that deadline.
-The executor records a single durable SKSE dispatch intent and checks the room
-again before the one guarded MO2 request. For a lost reply, the executor reads
+The executor records one durable SKSE dispatch intent, verifies the boot,
+instance and copied profile against fresh Bridge replies, and samples the
+room again before sending the guarded request. New VR launches and restarts
+require a Bridge that advertises the same guarded targets and retained
+[operation evidence as SE](se-session-lifecycle.md#confirmed-process-and-owned-save-mapping).
+`prelaunchTarget` identifies the verified MO2 process and Bridge context for
+the reserved operation. When a check prevents dispatch, the outcome is
+`not-sent`. For a lost reply, the executor reads
 back the original operation using its reserved caller and operation IDs.
 An unavailable or ambiguous receipt remains unknown. The ledger retains the exact process and log evidence for this
 decision. `run-review.json` summarizes whether room proof was recorded, the

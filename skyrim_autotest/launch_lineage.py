@@ -51,6 +51,18 @@ def _process(value):
     return identity
 
 
+def require_dispatch_capabilities(session_reply):
+    capabilities = session_reply.get('capabilities') if isinstance(session_reply, dict) else None
+    _require(isinstance(capabilities, dict), 'Bridge must advertise retained launch evidence and guarded targets')
+    targets = capabilities.get('expectedTargets')
+    version = session_reply.get('bridgeVersion')
+    _require(type(session_reply.get('protocolVersion')) is int and session_reply['protocolVersion'] == 1 and
+             capabilities.get('launchOperationEvidence') is True and isinstance(targets, list) and
+             all(field in targets for field in ('expectedServerBootId', 'expectedInstance', 'expectedProfile')) and
+             isinstance(version, str) and version, 'Bridge must advertise retained launch evidence and guarded targets')
+    return version
+
+
 def _context(session_reply, ping, edition):
     _require(type(session_reply) is dict and type(ping) is dict, 'Bridge context unavailable')
     boot, instance = session_reply.get('serverBootId'), session_reply.get('instanceId')
@@ -64,15 +76,7 @@ def _context(session_reply, ping, edition):
             'profilesPath': _path(session_reply.get('profilesPath')), 'profile': ping['profile'],
             'game': ping['game'], 'modsPath': _path(ping.get('modsPath'))}
     if edition == 'se':
-        capabilities = session_reply.get('capabilities')
-        _require(isinstance(capabilities, dict), 'SE requires Bridge retained launch evidence and guarded targets')
-        targets = capabilities.get('expectedTargets')
-        version = session_reply.get('bridgeVersion')
-        _require(type(session_reply.get('protocolVersion')) is int and session_reply['protocolVersion'] == 1 and
-                 capabilities.get('launchOperationEvidence') is True and isinstance(targets, list) and
-                 all(field in targets for field in ('expectedServerBootId', 'expectedInstance', 'expectedProfile')) and
-                 isinstance(version, str) and version, 'SE requires Bridge retained launch evidence and guarded targets')
-        context['bridgeVersion'] = version
+        context['bridgeVersion'] = require_dispatch_capabilities(session_reply)
     return context
 
 
@@ -226,6 +230,12 @@ def record(session, launch, bridge, manager, *, native, restart=False, cleanup=F
     _require(type(key) is str and re.fullmatch(re.escape(context['serverBootId']) + r':p[1-9][0-9]*', key),
              'Exact retained launch key unavailable')
     correlation = dispatch.get('correlation')
+    if 'prelaunchTarget' in dispatch:
+        target = dispatch['prelaunchTarget']
+        _require(isinstance(target, dict) and correlation and
+                 target.get('runId') == state['id'] and target.get('operationId') == correlation.get('operationId') and
+                 target.get('bridgePort') == cfg['bridgePort'] and target.get('context') == context and
+                 _same(target.get('manager'), manager), 'Loader receipt differs from prelaunch Bridge verification')
     if correlation:
         _require(dispatch.get('at') == intent['at'] and
                  all(launch.get(field) == correlation.get(field) for field in ('callerRunId', 'operationId')) and
