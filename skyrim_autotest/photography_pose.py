@@ -62,6 +62,17 @@ def _geometry(raw):
     return root, bones
 
 
+def measurement(raw, cursor, reference, incarnation, admission):
+    if (raw.get('quality') != 'complete' or 'producerFrame' not in raw or raw['producerFrame'] is not None
+            or raw.get('coherence') != {'mode': 'single_main_thread_task', 'physics': 'not_sampled', 'render': 'not_synchronized'}):
+        raise ValueError('Complete sampled SE skeleton observation unavailable')
+    root, bones = _geometry(raw)
+    return {'reference': reference, 'incarnation': dict(incarnation), 'sample': cursor,
+            'rootIdentity': root, 'bones': bones, 'observerVersion': raw['observerVersion'],
+            'providerModule': admission['module'], 'inputSchemaSha256': admission['inputSchemaSha256'],
+            'units': raw['units'], 'renderSynchronized': False}
+
+
 def sample(b, reference, incarnation, policy, *, export, admission):
     """Use the pinned SE World Observer and retain its shared monotonic cursor."""
     if export.get('responseContract') != 'world-observer-v1' or export.get('provider') != 'world_observer':
@@ -87,19 +98,13 @@ def sample(b, reference, incarnation, policy, *, export, admission):
     guard()
     raw, cursor = inspect_extension.snapshot(b, export, _request(reference, policy['bones']), game, generation,
                                              admission, {int(reference, 16): incarnation})
-    if (raw.get('quality') != 'complete' or 'producerFrame' not in raw or raw['producerFrame'] is not None
-            or raw.get('coherence') != {'mode': 'single_main_thread_task', 'physics': 'not_sampled', 'render': 'not_synchronized'}):
-        raise ValueError('Complete sampled SE skeleton observation unavailable')
-    root, bones = _geometry(raw)
+    pose = measurement(raw, cursor, reference, incarnation, admission)
     guard()
     cursor['observerLifecycleSequence'] = inspect_extension.confirm_observer_epoch(state, cursor)
     b.remaining()
     state.setdefault('testExtensionReadCursors', {})['world_observer'] = cursor
     b.s.save()
-    return {'reference': reference, 'incarnation': dict(incarnation), 'sample': cursor,
-            'rootIdentity': root, 'bones': bones, 'observerVersion': raw['observerVersion'],
-            'providerModule': admission['module'], 'inputSchemaSha256': admission['inputSchemaSha256'],
-            'units': raw['units'], 'renderSynchronized': False}
+    return pose
 
 
 def matches(previous, current, policy):

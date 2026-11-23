@@ -17,6 +17,7 @@ def validate_descriptor(registry):
     if (type(props) is not dict or type(props.get('requireProviderEvent')) is not dict
             or props['requireProviderEvent'].get('type') != 'boolean'):
         raise ValueError('DevBench capture does not declare strict provider-event completion')
+    return rows[0]
 
 
 def _cursor(state):
@@ -29,11 +30,13 @@ def _cursor(state):
 
 
 def begin(backend, checkpoint, cell):
+    from .initial_world import current_transition_key
+
     backend.guard_world()
     state = backend.s.state
     return {'checkpointId': checkpoint, 'runId': secrets.randbelow(2**31 - 1) + 1, 'cursor': _cursor(state),
             'port': state['port'], 'game': dict(state['game']), 'worldGeneration': state['ownedWorldGeneration'],
-            'expectedCellFormID': int(form(cell), 16)}
+            'expectedCellFormID': int(form(cell), 16), 'transitionKey': current_transition_key(state)}
 
 
 def _request_id(value, intent):
@@ -45,18 +48,30 @@ def _request_id(value, intent):
 
 
 def finish(backend, intent):
+    from .initial_world import current_transition_key
+
     batch = backend.guard_world()
     state = backend.s.state
     end = _cursor(state)
     if any(state.get(key) != intent[key] for key in ('game', 'port')):
         raise ValueError('Capture lost the owned game or endpoint')
-    if state.get('ownedWorldGeneration') != intent['worldGeneration']:
+    if (state.get('ownedWorldGeneration') != intent['worldGeneration']
+            or current_transition_key(state) != intent['transitionKey']):
         raise ValueError('Capture crossed an owned world transition')
+    return event_window(intent, end, batch)
+
+
+def event_window(intent, end, batch):
+    from .owned_saves import lifecycle
+
     baseline = intent['cursor']
     if (type(batch) is not list or end != baseline + len(batch)
-            or any(type(row) is not dict or row.get('seq') != baseline + index
+            or any(type(row) is not dict or type(row.get('seq')) is not int or row['seq'] != baseline + index
                    for index, row in enumerate(batch, 1))):
         raise ValueError('Capture event interval is incomplete')
+    if any(row.get('topic') == 'scene.cellLoaded' or lifecycle(row) in ('newGame', 'preLoadGame', 'postLoadGame')
+           for row in batch):
+        raise ValueError('Capture event interval includes a cell or world transition')
     rows = [row for row in batch if row.get('topic') in _TOPICS and type(row.get('data')) is dict
             and _request_id(row['data'].get('requestId'), intent)]
     return {'cursorBefore': baseline, 'cursorAfter': end, 'matchingEvents': rows}

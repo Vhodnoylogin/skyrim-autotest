@@ -87,3 +87,22 @@ or unverifiable result remains unavailable. Check that the paired observations
 address the same actor in the owned world and that the camera and environment
 restore at exit. Request a gameplay window through Polygon for each claimed
 runtime.
+
+## Verify a retained run
+
+```powershell
+python run.py verify-photo --run-directory "D:/path/to/runtime/runs/RUN-ID" --group fixed-actor-profile
+```
+
+Use the exact `comparisonGroup` from the scenario. Use `--section postSteps`
+when the entire comparison is in that section. Retain the complete run
+directory, including `steps.jsonl`, `state.json`, `result.json`, the scenario,
+the executor source catalogue, original step receipts, photo metadata and
+`photography-artifacts/photography/original`. The retained directory can be moved.
+
+A verified result matches the original provider registry and capabilities,
+native camera, skeleton and lighting observations, the contiguous capture
+events, and the PNG bytes. A group with multiple originals also checks their
+actor identity, pose, framing and resolution. The output reports the historical
+run result separately. Visual content still needs inspection. Older native
+fallbacks and archives missing the strict SE contract return exit code 2.

@@ -86,7 +86,7 @@ def _slots(directory, scenario, section, index, run_id, readback_index):
     return tag, slots
 
 
-def _journal(path, slots, dependencies=(), *, restarting=False):
+def _journal(path, slots, dependencies=(), *, restarting=False, retain=None):
     scopes = {}
     for rank, slot in enumerate(slots):
         proof = slot['proof']
@@ -130,6 +130,8 @@ def _journal(path, slots, dependencies=(), *, restarting=False):
                     _tool(row, 'inspect') and row['args'].get('kind') in dependency_kinds)
             if selected is not None:
                 keep = keep or _tool(row, 'platform') or _tool(row, 'inspect', kind='scene') or _tool(row, 'menu', action='list')
+            if retain is not None:
+                keep = keep or retain(row, selected is not None)
             if keep:
                 retained += len(raw)
                 _require(retained <= _MAX_RETAINED, 'Save archive evidence exceeds its retention bound')

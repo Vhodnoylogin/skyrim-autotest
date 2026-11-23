@@ -68,8 +68,7 @@ def _context(state, policy):
             'port': state.get('port'), 'policySha256': digest(policy)}
 
 
-def _capture(backend, game, provider, pin):
-    registry = backend.call('capture', {'kind': 'extensions'})
+def require_capture_registration(registry, provider, pin):
     rows = registry.get('extensions') if type(registry) is dict else None
     if type(rows) is not list or len(rows) > 512:
         raise ValueError('SE photography capture registry is unavailable')
@@ -78,6 +77,10 @@ def _capture(backend, game, provider, pin):
     descriptor = selected[0].get('descriptor') if len(selected) == 1 and selected[0]['kind'] == provider else None
     if type(descriptor) is not dict or digest(descriptor) != pin['descriptorSha256']:
         raise ValueError('SE photography capture provider is absent or has a different descriptor')
+
+
+def _capture(backend, game, provider, pin):
+    require_capture_registration(backend.call('capture', {'kind': 'extensions'}), provider, pin)
     return inspect_extension._module(backend, game, pin)
 
 
@@ -112,6 +115,7 @@ def qualify(session, policy, capture_provider, deadline):
     state = session.state
     backend.guard_world()
     context = _context(state, policy)
+    session.log('se-photography-admission-started', context=context)
     game = context['game']
     devbench_pin = {'basename': 'DevBench.dll', 'sha256': policy['devbenchSha256']}
     devbench = inspect_extension._module(backend, game, devbench_pin)
@@ -124,7 +128,8 @@ def qualify(session, policy, capture_provider, deadline):
     capture = None
     renderer = None
     if capture_provider:
-        validate_descriptor(request(context['port'], 'api/tools', timeout=min(3, backend.remaining())))
+        descriptor = validate_descriptor(request(context['port'], 'api/tools', timeout=min(3, backend.remaining())))
+        session.log('photography-capture-descriptor', descriptor=descriptor)
         capture = _capture(backend, game, capture_provider, policy['capture'])
         if capture_provider == 'openshaders':
             renderer = _open_shaders_sdr(backend)

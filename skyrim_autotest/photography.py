@@ -13,6 +13,7 @@ import time
 from .actor_domain import actor_spec, anchor, base_state, bounded, form, returned_form
 from .actor_scene import selector
 from . import photography_region
+from .restart_budget import digest
 
 ACTIONS = {'create_fixture_actor', 'configure_fixture_actor', 'set_fixture_body_morphs',
            'update_fixture_body_model', 'clear_fixture_body_morph_key', 'frame_fixture_actor',
@@ -261,7 +262,10 @@ def native(b,entry,region=None):
 
 
 def lighting(b):
-    raw=b.call('inspect',{'kind':'lights','scope':'scene','limit':128})
+    return lighting_measurement(b.call('inspect',{'kind':'lights','scope':'scene','limit':128}))
+
+
+def lighting_measurement(raw):
     items=raw.get('lights')
     if (raw.get('scope')!='scene' or raw.get('truncated') is not False or raw.get('coverage',{}).get('truncated') is not False or
         not isinstance(items,list) or len(items)>128 or type(raw.get('count')) is not int or raw['count']!=len(items)):
@@ -481,6 +485,10 @@ def frame(b,req):
         if region_evidence is not None:
             framed['regionBaseline'] = region_evidence
     s['currentGroup']=group;save(b)
+    if policy:
+        b.s.log('photography-frame-ready', group=group, actor=actor_selector(req['actor'], allow_player=True),
+                incarnation=e['incarnation'], command=command, readbackSha256=digest(now), pose=current_pose,
+                lightsSha256=digest(lights['sampledSceneLights']))
     result = {'camera': {'framing': {'completed': True}, 'target': {'inFrame': True}}, 'nativePhotography': now,
               'projectionBasis': 'primary-camera enclosing bound; rendered provider alignment requires live qualification'}
     if region_evidence is not None:
@@ -551,11 +559,15 @@ def photo(b,req):
             save(b)
             capture_args.update(runId=intent['runId'],requireProviderEvent=True)
         capture_args['timeoutMs']=max(1,min(8000,int(b.remaining()*1000)))
+        if intent is not None:
+            b.s.log('photography-capture-intent', photoId=photo_id, group=entry['group'],
+                    intent=intent, request=capture_args)
         receipt=b.call('capture',capture_args)
         entry['receipt']=receipt;save(b)
         if intent is not None:
             entry['captureWindow']=capture_events.finish(b,intent)
             save(b)
+            b.s.log('photography-capture-events', photoId=photo_id, window=entry['captureWindow'])
         if (receipt.get('ok') is not True or receipt.get('provider')!=c['captureProvider'] or receipt.get('uiExcluded') is not True or
             receipt.get('inconclusive') is not False or receipt.get('degraded') or receipt.get('sceneMismatch') is not False):
             raise ValueError('Original UI-excluded provider capture unavailable/degraded')
@@ -602,6 +614,9 @@ def photo(b,req):
         from .runner import atomic_json
         metadata=b.s.dir/('photo-'+photo_id+'.json');atomic_json(metadata,entry)
         entry['metadataName']=metadata.name;entry['metadataSha256']=hashlib.sha256(metadata.read_bytes()).hexdigest();save(b)
+        if intent is not None:
+            b.s.log('photography-capture-verified', photoId=photo_id, group=entry['group'],
+                    metadataSha256=entry['metadataSha256'], imageSha256=entry['sha256'])
         config_evidence = {'matchesReadback': True} if expected is not None else {
             'observed': bool(names), **({'stableAcrossCapture': True} if names else {})}
         return {'photo':{'saved':True,'decoded':True,'configuration':config_evidence,
