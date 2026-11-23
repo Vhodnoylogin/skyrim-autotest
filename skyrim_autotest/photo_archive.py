@@ -394,7 +394,11 @@ def verify(directory, group, section='steps'):
         photography.name(group)
         _require(section in ('steps', 'postSteps'), 'Unsupported photo scenario section')
         validate(scenario)
-        policy = state['configuration']['photography']['seReadback']
+        configuration = state.get('configuration', {})
+        settings = configuration.get('photography', {})
+        policy = settings.get('seReadback')
+        _require(type(policy) is dict and 'capture' in policy and type(settings.get('captureProvider')) is str,
+                 'Archive does not declare a pinned strict SE capture provider')
         se_photography.configuration(policy)
         source = _archived_source_proof(directory, state['executorHashes'])
         _require({'photography.py', 'se_photography.py', 'capture_events.py', 'photography_pose.py'} <=

@@ -130,6 +130,32 @@ class PassiveBootRegistrationTests(unittest.TestCase):
         self.copy.write_bytes(REGISTERED)
         with self.assertRaisesRegex(ValueError, 'plugins.txt or loadorder.txt changed'):
             passive.verify_boot(self.session, self.bridge)
+        observation = self.record['postBootProfileChange']
+        self.assertEqual(Path(observation['files']['loadorder.txt']['path']).read_bytes(), b'New.esp\r\nOriginal.esp\r\n')
+        self.assertEqual(observation['modlistDelta']['addedRows'], [{'marker': '-', 'name': 'Already installed'}])
+
+    def test_refused_unmanaged_registration_retains_original_copy_files_and_pins(self):
+        appended = b'*Creation Club: ccBGSSSE001-Fish\r\n*DLC: Dragonborn\r\n'
+        self.copy.write_bytes(ORIGINAL + appended)
+        with self.assertRaisesRegex(ValueError, 'unproved unmanaged registration'):
+            passive.verify_boot(self.session, self.bridge)
+
+        self.assertEqual(self.record['phase'], 'cold-start-proof')
+        observation = self.record['postBootProfileChange']
+        self.assertEqual(observation['coldModlistSha256'], sha256(ORIGINAL).hexdigest())
+        self.assertEqual(observation['postBootModlistSha256'], sha256(ORIGINAL + appended).hexdigest())
+        self.assertEqual(observation['coldPluginOrder'], self.record['coldStartProof']['profilePluginOrder'])
+        self.assertEqual(observation['errors'], {})
+        for name in passive.FILES:
+            entry = observation['files'][name]
+            raw = (self.copy.parent / name).read_bytes()
+            self.assertEqual(Path(entry['path']).read_bytes(), raw)
+            self.assertEqual(entry['sha256'], sha256(raw).hexdigest())
+        self.assertEqual(observation['modlistDelta'], {
+            'exactAppendBytes': len(appended), 'originalRowsUnchanged': True, 'addedRowCount': 2,
+            'addedUnmanagedRowCount': 2, 'addedRows': [{'marker': '*', 'name': 'Creation Club: ccBGSSSE001-Fish'},
+                                                     {'marker': '*', 'name': 'DLC: Dragonborn'}],
+        })
 
     def test_original_exact_bytes_keep_the_older_cold_proof_contract(self):
         self.record['coldStartProof'].pop('profileModlist')

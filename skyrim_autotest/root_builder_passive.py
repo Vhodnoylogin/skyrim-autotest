@@ -157,6 +157,8 @@ def _registered_disabled_mods(before, after, installed):
             retained.append(line)
         elif marker == '-' and name in installed and not name.casefold().endswith('_separator'):
             additions.append(name)
+        elif marker == '*':
+            raise ValueError('Copied profile contains an unproved unmanaged registration after MO2 startup')
         else:
             raise ValueError('Copied profile contains an unproved disabled registration after MO2 startup')
     if retained != [line for line, _, _ in old] or not additions:
@@ -169,6 +171,45 @@ def _plugin_order_pins(profile):
         return {name: rb._hash(profile / name) for name in FILES[1:]}
     except (OSError, rb.RootBuilderError):
         return None  # Missing proof rules out only the disabled-registration exception.
+
+
+def _describe_modlist_change(before, after):
+    old, new = (_rows(data, mods=True) for data in (before, after))
+    names = {name.casefold() for _, _, name in old if name is not None}
+    retained, added = [], []
+    for line, marker, name in new:
+        if name is None or name.casefold() in names:
+            retained.append(line)
+        else:
+            added.append((marker, name))
+    return {'exactAppendBytes': len(after) - len(before) if after.startswith(before) else None,
+            'originalRowsUnchanged': retained == [line for line, _, _ in old],
+            'addedRowCount': len(added), 'addedUnmanagedRowCount': sum(marker == '*' for marker, _ in added),
+            'addedRows': [{'marker': marker, 'name': name[:256]} for marker, name in added[:16]]}
+
+
+def _retain_post_boot_profile(session, record, proof, profile, post_boot):
+    report = {'coldModlistSha256': proof['profileModlistSha256'], 'postBootModlistSha256': post_boot,
+              'coldPluginOrder': proof.get('profilePluginOrder'), 'files': {}, 'errors': {}}
+    record['postBootProfileChange'] = report
+    for name in FILES:
+        try:
+            report['files'][name] = _evidence(session, profile / name, 'post-boot.' + name)
+        except (OSError, ValueError) as error:
+            report['errors'][name] = str(error)
+    original, current = proof.get('profileModlist'), report['files'].get('modlist.txt')
+    if original and current:
+        try:
+            before = rb._safe(Path(original['path'])).read_bytes()
+            after = rb._safe(Path(current['path'])).read_bytes()
+            if (hashlib.sha256(before).hexdigest() != report['coldModlistSha256']
+                    or hashlib.sha256(after).hexdigest() != post_boot or current['sha256'] != post_boot):
+                raise ValueError('Post-boot modlist diagnostics need matching cold and post-boot bytes')
+            report['modlistDelta'] = _describe_modlist_change(before, after)
+        except (OSError, ValueError) as error:
+            report['errors']['modlistDelta'] = str(error)
+    session.save()
+    return current
 
 
 def _no_root(value, profile):
@@ -439,6 +480,7 @@ def verify_boot(session, bridge):
     additions = []
     changed_evidence = {}
     if post_boot != proof['profileModlistSha256']:
+        after = _retain_post_boot_profile(session, record, proof, modlist.parent, post_boot)
         original = proof.get('profileModlist')
         installed = proof.get('installedModDirs')
         if not original or not installed:
@@ -448,11 +490,13 @@ def verify_boot(session, bridge):
             raise ValueError('Copied profile plugins.txt or loadorder.txt changed or unproved after MO2 startup')
         if rb._hash(Path(contract['profile']) / 'modlist.txt')['sha256'] != contract['profileModlistSha256']:
             raise ValueError('Source profile modlist changed after MO2 startup')
-        after = _evidence(session, modlist, 'post-boot.modlist.txt')
+        if after is None:
+            raise ValueError('Could not retain post-boot copied profile modlist evidence')
         before_path = rb._safe(Path(original['path']))
         before_raw, after_raw = before_path.read_bytes(), rb._safe(Path(after['path'])).read_bytes()
         if (hashlib.sha256(before_raw).hexdigest() != proof['profileModlistSha256'] or
                 hashlib.sha256(after_raw).hexdigest() != post_boot or after['sha256'] != post_boot
+                or rb._hash(modlist)['sha256'] != post_boot
                 or _installed_mod_dirs(session.state['configuration']['mods']) != installed):
             raise ValueError('Passive modlist or installed mod directory evidence changed across MO2 startup')
         additions = _registered_disabled_mods(before_raw, after_raw, installed['directories'])
