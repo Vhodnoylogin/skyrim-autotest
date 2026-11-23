@@ -8,9 +8,10 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import scenarios, test_extension
+from skyrim_autotest import inspect_extension, scenario_evidence, scenarios, test_extension
 from skyrim_autotest.platform import Backend
-from skyrim_autotest.restart_budget import step_identity
+from skyrim_autotest.restart_budget import digest, step_identity
+from test_inspect_extension import IMAGE, owned_capabilities, owned_export, owned_snapshot
 
 
 BINDING = {
@@ -66,7 +67,8 @@ class TestExtensionTests(unittest.TestCase):
         session.dir = self.directory
         session.state = {'id': 'fixture-run', 'scenarioHash': '1' * 64, 'gameEdition': 'se',
                          'ownedWorldGeneration': 1, 'game': game, 'configuration': self.configuration,
-                         'checks': [], 'testProfile': 'owned', 'gameplayBootstrap': {'completed': True}}
+                         'checks': [], 'testProfile': 'owned', 'gameplayBootstrap': {'completed': True},
+                         'scenario': self.scenario}
         def set_phase(name, _):
             session.state['phase'] = name
         session.phase.side_effect = set_phase
@@ -227,3 +229,143 @@ class TestExtensionTests(unittest.TestCase):
         self.assertEqual(session.state['checks'][1]['result'], 'observed')
         self.assertEqual(session.state['checks'][1]['observation']['result']['domainCompletion'], 'unverified')
         self.assertEqual(session.state['checks'][2]['result'], 'passed')
+
+    def effect_fixture(self):
+        mutation = dict(BINDING, id='example.mutate', script='SyntheticQuestNative', function='ChangeQuantity',
+                        params=['actor'], returnType='none', effect='mutate', actorArgs=[0])
+        export = owned_export()
+        export.update(inputs=['ref'], responseContract='owned-snapshot-v2',
+                      resultTypes={'actor.reference': 'string', 'actor.base': 'string',
+                                   'actor.handle': 'integer', 'quantity': 'integer'})
+        export['inputSchema']['properties'].update(ref={'type': 'integer', 'minimum': 1, 'maximum': 0xffffffff},
+                                                   requestNonce={'type': 'string', 'pattern': '^[0-9a-f]{32}$'})
+        self.binding_policy['bindings'].append(mutation)
+        self.manifest['exports'].update(change={'kind': 'native-binding', 'binding': mutation}, measure=export)
+        self.write_manifest()
+        fixture = step('spawn', {'tag': 'TestNpc', 'base': '0x000A2C91', 'forwardGameUnits': 80,
+                                'rightGameUnits': 0}, observe=True)
+        before = step('measure', {})
+        before['assert'] = [{'path': 'result.quantity', 'equals': 1}]
+        action = step('change', {'args': [{'fixtureTag': 'TestNpc'}]}, observe=True)
+        after = step('measure', {}, timeout=4)
+        after['args'].update(effectWitness={'fixtureTag': 'TestNpc', 'referenceInput': 'ref', 'paths': {
+            'reference': 'actor.reference', 'base': 'actor.base', 'runtimeHandle': 'actor.handle', 'value': 'quantity'}},
+            sampling={'samples': 3, 'intervalSeconds': .2, 'until': {
+                'identityPaths': ['actor.handle'], 'assert': [{'path': 'quantity', 'equals': 0}],
+                'consecutiveSamples': 1}})
+        after['assert'] = [{'path': 'result.convergence.status', 'equals': 'matched'},
+                           {'path': 'evidence.effectWitness.delta', 'equals': -1}]
+        self.scenario['steps'] = [fixture, before, action, after]
+        return export
+
+    def run_effect_fixture(self, session, export, *, replace_at=None, damage_baseline=False):
+        actor = {'reference': '0xFF000D08', 'base': '0x000A2C91', 'loaded3D': True, 'sex': 'female'}
+        incarnation = {'sessionId': 'synthetic-observer', 'loadGeneration': 2, 'runtimeHandle': 124}
+        registry = {'extensions': [
+            {'kind': 'world_observer', 'descriptor': {'readOnly': True, 'inputSchema': {'properties': {
+                'kind': {'const': 'world_observer'}, 'refs': {'type': 'array', 'maxItems': 16}}}}},
+            {'kind': export['provider'], 'descriptor': {'readOnly': True, 'inputSchema': export['inputSchema']}},
+        ]}
+        capability = {**owned_capabilities(), 'schemaVersion': 2, 'contract': 'owned-snapshot-v2'}
+        description = {'name': 'SyntheticQuestNative', 'globalFunctions': [
+            {'name': 'ChangeQuantity', 'params': [{'type': 'Actor'}], 'returnType': 'None', 'native': True}]}
+        sequence = 0
+        self.native_calls, self.observation_requests, self.rows = [], [], []
+
+        def log(kind, **data):
+            self.rows.append((kind, copy.deepcopy(data), scenario_evidence.journal_context(session)))
+
+        def tool(name, request, *, timeout, deadline):
+            nonlocal sequence
+            if request == {'kind': 'extensions'}:
+                response = registry
+            elif request['action'] == 'capabilities':
+                response = capability
+            elif name == 'inspect':
+                self.observation_requests.append(request)
+                sequence += 1
+                response = {**owned_snapshot(sequence, sequence * 1000), 'schemaVersion': 2,
+                            'contract': 'owned-snapshot-v2', 'actor': {**actor, 'handle': 125 if sequence == replace_at else 124},
+                            'quantity': int(sequence < 3)}
+                response['sample']['requestNonce'] = request['requestNonce']
+            elif request['action'] == 'describe':
+                response = description
+            else:
+                self.native_calls.append(request)
+                response = {'called': True, 'returnedType': 'none', 'returned': None}
+            session.log('tool', tool=name, args=request, result=response)
+            return response
+
+        def spawn(_, request, _deadline, _policy):
+            identifier = 'a' * 32
+            session.state['interactiveActorFixtures'] = {request['tag']: {
+                **actor, 'status': 'created', 'actor': actor, 'incarnation': incarnation, 'runId': session.state['id'],
+                'game': session.state['game'], 'worldGeneration': 1, 'creationId': identifier,
+                'creationWitness': {'method': 'ObjectReference.PlaceAtMe', 'runId': session.state['id'],
+                                    'creationId': identifier, 'reference': actor['reference'], 'base': actor['base'],
+                                    'anchor': '0x00000014', 'count': 1, 'nativeReturned': True, 'priorActorCount': 0,
+                                    'priorActorsSha256': 'b' * 64}}}
+            return {'fixture': actor}
+
+        def boundary(_, index, step):
+            if damage_baseline and index == 1:
+                (session.dir / 'step-001.json').write_text('{}', encoding='utf-8')
+
+        session.tool.side_effect = tool
+        session.log.side_effect = log
+        with (patch.object(Backend, 'guard_world'), patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(inspect_extension, '_module', return_value=IMAGE),
+              patch.object(test_extension.fixture_actors, '_qualify'),
+              patch.object(test_extension.fixture_actors, 'create', side_effect=spawn),
+              patch.object(test_extension.actor_domain, 'observe_actor', return_value={'actor': actor, 'incarnation': incarnation}),
+              patch('skyrim_autotest.boundary_collection.after_step', side_effect=boundary)):
+            scenarios.execute(session, self.scenario)
+
+    def test_effect_witness_joins_receipts_and_awaits_the_same_npc_after_one_mutation(self):
+        export = self.effect_fixture()
+        session = self.session(*self.prepare())
+        self.run_effect_fixture(session, export)
+        saved = json.loads((self.directory / 'step-003.json').read_bytes())
+        witness = saved['evidence']['effectWitness']
+        self.assertEqual((witness['beforeValue'], witness['afterValue'], witness['delta']), (1, 0, -1))
+        for key in ('baseline', 'mutation'):
+            for pin in ('receipt', 'response'):
+                file = witness[key][pin]
+                self.assertEqual(hashlib.sha256((self.directory / file['file']).read_bytes()).hexdigest(), file['sha256'])
+        self.assertEqual(len(self.native_calls), 1)
+        self.assertEqual(self.native_calls[0]['args'], [{'form': witness['actor']['reference']}])
+        self.assertEqual([req['ref'] for req in self.observation_requests], [int(witness['actor']['reference'], 16)] * 3)
+        native, scope = next((row, scope) for kind, row, scope in self.rows
+                             if kind == 'tool' and row['args'].get('function') == 'ChangeQuantity')
+        invocation, mark_scope = next((row, scope) for kind, row, scope in self.rows if kind == 'interactive-binding-invocation')
+        self.assertEqual(scope, mark_scope)
+        self.assertEqual(scope['receiptId'], witness['mutation']['receiptId'])
+        self.assertEqual(invocation['requestSha256'], digest(native['args']))
+        self.assertEqual(invocation['responseSha256'], digest(native['result']))
+
+    def test_effect_witness_refuses_modified_baseline_before_mutation(self):
+        export = self.effect_fixture()
+        with self.assertRaisesRegex(ValueError, 'response byte hash differs'):
+            self.run_effect_fixture(self.session(*self.prepare()), export, damage_baseline=True)
+        self.assertEqual(self.native_calls, [])
+
+    def test_effect_plan_refuses_mutating_a_different_declared_fixture(self):
+        self.effect_fixture()
+        second = copy.deepcopy(self.scenario['steps'][0])
+        second['args']['request']['tag'] = 'OtherNpc'
+        self.scenario['steps'][2]['args']['request']['args'] = [{'fixtureTag': 'OtherNpc'}]
+        self.scenario['steps'].insert(1, second)
+        with self.assertRaisesRegex(ValueError, 'exactly its declared actor fixture'):
+            self.prepare()
+
+    def test_effect_witness_stops_delayed_readback_at_wrong_actor(self):
+        export = self.effect_fixture()
+        session = self.session(*self.prepare())
+        with self.assertRaisesRegex(ValueError, 'different native actor'):
+            self.run_effect_fixture(session, export, replace_at=3)
+        partial = json.loads((session.dir / session.state['testExtensionAttempts']['steps:3']['seriesArtifact']).read_bytes())
+        self.assertEqual(len(self.native_calls), 1)
+        self.assertEqual(partial['failure']['stage'], 'effect_witness')
+        self.assertEqual(partial['result']['count'], 1)
+        self.assertEqual(partial['result']['convergence']['status'], 'unavailable')
+        self.assertIn('mutation', partial['evidence']['effectWitness'])

@@ -7,7 +7,7 @@ import stat
 import time
 
 from . import actor_domain, fixture_actors, interactive_bindings as bindings, native
-from . import inspect_extension, inspect_series
+from . import effect_witness, inspect_extension, inspect_series
 from .native_session import settings
 from .platform import Backend
 from .restart_budget import digest, step_identity
@@ -107,12 +107,14 @@ def parse_manifest(data):
 def validate_step(step):
     args = step.get('args')
     required = {'extension', 'version', 'operation', 'request'}
-    if (type(args) is not dict or not required <= args.keys() or args.keys() - required - {'sampling'}
+    if (type(args) is not dict or not required <= args.keys() or args.keys() - required - {'sampling', effect_witness.FIELD}
             or not _matches(IDENTIFIER, args['extension']) or not _matches(VERSION, args['version'])
             or not _matches(IDENTIFIER, args['operation']) or type(args['request']) is not dict):
         raise ValueError('Extension step requires an explicit id, version, operation and request')
     if step.get('poll'):
         raise ValueError('Extension calls are single-attempt steps')
+    if effect_witness.FIELD in args:
+        effect_witness.declare(step)
     if 'sampling' in args:
         sampling = args['sampling']
         inspect_series.validate(sampling, step.get('timeout'))
@@ -169,6 +171,7 @@ def prepare(configuration, scenario):
             step.get('tool') == TOOL and section == 'steps' for section, _, step in ordered):
         raise ValueError('The selected VR probe does not execute main scenario steps')
 
+    effect_parts = effect_witness.plan(ordered)
     cfg = settings(configuration)
     policy = cfg.get('nativeBindings')
     authorized = {item['id']: item for item in policy['bindings']} if policy else {}
@@ -196,6 +199,8 @@ def prepare(configuration, scenario):
             continue
         validate_step(step)
         args = step['args']
+        slot = f'{section}:{index}'
+        effect = effect_parts.get(slot)
         key = args['extension']
         if key not in by_id:
             raise ValueError(f'Extension {key} has no pinned manifest')
@@ -221,6 +226,9 @@ def prepare(configuration, scenario):
             fixtures.add(request['tag'])
         elif export['kind'] == inspect_extension.KIND:
             request, _ = inspect_extension.bind_observer_targets(export, args['request'], offline_fixture)
+            if effect is not None and effect['role'] != 'mutation':
+                prior_actor(effect['spec']['fixtureTag'])
+                request = effect_witness.wire(export, request, effect['spec'], '0xFF000001')
             inspect_extension.validate_request(export, request, edition, step.get('timeout', 20))
             contract = inspect_extension.provider_contract(export)
             if not json_equal(providers.setdefault(export['provider'], contract), contract):
@@ -242,7 +250,10 @@ def prepare(configuration, scenario):
             record['request'] = args['request']
             if 'until' in args.get('sampling', {}):
                 record['convergence'] = args['sampling']
-        steps[f'{section}:{index}'] = record
+        if effect is not None:
+            record[effect_witness.FIELD] = effect
+        steps[slot] = record
+    effect_witness.check_plan(effect_parts, steps, scenario)
     return steps, sources
 
 
@@ -268,6 +279,8 @@ def describe_plan(plan):
         item['steps'].append(record['step'])
         if 'convergence' in record:
             item.setdefault('convergenceSteps', []).append({'step': record['step'], 'sampling': record['convergence']})
+        if effect_witness.FIELD in record:
+            item.setdefault('effectWitnessSteps', []).append({'step': record['step'], **record[effect_witness.FIELD]})
     return {'abiVersion': ABI_VERSION, 'planSha256': digest(plan), 'liveAdmission': 'pending',
             'operations': list(operations.values())}
 
@@ -370,6 +383,10 @@ def execute(session, step, deadline):
     attempts = state.setdefault('testExtensionAttempts', {})
     if attempt in attempts:
         raise ValueError('Extension step already attempted; never replay')
+    effect = record.get(effect_witness.FIELD)
+    proof, baseline_provider = effect_witness.bind(session, effect, evidence) if effect else (None, None)
+    if proof is not None:
+        evidence[effect_witness.FIELD] = proof
     attempts[attempt] = {'status': 'intent', 'extension': identity, 'evidence': evidence}
     session.save()
     session.log('test-extension-intent', extension=identity, evidence=evidence)
@@ -390,13 +407,38 @@ def execute(session, step, deadline):
         request, witnesses = inspect_extension.bind_observer_targets(export, args, resolve_fixture)
         evidence['provider'] = {'identifier': provider, 'version': export['providerVersion'],
                                 'module': admitted['module'], 'inputSchemaSha256': admitted['inputSchemaSha256']}
+        check_sample = None
+        if proof is not None:
+            spec = effect['spec']
+            request = effect_witness.wire(export, request, spec, proof['actor']['reference'])
+            if baseline_provider is not None and any(not json_equal(v, baseline_provider.get(k))
+                                                    for k, v in evidence['provider'].items()):
+                raise ValueError('Effect witness provider changed after the baseline')
+
+            def check_sample(raw, sample):
+                if baseline_provider is not None:
+                    previous = baseline_provider['sample']
+                    inspect_extension.require_fresh_snapshot(previous, sample)
+                    if (not json_equal(sample['game'], previous['game'])
+                            or sample['worldGeneration'] != previous['worldGeneration'] or sample['clock'] <= previous['clock']):
+                        raise ValueError('Effect witness readback is not newer in the baseline world')
+                return effect_witness.sample_value(spec['paths'], raw, proof['actor'])
         if 'sampling' in step['args']:
             result = inspect_series.collect(backend, export, request, admitted, step['args']['sampling'],
-                                            evidence, attempts[attempt], _world)
+                                            evidence, attempts[attempt], _world, check_sample=check_sample)
+            if check_sample is not None:
+                last = result['samples'][-1]
+                effect_witness.after_value(proof, check_sample(last['result'], last['sample']))
         else:
             result, cursor = inspect_extension.snapshot(Backend(session, child_deadline), export, request, game,
                                                         generation, admitted, witnesses)
             evidence['provider']['sample'] = cursor
+            if check_sample is not None:
+                value = check_sample(result, cursor)
+                if effect['role'] == 'baseline':
+                    proof['value'] = value
+                else:
+                    effect_witness.after_value(proof, value)
     elif export['kind'] == 'fixture-npc':
         policy = settings(state['configuration'])['nativeBindings']
         result = fixture_actors.create(session, args, child_deadline, policy)
@@ -406,7 +448,11 @@ def execute(session, step, deadline):
             fixture = state.get('interactiveActorFixtures', {}).get(tag, {})
             return {'reference': fixture.get('reference'), 'base': fixture.get('base')}
         request = _binding_request(export['binding'], args, policy, actor)
-        result = bindings.guarded_call(session, request, child_deadline, policy)
+        if proof is None:
+            result = bindings.guarded_call(session, request, child_deadline, policy)
+        else:
+            result = bindings.guarded_call(session, request, child_deadline, policy, record_invocation=True)
+            effect_witness.mutation_actor(result, proof['actor'])
     if 'sampling' not in step['args'] and _world(backend) != (game, generation):
         raise ValueError('Owned world changed during extension call; never replay')
     if cursor is not None and export['responseContract'] == 'world-observer-v1':

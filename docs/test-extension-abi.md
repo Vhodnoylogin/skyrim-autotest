@@ -135,6 +135,54 @@ run ID, edition, process identity and owned world generation. After common
 startup, the executor checks native function metadata before subject actions.
 After a world change it refreshes admission before the next extension call.
 
+### Bind a mutation to an independent observation
+
+For a disposable NPC, declare three adjacent `test-extension` steps in one
+section. Take one baseline snapshot, invoke one operator-approved `native-return`
+mutation with `observe:true`, then read the same export with the same arguments.
+Create the fixture earlier in the section. The mutation needs one actor argument
+or member target, using the same fixture tag as the readback.
+
+Add this object as `args.effectWitness` on the last step:
+
+```json
+{
+  "fixtureTag": "TestNpc",
+  "referenceInput": "ref",
+  "paths": {
+    "reference": "actor.reference",
+    "base": "actor.baseFormId",
+    "runtimeHandle": "actor.handle",
+    "value": "inventory.quantity"
+  }
+}
+```
+
+The same pinned `owned-snapshot-v2` inspect export must declare the reference
+input and all four result paths. Omit this input from both scenario requests.
+Autotest resolves the fixture and supplies the actor reference to both reads.
+The provider returns observed native reference and base forms (strings or
+integers), the integer runtime handle, and a scalar value. Game identity and
+world generation stay fixed throughout these three steps. A different reference,
+base, handle, or a changed source artifact stops verification. Invalid baseline
+evidence stops execution before the mutation.
+
+Assert `evidence.effectWitness.afterValue` for an expected final state or
+`evidence.effectWitness.delta` for a numeric change. For example, an item count
+check can require `result.inventory.quantity == 1` on the baseline and
+`evidence.effectWitness.delta == -1` on readback. The readback can use
+`sampling.until`, with its required convergence status assertion. Each sampled
+reply must match the same native actor. The final accepted observation supplies
+the recorded value.
+
+The linked readback includes the original baseline and mutation receipt IDs,
+files and SHA-256 pins, the actor incarnation, and both values. The mutation
+receipt and its scoped `interactive-binding-invocation` journal row record
+the request and response hashes of the typed Papyrus callback. Keep the
+original tool rows and readback receipt. The joined evidence establishes an
+ordered measurement on one actor. Item consumption, an effect's cause, and
+uninterrupted state between samples require their own observations.
+
 Assertions address the actual returned wrapper, such as `result.returned` in
 the example. A native callback's typed return establishes that callback result.
 The load-order example does not prove mod behavior, rendered state or gameplay

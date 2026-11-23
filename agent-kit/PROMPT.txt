@@ -33,6 +33,8 @@ For delayed effects, record a baseline on the intended object and issue the
 action once. An owned-snapshot-v2 read-only series can await declared state
 with `sampling.until`. Keep action receipt, observed quantity or state change,
 and the independently observed effect in separate checks.
+For an owned NPC and an approved native binding, use `effectWitness` to bind
+the adjacent baseline, action and readback to the same actor and original receipts.
 
 Common executor work must establish application start, startup confirmation,
 world loading and verified playable-world/menu readiness BEFORE subject actions.

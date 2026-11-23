@@ -175,7 +175,7 @@ def validate_metadata(entry, description):
     return checked
 
 
-def _native_call(backend, entry, arguments, target):
+def _native_call(backend, entry, arguments, target, *, invocation=None):
     request = {"action": "call", "script": entry["script"], "function": entry["function"], "args": arguments,
                "timeoutMs": max(1, min(6000, int(backend.remaining() * 1000)))}
     if target is not None:
@@ -185,7 +185,13 @@ def _native_call(backend, entry, arguments, target):
     if (not isinstance(response, dict) or response.get("called") is not True or "returned" not in response
             or str(response.get("returnedType", "")).casefold() != entry["returnType"]):
         raise BindingError("Native callback/typed return is unavailable; never replay this call")
-    return _value(response["returned"], entry["returnType"], returned=True)
+    value = _value(response["returned"], entry["returnType"], returned=True)
+    if invocation is not None:
+        from .restart_budget import digest
+
+        invocation.update(requestSha256=digest(request), responseSha256=digest(response))
+        backend.s.log('interactive-binding-invocation', bindingId=entry['id'], **invocation)
+    return value
 
 
 def _compact(observation):
@@ -237,7 +243,7 @@ def bounded_deadline(deadline):
         raise BindingError("Binding requires a finite absolute deadline with at most thirty seconds remaining")
 
 
-def guarded_call(session, request, deadline, policy):
+def guarded_call(session, request, deadline, policy, *, record_invocation=False):
     """Invoke one declared binding in a currently owned world. Never retry here."""
     from .fixture_actors import require_fixture
     policy = frozen_policy(session, policy)
@@ -316,9 +322,13 @@ def guarded_call(session, request, deadline, policy):
         return {"bindingId": entry["id"], "effect": "mutate", "domainCompletion": "observed-race-readback", "result": result}
     same_actors()
     # Exactly one actual declared call, with every argument supplied explicitly.
-    returned = _native_call(backend, entry, arguments, target)
+    invocation = {} if record_invocation else None
+    returned = _native_call(backend, entry, arguments, target, invocation=invocation)
     after = same_actors()
-    return {"bindingId": entry["id"], "effect": entry["effect"], "returned": returned, "returnedType": entry["returnType"],
+    result = {"bindingId": entry["id"], "effect": entry["effect"], "returned": returned, "returnedType": entry["returnType"],
             "actors": [_compact(value) for value in after.values()],
             "domainCompletion": "unverified" if entry["effect"] == "mutate" else "not-applicable",
             "basis": "Actual type-checked native callback return; no inferred queue completion, applied morphs or rendered appearance"}
+    if invocation is not None:
+        result['invocation'] = invocation
+    return result

@@ -85,7 +85,7 @@ def _compare(raw, samples, until):
     return {'identity': identity, 'matchingStreak': streak, 'mismatchPath': mismatch[1] if mismatch else None}
 
 
-def collect(backend, export, request, admission, sampling, evidence, attempt, world):
+def collect(backend, export, request, admission, sampling, evidence, attempt, world, *, check_sample=None):
     session = backend.s
     expected = evidence['game'], evidence['worldGeneration']
     interval, count = sampling['intervalSeconds'], sampling['samples']
@@ -128,6 +128,9 @@ def collect(backend, export, request, admission, sampling, evidence, attempt, wo
             stage = 'producer_clock'
             if samples and cursor['clock'] <= samples[-1]['sample']['clock']:
                 raise ValueError('Inspect series requires advancing producer monotonic sample times')
+            if check_sample is not None:
+                stage = 'effect_witness'
+                check_sample(raw, cursor)
             row = {'result': raw, 'sample': cursor, 'requestedAtMonotonicNs': requested_at,
                    'receivedAtMonotonicNs': received_at}
             if until is not None:

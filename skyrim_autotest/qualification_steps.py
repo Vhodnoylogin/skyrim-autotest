@@ -68,6 +68,48 @@ def _read_json(path):
     return _decode(data), hashlib.sha256(data).hexdigest()
 
 
+def read_step_receipt(directory, path, section, index, step, run_id):
+    match = _RECEIPT.fullmatch(path.name)
+    if match is None or match.group(1, 2) != (section, f'{index:03d}'):
+        raise ValueError('Unexpected qualification receipt filename: ' + path.name)
+    identifier = match[3]
+    expected = step_identity(section, index, step)
+    asserted = bool(step.get('assert'))
+    record, record_hash = _read_json(path)
+    if (type(record) is not dict or type(record.get('schemaVersion')) is not int
+            or record['schemaVersion'] != 1 or record.get('contract') != 'scenario-step-receipt/1'
+            or record.get('runId') != run_id or record.get('receiptId') != identifier
+            or digest(record.get('step')) != digest(expected)
+            or record.get('stepSha256') != digest(step) or record.get('tool') != step['tool']
+            or record.get('status') != ('passed' if asserted else 'observed')
+            or 'failure' in record or 'lastReply' in record):
+        raise ValueError('Qualification receipt is incomplete or differs from its declared step: ' + path.name)
+    attempts = record.get('requestAttempts')
+    started, finished = record.get('startedMonotonicNs'), record.get('finishedMonotonicNs')
+    if (type(attempts) is not int or attempts < 1 or (attempts != 1 and step.get('poll') is not True)
+            or type(started) is not int or type(finished) is not int or not 0 < started <= finished):
+        raise ValueError('Qualification receipt attempt count or timing is invalid: ' + path.name)
+    response = record.get('response')
+    filenames = {f'step-{index:03d}.json', path.name.removesuffix('.receipt.json') + '.response.json'}
+    if (type(response) is not dict or set(response) != {'file', 'sha256'}
+            or type(response['file']) is not str or response['file'] not in filenames or not _is_digest(response['sha256'])):
+        raise ValueError('Qualification receipt does not name its own flat response: ' + path.name)
+    raw, raw_hash = _read_json(directory / response['file'])
+    if raw_hash != response['sha256']:
+        raise ValueError('Qualification response byte hash differs: ' + response['file'])
+    failure = first_unsatisfied(raw, step.get('assert', []))
+    if failure is not None:
+        raise ValueError(f'Qualification response fails {failure[0]} at {failure[1]}: {path.name}')
+    return {'declared': step, 'raw': raw, 'rawDigest': digest(raw),
+            'started': started, 'finished': finished, 'lastAttempt': 0,
+            'seenAttempts': set(), 'returned': {}, 'native': {},
+            'proof': {'receiptId': identifier, 'step': expected, 'tool': step['tool'],
+                      'status': record['status'], 'requestAttempts': attempts,
+                      'assertionCount': len(step.get('assert', [])),
+                      'receipt': {'file': path.name, 'sha256': record_hash},
+                      'response': response}}
+
+
 def _read_receipts(directory, section, steps, run_id):
     receipts, identifiers, used_responses = {}, set(), set()
     for path in directory.glob('scenario-step-*.receipt.json'):
@@ -79,45 +121,13 @@ def _read_receipts(directory, section, steps, run_id):
         if (observed_section != section or index_text != f'{index:03d}' or index >= len(steps)
                 or index in receipts or identifier in identifiers):
             raise ValueError('Duplicate or unexpected qualification receipt slot: ' + path.name)
-        step = steps[index]
-        expected = step_identity(section, index, step)
-        asserted = bool(step.get('assert'))
-        record, record_hash = _read_json(path)
-        if (type(record) is not dict or type(record.get('schemaVersion')) is not int
-                or record['schemaVersion'] != 1 or record.get('contract') != 'scenario-step-receipt/1'
-                or record.get('runId') != run_id or record.get('receiptId') != identifier
-                or digest(record.get('step')) != digest(expected)
-                or record.get('stepSha256') != digest(step) or record.get('tool') != step['tool']
-                or record.get('status') != ('passed' if asserted else 'observed')
-                or 'failure' in record or 'lastReply' in record):
-            raise ValueError('Qualification receipt is incomplete or differs from its declared step: ' + path.name)
-        attempts = record.get('requestAttempts')
-        started, finished = record.get('startedMonotonicNs'), record.get('finishedMonotonicNs')
-        if (type(attempts) is not int or attempts < 1 or (attempts != 1 and step.get('poll') is not True)
-                or type(started) is not int or type(finished) is not int or not 0 < started <= finished):
-            raise ValueError('Qualification receipt attempt count or timing is invalid: ' + path.name)
-        response = record.get('response')
-        filenames = {f'step-{index:03d}.json', path.name.removesuffix('.receipt.json') + '.response.json'}
-        if (type(response) is not dict or set(response) != {'file', 'sha256'}
-                or type(response['file']) is not str or response['file'] not in filenames
-                or response['file'] in used_responses or not _is_digest(response['sha256'])):
+        slot = read_step_receipt(directory, path, section, index, steps[index], run_id)
+        name = slot['proof']['response']['file']
+        if name in used_responses:
             raise ValueError('Qualification receipt does not name its own flat response: ' + path.name)
-        raw, raw_hash = _read_json(directory / response['file'])
-        if raw_hash != response['sha256']:
-            raise ValueError('Qualification response byte hash differs: ' + response['file'])
-        failure = first_unsatisfied(raw, step.get('assert', []))
-        if failure is not None:
-            raise ValueError(f'Qualification response fails {failure[0]} at {failure[1]}: {path.name}')
         identifiers.add(identifier)
-        used_responses.add(response['file'])
-        receipts[index] = {'declared': step, 'raw': raw, 'rawDigest': digest(raw),
-                           'started': started, 'finished': finished, 'lastAttempt': 0,
-                           'seenAttempts': set(), 'returned': {}, 'native': {},
-                           'proof': {'receiptId': identifier, 'step': expected, 'tool': step['tool'],
-                                     'status': record['status'], 'requestAttempts': attempts,
-                                     'assertionCount': len(step.get('assert', [])),
-                                     'receipt': {'file': path.name, 'sha256': record_hash},
-                                     'response': response}}
+        used_responses.add(name)
+        receipts[index] = slot
     if len(receipts) != len(steps):
         raise ValueError('Missing qualification step receipts')
     ordered = [receipts[index] for index in range(len(steps))]
