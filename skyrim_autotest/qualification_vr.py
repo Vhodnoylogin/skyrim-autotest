@@ -70,6 +70,8 @@ def _journal(directory):
             row = json.loads(line)
             if row.get('kind') == 'phase':
                 phase = row.get('name')
+                if phase == 'mobility-vanilla-pickup':
+                    _require(not result[phase], 'VR journal repeats the physical pickup phase')
             if phase in result:
                 result[phase].append(row)
             if not result['mobility-controller-forward'] and _tool(row, 'input', _INPUT):
@@ -295,6 +297,40 @@ def _recording(directory, state, rows, binding, expected):
     return {'sha256': digest_bytes, 'events': len(edges['events'])}
 
 
+def _pickup_window(rows, check, start, stop):
+    native_pick = {'kind': 'world_observer', 'refs': ['0x00000014', check['reference']]}
+    native_count = {'action': 'call', 'script': 'ObjectReference', 'function': 'GetItemCount',
+                    'self': {'form': '0x14'}, 'args': [{'form': _BASE}]}
+    selected = _outputs(rows, 'inspect', native_pick, check['selectionBeforePress']['raw'])
+    after = _outputs(rows, 'inspect', native_pick, check['observationAfterPress']['raw'])
+    _require(len(selected) == len(after) == 1 and selected[0] < start < stop < after[0],
+             'VR pickup needs unique original reference observations bracketing the controller pulse')
+
+    counts = [index for index, row in enumerate(rows) if _tool(row, 'papyrus', native_count)]
+    baseline = max((index for index in counts if index < start), default=-1)
+    effect = max((index for index in counts if stop < index < after[0]), default=-1)
+    inputs = [index for index, row in enumerate(rows) if _tool(row, 'input', _INPUT)]
+    press = [index for index in inputs if start < index < stop]
+    release = max((index for index in inputs if stop < index < effect), default=-1)
+    _require(0 <= baseline < selected[0] and effect >= 0
+             and _same(rows[baseline]['result'].get('returned'), check['beforeCount'])
+             and _same(rows[effect]['result'].get('returned'), check['afterCount'])
+             and len(press) == 1 and press[0] in _outputs(rows, 'input', _INPUT, check['observedPress'], 'frame')
+             and release in _outputs(rows, 'input', _INPUT, check['observedRelease'], 'frame'),
+             'VR pickup lacks the ordered native press, release and current inventory evidence')
+
+    native_reads = (('input', _INPUT), ('inspect', native_pick), ('papyrus', native_count))
+    for index in range(baseline + 1, after[0]):
+        row = rows[index]
+        kind = row['kind']
+        if (kind == 'tool' and any(_tool(row, tool, args) for tool, args in native_reads)
+                or kind == 'driver' and (index in (start, stop) or row.get('action') == 'status')):
+            continue
+        _require(kind not in ('driver', 'tool', 'tool-error')
+                 and not (kind == 'focus-input-paused' and row.get('activeInputReleased') is True),
+                 'VR pickup contains an unrelated command or interrupted input before its observed effect')
+
+
 def _pickup(directory, state, scenario, rows, check, world, motion):
     reference, binding, settings = check['reference'], check['binding'], check['settings']
     direct = scenario.get('pickupBindingMode') == 'direct-vive-primary'
@@ -323,22 +359,15 @@ def _pickup(directory, state, scenario, rows, check, world, motion):
     start, issued = _driver_row(rows, active, 'publish')
     stop, stopped = _driver_row(rows, neutral, 'release')
     press, release = check['observedPress'], check['observedRelease']
-    native_pick = {'kind': 'world_observer', 'refs': ['0x00000014', reference]}
-    native_count = {'action': 'call', 'script': 'ObjectReference', 'function': 'GetItemCount',
-                    'self': {'form': '0x14'}, 'args': [{'form': _BASE}]}
-    _require(_same(check['requestedTrackpad'], pad) and stop > start
+    _require(_same(check['requestedTrackpad'], pad)
              and not hardware.active(stopped['frame'])
              and _same({hand: issued['frame'][hand]['controller'] for hand in ('left', 'right')},
                        {hand: frame[hand]['controller'] for hand in ('left', 'right')})
              and check.get('physicalPressObserved') is True and check.get('physicalReleaseObserved') is True
-             and vr_pickup.input_matches(press, frame, role) and vr_pickup.input_matches(release, hardware.neutral(), role)
-             and any(start < index < stop for index in _outputs(rows, 'input', _INPUT, press, 'frame'))
-             and any(stop < index for index in _outputs(rows, 'input', _INPUT, release, 'frame'))
-             and any(index < start for index in _outputs(rows, 'inspect', native_pick, selected['raw']))
-             and any(stop < index for index in _outputs(rows, 'inspect', native_pick, after['raw']))
-             and any(index < start for index in _outputs(rows, 'papyrus', native_count, before_count, 'returned'))
-             and any(stop < index for index in _outputs(rows, 'papyrus', native_count, after_count, 'returned')),
-             'VR pickup native press, release, reference or inventory observations are uncorroborated')
+             and vr_pickup.input_matches(press, frame, role)
+             and vr_pickup.input_matches(release, hardware.neutral(), role),
+             'VR pickup native press or release does not match the declared controller pulse')
+    _pickup_window(rows, check, start, stop)
     recording = None
     if direct or scenario.get('recordPickupInput') is True:
         recording = _recording(directory, state, rows, binding, check['engineInputBus'])

@@ -6,7 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import game_shutdown, runner
+from skyrim_autotest import game_shutdown, qualification_run, runner
+from skyrim_autotest.run_review import summarize
 
 
 FIXTURE = json.loads((Path(__file__).parent / 'fixtures/vr13b-exit-observations.json').read_bytes())
@@ -69,6 +70,67 @@ class VrTerminationTests(unittest.TestCase):
             self.assertEqual(result['checks'], self.checks)
             self.assertIn('Scenario result: **passed**', (self.session.dir / 'report.md').read_text())
             self.assertTrue((self.session.dir / 'run-review.json').is_file())
+
+    def controlled_quit(self):
+        self.session.state['configuration']['vr_shutdown'] = 'console-qqq-grace-v1'
+        record = {'game': self.identity, 'command': 'qqq', 'status': 'observed-gone',
+                  'requestAttempted': True, 'observedGone': True,
+                  'requestAcknowledgement': {'command': 'qqq', 'queued': True},
+                  'startedMonotonic': 10, 'deadlineMonotonic': 20, 'waitFinishedMonotonic': 14}
+        self.session.state['gracefulGameExit'] = record
+        return record
+
+    def test_controlled_zero_exit_reaches_the_archive_gate_through_cleanup_and_report(self):
+        self.controlled_quit()
+        verified = {**self.zero, 'stage': 'graceful-game-exit-observed'}
+        self.cleanup([verified, self.unavailable])
+        state = self.session.state
+        self.assertEqual(state['result'], 'passed')
+        self.assertEqual(state['checks'], self.checks)
+        self.assertEqual(state['gameTermination']['kind'], 'normal_close')
+        with TemporaryDirectory() as temp:
+            self.session.dir = Path(temp)
+            evidence = self.session.dir / 'evidence'
+            evidence.mkdir()
+            files = [('sksevr.log', 'skse-log'), ('vrserver.txt', 'steamvr-log')]
+            for name, kind in files:
+                (evidence / name).write_text(kind, encoding='utf-8')
+            manifest = evidence / 'manifest.json'
+            manifest.write_text(json.dumps([
+                {'name': name, 'kind': kind, 'sha256': qualification_run._sha((evidence / name).read_bytes()),
+                 'bytes': (evidence / name).stat().st_size}
+                for name, kind in files
+            ]), encoding='utf-8')
+            state['finalCollectionCheckpoint'] = {
+                'manifestSha256': qualification_run._sha(manifest.read_bytes()), 'collectionComplete': True}
+            self.session.report()
+            result = json.loads((self.session.dir / 'result.json').read_bytes())
+            self.assertEqual(result['outcomes']['game']['status'], 'normal_close')
+            self.assertEqual(qualification_run._shutdown(self.session.dir, state, result, 'vr')['exitCode'], 0)
+            result['gameTermination']['exitCode'] = False
+            with self.assertRaisesRegex(ValueError, 'acknowledged controlled exit'):
+                qualification_run._shutdown(self.session.dir, state, result, 'vr')
+
+    def test_unconfirmed_zero_exit_cannot_back_a_normal_close(self):
+        verified = {**self.zero, 'stage': 'graceful-game-exit-observed'}
+        for name, record_overrides, state_overrides, rows in (
+            ('unacknowledged', {'requestAcknowledgement': None}, {}, [verified]),
+            ('foreign-request', {'game': {**self.identity, 'birth': self.identity['birth'] + 1}}, {}, [verified]),
+            ('expired-grace', {'waitFinishedMonotonic': 20.1}, {}, [verified]),
+            ('exit-observed-after-grace', {}, {}, [{**verified, 'stage': 'owned-processes-ended'}]),
+            ('already-exited', {}, {}, [{**verified, 'stage': 'before-cleanup'}, verified]),
+            ('forced', {}, {'forcedGameStop': True}, [verified]),
+            ('unretained', {}, {}, [{**verified, 'handleRetained': False}]),
+            ('conflicting-codes', {}, {}, [verified, self.nonzero]),
+        ):
+            with self.subTest(case=name), TemporaryDirectory() as temp:
+                self.session.state = self.state(**state_overrides)
+                self.controlled_quit().update(record_overrides)
+                self.cleanup(rows)
+                state = self.session.state
+                self.assertNotIn('gameTermination', state)
+                report = summarize(state, Path(temp) / 'steps.jsonl')
+                self.assertNotEqual(report['outcomes']['game']['status'], 'normal_close')
 
     def test_an_earlier_failure_and_collection_reason_are_preserved(self):
         self.session.state.update(result='failed', reason='Subject assertion failed')

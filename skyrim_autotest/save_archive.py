@@ -322,8 +322,8 @@ def _save(directory, state, rows, scoped, slot, tag):
     saves = directory / 'test-profile' / 'saves'
     for suffix in ('ess', 'skse'):
         _entries(saves / f'{stem}.{suffix}')
-    files = owned_saves.pair(saves, stem)
-    _require(files is not None and json_equal(files, record['files']), 'Archived ESS/SKSE bytes differ from the original pair')
+    files = owned_saves.archived_pair(saves, stem)
+    _require(json_equal(files, record['files']), 'Archived ESS/SKSE bytes differ from the original pair')
     _require(json_equal(slot['raw'], {'save': {'completed': True, 'ownedByAttempt': True,
              'essSha256': files['ess']['sha256'], 'skseSha256': files['skse']['sha256'],
              'stem': stem, 'cell': record['cell'], 'basis': record['completionBasis']}}),

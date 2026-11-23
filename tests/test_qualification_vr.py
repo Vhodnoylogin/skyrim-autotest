@@ -427,6 +427,50 @@ class QualificationVRTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'native reference presence disagree'):
             self.verify()
 
+    def test_pickup_window_rejects_a_scripted_effect_or_an_extra_pulse(self):
+        after_release = self.rows.index({'kind': 'tool', 'tool': 'papyrus',
+                                         'args': COUNT, 'result': {'returned': 1}})
+        scripted = [{'kind': 'tool', 'tool': 'papyrus',
+                     'args': {**COUNT, 'function': 'AddItem', 'args': [{'form': '0x0006F993'}, 1, True]},
+                     'result': {'returned': None}},
+                    {'kind': 'tool', 'tool': 'papyrus',
+                     'args': {**COUNT, 'function': 'Disable', 'self': {'form': ITEM}, 'args': [False]},
+                     'result': {'returned': None}}]
+        driver = {'kind': 'driver', 'action': 'publish', 'result': publication(8, 22_600, False)['driverReceipt'],
+                  'frame': self.pickup['observedPress']}
+        for name, unexpected in (('scripted inventory and disable', scripted), ('second physical pulse', [driver])):
+            with self.subTest(name=name):
+                self.rows[after_release:after_release] = unexpected
+                try:
+                    with self.assertRaisesRegex(ValueError, 'unrelated command or interrupted input'):
+                        self.verify()
+                finally:
+                    del self.rows[after_release:after_release + len(unexpected)]
+
+    def test_pickup_window_uses_the_count_paired_with_the_final_world_observation(self):
+        effect = self.rows.index({'kind': 'tool', 'tool': 'papyrus', 'args': COUNT, 'result': {'returned': 1}})
+        self.rows.insert(effect + 1, {'kind': 'tool', 'tool': 'papyrus',
+                                     'args': COUNT, 'result': {'returned': 0}})
+        with self.assertRaisesRegex(ValueError, 'current inventory evidence'):
+            self.verify()
+
+    def test_pickup_window_cannot_resume_after_a_foreign_phase(self):
+        effect = self.rows.index({'kind': 'tool', 'tool': 'papyrus', 'args': COUNT, 'result': {'returned': 1}})
+        self.rows[effect:effect] = [{'kind': 'phase', 'name': 'different-phase'},
+                                   {'kind': 'phase', 'name': 'mobility-vanilla-pickup'}]
+        with self.assertRaisesRegex(ValueError, 'repeats the physical pickup phase'):
+            self.verify()
+
+    def test_pickup_window_accepts_driver_status_and_neutral_readback_polling(self):
+        press = {'kind': 'tool', 'tool': 'input', 'args': INPUT,
+                 'result': {'source': 'physical_openvr', 'frame': self.pickup['observedPress']}}
+        neutral = {'kind': 'tool', 'tool': 'input', 'args': INPUT,
+                   'result': {'source': 'physical_openvr', 'frame': self.pickup['observedRelease']}}
+        self.rows.insert(self.rows.index(press), {'kind': 'driver', 'action': 'status',
+                         'result': self.pickup['driverInput']['driverReceipt'], 'frame': None})
+        self.rows.insert(self.rows.index(neutral, self.rows.index(press) + 1), press)
+        self.assertEqual(self.verify()['pickup']['inventory'], [0, 1])
+
     def test_recording_is_rehashed_against_the_original_transfer(self):
         with (self.directory / 'evidence' / 'pickup-input-recording.json').open('ab') as stream:
             stream.write(b' ')

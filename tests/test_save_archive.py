@@ -1,5 +1,6 @@
 import json
 from itertools import count
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -284,6 +285,37 @@ class SaveArchiveTests(ArchiveTestCase):
         self.assertEqual(proof.get('status'), 'unverified')
         self.assertIn('bytes differ', proof['reason'])
         self.assertNotIn('receiptIssue', proof)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows file sharing semantics')
+    def test_exclusively_open_ess_is_unreadable_not_changed(self):
+        import ctypes
+        from ctypes import wintypes
+
+        pin = next((self.directory / 'test-profile' / 'saves').glob('*fixture_a.ess'))
+        original = owned_saves.pair(pin.parent, pin.stem)
+        self.assertEqual(save_archive.verify(self.directory, 'steps', 2)['status'], 'verified')
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        create = kernel.CreateFileW
+        create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                           wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        create.restype = wintypes.HANDLE
+        close = kernel.CloseHandle
+        close.argtypes = [wintypes.HANDLE]
+        close.restype = wintypes.BOOL
+        handle = create(str(pin), 0x80000000, 0, None, 3, 0x80, None)
+        self.assertNotEqual(handle, ctypes.c_void_p(-1).value, ctypes.get_last_error())
+        try:
+            self.assertIsNone(owned_saves.pair(pin.parent, pin.stem))
+            proof = save_archive.verify(self.directory, 'steps', 2)
+            self.assertEqual(proof['status'], 'unverified')
+            self.assertIn('pair could not be read', proof['reason'])
+            self.assertIn('[WinError 32]', proof['reason'])
+            self.assertIn(pin.name, proof['reason'])
+            self.assertNotIn('bytes differ', proof['reason'])
+        finally:
+            close(handle)
+        self.assertEqual(owned_saves.pair(pin.parent, pin.stem), original)
+        self.assertEqual(save_archive.verify(self.directory, 'steps', 2)['status'], 'verified')
 
     def test_duplicate_native_load_anywhere_in_intent_window(self):
         def duplicate(rows):

@@ -191,14 +191,14 @@ def directory(backend):
     return target
 
 
-def pair(directory, stem):
-    """Hash both quiescent files; Windows handles deny concurrent writers."""
+def pair(directory, stem, *, allow_pending=True):
+    """Hash both quiescent files, allowing incomplete pairs during live operations."""
     from contextlib import ExitStack
     import re
     if not isinstance(stem, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,160}', stem):
         raise ValueError('Owned save stem is not a flat safe name')
     paths = [directory / (stem + '.' + ext) for ext in ('ess', 'skse')]
-    if any(not p.is_file() for p in paths):
+    if allow_pending and any(not p.is_file() for p in paths):
         return None
     result = {}
     try:
@@ -216,9 +216,12 @@ def pair(directory, stem):
                     kernel.CloseHandle.argtypes = [w.HANDLE]
                     handle = kernel.CreateFileW(str(p), 0x80000000, 0, None, 3, 0x80, None)
                     if handle == c.c_void_p(-1).value:
-                        error = c.get_last_error()
-                        if error in (32, 33): return None
-                        raise c.WinError(error)
+                        code = c.get_last_error()
+                        if allow_pending and code in (32, 33):
+                            return None
+                        error = c.WinError(code)
+                        error.filename = str(p)
+                        raise error
                     try:
                         fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
                     except Exception:
@@ -239,8 +242,18 @@ def pair(directory, stem):
                     raise ValueError('Owned save/cosave header invalid')
                 result[p.suffix[1:]] = {'sha256': digest.hexdigest(), 'bytes': size}
     except FileNotFoundError:
-        return None
+        if allow_pending:
+            return None
+        raise
     return result
+
+
+def archived_pair(directory, stem):
+    """Read an archived pair without treating an OS read error as a byte mismatch."""
+    try:
+        return pair(directory, stem, allow_pending=False)
+    except OSError as error:
+        raise ValueError(f'Archived ESS/SKSE pair could not be read: {error}') from error
 
 
 class Events:

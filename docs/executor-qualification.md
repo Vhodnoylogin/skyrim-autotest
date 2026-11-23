@@ -74,6 +74,10 @@ run with the full scenario once its staged control-map pin is included.
 
 Retain the raw physical input, inventory counts, and HIGGS hold/release
 observations with the exact owned save pair and load lifecycle.
+Pickup acceptance links the last pre-press selection, one driver pulse,
+the observed neutral release and the final paired inventory and reference reads.
+An intervening command that can account for the effect independently invalidates
+the pickup evidence. Ordinary readback polling is supported.
 The full probe also admits the pinned World Observer reference and node
 schema before scenario actions. It logs one main-thread sample of the
 player, first-person right hand, and exact loaded object before grip, during
@@ -218,3 +222,9 @@ Both full scenarios require [original save custody evidence](run-review.md#origi
 with the verdict `unchanged` for the scoped original directories.
 Preserve negative or partial results. An ACK confirms driver application, while
 the independently observed game state establishes gameplay effects.
+
+For the VR console close, qualification requires the owned `qqq` acknowledgement
+and exact retained-handle exit code zero first observed during the original wait.
+The durable wait must finish within its deadline. A later unavailable process
+probe leaves the original exit evidence available. A forced close, an exit first
+observed during fallback, and an unacknowledged command cannot qualify shutdown.

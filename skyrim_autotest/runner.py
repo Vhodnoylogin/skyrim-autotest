@@ -1432,18 +1432,19 @@ class Session:
                 Session.observe_game_exit(self, 'cleanup-finally')
             finally:
                 Session.close_game_exit_tracker(self)
-            from .game_shutdown import nonzero_vr_exit
-            termination = nonzero_vr_exit(self.state)
+            from .game_shutdown import vr_exit
+            termination = vr_exit(self.state)
             if termination is not None:
-                self.state.setdefault('scenarioResult', scenario['result'])
-                self.state.setdefault('scenarioReason', scenario['reason'])
-                self.state['result'] = 'failed'
-                reason = f'Owned Skyrim VR process exited with {termination["exitCodeHex"]}'
-                previous = self.state.get('reason')
-                if not previous:
-                    self.state['reason'] = reason
-                elif not previous.endswith(reason):
-                    self.state['reason'] = f'{previous}. {reason}'
+                if termination['kind'] != 'normal_close':
+                    self.state.setdefault('scenarioResult', scenario['result'])
+                    self.state.setdefault('scenarioReason', scenario['reason'])
+                    self.state['result'] = 'failed'
+                    reason = f'Owned Skyrim VR process exited with {termination["exitCodeHex"]}'
+                    previous = self.state.get('reason')
+                    if not previous:
+                        self.state['reason'] = reason
+                    elif not previous.endswith(reason):
+                        self.state['reason'] = f'{previous}. {reason}'
                 self.state['gameTermination'] = termination
                 self.save()
                 self.log('game-termination-summary', termination=termination, subjectChecksUnchanged=True)

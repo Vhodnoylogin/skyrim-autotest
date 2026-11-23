@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from skyrim_autotest import owned_saves, qualification_saves, save_custody, save_protection
 
@@ -96,6 +97,16 @@ class QualificationSaveTests(unittest.TestCase):
 
     def verify(self):
         return qualification_saves.verify(self.archive, self.state, self.result)
+
+    def test_unreadable_checkpoint_has_its_own_refusal(self):
+        def unavailable(_directory, _stem, *, allow_pending=True):
+            if allow_pending:
+                return None
+            raise PermissionError('checkpoint sharing violation')
+
+        with patch.object(owned_saves, 'pair', side_effect=unavailable):
+            with self.assertRaisesRegex(ValueError, 'pair could not be read: checkpoint sharing violation'):
+                self.verify()
 
     def test_valid_archives_use_relocated_owned_saves_and_distinguish_absence(self):
         self.assertFalse(self.original_directory.exists())

@@ -181,20 +181,45 @@ def classify_exit(session):
     return result
 
 
-def nonzero_vr_exit(state):
-    """Return a proven nonzero exit for the final owned VR game, if available."""
-    if state.get('configuration', {}).get('game_edition', 'vr') != 'vr':
+def _observed_console_quit(state, game):
+    record = state.get('gracefulGameExit')
+    if (not isinstance(record, dict) or record.get('game') != game or record.get('command') != 'qqq'
+            or record.get('requestAttempted') is not True or record.get('observedGone') is not True
+            or record.get('status') != 'observed-gone'):
+        return False
+    ack = record.get('requestAcknowledgement')
+    start, deadline, finish = (record.get(key) for key in
+                               ('startedMonotonic', 'deadlineMonotonic', 'waitFinishedMonotonic'))
+    return (isinstance(ack, dict) and ack.get('command') == 'qqq' and ack.get('queued') is True
+            and all(type(value) in (int, float) and 0 <= value < 2**53 for value in (start, deadline, finish))
+            and start < deadline <= start + 30 and start <= finish <= deadline)
+
+
+def vr_exit(state):
+    """Classify a retained nonzero exit or a confirmed opt-in VR console quit."""
+    config = state.get('configuration', {})
+    if config.get('game_edition', 'vr') != 'vr':
         return None
     game = state.get('game')
     if not any(row.get('role') == 'game' and row.get('identity') == game
                for row in state.get('owned', [])):
         return None
-    from .exit_projection import terminal_exit_observation
-    terminal = terminal_exit_observation(state.get('gameProcessObservations'), game)
-    if terminal is None or terminal['exitCode'] == 0:
+    from .exit_projection import first_exit_observation, terminal_exit_observation
+    observations = state.get('gameProcessObservations')
+    terminal = terminal_exit_observation(observations, game)
+    if terminal is None:
         return None
     forced = state.get('forcedGameStop') is True
-    return {'kind': 'forced_stop' if forced else 'abnormal_exit', 'game': terminal['identity'],
+    if terminal['exitCode'] == 0:
+        if forced or config.get('vr_shutdown') != 'console-qqq-grace-v1' or not _observed_console_quit(state, game):
+            return None
+        first = first_exit_observation(observations, game)
+        if first is None or first.get('stage') != 'graceful-game-exit-observed':
+            return None
+        kind = 'normal_close'
+    else:
+        kind = 'forced_stop' if forced else 'abnormal_exit'
+    return {'kind': kind, 'game': terminal['identity'],
             'exitCode': terminal['exitCode'], 'exitCodeHex': terminal['exitCodeHex'],
             'exitCodeAvailable': True, 'identityVerified': True, 'forcedGameStop': forced,
             'observationStage': terminal.get('stage'), 'observedAtUtc': terminal.get('observedAtUtc')}

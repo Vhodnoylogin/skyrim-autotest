@@ -174,11 +174,11 @@ def _checkpoint_files(directory, state, record, deadline):
         raise ValueError('Archived test-profile saves directory is missing')
     for ext in ('ess', 'skse'):
         _regular_file(saves / f'{stem}.{ext}', deadline)
-    files = owned_saves.pair(saves, stem)
+    files = owned_saves.archived_pair(saves, stem)
     pinned = _object(record.get('files'), 'owned save pair', {'ess', 'skse'})
     if any(type(_object(row, 'save file pin', {'sha256', 'bytes'})['bytes']) is not int for row in pinned.values()):
         raise ValueError('Owned save pair has an invalid file size')
-    if files is None or not json_equal(files, pinned):
+    if not json_equal(files, pinned):
         raise ValueError('Archived checkpoint bytes do not match the saved ESS/SKSE receipt')
     return stem, files
 

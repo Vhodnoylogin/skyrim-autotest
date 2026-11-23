@@ -9,6 +9,7 @@ import re
 import stat
 
 from .restart_budget import digest
+from .scenarios import json_equal
 
 
 _FULL = {'se': 'se-full-cycle.scenario.json', 'vr': 'vr-full-cycle.scenario.json'}
@@ -242,18 +243,21 @@ def _world(state, scenario, edition):
 
 def _shutdown(directory, state, result, edition):
     from .exit_projection import terminal_exit_observation
-    from .game_shutdown import window_close_receipt
-    quit_intent = state['gracefulGameExit']
-    termination = terminal_exit_observation(state['gameProcessObservations'], state['game'])
+    from .game_shutdown import vr_exit, window_close_receipt
     outcome = result['outcomes']['game']
-    command = 'window-close' if edition == 'se' else 'qqq'
-    acknowledged = (window_close_receipt(quit_intent.get('windowClose')) if edition == 'se' else
-                    (quit_intent.get('requestAcknowledgement') or {}).get('command') == 'qqq'
-                    and (quit_intent.get('requestAcknowledgement') or {}).get('queued') is True)
-    _require(quit_intent['game'] == state['game'] and quit_intent['command'] == command
-             and quit_intent['requestAttempted'] is True and quit_intent['observedGone'] is True and acknowledged
-             and not state.get('forcedGameStop') and termination and termination['exitCode'] == 0
-             and outcome['status'] == 'normal_close' and not outcome['faultEvidence'],
+    if edition == 'se':
+        quit_intent = state['gracefulGameExit']
+        termination = terminal_exit_observation(state['gameProcessObservations'], state['game'])
+        controlled = (quit_intent['game'] == state['game'] and quit_intent['command'] == 'window-close'
+                      and quit_intent['requestAttempted'] is True and quit_intent['observedGone'] is True
+                      and window_close_receipt(quit_intent.get('windowClose'))
+                      and not state.get('forcedGameStop') and termination and termination['exitCode'] == 0)
+    else:
+        termination = vr_exit(state)
+        controlled = (termination is not None and termination['kind'] == 'normal_close'
+                      and json_equal(termination, state.get('gameTermination'))
+                      and json_equal(termination, result.get('gameTermination')))
+    _require(controlled and outcome['status'] == 'normal_close' and not outcome['faultEvidence'],
              'An acknowledged controlled exit with an exact retained OS exit code is missing')
     checkpoint = state['finalCollectionCheckpoint']
     _require(state.get('restored') is True and result.get('restored') is True
