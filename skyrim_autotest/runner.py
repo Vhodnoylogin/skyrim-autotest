@@ -12,6 +12,8 @@ The guardian is an independent process; recover handles abandoned sessions after
 """
 from __future__ import annotations
 import argparse
+from contextlib import contextmanager
+from contextvars import ContextVar
 import copy
 import hashlib
 import json
@@ -55,6 +57,39 @@ class Blocked(RuntimeError):
     def __init__(self, message, *, admission_code=None):
         super().__init__(message)
         self.admission_code = admission_code
+
+
+_devbench_fence = ContextVar('devbench_fence', default=None)
+
+
+def devbench_endpoint(session):
+    """Return the request port and whether the current operation froze that endpoint."""
+    state = session.state
+    port = state['port']
+    fence = _devbench_fence.get()
+    scoped = fence is not None and fence[0] is session
+    if scoped and (type(port) is not int or
+                   (state.get('game'), state.get('ownedWorldGeneration'), port) != fence[1]):
+        raise Blocked('DevBench endpoint or owned world changed during an extension operation')
+    return port, scoped
+
+
+@contextmanager
+def fence_devbench(session):
+    """Keep a compound operation on one owned game, world and listener port."""
+    port, scoped = devbench_endpoint(session)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError('Test extension requires a valid owned DevBench port')
+    if scoped:
+        yield port
+        return
+    state = session.state
+    owner = copy.deepcopy(state.get('game')), state.get('ownedWorldGeneration'), port
+    token = _devbench_fence.set((session, owner))
+    try:
+        yield port
+    finally:
+        _devbench_fence.reset(token)
 
 
 class HTTPResponseError(RuntimeError):
@@ -782,9 +817,12 @@ class Session:
             if remaining <= 0:
                 raise TimeoutError('Tool readiness deadline exceeded: ' + name)
             return min(limit, remaining)
-        health = request(self.state['port'], 'api/health', timeout=bounded_timeout(3))
+        port, fenced = devbench_endpoint(self)
+        health = request(port, 'api/health', timeout=bounded_timeout(3))
         if health.get('pid') != self.state['game']['pid'] or not native.alive(self.state['game']):
             raise Blocked('DevBench identity no longer matches the owned game')
+        if fenced:
+            devbench_endpoint(self)
         official_menu = (name == 'menu' and args.get('action') == 'list' and
                          self.state.get('readinessApi', {}).get('contract') == 'official-menu-blockedBy')
         omitted_flags = official_menu and 'includeFlags' in args
@@ -793,14 +831,14 @@ class Session:
         measure_capture = (name == 'capture' and isinstance(args, dict)
                            and args.get('kind') not in ('providers', 'extensions')
                            and args.get('action') != 'status')
-        diagnostics = {}
+        diagnostics = {'port': port} if fenced else {}
         started = time.monotonic()
         request_id = uuid.uuid4().hex
         try:
             request_timeout = bounded_timeout(timeout)
             capture_start = start_capture_interval() if measure_capture else None
             try:
-                result = request(self.state['port'], f'api/tool/{name}', args, timeout=request_timeout)
+                result = request(port, f'api/tool/{name}', args, timeout=request_timeout)
             finally:
                 if measure_capture:
                     diagnostics['captureOperationInterval'] = finish_capture_interval(capture_start)
@@ -815,6 +853,8 @@ class Session:
             if omitted_flags:
                 result['adapterWarnings'] = ['includeFlags unavailable in official DevBench; conservative menu names and blockedBy are used']
         self.log('tool', tool=name, args=args, result=result, clientRequestId=request_id, **diagnostics)
+        if fenced:
+            devbench_endpoint(self)
         if isinstance(result, dict) and (result.get('isError') or result.get('error')):
             raise ToolError(name, args, result, client_request_id=request_id)
         return result

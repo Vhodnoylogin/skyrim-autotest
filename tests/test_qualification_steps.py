@@ -8,7 +8,7 @@ from threading import Event, RLock
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import qualification_example as example, qualification_steps, runner, se_gameplay
+from skyrim_autotest import qualification_example as example, qualification_steps, runner, se_gameplay, test_extension
 from skyrim_autotest.restart_budget import digest, step_identity
 from skyrim_autotest.scenario_evidence import StepReceipt
 from test_inventory_movie import CELL, DIGEST, observed
@@ -19,6 +19,7 @@ from test_skyui_navigation import NAVIGATE, sky_sample
 
 RUN = 'offline-qualification'
 SCENARIO_SHA = 'a' * 64
+PORT = 8920
 PLATFORM = {'name': 'Verify the world', 'tool': 'platform', 'args': {'operation': 'state.read'},
             'assert': [{'path': 'world.ready', 'equals': True}]}
 EXTENSION = {'name': 'Read the independent provider', 'tool': 'test-extension',
@@ -48,7 +49,7 @@ class QualificationStepTests(unittest.TestCase):
         self.directory = Path(temporary.name)
         self.session = EvidenceSession(self.directory)
 
-    def example_archive(self, edition, *, bad_sample=None, bad_admission=False):
+    def example_archive(self, edition, *, bad_sample=None, bad_admission=False, endpoint=False, port_fault=None):
         section = 'steps' if edition == 'se' else 'postSteps'
         transition = 'initialWorldTransition' if edition == 'se' else 'probeFixtureTransition'
         scenario = {'schemaVersion': 1, 'cell': 'QASmoke', section: [EXTENSION, EXTENSION]}
@@ -70,10 +71,17 @@ class QualificationStepTests(unittest.TestCase):
         state = {'configuration': {'test_extensions': pins}, 'testExtensionPlan': plan,
                  'testExtensionPlanSha256': digest(plan), transition: {
                      'afterGame': game, 'worldGeneration': first_world}}
+        if endpoint:
+            state.update(testExtensionEvidenceVersion=2, port=PORT)
         modules = {'edition': edition, 'game': game, 'images': {example.DLL.casefold(): image}}
         saves = {'ownedCheckpoint': {'game': {'pid': game['pid'], 'birth': game['birth']},
                                      'beforeGeneration': first_world, 'afterGeneration': first_world + 1}}
         for index, step in enumerate(scenario[section]):
+            ports = ({name: {'port': PORT} for name in ('registry', 'capabilities', 'admission', 'intent',
+                                                       'snapshot', 'response')} if endpoint else {})
+            if index and port_fault:
+                name, value = port_fault
+                ports[name] = {'port': value} if value is not None else {}
             generation, epoch, sequence = first_world + index, index + 1, index + 1
             nonce, clock = str(index + 1) * 32, (index + 1) * 1000
             if index and bad_sample == 'old world':
@@ -90,7 +98,8 @@ class QualificationStepTests(unittest.TestCase):
             admitted = {'module': image, 'session': f'{game["pid"]}:{game["birth"]}', 'epoch': epoch,
                         'inputSchemaSha256': digest(schema)}
             admission = {'game': game, 'worldGeneration': generation, 'bindings': {},
-                         'observations': {example.PROVIDER: admitted}, 'planSha256': digest(plan)}
+                         'observations': {example.PROVIDER: admitted}, 'planSha256': digest(plan),
+                         **ports.get('admission', {})}
             receipt = StepReceipt(self.session, step_identity(section, index, step), step)
             cursor = {'game': game, 'session': admitted['session'], 'worldGeneration': generation,
                       'sequence': sequence, 'epoch': epoch, 'clock': clock, 'clockId': 'steady_clock'}
@@ -109,12 +118,18 @@ class QualificationStepTests(unittest.TestCase):
                 receipt.attempt = 1
                 self.session.log('tool', tool='inspect', args={'kind': 'extensions'},
                                  result={'extensions': [] if index and bad_admission else [
-                                     {'kind': example.PROVIDER, 'descriptor': {'readOnly': True, 'inputSchema': schema}}]})
+                                     {'kind': example.PROVIDER, 'descriptor': {'readOnly': True, 'inputSchema': schema}}]},
+                                 **ports.get('registry', {}))
                 self.session.log('tool', tool='inspect', args={'kind': example.PROVIDER, 'action': 'capabilities'},
-                                 result={**envelope, 'actions': ['snapshot']})
+                                 result={**envelope, 'actions': ['snapshot']}, **ports.get('capabilities', {}))
                 self.session.log('test-extension-admitted', **admission)
+                if endpoint:
+                    self.session.log('test-extension-intent', extension=example.IDENTITY,
+                                     evidence={**evidence, **ports.get('intent', {})})
                 self.session.log('tool', tool='inspect', args={'kind': example.PROVIDER, 'action': 'snapshot',
-                                                              'requestNonce': nonce, 'timeoutMs': 3000}, result=native)
+                                                              'requestNonce': nonce, 'timeoutMs': 3000},
+                                 result=native, **ports.get('snapshot', {}))
+                evidence.update(ports.get('response', {}))
                 self.session.log('test-extension-returned', extension=example.IDENTITY, evidence=evidence)
                 reply = {'extension': example.IDENTITY, 'evidence': evidence, 'result': native}
                 receipt.received(reply)
@@ -334,9 +349,58 @@ class QualificationStepTests(unittest.TestCase):
                 samples = [step['extension'] for step in proof['steps']]
                 self.assertEqual([step['worldGeneration'] for step in samples], epochs)
                 self.assertEqual({step['manifestSha256'] for step in samples}, {runner.sha(manifest)})
+                self.assertTrue(all('port' not in sample for sample in samples))
                 manifest.write_bytes(b'{}')
                 with self.assertRaisesRegex(ValueError, 'archived manifest differs'):
                     qualification_steps.verify(self.directory, scenario, RUN, **options)
+
+    def test_full_qualification_correlates_both_samples_with_the_owned_listener(self):
+        root = self.directory
+        for edition in ('se', 'vr'):
+            with self.subTest(edition=edition):
+                self.directory = root / edition
+                self.directory.mkdir()
+                self.session = EvidenceSession(self.directory)
+                scenario, options, _ = self.example_archive(edition, endpoint=True)
+                proof = qualification_steps.verify(self.directory, scenario, RUN, **options)
+                self.assertEqual([step['extension']['port'] for step in proof['steps']], [PORT, PORT])
+                self.assertEqual([step['journal']['port'] for step in proof['steps']], [PORT, PORT])
+
+    def test_full_qualification_refuses_foreign_or_missing_endpoint_in_any_original_abi_record(self):
+        root = self.directory
+        for label, value in [('registry', PORT + 1), ('capabilities', None), ('admission', PORT + 1),
+                             ('intent', None), ('snapshot', PORT + 1), ('response', None)]:
+            with self.subTest(label=label, value=value):
+                self.directory = root / label
+                self.directory.mkdir()
+                self.session = EvidenceSession(self.directory)
+                scenario, options, _ = self.example_archive('se', endpoint=True, port_fault=(label, value))
+                with self.assertRaisesRegex(ValueError, 'endpoint differs'):
+                    qualification_steps.verify(self.directory, scenario, RUN, **options)
+
+    def test_full_qualification_refuses_foreign_owned_port_or_downgraded_evidence(self):
+        scenario, options, _ = self.example_archive('se', endpoint=True)
+        state = options['qualification_state']
+        state['port'] = PORT + 1
+        with self.assertRaisesRegex(ValueError, 'outside the owned DevBench endpoint'):
+            qualification_steps.verify(self.directory, scenario, RUN, **options)
+        state['port'] = PORT
+        del state['testExtensionEvidenceVersion']
+        with self.assertRaisesRegex(ValueError, 'lack the original evidence version'):
+            qualification_steps.verify(self.directory, scenario, RUN, **options)
+
+    def test_full_qualification_refuses_legacy_evidence_from_an_endpoint_aware_producer(self):
+        scenario, options, _ = self.example_archive('se')
+        producer = self.directory / 'executor-source' / 'test_extension.py'
+        producer.parent.mkdir()
+        producer.write_bytes(Path(test_extension.__file__).read_bytes())
+        state = options['qualification_state']
+        state['executorHashes'] = {producer.name: runner.sha(producer)}
+        with self.assertRaisesRegex(ValueError, 'differs from its producer'):
+            qualification_steps.verify(self.directory, scenario, RUN, **options)
+        state.update(testExtensionEvidenceVersion=2, port=PORT)
+        with self.assertRaisesRegex(ValueError, 'endpoint differs'):
+            qualification_steps.verify(self.directory, scenario, RUN, **options)
 
     def test_full_qualification_refuses_internally_matching_but_stale_or_foreign_evidence(self):
         cases = [

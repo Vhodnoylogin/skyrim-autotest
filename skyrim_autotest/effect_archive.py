@@ -166,9 +166,20 @@ def _wrapper(slot, rows, record, world, role):
              and json_equal(intent['evidence'][effect_witness.FIELD], intent_proof)
              and all(row['scenarioStep']['requestAttempt'] == 1 for _, row in rows if row['kind'] in markers),
              'Effect receipt and original intent/return do not match')
-    _require(all(row['kind'] != 'tool-error' for line, row in rows if intent_line < line < returned_line),
-             'Effect step contains a failed native call')
+    native_rows = [row for line, row in rows
+                   if intent_line < line < returned_line and row['kind'] in ('tool', 'tool-error')]
+    _require_endpoint((evidence, intent['evidence'], *native_rows), world, 'Effect receipt or native call')
+    _require(all(row['kind'] == 'tool' for row in native_rows), 'Effect step contains a failed native call')
     return proof, intent_line, returned_line
+
+
+def _require_endpoint(rows, world, description):
+    if 'port' in world:
+        _require(all(json_equal(row.get('port'), world['port']) for row in rows),
+                 description + ' uses a different or missing DevBench endpoint')
+    else:
+        _require(not any('port' in row for row in rows),
+                 description + ' contains endpoint evidence from an undeclared format')
 
 
 def _admit(admission_rows, export, state, world, before_line):
@@ -181,6 +192,7 @@ def _admit(admission_rows, export, state, world, before_line):
              and json_equal(row.get('worldGeneration'), world['worldGeneration'])
              and row['planSha256'] == state['testExtensionPlanSha256'],
              'Effect provider admission is outside the scoped world or plan')
+    _require_endpoint((registry[1], caps[1], row), world, 'Effect provider admission')
     inspect_extension.require_registration(registry[1]['result'], provider, export['inputSchema'])
     session, epoch = inspect_extension.require_capabilities(export, caps[1]['result'], game, [{}])
     image_pin = export['providerModule']
@@ -410,6 +422,11 @@ def _lifecycle(rows, before_line, after_line, returned, world, slots, probe_hist
     else:
         _require(basis.endswith('; old probe remains invalid'), 'Unrecognized ordinary effect world guard')
         origin, probe = begin, None
+    port = world.get('port', anchor.get('port'))
+    if port is not None or 'port' in anchor:
+        _require(type(port) is int and 1 <= port <= 65535 and json_equal(anchor.get('port'), port)
+                 and json_equal(origin[1].get('port'), port),
+                 'Effect lifecycle origin uses a different or missing DevBench endpoint')
     window = []
     ordinals = None
     for line, row in rows:
@@ -427,6 +444,9 @@ def _lifecycle(rows, before_line, after_line, returned, world, slots, probe_hist
             _require(current == ordinals and row.get('runId') == world['runId'],
                      'Effect lifecycle envelope belongs to a different run or load/restart')
         _require(json_equal(row.get('probeBinding'), binding), 'Probe binding changed inside the effect event stream')
+        if port is not None:
+            _require(json_equal(row.get('port'), port),
+                     'DevBench endpoint changed or was missing inside the original effect interval')
         window.append((line, row))
     _, finish, events = inventory_events._window(window, origin, end)
     names = [lifecycle(event) for event in events if event['topic'] == 'lifecycle']
@@ -465,6 +485,7 @@ def verify(directory, section, index):
                  and effect_witness.FIELD in scenario[section][index]['args'], 'Select a declared effectWitness readback step')
         output.update(runId=run_id, scenarioSha256=scenario_hash, section=section, index=index)
         output['executorSource'] = _archived_source_proof(directory, state['executorHashes'])
+        endpoint_required = test_extension.archive_endpoint_evidence(directory, state)
         plan = _plan(directory, state, scenario)
         records = [plan[f'{section}:{i}'] for i in range(index - 2, index + 1)]
         slots = _slots(directory, scenario, section, index, run_id)
@@ -474,6 +495,10 @@ def verify(directory, section, index):
         base = slots[0]['raw']['evidence']
         world = {'runId': run_id, 'scenarioSha256': scenario_hash, 'gameEdition': base['gameEdition'],
                  'game': base['game'], 'worldGeneration': base['worldGeneration']}
+        if endpoint_required:
+            port = base.get('port')
+            _require(type(port) is int and 1 <= port <= 65535, 'Effect archive lacks the exact DevBench endpoint')
+            world['port'] = port
         edition = world['gameEdition']
         _require(edition in ('se', 'vr') and edition == state['configuration']['game_edition'] == state['gameEdition']
                  and qualification_modules._valid_game(world['game'])
@@ -512,6 +537,8 @@ def verify(directory, section, index):
         except ValueError as error:
             output['lifecycle'] = {'status': 'unverified', 'reason': str(error), 'continuousPauseProven': False}
             raise
+        output['devbenchEndpoint'] = ({'status': 'verified', 'port': world['port']} if endpoint_required
+                                     else {'status': 'legacy-unrecorded'})
         output['status'] = 'verified'
     except _PROOF_ERRORS as error:
         output['reason'] = str(error)

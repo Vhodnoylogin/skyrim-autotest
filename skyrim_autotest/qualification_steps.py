@@ -156,9 +156,12 @@ def _extension_details(slot, run_id, scenario_sha256):
     if (type(provider) is not str or not provider or type(nonce) is not str or _NONCE.fullmatch(nonce) is None
             or payload.get('ok') is not True or payload.get('available') is not True or 'sampling' in requested):
         raise ValueError('Qualification extension requires one nonce-correlated native snapshot')
-    return {'provider': provider, 'nonce': nonce, 'resultDigest': digest(payload),
-            'contextDigest': digest({'extension': identity, 'evidence': evidence}),
-            'scenarioSha256': evidence['scenarioSha256']}
+    details = {'provider': provider, 'nonce': nonce, 'resultDigest': digest(payload),
+               'contextDigest': digest({'extension': identity, 'evidence': evidence}),
+               'scenarioSha256': evidence['scenarioSha256']}
+    if 'port' in evidence:
+        details['port'] = evidence['port']
+    return details
 
 
 def _step_row(slot, attempt, row, line_number):
@@ -173,6 +176,8 @@ def _step_row(slot, attempt, row, line_number):
         return
     if kind == 'test-extension-returned':
         _store_row(slot['returned'], attempt, row, line_number)
+    elif kind == 'test-extension-intent':
+        _store_row(slot['intents'], attempt, row, line_number)
     elif kind in ('tool', 'tool-error') and tool == 'inspect' and type(row.get('args')) is dict:
         args = row['args']
         if args.get('kind') == extension['provider'] and args.get('action') == 'snapshot':
@@ -279,7 +284,34 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None, mot
     return hasher.hexdigest()
 
 
-def _verify_journal_result(slot):
+def _verify_extension_endpoint(slot, native_line, native_row, returned, context):
+    extension = slot['extension']
+    intent_line, intent = slot['intents'].get(1, (None, {}))
+    intent_evidence = intent.get('evidence')
+    intent_evidence = intent_evidence if type(intent_evidence) is dict else {}
+    admission = slot.get('admission') or ()
+    claims = [extension, native_row, intent_evidence, *(record[1] for record in admission if record)]
+    if context is None or not context['endpointEvidence']:
+        if not any('port' in claim for claim in claims):
+            return
+        if context is not None:
+            raise ValueError('Qualification extension endpoint fields lack the original evidence version')
+    port = extension.get('port')
+    identity_fields = ('runId', 'scenarioSha256', 'manifestSha256', 'gameEdition', 'game',
+                       'worldGeneration', 'phase', 'step')
+    if (type(port) is not int or not 1 <= port <= 65535
+            or intent_line is None or intent_line >= native_line
+            or digest(intent.get('extension')) != digest(returned.get('extension'))
+            or any(digest(intent_evidence.get(key)) != digest(returned['evidence'].get(key)) for key in identity_fields)
+            or any(type(claim.get('port')) is not int or claim['port'] != port for claim in claims)):
+        raise ValueError('Qualification extension endpoint differs between intent, original tool rows and response')
+    if context is not None and (context['port'] != port or len(admission) != 3
+                                or any(record is None for record in admission) or admission[-1][0] >= intent_line):
+        raise ValueError('Qualification extension admission is outside the owned DevBench endpoint or journal order')
+    slot['proof']['journal']['port'] = port
+
+
+def _verify_journal_result(slot, example_context=None):
     proof, final = slot['proof'], slot['proof']['requestAttempts']
     if len(slot['seenAttempts']) != final or len(slot['returned']) != final:
         raise ValueError('Qualification journal does not corroborate every declared attempt')
@@ -304,11 +336,12 @@ def _verify_journal_result(slot):
             or digest(native_row['result']) != extension['resultDigest']):
         raise ValueError('Qualification extension journal does not match its native response or wrapper')
     proof['journal'] = {'returnedLine': line, 'providerLine': native_line}
+    _verify_extension_endpoint(slot, native_line, native_row, returned, example_context)
 
 
 def _example_context(directory, scenario, state, modules, saves):
     from . import qualification_example as example
-    from .test_extension import MAX_MANIFEST
+    from .test_extension import MAX_MANIFEST, archive_endpoint_evidence
 
     if modules is None or saves is None:
         raise ValueError('Standalone ABI example requires verified loaded modules and owned checkpoint')
@@ -335,7 +368,12 @@ def _example_context(directory, scenario, state, modules, saves):
     if (transition['afterGame'] != game or transition['worldGeneration'] != checkpoint['beforeGeneration']
             or checkpoint['game'] != {key: game[key] for key in ('pid', 'birth')}):
         raise ValueError('Standalone ABI example world does not match the playable fixture and owned save')
+    endpoint_evidence = archive_endpoint_evidence(directory, state)
+    port = state.get('port')
+    if endpoint_evidence and (type(port) is not int or not 1 <= port <= 65535):
+        raise ValueError('Qualification lacks the owned DevBench endpoint in state')
     return {'record': record, 'game': game, 'image': image, 'edition': edition, 'planSha256': plan_hash,
+            'endpointEvidence': endpoint_evidence, 'port': port,
             'generations': (checkpoint['beforeGeneration'], checkpoint['afterGeneration'])}
 
 
@@ -358,6 +396,7 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     for slot in slots:
         if slot['proof']['tool'] == 'test-extension':
             slot['extension'] = _extension_details(slot, run_id, scenario_sha256)
+            slot['intents'] = {}
         action = inventory.input_action(slot['declared']) if inventory_movie is not None else None
         if action:
             if slot['proof']['requestAttempts'] != 1:
@@ -393,7 +432,7 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     journal_hash = _read_journal(journal, slots, example_provider=example_provider, se_admissions=se_admissions)
     inventory_sample = (inventory_movie or {}).get('sampleId', 0)
     for slot in slots:
-        _verify_journal_result(slot)
+        _verify_journal_result(slot, context)
         if 'inventoryAction' in slot:
             from .qualification_inventory import verify_pulses
             action, pin = slot['inventoryAction'], inventory_movie['sha256']

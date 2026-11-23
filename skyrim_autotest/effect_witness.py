@@ -117,11 +117,12 @@ def _prior(session, section, index, evidence):
     original = slot['raw']['evidence']
     record = state['testExtensionPlan'][f'{section}:{index}']
     identity = {k: record[k] for k in ('extension', 'version', 'operation', 'abiVersion')}
-    if (any(not json_equal(original.get(k), evidence[k]) for k in ('runId', 'scenarioSha256', 'game', 'worldGeneration', 'gameEdition'))
+    world_keys = ('runId', 'scenarioSha256', 'game', 'worldGeneration', 'gameEdition', 'port')
+    if (any(not json_equal(original.get(k), evidence[k]) for k in world_keys)
             or not json_equal(slot['raw']['extension'], identity)
             or not json_equal(original.get('step'), record['step']) or not json_equal(record['step'], slot['proof']['step'])
             or original.get('manifestSha256') != record['manifestSha256']):
-        raise ValueError('Effect witness receipt refers to another run, world, manifest or step')
+        raise ValueError('Effect witness receipt refers to another run, world, manifest or step (including its DevBench endpoint)')
     return slot
 
 

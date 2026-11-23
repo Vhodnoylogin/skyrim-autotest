@@ -16,6 +16,7 @@ from .scenarios import VR_PROBE_KINDS, json_equal
 
 TOOL = 'test-extension'
 ABI_VERSION = 1
+EXTENSION_ENDPOINT_EVIDENCE = 2
 MAX_MANIFEST = 64 * 1024
 IDENTIFIER = re.compile(r'[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*\Z')
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}\Z')
@@ -312,6 +313,28 @@ def preserve(session, plan, sources):
         (directory / (sha256 + '.json')).write_bytes(raw)
     session.state['testExtensionPlan'] = plan
     session.state['testExtensionPlanSha256'] = digest(plan)
+    session.state['testExtensionEvidenceVersion'] = EXTENSION_ENDPOINT_EVIDENCE
+
+
+def archive_endpoint_evidence(directory, state):
+    """Require the archived producer and run state to agree on endpoint evidence."""
+    version = state.get('testExtensionEvidenceVersion')
+    current = type(version) is int and version == EXTENSION_ENDPOINT_EVIDENCE
+    if 'testExtensionEvidenceVersion' in state and not current:
+        raise ValueError('Unknown archived test extension evidence version')
+    if 'executorHashes' in state:
+        from .qualification_run import _bytes
+
+        expected = state['executorHashes'].get('test_extension.py')
+        if expected is None:
+            raise ValueError('Run lacks an archived test extension producer source pin')
+        source = _bytes(Path(directory) / 'executor-source' / 'test_extension.py')
+        if hashlib.sha256(source).hexdigest() != expected:
+            raise ValueError('Archived test extension producer source differs from the run pin')
+        marker = f'EXTENSION_ENDPOINT_EVIDENCE = {EXTENSION_ENDPOINT_EVIDENCE}'.encode('ascii')
+        if (marker in source.splitlines()) != current:
+            raise ValueError('Archived test extension evidence version differs from its producer')
+    return current
 
 
 def qualify(session, deadline):
@@ -319,6 +342,13 @@ def qualify(session, deadline):
     plan = session.state.get('testExtensionPlan')
     if not plan:
         return
+    from .runner import fence_devbench
+
+    with fence_devbench(session) as port:
+        _qualify(session, deadline, plan, port)
+
+
+def _qualify(session, deadline, plan, port):
     backend = Backend(session, deadline)
     game, generation = _world(backend)
     exports = [record['export'] for record in plan.values()]
@@ -352,7 +382,7 @@ def qualify(session, deadline):
         metadata[entry['id']] = bindings.validate_metadata(entry, descriptions[entry['script']])
     if _world(backend) != (game, generation):
         raise ValueError('Owned world changed during extension capability admission')
-    admission = {'game': game, 'worldGeneration': generation, 'bindings': metadata, 'observations': observations,
+    admission = {'game': game, 'worldGeneration': generation, 'port': port, 'bindings': metadata, 'observations': observations,
                  'planSha256': session.state['testExtensionPlanSha256']}
     session.state['testExtensionAdmission'] = admission
     session.save()
@@ -360,11 +390,14 @@ def qualify(session, deadline):
 
 
 def _world(backend):
+    from .runner import devbench_endpoint
+
     state = backend.s.state
     if not state.get('testProfile') or state.get('gameplayBootstrap', {}).get('completed') is not True:
         raise ValueError('Test extensions require verified owned gameplay')
     batch = backend.guard_world()
     backend.remaining()
+    devbench_endpoint(backend.s)
     game, generation = state.get('game'), state.get('ownedWorldGeneration')
     if not game or not native.alive(game) or type(generation) is not int or generation <= 0:
         raise ValueError('Test extension world identity unavailable')
@@ -377,6 +410,13 @@ def _world(backend):
 
 def execute(session, step, deadline):
     """Dispatch one frozen extension step and preserve identity and timing with its receipt."""
+    from .runner import fence_devbench
+
+    with fence_devbench(session) as port:
+        return _execute(session, step, deadline, port)
+
+
+def _execute(session, step, deadline, port):
     state = session.state
     step_id = state['activeScenarioStep']
     plan = state.get('testExtensionPlan', {})
@@ -388,14 +428,15 @@ def execute(session, step, deadline):
     backend = Backend(session, deadline)
     game, generation = _world(backend)
     current = state.get('testExtensionAdmission', {})
-    if (current.get('game'), current.get('worldGeneration'), current.get('planSha256')) != (game, generation, plan_hash):
+    if (current.get('game'), current.get('worldGeneration'), current.get('port'), current.get('planSha256')) != (
+            game, generation, port, plan_hash):
         qualify(session, deadline)
     child_deadline = bindings.child_deadline(deadline)
     export = record['export']
     args = step['args']['request']
     evidence = {'runId': state['id'], 'scenarioSha256': state['scenarioHash'],
                 'phase': state['phase'], 'gameEdition': state['gameEdition'], 'game': game,
-                'worldGeneration': generation, 'step': step_id, 'manifestSha256': record['manifestSha256']}
+                'worldGeneration': generation, 'port': port, 'step': step_id, 'manifestSha256': record['manifestSha256']}
     identity = {key: record[key] for key in ('extension', 'version', 'operation', 'abiVersion')}
     attempt = f'{step_id["section"]}:{step_id["index"]}'
     attempts = state.setdefault('testExtensionAttempts', {})

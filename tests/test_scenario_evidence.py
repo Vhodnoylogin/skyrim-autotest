@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +33,35 @@ class ScenarioEvidenceTests(unittest.TestCase):
     def receipts(self):
         return [runner.read_json(path) for path in self.session.dir.glob('scenario-step-*.receipt.json')]
 
+    def execute_poll(self, *responses):
+        remaining_responses = iter(responses)
+        now = 10_000_000_000
+
+        def advance(nanoseconds):
+            nonlocal now
+            now += nanoseconds
+
+        def transport(port, route, args=None, **options):
+            if route == 'api/health':
+                return {'pid': 42}
+            advance(50_000_000)
+            return next(remaining_responses)
+
+        with (patch.object(runner, 'request', side_effect=transport),
+              patch.object(runner.native, 'alive', return_value=True),
+              patch.object(time, 'monotonic', side_effect=lambda: now / 1_000_000_000),
+              patch.object(time, 'monotonic_ns', side_effect=lambda: now),
+              patch.object(time, 'sleep', side_effect=lambda seconds: advance(round(seconds * 1_000_000_000)))):
+            scenarios.execute(self.session, {'schemaVersion': 1, 'steps': [self.step]})
+
+    def assert_poll_summary(self, count, first, last):
+        summary = {'successfulObservations': count,
+                   'firstObservationElapsedNs': first, 'lastObservationElapsedNs': last}
+        receipt, = self.receipts()
+        self.assertEqual(receipt['pollSummary'], summary)
+        self.assertEqual(self.session.state['checks'][0]['pollSummary'], summary)
+        return receipt
+
     def journal(self, session):
         return [json.loads(line) for line in (session.dir / 'steps.jsonl').read_text(encoding='utf-8').splitlines()]
 
@@ -50,6 +80,8 @@ class ScenarioEvidenceTests(unittest.TestCase):
         self.assertEqual(receipt['status'], 'passed')
         self.assertEqual(receipt['requestAttempts'], 1)
         self.assertEqual(receipt['response'], {'file': legacy.name, 'sha256': runner.sha(legacy)})
+        self.assertNotIn('pollSummary', receipt)
+        self.assertNotIn('pollSummary', self.session.state['checks'][0])
 
     def test_mobility_followups_execute_only_after_success_with_post_step_identity(self):
         from skyrim_autotest import mobility_probe
@@ -141,3 +173,61 @@ class ScenarioEvidenceTests(unittest.TestCase):
         ])
         self.assertNotIn('scenarioStep', rows[-1])
         self.assertTrue(all('scenarioStep' not in row for row in self.journal(other)))
+
+    def test_accepted_polls_retain_offsets_apart_from_the_original_reply(self):
+        self.step.update(poll=True, timeout=5, **{'assert': [{'path': 'value', 'equals': 2}]})
+        reply = {'value': 2}
+        self.execute_poll({'value': 1}, reply)
+
+        receipt = self.assert_poll_summary(2, 50_000_000, 1_100_000_000)
+        self.assertEqual(receipt['status'], 'passed')
+        self.assertEqual(runner.read_json(self.session.dir / 'step-000.json'), reply)
+
+    def test_empty_claw_readbacks_count_as_observations_at_assertion_timeout(self):
+        self.step.update({
+            'poll': True, 'timeout': 21, 'tool': 'papyrus',
+            'args': {'action': 'call', 'script': 'CLAWDistributionNative',
+                     'function': 'GetCoatSurfaceAuditChunks', 'args': [{'form': '0xFF000D03'}]},
+            'assert': [{'path': 'returned', 'contains': 'surface'}],
+        })
+        scenarios.validate({'schemaVersion': 1, 'steps': [self.step]})
+        reply = {'called': True, 'returned': [], 'returnedType': 'string[]'}
+        with self.assertRaisesRegex(TimeoutError, 'Step deadline exceeded'):
+            self.execute_poll(*[reply] * 20)
+
+        receipt = self.assert_poll_summary(20, 50_000_000, 20_000_000_000)
+        self.assertEqual(receipt['failure']['kind'], 'assertion_timeout')
+        self.assertEqual(receipt['lastReply']['result'], reply)
+        self.assertEqual(receipt['requestAttempts'], 20)
+        self.assertFalse((self.session.dir / 'step-000.json').exists())
+
+    def test_poll_tool_error_is_retained_without_counting_as_an_observation(self):
+        self.step.update(poll=True, timeout=5, **{'assert': [{'path': 'value', 'equals': 2}]})
+        response_error = {'isError': True, 'message': 'No transport evidence'}
+        with self.assertRaises(runner.ToolError):
+            self.execute_poll({'value': 1}, response_error)
+
+        receipt = self.assert_poll_summary(1, 50_000_000, 50_000_000)
+        self.assertEqual(receipt['failure']['kind'], 'tool_execution_failed')
+        self.assertEqual(receipt['lastReply']['result'], response_error)
+        self.assertEqual(receipt['requestAttempts'], 2)
+
+    def test_poll_transport_success_does_not_make_a_missing_field_available(self):
+        self.step.update(poll=True, timeout=0.1)
+        with self.assertRaisesRegex(TimeoutError, 'Step deadline exceeded'):
+            self.execute_poll({})
+
+        receipt = self.assert_poll_summary(1, 50_000_000, 50_000_000)
+        self.assertEqual(receipt['failure']['kind'], 'evidence_unavailable')
+        self.assertEqual(receipt['failure']['assertionPath'], 'value')
+
+    def test_late_reply_is_retained_without_counting_as_an_observation(self):
+        self.step.update(poll=True, timeout=0.01)
+        reply = {'value': 2}
+        with self.assertRaisesRegex(TimeoutError, 'Step response arrived after deadline'):
+            self.execute_poll(reply)
+
+        receipt = self.assert_poll_summary(0, None, None)
+        self.assertEqual(receipt['failure']['kind'], 'deadline_exceeded')
+        self.assertEqual(receipt['lastReply']['result'], reply)
+        self.assertEqual(receipt['requestAttempts'], 1)

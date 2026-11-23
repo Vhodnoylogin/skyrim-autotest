@@ -250,7 +250,7 @@ class Events:
         self.probe_binding = probe_binding
         self.save_action = save_action
     def read(self):
-        from .runner import request
+        from .runner import devbench_endpoint, request
         b, collected = self.backend, []
         frontier = self.cursor
         if type(frontier) is not int or frontier < 0:
@@ -261,12 +261,16 @@ class Events:
         if self.save_action is not None:
             provenance['saveAction'] = self.save_action
         for _ in range(3):
-            envelope = request(b.s.state['port'], 'api/events?since=' + str(self.cursor), timeout=min(3, b.remaining()))
+            port, fenced = devbench_endpoint(b.s)
+            game = copy.deepcopy(b.s.state.get('game'))
+            envelope = request(port, 'api/events?since=' + str(self.cursor), timeout=min(3, b.remaining()))
             b.s.log('owned-save-lifecycle-envelope',runId=b.s.state.get('id'),
-                    game=copy.deepcopy(b.s.state.get('game')),port=b.s.state['port'],cursorRequested=self.cursor,
+                    game=game,port=port,cursorRequested=self.cursor,
                     loadOrdinal=b.s.state.get('ownedLoadTransition',{}).get('ordinal'),
                     restartOrdinal=b.s.state.get('gameRestartTransition',{}).get('ordinal'),
                     envelope=envelope, **provenance)
+            if fenced:
+                devbench_endpoint(b.s)
             if type(envelope) is not dict:
                 raise ValueError('Owned save/load lifecycle stream reset or malformed')
             events, head = envelope.get('events'), envelope.get('headSeq')

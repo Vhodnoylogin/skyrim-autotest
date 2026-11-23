@@ -97,6 +97,13 @@ inconclusive. The legacy `result` and `scenarioResult` remain available to
 existing consumers. Historical results without typed stages carry an unknown
 subject status and preserve the original `scenarioResult` separately.
 
+For a completed or failed polling step, `pollSummary` in the receipt and its
+local result check counts successful replies received within the deadline. It
+records the first and last such timings in nanoseconds from the step receipt's
+monotonic start. An empty reply can count as successful delivery while its
+assertion remains unsatisfied. Errors and late replies remain in the original
+journal and do not increase the count.
+
 The native exit keeps its first and last exact retained-handle observation
 stages. A verified nonzero code alone means abnormal exit. Correlated Windows
 Application Error events and hash-verified CrashLogger files appear in

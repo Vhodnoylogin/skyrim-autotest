@@ -30,6 +30,10 @@ class StepReceipt:
         self.last_reply = None
         self.failure = None
         self.completed = False
+        self.poll_summary = None
+        if step.get('poll'):
+            self.poll_summary = {'successfulObservations': 0,
+                                 'firstObservationElapsedNs': None, 'lastObservationElapsedNs': None}
         self.record = {'schemaVersion': 1, 'contract': 'scenario-step-receipt/1',
                        'receiptId': self.receipt_id, 'runId': session.state.get('id'),
                        'step': identity, 'stepSha256': digest(step), 'tool': step['tool'],
@@ -37,6 +41,8 @@ class StepReceipt:
 
     def _save(self):
         from .runner import atomic_json
+        if self.poll_summary is not None and self.record['status'] != 'started':
+            self.record['pollSummary'] = dict(self.poll_summary)
         atomic_json(self.session.dir / (self.name + '.receipt.json'), self.record)
 
     def __enter__(self):
@@ -47,6 +53,14 @@ class StepReceipt:
     def received(self, reply):
         self.last_reply = {'requestAttempt': self.attempt, 'receivedMonotonicNs': time.monotonic_ns(),
                            'result': reply}
+
+    def observe_poll(self):
+        if self.poll_summary is not None:
+            elapsed = self.last_reply['receivedMonotonicNs'] - self.record['startedMonotonicNs']
+            if self.poll_summary['successfulObservations'] == 0:
+                self.poll_summary['firstObservationElapsedNs'] = elapsed
+            self.poll_summary['lastObservationElapsedNs'] = elapsed
+            self.poll_summary['successfulObservations'] += 1
 
     def complete(self, reply, asserted):
         from .runner import atomic_json, sha

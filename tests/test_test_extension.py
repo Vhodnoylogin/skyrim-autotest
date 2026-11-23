@@ -68,7 +68,7 @@ class TestExtensionTests(unittest.TestCase):
         session = Mock()
         session.dir = self.directory
         session.state = {'id': 'fixture-run', 'scenarioHash': '1' * 64, 'gameEdition': self.configuration['game_edition'],
-                         'ownedWorldGeneration': 1, 'game': game, 'configuration': self.configuration,
+                         'ownedWorldGeneration': 1, 'game': game, 'port': 8800, 'configuration': self.configuration,
                          'checks': [], 'testProfile': 'owned', 'gameplayBootstrap': {'completed': True},
                          'scenario': self.scenario}
         def set_phase(name, _):
@@ -91,11 +91,73 @@ class TestExtensionTests(unittest.TestCase):
         self.assertEqual(saved['evidence']['runId'], 'fixture-run')
         self.assertEqual(saved['evidence']['game']['birth'], 300)
         self.assertEqual(saved['evidence']['worldGeneration'], 1)
+        self.assertEqual(saved['evidence']['port'], 8800)
         self.assertEqual(saved['evidence']['manifestSha256'], hashlib.sha256(original).hexdigest())
         saved_manifest = self.directory / 'test-extensions' / (hashlib.sha256(original).hexdigest() + '.json')
         self.assertEqual(saved_manifest.read_bytes(), original)
         self.assertEqual([item.args[1]['action'] for item in session.tool.call_args_list], ['describe', 'describe', 'call'])
         self.assertEqual(session.state['checks'][0]['result'], 'passed')
+
+    def test_changed_listener_requires_fresh_admission_before_dispatch(self):
+        session = self.session(*self.prepare())
+        ports = []
+
+        def send(name, args, **kwargs):
+            port, fenced = runner.devbench_endpoint(session)
+            self.assertTrue(fenced)
+            ports.append((args['action'], port))
+            return DESCRIPTION if args['action'] == 'describe' else {
+                'called': True, 'returnedType': 'int', 'returned': 0}
+
+        session.tool.side_effect = send
+        with (patch.object(Backend, 'guard_world'), patch.object(test_extension.native, 'alive', return_value=True)):
+            test_extension.qualify(session, time.monotonic() + 10)
+            session.state['port'] = 8801
+            scenarios.execute(session, self.scenario)
+        admissions = [call.kwargs['port'] for call in session.log.call_args_list
+                      if call.args[0] == 'test-extension-admitted']
+        self.assertEqual(admissions, [8800, 8801])
+        self.assertEqual(ports, [('describe', 8800), ('describe', 8801), ('describe', 8801), ('call', 8801)])
+        self.assertEqual(session.state['testExtensionAdmission']['port'], 8801)
+        self.assertEqual(runner.devbench_endpoint(session), (8801, False))
+
+    def test_cannot_dispatch_after_port_changes_during_health_check(self):
+        session = self.session(*self.prepare())
+        session.heartbeat_failed.is_set.return_value = False
+        received = []
+
+        def request(port, route, *args, **kwargs):
+            received.append((port, route))
+            if route == 'api/health':
+                session.state['port'] = 8801
+                return {'pid': session.state['game']['pid']}
+            self.fail('Tool request must not be sent after changing listener')
+
+        with (runner.fence_devbench(session), patch.object(runner, 'request', side_effect=request),
+              patch.object(runner.native, 'alive', return_value=True)):
+            with self.assertRaisesRegex(runner.Blocked, 'endpoint or owned world changed'):
+                runner.Session.tool(session, 'papyrus', {'action': 'call'})
+        self.assertEqual(received, [(8800, 'api/health')])
+
+    def test_reply_keeps_dispatched_port_when_listener_changes_before_return(self):
+        session = self.session(*self.prepare())
+        session.heartbeat_failed.is_set.return_value = False
+        calls = []
+
+        def request(port, route, *args, **kwargs):
+            calls.append((port, route))
+            if route == 'api/health':
+                return {'pid': session.state['game']['pid']}
+            session.state['port'] = 8801
+            return {'called': True}
+
+        with (runner.fence_devbench(session), patch.object(runner, 'request', side_effect=request),
+              patch.object(runner.native, 'alive', return_value=True)):
+            with self.assertRaisesRegex(runner.Blocked, 'endpoint or owned world changed'):
+                runner.Session.tool(session, 'papyrus', {'action': 'call'})
+        self.assertEqual(calls, [(8800, 'api/health'), (8800, 'api/tool/papyrus')])
+        self.assertEqual(session.log.call_args.kwargs['port'], 8800)
+        self.assertEqual(session.log.call_args.kwargs['result'], {'called': True})
 
     def test_refuses_pin_version_edition_and_unauthorized_binding(self):
         self.manifest_path.write_text('{}', encoding='utf-8')
@@ -347,7 +409,8 @@ class TestExtensionTests(unittest.TestCase):
             else:
                 self.native_calls.append(request)
                 response = {'called': True, 'returnedType': 'none', 'returned': None}
-            session.log('tool', tool=name, args=request, result=response)
+            port, fenced = runner.devbench_endpoint(session)
+            session.log('tool', tool=name, args=request, result=response, **({'port': port} if fenced else {}))
             return response
 
         def spawn(_, request, _deadline, _policy):
@@ -475,10 +538,37 @@ class TestExtensionTests(unittest.TestCase):
         checked = effect_archive.verify(self.directory, 'steps', 3)
         self.assertEqual(checked['status'], 'verified', checked)
         self.assertEqual(checked['effectWitness']['delta'], -1)
+        self.assertEqual(checked['devbenchEndpoint'], {'status': 'verified', 'port': 8800})
         self.assertEqual(len(checked['readbackNativeLines']), 2)
         self.assertEqual(len(checked['mutation']['actorGuardLines']), 3)
         self.assertEqual([m['data']['opening'] for m in checked['lifecycle']['transitions']], [False, True])
         self.assertFalse(checked['lifecycle']['continuousPauseProven'])
+
+    def test_effect_archive_refuses_conflicting_endpoint_evidence_or_stripped_version(self):
+        export = self.effect_fixture()
+        self.run_effect_fixture(self.session(*self.prepare()), export, archive=True)
+        for selector in ('capabilities', 'snapshot', 'lifecycle'):
+            with self.subTest(selector=selector):
+                changed = copy.deepcopy(self.rows)
+                selected = next(value for kind, value, _ in changed if (
+                    (selector == 'lifecycle' and kind == 'owned-save-lifecycle-envelope'
+                     and value['cursorRequested'] > 10)
+                    or (kind == 'tool' and value['args'].get('action') == selector)))
+                if selector == 'snapshot':
+                    del selected['port']
+                else:
+                    selected['port'] = 8801
+                self.write_effect_journal(changed)
+                proof = effect_archive.verify(self.directory, 'steps', 3)
+                self.assertEqual(proof['status'], 'unverified', proof)
+        self.write_effect_journal(self.rows)
+        state_path = self.directory / 'state.json'
+        state = json.loads(state_path.read_bytes())
+        del state['testExtensionEvidenceVersion']
+        state_path.write_text(json.dumps(state), encoding='utf-8')
+        proof = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(proof['status'], 'unverified', proof)
+        self.assertIn('differs from its producer', proof['reason'])
 
     def test_effect_archive_refuses_unscoped_replay_and_missing_guard_envelope(self):
         export = self.effect_fixture()

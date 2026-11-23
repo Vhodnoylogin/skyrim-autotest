@@ -168,7 +168,7 @@ class InspectExtensionTests(unittest.TestCase):
         game = {**GAME, 'path': r'C:\Synthetic\SkyrimVR.exe'} if edition == 'vr' else copy.deepcopy(GAME)
         session.state = {'id': 'synthetic-run', 'scenarioHash': '1' * 64, 'gameEdition': edition,
                          'scenario': self.scenario,
-                         'ownedWorldGeneration': 1, 'game': game,
+                         'ownedWorldGeneration': 1, 'game': game, 'port': 8800,
                          'configuration': configuration, 'checks': [], 'testProfile': 'owned',
                          'gameplayBootstrap': {'completed': True}}
         session.state['initialWorldTransition'] = {
@@ -313,7 +313,7 @@ class InspectExtensionTests(unittest.TestCase):
             return reply
 
         session.tool.side_effect = change_world
-        with self.assertRaisesRegex(ValueError, 'world changed during an inspect sample'):
+        with self.assertRaisesRegex(runner.Blocked, 'endpoint or owned world changed'):
             self.run_scenario(session)
         attempt = session.state['testExtensionAttempts']['steps:0']
         artifact = json.loads((self.directory / attempt['seriesArtifact']).read_text())

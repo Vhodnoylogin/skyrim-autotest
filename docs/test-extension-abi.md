@@ -142,9 +142,15 @@ once-only creation contract rather than a second spawn implementation.
 
 The executor saves each used manifest as `test-extensions/<sha256>.json` in
 the attempt directory. Step evidence includes that digest, the scenario digest,
-run ID, edition, process identity and owned world generation. After common
+run ID, edition, process identity, owned world generation and DevBench port. After common
 startup, the executor checks native function metadata before subject actions.
-After a world change it refreshes admission before the next extension call.
+Before the next extension call it refreshes admission if the world or port changed.
+During admission or a call it refuses a changed process, world or port. A tool
+reply from an earlier port remains in the journal if that port changes before
+acceptance. Version 2 archive evidence correlates the original native requests
+with the admission and receipts. This checks the recorded listener address,
+process and provider identity across requests. Same-port listener replacement
+between probes requires evidence from the provider's own session or epoch.
 
 ### Bind a mutation to an independent observation
 

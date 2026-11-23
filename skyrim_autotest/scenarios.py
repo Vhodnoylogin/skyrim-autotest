@@ -244,6 +244,13 @@ def _execute_step(session, step, evidence):
     result = None
     unsatisfied = None
 
+    def record_check(status, **metadata):
+        check_record = {'name': name, 'result': status, 'observation': result, **metadata}
+        if evidence.poll_summary is not None:
+            check_record['pollSummary'] = dict(evidence.poll_summary)
+        session.state['checks'].append(check_record)
+        session.save()
+
     def fail(reason, kind, assertion_path=None):
         step_failure = {'step': session.state['activeScenarioStep'], 'kind': kind}
         if assertion_path is not None:
@@ -251,9 +258,7 @@ def _execute_step(session, step, evidence):
         session.state['scenarioStepFailure'] = step_failure
         evidence.failure = {key: value for key, value in step_failure.items() if key != 'step'}
         evidence.failure['diagnostic'] = reason
-        session.state['checks'].append({'name': name, 'result': 'failed', 'observation': result,
-                                        'reason': reason, 'failureKind': kind})
-        session.save()
+        record_check('failed', reason=reason, failureKind=kind)
 
     while True:
         remaining = end - time.monotonic()
@@ -310,6 +315,7 @@ def _execute_step(session, step, evidence):
         if time.monotonic() > end:
             fail('Step response arrived after deadline', 'deadline_exceeded')
             raise TimeoutError('Step response arrived after deadline: ' + name)
+        evidence.observe_poll()
         unsatisfied = first_unsatisfied(result, step.get('assert', []))
         if unsatisfied is None:
             break
@@ -321,8 +327,7 @@ def _execute_step(session, step, evidence):
             raise AssertionError(f'Assertion failed: {name}')
         time.sleep(min(1, max(0, end - time.monotonic())))
     evidence.complete(result, bool(step.get('assert')))
-    session.state['checks'].append({'name': name, 'result': 'passed' if step.get('assert') else 'observed', 'observation': result})
-    session.save()
+    record_check('passed' if step.get('assert') else 'observed')
 
 
 def first_unsatisfied(value, rules):
