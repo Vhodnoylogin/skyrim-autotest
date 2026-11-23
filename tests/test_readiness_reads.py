@@ -38,6 +38,36 @@ class ReadTests(unittest.TestCase):
                 self.invoke(session,Clock())
             self.assertEqual(session.tool.call_count,1)
 
+    def test_upstream_pre_entry_diagnostics_reuse_deadline_for_reads_only(self):
+        prefix = 'main-thread task did not start within 5000ms; queued task abandoned before entry; '
+        details = (
+            'frame progress unavailable; cause and recovery are unknown',
+            'no frame advance observed during this wait; startup, loading/compilation, a full pause or a stall can '
+            'delay task service; check blockedBy or menu action=list for a known blocker; this observation does not '
+            'establish a hang or a need to restart',
+            'frame counter changed from 20 to 3 during this wait; task service was delayed, but cause and '
+            'readiness are not established',
+        )
+        for detail in details:
+            with self.subTest(detail=detail):
+                error = self.error(prefix + detail)
+                session = SimpleNamespace(tool=Mock(side_effect=[error, {'actualState': 17}]), log=Mock())
+                self.assertEqual(self.invoke(session, Clock()), {'actualState': 17})
+                self.assertEqual(session.tool.call_count, 2)
+        for route, message in (
+            ('game', prefix + details[0]),
+            ('inspect', prefix + details[0] + '; extra'),
+            ('inspect', 'main-thread task did not finish within 5000ms; it already started and may still '
+                        'complete; outcome uncertain, do not automatically replay'),
+        ):
+            with self.subTest(route=route, message=message):
+                error = HTTPResponseError(504, 'api/tool/' + route, json.dumps(dict(code=504, error=message)))
+                session = SimpleNamespace(tool=Mock(side_effect=error), log=Mock())
+                args = {'action': 'load', 'name': 'owned'} if route == 'game' else {'kind': 'state'}
+                with self.assertRaises(HTTPResponseError):
+                    self.invoke(session, Clock(), route, args)
+                self.assertEqual(session.tool.call_count, 1)
+
     def test_structured_abandoned_read_allowed_but_mutations_never_replayed(self):
         args={'action':'list','includeFlags':True}
         error=ToolError('menu',args,dict(ok=False,outcome='abandoned_before_start'))

@@ -10,6 +10,14 @@ _FROZEN_STARTUP_ABANDONED = (
     'only a process restart recovers')
 _MAIN_MENU_CONTEXT = (' [blocked by Main Menu: the game is at the main menu; '
                       'load a save with game action=load or loadLast]')
+_UPSTREAM_ABANDONED = re.compile(
+    r'main-thread task did not start within [0-9]+ms; queued task abandoned before entry; (?:'
+    r'frame progress unavailable; cause and recovery are unknown'
+    r'|no frame advance observed during this wait; startup, loading/compilation, a full pause or a stall can '
+    r'delay task service; check blockedBy or menu action=list for a known blocker; this observation does not '
+    r'establish a hang or a need to restart'
+    r'|frame counter changed from [0-9]+ to [0-9]+ during this wait; task service was delayed, but cause and '
+    r'readiness are not established)')
 
 
 def _abandoned_timeout(body, startup_snapshot, main_menu_read):
@@ -20,7 +28,8 @@ def _abandoned_timeout(body, startup_snapshot, main_menu_read):
         message = message.removesuffix(_MAIN_MENU_CONTEXT)
     return (re.fullmatch(r'main-thread task did not start within [0-9]+ms; queued task abandoned'
                          r'(?: \([0-9]+ frames elapsed -- main thread busy\))?', message) is not None
-            or (startup_snapshot and message == _FROZEN_STARTUP_ABANDONED))
+            or (startup_snapshot and message == _FROZEN_STARTUP_ABANDONED)
+            or _UPSTREAM_ABANDONED.fullmatch(message) is not None)
 
 
 class ReadinessSession:
@@ -57,8 +66,8 @@ class ReadinessSession:
                     except (ValueError,TypeError): body = {}
                     # Exact pinned DevBench MainThread pre-execution timeout,
                     # not an arbitrary HTTP504, started task or transport loss.
-                    # A frozen frame sample is not permanent-hang proof. Only
-                    # this exact startup snapshot may retry that pinned variant.
+                    # The old compatibility build's frozen-frame message is
+                    # admitted only for its startup snapshot.
                     abandoned = _abandoned_timeout(body, startup_snapshot, main_menu_read)
                 if not abandoned: raise
                 self.session.log('common-readiness-abandoned-read',tool=name,args=args,attempt=attempt,
