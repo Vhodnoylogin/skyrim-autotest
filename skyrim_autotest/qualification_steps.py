@@ -177,7 +177,7 @@ def _store_row(target, attempt, row, line_number):
     target[attempt] = (line_number, row)
 
 
-def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
+def _read_journal(path, slots, *, example_provider=None, se_admissions=None, motion_lifecycle=None):
     from . import qualification_se_look as se_look
     from . import qualification_se_motion as se_motion
 
@@ -198,6 +198,10 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
             row = _decode(line)
             if type(row) is not dict:
                 raise ValueError('Malformed qualification journal row')
+            if motion_lifecycle is not None and row.get('kind') in (
+                    'initial-world-completed', inventory_events.ENVELOPE, inventory_events.VALIDATED):
+                retained_se_bytes += len(line)
+                motion_lifecycle.append((line_number, row))
             if (se_admissions is not None and 'scenarioStep' not in row
                     and (se_look.admission_row(row) or se_motion.admission_row(row))):
                 retained_se_bytes += len(line)
@@ -214,6 +218,8 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
                 if kind == 'test-extension-admitted':
                     admission = registry, capabilities, (line_number, row)
                     registry, capabilities = None, None
+            if retained_se_bytes > 32 * 1024**2:
+                raise ValueError('SE qualification native evidence exceeds the archive bound')
             if 'scenarioStep' not in row:
                 continue
             scope = row['scenarioStep']
@@ -235,7 +241,9 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
             if 'lookRows' in slot and attempt and se_look.native_row(row):
                 retained_se_bytes += len(line)
                 slot['lookRows'].append((line_number, row))
-            if 'motionRows' in slot and attempt and se_motion.native_row(row):
+            if 'motionRows' in slot and se_motion.native_row(slot, row):
+                if attempt != 1:
+                    raise ValueError('SE movement evidence is outside the single action attempt')
                 retained_se_bytes += len(line)
                 slot['motionRows'].append((line_number, row))
             if 'inventoryRows' in slot and row.get('tool') == 'inventory_menu':

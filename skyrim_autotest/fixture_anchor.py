@@ -187,15 +187,17 @@ def prepare_anchor(session, deadline):
                 or transition.get("worldGeneration") != generation or state.get("ownedLoadTransition")):
             raise BindingError("QA anchor requires the exact completed initial owned world")
         backend.remaining()
-        events = Events(backend, transition["cursor"])
+        events = Events(backend, transition["cursor"], transition_key="initialWorldTransition")
         try:
-            if any(lifecycle(event) in ("preLoadGame", "postLoadGame", "newGame") for event in events.read()):
+            batch = events.read()
+            if any(lifecycle(event) in ("preLoadGame", "postLoadGame", "newGame") for event in batch):
                 raise BindingError("World transition invalidated QA anchor preparation")
         except Exception:
             transition["worldInvalidated"] = True
             session.save()
             raise
         transition["cursor"] = events.cursor
+        transition["events"].extend(copy.deepcopy(batch))
         scene = backend.call("inspect", {"kind": "scene"})
         menus = backend.call("menu", {"action": "list", "includeFlags": True})
         if not gameplay_ready(scene, menus, "QASmoke") or scene["cell"].get("formId") != CELL:

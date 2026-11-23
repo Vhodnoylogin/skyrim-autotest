@@ -24,7 +24,7 @@ class InitialWorld:
         if not isinstance(game, dict) or not game.get('pid') or not game.get('birth'):
             raise ValueError('Initial world requires an exact owned game identity')
         cursor = session.capture_probe_cursor()
-        self.events = Events(Backend(session, time.monotonic()+360), cursor)
+        self.events = Events(Backend(session, time.monotonic()+360), cursor, transition_key=key)
         self.record = dict(completed=False, mode=mode, beforeGame=game,
                            cursorBefore=cursor, cursor=cursor, events=[])
         session.state[key] = self.record
@@ -33,6 +33,7 @@ class InitialWorld:
     def read(self):
         if self.s.state.get('game') != self.record['beforeGame']:
             raise ValueError('Initial world process identity changed')
+        self.events.cursor = self.record['cursor']
         fresh = self.events.read()
         self.record['events'].extend(copy.deepcopy(fresh))
         self.record['cursor'] = self.events.cursor

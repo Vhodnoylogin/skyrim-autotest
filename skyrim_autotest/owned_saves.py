@@ -233,8 +233,9 @@ def pair(directory, stem):
 
 
 class Events:
-    def __init__(self, backend, cursor):
+    def __init__(self, backend, cursor, *, transition_key=None):
         self.backend, self.cursor = backend, cursor
+        self.transition_key = transition_key
     def read(self):
         from .runner import request
         b, collected = self.backend, []
@@ -244,7 +245,7 @@ class Events:
                     game=copy.deepcopy(b.s.state.get('game')),cursorRequested=self.cursor,
                     loadOrdinal=b.s.state.get('ownedLoadTransition',{}).get('ordinal'),
                     restartOrdinal=b.s.state.get('gameRestartTransition',{}).get('ordinal'),
-                    envelope=envelope)
+                    envelope=envelope, **({'transitionKey': self.transition_key} if self.transition_key else {}))
             events, head = envelope.get('events'), envelope.get('headSeq')
             if not isinstance(events, list) or type(head) is not int or head < self.cursor:
                 raise ValueError('Owned save/load lifecycle stream reset or malformed')

@@ -75,7 +75,17 @@ def _source_proof(directory, state):
     source = {p.name: _sha(p.read_bytes()) for p in package.iterdir()
               if p.is_file() and p.suffix in ('.py', '.h', '.json')}
     _require(source == state.get('executorHashes'), 'Run requires the exact executor build that produced its archive')
+    return _archived_source_proof(directory, source)
+
+
+def _archived_source_proof(directory, source):
+    _require(type(source) is dict and len(source) <= 512
+             and {'runner.py', 'se_motion.py', 'scenario_evidence.py'} <= source.keys(),
+             'Run lacks its archived executor source catalogue')
     for name, expected in source.items():
+        _require(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*\.(py|h|json)', name)
+                 and type(expected) is str and re.fullmatch(r'[0-9a-f]{64}', expected),
+                 'Invalid archived executor source pin')
         _require(_sha(_bytes(directory / 'executor-source' / name)) == expected,
                  'An archived executor source file differs from the run pin')
     return {'files': len(source), 'catalogueSha256': digest(source)}

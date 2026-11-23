@@ -11,7 +11,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="skyrim-autotest")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
-    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run"])
+    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion"])
     args, rest = parser.parse_known_args(argv)
     try:
         if args.command == 'asr-bridge':
@@ -34,6 +34,9 @@ def main(argv=None):
         if args.command == 'qualify-run':
             from .qualification_run import main as qualify_run
             return qualify_run(rest)
+        if args.command == 'verify-motion':
+            from .motion_archive import main as verify_motion
+            return verify_motion(rest)
         if args.command == "guide":
             from importlib.resources import files
             print(files("skyrim_autotest").joinpath("AI_AGENTS.md").read_text(encoding="utf-8"))

@@ -1,6 +1,7 @@
 """Replay an actual SE executor movement journal using synthetic native transport."""
 
 import copy
+import hashlib
 from importlib.resources import files
 import json
 import math
@@ -9,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import (inspect_extension, qualification_se_motion, qualification_steps,
+from skyrim_autotest import (inspect_extension, motion_archive, qualification_se_motion, qualification_steps,
                              runner, scenario_evidence, scenarios, se_gameplay, se_motion)
 
 
@@ -18,8 +19,10 @@ GAME = {'pid': 314, 'birth': 159265, 'path': r'C:\Synthetic\SkyrimSE.exe'}
 CELL = '0x00032AE7'
 WORLD = {'runId': RUN, 'game': GAME, 'port': 8800, 'worldGeneration': 1}
 GENERATION, SCANCODE = 53, 17
-HOST = {'path': r'C:\Synthetic\DevBench.dll', 'sha256': 'a' * 64}
-OBSERVER = {'path': r'C:\Synthetic\AutotestSELocomotionObserver.dll', 'sha256': 'b' * 64}
+IMAGE = {'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'},
+         'basis': 'unique loaded module path and stable disk image'}
+HOST = {**IMAGE, 'path': r'C:\Synthetic\DevBench.dll', 'sha256': 'a' * 64}
+OBSERVER = {**IMAGE, 'path': r'C:\Synthetic\AutotestSELocomotionObserver.dll', 'sha256': 'b' * 64}
 MODULES = {'game': GAME, 'worldGeneration': 1,
            'images': {'devbench.dll': HOST, se_motion.DLL.casefold(): OBSERVER}}
 CONFIG = {'game_edition': 'se', 'se_motion': {'devbenchSha256': HOST['sha256'],
@@ -73,6 +76,11 @@ class Session:
         self.lease = None
         self.sample_count = self.post_count = 0
         self.released_position = None
+        self.generation = GENERATION - 1
+        self.swimming = False
+        self.report_guards = False
+        self.world_event_read = False
+        self.world_cursor = 2
 
     def save(self):
         pass
@@ -88,6 +96,23 @@ class Session:
         self.state['phase'] = name
         self.log('phase', name=name, deadline=self.clock.now + seconds)
 
+    def world(self, backend):
+        if self.report_guards:
+            previous, events = self.world_cursor, []
+            if self.generation == GENERATION and self.lease is None and not self.world_event_read:
+                self.world_event_read = True
+                self.world_cursor += 1
+                events = [{'seq': self.world_cursor, 'topic': 'lifecycle', 'data': {'event': 'saveGame'}}]
+                # A separate reader may collect an event already seen by the owned-world reader.
+                self.log('owned-save-lifecycle-envelope', runId=RUN, game=GAME, cursorRequested=previous,
+                         loadOrdinal=None, restartOrdinal=None, envelope={'headSeq': self.world_cursor, 'events': events})
+            self.log('owned-save-lifecycle-envelope', runId=RUN, game=GAME, cursorRequested=previous,
+                     loadOrdinal=None, restartOrdinal=None, transitionKey='initialWorldTransition',
+                     envelope={'headSeq': self.world_cursor, 'events': events})
+            self.log('platform-current-world-validated', game=GAME, generation=1, cursor=self.world_cursor,
+                     basis='initialWorldTransition and contiguous native lifecycle; old probe remains invalid')
+        return WORLD
+
     def input(self, args):
         action = args['action']
         response = {'contract': se_gameplay.INPUT_CONTRACT, 'device': 'keyboard'}
@@ -101,18 +126,20 @@ class Session:
             if self.lease:
                 owner, code, begin, limit = self.lease
                 elapsed = math.floor((self.clock.now - begin) * 1000)
-                held.append({'owner': owner, 'scancode': code, 'generation': GENERATION,
+                held.append({'owner': owner, 'scancode': code, 'generation': self.generation,
                              'heldForMs': elapsed, 'remainingMs': limit - elapsed})
             return {**response, 'ready': True, 'held': held}
         owner, code = args['owner'], args['key']
         if action == 'down' and self.lease is None:
+            self.generation += 1
             self.lease = owner, code, self.clock.now, args['maxHoldMs']
-        elif action == 'up' and self.lease is not None and args['expectedGeneration'] == GENERATION:
+        elif action == 'up' and self.lease is not None and args['expectedGeneration'] == self.generation:
             self.released_position = (self.clock.now - self.lease[2]) * 25
             self.lease = None
+            self.post_count = 0
         else:
             raise AssertionError(f'Unexpected synthetic input {args!r}')
-        return {**response, 'action': action, 'owner': owner, 'scancode': code, 'generation': GENERATION,
+        return {**response, 'action': action, 'owner': owner, 'scancode': code, 'generation': self.generation,
                 'accepted': True, 'pending': False, 'released': action == 'up', 'frame': int(self.clock.now * 90)}
 
     def inspect(self, args):
@@ -136,7 +163,7 @@ class Session:
             moving = True
         elif self.released_position is not None:
             # Authentic stop loop may need additional reads before two stable samples.
-            x = self.released_position + (0., 5., 9., 10.)[self.post_count]
+            x = self.released_position + (0., 5., 9., 10.)[min(self.post_count, 3)]
             moving = self.post_count == 0
             self.post_count += 1
         else:
@@ -147,8 +174,8 @@ class Session:
                            'requestNonce': args['requestNonce']},
                 'player': {'formId': '0x00000014', 'baseFormId': '0x00000007', 'runtimeHandle': 42,
                            'loaded3D': True, 'position': [x, 2., 3.]},
-                'cell': {'formId': CELL, 'worldspaceFormId': '0x00000000'},
-                'locomotion': {'moving': moving, 'swimming': False},
+                'cell': {'formId': self.scene['cell']['formId'], 'worldspaceFormId': '0x00000000'},
+                'locomotion': {'moving': moving, 'swimming': self.swimming},
                 'ui': {'paused': False, 'blockingMenu': False, 'freezeTime': False}}
 
     def tool(self, name, args, *, timeout, deadline):
@@ -183,7 +210,7 @@ class MovementQualificationTests(unittest.TestCase):
         with (patch.object(runner, 'request', return_value=registry),
               patch.object(inspect_extension, '_module', side_effect=lambda backend, game, pin: (
                   MODULES['images'][pin['basename'].casefold()])),
-              patch.object(se_motion, '_world', return_value=WORLD),
+              patch.object(se_motion, '_world', side_effect=session.world),
               patch.object(se_gameplay, '_guard'),
               patch.object(se_motion, 'Backend', Backend),
               patch.object(se_motion, 'time', session.clock),
@@ -375,3 +402,84 @@ class MovementQualificationTests(unittest.TestCase):
         self.alter_summary()
         with self.assertRaisesRegex(ValueError, 'summary differs'):
             self.verify()
+
+    def test_offline_archive_replays_two_swim_holds_in_the_declared_noncanonical_cell(self):
+        directory = self.directory / 'synthetic-water'
+        directory.mkdir()
+        session = Session(directory)
+        session.report_guards = session.swimming = True
+        session.scene['cell'] = {'editorId': 'SyntheticWater', 'formId': '0x00012345'}
+        initial = session.state['initialWorldTransition']
+        initial.update(completed=True, beforeGame=GAME, mode='fixture', cursorBefore=0, cursor=2,
+                       events=[{'seq': seq, 'topic': 'lifecycle', 'data': {'event': event}}
+                               for seq, event in enumerate(('preLoadGame', 'postLoadGame'), 1)],
+                       menus={'messageBoxOpen': False, 'openMenus': [], 'menuStates': []})
+        session.log('initial-world-completed', transition=initial)
+        steps = []
+        for direction in ('forward', 'back'):
+            step = copy.deepcopy(MOVEMENT)
+            step['args']['request'].update(actionId='synthetic-' + direction, direction=direction, locomotion='swimming')
+            steps.append(step)
+        scenario = {'schemaVersion': 1, 'cell': 'SyntheticWater', 'steps': steps, 'fixture': {
+            'saveStem': 'synthetic', 'essSha256': 'c' * 64, 'skseSha256': 'd' * 64}}
+        scenario_bytes = json.dumps(scenario).encode('utf-8')
+        (directory / 'scenario.json').write_bytes(scenario_bytes)
+        session.state.update(scenario=scenario, scenarioHash=hashlib.sha256(scenario_bytes).hexdigest(), gameEdition='se')
+        session.state['configuration'].update(overwrite=r'C:\Synthetic\Overwrite', staged_plugins=[
+            {'destination': r'SKSE\Plugins\DevBench.dll', 'sha256': HOST['sha256']}])
+        session.state['stagedPlugins'] = [{'destination': r'C:\Synthetic\Overwrite\SKSE\Plugins\DevBench.dll',
+                                           'sha256': HOST['sha256']}]
+        source = directory / 'executor-source'
+        source.mkdir()
+        session.state['executorHashes'] = {}
+        for name in ('runner.py', 'se_motion.py', 'scenario_evidence.py'):
+            raw = (Path(se_motion.__file__).parent / name).read_bytes()
+            (source / name).write_bytes(raw)
+            session.state['executorHashes'][name] = hashlib.sha256(raw).hexdigest()
+        self.execute(session, scenario)
+        initial['cursor'] = session.world_cursor
+        session.state['done'] = True
+        (directory / 'state.json').write_text(json.dumps(session.state), encoding='utf-8')
+        result = {key: session.state[key] for key in ('id', 'seMotionAttempts', 'seMotionCapability')}
+        (directory / 'result.json').write_text(json.dumps(result), encoding='utf-8')
+        journal = directory / 'steps.jsonl'
+
+        def write(rows):
+            journal.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+
+        write(session.journal)
+        proof = motion_archive.verify(directory)
+        self.assertEqual(proof['status'], 'verified', proof)
+        self.assertEqual(proof['cell']['editorId'], 'SyntheticWater')
+        self.assertEqual(proof['lifecycle']['cursorAfter'], 3)
+        self.assertEqual(len(proof['holds']), 2)
+        first, second = (row['nativeMovement'] for row in proof['holds'])
+        self.assertEqual(first['leaseGeneration'] + 1, second['leaseGeneration'])
+        self.assertLess(first['worldGuards'][1], second['worldGuards'][0])
+        self.assertEqual(proof['sampledMovementNs'], sum(row['sampledMovement']['sampledMovementNs'] for row in (first, second)))
+        self.assertFalse(proof['continuousMovementProven'])
+
+        rows = copy.deepcopy(session.journal)
+        frozen = rows[second['baselineLine'] - 1]
+        old_nonce = rows[first['baselineLine'] - 1]['args']['requestNonce']
+        frozen['args']['requestNonce'] = frozen['result']['sample']['requestNonce'] = old_nonce
+        write(rows)
+        self.assertIn('replayed nonce', motion_archive.verify(directory)['reason'])
+
+        write([row for row in session.journal if row['kind'] != 'se-motion-capability'])
+        self.assertIn('movement admission', motion_archive.verify(directory)['reason'])
+
+        rows = copy.deepcopy(session.journal)
+        crossing = next(row['envelope']['events'][0] for row in rows
+                        if row.get('transitionKey') == 'initialWorldTransition' and row['envelope']['events'])
+        crossing.update(topic='scene.cellLoaded', data={'cell': 'Other'})
+        write(rows)
+        self.assertIn('load or cell transition', motion_archive.verify(directory)['reason'])
+
+        rows = copy.deepcopy(session.journal)
+        scoped = rows[second['downLine'] - 1]
+        rows.insert(second['downLine'], {'at': scoped['at'], 'kind': 'tool', 'tool': 'console',
+                                       'args': {'action': 'exec', 'command': 'player.getpos x'},
+                                       'result': {}, 'scenarioStep': scoped['scenarioStep']})
+        write(rows)
+        self.assertIn('unrelated tool call', motion_archive.verify(directory)['reason'])

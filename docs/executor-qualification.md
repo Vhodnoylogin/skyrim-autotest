@@ -127,6 +127,27 @@ against the two verified worlds on either side of the owned save load.
 Archive verification checks consistency of the recorded evidence. It cannot
 authenticate a deliberately rewritten archive or replace a live run.
 
+For a regular SE scenario with `move-hold` steps, use the read-only motion verifier:
+
+```powershell
+python run.py verify-motion --run-directory 'D:\path\to\runs\20261123-120000-abcdef'
+```
+
+The command requires a finalized archive with all declared step receipts and the
+preserved executor source catalogue. It checks each motion step against the
+original journal, including the DevBench registry, OS module image receipts,
+the native player's identity, the timed keyboard lease, and neutral release.
+The holds must occur in the same initial playable cell. Original world-event
+envelopes marked with `transitionKey: initialWorldTransition` must cover the
+interval through the final hold. Standalone save readers may observe the same
+events without advancing this cursor. The command exits 0 with `verified` or 2
+with `unverified` and a refusal reason. It works with any initial cell that
+provides the evidence above and has no game or MO2 dependency.
+
+`sampledMovementNs` sums movement supported by native samples inside each hold.
+It excludes time between holds and does not claim continuous movement. The motion
+result is independent of the mod verdict and the full-cycle `qualify-run` result.
+
 Both full scenarios require [original save custody evidence](run-review.md#original-saves)
 with the verdict `unchanged` for the scoped original directories.
 Preserve negative or partial results. An ACK confirms driver application, while

@@ -291,7 +291,7 @@ class Backend:
             raise ValueError('Current world generation is unavailable or invalidated')
         from .owned_saves import Events,lifecycle
         try:
-            events = Events(Backend(self.s,min(self.end,time.monotonic()+3)),transition['cursor'])
+            events = Events(Backend(self.s,min(self.end,time.monotonic()+3)),transition['cursor'], transition_key=key)
             batch = events.read()
             if any(lifecycle(event) in ('preLoadGame','postLoadGame','newGame') for event in batch):
                 raise ValueError('Later world transition invalidates current world lifecycle')

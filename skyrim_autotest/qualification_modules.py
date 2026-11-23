@@ -182,6 +182,14 @@ def _file_identity(value):
             and int(value['size']) <= _MAX_IMAGE_SIZE)
 
 
+def require_image(name, sha256, image):
+    if (type(image) is not dict or set(image) != {'path', 'sha256', 'fileIdentity', 'basis'}
+            or image['basis'] != _BASIS or image['sha256'] != sha256 or type(image['path']) is not str
+            or not ntpath.isabs(image['path']) or ntpath.basename(image['path']).casefold() != name
+            or not _file_identity(image['fileIdentity'])):
+        raise ValueError('Qualification module receipt has invalid image evidence for ' + name)
+
+
 def verify(directory, state, edition):
     """Validate archived evidence against the archived run, without querying a live machine."""
     binding, pins = _binding(state, edition), _pins(state, edition)
@@ -204,10 +212,5 @@ def verify(directory, state, edition):
     if type(modules) is not dict or set(modules) != set(pins):
         raise ValueError('Qualification module receipt lacks the exact required module set')
     for name, sha256 in pins.items():
-        image = modules[name]
-        if (type(image) is not dict or set(image) != {'path', 'sha256', 'fileIdentity', 'basis'}
-                or image['basis'] != _BASIS or image['sha256'] != sha256 or type(image['path']) is not str
-                or not ntpath.isabs(image['path']) or ntpath.basename(image['path']).casefold() != name
-                or not _file_identity(image['fileIdentity'])):
-            raise ValueError('Qualification module receipt has invalid image evidence for ' + name)
+        require_image(name, sha256, modules[name])
     return _proof(pin, evidence)
