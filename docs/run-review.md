@@ -18,6 +18,19 @@ raised an exception or stopped with a block. It omits tracebacks and error
 messages. A historical exception can have an unknown exception type, and older
 ledgers can omit explicit blocks entirely.
 
+## MO2 profile startup
+
+When passive Root Builder records a profile decision, `profileStartup` in
+`run-review.json` and `result.json` preserves its typed verification, available
+cold and post-boot hashes, and affected order files. Accepted registrations come
+from the terminal startup proof. An observed `modlistDelta` lists at most 16
+new rows and can be present on a refused startup. The `recording` field separately
+describes retention of the post-boot file evidence, including confirmed absence
+of an order file. Full paths, capture errors and file artifacts stay with the
+original state. Older records with an observed delta and no typed decision are
+reported as `unclassified`. This technical evidence does not change the subject
+verdict or establish that any gameplay started.
+
 ## Evidence collection and recovery
 
 `execution.collectionEvents` records the one-based ledger line and last

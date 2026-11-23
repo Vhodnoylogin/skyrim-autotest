@@ -85,10 +85,17 @@ an existing installed mod as disabled on its first read of the temporary profile
 The boot check accepts these entries when the original modlist rows, markers,
 encoding marker and relative order remain byte-for-byte intact, the source
 modlist matches its preflight pin, and the same directory identities are still
-present. This exception requires the copied `plugins.txt` and `loadorder.txt`
-to match their cold pins. The record retains the exact pre- and post-boot bytes
-and the admitted disabled names. Root Builder, loader, process
-identity and static game inventory checks still apply.
+present. This exception requires both copied order files.
+
+Every passive boot compares `plugins.txt` and `loadorder.txt` with the cold
+profile, including when the modlist is unchanged. MO2 may replace the known short
+profile comment with its generated header while retaining the remaining bytes
+exactly. A plugin activation, order change, or file appearing or disappearing
+stops the run before SKSE dispatch. For an ordinary unchanged profile, an order
+file that was missing at both checks is recorded as absent. The runner retains
+the cold order bytes and saves the post-boot files on any observed change. The
+technical `profileStartup` report records the decision and any admitted disabled
+names. The Root Builder, loader, process identity and static game checks still apply.
 
 Owned SE run `20261120-235614-820c68` exercised this branch from executor
 revision `e7edb54`. It recorded 23 exact disabled registrations, verified
@@ -108,14 +115,11 @@ It accepts a new foreign suffix only when it matches the complete set of
 new official names in MO2's English display-name order. The original
 modlist records and the source profile order files retain their exact bytes.
 
-The copied `plugins.txt` and `loadorder.txt` are compared on every opted-in
-boot. MO2 can replace the known short profile comment with its generated
-header. Every byte after that header must match, including priorities and
-activation markers. The run retains the original and post-boot order
-files even when the check refuses to start SKSE. Another foreign mod,
-an ambiguous native plugin stem, and an added inactive plugin all fail
-this admission. These are checks of the copied files and physical content.
-Actual VFS winners and gameplay readiness are separate in-game evidence.
+Opted-in boots also retain both original and post-boot order files when the
+order is unchanged. Another foreign mod, an ambiguous native plugin stem
+and an added inactive plugin all fail admission. These checks cover copied
+files and physical content. Verification of actual VFS winners and gameplay
+readiness follows separately.
 
 The reference MO2 package and corresponding complete source archive are
 available in the [MO2 2.5.2 release](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2).

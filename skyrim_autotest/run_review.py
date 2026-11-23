@@ -20,6 +20,10 @@ DRIVER_COMMAND = re.compile(r'[a-f0-9]{32}')
 SCENARIO_GATE_CODE = re.compile(r'[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*')
 COLLECTION_EVENTS = ('evidence-collected', 'collect-error', 'recovery-collection-preserved')
 RESTART_COLLECTION = re.compile(r'before-restart-[1-9][0-9]{0,8}')
+PROFILE_ORDER_FILES = ('plugins.txt', 'loadorder.txt')
+PROFILE_BOOT_FILES = ('modlist.txt', *PROFILE_ORDER_FILES)
+PROFILE_VERIFICATION = re.compile(r'[a-z][a-z0-9-]{0,63}')
+SHA256 = re.compile(r'[a-f0-9]{64}')
 
 
 def collection_event(row, phase, line):
@@ -694,6 +698,68 @@ def restart_summaries(state):
     return output
 
 
+def profile_startup_summary(state):
+    """Describe the recorded admission separately from retention of its supporting files."""
+    record = state.get('rootBuilderPassive')
+    if not isinstance(record, dict):
+        return None
+    decision = record.get('profileStartup')
+    decision = decision if isinstance(decision, dict) else {}
+    observation = record.get('postBootProfileChange')
+    observation = observation if isinstance(observation, dict) else {}
+    verification = decision.get('verification')
+    if not isinstance(verification, str) or not PROFILE_VERIFICATION.fullmatch(verification):
+        if not observation:
+            return None
+        verification = 'unclassified'
+    result = {'verification': verification, 'recording': 'unavailable'}
+    for key in ('coldModlistSha256', 'postBootModlistSha256'):
+        digest = decision.get(key, observation.get(key))
+        if isinstance(digest, str) and SHA256.fullmatch(digest):
+            result[key] = digest
+    changed = decision.get('changedOrderFiles')
+    if isinstance(changed, list):
+        result['changedOrderFiles'] = [name for name in PROFILE_ORDER_FILES if name in changed]
+    proof = record.get('effectiveSettingsProof')
+    if verification in ('accepted-disabled-registrations', 'accepted-official-registrations') and isinstance(proof, dict):
+        for key in ('registeredDisabledMods', 'registeredOfficialMods'):
+            names = proof.get(key)
+            if isinstance(names, list):
+                result[key] = [name[:256] for name in names[:16] if isinstance(name, str)]
+    if observation:
+        captured = observation.get('files')
+        captured = captured if isinstance(captured, dict) else {}
+        files = {}
+        for name in PROFILE_BOOT_FILES:
+            entry = captured.get(name)
+            digest = entry.get('sha256') if isinstance(entry, dict) else None
+            if isinstance(digest, str) and SHA256.fullmatch(digest):
+                files[name] = digest
+        result['postBootFileSha256'] = files
+        missing = observation.get('absentFiles')
+        absent = [name for name in PROFILE_ORDER_FILES if name in missing] if isinstance(missing, list) else []
+        if absent:
+            result['absentOrderFiles'] = absent
+        errors = observation.get('errors')
+        complete = (isinstance(errors, dict) and not errors and
+                    len(files) + len(absent) == len(PROFILE_BOOT_FILES) and not files.keys() & set(absent))
+        result['recording'] = 'complete' if complete else 'incomplete'
+        if isinstance(errors, dict) and errors:
+            result['recordingErrors'] = [name for name in (*PROFILE_BOOT_FILES, 'modlistDelta') if name in errors]
+        delta = observation.get('modlistDelta')
+        if isinstance(delta, dict):
+            result['modlistDelta'] = {key: delta[key] for key in ('exactAppendBytes', 'addedRowCount', 'addedUnmanagedRowCount')
+                                      if type(delta.get(key)) is int and delta[key] >= 0}
+            if type(delta.get('originalRowsUnchanged')) is bool:
+                result['modlistDelta']['originalRowsUnchanged'] = delta['originalRowsUnchanged']
+            rows = delta.get('addedRows')
+            if isinstance(rows, list):
+                result['modlistDelta']['addedRows'] = [
+                    {'marker': row['marker'], 'name': row['name'][:256]} for row in rows[:16]
+                    if isinstance(row, dict) and row.get('marker') in ('+', '-', '*') and isinstance(row.get('name'), str)]
+    return result
+
+
 def summarize(state, steps_path):
     """Keep scenario, OS exit and restoration facts visible in one terminal review."""
     game = state.get('game')
@@ -743,21 +809,27 @@ def summarize(state, steps_path):
     if collection is False or restored is False:
         improvements.append({'area': 'recovery', 'trigger': 'incomplete-collection-or-restoration',
                              'suggestion': 'Retain the original snapshot and identify the failing cleanup stage.'})
-    return {'schemaVersion': 1, 'runId': state.get('id'),
-            'gameEdition': state.get('configuration', {}).get('game_edition', 'vr'),
-            'result': state.get('result'), 'scenarioResult': state.get('scenarioResult'),
-            'gameIdentityRecorded': bool(state.get('game')), 'checks': dict(checks),
-            'failedChecks': failed_checks, 'failedAssertions': failed_assertions,
-            'nativeExit': None if termination is None else {
-                'code': termination['exitCode'], 'hex': termination['exitCodeHex'],
-                'stage': termination.get('stage'),
-            }, 'gracefulExit': graceful_exit_summary(state), 'vrStartup': vr_startup_summary(state),
-            'processStartup': process_startup_summary(state), 'processRestarts': restart_summaries(state),
-            'windowsFault': state.get('windowsFault'),
-            'collectedGameFaults': collected_faults,
-            'outcomes': project_outcomes(state, termination, first_exit, collected_faults),
-            'collectionComplete': collection, 'restored': restored,
-            'execution': log, 'improvementCandidates': improvements}
+    profile_startup = profile_startup_summary(state)
+    review = {
+        'schemaVersion': 1, 'runId': state.get('id'),
+        'gameEdition': state.get('configuration', {}).get('game_edition', 'vr'),
+        'result': state.get('result'), 'scenarioResult': state.get('scenarioResult'),
+        'gameIdentityRecorded': bool(state.get('game')), 'checks': dict(checks),
+        'failedChecks': failed_checks, 'failedAssertions': failed_assertions,
+        'nativeExit': None if termination is None else {
+            'code': termination['exitCode'], 'hex': termination['exitCodeHex'],
+            'stage': termination.get('stage'),
+        }, 'gracefulExit': graceful_exit_summary(state), 'vrStartup': vr_startup_summary(state),
+        'processStartup': process_startup_summary(state), 'processRestarts': restart_summaries(state),
+        'windowsFault': state.get('windowsFault'),
+        'collectedGameFaults': collected_faults,
+        'outcomes': project_outcomes(state, termination, first_exit, collected_faults),
+        'collectionComplete': collection, 'restored': restored,
+        'execution': log, 'improvementCandidates': improvements,
+    }
+    if profile_startup is not None:
+        review['profileStartup'] = profile_startup
+    return review
 
 
 def review_directory(directory, *, query_windows_fault=False):

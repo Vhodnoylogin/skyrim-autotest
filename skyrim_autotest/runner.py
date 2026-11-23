@@ -1760,6 +1760,7 @@ class Session:
             self.log('run-review-unavailable', reason=str(error), exceptionType=type(error).__name__)
             review = {'schemaVersion': 1, 'runId': self.state.get('id'), 'status': 'unavailable'}
         outcomes = review.get('outcomes')
+        profile_startup = review.get('profileStartup')
         lines = [f'# Skyrim {target(self.state.get("configuration", {}))["edition"].upper()} run {self.state["id"]}', '', f'Result: **{status}**', '',
                  f'Profile: {(self.state.get("preflight") or {}).get("profile", "unavailable")}',
                  f'Restored: {self.state.get("restored", False)}',
@@ -1773,6 +1774,12 @@ class Session:
                 lines.append(f'Original saves: **{outcomes["originalSaves"]}**')
             if outcomes['game']['faultEvidence']:
                 lines.append('Game fault evidence: ' + ', '.join(outcomes['game']['faultEvidence']))
+        if profile_startup is not None:
+            lines += ['', '## MO2 profile startup', '',
+                      f'Profile verification **{profile_startup["verification"]}**',
+                      f'Profile evidence recording **{profile_startup["recording"]}**']
+            if profile_startup.get('changedOrderFiles'):
+                lines.append('Changed order files ' + ', '.join(profile_startup['changedOrderFiles']))
         if (not outcomes or outcomes['subject']['status'] == 'unknown') and self.state.get('scenarioResult') is not None:
             lines.append(f'Scenario result: **{self.state["scenarioResult"]}**')
             if self.state.get('scenarioReason'):
@@ -1811,6 +1818,8 @@ class Session:
             if key in self.state)
         if outcomes is not None:
             result['outcomes'] = outcomes
+        if profile_startup is not None:
+            result['profileStartup'] = profile_startup
         atomic_json(self.dir / 'result.json', result)
         atomic_json(self.dir / 'run-review.json', review)
 

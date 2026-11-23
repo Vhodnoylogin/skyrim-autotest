@@ -112,6 +112,69 @@ class RunReviewTests(unittest.TestCase):
         self.assertEqual(startup, {'seProcessBinding': None, 'skseDispatch': 'unknown', 'devbenchFrames': None,
                                    'devbenchFailedPolls': None, 'restorationDeferred': True, 'gameplayReady': False})
 
+    def test_profile_startup_projects_the_typed_refusal_into_both_reports(self):
+        from skyrim_autotest.runner import Session
+
+        state = {'id': 'se', 'configuration': {'game_edition': 'se'}, 'result': 'failed', 'restored': True,
+                 'windowsFault': None, 'executionStages': [{'name': 'launch', 'status': 'failed'}],
+                 'rootBuilderPassive': {'profileStartup': {'verification': 'rejected-plugin-order-drift',
+                                                         'changedOrderFiles': ['loadorder.txt', 'private']},
+                                        'postBootProfileChange': {'coldModlistSha256': '0' * 64,
+                                                                  'postBootModlistSha256': '1' * 64,
+                                                                  'files': {'modlist.txt': {'sha256': '1' * 64,
+                                                                                            'path': 'private'}},
+                                                                  'errors': {'loadorder.txt': 'private'}}}}
+        session = Session.__new__(Session)
+        session.dir = self.ledger.parent
+        session.state = state
+        session.report()
+        review = json.loads((session.dir / 'run-review.json').read_bytes())
+        result = json.loads((session.dir / 'result.json').read_bytes())
+        report = (session.dir / 'report.md').read_text(encoding='utf-8')
+        profile = {'verification': 'rejected-plugin-order-drift', 'changedOrderFiles': ['loadorder.txt'],
+                   'recording': 'incomplete', 'recordingErrors': ['loadorder.txt'],
+                   'coldModlistSha256': '0' * 64, 'postBootModlistSha256': '1' * 64,
+                   'postBootFileSha256': {'modlist.txt': '1' * 64}}
+        self.assertEqual(review['profileStartup'], profile)
+        self.assertEqual(result['profileStartup'], profile)
+        self.assertEqual(result['outcomes']['subject'], {'status': 'not_started', 'verdict': None})
+        self.assertEqual(result['outcomes']['restoration'], 'restored')
+        self.assertIn('rejected-plugin-order-drift', report)
+        self.assertNotIn('private', json.dumps(review))
+
+    def test_profile_startup_preserves_proven_registration_and_recorded_absence(self):
+        record = {'profileStartup': {'verification': 'accepted-disabled-registrations'},
+                  'effectiveSettingsProof': {'registeredDisabledMods': ['Proven installed directory']},
+                  'postBootProfileChange': {
+                      'files': {'modlist.txt': {'sha256': '1' * 64}, 'plugins.txt': {'sha256': '2' * 64}},
+                      'absentFiles': ['loadorder.txt'], 'errors': {},
+                      'modlistDelta': {'addedRowCount': 1, 'originalRowsUnchanged': True,
+                                       'addedRows': [{'marker': '-', 'name': 'Proven installed directory'}]}}}
+        state = {'rootBuilderPassive': record}
+        profile = summarize(state, self.ledger)['profileStartup']
+        self.assertEqual(profile['recording'], 'complete')
+        self.assertEqual(profile['absentOrderFiles'], ['loadorder.txt'])
+        self.assertEqual(profile['registeredDisabledMods'], ['Proven installed directory'])
+        self.assertEqual(profile['modlistDelta'], record['postBootProfileChange']['modlistDelta'])
+
+        record['postBootProfileChange']['errors']['modlistDelta'] = 'read error'
+        profile = summarize(state, self.ledger)['profileStartup']
+        self.assertEqual(profile['verification'], 'accepted-disabled-registrations')
+        self.assertEqual(profile['recording'], 'incomplete')
+
+    def test_profile_startup_does_not_infer_archive_provenance_from_observed_rows(self):
+        self.assertNotIn('profileStartup', summarize({}, self.ledger))
+        record = {'postBootProfileChange': {'files': {}, 'errors': {}, 'modlistDelta': {
+            'addedRows': [{'marker': '-', 'name': 'Observed only'}]}}}
+        state = {'rootBuilderPassive': record}
+        legacy = summarize(state, self.ledger)['profileStartup']
+        self.assertEqual(legacy['verification'], 'unclassified')
+        self.assertEqual(legacy['modlistDelta']['addedRows'][0]['name'], 'Observed only')
+        self.assertNotIn('registeredDisabledMods', legacy)
+
+        record['profileStartup'] = {'verification': 'rejected-profile-evidence'}
+        self.assertEqual(summarize(state, self.ledger)['profileStartup']['verification'], 'rejected-profile-evidence')
+
     def test_recognizes_typed_papyrus_refusal_without_copying_provider_payload(self):
         request = {'kind': 'tool', 'tool': 'papyrus',
                    'args': {'action': 'call', 'script': 'DiagnosticWitness', 'function': 'Read',
