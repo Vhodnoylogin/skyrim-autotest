@@ -2116,7 +2116,10 @@ def guardian_command(directory, nonce=None):
     # A portable distribution started through absolute run.py need not be on the
     # child's default sys.path. Pass its verified package root as a plain argv.
     bootstrap = 'import sys; sys.path.insert(0, sys.argv[1]); from skyrim_autotest.cli import main; raise SystemExit(main(["guardian", *sys.argv[2:]]))'
-    argv = [sys.executable, '-c', bootstrap, str(Path(__file__).resolve().parent.parent), str(Path(directory).resolve())]
+    directory = Path(directory).resolve()
+    cache = directory / ('.autotest-unused-cache-' + uuid.uuid4().hex)
+    argv = [sys.executable, '-I', '-B', '-X', 'pycache_prefix=' + str(cache), '-c', bootstrap,
+            str(Path(__file__).resolve().parent.parent), str(directory)]
     return argv if nonce is None else [*argv, nonce]
 
 
@@ -2157,6 +2160,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     admission.stage = 'executor_sources'
     source_snapshot = executor_sources.read(package)
     source_catalogue = executor_sources.catalogue(source_snapshot)
+    executor_sources.require_compiled(package, source_catalogue)
     if expected:
         admission.stage = 'dispatch_inputs'
         observed = run_inputs.fingerprints(P.snapshot(), scenario, scenario_hash, source_catalogue)

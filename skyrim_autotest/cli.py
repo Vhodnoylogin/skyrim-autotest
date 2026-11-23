@@ -127,7 +127,9 @@ def main(argv=None):
                 from .provider_plan import validate as validate_provider_plan
                 validate_provider_plan(value, scenario, extensions)
                 from . import executor_sources, run_inputs
-                sources = executor_sources.catalogue(executor_sources.read(Path(runner.__file__).parent))
+                package = Path(runner.__file__).parent
+                sources = executor_sources.catalogue(executor_sources.read(package))
+                executor_sources.require_compiled(package, sources)
                 result['runInputPins'] = run_inputs.fingerprints(
                     value, scenario, run_inputs.scenario_bytes_sha256(scenario_bytes), sources)
                 if extensions:

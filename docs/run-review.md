@@ -136,6 +136,14 @@ mismatch it reports the approved and observed digests for that field.
 The archive copies the same source bytes that supplied the catalogue.
 The runner rechecks the complete catalogue before setup, after launch,
 before subject dispatch and before accepting the scenario result.
+The package compiles its own filesystem modules from source and compares
+the hashes of the compiled bytes with the catalogue. Portable `run.py`
+and the guardian also bypass the initializer's cache before the first
+package import. A Python host that imports the package directly starts
+from a fresh process and a freshly installed package. An embedding host
+that reuses an installation can bypass the initializer's cache at process
+startup with `-B -X pycache_prefix=<unused-absolute-path>`. The `-B`
+option alone only controls writing bytecode.
 The `dispatchInputs` record identifies which pins the caller supplied.
 Full-cycle verification checks that record against the archived inputs
 when present. Older callers can still run without dispatch pins.
