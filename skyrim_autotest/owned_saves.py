@@ -11,6 +11,17 @@ from .native_session import settings as native_settings
 from .readiness_state import gameplay_ready
 
 
+def declares_plain_load(args):
+    """Identify a declared owned load without the persistence remap operation."""
+    from .subject_state import ACTION as RESTART_WITH_SETTINGS
+
+    request = args.get('request', {})
+    operation, action = args.get('operation'), request.get('action')
+    return (request.get('scope') == 'owned-disposable-profile' and
+            ((operation == 'input.perform' and action in ('load_game', 'restart_game')) or
+             (operation == 'object.perform' and action == RESTART_WITH_SETTINGS)))
+
+
 def uses_owned_saves(scenario):
     from .subject_state import ACTION as RESTART_WITH_SETTINGS
 

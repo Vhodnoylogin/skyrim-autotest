@@ -6,6 +6,35 @@ import unittest
 from unittest.mock import Mock, patch
 from skyrim_autotest import fixture_actors, scenarios, runner, vr_probe
 
+class OwnedActorReferenceTests(unittest.TestCase):
+    def test_numeric_reference_can_be_reused_by_one_new_actor_without_rebinding_old_tag(self):
+        game = {'pid': 41}
+        spec = {'reference': '0xFF001234', 'base': '0x000A2C91'}
+
+        def creation(generation):
+            identifier = str(generation) * 32
+            return {**spec, 'status': 'created', 'game': game, 'worldGeneration': generation,
+                    'runId': 'run', 'creationId': identifier, 'incarnation': {'runtimeHandle': generation},
+                    'creationWitness': {**spec, 'method': 'ObjectReference.PlaceAtMe', 'runId': 'run',
+                                        'creationId': identifier, 'anchor': '0x00000014', 'count': 1,
+                                        'nativeReturned': True, 'priorActorCount': 0, 'priorActorsSha256': 'a' * 64}}
+
+        old, current = creation(1), creation(2)
+        records = {'before-load': old}
+        session = Mock(state={'id': 'run', 'game': game, 'ownedWorldGeneration': 2,
+                              'interactiveActorFixtures': records})
+        with self.assertRaisesRegex(fixture_actors.BindingError, 'stale'):
+            fixture_actors.require_fixture(session, spec)
+        records['after-load'] = current
+        self.assertIs(fixture_actors.require_fixture(session, spec), current)
+        self.assertIs(fixture_actors.require_fixture_tag(session, 'after-load'), current)
+        with self.assertRaisesRegex(fixture_actors.BindingError, 'tag'):
+            fixture_actors.require_fixture_tag(session, 'before-load')
+        records['ambiguous-current-tag'] = dict(current)
+        with self.assertRaisesRegex(fixture_actors.BindingError, 'one exact'):
+            fixture_actors.require_fixture(session, spec)
+
+
 class FixtureLifetimeTests(unittest.TestCase):
     class Session:
         def __init__(self,directory):

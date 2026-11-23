@@ -1,7 +1,7 @@
 """Pinned, declarative mod-test ABI over the executor's owned native calls."""
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import stat
 import time
@@ -162,6 +162,8 @@ def _ordered_steps(scenario):
 
 def prepare(configuration, scenario):
     """Bind exact manifest bytes and authorized operations before MO2 recovery or setup."""
+    from .owned_saves import declares_plain_load
+
     ordered = _ordered_steps(scenario)
     if not any(step.get('tool') == TOOL for _, _, step in ordered):
         return {}, {}
@@ -182,12 +184,15 @@ def prepare(configuration, scenario):
             raise ValueError(f'Duplicate extension id {manifest["id"]}')
         by_id[manifest['id']] = manifest, pin, raw
 
-    steps, sources, fixtures, providers = {}, {}, set(), {}
+    steps, sources, fixtures, providers, images = {}, {}, {}, {}, {}
+    world = 0
     edition = configuration.get('game_edition', 'vr')
     last_assertion = max((i for i, (_, _, step) in enumerate(ordered) if step.get('assert')), default=-1)
     def prior_actor(tag):
         if tag not in fixtures:
             raise ValueError(f'Extension actor tag {tag} does not refer to an earlier owned fixture')
+        if fixtures[tag] != world:
+            raise ValueError(f'Extension actor tag {tag} is from a previous world after an ordinary owned load or restart')
 
     def offline_fixture(value):
         prior_actor(_fixture_tag(value))
@@ -196,6 +201,8 @@ def prepare(configuration, scenario):
 
     for ordinal, (section, index, step) in enumerate(ordered):
         if step.get('tool') != TOOL:
+            if step.get('tool') == 'platform' and declares_plain_load(step.get('args', {})):
+                world += 1
             continue
         validate_step(step)
         args = step['args']
@@ -223,7 +230,7 @@ def prepare(configuration, scenario):
                 raise ValueError('Persistent extension fixture requires the operator npcPersistence opt-in')
             from .npc_persistence import validate_generic_creation
             validate_generic_creation(configuration, request)
-            fixtures.add(request['tag'])
+            fixtures[request['tag']] = world
         elif export['kind'] == inspect_extension.KIND:
             request, _ = inspect_extension.bind_observer_targets(export, args['request'], offline_fixture)
             if effect is not None and effect['role'] != 'mutation':
@@ -233,6 +240,10 @@ def prepare(configuration, scenario):
             contract = inspect_extension.provider_contract(export)
             if not json_equal(providers.setdefault(export['provider'], contract), contract):
                 raise ValueError('Conflicting contracts for one inspect provider')
+            image = export['providerModule']
+            previous = images.setdefault(image['basename'].casefold(), image)
+            if previous['sha256'] != image['sha256']:
+                raise ValueError('Conflicting test extension provider SHA-256 pins: ' + previous['basename'])
         else:
             binding_id = export['binding'].get('id')
             admitted = authorized.get(binding_id) if type(binding_id) is str else None
@@ -253,6 +264,13 @@ def prepare(configuration, scenario):
         if effect is not None:
             record[effect_witness.FIELD] = effect
         steps[slot] = record
+    for stage in configuration.get('staged_plugins', ()):
+        target = PureWindowsPath(stage['destination'])
+        if target.parent != PureWindowsPath('SKSE/Plugins'):
+            continue
+        image = images.get(target.name.casefold())
+        if image and image['sha256'] != stage['sha256']:
+            raise ValueError('Staged DLL SHA-256 conflicts with the test extension provider pin: ' + image['basename'])
     effect_witness.check_plan(effect_parts, steps, scenario)
     return steps, sources
 
@@ -396,14 +414,11 @@ def execute(session, step, deadline):
         provider = export['provider']
         admitted = state['testExtensionAdmission']['observations'][provider]
         def resolve_fixture(value):
-            tag = _fixture_tag(value)
-            fixture = state.get('interactiveActorFixtures', {}).get(tag, {})
-            spec = {'reference': fixture.get('reference'), 'base': fixture.get('base')}
-            verified = fixture_actors.require_fixture(session, spec)
+            verified = fixture_actors.require_fixture_tag(session, _fixture_tag(value))
             incarnation = verified.get('incarnation')
             if type(incarnation) is not dict:
                 raise ValueError('Extension fixture has no native incarnation witness')
-            return spec['reference'], incarnation
+            return verified['reference'], incarnation
         request, witnesses = inspect_extension.bind_observer_targets(export, args, resolve_fixture)
         evidence['provider'] = {'identifier': provider, 'version': export['providerVersion'],
                                 'module': admitted['module'], 'inputSchemaSha256': admitted['inputSchemaSha256']}
@@ -445,8 +460,8 @@ def execute(session, step, deadline):
     else:
         policy = settings(state['configuration'])['nativeBindings']
         def actor(tag):
-            fixture = state.get('interactiveActorFixtures', {}).get(tag, {})
-            return {'reference': fixture.get('reference'), 'base': fixture.get('base')}
+            fixture = fixture_actors.require_fixture_tag(session, tag)
+            return {'reference': fixture['reference'], 'base': fixture['base']}
         request = _binding_request(export['binding'], args, policy, actor)
         if proof is None:
             result = bindings.guarded_call(session, request, child_deadline, policy)

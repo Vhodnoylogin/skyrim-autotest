@@ -56,7 +56,8 @@ def main():
     wheel_entries[INFO+'/entry_points.txt'] = b'[console_scripts]\nskyrim-autotest = skyrim_autotest.cli:main\n'
     wheel_entries[INFO+'/licenses/LICENSE'] = (ROOT/'LICENSE').read_bytes()
     for p in (ROOT/'docs').glob('*.md'):
-        wheel_entries['skyrim_autotest/docs/' + p.name] = p.read_bytes()
+        wheel_entries['skyrim_autotest/docs/' + p.name] = p.read_bytes().replace(
+            b'(../skyrim_autotest/examples/', b'(../examples/')
     for p in (ROOT/'integrations').glob('*.js'):
         wheel_entries['skyrim_autotest/integrations/' + p.name] = p.read_bytes()
     wheel_entries['skyrim_autotest/dependencies.json'] = (ROOT/'dependencies.json').read_bytes()

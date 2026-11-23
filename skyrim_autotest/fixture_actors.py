@@ -106,6 +106,12 @@ def _fixed_frame(backend, player_incarnation):
             "originPosition": list(origin), "headingDegrees": arena.HEADING}
 
 
+def _in_current_world(state, entry):
+    generation = entry.get("worldGeneration")
+    return (entry.get("game") == state.get("game") and type(generation) is int
+            and generation > 0 and generation == state.get("ownedWorldGeneration"))
+
+
 def require_fixture(session, spec, observation=None):
     """Check a trusted creation record, never create/adopt one from caller data."""
     spec = actor_domain.actor_spec(spec)
@@ -113,9 +119,12 @@ def require_fixture(session, spec, observation=None):
     if not isinstance(records, dict):
         raise BindingError("Actor has no same-run creation witness")
     matches = [entry for entry in records.values() if isinstance(entry, dict) and entry.get("reference") == spec["reference"]]
-    if len(matches) != 1:
+    current = [entry for entry in matches if _in_current_world(session.state, entry)]
+    if matches and not current:
+        raise BindingError("Actor creation witness is stale")
+    if len(current) != 1:
         raise BindingError("Actor does not have one exact owned creation witness")
-    entry = matches[0]
+    entry = current[0]
     witness = entry.get("creationWitness", {})
     original_reference = entry.get("createdReference", spec["reference"])
     if original_reference != spec["reference"] or "restorationWitness" in entry:
@@ -124,9 +133,6 @@ def require_fixture(session, spec, observation=None):
     if (spec["reference"] == PLAYER["reference"] or int(spec["reference"], 16) >> 24 != 0xFF or
             entry.get("status") != "created" or entry.get("base") != spec["base"] or
             not isinstance(session.state.get("id"), str) or entry.get("runId") != session.state["id"] or
-            entry.get("game") != session.state.get("game") or
-            type(entry.get("worldGeneration")) is not int or entry["worldGeneration"] <= 0 or
-            entry["worldGeneration"] != session.state.get("ownedWorldGeneration") or
             not isinstance(entry.get("creationId"), str) or not re.fullmatch(r"[0-9a-f]{32}", entry["creationId"]) or
             not isinstance(witness, dict) or witness.get("method") != "ObjectReference.PlaceAtMe" or
             witness.get("runId") != entry["runId"] or witness.get("creationId") != entry["creationId"] or
@@ -142,6 +148,14 @@ def require_fixture(session, spec, observation=None):
                 actor.get("base") != spec["base"] or actor.get("loaded3D") is not True or
                 actor.get("sex") != entry.get("actor", {}).get("sex")):
             raise BindingError("Actual actor differs from its created reference/base/sex/loaded 3D/incarnation witness")
+    return entry
+
+
+def require_fixture_tag(session, tag):
+    entry = session.state.get("interactiveActorFixtures", {}).get(tag, {})
+    spec = {"reference": entry.get("reference"), "base": entry.get("base")}
+    if require_fixture(session, spec) is not entry:
+        raise BindingError("Fixture tag does not identify the current owned actor")
     return entry
 
 
@@ -328,7 +342,9 @@ def create(session, request, deadline, policy):
         stable_world()
         returned = invoke("PlaceAtMe", [{"form": base}, 1, persistent, False], PLAYER["reference"])
         ref = actor_domain.returned_form(returned)
-        if (int(ref, 16) >> 24 != 0xFF or ref in prior_refs or ref in [value.get("reference") for value in records.values()]):
+        if (int(ref, 16) >> 24 != 0xFF or ref in prior_refs or
+                any(value.get("reference") == ref and _in_current_world(session.state, value)
+                    for value in records.values())):
             raise BindingError("PlaceAtMe did not return one distinct new dynamic reference")
         entry["reference"] = ref
         entry["createdReference"] = ref

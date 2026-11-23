@@ -73,6 +73,19 @@ def check_snapshot_example(portable, work, cwd, env, configurations):
                 raise RuntimeError(f'Portable {edition} ABI example did not report the changed manifest pin')
         finally:
             manifest_path.write_bytes(manifest_bytes)
+        incompatible = output / 'other-provider.dll'
+        incompatible.write_bytes(b'MZ different synthetic provider bytes\n')
+        staged = {**expected_stage, 'source': str(incompatible),
+                  'sha256': hashlib.sha256(incompatible.read_bytes()).hexdigest()}
+        conflict = {**operator, 'staged_plugins': [*operator['staged_plugins'][:-1], staged]}
+        operator_config.write_text(json.dumps(conflict), encoding='utf-8')
+        try:
+            refusal = json.loads(call(command, cwd, env, expected=2))
+            if (refusal.get('result') != 'blocked' or
+                    refusal.get('reason') != 'Staged DLL SHA-256 conflicts with the test extension provider pin: ' + dll.name):
+                raise RuntimeError(f'Portable {edition} ABI example accepted contradictory staged provider pins')
+        finally:
+            operator_config.write_text(json.dumps(operator), encoding='utf-8')
         checks.append(f'portable-{edition}-snapshot-manifest-tamper-refused')
     return checks
 
@@ -204,6 +217,12 @@ def main():
     verify('wheel-isolated-status',[sys.executable,'-I','-c',bootstrap,str(installed),'--config',str(config),'status'])
     if not (installed/'skyrim_autotest/agent-kit/PROMPT.txt').is_file():
         raise RuntimeError('Wheel is missing vendor-neutral agent instructions')
+    abi_doc = (installed/'skyrim_autotest/docs/test-extension-abi.md').read_bytes()
+    for role in ('manifest', 'scenario'):
+        name = f'test-extension-load-order.{role}.json'
+        if b'(../examples/' + name.encode('ascii') + b')' not in abi_doc or not (
+                installed/'skyrim_autotest/examples'/name).is_file():
+            raise RuntimeError('Wheel ABI documentation does not link to its shipped example: ' + name)
     if hashlib.sha256((installed/'skyrim_autotest'/adapter).read_bytes()).hexdigest() != manifest['sourceFiles'][adapter]:
         raise RuntimeError('Wheel voice host adapter missing or changed')
     for module in ('voice_listener', 'voice_inbox', 'voice_operator'):

@@ -5,16 +5,14 @@ live state, launch authority, or successful future attacks. Other fixture APIs
 have separate ownership ledgers and are deliberately outside this check.
 """
 
+from .owned_saves import declares_plain_load
 from .se_gameplay import DOMAIN, MAX_FIXTURE_TAGS, validate
 
 
 def _invalidates(args, request):
-    operation, action = args.get('operation'), request.get('action')
-    owned = request.get('scope') == 'owned-disposable-profile'
-    return ((owned and operation == 'input.perform' and action in ('load_game', 'restart_game'))
-            or (owned and operation == 'object.perform' and action == 'restart_with_fixture_subject_settings')
-            or (operation == 'object.perform' and request.get('domain') == 'save-state'
-                and action == 'load-owned-disposable-once'))
+    return (declares_plain_load(args)
+            or (args.get('operation') == 'object.perform' and request.get('domain') == 'save-state'
+                and request.get('action') == 'load-owned-disposable-once'))
 
 
 def plan(scenario):

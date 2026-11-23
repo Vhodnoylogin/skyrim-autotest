@@ -98,6 +98,12 @@ The plan digest identifies the complete declaration. `liveAdmission: pending`
 means the configured provider or binding still needs to be checked in the
 running owned game before the declared actions can begin.
 
+When selected exports share one provider DLL basename, they must pin the same
+SHA-256. An operator who stages it under `SKSE/Plugins` must pin those same
+bytes in `staged_plugins`. Configuration checking refuses either mismatch.
+An already installed provider is checked against its pinned image during
+owned gameplay admission.
+
 The example manifest and scenario are runnable inputs once that configuration
 and the installed provider have been separately prepared and admitted. This
 document does not authorize a launch or select a live platform.
@@ -114,6 +120,11 @@ when the frozen binding requires an actor self. Both actor self and each
 declared actor argument use the exact object `{"fixtureTag":"EarlierTag"}`.
 The tag must resolve to a previously witnessed owned creation; callers do not
 supply raw runtime reference IDs or construct an ownership witness.
+
+An ordinary owned load or restart ends the usable lifetime of earlier
+extension fixtures. Create subsequent actors under fresh tags. Previous tags
+stay reserved for the attempt. A persistence-aware restore has its own
+identity remap and readback contract.
 
 A `fixture-npc` request is the existing fixture request: `tag`, `base`,
 `forwardGameUnits` and `rightGameUnits`, with only its existing documented

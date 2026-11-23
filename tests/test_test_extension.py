@@ -127,6 +127,37 @@ class TestExtensionTests(unittest.TestCase):
         self.assertNotIn('testExtensionAdmission', session.state)
         self.assertEqual([item.args[1]['action'] for item in session.tool.call_args_list], ['describe'])
 
+    def test_declared_provider_refuses_a_different_dll_pin_at_the_staged_target(self):
+        export = owned_export()
+        self.manifest['exports']['inspect'] = export
+        self.write_manifest()
+        self.scenario['steps'] = [step('inspect', {})]
+        self.scenario['steps'][0]['assert'] = [{'path': 'result.subject.runtime.assignmentCount', 'min': 1}]
+        self.prepare()  # A provider already installed in MO2 is checked inside the owned game.
+        self.configuration['staged_plugins'] = [
+            {'destination': r'skse\PLUGINS\EXAMPLESTATE.DLL', 'source': 'offline-fixture.dll', 'sha256': IMAGE['sha256']},
+            {'destination': 'docs/ExampleState.dll', 'source': 'unused-fixture.dll', 'sha256': 'e' * 64},
+        ]
+        self.prepare()
+        self.configuration['staged_plugins'][0]['sha256'] = 'e' * 64
+        with self.assertRaisesRegex(ValueError, 'Staged DLL SHA-256 conflicts with the test extension provider pin: ExampleState.dll'):
+            self.prepare()
+
+    def test_different_selected_inspect_providers_can_share_only_one_digest_for_a_dll(self):
+        first, second = owned_export(), owned_export()
+        second['provider'] = 'example_alternate'
+        second['inputSchema']['properties']['kind']['const'] = second['provider']
+        second['providerModule']['basename'] = 'examplestate.dll'
+        self.manifest['exports'].update(first=first, second=second)
+        self.scenario['steps'] = [step(operation, {}, observe=True) for operation in ('first', 'second')]
+        self.scenario['steps'][-1]['assert'] = [{'path': 'result.subject.runtime.assignmentCount', 'min': 1}]
+        self.write_manifest()
+        self.prepare()
+        second['providerModule']['sha256'] = 'b' * 64
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, 'Conflicting test extension provider SHA-256 pins: ExampleState.dll'):
+            self.prepare()
+
     def test_uncertain_callback_is_never_replayed_on_same_step(self):
         session = self.session(*self.prepare())
         run_step = self.scenario['steps'][0]
@@ -221,7 +252,7 @@ class TestExtensionTests(unittest.TestCase):
         with (patch.object(Backend, 'guard_world'), patch.object(test_extension.native, 'alive', return_value=True),
               patch.object(test_extension.fixture_actors, '_qualify'),
               patch.object(test_extension.fixture_actors, 'create', side_effect=spawn),
-              patch.object(test_extension.fixture_actors, 'require_fixture') as witness,
+              patch.object(test_extension.fixture_actors, 'require_fixture', return_value=actor) as witness,
               patch.object(test_extension.actor_domain, 'observe_actor', return_value=observed)):
             test_extension.qualify(session, time.monotonic() + 10)
             scenarios.execute(session, self.scenario)

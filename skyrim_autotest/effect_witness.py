@@ -96,9 +96,8 @@ def check_plan(parts, records, scenario):
 
 def _actor(session, spec):
     tag = spec['fixtureTag']
-    entry = session.state.get('interactiveActorFixtures', {}).get(tag, {})
-    actor = actor_domain.actor_spec({'reference': entry.get('reference'), 'base': entry.get('base')})
-    verified = fixture_actors.require_fixture(session, actor)
+    verified = fixture_actors.require_fixture_tag(session, tag)
+    actor = actor_domain.actor_spec({'reference': verified['reference'], 'base': verified['base']})
     incarnation = verified.get('incarnation')
     if (type(incarnation) is not dict or not incarnation.get('sessionId')
             or type(incarnation.get('loadGeneration')) is not int or incarnation['loadGeneration'] < 0
