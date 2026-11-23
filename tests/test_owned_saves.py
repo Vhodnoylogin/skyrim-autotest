@@ -18,6 +18,8 @@ class Backend:
                       'preflight':{'profile':'Original'},'game':{'pid':17,'birth':123},'port':99,
                       'gameplayBootstrap':{'completed':True},'scenario':{},
                       'platformReferences':{'old-tag':{'id':'0xFF001234'}},'probeObjectLive':True}
+        self.s.state.update(ownedWorldGeneration=1, initialWorldTransition={
+            'completed': True, 'afterGame': dict(self.s.state['game']), 'worldGeneration': 1, 'cursor': 0})
         self.s.save=lambda:None;self.s.capture_probe_cursor=lambda:0
         self.s.phase=lambda *a:None
         self.s.invalidate_probe_reference=lambda reason:self.s.state.update(probeObjectLive=False)
@@ -29,6 +31,10 @@ class Backend:
         self.pause=lambda seconds:None
         self.remaining=lambda:30
         self.pap=lambda *a,**k:str(target)
+    def guard_world(self):
+        from skyrim_autotest.initial_world import completed_transition
+        completed_transition(self.s.state)
+        return []
     def call(self, tool, args):
         self.calls.append((tool,args))
         if tool=='game' and args['action']=='save':
@@ -127,6 +133,7 @@ class OwnedSaveTests(unittest.TestCase):
         state = self.b.s.state
         state['scenario'] = {'cell':'RealmLorkhan', 'kind':'vr-mobility-probe', 'physicalGrab':True}
         state['ownedWorldGeneration'] = 2
+        state['probeFixtureTransition'] = {**state['initialWorldTransition'], 'worldGeneration': 2}
         cell = self.b.scene['cell']
         self.complete()
         native = [event(1,'preLoadGame'), event(2,'postLoadGame')]

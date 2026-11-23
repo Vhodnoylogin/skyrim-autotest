@@ -7,10 +7,11 @@ import json
 import math
 from pathlib import Path
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import (inspect_extension, motion_archive, qualification_se_motion, qualification_steps,
+from skyrim_autotest import (api_contract, inspect_extension, motion_archive, qualification_se_motion, qualification_steps,
                              runner, scenario_evidence, scenarios, se_gameplay, se_motion)
 
 
@@ -204,6 +205,37 @@ class Session:
 
 
 class MovementQualificationTests(unittest.TestCase):
+    def official_menus(self, session):
+        """Exercise the real readiness selection and runner's actual wire adaptation."""
+        original_tool = session.tool
+        session.heartbeat_failed = Event()
+        requests = []
+
+        def request(port, route, args=None, **kwargs):
+            if route == 'api/health':
+                return {'pid': GAME['pid']}
+            if route == 'api/tool/menu' and args == {'action': 'list'}:
+                requests.append(copy.deepcopy(args))
+                return {'messageBoxOpen': False, 'openMenus': [], 'registered': []}
+            raise AssertionError((route, args))
+
+        def tool(name, args, *, timeout=12, deadline=None):
+            if name != 'menu':
+                return original_tool(name, args, timeout=timeout, deadline=deadline)
+            with patch.object(runner, 'request', side_effect=request), patch.object(runner.native, 'alive', return_value=True):
+                return runner.Session.tool(session, name, args, timeout=timeout)
+
+        session.tool = tool
+        descriptor = {'tools': [
+            {'name': 'menu', 'inputSchema': {'properties': {'action': {'type': 'string'}}}},
+            {'name': 'notice', 'inputSchema': {'properties': {'action': {'enum': ['list']}}}},
+            {'name': 'gfx', 'inputSchema': {'properties': {'op': {'enum': ['get', 'set', 'call']}, **{
+                key: {'type': kind} for key, kind in (('menu', 'string'), ('path', 'string'), ('args', 'array'))}}}},
+        ]}
+        with patch.object(runner, 'request', return_value=descriptor):
+            api_contract.qualify_readiness(session)
+        return requests
+
     def execute(self, session, scenario):
         registry = {'tools': [{'name': 'input', 'inputSchema': {
             'properties': {'expectedGeneration': {'type': 'integer', 'minimum': 1}}}}]}
@@ -226,6 +258,10 @@ class MovementQualificationTests(unittest.TestCase):
         self.directory = directory
         session = Session(directory)
         scenario = {'schemaVersion': 1, 'steps': [MOVEMENT]}
+        self.collect(session, scenario)
+
+    def collect(self, session, scenario):
+        directory = session.dir
         self.execute(session, scenario)
         self.state = session.state
         self.state['ownedWorldGeneration'] = 2  # The canonical run later loads its owned checkpoint.
@@ -268,6 +304,78 @@ class MovementQualificationTests(unittest.TestCase):
         self.assertGreaterEqual(coverage['acknowledgementToReleaseRequestNs'],
                                 se_motion.hold_duration_ns(MOVEMENT['args']['request']['durationSeconds']))
         self.assertFalse(coverage['continuousMovementProven'])
+
+    def test_qualification_replays_the_selected_official_plain_menu_list(self):
+        directory = self.directory / 'official-menus'
+        directory.mkdir()
+        session = Session(directory)
+        requests = self.official_menus(session)
+        self.collect(session, {'schemaVersion': 1, 'steps': [MOVEMENT]})
+        proof = self.verify()
+        menu, = [row for _, row in self.slot['motionRows'] if row.get('tool') == 'menu']
+        self.assertEqual(menu['args'], {'action': 'list'})
+        self.assertEqual(menu['result']['menuObservationContract'], 'official-menu-blockedBy')
+        self.assertEqual(requests, [{'action': 'list'}, {'action': 'list'}])
+        self.assertGreater(proof['sampledMovement']['sampledMovementNs'], 0)
+        self.assertEqual(len([row for _, row in self.admissions if row['kind'] == 'readiness-api-contract']), 1)
+
+    def test_official_plain_list_needs_original_adapter_projection_and_prior_readiness(self):
+        directory = self.directory / 'official-negative-controls'
+        directory.mkdir()
+        session = Session(directory)
+        self.official_menus(session)
+        self.collect(session, {'schemaVersion': 1, 'steps': [MOVEMENT]})
+        original = copy.deepcopy((self.slot, self.state, self.admissions))
+        for change in ('no contract', 'no adapter', 'extra argument', 'flags false', 'no admission',
+                       'wrong admission', 'later admission', 'scoped admission', 'duplicate admission', 'wrong state',
+                       'blocking menu', 'blockedBy'):
+            with self.subTest(change=change):
+                self.slot, self.state, self.admissions = copy.deepcopy(original)
+                self.slots[:] = [self.slot]
+                menu_line, menu = next((line, row) for line, row in self.slot['motionRows'] if row.get('tool') == 'menu')
+                selected = next(i for i, (_, row) in enumerate(self.admissions) if row['kind'] == 'readiness-api-contract')
+                selected_line, admission = self.admissions[selected]
+                if change == 'no contract':
+                    menu['result'].pop('menuObservationContract')
+                elif change == 'no adapter':
+                    menu['result'].pop('adapterWarnings')
+                elif change == 'extra argument':
+                    menu['args']['name'] = 'HUD Menu'
+                elif change == 'flags false':
+                    menu['args']['includeFlags'] = False
+                elif change == 'no admission':
+                    self.admissions.pop(selected)
+                elif change == 'wrong admission':
+                    admission['nativeMenuFlags'] = True
+                elif change == 'later admission':
+                    self.admissions[selected] = menu_line + 1, admission
+                elif change == 'scoped admission':
+                    admission['scenarioStep'] = copy.deepcopy(menu['scenarioStep'])
+                elif change == 'duplicate admission':
+                    self.admissions.append((selected_line + 1, copy.deepcopy(admission)))
+                elif change == 'wrong state':
+                    self.state['readinessApi']['nativeMenuFlags'] = True
+                elif change == 'blocking menu':
+                    menu['result']['openMenus'] = ['InventoryMenu']
+                else:
+                    menu['result']['blockedBy'] = [{'name': 'MessageBoxMenu'}]
+                with self.assertRaises(ValueError):
+                    self.verify()
+
+    def test_native_flag_readiness_cannot_be_downgraded_to_an_official_projection(self):
+        menu = next(row for _, row in self.slot['motionRows'] if row.get('tool') == 'menu')
+        menu['result']['menuObservationContract'] = 'official-menu-blockedBy'
+        with self.assertRaisesRegex(ValueError, 'native menu flags were replaced'):
+            self.verify()
+
+    def test_native_flag_readiness_still_rejects_a_pausing_menu(self):
+        menu = next(row for _, row in self.slot['motionRows'] if row.get('tool') == 'menu')
+        menu['result']['openMenus'] = ['InventoryMenu']
+        menu['result']['menuStates'] = [{'name': 'InventoryMenu', 'available': True, 'alwaysOpen': False,
+                                        'pausesGame': True, 'modal': False, 'usesCursor': True,
+                                        'usesMenuContext': True, 'freezeFramePause': False}]
+        with self.assertRaisesRegex(ValueError, 'gameplay readiness reads'):
+            self.verify()
 
     def test_refuses_shortened_host_hold_even_with_consistent_edited_coverage(self):
         record = self.slot['raw']
@@ -404,10 +512,18 @@ class MovementQualificationTests(unittest.TestCase):
             self.verify()
 
     def test_offline_archive_replays_two_swim_holds_in_the_declared_noncanonical_cell(self):
+        self.archive_two_swim_holds(official=False)
+
+    def test_offline_archive_replays_the_official_adapter_with_the_same_world_guards(self):
+        self.archive_two_swim_holds(official=True)
+
+    def archive_two_swim_holds(self, *, official):
         directory = self.directory / 'synthetic-water'
         directory.mkdir()
         session = Session(directory)
         session.report_guards = session.swimming = True
+        if official:
+            self.official_menus(session)
         session.scene['cell'] = {'editorId': 'SyntheticWater', 'formId': '0x00012345'}
         initial = session.state['initialWorldTransition']
         initial.update(completed=True, beforeGame=GAME, mode='fixture', cursorBefore=0, cursor=2,
@@ -458,6 +574,15 @@ class MovementQualificationTests(unittest.TestCase):
         self.assertLess(first['worldGuards'][1], second['worldGuards'][0])
         self.assertEqual(proof['sampledMovementNs'], sum(row['sampledMovement']['sampledMovementNs'] for row in (first, second)))
         self.assertFalse(proof['continuousMovementProven'])
+
+        if official:
+            write([row for row in session.journal if row['kind'] != 'readiness-api-contract'])
+            self.assertIn('official movement readiness contract', motion_archive.verify(directory)['reason'])
+            rows = copy.deepcopy(session.journal)
+            scoped_menu = next(row for row in rows if row.get('tool') == 'menu' and 'scenarioStep' in row)
+            scoped_menu.pop('scenarioStep')
+            write(rows)
+            self.assertIn('movement dispatch menus', motion_archive.verify(directory)['reason'])
 
         rows = copy.deepcopy(session.journal)
         frozen = rows[second['baselineLine'] - 1]

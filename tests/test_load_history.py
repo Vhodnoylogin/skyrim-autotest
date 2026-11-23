@@ -13,7 +13,7 @@ class LoadHistoryTests(unittest.TestCase):
         records=[];f.b.s.log=lambda kind,**data:records.append((kind,copy.deepcopy(data)))
         scene={'playerLoaded':True,'cell':{'editorId':'QASmoke'}}
         for cursor in (0,2):
-            f.b.s.capture_probe_cursor=lambda:cursor
+            f.b.s.capture_probe_cursor=lambda:self.fail('same-process load must use the guarded world cursor')
             events=[fixture.event(cursor+1,'preLoadGame'),fixture.event(cursor+2,'postLoadGame')]
             responses=[{'headSeq':cursor+2,'events':events},{'headSeq':cursor+2,'events':[]}]
             with patch('skyrim_autotest.runner.request',side_effect=responses), \
@@ -23,7 +23,8 @@ class LoadHistoryTests(unittest.TestCase):
         history=f.b.s.state['ownedLoadHistory']
         self.assertEqual([v['ordinal'] for v in history],[1,2])
         self.assertEqual([[e['seq'] for e in v['events']] for v in history],[[1,2],[3,4]])
-        self.assertEqual([v['worldGeneration'] for v in history],[1,2])
+        self.assertEqual([v['beforeWorld']['worldGeneration'] for v in history], [1, 2])
+        self.assertEqual([v['worldGeneration'] for v in history],[2,3])
         self.assertTrue(all(v['completed'] for v in history))
         envelopes=[v for kind,v in records if kind=='owned-save-lifecycle-envelope']
         self.assertEqual([v['cursorRequested'] for v in envelopes],[0,2,2,4])

@@ -1,0 +1,368 @@
+"""Verify an archived, same-process owned save/load checkpoint."""
+
+import argparse
+import hashlib
+import json
+import ntpath
+from pathlib import Path
+import re
+
+from . import inventory_events, owned_saves, qualification_modules
+from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
+from .qualification_steps import _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT, _read_json, read_step_receipt
+from .readiness_state import OFFICIAL_MENU_CONTRACT
+from .scenarios import json_equal, validate
+from .vr_save_mapping import MODE as VR_NONCE_MODE
+
+
+_WORLDS = {
+    'initial-world-completed': 'initialWorldTransition',
+    'probe-fixture-world-completed': 'probeFixtureTransition',
+    'owned-load-completed': 'ownedLoadTransition',
+}
+_CROSSINGS = {'newGame', 'preLoadGame', 'postLoadGame'}
+_MARKERS = {*_WORLDS, 'owned-save-intent', 'owned-save-completed', 'owned-load-intent',
+            'readiness-api-contract', inventory_events.ENVELOPE, inventory_events.VALIDATED}
+_MAX_RETAINED = 64 * 1024**2
+
+
+def _one(rows, predicate, description):
+    matches = [entry for entry in rows if predicate(entry[1])]
+    _require(len(matches) == 1, 'Expected one original ' + description)
+    return matches[0]
+
+
+def _tool(row, name, **args):
+    return row['kind'] in ('tool', 'tool-error') and row.get('tool') == name and all(
+        json_equal(row['args'].get(key), value) for key, value in args.items())
+
+
+def _kind(kind):
+    return lambda row: row['kind'] == kind
+
+
+def _declared(step, action):
+    args = step.get('args', {})
+    operations = ('input.perform', 'object.perform') if action == 'save_game' else ('input.perform',)
+    request = args.get('request', {})
+    if (step.get('tool') == 'platform' and args.get('operation') in operations
+            and request.get('scope') == 'owned-disposable-profile' and request.get('action') == action):
+        return request.get('saveTag')
+    return None
+
+
+def _slots(directory, scenario, section, index, run_id):
+    load_step = scenario[section][index]
+    tag = _declared(load_step, 'load_game')
+    _require(type(tag) is str and re.fullmatch(r'[a-z][a-z0-9-]{0,31}', tag),
+             'Selected step is not a declared same-process load_game with a safe save tag')
+    order = [(part, i, step) for part in ('steps', 'postSteps')
+             for i, step in enumerate(scenario.get(part, ()))]
+    previous = order[:next(i for i, (part, j, _) in enumerate(order) if (part, j) == (section, index))]
+    saves = [item for item in previous if _declared(item[2], 'save_game') == tag]
+    _require(len(saves) == 1, 'Expected one earlier declared save_game for the selected load tag')
+    slots = []
+    for part, number, step in (*saves, (section, index, load_step)):
+        paths = list(directory.glob(f'scenario-step-{part}-{number:03d}-*.receipt.json'))
+        _require(len(paths) == 1, f'Expected one original receipt for {part}:{number}')
+        slot = read_step_receipt(directory, paths[0], part, number, step, run_id)
+        _require(slot['proof']['requestAttempts'] == 1, 'Save and load require one original attempt each')
+        slots.append(slot)
+    _require(slots[0]['finished'] <= slots[1]['started'], 'Owned save and load receipt timing overlaps')
+    return tag, slots
+
+
+def _journal(path, slots):
+    scopes = {}
+    for rank, slot in enumerate(slots):
+        proof = slot['proof']
+        identity = proof['step']
+        scopes[(identity['section'], identity['index'])] = rank, proof['receiptId']
+    groups = [[], []]
+    rows = []
+    hasher = hashlib.sha256()
+    consumed = retained = 0
+    last_scope = (-1, 0)
+    with _artifact(path, _JOURNAL_LIMIT) as stream:
+        for line, raw in enumerate(iter(lambda: stream.readline(_JSON_LIMIT + 1), b''), 1):
+            consumed += len(raw)
+            _require(len(raw) <= _JSON_LIMIT and consumed <= _JOURNAL_LIMIT and raw.endswith(b'\n'),
+                     'Save archive journal is oversized or incomplete')
+            hasher.update(raw)
+            row = _decode(raw)
+            _require(type(row) is dict and type(row.get('kind')) is str, 'Malformed save archive journal row')
+            scope = row.get('scenarioStep', {})
+            selected = scopes.get((scope.get('section'), scope.get('index')))
+            known_id = any(scope.get('receiptId') == identifier for _, identifier in scopes.values())
+            if selected is not None or known_id:
+                _require(selected is not None, 'Save/load receipt was assigned to a different declared step')
+                rank, identifier = selected
+                attempt = scope.get('requestAttempt')
+                _require(type(attempt) is int and attempt in (0, 1) and (rank, attempt) >= last_scope
+                         and set(scope) == {'receiptId', 'section', 'index', 'requestAttempt'}
+                         and scope.get('receiptId') == identifier and type(scope['index']) is int,
+                         'Save/load receipt has a conflicting journal scope')
+                last_scope = rank, attempt
+            keep = row['kind'] in _MARKERS or _tool(row, 'game') and row['args'].get('action') in ('save', 'load')
+            if selected is not None:
+                keep = keep or _tool(row, 'platform') or _tool(row, 'inspect', kind='scene') or _tool(row, 'menu', action='list')
+            if keep:
+                retained += len(raw)
+                _require(retained <= _MAX_RETAINED, 'Save archive evidence exceeds its retention bound')
+                rows.append((line, row))
+                if selected is not None and attempt == 1:
+                    groups[rank].append((line, row))
+    return hasher.hexdigest(), rows, groups
+
+
+def _checkpoint(rows, scoped, end, source, state):
+    line, guard = next((entry for entry in reversed(scoped)
+                       if entry[0] < end and entry[1]['kind'] == inventory_events.VALIDATED), (0, {}))
+    boundary, row = next((entry for entry in reversed(rows)
+                          if entry[0] < line and entry[1]['kind'] in _WORLDS), (0, {}))
+    transition = row.get('transition', {})
+    key = source['transitionKey']
+    _require(_WORLDS.get(row.get('kind')) == key and transition.get('completed') is True
+             and json_equal(source, {'transitionKey': key, 'game': state['game'],
+                                    'worldGeneration': transition['worldGeneration'], 'cursor': guard['cursor'],
+                                    'port': state['port']})
+             and json_equal(guard.get('game'), source['game'])
+             and json_equal(guard.get('generation'), source['worldGeneration'])
+             and json_equal(transition['afterGame'], source['game'])
+             and guard.get('basis') == key + ' and contiguous native lifecycle; ' +
+             ('probe reference bound' if 'probeBinding' in guard else 'old probe remains invalid'),
+             'Save/load source lacks an original guard for the latest completed world')
+    if key == 'ownedLoadTransition':
+        _require(type(transition.get('ordinal')) is int and 1 <= transition['ordinal'] <= len(state['ownedLoadHistory'])
+                 and json_equal(transition, state['ownedLoadHistory'][transition['ordinal'] - 1]),
+                 'Source owned-load checkpoint differs from original history')
+    authority = []
+    for cursor, event in rows:
+        if not boundary < cursor <= line:
+            continue
+        if event['kind'] == inventory_events.VALIDATED:
+            authority.append((cursor, event))
+        elif event['kind'] == inventory_events.ENVELOPE and 'transitionKey' in event:
+            _require(event['transitionKey'] == key and event.get('runId') == state['id']
+                     and event.get('loadOrdinal') == transition.get('ordinal')
+                     and event.get('restartOrdinal') is None,
+                     'Save/load source event stream changed its run or world')
+            authority.append((cursor, event))
+    anchor = boundary, {'cursor': transition['cursor'], 'game': source['game'],
+                        'generation': source['worldGeneration']}
+    _, _, events = inventory_events._window(authority, anchor, (line, guard))
+    _require(not any(owned_saves.lifecycle(event) in _CROSSINGS for event in events),
+             'Save/load source crossed an unowned world transition')
+    return line, transition.get('ordinal')
+
+
+def _dispatch(rows, scoped, slot, intent, completed, action, request, ack):
+    line, call = _one([(i, row) for i, row in rows if intent < i < completed],
+                      lambda row: _tool(row, 'game', action=action), f'native {action} call in its intent window')
+    returned, result = _one(scoped, lambda row: _tool(row, 'platform'), f'{action} platform reply')
+    _require(call['kind'] == result['kind'] == 'tool' and (line, call) in scoped and completed < returned
+             and json_equal(call['args'], request) and json_equal(call['result'], ack)
+             and ack.get('queued') is True and ack.get('name', request['name']) == request['name']
+             and ack.get('action', action) == action and json_equal(result['args'], slot['declared']['args'])
+             and json_equal(result['result'], slot['raw']),
+             f'Original {action} dispatch, acknowledgement or step reply differs from its receipt')
+    return line
+
+
+def _lifecycle(rows, scoped, source, tag, operation, begin, end, cursor, run_id, ordinal):
+    envelopes = [(line, row) for line, row in rows if begin < line < end
+                 and row['kind'] == inventory_events.ENVELOPE
+                 and ('saveAction' in row or 'transitionKey' not in row)]
+    _require(envelopes and all(entry in scoped and entry[1].get('runId') == run_id
+                               and entry[1].get('loadOrdinal') == ordinal
+                               and entry[1].get('restartOrdinal') is None
+                               and 'transitionKey' not in entry[1]
+                               and json_equal(entry[1].get('saveAction'), {'operation': operation, 'tag': tag})
+                               for entry in envelopes),
+             f'{operation} lacks its original scoped lifecycle envelopes')
+    anchor = {'cursor': source['cursor'], 'game': source['game'], 'generation': source['worldGeneration']}
+    _require(envelopes[-1][1]['envelope'].get('headSeq') == cursor, f'{operation} did not reconcile the native head')
+    _, _, events = inventory_events._window(envelopes, (begin, anchor), (end, {**anchor, 'cursor': cursor}))
+    _require(all(owned_saves.lifecycle(event) for event in events if event['topic'] == 'lifecycle'),
+             f'{operation} contains a malformed native lifecycle event')
+    return envelopes, events
+
+
+def _ready(rows, scoped, state, start, end, destination, expected=None):
+    scene_line, scene = next((entry for entry in reversed(scoped) if start < entry[0] < end
+                              and _tool(entry[1], 'inspect', kind='scene')), (0, {}))
+    menu_line, menu = next((entry for entry in reversed(scoped) if start < entry[0] < end
+                            and _tool(entry[1], 'menu', action='list')), (0, {}))
+    _require(start < scene_line < menu_line < end and scene['kind'] == menu['kind'] == 'tool'
+             and json_equal(scene['args'], {'kind': 'scene'}), 'Missing original ordered scene and menu readiness reads')
+    menu_result = menu['result']
+    if json_equal(menu['args'], {'action': 'list'}):
+        marker_line, marker = _one(rows, _kind('readiness-api-contract'), 'official readiness admission')
+        admission = state.get('readinessApi', {})
+        _require(marker_line < scene_line and 'scenarioStep' not in marker and marker.get('gameplayReady') is False
+                 and all(entry.get('contract') == OFFICIAL_MENU_CONTRACT and entry.get('nativeMenuFlags') is False
+                         for entry in (marker, admission))
+                 and menu_result.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT
+                 and menu_result.get('adapterWarnings') == [
+                     'includeFlags unavailable in official DevBench; conservative menu names and blockedBy are used'],
+                 'Plain menu list has no matching original official readiness admission')
+    else:
+        _require(json_equal(menu['args'], {'action': 'list', 'includeFlags': True})
+                 and menu_result.get('menuObservationContract') != OFFICIAL_MENU_CONTRACT,
+                 'Missing original native menu flags')
+    _require(json_equal(owned_saves._ready_cell(scene['result'], menu_result), destination)
+             and (expected is None or (json_equal(scene['result'], expected['scene'])
+                                       and json_equal(menu_result, expected['menus']))),
+             'Original scene and menu reads do not confirm the saved gameplay cell')
+    return {'sceneLine': scene_line, 'menuLine': menu_line}
+
+
+def _save(directory, state, rows, scoped, slot, tag):
+    begin, marker = _one(scoped, _kind('owned-save-intent'), 'owned save intent')
+    end, completion = _one(scoped, _kind('owned-save-completed'), 'owned save completion')
+    record = completion['record']
+    source = record['sourceWorld']
+    stem = record['stem']
+    requested = 'Autotest_' + state['id'].replace('-', '_') + '_' + tag.replace('-', '_')
+    request = {'action': 'save', 'name': requested}
+    _require(marker.get('runId') == completion.get('runId') == state['id']
+             and marker.get('saveTag') == completion.get('saveTag') == tag
+             and json_equal(record, state['ownedSaves'][tag]) and json_equal(marker['source'], source)
+             and json_equal(record['sourceGame'], source['game'])
+             and json_equal(record['sourceWorldGeneration'], source['worldGeneration'])
+             and record.get('completed') is True and record.get('ownedByAttempt') is True
+             and json_equal(marker['cell'], record['cell'])
+             and json_equal(marker['request'], request) and json_equal(record['saveRequest'], request)
+             and record.get('requestedStem') == requested and type(stem) is str
+             and re.fullmatch(r'[A-Za-z0-9_-]{1,160}', stem)
+             and (stem == requested or stem.startswith(requested + '_')),
+             'Owned save intent, original completion and final run state differ')
+    _require(ntpath.basename(state['profileArchive']) == 'test-profile', 'Owned test profile was not archived')
+    saves = directory / 'test-profile' / 'saves'
+    for suffix in ('ess', 'skse'):
+        _entries(saves / f'{stem}.{suffix}')
+    files = owned_saves.pair(saves, stem)
+    _require(files is not None and json_equal(files, record['files']), 'Archived ESS/SKSE bytes differ from the original pair')
+    _require(json_equal(slot['raw'], {'save': {'completed': True, 'ownedByAttempt': True,
+             'essSha256': files['ess']['sha256'], 'skseSha256': files['skse']['sha256'],
+             'stem': stem, 'cell': record['cell'], 'basis': record['completionBasis']}}),
+             'Original save step does not describe the archived pair')
+    guard, ordinal = _checkpoint(rows, scoped, begin, source, state)
+    line = _dispatch(rows, scoped, slot, begin, end, 'save', request, record['saveAcknowledgement'])
+    envelopes, events = _lifecycle(rows, scoped, source, tag, 'save', line, end, record['eventCursor'],
+                                   state['id'], ordinal)
+    saves_observed = [event for event in events if owned_saves.lifecycle(event) == 'saveGame']
+    _require(len(saves_observed) == 1 and json_equal(saves_observed[0], record['saveEvent'])
+             and not any(owned_saves._save_world_changed(event) for event in events),
+             'Save did not observe one native save event in the same world')
+    observed = next(i for i, row in envelopes if saves_observed[0] in row['envelope']['events'])
+    readiness = _ready(rows, scoped, state, observed, end, record['cell'])
+    _require(envelopes[-1][0] > readiness['menuLine'], 'Save lacks a final lifecycle check after readiness')
+    return record, {'receipt': slot['proof'], 'intentLine': begin, 'completedLine': end, 'guardLine': guard,
+                    'dispatchLine': line, 'eventLine': observed, 'event': record['saveEvent'],
+                    'readiness': readiness, 'sourceWorld': source, 'files': files, 'stem': stem}
+
+
+def _load(state, rows, scoped, slot, tag, record, save_proof):
+    begin, marker = _one(scoped, _kind('owned-load-intent'), 'owned load intent')
+    end, completion = _one(scoped, _kind('owned-load-completed'), 'owned load completion')
+    transition = completion['transition']
+    source, saved_world = transition['beforeWorld'], record['sourceWorld']
+    intent, ordinal, destination = transition['loadIntent'], transition['ordinal'], record['cell']
+    request = {'action': 'load', 'name': record['stem']}
+    directory = state['ownedSaveDirectory']
+    default_mapping = state.get('ownedSaveMappingProbe', {}).get('kind') == VR_NONCE_MODE
+    _require(not default_mapping or state['gameEdition'] == 'vr',
+             'Default native load mapping is specific to the guarded VR provider')
+    if not default_mapping:
+        request['dir'] = directory
+    expected = {'game': source['game'], 'saveTag': tag, 'stem': record['stem'], 'files': record['files'],
+                'request': request, 'destinationCell': destination, 'directory': directory,
+                'requestAttempted': True, 'acknowledged': False}
+    _require(save_proof['completedLine'] < begin and marker.get('runId') == completion.get('runId') == state['id']
+             and ntpath.isabs(directory) and type(ordinal) is int and 1 <= ordinal <= len(state['ownedLoadHistory'])
+             and json_equal(transition, state['ownedLoadHistory'][ordinal - 1])
+             and transition.get('completed') is True and transition.get('saveTag') == tag
+             and json_equal(marker.get('ordinal'), ordinal) and json_equal(marker['source'], source)
+             and json_equal(marker['cursorBefore'], source['cursor'])
+             and json_equal(marker['intent'], expected)
+             and json_equal(intent, {**expected, 'acknowledged': True, 'receipt': intent['receipt']})
+             and json_equal(transition['destinationCell'], destination)
+             and transition.get('restartRequested', False) is False
+             and json_equal(transition['beforeGame'], transition['afterGame'])
+             and json_equal(transition['afterGame'], saved_world['game'])
+             and json_equal(transition['afterGame'], source['game'])
+             and saved_world['worldGeneration'] <= source['worldGeneration']
+             and record['eventCursor'] <= source['cursor']
+             and json_equal(transition['worldGeneration'], source['worldGeneration'] + 1),
+             'Load intent, exact saved pair, process or world progression differs from original history')
+    lifecycle = slot['raw']['lifecycle']
+    _require(lifecycle.get('worldReady') is True and lifecycle.get('pidChanged') is False
+             and lifecycle.get('generationChanged') is True
+             and json_equal(lifecycle['destinationCell'], destination)
+             and json_equal(lifecycle['worldGeneration'], transition['worldGeneration']),
+             'Original load step does not confirm a new ready world in the same process')
+    guard, previous = _checkpoint(rows, scoped, begin, source, state)
+    _require(ordinal == (previous or 0) + 1, 'Load ordinal does not follow its source world')
+    line = _dispatch(rows, scoped, slot, begin, end, 'load', request, intent['receipt'])
+    envelopes, events = _lifecycle(rows, scoped, source, tag, 'load', line, end, transition['cursor'],
+                                   state['id'], ordinal)
+    crossing = [event for event in events if owned_saves.lifecycle(event) in _CROSSINGS]
+    _require([owned_saves.lifecycle(event) for event in crossing] == ['preLoadGame', 'postLoadGame']
+             and crossing[-1]['data'].get('success', True) is True and json_equal(crossing, transition['events'])
+             and json_equal([event for event in events if event['topic'] == 'world_observer.lifecycle'],
+                            transition['observerLifecycleEvents']),
+             'Load lacks the original unique ordered native pre/post-load events')
+    post = next(i for i, row in envelopes if crossing[-1] in row['envelope']['events'])
+    readiness = _ready(rows, scoped, state, post, end, destination, transition)
+    _require(envelopes[-1][0] > readiness['menuLine'] and all(
+        event['topic'] != 'scene.cellLoaded' or event.get('data', {}).get('cell') == destination['editorId']
+        for i, row in envelopes if i > readiness['menuLine'] for event in row['envelope']['events']),
+        'Load did not retain the destination through its final lifecycle check')
+    return {'receipt': slot['proof'], 'intentLine': begin, 'completedLine': end, 'guardLine': guard,
+            'dispatchLine': line, 'postLoadLine': post, 'events': crossing, 'readiness': readiness,
+            'ordinal': ordinal, 'beforeWorld': source, 'worldGeneration': transition['worldGeneration'],
+            'destinationCell': destination}
+
+
+def verify(directory, section, index):
+    output = {'schemaVersion': 1, 'scope': 'declared-owned-save-load', 'status': 'unverified'}
+    try:
+        directory = Path(directory).absolute()
+        _entries(directory, directory=True)
+        state, _ = _read_json(directory / 'state.json')
+        result, _ = _read_json(directory / 'result.json')
+        scenario, scenario_hash = _read_json(directory / 'scenario.json')
+        run_id, game, edition = state['id'], state['game'], state['gameEdition']
+        _require(type(index) is int and index >= 0 and section in ('steps', 'postSteps'),
+                 'Select one declared load step with a nonnegative index')
+        _require(type(run_id) is str and _RUN_ID.fullmatch(run_id) and result.get('id') == run_id
+                 and state.get('done') is True and state['configuration'].get('game_edition', 'vr') == edition
+                 and edition in ('se', 'vr') and qualification_modules._valid_game(game)
+                 and ntpath.basename(game['path']).casefold() == {'se': 'skyrimse.exe', 'vr': 'skyrimvr.exe'}[edition]
+                 and json_equal(scenario, state['scenario']) and scenario_hash == state['scenarioHash'],
+                 'Archive lacks a final run state bound to the exact original scenario and game process')
+        output.update(runId=run_id, edition=edition, scenarioSha256=scenario_hash)
+        validate(scenario)
+        tag, slots = _slots(directory, scenario, section, index, run_id)
+        _require('owned_saves.py' in state['executorHashes'], 'Run has no owned-save executor source pin')
+        source = _archived_source_proof(directory, state['executorHashes'])
+        journal_hash, rows, groups = _journal(directory / 'steps.jsonl', slots)
+        record, save = _save(directory, state, rows, groups[0], slots[0], tag)
+        load = _load(state, rows, groups[1], slots[1], tag, record, save)
+        output.update(status='verified', game=game, saveTag=tag, save=save, load=load,
+                      executorSource=source, journalSha256=journal_hash)
+    except _PROOF_ERRORS as error:
+        output['reason'] = str(error)
+    return output
+
+
+def main(args):
+    parser = argparse.ArgumentParser(prog='skyrim-autotest verify-load')
+    parser.add_argument('--run-directory', required=True, type=Path)
+    parser.add_argument('--section', default='steps', choices=('steps', 'postSteps'))
+    parser.add_argument('--index', required=True, type=int, help='Zero-based index of the declared load_game step')
+    options = parser.parse_args(args)
+    verdict = verify(options.run_directory, options.section, options.index)
+    print(json.dumps(verdict, indent=2))
+    return 0 if verdict['status'] == 'verified' else 2

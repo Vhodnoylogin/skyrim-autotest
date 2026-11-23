@@ -5,7 +5,7 @@ import re
 
 from . import inspect_extension, se_motion as motion
 from .qualification_se_look import _body, _call, _one, _require, request
-from .readiness_state import gameplay_ready
+from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready
 from .restart_budget import digest
 from .scenarios import json_equal
 
@@ -23,7 +23,7 @@ def tracks_step(slot):
 
 
 def admission_row(row):
-    return (row.get('kind') in ('se-motion-input-registry', 'se-motion-capability')
+    return (row.get('kind') in ('se-motion-input-registry', 'se-motion-capability', 'readiness-api-contract')
             or _call(row, 'inspect', **_REGISTRY) or _call(row, 'inspect', **_OBSERVER_CAPS)
             or _call(row, 'input', action='capabilities'))
 
@@ -179,7 +179,7 @@ def verify_series(slots, state, modules, admissions, cell):
     cursor, player, prior_generation = None, None, 0
     nonces, owners = set(), set()
     for slot in slots:
-        cursor, baseline, owner, generation = _verify_hold(slot, state, context, cell, nonces, cursor)
+        cursor, baseline, owner, generation = _verify_hold(slot, state, context, cell, nonces, cursor, admissions)
         _require(owner not in owners and generation > prior_generation,
                  'SE movement reused an earlier keyboard owner or generation')
         if player is not None:
@@ -189,7 +189,29 @@ def verify_series(slots, state, modules, admissions, cell):
     return context[-1]
 
 
-def _verify_hold(slot, state, context, cell, nonces, previous):
+def _dispatch_menus(rows, state, admissions):
+    line, row = _one(rows, lambda row: _call(row, 'menu', action='list'), 'movement dispatch menus')
+    args, result = row['args'], row['result']
+    if json_equal(args, {'action': 'list', 'includeFlags': True}):
+        _require(result.get('menuObservationContract') != OFFICIAL_MENU_CONTRACT,
+                 'SE movement native menu flags were replaced by an official adapter projection')
+        return line, row
+    _require(json_equal(args, {'action': 'list'}) and result.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT
+             and json_equal(result.get('adapterWarnings'), [
+                 'includeFlags unavailable in official DevBench; conservative menu names and blockedBy are used']),
+             'SE movement plain menu list lacks its original official adapter projection')
+    selected = state.get('readinessApi', {})
+    selected_line, selected_row = _one(admissions, lambda row: row.get('kind') == 'readiness-api-contract',
+                                       'official movement readiness contract')
+    _require(selected.get('nativeMenuFlags') is False and selected.get('contract') == OFFICIAL_MENU_CONTRACT
+             and selected_line < line and 'scenarioStep' not in selected_row
+             and selected_row.get('nativeMenuFlags') is False
+             and selected_row.get('contract') == OFFICIAL_MENU_CONTRACT and selected_row.get('gameplayReady') is False,
+             'SE movement plain menu list lacks an earlier matching official readiness admission')
+    return line, row
+
+
+def _verify_hold(slot, state, context, cell, nonces, previous, admissions):
     world, _, _, admitted_line = context
     args, record = request(slot), slot['raw']
     rows = slot['motionRows']
@@ -215,7 +237,7 @@ def _verify_hold(slot, state, context, cell, nonces, previous):
     down = _one(rows, lambda row: _call(row, 'input', action='down'), 'movement press edge')
     down_line, _ = down
     scene_line, scene = _one(rows, lambda row: _call(row, 'inspect', kind='scene'), 'movement dispatch scene')
-    menu_line, menu = _one(rows, lambda row: _call(row, 'menu', action='list', includeFlags=True), 'movement dispatch menus')
+    menu_line, menu = _dispatch_menus(rows, state, admissions)
     _require(all(row.get('tool') != 'inspect' or line == scene_line or line in samples for line, row in rows)
              and all(row.get('tool') != 'menu' or line == menu_line for line, row in rows)
              and scene_line < menu_line < down_line and gameplay_ready(scene['result'], menu['result'])

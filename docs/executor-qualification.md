@@ -148,6 +148,28 @@ provides the evidence above and has no game or MO2 dependency.
 It excludes time between holds and does not claim continuous movement. The motion
 result is independent of the mod verdict and the full-cycle `qualify-run` result.
 
+For a declared same-process `load_game` in SE or VR:
+
+```powershell
+python run.py verify-load --run-directory 'D:\path\to\runs\20261123-120000-abcdef' --section steps --index 10
+```
+
+The index is zero-based. Use `--section postSteps` for a VR continuation. Keep
+both original step receipts and replies, the executor source catalogue, the
+journal and the original ESS/SKSE under the run's `test-profile/saves`. The
+verifier links the declared save and load to their original queued requests,
+exact archived pair, world guards, unique native lifecycle events and the
+observed playable destination. With multiple loads, select each load by index.
+The generation advances from the world active at dispatch. The save may have
+been created in an earlier generation.
+
+The command exits 0 with `verified` or 2 with `unverified` and a reason.
+The native lifecycle events have no filename field. The proof links them by
+their ordered interval and independently pins the request and pair.
+This scope covers same-process checkpoint transport. Use subject-specific
+readback for the contents and effects of the save. Older archives without the
+original markers cannot establish this proof.
+
 The VR grip fixture starts its controlled transfer from the existing verified
 world cursor. A retained probe reference has a separate creation and binding
 record, and its guard advances the world cursor through the same original
