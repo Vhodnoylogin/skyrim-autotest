@@ -237,6 +237,11 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
             if 'motionRows' in slot and attempt and se_motion.native_row(row):
                 retained_se_bytes += len(line)
                 slot['motionRows'].append((line_number, row))
+            if 'inventoryRows' in slot and row.get('tool') == 'inventory_menu':
+                if attempt != 1:
+                    raise ValueError('Inventory journal response is outside the single action attempt')
+                retained_se_bytes += len(line)
+                slot['inventoryRows'].append((line_number, row))
             if retained_se_bytes > 32 * 1024**2:
                 raise ValueError('SE qualification native evidence exceeds the archive bound')
             _step_row(slot, attempt, row, line_number)
@@ -320,15 +325,22 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
         raise ValueError('Qualification evidence root must be a regular directory')
     slots = _read_receipts(directory, section, steps, run_id)
+    from . import inventory_movie as inventory
     for slot in slots:
         if slot['proof']['tool'] == 'test-extension':
             slot['extension'] = _extension_details(slot, run_id, scenario_sha256)
+        action = inventory.input_action(slot['declared']) if inventory_movie is not None else None
+        if action:
+            if slot['proof']['requestAttempts'] != 1:
+                raise ValueError('Inventory qualification requires a single action attempt')
+            slot['inventoryAction'], slot['inventoryRows'] = action, []
     extensions = [slot['extension'] for slot in slots if 'extension' in slot]
     if (len({row['nonce'] for row in extensions}) != len(extensions)
             or len({row['scenarioSha256'] for row in extensions}) > 1):
         raise ValueError('Qualification extension evidence reuses a nonce or changes scenario')
     context, example_provider = None, None
     se_admissions = None
+    inventory_cell = None
     if qualification_state is not None:
         from . import qualification_example as example
         context = _example_context(directory, scenario, qualification_state, modules, saves)
@@ -339,6 +351,7 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
             from .qualification_run import canonical_scenario
             if canonical_scenario('se', scenario):
                 se_admissions = []
+                inventory_cell = qualification_state['initialWorldTransition']['scene']['cell']['formId']
                 for slot in slots:
                     if se_look.tracks_step(slot):
                         slot['lookRows'] = []
@@ -349,12 +362,13 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     inventory_sample = (inventory_movie or {}).get('sampleId', 0)
     for slot in slots:
         _verify_journal_result(slot)
-        if inventory_movie is not None:
-            from .inventory_movie import input_action, verify_action
-            action = input_action(slot['declared'])
-            if action:
-                inventory_sample = verify_action(slot['raw'], action, inventory_movie['sha256'], inventory_sample)
-                slot['proof']['inventoryMovieSampleId'] = inventory_sample
+        if 'inventoryAction' in slot:
+            action, pin = slot['inventoryAction'], inventory_movie['sha256']
+            slot['proof']['inventoryWindow'] = inventory.verify_journal_samples(
+                slot['inventoryRows'], slot['raw'], action, slot['proof']['journal']['returnedLine'],
+                expected_sha256=pin, expected_cell=inventory_cell, previous_sample=inventory_sample)
+            inventory_sample = inventory.verify_action(slot['raw'], action, pin, inventory_sample)
+            slot['proof']['inventoryMovieSampleId'] = inventory_sample
     if context is not None:
         previous = None
         for slot, generation in zip((slot for slot in slots if 'extension' in slot), context['generations'], strict=True):

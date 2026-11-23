@@ -10,6 +10,7 @@ import unittest
 from skyrim_autotest import qualification_example as example, qualification_steps, runner
 from skyrim_autotest.restart_budget import digest, step_identity
 from skyrim_autotest.scenario_evidence import StepReceipt
+from test_inventory_movie import CELL, DIGEST, observed
 from test_qualification_inputs import example_input
 
 
@@ -154,6 +155,54 @@ class QualificationStepTests(unittest.TestCase):
         if vr:
             scenario['kind'] = 'vr-mobility-probe'
         return qualification_steps.verify(self.directory, scenario, RUN, scenario_sha256=scenario_sha256)
+
+    def test_inventory_qualification_checks_every_bound_original_sample(self):
+        action = 'inventory-consume-selected'
+        step = {'name': 'Use selected apple', 'tool': 'platform',
+                'args': {'operation': 'input.perform', 'request': {'domain': 'se-gameplay', 'action': action,
+                         'actionId': 'use-apple', 'itemFormId': '0x00064B2E', 'skyUi': True}},
+                'assert': [{'path': 'gameplay.completed', 'equals': True}]}
+        before, middle, after = (observed(sample_id, True) for sample_id in (101, 102, 103))
+        result = {'gameplay': {'completed': True, 'action': action},
+                  'beforeObservation': before, 'afterObservation': after}
+        with StepReceipt(self.session, step_identity('steps', 0, step), step) as receipt:
+            receipt.attempt = 1
+            for sample in (before, middle, after):
+                self.session.log('tool', tool='inventory_menu', args={'assetIdentity': True},
+                                 result=sample['providerObservation'])
+            self.session.log('tool', tool='platform', args=step['args'], result=result)
+            receipt.received(result)
+            receipt.complete(result, asserted=True)
+        journal = self.directory / 'steps.jsonl'
+        rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
+        scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [step]}
+
+        def qualify():
+            return qualification_steps.verify(self.directory, scenario, RUN,
+                                              inventory_movie={'sha256': DIGEST, 'sampleId': 100})
+
+        proof = qualify()['steps'][0]['inventoryWindow']
+        self.assertEqual((proof['sampleCount'], proof['firstSampleId'], proof['lastSampleId']), (3, 101, 103))
+        self.assertEqual(proof['worldCellFormId'], CELL)
+        self.assertEqual((proof['firstLine'], proof['lastLine']), (1, 3))
+        self.assertTrue(proof['openAndUiPausedAtAllSamples'])
+        self.assertFalse(proof['continuousPauseProven'])
+        mutations = (
+            (1, {**rows[1], 'result': observed(102, False)['providerObservation']}, 'line 2:.*menu closed'),
+            (1, {**rows[1], 'result': {**rows[1]['result'], 'worldPaused': False}}, 'line 2:.*pause inactive'),
+            (1, {**rows[1], 'result': {**rows[1]['result'], 'worldCellFormId': '0x00000ABC'}}, 'line 2:.*cell changed'),
+            (1, {**rows[1], 'kind': 'tool-error'}, 'failed or misplaced'),
+            (1, {**rows[1], 'result': before['providerObservation']}, 'sample IDs are not increasing'),
+            (1, {**rows[1], 'result': {**rows[1]['result'], 'sampleId': 100}}, 'sample IDs are not increasing'),
+            (0, {**rows[0], 'result': {**before['providerObservation'], 'differentPayload': True}},
+             'differs from a retained action sample'),
+        )
+        for index, replacement, message in mutations:
+            modified = list(rows)
+            modified[index] = replacement
+            journal.write_text(''.join(json.dumps(row) + '\n' for row in modified), encoding='utf-8')
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                qualify()
 
     def test_pass_and_hash_exact_ordered_receipts_and_journal(self):
         first, second = self.platform(), self.extension(1)

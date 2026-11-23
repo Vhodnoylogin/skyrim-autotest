@@ -63,6 +63,24 @@ checks the resource before test actions, then checks both observations through
 the inventory actions and retains the original replies. An absent capability,
 changed resource, unavailable URL or a different logical URL stops the action.
 
+For archive qualification, Autotest checks the original native replies scoped
+to the accepted scenario-step receipt and attempt. Each retained action sample
+must match an original journal reply with the same cell, resource and sample
+identity. Every sampled reply during navigation, equipment change or
+consumption must show Inventory open and the UI pause active. Open and close
+are transitions and can contain intermediate readings. The archive also binds
+these observations to the initial playable cell for the canonical SE cycle.
+
+The resulting `inventoryWindow` contains the sample and journal-line bounds.
+A gap between sample IDs can include calls outside the action. The count of
+original replies in the action stays distinct from that gap. The provider's
+`worldPaused` reports the UI pause state at the same UI task as the sample.
+The receipt records `continuousPauseProven: false` because the provider does
+not observe all intervening state transitions or the exact input poll edge.
+The generic `inventory_movie.verify_journal_samples` can consume original
+replies from another archived case whose receipt and attempt have already
+been verified.
+
 The offline build and synthetic checks cover the candidate contract. Live
 focus, category, keyboard and exact count behavior remain to be qualified with
 the pinned SE profile and a generic provider build.

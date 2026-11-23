@@ -104,6 +104,9 @@ class InventoryMovieTests(unittest.TestCase):
                   'inventory': {'open': True, 'paused': True, 'worldCellFormId': CELL},
                   'beforeObservation': observed(4, False), 'afterObservation': observed(7, True)}
         self.assertEqual(inventory_movie.verify_action(result, action, DIGEST, 3), 7)
+        without_projected_cell = deepcopy(result)
+        del without_projected_cell['afterObservation']['menu']['worldCellFormId']
+        self.assertEqual(inventory_movie.verify_action(without_projected_cell, action, DIGEST, 3), 7)
         with self.assertRaises(ValueError):
             inventory_movie.verify_action(result, action, DIGEST, 4)
         spoofed = deepcopy(result)
@@ -122,6 +125,12 @@ class InventoryMovieTests(unittest.TestCase):
         spoofed['afterObservation']['providerObservation']['worldPaused'] = False
         with self.assertRaises(ValueError):
             inventory_movie.verify_action(spoofed, action, DIGEST, 3)
+        for raw_cell, projected_cell in ((None, CELL), ('0x00000ABC', CELL), ('0x00000ABC', '0x00000ABC')):
+            spoofed = deepcopy(result)
+            spoofed['afterObservation']['providerObservation']['worldCellFormId'] = raw_cell
+            spoofed['afterObservation']['menu']['worldCellFormId'] = projected_cell
+            with self.subTest(raw_cell=raw_cell, projected_cell=projected_cell), self.assertRaises(ValueError):
+                inventory_movie.verify_action(spoofed, action, DIGEST, 3)
 
     def test_navigation_requires_each_original_pre_and_post_input_sample(self):
         action = 'inventory-navigate-skyui'
@@ -137,6 +146,20 @@ class InventoryMovieTests(unittest.TestCase):
         del result['inputSteps'][0]['beforeDispatchObservation']
         with self.assertRaises(ValueError):
             inventory_movie.verify_action(result, action, DIGEST, 3)
+
+    def test_transition_journal_does_not_require_fixed_open_and_paused_state(self):
+        action = 'inventory-open'
+        before, transition, after = observed(6, False), observed(7, True), observed(9, True)
+        transition['providerObservation']['worldPaused'] = False
+        result = {'gameplay': {'completed': True, 'action': action},
+                  'beforeObservation': before, 'afterObservation': after}
+        rows = [(line, {'kind': 'tool', 'tool': 'inventory_menu', 'result': endpoint['providerObservation']})
+                for line, endpoint in zip((4, 6, 7), (before, transition, after), strict=True)]
+        proof = inventory_movie.verify_journal_samples(rows, result, action, 8, expected_sha256=DIGEST, previous_sample=5)
+        self.assertEqual((proof['sampleCount'], proof['beforeLine'], proof['lastLine']), (3, 4, 7))
+        self.assertEqual(proof['unrecordedSampleIds'], 1)
+        self.assertFalse(proof['openAndUiPausedAtAllSamples'])
+        self.assertFalse(proof['continuousPauseProven'])
 
 
 if __name__ == '__main__':
