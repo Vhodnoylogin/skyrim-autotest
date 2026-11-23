@@ -205,3 +205,51 @@ artifact when storage is available. Accepted rows are also recorded in the
 durable run log and can be joined to raw replies using their request nonces.
 
 This feature is used by the [SE player locomotion observer](se-locomotion.md).
+
+## Wait for an observed state
+
+Add `until` to a bounded series to stop at the first group of consecutive
+samples that satisfy the declared comparisons. The host keeps one step receipt
+and the original read-only inspect operation. The following sampling object
+requires the export to declare an integer `actor.handle` and numeric
+`nutrition.reserve`.
+
+```json
+{
+  "samples": 8,
+  "intervalSeconds": 0.5,
+  "until": {
+    "identityPaths": ["actor.handle"],
+    "assert": [
+      {"path": "nutrition.reserve", "min": 0.00475},
+      {"path": "nutrition.reserve", "max": 0.00478}
+    ],
+    "consecutiveSamples": 2
+  }
+}
+```
+
+Include `{"path":"result.convergence.status","equals":"matched"}` in the
+step's outer `assert` array. Keep `timeout` large enough for the full schedule.
+Comparisons use literal scalar `equals`, `min` and `max` on exactly typed
+manifest paths. Select identity paths that identify the native object for each
+sample, such as its FormID and runtime handle. Use an empty identity list for
+world-scoped values. Assert the expected initial identity from the provider
+reply when it is known, including through `result.samples.0.result`.
+
+`matched` means the last accepted sample completed the required group.
+`exhausted` means the declared number of valid samples ran out before that
+happened. The mandatory status assertion then fails, and the step receipt
+retains the sampled responses. A transport error, unavailable typed field, or
+change of identity stops observation and leaves `unavailable` in the partial
+artifact when storage is available. Each accepted row binds the comparison,
+provider nonce and monotonic host request, response and acceptance times to the
+original sample. The provider's monotonic clock stays in a separate field.
+
+For an item-use scenario, observe the inventory count for the intended actor
+and FormID before the mutation, run the mutation once, then observe count again.
+Use a separate read-only series for the resulting effect. Those observations
+address the item count and the sampled effect. A native consumption event, if
+required by the mod test, needs its own witness. Consecutive matching samples
+establish a sampled condition and do not measure the engine's exact response
+time or continuous state between observations.

@@ -156,7 +156,8 @@ class InspectExtensionTests(unittest.TestCase):
                  for i in range(repetitions)]
         if sampling is not None:
             steps[0]['args']['sampling'] = sampling
-            steps[0]['assert'] = [{'path': 'result.complete', 'equals': True}]
+            steps[0]['assert'] = ([inspect_series.MATCHED_ASSERTION.copy()] if 'until' in sampling else
+                                  [{'path': 'result.complete', 'equals': True}])
         self.scenario = ({'schemaVersion': 1, 'kind': 'vr-mobility-probe', 'physicalGrab': True,
                           'cell': 'RealmLorkhan', 'postSteps': steps}
                          if probe else {'schemaVersion': 1, 'steps': steps})
@@ -348,6 +349,85 @@ class InspectExtensionTests(unittest.TestCase):
             self.prepare_session(sampling={'samples': 3, 'intervalSeconds': .2}, timeout=.5)
         with self.assertRaisesRegex(ValueError, '2..64 samples'):
             self.prepare_session(sampling={'samples': True, 'intervalSeconds': .2})
+
+    def prepare_convergence(self, counts, max_samples):
+        self.use_owned_series([1000 * i for i in range(1, len(counts) + 1)])
+        count_path = 'subject.runtime.assignmentCount'
+        identity_path = 'subject.runtime.actorHandle'
+        self.export['resultTypes'][identity_path] = 'integer'
+        for count, response in zip(counts, self.snapshots, strict=True):
+            response['subject']['runtime'].update(assignmentCount=count, actorHandle=1048576)
+        sampling = {'samples': max_samples, 'intervalSeconds': .2,
+                    'until': {'consecutiveSamples': 2, 'identityPaths': [identity_path],
+                              'assert': [{'path': count_path, 'equals': 1}]}}
+        return self.prepare_session(sampling=sampling)
+
+    def test_convergence_records_delayed_effect_once_and_stops_at_the_required_streak(self):
+        session = self.prepare_convergence([0, 1, 1], max_samples=5)
+        self.run_scenario(session)
+        saved = json.loads((self.directory / 'step-000.json').read_text())['result']
+        receipts = list(self.directory.glob('scenario-step-*.receipt.json'))
+        receipt = json.loads(receipts[0].read_text())
+        self.assertEqual(receipt['requestAttempts'], 1)
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(saved['convergence'], {'status': 'matched', 'requiredConsecutiveSamples': 2,
+                                               'matchingStreak': 2, 'matchedAtSample': 3})
+        self.assertEqual([row['comparison']['matchingStreak'] for row in saved['samples']], [0, 1, 2])
+        self.assertEqual(sum(call.args[1].get('action') == 'snapshot' for call in session.tool.call_args_list), 3)
+        self.assertTrue(all(receipt['startedMonotonicNs'] <= row['requestedAtMonotonicNs'] <=
+                            row['receivedAtMonotonicNs'] <= row['acceptedAtMonotonicNs'] <=
+                            receipt['finishedMonotonicNs'] for row in saved['samples']))
+        markers = [call.kwargs for call in session.log.call_args_list if call.args[0] == 'test-extension-series-sample']
+        self.assertEqual([marker['requestNonce'] for marker in markers],
+                         [sample['result']['sample']['requestNonce'] for sample in saved['samples']])
+        self.assertEqual([marker['comparison'] for marker in markers], [sample['comparison'] for sample in saved['samples']])
+        plan = test_extension.describe_plan(session.state['testExtensionPlan'])
+        self.assertEqual(plan['operations'][0]['convergenceSteps'][0]['sampling']['samples'], 5)
+
+    def test_convergence_exhausts_on_valid_discontinuous_matches(self):
+        session = self.prepare_convergence([1, 0, 1], max_samples=3)
+        with self.assertRaisesRegex(AssertionError, 'Assertion failed'):
+            self.run_scenario(session)
+        receipt_path, = self.directory.glob('scenario-step-*.receipt.json')
+        receipt = json.loads(receipt_path.read_text())
+        self.assertEqual(receipt['failure']['kind'], 'assertion_failed')
+        self.assertEqual(receipt['lastReply']['result']['result']['convergence']['status'], 'exhausted')
+        self.assertEqual(receipt['requestAttempts'], 1)
+
+    def test_convergence_stops_before_accepting_a_replacement_subject(self):
+        session = self.prepare_convergence([0, 1, 1], max_samples=4)
+        self.snapshots[1]['subject']['runtime']['actorHandle'] = 1048577
+        with self.assertRaisesRegex(ValueError, 'subject identity changed'):
+            self.run_scenario(session)
+        attempt = session.state['testExtensionAttempts']['steps:0']
+        partial = json.loads((self.directory / attempt['seriesArtifact']).read_text())
+        self.assertEqual(partial['failure']['stage'], 'comparison')
+        self.assertEqual(partial['result']['convergence']['status'], 'unavailable')
+        self.assertEqual(partial['result']['count'], 1)
+        self.assertEqual(session.state['scenarioStepFailure']['kind'], 'tool_execution_failed')
+
+    def test_convergence_preserves_unavailable_effect_after_an_initial_mismatch(self):
+        session = self.prepare_convergence([0, 0, 1], max_samples=4)
+        del self.snapshots[1]['subject']['runtime']['assignmentCount']
+        with self.assertRaisesRegex(ValueError, 'result type mismatch'):
+            self.run_scenario(session)
+        attempt = session.state['testExtensionAttempts']['steps:0']
+        partial = json.loads((self.directory / attempt['seriesArtifact']).read_text())
+        self.assertEqual(partial['result']['convergence']['status'], 'unavailable')
+        self.assertEqual(partial['result']['samples'][0]['comparison']['mismatchPath'], 'subject.runtime.assignmentCount')
+        self.assertEqual(partial['failure']['stage'], 'snapshot')
+        self.assertEqual(sum(call.args[1].get('action') == 'snapshot' for call in session.tool.call_args_list), 2)
+
+    def test_convergence_refuses_undeclared_values_and_missing_success_assertion_before_admission(self):
+        session = self.prepare_convergence([0, 1, 1], max_samples=4)
+        step = self.scenario['steps'][0]
+        step['assert'] = [{'path': 'result.complete', 'equals': True}]
+        with self.assertRaisesRegex(ValueError, 'status equals matched'):
+            scenarios.validate(self.scenario)
+        step['assert'] = [inspect_series.MATCHED_ASSERTION.copy()]
+        step['args']['sampling']['until']['assert'] = [{'path': 'subject.unknown', 'equals': 1}]
+        with self.assertRaisesRegex(ValueError, 'declared scalar result type'):
+            test_extension.prepare(session.state['configuration'], self.scenario)
 
     def test_disposable_alias_must_name_an_earlier_fixture(self):
         self.request['refs'] = [{'fixtureTag': 'TestNpc'}]

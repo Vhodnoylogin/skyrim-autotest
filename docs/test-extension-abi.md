@@ -107,6 +107,8 @@ document does not authorize a launch or select a live platform.
 A step uses `tool: "test-extension"` and exact arguments `extension`, `version`,
 `operation` and `request`. A read-only inspect step with the `owned-snapshot-v2`
 envelope can also request a [bounded sample series](test-extension-observations.md#bounded-sample-series).
+The series can [await a declared state](test-extension-observations.md#wait-for-an-observed-state)
+while preserving one scenario step and the original reads.
 Native requests contain `args`, plus `self` only
 when the frozen binding requires an actor self. Both actor self and each
 declared actor argument use the exact object `{"fixtureTag":"EarlierTag"}`.

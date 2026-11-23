@@ -114,7 +114,10 @@ def validate_step(step):
     if step.get('poll'):
         raise ValueError('Extension calls are single-attempt steps')
     if 'sampling' in args:
-        inspect_series.validate(args['sampling'], step.get('timeout'))
+        sampling = args['sampling']
+        inspect_series.validate(sampling, step.get('timeout'))
+        if 'until' in sampling and inspect_series.MATCHED_ASSERTION not in step.get('assert', []):
+            raise ValueError('Extension convergence requires an assertion that result.convergence.status equals matched')
     try:
         size = len(json.dumps(args, allow_nan=False, ensure_ascii=True).encode('ascii'))
     except (ValueError, TypeError, RecursionError) as error:
@@ -205,7 +208,8 @@ def prepare(configuration, scenario):
         if 'sampling' in args:
             if export['kind'] != inspect_extension.KIND or export['responseContract'] != 'owned-snapshot-v2':
                 raise ValueError('Extension sampling requires a read-only owned-snapshot-v2 inspect export')
-            inspect_series.validate(args['sampling'], step['timeout'], inspect_series.reserve(export))
+            inspect_series.validate(args['sampling'], step['timeout'], inspect_series.reserve(export),
+                                    result_types=export['resultTypes'])
         if export['kind'] == 'fixture-npc':
             request = fixture_actors.validate_request(args['request'], policy)
             if request['tag'] in fixtures or len(fixtures) >= 16:
@@ -236,6 +240,8 @@ def prepare(configuration, scenario):
                   'manifestSha256': pin['sha256'], 'export': export}
         if export['kind'] == inspect_extension.KIND:
             record['request'] = args['request']
+            if 'until' in args.get('sampling', {}):
+                record['convergence'] = args['sampling']
         steps[f'{section}:{index}'] = record
     return steps, sources
 
@@ -258,7 +264,10 @@ def describe_plan(plan):
         else:
             operation['effect'] = 'mutate'
         key = record['extension'], record['operation']
-        operations.setdefault(key, {**operation, 'steps': []})['steps'].append(record['step'])
+        item = operations.setdefault(key, {**operation, 'steps': []})
+        item['steps'].append(record['step'])
+        if 'convergence' in record:
+            item.setdefault('convergenceSteps', []).append({'step': record['step'], 'sampling': record['convergence']})
     return {'abiVersion': ABI_VERSION, 'planSha256': digest(plan), 'liveAdmission': 'pending',
             'operations': list(operations.values())}
 
