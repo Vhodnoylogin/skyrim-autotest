@@ -199,6 +199,13 @@ measured effect. It exits with code 0 on a verified triplet or code 2 with a
 refusal reason. When the original world guards are unavailable, the output
 can still record that the measurements were corroborated.
 
+For VR continuations with a retained probe object, also keep the probe
+preparation checkpoint, native creation response, binding intent and original
+guard envelopes. Autotest verifies these from the established world cursor
+through the selected readback. An event gap, player cell change or load during
+that interval invalidates the reference. The evidence records the actor under
+test and the probe reference independently.
+
 Assertions address the actual returned wrapper, such as `result.returned` in
 the example. A native callback's typed return establishes that callback result.
 The load-order example does not prove mod behavior, rendered state or gameplay

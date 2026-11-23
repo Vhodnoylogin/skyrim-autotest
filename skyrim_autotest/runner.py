@@ -643,7 +643,7 @@ class Session:
     def invalidate_probe_reference(self, reason):
         self.state['probeObjectLive'] = False
         self.save()
-        self.log('probe-reference-invalidated', reason=reason)
+        self.log('probe-reference-invalidated', reason=reason, probeBinding=self.state.get('probeReferenceBinding'))
 
     def capture_probe_cursor(self):
         envelope = request(self.state['port'], 'api/events', timeout=3)
@@ -652,47 +652,96 @@ class Session:
             raise Blocked('Cannot establish probe reference lifecycle cursor')
         return max((event['seq'] for event in events), default=0)
 
-    def bind_probe_reference(self, ref, cursor):
-        # Cursor was observed before creation, so a load while PlaceAtMe returns
-        # cannot be silently adopted as the new reference's generation.
-        self.state.update(probeObject=ref, probeObjectLive=True, probeEventCursor=cursor)
+    def prepare_probe_reference(self, timeout=3):
+        from .initial_world import completed_transition
+        from .platform import Backend
+
+        state = self.state
+        if state.get('probeObjectLive') or state.get('probeReferencePreparation'):
+            raise Blocked('A probe reference is already live or creation remains unresolved')
+        key, world = completed_transition(state)
+        game = dict(state['game'])
+        if not native.alive(game):
+            raise Blocked('Probe creation requires the exact live owned game')
+        Backend(self, time.monotonic() + timeout).guard_world()
+        if completed_transition(state) != (key, world) or state.get('game') != game or not native.alive(game):
+            raise Blocked('Owned world changed before probe creation')
+        cursor = world['cursor']
+        preparation = {'bindingId': uuid.uuid4().hex, 'game': game, 'worldGeneration': world['worldGeneration'],
+                       'transitionKey': key, 'creationCursor': cursor}
+        state['probeReferencePreparation'] = preparation
         self.save()
-        self.validate_probe_reference()
+        self.log('probe-reference-prepared', runId=state['id'], preparation=preparation)
+        return cursor
+
+    def bind_probe_reference(self, ref, cursor, timeout=3):
+        from .initial_world import completed_transition
+
+        state = self.state
+        key, world = completed_transition(state)
+        prepared = state.get('probeReferencePreparation', {})
+        if (state.get('probeObjectLive') or type(ref) is not str or not re.fullmatch(r'0x[0-9a-fA-F]{1,8}', ref) or not int(ref, 16)
+                or type(cursor) is not int or cursor != world['cursor'] or cursor != prepared.get('creationCursor')
+                or prepared.get('game') != state['game'] or prepared.get('transitionKey') != key
+                or prepared.get('worldGeneration') != world['worldGeneration']):
+            raise Blocked('Probe reference cannot bind outside its original creation checkpoint')
+        binding = {**prepared, 'reference': ref}
+        state.pop('probeReferencePreparation')
+        state.update(probeObject=ref, probeObjectLive=True, probeEventCursor=cursor, probeReferenceBinding=binding)
+        self.save()
+        self.log('probe-reference-bind-intent', runId=state['id'], probeBinding=binding)
+        self.validate_probe_reference(timeout=timeout)
 
     def validate_probe_reference(self, timeout=3):
-        if not self.state.get('probeObjectLive') or 'probeEventCursor' not in self.state:
+        from .initial_world import completed_transition
+        from .owned_saves import Events, lifecycle
+        from .platform import Backend
+
+        state = self.state
+        if state.get('probeObjectLive') is not True:
             raise Blocked('Probe reference is unavailable or invalidated')
-        cursor = self.state['probeEventCursor']
-        deadline = time.monotonic() + timeout
-        collected = []
+        binding = state.get('probeReferenceBinding')
+        if type(binding) is not dict:
+            binding = {}
         try:
-            # Since() and HeadSeq() are fetched separately by the producer.
-            # A leading head is not evidence that its events were observed.
-            for attempt in range(3):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise Blocked('Probe lifecycle check exceeded its deadline')
-                envelope = request(self.state['port'], 'api/events?since=' + str(cursor), timeout=min(remaining, 3))
-                events, head = envelope.get('events'), envelope.get('headSeq')
-                if not isinstance(events, list) or type(head) is not int or head < cursor:
-                    raise Blocked('Probe lifecycle stream reset or is malformed')
-                for event in events:
-                    if not isinstance(event, dict) or type(event.get('seq')) is not int or event['seq'] != cursor + 1:
-                        raise Blocked('Probe lifecycle event gap; reference generation is unknown')
-                    cursor = event['seq']
-                    payload = event.get('data', {})
-                    lifecycle = payload.get('event', payload.get('type')) if isinstance(payload, dict) else None
-                    if event.get('topic') == 'lifecycle' and lifecycle in ('preLoadGame', 'postLoadGame', 'newGame'):
+            key, world = completed_transition(state)
+            game, generation, cursor = binding.get('game'), world['worldGeneration'], world['cursor']
+            if (binding.get('reference') != state.get('probeObject') or key != binding.get('transitionKey')
+                    or binding.get('worldGeneration') != generation or game != state['game'] or not native.alive(game)
+                    or type(state.get('probeEventCursor')) is not int or cursor != state['probeEventCursor']):
+                raise Blocked('Probe reference no longer follows its exact owned game or world cursor')
+            backend = Backend(self, time.monotonic() + timeout)
+            events = Events(backend, cursor, transition_key=key, probe_binding=binding)
+            batch = events.read()
+            for event in batch:
+                if event['topic'] == 'scene.cellLoaded':
+                    raise Blocked('Probe reference invalidated by a player cell transition')
+                if event['topic'] == 'lifecycle':
+                    name = lifecycle(event)
+                    if type(name) is not str or not name:
+                        raise Blocked('Probe reference invalidated by a malformed lifecycle event')
+                    if name in ('preLoadGame', 'postLoadGame', 'newGame'):
                         raise Blocked('Probe reference invalidated by a world lifecycle transition')
-                self.state['probeEventCursor'] = cursor
-                self.save()
-                collected.extend(events)
-                if head <= cursor:
-                    return collected
-            raise Blocked('Unseen lifecycle head could not be reconciled within the bound')
+            if (completed_transition(state) != (key, world) or state.get('game') != game or not native.alive(game)
+                    or state.get('probeReferenceBinding') != binding or state.get('probeObjectLive') is not True
+                    or state.get('probeObject') != binding['reference'] or state.get('probeEventCursor') != cursor
+                    or world.get('cursor') != cursor):
+                raise Blocked('Owned game or probe binding changed during lifecycle reconciliation')
+            backend.remaining()
+            world['cursor'] = state['probeEventCursor'] = events.cursor
+            self.save()
+            self.log('platform-current-world-validated', game=game, generation=generation, cursor=events.cursor,
+                     basis=key + ' and contiguous native lifecycle; probe reference bound', probeBinding=binding)
+            return batch
         except Exception as error:
+            initial = state.get(binding.get('transitionKey'), {})
+            if (binding.get('game') is not None and initial.get('afterGame') == binding['game']
+                    and initial.get('worldGeneration') == binding.get('worldGeneration')):
+                initial['worldInvalidated'] = True
             self.invalidate_probe_reference(str(error))
-            raise
+            if isinstance(error, Blocked):
+                raise
+            raise Blocked(str(error)) from error
 
     def tool(self, name, args, timeout=12, deadline=None):
         if self.heartbeat_failed.is_set() and not self.state.get('phase','').startswith('stop-and-restore'):

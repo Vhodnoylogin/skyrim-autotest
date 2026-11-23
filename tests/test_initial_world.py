@@ -106,6 +106,24 @@ class InitialWorldTests(unittest.TestCase):
                 self.assertEqual(s.state['ownedWorldGeneration'], 2)
                 self.assertEqual(s.state['initialWorldTransition']['worldGeneration'], 1)
                 self.assertEqual(s.state['probeFixtureTransition']['scene'], SCENE)
+                self.assertEqual(s.state['probeFixtureTransition']['fromWorld'], {
+                    'transitionKey': 'initialWorldTransition', 'worldGeneration': 1, 'cursor': 10})
+                s.capture_probe_cursor.assert_not_called()
+
+    def test_grip_transfer_does_not_rebase_over_an_unobserved_load(self):
+        s = Session()
+        scene = dict(playerLoaded=True, cell=dict(editorId='RealmLorkhan'))
+        scenario = dict(kind='vr-mobility-probe', cell='RealmLorkhan', physicalGrab=True)
+        s.state.update(scenario=scenario, gameplayBootstrap=dict(completed=True, scene=scene, menus=MENUS),
+                       initialWorldTransition=dict(completed=True, afterGame=s.state['game'], worldGeneration=1, cursor=10),
+                       ownedWorldGeneration=1)
+        with patch.object(runner, 'request', return_value=dict(headSeq=11, events=[event(11, 'preLoadGame')])) as request, \
+             self.assertRaisesRegex(ValueError, 'Later world transition'):
+            bootstrap.prepare_vr_grip_cell(s, scenario)
+        self.assertEqual(request.call_args.args[1], 'api/events?since=10')
+        s.capture_probe_cursor.assert_not_called()
+        s.tool.assert_not_called()
+        self.assertTrue(s.state['initialWorldTransition']['worldInvalidated'])
 
     def test_probe_transfer_rejects_earlier_cell_events_and_cannot_fall_back_to_initial_world(self):
         s = Session()

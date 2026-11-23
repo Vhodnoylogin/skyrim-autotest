@@ -464,7 +464,7 @@ def execute(session, scenario):
         # Spawn one owned test object, independent of whatever personal scene was saved.
         # Build physics at the target position rather than moving an already active
         # rigid body whose render and collision transforms may temporarily diverge.
-        cursor = session.capture_probe_cursor()
+        cursor = session.prepare_probe_reference()
         obj = papyrus('ObjectReference', 'PlaceAtMe', [{'form': scenario.get('object', '0x0006F993')}, 1, True, True], '0x14')
         ref = obj['formId']
         session.bind_probe_reference(ref, cursor)

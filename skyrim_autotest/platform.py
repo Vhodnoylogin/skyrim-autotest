@@ -280,15 +280,8 @@ class Backend:
         if state.get('probeObjectLive') is True:
             return self.s.validate_probe_reference(timeout=min(self.remaining(),3))
         # An attempted later load must never fall back to the earlier bootstrap.
-        from .initial_world import current_transition_key
-        key = current_transition_key(state)
-        transition = state.get(key,{})
-        if (transition.get('completed') is not True or transition.get('worldInvalidated') is True or
-                state.get('gameplayBootstrap',{}).get('completed') is not True or
-                state.get('game') != transition.get('afterGame') or not state.get('game') or
-                type(state.get('ownedWorldGeneration')) is not int or state['ownedWorldGeneration'] <= 0 or
-                state['ownedWorldGeneration'] != transition.get('worldGeneration')):
-            raise ValueError('Current world generation is unavailable or invalidated')
+        from .initial_world import completed_transition
+        key, transition = completed_transition(state)
         from .owned_saves import Events,lifecycle
         try:
             events = Events(Backend(self.s,min(self.end,time.monotonic()+3)),transition['cursor'], transition_key=key)
@@ -843,11 +836,12 @@ class Backend:
             from .body_scene import plan_placement
             plan_placement(self,'settled reachable surface away from pouch and mouth')
             placement_slot=self._generic_placement_index
-        if references:
+        preserve_probe = bool(references) or self.s.state.get('probeObjectLive') is True
+        if preserve_probe:
             self.guard_world()
         if req['quantityItems'] not in (1, 5): raise ValueError('Only fixture reference quantities1or5 are supported')
         base = self.resolve(req['item'])
-        cursor = self.s.capture_probe_cursor() if not references else None
+        cursor = self.s.prepare_probe_reference(timeout=min(self.remaining(), 3)) if not preserve_probe else None
         if req['quantityItems'] == 1:
             observed = self.pap('ObjectReference', 'PlaceAtMe', [{'form': base}, 1, True, True], '0x14')
         else:
@@ -868,8 +862,8 @@ class Backend:
         ref = observed['formId']
         if any(int(entry['id'], 16) == int(ref, 16) for entry in references.values()):
             raise ValueError('Fixture reference ID reused; incarnation cannot be established')
-        if not references:
-            self.s.bind_probe_reference(ref, cursor)
+        if not preserve_probe:
+            self.s.bind_probe_reference(ref, cursor, timeout=min(self.remaining(), 3))
         else:
             # Keep the original world cursor, including creation-time events.
             # probeObject is a legacy lifecycle anchor, never an existence check.

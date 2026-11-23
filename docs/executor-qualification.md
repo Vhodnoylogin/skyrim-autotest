@@ -148,6 +148,14 @@ provides the evidence above and has no game or MO2 dependency.
 It excludes time between holds and does not claim continuous movement. The motion
 result is independent of the mod verdict and the full-cycle `qualify-run` result.
 
+The VR grip fixture starts its controlled transfer from the existing verified
+world cursor. A retained probe reference has a separate creation and binding
+record, and its guard advances the world cursor through the same original
+event stream. Preserve those records with the physical test artifacts. For
+an extension test selected in a VR `postSteps` continuation, the
+[effect archive verifier](test-extension-abi.md#bind-a-mutation-to-an-independent-observation)
+reconciles that stream from the probe's creation checkpoint through readback.
+
 Both full scenarios require [original save custody evidence](run-review.md#original-saves)
 with the verdict `unchanged` for the scoped original directories.
 Preserve negative or partial results. An ACK confirms driver application, while

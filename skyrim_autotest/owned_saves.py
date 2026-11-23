@@ -233,30 +233,43 @@ def pair(directory, stem):
 
 
 class Events:
-    def __init__(self, backend, cursor, *, transition_key=None):
+    def __init__(self, backend, cursor, *, transition_key=None, probe_binding=None):
         self.backend, self.cursor = backend, cursor
         self.transition_key = transition_key
+        self.probe_binding = probe_binding
     def read(self):
         from .runner import request
         b, collected = self.backend, []
-        for attempt in range(3):
+        frontier = self.cursor
+        if type(frontier) is not int or frontier < 0:
+            raise ValueError('Native lifecycle cursor is unavailable or malformed')
+        provenance = {'transitionKey': self.transition_key} if self.transition_key else {}
+        if self.probe_binding is not None:
+            provenance['probeBinding'] = self.probe_binding
+        for _ in range(3):
             envelope = request(b.s.state['port'], 'api/events?since=' + str(self.cursor), timeout=min(3, b.remaining()))
             b.s.log('owned-save-lifecycle-envelope',runId=b.s.state.get('id'),
                     game=copy.deepcopy(b.s.state.get('game')),cursorRequested=self.cursor,
                     loadOrdinal=b.s.state.get('ownedLoadTransition',{}).get('ordinal'),
                     restartOrdinal=b.s.state.get('gameRestartTransition',{}).get('ordinal'),
-                    envelope=envelope, **({'transitionKey': self.transition_key} if self.transition_key else {}))
-            events, head = envelope.get('events'), envelope.get('headSeq')
-            if not isinstance(events, list) or type(head) is not int or head < self.cursor:
+                    envelope=envelope, **provenance)
+            if type(envelope) is not dict:
                 raise ValueError('Owned save/load lifecycle stream reset or malformed')
+            events, head = envelope.get('events'), envelope.get('headSeq')
+            if not isinstance(events, list) or type(head) is not int or head < max(frontier, self.cursor):
+                raise ValueError('Owned save/load lifecycle stream reset or malformed')
+            frontier = head
             for event in events:
                 if not isinstance(event, dict) or type(event.get('seq')) is not int or event['seq'] != self.cursor+1:
                     raise ValueError('Owned save/load lifecycle event gap')
+                if event['seq'] > head:
+                    raise ValueError('Lifecycle event exceeds producer head')
+                if type(event.get('topic')) is not str or not event['topic']:
+                    raise ValueError('Native lifecycle event topic is unavailable or malformed')
                 self.cursor = event['seq']
                 collected.append(event)
-            if head < self.cursor: raise ValueError('Lifecycle event exceeds producer head')
             if head == self.cursor: return collected
-        raise ValueError('Unseen owned lifecycle head could not be reconciled')
+        raise ValueError('Unseen lifecycle head could not be reconciled within the bound')
 
 
 def lifecycle(event):

@@ -74,7 +74,8 @@ def _journal(path, slots, provider, binding):
     by_id = {s['proof']['receiptId']: i for i, s in enumerate(slots)}
     selected = {(s['proof']['step']['section'], s['proof']['step']['index']) for s in slots}
     groups = [[], [], []]
-    guards, invocations = [], []
+    guards, invocations, probe_history = [], [], []
+    ordinary_guard = None
     registry = caps = admission = None
     rank, started, finished, consumed, retained = -1, False, False, 0, 0
     journal_hash = hashlib.sha256()
@@ -111,6 +112,22 @@ def _journal(path, slots, provider, binding):
                 groups[current].append((line_number, row))
             if current == 0 and row['kind'] == 'test-extension-intent':
                 started = True
+            kind = row['kind']
+            if not started and kind == inventory_events.VALIDATED and 'probeBinding' not in row:
+                ordinary_guard = (line_number, row)
+            if not started and kind == 'probe-reference-prepared':
+                probe_history = [ordinary_guard] if ordinary_guard is not None else []
+                probe_history.append((line_number, row))
+                retained = 0
+            elif probe_history and not finished and (kind in (
+                    inventory_events.ENVELOPE, inventory_events.VALIDATED,
+                    'probe-reference-bind-intent', 'probe-reference-invalidated')
+                    or _tool(row, 'papyrus', script='ObjectReference', action='call')
+                    and row['args'].get('function') in ('PlaceAtMe', 'DropObject')):
+                probe_history.append((line_number, row))
+                if rank < 0:
+                    retained += len(raw)
+                    _require(retained <= _MAX_WINDOW, 'Effect archive probe binding exceeds the evidence bound')
             if rank >= 0 and not finished and row['kind'] in (inventory_events.ENVELOPE, inventory_events.VALIDATED):
                 guards.append((line_number, row))
             if (started and not finished and row['kind'] in ('tool', 'tool-error') and row.get('tool') == 'papyrus'
@@ -124,7 +141,7 @@ def _journal(path, slots, provider, binding):
                 _require(retained <= _MAX_WINDOW, 'Effect archive window exceeds the evidence bound')
             if current == 2 and row['kind'] == 'test-extension-returned':
                 finished = True
-    return groups, guards, admission, invocations, journal_hash.hexdigest()
+    return groups, guards, probe_history, admission, invocations, journal_hash.hexdigest()
 
 
 def _wrapper(slot, rows, record, world, role):
@@ -331,7 +348,42 @@ def _mutation(slot, rows, extent, configuration, binding, actor, invocations, ad
     return {'nativeLine': native_line, 'invocationLine': marker_line, 'actorGuardLines': [line for line, _ in observations]}
 
 
-def _lifecycle(rows, before_line, after_line, returned, world, slots):
+def _probe_origin(history, begin, end, world):
+    binding = begin[1]['probeBinding']
+    wanted = {'game': world['game'], 'worldGeneration': world['worldGeneration'],
+              'transitionKey': binding['transitionKey']}
+    _require(all(json_equal(binding.get(k), v) for k, v in wanted.items())
+             and type(binding.get('bindingId')) is str and re.fullmatch(r'[0-9a-f]{32}', binding['bindingId'])
+             and type(binding.get('creationCursor')) is int and binding['creationCursor'] >= 0,
+             'Effect probe binding is outside the original world')
+    created_line, creation = _one(history, _kind('probe-reference-prepared'), 'probe creation checkpoint')
+    bind_line, intent = _one(history, _kind('probe-reference-bind-intent'), 'probe binding intent')
+    origin = history[0]
+    prep = {key: value for key, value in binding.items() if key != 'reference'}
+    _require(origin[1]['kind'] == inventory_events.VALIDATED and 'probeBinding' not in origin[1]
+             and origin[1].get('cursor') == binding['creationCursor'] and json_equal(origin[1].get('game'), world['game'])
+             and origin[1].get('generation') == world['worldGeneration']
+             and origin[1].get('basis') == binding['transitionKey'] + ' and contiguous native lifecycle; old probe remains invalid'
+             and origin[0] < created_line < bind_line < begin[0]
+             and creation.get('runId') == intent.get('runId') == world['runId']
+             and json_equal(creation.get('preparation'), prep) and json_equal(intent.get('probeBinding'), binding),
+             'Effect probe creation is missing its original world cursor handoff')
+    native_line, spawned = _one([(line, row) for line, row in history if created_line < line < bind_line],
+                                lambda row: _tool(row, 'papyrus', script='ObjectReference', action='call')
+                                and row['args'].get('function') in ('PlaceAtMe', 'DropObject'),
+                                'native probe creation')
+    _require(spawned['result'].get('called') is True and spawned['result']['returned']['formId'] == binding['reference'],
+             'Effect probe binding does not name the originally created reference')
+    _require(not any(row['kind'] == 'probe-reference-invalidated' for line, row in history if bind_line < line <= end[0]),
+             'Probe reference was invalidated inside the effect interval')
+    first_bound = next((line for line, row in history if bind_line < line < begin[0]
+                        and row['kind'] == inventory_events.VALIDATED and json_equal(row.get('probeBinding'), binding)), None)
+    _require(first_bound is not None, 'Missing successful original probe binding guard before the baseline')
+    return origin, {'bindingId': binding['bindingId'], 'reference': binding['reference'], 'creationLine': native_line,
+                    'preparedLine': created_line, 'bindingIntentLine': bind_line, 'firstBoundGuardLine': first_bound}
+
+
+def _lifecycle(rows, before_line, after_line, returned, world, slots, probe_history):
     guards = [item for item in rows if item[1]['kind'] == inventory_events.VALIDATED]
 
     def witness(item, slot):
@@ -349,10 +401,19 @@ def _lifecycle(rows, before_line, after_line, returned, world, slots):
              and json_equal(anchor.get('game'), world['game'])
              and json_equal(anchor.get('generation'), world['worldGeneration']),
              'Effect interval is outside the declared guard authority or observed world')
+    binding = anchor.get('probeBinding')
+    if binding is not None:
+        _require(basis.endswith('; probe reference bound') and binding.get('transitionKey') == key,
+                 'Effect probe binding lacks its declared guard authority')
+        origin, probe = _probe_origin(probe_history, begin, end, world)
+        rows = probe_history
+    else:
+        _require(basis.endswith('; old probe remains invalid'), 'Unrecognized ordinary effect world guard')
+        origin, probe = begin, None
     window = []
     ordinals = None
     for line, row in rows:
-        if not begin[0] < line <= end[0]:
+        if not origin[0] < line <= end[0] or row['kind'] not in (inventory_events.ENVELOPE, inventory_events.VALIDATED):
             continue
         if row['kind'] == inventory_events.VALIDATED:
             _require(row.get('basis') == basis, 'Guard authority changed inside the effect interval')
@@ -365,19 +426,27 @@ def _lifecycle(rows, before_line, after_line, returned, world, slots):
                 ordinals = current
             _require(current == ordinals and row.get('runId') == world['runId'],
                      'Effect lifecycle envelope belongs to a different run or load/restart')
+        _require(json_equal(row.get('probeBinding'), binding), 'Probe binding changed inside the effect event stream')
         window.append((line, row))
-    start, finish, events = inventory_events._window(window, begin, end)
+    _, finish, events = inventory_events._window(window, origin, end)
     names = [lifecycle(event) for event in events if event['topic'] == 'lifecycle']
     _require(all(type(name) is str and name for name in names), 'Malformed lifecycle event inside the effect interval')
     _require(not set(names).intersection(('newGame', 'preLoadGame', 'postLoadGame')),
              'A New Game or load crossed the original effect interval')
+    if binding is not None:
+        _require(not any(event['topic'] == 'scene.cellLoaded' for event in events),
+                 'A player cell change crossed the bound probe interval')
+    start = anchor['cursor']
     transitions = [event for event in events if event['topic'] in ('menu', 'scene.cellLoaded')]
     _require(all(type(event.get('data')) is dict and type(event['data'].get('name')) is str
                  and type(event['data'].get('opening')) is bool for event in transitions if event['topic'] == 'menu'),
              'Malformed menu transition inside the effect interval')
-    return {'status': 'observed-stream', 'beforeGuardLine': begin[0], 'afterGuardLine': end[0],
-            'cursorBefore': start, 'cursorAfter': finish, 'transitionKey': key, 'transitions': transitions,
-            'continuousPauseProven': False}
+    result = {'status': 'observed-stream', 'beforeGuardLine': begin[0], 'afterGuardLine': end[0],
+              'cursorBefore': start, 'cursorAfter': finish, 'transitionKey': key,
+              'transitions': [event for event in transitions if event['seq'] > start], 'continuousPauseProven': False}
+    if probe is not None:
+        result['probeBinding'] = {**probe, 'creationCursor': origin[1]['cursor'], 'originGuardLine': origin[0]}
+    return result
 
 
 def verify(directory, section, index):
@@ -401,7 +470,7 @@ def verify(directory, section, index):
         slots = _slots(directory, scenario, section, index, run_id)
         export = records[0]['export']
         binding = records[1]['export']['binding']
-        groups, guards, admission, invocations, sha = _journal(directory / 'steps.jsonl', slots, export['provider'], binding)
+        groups, guards, probe_history, admission, invocations, sha = _journal(directory / 'steps.jsonl', slots, export['provider'], binding)
         base = slots[0]['raw']['evidence']
         world = {'runId': run_id, 'scenarioSha256': scenario_hash, 'gameEdition': base['gameEdition'],
                  'game': base['game'], 'worldGeneration': base['worldGeneration']}
@@ -439,7 +508,7 @@ def verify(directory, section, index):
                       baselineNativeLine=native_before[0], readbackNativeLines=native_after,
                       readbackReceipt=effect_witness._link(slots[2]), effectWitness=final)
         try:
-            output['lifecycle'] = _lifecycle(guards, native_before[0], native_after[-1], extents[2][2], world, slots)
+            output['lifecycle'] = _lifecycle(guards, native_before[0], native_after[-1], extents[2][2], world, slots, probe_history)
         except ValueError as error:
             output['lifecycle'] = {'status': 'unverified', 'reason': str(error), 'continuousPauseProven': False}
             raise

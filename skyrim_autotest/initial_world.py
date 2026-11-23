@@ -12,6 +12,18 @@ def current_transition_key(state):
     return 'initialWorldTransition'
 
 
+def completed_transition(state):
+    key = current_transition_key(state)
+    transition = state.get(key, {})
+    generation = state.get('ownedWorldGeneration')
+    if (transition.get('completed') is not True or transition.get('worldInvalidated') is True
+            or state.get('gameplayBootstrap', {}).get('completed') is not True
+            or not state.get('game') or state['game'] != transition.get('afterGame')
+            or type(generation) is not int or generation <= 0 or generation != transition.get('worldGeneration')):
+        raise ValueError('Current world generation is unavailable or invalidated')
+    return key, transition
+
+
 class InitialWorld:
     def __init__(self, session, mode, *, probe_fixture=False):
         from .platform import Backend
@@ -23,10 +35,21 @@ class InitialWorld:
         game = copy.deepcopy(session.state.get('game'))
         if not isinstance(game, dict) or not game.get('pid') or not game.get('birth'):
             raise ValueError('Initial world requires an exact owned game identity')
-        cursor = session.capture_probe_cursor()
+        origin = None
+        if probe_fixture:
+            source_key, source = completed_transition(session.state)
+            if session.state.get('probeObjectLive'):
+                raise ValueError('Grip fixture transfer requires the prior probe reference to be retired')
+            Backend(session, time.monotonic() + 3).guard_world()
+            cursor = source['cursor']
+            origin = {'transitionKey': source_key, 'worldGeneration': source['worldGeneration'], 'cursor': cursor}
+        else:
+            cursor = session.capture_probe_cursor()
         self.events = Events(Backend(session, time.monotonic()+360), cursor, transition_key=key)
         self.record = dict(completed=False, mode=mode, beforeGame=game,
                            cursorBefore=cursor, cursor=cursor, events=[])
+        if origin is not None:
+            self.record['fromWorld'] = origin
         session.state[key] = self.record
         session.save()
 

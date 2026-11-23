@@ -6,10 +6,11 @@ import json
 from pathlib import Path
 import tempfile
 import time
+from types import MethodType
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import effect_archive, inspect_extension, scenario_evidence, scenarios, test_extension
+from skyrim_autotest import effect_archive, inspect_extension, runner, scenario_evidence, scenarios, test_extension
 from skyrim_autotest.platform import Backend
 from skyrim_autotest.restart_budget import digest, step_identity
 from test_inspect_extension import IMAGE, owned_capabilities, owned_export, owned_snapshot
@@ -259,7 +260,7 @@ class TestExtensionTests(unittest.TestCase):
         self.scenario['steps'] = [fixture, before, action, after]
         return export
 
-    def run_effect_fixture(self, session, export, *, replace_at=None, damage_baseline=False, archive=False):
+    def run_effect_fixture(self, session, export, *, replace_at=None, damage_baseline=False, archive=False, live_probe=False):
         actor = {'reference': '0xFF000D08', 'base': '0x000A2C91', 'loaded3D': True, 'sex': 'female'}
         incarnation = {'sessionId': 'synthetic-observer', 'loadGeneration': 2, 'runtimeHandle': 124}
         registry = {'extensions': [
@@ -270,7 +271,7 @@ class TestExtensionTests(unittest.TestCase):
         capability = {**owned_capabilities(), 'schemaVersion': 2, 'contract': 'owned-snapshot-v2'}
         description = {'name': 'SyntheticQuestNative', 'globalFunctions': [
             {'name': 'ChangeQuantity', 'params': [{'type': 'Actor'}], 'returnType': 'None', 'native': True}]}
-        sequence, observer_sequence = 0, 0
+        sequence, observer_sequence, probe_created = 0, 0, False
         self.native_calls, self.observation_requests, self.rows = [], [], []
         game = session.state['game']
         image = IMAGE
@@ -288,7 +289,7 @@ class TestExtensionTests(unittest.TestCase):
             self.rows.append((kind, copy.deepcopy(data), scenario_evidence.journal_context(session)))
 
         def tool(name, request, *, timeout, deadline):
-            nonlocal sequence, observer_sequence
+            nonlocal sequence, observer_sequence, probe_created
             if request == {'kind': 'extensions'}:
                 response = registry
             elif request.get('kind') == 'world_observer':
@@ -309,6 +310,9 @@ class TestExtensionTests(unittest.TestCase):
                 response = description
             elif request.get('script') in ('Actor', 'ActorBase'):
                 response = {'returned': {'GetSex': 1, 'GetRace': {'formId': '0x00013746'}, 'GetWeight': 50}[request['function']]}
+            elif request.get('script') == 'ObjectReference' and request.get('function') == 'PlaceAtMe':
+                probe_created = True
+                response = {'called': True, 'returnedType': 'form', 'returned': {'formId': '0xFF001234'}}
             else:
                 self.native_calls.append(request)
                 response = {'called': True, 'returnedType': 'none', 'returned': None}
@@ -334,17 +338,31 @@ class TestExtensionTests(unittest.TestCase):
             prefix = 'api/events?since='
             self.assertTrue(route.startswith(prefix))
             cursor = int(route.removeprefix(prefix))
-            index = session.state['activeScenarioStep']['index']
-            events = [{'seq': number, 'topic': 'menu', 'data': {'name': 'InventoryMenu', 'opening': opening}}
-                      for number, opening in ((11, False), (12, True)) if cursor < number <= 10 + max(0, index - 1)]
+            index = session.state.get('activeScenarioStep', {}).get('index', 0)
+            one = 11 if probe_created else 10
+            possible = [(one + 1, 'InventoryMenu', False), (one + 2, 'InventoryMenu', True)]
+            if probe_created:
+                possible.insert(0, (11, 'HUD Menu', True))
+            events = [{'seq': number, 'topic': 'menu', 'data': {'name': menu, 'opening': opening}}
+                      for number, menu, opening in possible if cursor < number <= one + max(0, index - 1)]
             return {'headSeq': events[-1]['seq'] if events else cursor, 'events': events}
+
+        def setup_probe(_session, _scenario):
+            for name in ('prepare_probe_reference', 'bind_probe_reference', 'validate_probe_reference', 'invalidate_probe_reference'):
+                setattr(session, name, MethodType(getattr(runner.Session, name), session))
+            cursor = session.prepare_probe_reference()
+            result = session.tool('papyrus', {'action': 'call', 'script': 'ObjectReference', 'function': 'PlaceAtMe',
+                                              'args': [{'form': '0x0006F993'}, 1, True, True], 'self': {'form': '0x14'}},
+                                  timeout=3, deadline=time.monotonic() + 3)
+            session.bind_probe_reference(result['returned']['formId'], cursor)
 
         session.tool.side_effect = tool
         session.log.side_effect = log
         guarded = nullcontext() if archive else patch.object(Backend, 'guard_world')
         observation = nullcontext() if archive else patch.object(test_extension.actor_domain, 'observe_actor',
                                                                   return_value={'actor': actor, 'incarnation': incarnation})
-        with (guarded, observation, patch('skyrim_autotest.runner.request', side_effect=events),
+        physical_fixture = patch('skyrim_autotest.vr_probe.execute', side_effect=setup_probe) if live_probe else nullcontext()
+        with (guarded, observation, physical_fixture, patch('skyrim_autotest.runner.request', side_effect=events),
               patch.object(test_extension.native, 'alive', return_value=True),
               patch.object(inspect_extension, '_module', return_value=image),
               patch.object(test_extension.fixture_actors, '_qualify'),
@@ -502,3 +520,32 @@ class TestExtensionTests(unittest.TestCase):
         rejected = effect_archive.verify(self.directory, 'steps', 3)
         self.assertEqual(rejected['status'], 'unverified')
         self.assertIn('Native callback differs from the frozen typed mutation, target or original hashes', rejected['reason'])
+
+    def test_effect_archive_checks_a_retained_vr_probe_across_poststeps(self):
+        self.configuration['game_edition'] = 'vr'
+        export = self.effect_fixture()
+        self.scenario.update(kind='vr-hand-probe', postSteps=self.scenario.pop('steps'))
+        session = self.session(*self.prepare())
+        self.run_effect_fixture(session, export, archive=True, live_probe=True)
+        checked = effect_archive.verify(self.directory, 'postSteps', 3)
+        self.assertEqual(checked['status'], 'verified', checked)
+        stream = checked['lifecycle']
+        self.assertEqual((stream['probeBinding']['creationCursor'], stream['cursorBefore'], stream['cursorAfter']), (10, 11, 13))
+        self.assertEqual(stream['probeBinding']['reference'], '0xFF001234')
+        self.assertNotEqual(stream['probeBinding']['reference'], checked['effectWitness']['actor']['reference'])
+        self.assertEqual([event['seq'] for event in stream['transitions']], [12, 13])
+        self.assertEqual(session.state['probeEventCursor'], session.state['initialWorldTransition']['cursor'])
+
+        rows = [entry for entry in self.rows if entry[0] != 'probe-reference-bind-intent']
+        self.write_effect_journal(rows)
+        absent = effect_archive.verify(self.directory, 'postSteps', 3)
+        self.assertEqual(absent['observations'], 'verified')
+        self.assertIn('original probe binding intent', absent['lifecycle']['reason'])
+
+        rows = copy.deepcopy(self.rows)
+        misplaced = next(row['envelope']['events'][0] for kind, row, _ in rows
+                         if kind == 'owned-save-lifecycle-envelope' and row.get('probeBinding') and row['envelope']['events'])
+        misplaced.update(topic='scene.cellLoaded', data={'cell': 'ChangedDuringSpawn'})
+        self.write_effect_journal(rows)
+        crossing = effect_archive.verify(self.directory, 'postSteps', 3)
+        self.assertIn('cell change crossed the bound probe', crossing['lifecycle']['reason'])
