@@ -55,8 +55,8 @@ def pose_query(policy):
         {'ref': '0x00000014', 'name': name, 'firstPerson': False} for name in policy['pose']['bones']]}
 
 
-def validate_module_pins(policy, *, capture, staged_plugins, inspect_dependencies):
-    """Refuse conflicting requirements for one loaded DLL before launching Skyrim."""
+def module_pins(policy, *, capture):
+    """Collect the DLLs needed by the selected SE photography operations."""
     observer = policy['observer']['providerModule']
     providers = [(_DEVBENCH_DLL, policy['devbenchSha256']), (_DLL, policy['readbackSha256']),
                  (observer['basename'], observer['sha256'])]
@@ -67,6 +67,12 @@ def validate_module_pins(policy, *, capture, staged_plugins, inspect_dependencie
     for name, sha256 in providers:
         if pins.setdefault(name.casefold(), sha256) != sha256:
             raise ValueError('Conflicting SE photography provider SHA-256 pins for ' + name)
+    return pins
+
+
+def validate_module_pins(policy, *, capture, staged_plugins, inspect_dependencies):
+    """Refuse conflicting requirements for one loaded DLL before launching Skyrim."""
+    pins = module_pins(policy, capture=capture)
     plugin_root = PureWindowsPath('SKSE/Plugins')
     for staged in staged_plugins:
         destination = PureWindowsPath(staged['destination'])

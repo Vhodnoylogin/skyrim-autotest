@@ -1,0 +1,103 @@
+"""Offline planning for provider declarations that share a loaded DLL basename."""
+
+from contextlib import redirect_stdout
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from skyrim_autotest import cli, config, provider_plan, runner
+from test_inspect_dependencies import PROVIDER, REQUEST, declaration
+from test_inspect_extension import owned_export
+
+
+def platform_step(operation, domain=None, **fields):
+    request = fields if domain is None else {'domain': domain, **fields}
+    return {'name': fields['action'], 'tool': 'platform', 'timeout': 25,
+            'args': {'operation': operation, 'request': request}, 'observe': True}
+
+
+class ProviderPlanTests(unittest.TestCase):
+    def test_one_se_devbench_image_must_satisfy_active_movement_and_engine_hit(self):
+        move = platform_step('input.perform', 'se-gameplay', action='move-hold', actionId='walk',
+                             direction='forward', durationSeconds=4, locomotion='not-swimming',
+                             minimumTravelGameUnits=1)
+        hit = platform_step('input.perform', 'se-gameplay', action='attack', actorTag='target',
+                            durationSeconds=.5, requireEngineHit=True)
+        cfg = {'game_edition': 'se', 'engine_hit_witness': {'devbenchSha256': 'a' * 64},
+               'se_motion': {'devbenchSha256': 'b' * 64, 'locomotionSha256': 'c' * 64}}
+        with self.assertRaisesRegex(ValueError, r'devbench\.dll: SE engine hit witness and SE movement hold'):
+            provider_plan.validate(cfg, {'steps': [move, hit]}, {})
+        provider_plan.validate(cfg, {'steps': [move]}, {})
+        cfg['se_motion']['devbenchSha256'] = cfg['engine_hit_witness']['devbenchSha256']
+        provider_plan.validate(cfg, {'steps': [move, hit]}, {})
+
+    def test_native14_and_save_mapping_are_compared_only_when_they_will_run(self):
+        inspect = {'tool': 'native14', 'args': {'select': {'enabled': 'frame.holstersEnabled'}}}
+        save = platform_step('input.perform', action='save_game', scope='owned-disposable-profile', saveTag='a')
+        cfg = {'game_edition': 'vr', 'allow_owned_save_load': True,
+               'vr_save_mapping': {'devbenchSha256': 'a' * 64, 'providerSha256': 'c' * 64},
+               'native14_live': {'maxAgeMicros': 1_000_000, 'absentModules': ['BodySlots.dll'],
+                                 'modules': [{'path': r'C:\Synthetic\DevBench.dll', 'sha256': 'b' * 64},
+                                             {'path': r'C:\Synthetic\VRIK.dll', 'sha256': 'd' * 64}]}}
+        with self.assertRaisesRegex(ValueError, r'devbench\.dll: VR save mapping and VR Native14 observation'):
+            provider_plan.validate(cfg, {'steps': [inspect, save]}, {})
+        provider_plan.validate(cfg, {'steps': [inspect]}, {})
+        provider_plan.validate(cfg, {'steps': [save]}, {})
+        cfg['native14_live']['modules'][0]['sha256'] = cfg['vr_save_mapping']['devbenchSha256']
+        provider_plan.validate(cfg, {'steps': [inspect, save]}, {})
+
+    def test_only_root_skse_dll_staging_contributes_module_declarations(self):
+        steps = [{'tool': 'inspect', 'args': {'kind': {'$state': 'DynamicProvider'}}},
+                 {'tool': 'inspect', 'args': {'kind': PROVIDER}}]
+        cfg = {'inspect_dependencies': declaration(), 'staged_plugins': [
+            {'destination': 'docs/FixtureActorState.dll', 'sha256': 'd' * 64},
+            {'destination': 'SKSE/Plugins/subfolder/FixtureActorState.dll', 'sha256': 'd' * 64},
+            {'destination': r'skse\PLUGINS\FIXTUREACTORSTATE.DLL', 'sha256': 'b' * 64},
+        ]}
+        provider_plan.validate(cfg, {'steps': steps}, {})
+        cfg['staged_plugins'][-1]['sha256'] = 'd' * 64
+        with self.assertRaisesRegex(ValueError, r'fixtureactorstate\.dll: staged .* and inspect dependency'):
+            provider_plan.validate(cfg, {'steps': steps}, {})
+
+    def test_config_check_and_runner_reject_the_same_abi_and_raw_inspect_conflict(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            export = {**owned_export(), 'providerModule': {'basename': 'fixtureACTORstate.dll', 'sha256': 'c' * 64}}
+            manifest = folder / 'manifest.json'
+            manifest.write_text(json.dumps({'abiVersion': 1, 'id': 'engine.reader', 'version': '1.0.0',
+                                           'editions': ['se'], 'exports': {'read': export}}), encoding='utf-8')
+            cfg = {**config.template('se'), 'runtime': str(folder / 'runtime'),
+                   'inspect_dependencies': declaration(),
+                   'test_extensions': [{'path': str(manifest),
+                                        'sha256': hashlib.sha256(manifest.read_bytes()).hexdigest()}]}
+            config_file = folder / 'config.json'
+            config_file.write_text(json.dumps(cfg), encoding='utf-8')
+            scenario_file = folder / 'scenario.json'
+            scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [
+                {'name': 'Read actor', 'tool': 'inspect', 'args': {'kind': PROVIDER, **REQUEST},
+                 'assert': [{'path': 'status.available', 'equals': True}]},
+                {'name': 'Read extension', 'tool': 'test-extension', 'observe': True,
+                 'args': {'extension': 'engine.reader', 'version': '1.0.0', 'operation': 'read', 'request': {}}}]}
+            scenario_file.write_text(json.dumps(scenario), encoding='utf-8')
+            with (patch.object(config.P, 'value', config.P.snapshot()),
+                  patch.object(runner, 'ROOT', runner.ROOT), patch.object(runner, 'RUNS', runner.RUNS),
+                  redirect_stdout(io.StringIO()) as stdout):
+                status = cli.main(['--config', str(config_file), 'config-check', '--scenario', str(scenario_file)])
+            self.assertEqual(status, 2)
+            reason = json.loads(stdout.getvalue())['reason']
+            self.assertIn(f'fixtureactorstate.dll: inspect dependency {PROVIDER} and test extension engine.reader/read',
+                          reason)
+            paths = SimpleNamespace(snapshot=lambda: cfg, value=cfg)
+            with (patch.object(runner, 'P', paths), patch.object(runner, 'recover') as recover,
+                  patch.object(runner, 'preflight') as preflight, self.assertRaises(ValueError) as refused):
+                runner.run('Source', scenario_file)
+            self.assertEqual(str(refused.exception), reason)
+            recover.assert_not_called()
+            preflight.assert_not_called()
+            receipt_path, = (folder / 'runtime/admission-receipts').glob('*.json')
+            self.assertEqual(json.loads(receipt_path.read_bytes())['stage'], 'provider_plan')

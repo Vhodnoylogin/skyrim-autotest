@@ -196,6 +196,10 @@ when reviewing a blocked historical session.
 `config-check` validates schema and path policy without launching programs.
 With `--scenario`, it also checks the initial gameplay source, executable step
 sections, known edition restrictions, and required owned-save authorization.
+Scenario planning compares DLL SHA-256 pins for active providers and staged
+SKSE plugins. Two declarations for the same DLL basename can share one hash.
+Conflicting pins are refused before profile preparation, including when the
+configuration leaves the DLL to be provided by an installed mod.
 `preflight` checks actual configured binaries,
 profile, busy processes, SteamVR input profile, Root Builder stock DLL and
 selected mod configurations. Each run stores its resolved config for recovery.

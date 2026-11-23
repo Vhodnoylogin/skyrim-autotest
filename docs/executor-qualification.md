@@ -195,6 +195,12 @@ the DevBench port recorded by the original transport. A different port stops
 the operation. Older archives retain their world and response checks with
 `readback.devbenchEndpoint.status` set to `legacy-unrecorded`.
 
+New recordings also recheck the requested provider's loaded module paths
+and disk image fingerprints directly before and after each readback request.
+The archive verifies those two samples against admission in
+`readback.moduleContinuity`. The samples describe the two observed
+boundaries. An unload and reload between samples can go unobserved.
+
 The VR grip fixture starts its controlled transfer from the existing verified
 world cursor. A retained probe reference has a separate creation and binding
 record, and its guard advances the world cursor through the same original

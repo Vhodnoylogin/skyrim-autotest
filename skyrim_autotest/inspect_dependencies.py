@@ -7,6 +7,7 @@ from .restart_budget import digest
 
 
 INSPECT_ENDPOINT_EVIDENCE = 1
+INSPECT_MODULE_EVIDENCE = 1
 
 
 def policy(value):
@@ -123,6 +124,13 @@ def require_probe(kind, declaration, observed):
         raise ValueError('Inspect dependency probe did not return its pinned fields: ' + kind)
 
 
+def _images(backend, game, pins):
+    from .inspect_extension import _module
+
+    return {name: _module(backend, game, {'basename': name, 'sha256': sha})
+            for name, sha in pins.items()}
+
+
 def ensure(session, deadline):
     """Admit one provider set in the current owned world without executing a subject step."""
     state = session.state
@@ -139,10 +147,10 @@ def _ensure(session, deadline, dependencies):
     state = session.state
     context = _context(state, dependencies)
     if (state.get('inspectDependencyEndpointEvidenceVersion') == INSPECT_ENDPOINT_EVIDENCE
+            and state.get('inspectDependencyModuleEvidenceVersion') == INSPECT_MODULE_EVIDENCE
             and state.get('inspectDependencyAdmission', {}).get('context') == context):
         return
     from . import native
-    from .inspect_extension import _module
     from .platform import Backend
 
     backend = Backend(session, min(deadline, time.monotonic() + 20))
@@ -154,16 +162,12 @@ def _ensure(session, deadline, dependencies):
     registry = backend.call('inspect', {'kind': 'extensions'})
     providers, modules = registry_proof(dependencies, registry)
 
-    def images():
-        return {name: _module(backend, game, {'basename': name, 'sha256': sha})
-                for name, sha in modules.items()}
-
-    pinned_images = images()
+    pinned_images = _images(backend, game, modules)
     for kind, declaration in dependencies.items():
         observed = backend.call('inspect', probe_request(kind, declaration))
         require_probe(kind, declaration, observed)
 
-    if images() != pinned_images:
+    if _images(backend, game, modules) != pinned_images:
         raise ValueError('Inspect dependency module binding changed during its probe')
     backend.guard_world()
     backend.remaining()
@@ -173,6 +177,7 @@ def _ensure(session, deadline, dependencies):
     result = {'context': context, 'providers': providers, 'modules': pinned_images}
     state['inspectDependencyAdmission'] = result
     state['inspectDependencyEndpointEvidenceVersion'] = INSPECT_ENDPOINT_EVIDENCE
+    state['inspectDependencyModuleEvidenceVersion'] = INSPECT_MODULE_EVIDENCE
     session.save()
     session.log('inspect-dependencies-admitted', **result)
 
@@ -210,15 +215,26 @@ def _observe(session, args, deadline):
     keys = ('game', 'port', 'worldGeneration')
     if any(before[key] != admission['context'][key] for key in keys):
         raise ValueError('Owned inspect dependency world changed before reading: ' + args['kind'])
+    kind = args['kind']
+    pins = {name.casefold(): sha for name, sha in
+            session.state['configuration']['inspect_dependencies'][kind]['modules'].items()}
+    expected = {name: admission['modules'][name] for name in pins}
+    modules_before = _images(backend, before['game'], pins)
+    if modules_before != expected:
+        raise ValueError(f'Inspect dependency {kind} module binding changed before reading')
     observed = backend.call('inspect', args)
+    modules_after = _images(backend, before['game'], pins)
+    if modules_after != expected:
+        raise ValueError(f'Inspect dependency {kind} module binding changed while reading')
     after = guard_checkpoint(backend)
     devbench_endpoint(session)
     if (admission is not validate_request(session, args) or
             any(after[key] != before[key] for key in (*keys, 'transitionKey'))):
         raise ValueError('Owned inspect dependency world changed while reading: ' + args['kind'])
     backend.remaining()
-    session.log('inspect-dependency-observed', kindName=args['kind'], admissionSha256=digest(admission),
-                before=before, after=after, requestSha256=digest(args), replySha256=digest(observed))
+    session.log('inspect-dependency-observed', kindName=kind, admissionSha256=digest(admission),
+                before=before, after=after, modulesBefore=modules_before, modulesAfter=modules_after,
+                requestSha256=digest(args), replySha256=digest(observed))
     return observed
 
 

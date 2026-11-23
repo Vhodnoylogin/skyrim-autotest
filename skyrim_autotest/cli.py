@@ -123,6 +123,8 @@ def main(argv=None):
                 if se_fixture_budget is not None:
                     result['seFixtureBudget'] = se_fixture_budget
                 extensions, _ = prepare_extensions(value, scenario)
+                from .provider_plan import validate as validate_provider_plan
+                validate_provider_plan(value, scenario, extensions)
                 if extensions:
                     result['extensionSteps'] = len(extensions)
                     result['testExtensionPlan'] = describe_plan(extensions)

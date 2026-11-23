@@ -16,6 +16,7 @@ STAGES = {
     'fixture_pins': 'The authorized ESS or SKSE fixture is missing or changed',
     'edition_and_backend': 'The selected edition, startup world or input backend is incompatible with this scenario',
     'extension_inputs': 'The declared test extension inputs could not be verified',
+    'provider_plan': 'The selected DLL providers require inconsistent module fingerprints',
     'startup_policy': 'The required startup policy could not be verified',
     'prior_recovery': 'Recovery of a previous session did not complete',
     'session_lock': 'The exclusive test session could not be acquired',

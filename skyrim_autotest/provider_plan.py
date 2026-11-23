@@ -1,0 +1,68 @@
+"""Check declarations that must resolve to one DLL per loaded basename."""
+
+from pathlib import PureWindowsPath
+
+
+_PLUGIN_ROOT = PureWindowsPath('SKSE/Plugins')
+
+
+def validate(configuration, scenario, extension_plan):
+    """Cross-check the staged DLLs and the providers of the selected steps."""
+    from . import engine_hit_witness, photography, se_look, se_motion
+    from .owned_saves import uses_owned_saves
+
+    steps = [*scenario.get('steps', ()), *scenario.get('postSteps', ())]
+    images = {}
+
+    def add(source, pins):
+        for name, sha in pins.items():
+            basename = name.casefold()
+            previous_pin, previous_source = images.setdefault(basename, (sha, source))
+            if previous_pin != sha:
+                raise ValueError(f'Conflicting DLL SHA-256 pins for {basename}: {previous_source} and {source}')
+
+    for stage in configuration.get('staged_plugins', ()):
+        target = PureWindowsPath(stage['destination'])
+        if target.parent == _PLUGIN_ROOT and target.suffix.casefold() == '.dll':
+            add(f'staged {stage["destination"]}', {target.name: stage['sha256']})
+
+    inspect_kinds = {args['kind'] for step in steps if step['tool'] == 'inspect'
+                     and type((args := step.get('args', {})).get('kind')) is str}
+    for kind, dependency in configuration.get('inspect_dependencies', {}).items():
+        if kind in inspect_kinds:
+            add(f'inspect dependency {kind}', dependency['modules'])
+
+    for record in extension_plan.values():
+        provider = record['export'].get('providerModule')
+        if provider:
+            add(f'test extension {record["extension"]}/{record["operation"]}',
+                {provider['basename']: provider['sha256']})
+
+    edition = configuration.get('game_edition', 'vr')
+    if edition == 'se':
+        if engine_hit_witness.planned(scenario, configuration):
+            add('SE engine hit witness', {'DevBench.dll': configuration['engine_hit_witness']['devbenchSha256']})
+        if se_motion.planned(scenario, configuration):
+            add('SE movement hold', se_motion.staged_pins(configuration['se_motion']))
+        if se_look.planned(scenario, configuration):
+            add('SE gameplay aim', se_look.staged_pins(configuration['se_look']))
+        operations = photography.readback_steps(steps)
+        if operations:
+            from .se_photography import module_pins
+
+            add('SE photography', module_pins(configuration['photography']['seReadback'],
+                                              capture='capture_fixture_photo' in operations))
+    else:
+        from .native_session import settings
+
+        if ('vr_save_mapping' in configuration and not scenario.get('fixture')
+                and (uses_owned_saves(scenario) or settings(configuration).get('npcPersistence') is True)):
+            from .vr_save_mapping import staged_pins
+
+            add('VR save mapping', staged_pins(configuration['vr_save_mapping']))
+        if any(step['tool'] == 'native14' for step in steps):
+            from .native14_live import configuration as native14_policy
+
+            native14 = native14_policy(configuration['native14_live'])
+            add('VR Native14 observation', {PureWindowsPath(item['path']).name: item['sha256']
+                                           for item in native14['modules']})

@@ -99,7 +99,16 @@ def _attempt_rows(scoped, kind):
     return groups
 
 
-def _read_attempt(entries, context, request, admission_sha, ids, endpoint_required):
+def _require_module_samples(observed, expected):
+    for key in ('modulesBefore', 'modulesAfter'):
+        if expected is None:
+            _require(key not in observed, 'Inspect module samples lack a matching archived evidence version')
+        else:
+            _require(json_equal(observed.get(key), expected),
+                     f'Inspect {key} does not match its admitted module image set')
+
+
+def _read_attempt(entries, context, request, admission_sha, ids, endpoint_required, expected_modules):
     _require(len(entries) == 4,
              'Inspect step needs two guards, one original wire response and one accepted observation per attempt')
     (before_line, before), (line, raw), (after_line, after), (accepted, observed) = entries
@@ -120,6 +129,7 @@ def _read_attempt(entries, context, request, admission_sha, ids, endpoint_requir
              and observed.get('requestSha256') == digest(request)
              and observed.get('replySha256') == digest(reply),
              'Inspect observation does not match the original guards, wire or reply')
+    _require_module_samples(observed, expected_modules)
     return reply, observed['after'], {'line': accepted, 'responseLine': line, 'guards': [before_line, after_line],
                                       'clientRequestId': raw['clientRequestId']}
 
@@ -130,6 +140,12 @@ def verify_readback(directory, state, rows, scoped, slot, load, dependencies):
         directory, state, 'inspect_dependencies.py', 'inspectDependencyEndpointEvidenceVersion',
         'INSPECT_ENDPOINT_EVIDENCE', inspect_dependencies.INSPECT_ENDPOINT_EVIDENCE,
     )
+    module_required = archived_evidence_marker(
+        directory, state, 'inspect_dependencies.py', 'inspectDependencyModuleEvidenceVersion',
+        'INSPECT_MODULE_EVIDENCE', inspect_dependencies.INSPECT_MODULE_EVIDENCE,
+    )
+    _require(endpoint_required or not module_required,
+             'Inspect module samples require archived DevBench endpoint evidence')
     request = slot['declared']['args']
     kind = request['kind']
     context = {'game': load['afterWorld']['game'], 'port': load['afterWorld']['port'],
@@ -143,11 +159,15 @@ def verify_readback(directory, state, rows, scoped, slot, load, dependencies):
                                   dependencies, ids, endpoint_required)
     _require(inspect_extension._matches(admission['providers'][kind]['inputSchema'], request),
              'Selected static inspect request does not match the admitted input schema')
+    expected_modules = None
+    if module_required:
+        names = sorted(name.casefold() for name in dependencies[kind]['modules'])
+        expected_modules = {name: admission['modules'][name] for name in names}
     admission_sha = digest(admission)
     answers = []
     for index in range(1, final + 1):
         reply, last_checkpoint, attempt = _read_attempt(attempts[index], context, request, admission_sha, ids,
-                                                        endpoint_required)
+                                                        endpoint_required, expected_modules)
         _require((first_unsatisfied(reply, slot['declared'].get('assert', [])) is None) == (index == final),
                  'Original replies do not corroborate when the readback assertions passed')
         answers.append(attempt)
@@ -156,5 +176,9 @@ def verify_readback(directory, state, rows, scoped, slot, load, dependencies):
     _require(ordinal == load['ordinal'] and end_guard == answers[-1]['guards'][-1],
              'Selected inspect reading no longer belongs to the requested load')
     endpoint = {'status': 'verified', 'port': context['port']} if endpoint_required else {'status': 'legacy-unrecorded'}
+    modules = ({'status': 'verified', 'basis': 'matching samples before and after each wire reply',
+                'moduleNames': list(expected_modules)}
+               if module_required else {'status': 'legacy-unrecorded'})
     return {'kind': kind, 'worldGeneration': context['worldGeneration'], 'loadOrdinal': ordinal,
-            'receipt': slot['proof'], 'admission': proof, 'attempts': answers, 'devbenchEndpoint': endpoint}
+            'receipt': slot['proof'], 'admission': proof, 'attempts': answers, 'devbenchEndpoint': endpoint,
+            'moduleContinuity': modules}

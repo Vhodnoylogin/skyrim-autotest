@@ -2126,6 +2126,9 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     admission.stage = 'extension_inputs'
     from . import test_extension
     extension_plan, extension_sources = test_extension.prepare(P.snapshot(), scenario)
+    admission.stage = 'provider_plan'
+    from .provider_plan import validate as validate_provider_plan
+    validate_provider_plan(P.snapshot(), scenario, extension_plan)
     from .qualification_run import canonical_scenario
     qualifying = canonical_scenario(selected['edition'], scenario)
     if qualifying:

@@ -231,6 +231,45 @@ class InspectDependencyTests(unittest.TestCase):
         self.assertEqual(self.events, [{'kind': PROVIDER, **REQUEST}])
         self.assertFalse(any(call.args[0] == 'inspect-dependency-observed' for call in self.session.log.call_args_list))
 
+    def test_changed_provider_identity_at_either_read_boundary_invalidates_observation(self):
+        inspect_dependencies.ensure(self.session, self.deadline())
+        admission = self.session.state['inspectDependencyAdmission']
+        checkpoint = {**admission['context'], 'transitionKey': 'ownedLoadTransition'}
+        changed = False
+
+        def observe_image(backend, game, pin):
+            original = self.image(backend, game, pin)
+            if changed and pin['basename'] == 'fixtureactorstate.dll':
+                return {**original, 'path': 'C:/Changed/fixtureactorstate.dll'}
+            return original
+
+        def switch_image():
+            nonlocal changed
+            changed = True
+
+        self.module.side_effect = observe_image
+        with patch('skyrim_autotest.initial_world.guard_checkpoint', return_value=checkpoint):
+            for timing, calls, reason in (('before', [], 'before reading'),
+                                          ('while', [{'kind': PROVIDER, **REQUEST}], 'while reading')):
+                with self.subTest(boundary=timing):
+                    self.events.clear()
+                    changed = timing == 'before'
+                    self.on_probe = switch_image
+                    with self.assertRaisesRegex(ValueError, 'module binding changed ' + reason):
+                        inspect_dependencies.observe(self.session, {'kind': PROVIDER, **REQUEST}, self.deadline())
+                    self.assertEqual(self.events, calls)
+            self.assertFalse(any(call.args[0] == 'inspect-dependency-observed' for call in self.session.log.call_args_list))
+            changed = False
+            self.on_probe = None
+            self.assertEqual(
+                inspect_dependencies.observe(self.session, {'kind': PROVIDER, **REQUEST}, self.deadline()),
+                self.probe_reply,
+            )
+        self.assertEqual(self.session.state['inspectDependencyModuleEvidenceVersion'], 1)
+        accepted = self.session.log.call_args.kwargs
+        self.assertEqual(accepted['modulesBefore'], admission['modules'])
+        self.assertEqual(accepted['modulesAfter'], admission['modules'])
+
     def test_scenario_refuses_unused_pin_and_a_different_hit_provider_image(self):
         with self.assertRaises(ValueError):
             inspect_dependencies.planned({'steps': []}, self.config)
