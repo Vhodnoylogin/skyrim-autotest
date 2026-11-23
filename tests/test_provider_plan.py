@@ -65,6 +65,20 @@ class ProviderPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'fixtureactorstate\.dll: staged .* and inspect dependency'):
             provider_plan.validate(cfg, {'steps': steps}, {})
 
+    def test_selected_extension_dlls_share_the_staged_and_cross_provider_pins(self):
+        export = {'requiredModules': [{'basename': 'subject.dll', 'sha256': 'a' * 64}]}
+        plan = {'steps:0': {'extension': 'example.subject', 'operation': 'check', 'export': export}}
+        cfg = {'staged_plugins': [{'destination': r'skse\Plugins\Subject.DLL', 'sha256': 'a' * 64}]}
+        provider_plan.validate(cfg, {}, plan)
+        cfg['staged_plugins'][0]['sha256'] = 'b' * 64
+        with self.assertRaisesRegex(ValueError, r'subject\.dll: staged .* and test extension example\.subject/check'):
+            provider_plan.validate(cfg, {}, plan)
+        provider_plan.validate(cfg, {}, {})
+        conflicting = {'extension': 'example.other', 'operation': 'read',
+                       'export': {'requiredModules': [{'basename': 'subject.dll', 'sha256': 'b' * 64}]}}
+        with self.assertRaisesRegex(ValueError, r'subject\.dll: test extension example\.subject/check and test extension example\.other/read'):
+            provider_plan.validate({}, {}, {**plan, 'steps:1': conflicting})
+
     def test_native14_expected_absence_conflicts_with_an_active_module(self):
         sample = {'tool': 'native14', 'args': {'select': {'enabled': 'frame.holstersEnabled'}}}
         passive = {'tool': 'inspect', 'args': {'kind': 'scene'}}

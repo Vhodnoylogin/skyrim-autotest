@@ -63,6 +63,47 @@ class TestExtensionTests(unittest.TestCase):
         scenarios.validate(self.scenario)
         return test_extension.prepare(self.configuration, self.scenario)
 
+    def test_native_module_declarations_are_frozen_for_selected_operations(self):
+        clause = [{'basename': 'subject.dll', 'sha256': 'a' * 64}]
+        self.manifest['exports']['mod-index']['requiredModules'] = clause
+        self.manifest['exports']['spawn']['requiredModules'] = [{'basename': 'other.dll', 'sha256': 'b' * 64}]
+        self.write_manifest()
+        plan, sources = self.prepare()
+        self.assertEqual(plan['steps:0']['export']['requiredModules'], clause)
+        self.assertEqual(sources[plan['steps:0']['manifestSha256']], self.manifest_path.read_bytes())
+        described, = test_extension.describe_plan(plan)['operations']
+        self.assertEqual(described['requiredModules'], clause)
+        self.assertEqual(described['operation'], 'mod-index')
+        self.assertEqual(described['steps'], [plan['steps:0']['step']])
+
+    def test_invalid_or_ambiguous_native_module_declarations_are_refused(self):
+        valid = {'basename': 'subject.dll', 'sha256': 'a' * 64}
+        cases = ([], None, [valid] * 17, [valid, valid],
+                 [{**valid, 'basename': 'Subject.DLL'}], [{**valid, 'basename': 'Data/subject.dll'}],
+                 [{**valid, 'basename': 'subject.exe'}], [{**valid, 'sha256': 'A' * 64}],
+                 [{**valid, 'path': 'subject.dll'}])
+        for clause in cases:
+            with self.subTest(clause=clause):
+                self.manifest['exports']['mod-index']['requiredModules'] = clause
+                self.write_manifest()
+                with self.assertRaisesRegex(ValueError, 'Extension requiredModules|Duplicate extension requiredModules'):
+                    self.prepare()
+
+    def test_required_modules_extend_the_strict_inspect_export_without_weakening_it(self):
+        export = owned_export()
+        export['requiredModules'] = [{'basename': 'subject.dll', 'sha256': 'a' * 64}]
+        self.manifest['exports']['mod-index'] = export
+        self.scenario['steps'][0]['args']['request'] = {}
+        self.write_manifest()
+        plan, _ = self.prepare()
+        operation, = test_extension.describe_plan(plan)['operations']
+        self.assertEqual(operation['provider']['module'], export['providerModule'])
+        self.assertEqual(operation['requiredModules'], export['requiredModules'])
+        export['extraField'] = True
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, 'exact provider and snapshot contract'):
+            self.prepare()
+
     def session(self, plan, sources):
         game = {'pid': 41, 'birth': 300, 'path': 'SkyrimSE.exe'}
         session = Mock()
@@ -576,6 +617,24 @@ class TestExtensionTests(unittest.TestCase):
         self.assertEqual(len(checked['mutation']['actorGuardLines']), 3)
         self.assertEqual([m['data']['opening'] for m in checked['lifecycle']['transitions']], [False, True])
         self.assertFalse(checked['lifecycle']['continuousPauseProven'])
+
+    def test_effect_archive_checks_required_module_image_against_admission(self):
+        export = self.effect_fixture()
+        name = export['providerModule']['basename'].casefold()
+        pin = {**export['providerModule'], 'basename': name}
+        self.manifest['exports']['change']['requiredModules'] = [pin]
+        self.write_manifest()
+        self.run_effect_fixture(self.session(*self.prepare()), export, archive=True)
+        checked = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(checked['status'], 'verified', checked)
+        self.assertEqual(checked['requiredModuleImages'][name]['sha256'], pin['sha256'])
+        changed = copy.deepcopy(self.rows)
+        recorded = next(value for kind, value, _ in changed if kind == 'test-extension-admitted')
+        recorded['requiredModuleImages'][name]['path'] = r'C:\Other\ExampleState.dll'
+        self.write_effect_journal(changed)
+        rejected = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(rejected['status'], 'unverified', rejected)
+        self.assertIn('required module image differs from admission', rejected['reason'])
 
     def test_effect_archive_refuses_conflicting_endpoint_evidence_or_stripped_version(self):
         export = self.effect_fixture()

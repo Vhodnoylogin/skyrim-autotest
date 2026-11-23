@@ -1,12 +1,17 @@
-"""Offline planning checks for extension actors across owned-world changes."""
+"""Offline checks for extension actors and required images in the owned world."""
+import copy
 import hashlib
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
+from unittest.mock import Mock, patch
 
 from skyrim_autotest import scenarios, subject_state, test_extension
-from test_test_extension import BINDING, EXTENSION, step
+from skyrim_autotest.platform import Backend
+from skyrim_autotest.restart_budget import step_identity
+from test_test_extension import BINDING, DESCRIPTION, EXTENSION, step
 
 
 BASE = '0x000A2C91'
@@ -97,3 +102,127 @@ class ExtensionPlanLifetimeTests(unittest.TestCase):
         plan = self.prepare(spawn('TestNpc', persistent=True), spawn('OtherNpc', OTHER_BASE, persistent=True),
                             save, load, read_actor('TestNpc'), read_actor('OtherNpc'))
         self.assertEqual(list(plan), ['steps:0', 'steps:1', 'steps:4', 'steps:5'])
+
+
+class RequiredModuleRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.module = directory / 'dependency.dll'
+        self.module.write_bytes(b'pinned test module')
+        self.pin = {'basename': self.module.name, 'sha256': hashlib.sha256(self.module.read_bytes()).hexdigest()}
+        manifest = copy.deepcopy(EXTENSION)
+        manifest['exports']['mod-index']['requiredModules'] = [self.pin]
+        manifest['exports']['unused'] = {**manifest['exports']['mod-index'], 'requiredModules': [
+            {'basename': 'unused.dll', 'sha256': '9' * 64},
+        ]}
+        source = directory / 'manifest.json'
+        data = json.dumps(manifest).encode('utf-8')
+        source.write_bytes(data)
+        configuration = {'game_edition': 'se', 'native_session': {'nativeBindings': {
+            'schemaVersion': 1, 'fixtureActorBases': [], 'allowedRaceForms': [], 'bindings': [BINDING],
+        }}, 'test_extensions': [{'path': str(source), 'sha256': hashlib.sha256(data).hexdigest()}]}
+        self.step = step(**{'assert': [{'path': 'result.returned', 'equals': 0}]})
+        scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [self.step]}
+        scenarios.validate(scenario)
+        plan, sources = test_extension.prepare(configuration, scenario)
+
+        self.session = Mock()
+        self.session.dir = directory
+        self.session.state = {
+            'id': 'required-module-run', 'scenarioHash': '1' * 64, 'gameEdition': 'se',
+            'ownedWorldGeneration': 1, 'game': {'pid': 41, 'birth': 300, 'path': 'SkyrimSE.exe'},
+            'port': 8800, 'testProfile': 'owned', 'gameplayBootstrap': {'completed': True},
+            'phase': 'scenario', 'configuration': configuration, 'activeScenarioStep': step_identity('steps', 0, self.step),
+        }
+        self.journal = []
+        self.session.log.side_effect = lambda kind, **fields: self.journal.append((kind, copy.deepcopy(fields)))
+        self.session.tool.side_effect = self.native_call
+        self.enterContext(patch.object(Backend, 'guard_world'))
+        self.enterContext(patch.object(test_extension.native, 'alive', return_value=True))
+        self.modules = self.enterContext(patch.object(test_extension.native, 'modules', return_value=[str(self.module)]))
+        test_extension.preserve(self.session, plan, sources)
+
+    def native_call(self, tool, args, **kwargs):
+        if args['action'] == 'describe':
+            return DESCRIPTION
+        return {'called': True, 'returnedType': 'int', 'returned': 0}
+
+    def replacement(self):
+        path = self.module.parent / 'replacement' / self.module.name
+        path.parent.mkdir()
+        path.write_bytes(self.module.read_bytes())
+        self.modules.return_value = [str(path)]
+
+    def test_admitted_images_are_retained_before_and_after_the_selected_call(self):
+        test_extension.qualify(self.session, time.monotonic() + 10)
+        self.session.state['ownedWorldGeneration'] = 2
+        receipt = test_extension.execute(self.session, self.step, time.monotonic() + 10)
+
+        admission = self.session.state['testExtensionAdmission']
+        images = admission['requiredModuleImages']
+        self.assertEqual(set(images), {self.module.name})
+        self.assertEqual(images[self.module.name]['sha256'], self.pin['sha256'])
+        self.assertEqual(images[self.module.name]['path'], str(self.module))
+        self.assertEqual(admission['worldGeneration'], 2)
+        self.assertEqual(receipt['evidence']['worldGeneration'], 2)
+        self.assertEqual(receipt['evidence']['requiredModuleImages'], {'before': images, 'after': images})
+        intent = next(fields for kind, fields in self.journal if kind == 'test-extension-intent')
+        self.assertEqual(intent['evidence']['requiredModuleImages'], {'before': images})
+
+    def test_missing_ambiguous_and_wrong_images_refuse_admission_before_native_calls(self):
+        for paths, message in (([], 'missing or ambiguous'),
+                               ([str(self.module)] * 2, 'missing or ambiguous'),
+                               ([str(self.module)], 'differs from its pin')):
+            with self.subTest(paths=paths):
+                self.module.write_bytes(b'unexpected test module')
+                self.modules.return_value = paths
+                with self.assertRaisesRegex(ValueError, message):
+                    test_extension.qualify(self.session, time.monotonic() + 10)
+                refusal = self.journal[-1]
+                self.assertEqual(refusal[0], 'test-extension-required-module-refused')
+                self.assertEqual(refusal[1]['stage'], 'before-admission')
+                self.assertEqual(refusal[1]['pin'], self.pin)
+        self.session.tool.assert_not_called()
+        self.assertNotIn('testExtensionAdmission', self.session.state)
+
+    def test_mapped_path_changes_during_admission_are_refused(self):
+        def describe(tool, args, **kwargs):
+            self.replacement()
+            return DESCRIPTION
+
+        self.session.tool.side_effect = describe
+        with self.assertRaisesRegex(ValueError, 'required module image changed'):
+            test_extension.qualify(self.session, time.monotonic() + 10)
+        self.assertEqual(self.journal[-1][1]['stage'], 'after-admission')
+        self.assertNotIn('testExtensionAdmission', self.session.state)
+
+    def test_mapped_path_changes_before_dispatch_refuse_without_invoking(self):
+        test_extension.qualify(self.session, time.monotonic() + 10)
+        self.replacement()
+
+        with self.assertRaisesRegex(ValueError, 'required module image changed'):
+            test_extension.execute(self.session, self.step, time.monotonic() + 10)
+        self.assertEqual(self.journal[-1][1]['stage'], 'before-dispatch')
+        self.assertEqual([call.args[1]['action'] for call in self.session.tool.call_args_list], ['describe'])
+        self.assertEqual(self.session.state['testExtensionAttempts'], {})
+
+    def test_module_change_after_call_retains_intent_and_refuses_replay(self):
+        test_extension.qualify(self.session, time.monotonic() + 10)
+
+        def change_module(tool, args, **kwargs):
+            if args['action'] == 'call':
+                self.module.write_bytes(b'changed by the modeled call')
+            return self.native_call(tool, args, **kwargs)
+
+        self.session.tool.side_effect = change_module
+        with self.assertRaisesRegex(ValueError, 'differs from its pin'):
+            test_extension.execute(self.session, self.step, time.monotonic() + 10)
+        self.assertEqual(self.journal[-1][1]['stage'], 'after-dispatch')
+        intent = self.session.state['testExtensionAttempts']['steps:0']
+        self.assertEqual(intent['status'], 'intent')
+        self.assertEqual(set(intent['evidence']['requiredModuleImages']), {'before'})
+        self.assertNotIn('test-extension-returned', [kind for kind, fields in self.journal])
+        with self.assertRaisesRegex(ValueError, 'already attempted'):
+            test_extension.execute(self.session, self.step, time.monotonic() + 10)
+        self.assertEqual([call.args[1]['action'] for call in self.session.tool.call_args_list],
+                         ['describe', 'describe', 'call'])

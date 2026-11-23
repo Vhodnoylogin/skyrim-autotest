@@ -37,9 +37,11 @@ def validate(configuration, scenario, extension_plan):
 
     for record in extension_plan.values():
         export = record['export']
+        source = f'test extension {record["extension"]}/{record["operation"]}'
+        for requirement in export.get('requiredModules', ()):
+            add(source, {requirement['basename']: requirement['sha256']})
         provider = export.get('providerModule')
         if provider:
-            source = f'test extension {record["extension"]}/{record["operation"]}'
             add(source, {provider['basename']: provider['sha256']})
             kind = export.get('provider')
             dependency = active_inspect.get(kind)

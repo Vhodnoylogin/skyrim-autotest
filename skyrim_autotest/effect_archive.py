@@ -170,6 +170,15 @@ def _wrapper(slot, rows, record, world, role):
                    if intent_line < line < returned_line and row['kind'] in ('tool', 'tool-error')]
     _require_endpoint((evidence, intent['evidence'], *native_rows), world, 'Effect receipt or native call')
     _require(all(row['kind'] == 'tool' for row in native_rows), 'Effect step contains a failed native call')
+    images = evidence.get('requiredModuleImages')
+    if record['export'].get('requiredModules'):
+        _require(type(images) is dict and set(images) == {'before', 'after'}
+                 and json_equal(images['before'], images['after'])
+                 and json_equal(intent['evidence'].get('requiredModuleImages'), {'before': images['before']}),
+                 'Effect required module images differ across intent and return')
+    else:
+        _require('requiredModuleImages' not in evidence and 'requiredModuleImages' not in intent['evidence'],
+                 'Effect receipt includes undeclared required module images')
     return proof, intent_line, returned_line
 
 
@@ -202,7 +211,26 @@ def _admit(admission_rows, export, state, world, before_line):
     _require(json_equal(original, {'module': image, 'session': session, 'epoch': epoch,
                                    'inputSchemaSha256': digest(export['inputSchema'])}),
              'Archived effect provider admission differs from the original registry and capabilities')
-    return original, line, row['bindings']
+    return original, line, row
+
+
+def _required_modules(records, slots, admission):
+    admitted = admission.get('requiredModuleImages', {})
+    verified = {}
+    for record, slot in zip(records, slots, strict=True):
+        pins = record['export'].get('requiredModules')
+        if not pins:
+            continue
+        images = slot['raw']['evidence']['requiredModuleImages']['before']
+        _require(type(admitted) is dict and type(images) is dict and images.keys() == {pin['basename'] for pin in pins},
+                 'Effect receipt lacks the declared required module images')
+        for pin in pins:
+            name = pin['basename']
+            image = images[name]
+            qualification_modules.require_image(name, pin['sha256'], image)
+            _require(json_equal(image, admitted.get(name)), 'Effect required module image differs from admission: ' + name)
+            verified[name] = image
+    return verified
 
 
 def _snapshot(row, export, wired, world, admitted, previous):
@@ -516,9 +544,11 @@ def verify(directory, section, index):
                  and actor_domain.form(actor['base']) == actor['base']
                  and all(json_equal(proof['actor'], actor) for proof in proofs),
                  'Effect witness actor changed across the three receipts')
-        admitted, admission_line, bindings = _admit(admission, export, state, world, extents[0][1])
+        admitted, admission_line, admitted_plan = _admit(admission, export, state, world, extents[0][1])
+        required_images = _required_modules(records, slots, admitted_plan)
         before, cursor, native_before, nonces = _reads(slots[0], groups[0], extents[0], export, admitted, world, spec, actor)
-        mutation = _mutation(slots[1], groups[1], extents[1], state['configuration'], binding, actor, invocations, bindings[binding['id']])
+        mutation = _mutation(slots[1], groups[1], extents[1], state['configuration'], binding, actor,
+                             invocations, admitted_plan['bindings'][binding['id']])
         after, _, native_after, _ = _reads(slots[2], groups[2], extents[2], export, admitted, world, spec, actor, cursor, nonces)
         before_link, mutation_link = (effect_witness._link(slot) for slot in slots[:2])
         expected = {'schemaVersion': 1, 'actor': actor, 'receiptId': slots[0]['proof']['receiptId'], 'role': 'baseline', 'value': before}
@@ -532,6 +562,8 @@ def verify(directory, section, index):
         output.update(journalSha256=sha, observations='verified', admissionLine=admission_line, mutation=mutation,
                       baselineNativeLine=native_before[0], readbackNativeLines=native_after,
                       readbackReceipt=effect_witness._link(slots[2]), effectWitness=final)
+        if required_images:
+            output['requiredModuleImages'] = required_images
         try:
             output['lifecycle'] = _lifecycle(guards, native_before[0], native_after[-1], extents[2][2], world, slots, probe_history)
         except ValueError as error:

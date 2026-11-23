@@ -104,6 +104,38 @@ bytes in `staged_plugins`. Configuration checking refuses either mismatch.
 An already installed provider is checked against its pinned image during
 owned gameplay admission.
 
+### Pin native dependencies of an export
+
+An export can include a `requiredModules` array of 1 to 16 images next to
+its `kind`. Use it when an operation relies on an exact subject or dependency DLL. For example,
+include this field in a native binding export and replace the placeholder
+with the SHA-256 of the approved build:
+
+```json
+"requiredModules": [
+  {"basename": "examplemod.dll", "sha256": "<64 lowercase hexadecimal digits>"}
+]
+```
+
+Use a lowercase DLL basename with no directory and the exact lowercase
+SHA-256. Each basename appears at most once in an export. Dependencies of
+selected operations are admitted together. If two of those operations pin
+the same basename, they must agree on the hash. A pin must also agree with
+any selected inspect provider pin and any matching DLL declared for staging
+under `SKSE/Plugins`. `config-check` reports a conflicting pin before launch.
+It lists the selected requirements in `testExtensionPlan`.
+
+The manifest declares a requirement. The operator supplies the approved
+build through the test profile or `staged_plugins`. An installed DLL can be
+used without a staging entry. After startup, admission checks that the exact
+owned game lists one loaded module with that basename and hashes the stable
+disk image at the loaded path. The executor checks the selected operation’s
+requirements again before and after its call. Keep the `requiredModuleImages` receipts
+in the original admission and step evidence. For an effect witness,
+`verify-effect` checks those receipts against the frozen requirements and the
+original admission. Papyrus signatures, inspect schemas, and test assertions
+still provide their own evidence.
+
 The example manifest and scenario are runnable inputs once that configuration
 and the installed provider have been separately prepared and admitted. This
 document does not authorize a launch or select a live platform.

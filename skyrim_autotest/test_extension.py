@@ -21,6 +21,7 @@ MAX_MANIFEST = 64 * 1024
 IDENTIFIER = re.compile(r'[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*\Z')
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}\Z')
 SHA256 = re.compile(r'[0-9a-f]{64}\Z')
+REQUIRED_DLL = re.compile(r'[a-z0-9][a-z0-9_. -]{0,91}\.dll\Z')
 
 
 def _matches(pattern, value):
@@ -75,6 +76,19 @@ def _read(pin):
     return parse_manifest(data), data
 
 
+def _validate_required_modules(pins):
+    if type(pins) is not list or not 1 <= len(pins) <= 16:
+        raise ValueError('Extension requiredModules must contain 1..16 exact DLL pins')
+    names = set()
+    for pin in pins:
+        if (type(pin) is not dict or set(pin) != {'basename', 'sha256'}
+                or not _matches(REQUIRED_DLL, pin['basename']) or not _matches(SHA256, pin['sha256'])):
+            raise ValueError('Extension requiredModules needs a lowercase DLL basename and SHA-256')
+        if pin['basename'] in names:
+            raise ValueError('Duplicate extension requiredModules basename: ' + pin['basename'])
+        names.add(pin['basename'])
+
+
 def parse_manifest(data):
     """Decode manifest bytes after the caller checks their size and SHA-256."""
     try:
@@ -94,12 +108,16 @@ def parse_manifest(data):
     for name, export in exports.items():
         if not _matches(IDENTIFIER, name) or type(export) is not dict:
             raise ValueError('Invalid extension export')
-        if export.get('kind') == 'native-binding' and set(export) == {'kind', 'binding'} and type(export['binding']) is dict:
+        route = export
+        if 'requiredModules' in export:
+            _validate_required_modules(export['requiredModules'])
+            route = {key: value for key, value in export.items() if key != 'requiredModules'}
+        if route.get('kind') == 'native-binding' and set(route) == {'kind', 'binding'} and type(route['binding']) is dict:
             continue
-        if export == {'kind': 'fixture-npc'}:
+        if route == {'kind': 'fixture-npc'}:
             continue
-        if export.get('kind') == inspect_extension.KIND:
-            inspect_extension.validate_export(export)
+        if route.get('kind') == inspect_extension.KIND:
+            inspect_extension.validate_export(route)
             continue
         raise ValueError(f'Unsupported route for extension export {name}')
     return manifest
@@ -293,6 +311,8 @@ def describe_plan(plan):
             operation.update(effect=binding['effect'], bindingId=binding['id'], bindingSha256=digest(binding))
         else:
             operation['effect'] = 'mutate'
+        if 'requiredModules' in export:
+            operation['requiredModules'] = export['requiredModules']
         key = record['extension'], record['operation']
         item = operations.setdefault(key, {**operation, 'steps': []})
         item['steps'].append(record['step'])
@@ -324,6 +344,25 @@ def archive_endpoint_evidence(directory, state):
                                     'EXTENSION_ENDPOINT_EVIDENCE', EXTENSION_ENDPOINT_EVIDENCE)
 
 
+def _required_module_images(backend, game, pins, stage, expected=None):
+    images = {}
+    for pin in pins:
+        name = pin['basename']
+        try:
+            if expected is not None and name not in expected:
+                raise ValueError(f'Extension lacks an admitted required module image: {name}')
+            image = inspect_extension._module(backend, game, pin)
+            if expected is not None and image != expected[name]:
+                raise ValueError(f'Extension required module image changed: {name}')
+        except (OSError, RuntimeError, ValueError) as error:
+            backend.s.log('test-extension-required-module-refused', stage=stage, game=game,
+                          worldGeneration=backend.s.state.get('ownedWorldGeneration'),
+                          planSha256=backend.s.state.get('testExtensionPlanSha256'), pin=pin, reason=str(error))
+            raise
+        images[name] = image
+    return images
+
+
 def qualify(session, deadline):
     """Read actual API metadata after verified world readiness, without subject actions."""
     plan = session.state.get('testExtensionPlan')
@@ -339,6 +378,8 @@ def _qualify(session, deadline, plan, port):
     backend = Backend(session, deadline)
     game, generation = _world(backend)
     exports = [record['export'] for record in plan.values()]
+    required_modules = {pin['basename']: pin for export in exports for pin in export.get('requiredModules', ())}
+    required_images = _required_module_images(backend, game, required_modules.values(), 'before-admission')
     metadata, observations = {}, {}
     needs_observer = any(export['kind'] == 'fixture-npc' or
                          (export['kind'] == 'native-binding' and (export['binding']['actorSelf'] or export['binding']['actorArgs']))
@@ -375,10 +416,13 @@ def _qualify(session, deadline, plan, port):
             verified_images[name] = inspect_extension._module(backend, game, pin)
         if verified_images[name] != observations[provider]['module']:
             raise ValueError(f'Inspect provider {provider} module changed before extension admission')
+    _required_module_images(backend, game, required_modules.values(), 'after-admission', expected=required_images)
     if _world(backend) != (game, generation):
         raise ValueError('Owned world changed during extension capability admission')
     admission = {'game': game, 'worldGeneration': generation, 'port': port, 'bindings': metadata, 'observations': observations,
                  'planSha256': session.state['testExtensionPlanSha256']}
+    if required_images:
+        admission['requiredModuleImages'] = required_images
     session.state['testExtensionAdmission'] = admission
     session.save()
     session.log('test-extension-admitted', **admission)
@@ -426,7 +470,7 @@ def _execute(session, step, deadline, port):
     if (current.get('game'), current.get('worldGeneration'), current.get('port'), current.get('planSha256')) != (
             game, generation, port, plan_hash):
         qualify(session, deadline)
-    child_deadline = bindings.child_deadline(deadline)
+        current = state['testExtensionAdmission']
     export = record['export']
     args = step['args']['request']
     evidence = {'runId': state['id'], 'scenarioSha256': state['scenarioHash'],
@@ -437,6 +481,14 @@ def _execute(session, step, deadline, port):
     attempts = state.setdefault('testExtensionAttempts', {})
     if attempt in attempts:
         raise ValueError('Extension step already attempted; never replay')
+    required = export.get('requiredModules', ())
+    if required:
+        before = _required_module_images(backend, game, required, 'before-dispatch',
+                                         expected=current.get('requiredModuleImages', {}))
+        if _world(backend) != (game, generation):
+            raise ValueError('Owned world changed before extension dispatch')
+        evidence['requiredModuleImages'] = {'before': before}
+    child_deadline = bindings.child_deadline(deadline)
     effect = record.get(effect_witness.FIELD)
     proof, baseline_provider = effect_witness.bind(session, effect, evidence) if effect else (None, None)
     if proof is not None:
@@ -504,7 +556,10 @@ def _execute(session, step, deadline, port):
         else:
             result = bindings.guarded_call(session, request, child_deadline, policy, record_invocation=True)
             effect_witness.mutation_actor(result, proof['actor'])
-    if 'sampling' not in step['args'] and _world(backend) != (game, generation):
+    if required:
+        after = _required_module_images(backend, game, required, 'after-dispatch', expected=before)
+        evidence['requiredModuleImages'] = {'before': before, 'after': after}
+    if (required or 'sampling' not in step['args']) and _world(backend) != (game, generation):
         raise ValueError('Owned world changed during extension call; never replay')
     if cursor is not None and export['responseContract'] == 'world-observer-v1':
         cursor['observerLifecycleSequence'] = inspect_extension.confirm_observer_epoch(state, cursor)
