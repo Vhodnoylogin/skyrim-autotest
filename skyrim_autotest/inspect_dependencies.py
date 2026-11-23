@@ -113,6 +113,24 @@ def probe_request(kind, declaration):
     return {'kind': kind, **declaration['probe']['args']}
 
 
+def _check_scenario_requests(state, providers):
+    from .inspect_extension import _matches
+    from .scenarios import resolve_args, uses_probe_reference
+
+    scenario = state.get('scenario', {})
+    for section in ('steps', 'postSteps'):
+        for index, step in enumerate(scenario.get(section, ())):
+            if step.get('tool') != 'inspect':
+                continue
+            args = step.get('args', {})
+            kind = args.get('kind')
+            if type(kind) is not str or kind not in providers or uses_probe_reference(args):
+                continue
+            if not _matches(providers[kind]['inputSchema'], resolve_args(args, state)):
+                raise ValueError(f'Inspect dependency {kind} request violates its pinned schema '
+                                 f'at {section}[{index}] ({step["name"]})')
+
+
 def require_probe(kind, declaration, observed):
     from .scenarios import field, json_equal
 
@@ -161,6 +179,7 @@ def _ensure(session, deadline, dependencies):
     session.log('inspect-dependency-admission-started', context=context)
     registry = backend.call('inspect', {'kind': 'extensions'})
     providers, modules = registry_proof(dependencies, registry)
+    _check_scenario_requests(state, providers)
 
     pinned_images = _images(backend, game, modules)
     for kind, declaration in dependencies.items():

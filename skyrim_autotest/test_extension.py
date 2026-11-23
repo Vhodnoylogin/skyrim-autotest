@@ -367,6 +367,14 @@ def _qualify(session, deadline, plan, port):
         if entry['script'] not in descriptions:
             descriptions[entry['script']] = backend.call('papyrus', {'action': 'describe', 'script': entry['script']})
         metadata[entry['id']] = bindings.validate_metadata(entry, descriptions[entry['script']])
+    verified_images = {}
+    for provider, export in inspect_providers.items():
+        pin = export['providerModule']
+        name = pin['basename'].casefold()
+        if name not in verified_images:
+            verified_images[name] = inspect_extension._module(backend, game, pin)
+        if verified_images[name] != observations[provider]['module']:
+            raise ValueError(f'Inspect provider {provider} module changed before extension admission')
     if _world(backend) != (game, generation):
         raise ValueError('Owned world changed during extension capability admission')
     admission = {'game': game, 'worldGeneration': generation, 'port': port, 'bindings': metadata, 'observations': observations,

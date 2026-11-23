@@ -56,9 +56,11 @@ the version and the capabilities reply on the owned endpoint. It enumerates
 the current process's loaded modules and hashes the unique provider DLL's
 stable disk image. This evidence identifies the loaded path and selected file.
 It cannot attest loaded memory bytes or prove who registered an inspect key.
-Use a reviewed provider build. The executor checks the exact process, world
-generation and module around the snapshot and retains their evidence with the
-step, scenario and manifest identity.
+Use a reviewed provider build. The executor compares the selected module
+before and after reading capabilities, then rechecks the admitted extension
+images before committing combined qualification. It also checks the exact
+process, world generation and module around the snapshot and retains their
+evidence with the step, scenario and manifest identity.
 
 ## Response contracts
 
@@ -168,7 +170,9 @@ can declare `inspect_dependencies` in the attempt configuration. Use the same
 kind as the raw step and pin the exact `inputSchema` JSON from `inspect`
 `kind:extensions`. Hash its UTF-8 encoding with sorted keys, compact separators,
 and non-ASCII characters preserved. A selected scenario must use each declared
-kind. A scenario with `requireEngineHit:true` uses the same DevBench DLL hash
+kind. If the scenario uses the same registered kind through an ABI export,
+both declarations must pin the same schema. A scenario with
+`requireEngineHit:true` uses the same DevBench DLL hash
 for the event witness and all declared inspect dependencies.
 
 For each kind, provide the `inputSchemaSha256`, a `modules` object from DLL
@@ -181,7 +185,11 @@ requested actor has accumulated mod state.
 
 The executor checks the registry, module pins and probe after common gameplay
 readiness and before any scenario steps. The registry entry must explicitly
-declare `readOnly:true`. The admission is scoped to the exact process, endpoint,
+declare `readOnly:true`. At that point it also checks each planned request to
+the pinned provider whose arguments are already available, including references
+to the run ID. A request using the future `probeObject` is checked with the
+actual value at dispatch. A mismatch reports the section and zero-based step
+index. The admission is scoped to the exact process, endpoint,
 owned world generation and configuration. A new game process or a completed
 owned world transition requires new admission. Each declared raw read checks
 its arguments against the schema and verifies the native world event stream

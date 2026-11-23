@@ -475,6 +475,39 @@ class TestExtensionTests(unittest.TestCase):
             (self.directory / 'state.json').write_text(json.dumps(session.state), encoding='utf-8')
             self.write_effect_journal(self.rows)
 
+    def test_no_fixture_when_provider_image_changes_during_later_native_metadata(self):
+        export = self.effect_fixture()
+        session = self.session(*self.prepare())
+        registry = {'extensions': [
+            {'kind': 'world_observer', 'descriptor': {'readOnly': True, 'inputSchema': {'properties': {
+                'kind': {'const': 'world_observer'}, 'refs': {'type': 'array', 'maxItems': 16}}}}},
+            {'kind': export['provider'], 'descriptor': {'readOnly': True, 'inputSchema': export['inputSchema']}},
+        ]}
+        capability = {**owned_capabilities(), 'schemaVersion': 2, 'contract': 'owned-snapshot-v2'}
+        description = {'name': 'SyntheticQuestNative', 'globalFunctions': [
+            {'name': 'ChangeQuantity', 'params': [{'type': 'Actor'}], 'returnType': 'None', 'native': True}]}
+        image = {**IMAGE, 'path': r'C:\Synthetic\ExampleState.dll'}
+        live_image = copy.deepcopy(image)
+
+        def tool(name, request, **options):
+            if name == 'papyrus':
+                live_image['path'] = r'C:\Replacement\ExampleState.dll'
+                return description
+            return capability if request.get('action') == 'capabilities' else registry
+
+        session.tool.side_effect = tool
+        with (patch.object(Backend, 'guard_world'), patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(inspect_extension, '_module', side_effect=lambda *args: copy.deepcopy(live_image)),
+              patch.object(test_extension.fixture_actors, '_qualify'),
+              patch.object(test_extension.fixture_actors, 'create',
+                           side_effect=AssertionError('Fixture mutation dispatched before provider verification')) as create):
+            with self.assertRaisesRegex(ValueError, 'module changed'):
+                test_extension.qualify(session, time.monotonic() + 5)
+                scenarios.execute(session, self.scenario)
+            create.assert_not_called()
+        self.assertNotIn('testExtensionAdmission', session.state)
+        self.assertNotIn('testExtensionAttempts', session.state)
+
     def write_effect_journal(self, rows):
         with (self.directory / 'steps.jsonl').open('w', encoding='utf-8') as stream:
             for kind, data, scope in rows:

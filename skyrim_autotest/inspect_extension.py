@@ -246,6 +246,8 @@ def admit(backend, export, game, registry, requests, *, required_capabilities=No
     image = _module(backend, game, export['providerModule'])
     capabilities = backend.call('inspect', {'kind': export['provider'], 'action': 'capabilities'})
     token, epoch = require_capabilities(export, capabilities, game, requests)
+    if _module(backend, game, export['providerModule']) != image:
+        raise ValueError('Inspect provider module changed during capabilities')
     admission = {'module': image, 'session': token, 'epoch': epoch,
                  'inputSchemaSha256': digest(export['inputSchema'])}
     if required_capabilities:

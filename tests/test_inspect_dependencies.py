@@ -201,6 +201,38 @@ class InspectDependencyTests(unittest.TestCase):
         mutate.assert_not_called()
         self.assertEqual(self.events, [{'kind': 'extensions'}])
 
+    def test_scenario_refuses_incompatible_later_read_before_an_earlier_mutation(self):
+        ordered = scenario()
+        ordered['steps'][0]['args']['readGlobals'] = 'false'
+        ordered['steps'].insert(0, {'name': 'spawn', 'tool': 'platform', 'observe': True, 'args': {
+            'operation': 'object.perform', 'request': {'domain': 'se-gameplay', 'action': 'create-combat-fixture',
+                'actorTag': 'target', 'base': {'plugin': 'Skyrim.esm', 'localId': '013475'},
+                'distanceGameUnits': 80}}})
+        scenarios.validate(ordered)
+        self.session.state['scenario'] = ordered
+        with patch.object(scenarios, 'scenario_platform_call') as mutate:
+            with self.assertRaisesRegex(runner.Blocked, r'violates its pinned schema at steps\[1\] \(read-actor\)'):
+                scenarios.execute(self.session, ordered)
+        mutate.assert_not_called()
+        self.assertEqual(self.events, [{'kind': 'extensions'}])
+        self.assertNotIn('inspectDependencyAdmission', self.session.state)
+
+    def test_admission_resolves_run_id_and_defers_the_future_probe_reference(self):
+        ordered = scenario()
+        known, deferred = (copy.deepcopy(ordered['steps'][0]) for _ in range(2))
+        known['args']['actorFormId'] = {'$state': 'id'}
+        deferred['args']['actorFormId'] = {'$state': 'probeObject'}
+        ordered['steps'] = [known, {'name': 'Unconfigured inspect', 'tool': 'inspect', 'observe': True}, deferred]
+        self.session.state['scenario'] = ordered
+        inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.events, [{'kind': 'extensions'}, {'kind': PROVIDER, **REQUEST}])
+        state = self.session.state
+        state['probeObject'] = '0xFF000001'
+        args = scenarios.resolve_args(deferred['args'], state)
+        inspect_dependencies.validate_request(self.session, args)
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            inspect_dependencies.validate_request(self.session, {**args, 'actorFormId': {'unexpected': 'object'}})
+
     def test_probe_boolean_is_not_satisfied_by_a_number(self):
         self.probe_reply['status']['available'] = 1
         with self.assertRaises((ValueError, RuntimeError)):

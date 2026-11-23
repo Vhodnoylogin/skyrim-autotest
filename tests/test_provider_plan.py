@@ -11,8 +11,9 @@ import unittest
 from unittest.mock import patch
 
 from skyrim_autotest import cli, config, provider_plan, runner
+from skyrim_autotest.restart_budget import digest
 from test_inspect_dependencies import PROVIDER, REQUEST, declaration
-from test_inspect_extension import owned_export
+from test_inspect_extension import input_schema, owned_export
 
 
 def platform_step(operation, domain=None, **fields):
@@ -125,3 +126,51 @@ class ProviderPlanTests(unittest.TestCase):
             preflight.assert_not_called()
             receipt_path, = (folder / 'runtime/admission-receipts').glob('*.json')
             self.assertEqual(json.loads(receipt_path.read_bytes())['stage'], 'provider_plan')
+
+    def test_config_check_requires_one_registry_schema_for_raw_and_extension_reads(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            export = owned_export()
+            kind = export['provider']
+            schema = export['inputSchema']
+            changed_schema = input_schema(kind)
+            changed_schema['properties']['timeoutMs']['maximum'] = 2500
+            manifest = folder / 'manifest.json'
+            manifest.write_text(json.dumps({'abiVersion': 1, 'id': 'engine.reader', 'version': '1.0.0',
+                                           'editions': ['se'], 'exports': {'read': export}}), encoding='utf-8')
+            image = export['providerModule']
+            config_file = folder / 'config.json'
+            scenario_file = folder / 'scenario.json'
+            cases = [
+                (kind, changed_schema, 2),
+                (kind, schema, 0),
+                (PROVIDER, input_schema(PROVIDER), 0),
+            ]
+            for raw_kind, raw_schema, expected in cases:
+                with self.subTest(raw_kind=raw_kind, expected=expected):
+                    cfg = {**config.template('se'), 'runtime': str(folder / 'runtime'), 'inspect_dependencies': {
+                        raw_kind: {'inputSchemaSha256': digest(raw_schema),
+                                   'modules': {'DevBench.dll': 'b' * 64, image['basename']: image['sha256']},
+                                   'probe': {'args': {'action': 'capabilities'}, 'equals': {'readOnly': True}}},
+                    }, 'test_extensions': [{'path': str(manifest),
+                                            'sha256': hashlib.sha256(manifest.read_bytes()).hexdigest()}]}
+                    scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [
+                        {'name': 'Read raw provider', 'tool': 'inspect',
+                         'args': {'kind': raw_kind, 'action': 'capabilities'},
+                         'assert': [{'path': 'readOnly', 'equals': True}]},
+                        {'name': 'Read extension', 'tool': 'test-extension', 'observe': True,
+                         'args': {'extension': 'engine.reader', 'version': '1.0.0', 'operation': 'read', 'request': {}}}]}
+                    config_file.write_text(json.dumps(cfg), encoding='utf-8')
+                    scenario_file.write_text(json.dumps(scenario), encoding='utf-8')
+                    with (patch.object(config.P, 'value', config.P.snapshot()),
+                          patch.object(runner, 'ROOT', runner.ROOT), patch.object(runner, 'RUNS', runner.RUNS),
+                          redirect_stdout(io.StringIO()) as stdout):
+                        status = cli.main(['--config', str(config_file), 'config-check', '--scenario', str(scenario_file)])
+                    self.assertEqual(status, expected, stdout.getvalue())
+                    reply = json.loads(stdout.getvalue())
+                    if status == 0:
+                        self.assertTrue(reply['scenarioValid'])
+                        self.assertEqual(reply['extensionSteps'], 1)
+                    else:
+                        self.assertIn(f'Conflicting inspect registry schema pins for {kind}', reply['reason'])
+                        self.assertIn('test extension engine.reader/read', reply['reason'])

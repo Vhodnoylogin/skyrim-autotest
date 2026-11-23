@@ -2,6 +2,8 @@
 
 from pathlib import PureWindowsPath
 
+from .restart_budget import digest
+
 
 _PLUGIN_ROOT = PureWindowsPath('SKSE/Plugins')
 
@@ -28,15 +30,21 @@ def validate(configuration, scenario, extension_plan):
 
     inspect_kinds = {args['kind'] for step in steps if step['tool'] == 'inspect'
                      and type((args := step.get('args', {})).get('kind')) is str}
-    for kind, dependency in configuration.get('inspect_dependencies', {}).items():
-        if kind in inspect_kinds:
-            add(f'inspect dependency {kind}', dependency['modules'])
+    active_inspect = {kind: dependency for kind, dependency in configuration.get('inspect_dependencies', {}).items()
+                      if kind in inspect_kinds}
+    for kind, dependency in active_inspect.items():
+        add(f'inspect dependency {kind}', dependency['modules'])
 
     for record in extension_plan.values():
-        provider = record['export'].get('providerModule')
+        export = record['export']
+        provider = export.get('providerModule')
         if provider:
-            add(f'test extension {record["extension"]}/{record["operation"]}',
-                {provider['basename']: provider['sha256']})
+            source = f'test extension {record["extension"]}/{record["operation"]}'
+            add(source, {provider['basename']: provider['sha256']})
+            kind = export.get('provider')
+            dependency = active_inspect.get(kind)
+            if dependency and digest(export['inputSchema']) != dependency['inputSchemaSha256']:
+                raise ValueError(f'Conflicting inspect registry schema pins for {kind}: inspect dependency {kind} and {source}')
 
     edition = configuration.get('game_edition', 'vr')
     if edition == 'se':

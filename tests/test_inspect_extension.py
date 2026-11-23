@@ -742,6 +742,28 @@ class InspectExtensionTests(unittest.TestCase):
             self.run_scenario(session)
         self.assertEqual(session.tool.call_count, 2)
 
+    def test_provider_image_cannot_change_while_capabilities_are_read(self):
+        self.use_owned()
+        session = self.prepare_session()
+        plain_tool = session.tool.side_effect
+        paths = list(self.module_paths)
+
+        def tool(name, request, **options):
+            response = plain_tool(name, request, **options)
+            if request.get('action') == 'capabilities':
+                paths.clear()
+            return response
+
+        session.tool.side_effect = tool
+        with (patch.object(Backend, 'guard_world'),
+              patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(inspect_extension.native, 'modules', return_value=paths),
+              patch.object(inspect_extension, '_hash_image', return_value=self.image)):
+            with self.assertRaisesRegex(ValueError, 'module'):
+                test_extension.qualify(session, time.monotonic() + 5)
+        self.assertEqual(session.tool.call_count, 2)
+        self.assertNotIn('testExtensionAdmission', session.state)
+
     def test_world_observer_physics_cannot_be_exported_as_readonly_snapshot(self):
         self.export['inputs'].append('physics')
         self.export['inputSchema']['properties']['physics'] = {
