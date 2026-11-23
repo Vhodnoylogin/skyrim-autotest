@@ -11,13 +11,13 @@ identify the exact animation state in that render pass.
 
 ## Prepare the DevBench host
 
-Apply the following recipe to the official [pinned DevBench 1.36 source](devbench-136-arraydecode.md)
-in an external working tree. If using other compatible recipes, each must
-preserve the pinned `src/Capture.cpp` before applying this one.
+Apply the recipe to the official [pinned DevBench 1.39 source](devbench-139.md)
+in an external working tree after staging the SE combined recipe. Keep that
+recipe's input `src/Capture.cpp` identical to the pinned official blob.
 
 ```powershell
-python tools/apply_devbench_136_capture_events.py --source '<build>/source'
-python tools/apply_devbench_136_capture_events.py --source '<build>/source' --apply
+python tools/apply_devbench_136_capture_events.py --source '<build>/source' --devbench-version 1.39.0
+python tools/apply_devbench_136_capture_events.py --source '<build>/source' --devbench-version 1.39.0 --apply
 ```
 
 Build the host with the pinned toolchain and pin the output DLL in the SE
@@ -27,6 +27,9 @@ the writer closes the output and requires both the event and the closed file.
 DevBench's normal capture polling and native screenshot behavior remain
 available to their existing callers. Autotest checks the strict property in the
 actual DevBench schema before starting photo actions.
+
+Historical compositions using [DevBench 1.36](devbench-136-arraydecode.md)
+can use the same recipe with `--devbench-version 1.36.0`, which is its default.
 
 ## Acquire an SE renderer candidate
 

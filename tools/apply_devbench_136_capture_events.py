@@ -1,4 +1,4 @@
-"""Stage opt-in capture-event custody in an external DevBench 1.36 checkout.
+"""Stage opt-in capture-event custody in a pinned external DevBench checkout.
 
 Default is read-only review. --apply changes one external translation unit.
 The renderer provider and game's installed files are separate from this recipe.
@@ -151,7 +151,8 @@ def transform(original):
     return safety.original_eol(text, original)
 
 
-def prepare(path):
+def prepare(path, version='1.36.0'):
+    commit, _ = safety.RELEASES[version]
     source = safety.external_source(path)
 
     def git(directory, *args):
@@ -162,7 +163,7 @@ def prepare(path):
         raise ValueError('Provide the independent disposable DevBench checkout root')
     if git(source, 'remote', 'get-url', 'origin').decode().strip() != 'https://github.com/alandtse/devbench.git':
         raise ValueError('Unexpected official DevBench remote')
-    for relative, expected in {'.': safety.DEV_BENCH, **safety.SUBMODULES}.items():
+    for relative, expected in {'.': commit, **safety.SUBMODULES}.items():
         if git(source / relative, 'rev-parse', 'HEAD').decode().strip() != expected:
             raise ValueError('Exact pinned source commit required: ' + relative)
     target = source / CAPTURE
@@ -171,9 +172,9 @@ def prepare(path):
         raise ValueError('Unsafe capture staging path or staging receipt already exists')
     original = target.read_bytes()
     output = transform(original)
-    if safety.canonical(original) != git(source, 'show', f'{safety.DEV_BENCH}:{CAPTURE}'):
+    if safety.canonical(original) != git(source, 'show', f'{commit}:{CAPTURE}'):
         raise ValueError('Capture.cpp differs from its pinned Git blob')
-    result = {'schemaVersion': 1, 'source': str(source), 'devBenchCommit': safety.DEV_BENCH,
+    result = {'schemaVersion': 1, 'source': str(source), 'devBenchCommit': commit, 'devBenchVersion': version,
               'submodules': safety.SUBMODULES, 'wireCapability': 'requireProviderEvent',
               'gameValidated': False, 'installedFilesChanged': False, 'buildPerformed': False,
               'beforeSha256': {CAPTURE: safety.digest(original)}, 'stagedSha256': {CAPTURE: safety.digest(output)}}
@@ -183,9 +184,10 @@ def prepare(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--devbench-version', choices=safety.RELEASES, default='1.36.0')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
-    plan = prepare(args.source)
+    plan = prepare(args.source, args.devbench_version)
     if args.apply:
         result = stage(plan)
     else:

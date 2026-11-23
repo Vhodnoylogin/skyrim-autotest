@@ -1,6 +1,6 @@
 # DevBench 1.39.0 candidates for SE and VR
 
-Build two host compositions from the same official release. VR uses the
+Build the base host compositions from the same official release. VR uses the
 CommonLib TypeInfo repair with the official DevBench tools. SE adds the common
 inventory, native input, hit witness, persistent NPC and localized Papyrus
 reading from the [combined SE recipe](devbench-136-se-combined.md). The same
@@ -49,6 +49,22 @@ If Xmake 3.1.1 requires the previously observed key migration on Windows x64,
 review the exact change to the suffixes `31fecfc4 → f56260b5` and
 `9c36f0a9 → 09c8c173`. Keep the official lock and record the before/after
 digests. The dependency versions and repository commits must remain the same.
+
+## Optional SE capture composition
+
+For an order that needs a renderer-verified original PNG, apply the capture
+overlay after the SE combined recipe in its dedicated build checkout. It
+changes `src/Capture.cpp` and verifies its exact upstream blob. Keep the base
+SE DLL and the strict capture DLL as separate artifacts.
+
+```powershell
+python tools/apply_devbench_136_capture_events.py --source '<build>/source' --devbench-version 1.39.0
+python tools/apply_devbench_136_capture_events.py --source '<build>/source' --devbench-version 1.39.0 --apply
+```
+
+Build and pin the resulting host. The renderer, its capture provider and
+the winning configuration need their own pins and a separately qualified
+profile. See [strict original capture](photography-se-capture.md).
 
 ## Prepare exact operator configurations
 
