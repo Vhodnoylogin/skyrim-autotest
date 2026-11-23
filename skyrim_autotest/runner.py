@@ -238,6 +238,20 @@ def verify_staged_sources(entries):
     return len(entries)
 
 
+def staged_destination(overwrite, destination):
+    target = (overwrite / destination).resolve()
+    if not target.is_relative_to(overwrite.resolve()):
+        raise Blocked('Staged plugin destination escapes overwrite')
+    return target
+
+
+def checked_payload(source, expected, reason):
+    raw = Path(source).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise Blocked(f'{reason}: {source}')
+    return raw
+
+
 def preflight(profile, restart_idle_mo2=False, *, qualification=False):
     from . import profile_inputs
     from .editions import target
@@ -909,11 +923,19 @@ class Session:
     def setup(self):
         # Missing/stale acquisition inputs must fail before profiles, plugins,
         # Root Builder or the stock SteamVR driver can be changed.
+        from . import profile_inputs
         from .editions import target
         vr = target(P.snapshot())['edition'] == 'vr'
         manifest = verified_driver_build() if vr and self.state['driverBackend'] == 'file' else None
         self.phase('snapshot', 180)
         info = self.state['preflight']
+        source_profile = P.profiles / info['profile']
+        order_pins = info.get('profileHashes')
+        source_order = profile_inputs.pinned_order_documents(source_profile, order_pins)
+        order_evidence = {'sourceProfile': str(source_profile), 'files': dict(order_pins)}
+        self.state['profileOrderInputs'] = order_evidence
+        self.save()
+        self.log('profile-order-source-verified', **order_evidence)
         reuse_profile = P.value.get('reuse_test_profile', False)
         if not reuse_profile and info.get('idleMO2'):
             self.state['reopenMO2'] = True
@@ -927,6 +949,7 @@ class Session:
                 self.state['reopenMO2'] = False
                 self.save()
                 raise Blocked('Idle MO2 did not close gracefully; refusing to force it')
+            profile_inputs.pinned_order_documents(source_profile, order_pins)
         if self.state.get('scenario', {}).get('requireSaveCustody') is True:
             from .save_protection import begin as capture_original_saves
             capture_original_saves(self)
@@ -935,14 +958,13 @@ class Session:
             self.state['borrowedMO2'] = info['idleMO2']
             self.save()
             self.bridge_profile(info['originalBridgeProfile'])
+            profile_inputs.pinned_order_documents(source_profile, order_pins)
         if info.get('rootBuilder'):
             from . import root_builder
-            fresh_contract = root_builder.preflight(P.snapshot(), P.profiles / info['profile'])
-            if (fresh_contract != info['rootBuilder'] or
-                    any(not (P.profiles / info['profile'] / name).is_file() or
-                        sha(P.profiles / info['profile'] / name) != digest
-                        for name, digest in info['profileHashes'].items())):
+            fresh_contract = root_builder.preflight(P.snapshot(), source_profile)
+            if fresh_contract != info['rootBuilder']:
                 raise Blocked('Root Builder or source profile changed while closing idle MO2; a new plan is required')
+            profile_inputs.pinned_order_documents(source_profile, order_pins)
             root_builder.prepare(self, info['rootBuilder'])
         if info.get('rootBuilderPassive'):
             from . import root_builder_passive
@@ -987,12 +1009,8 @@ class Session:
             self.snapshot(path)
         for plugin in P.staged_plugins:
             source = Path(plugin['source'])
-            target = (P.overwrite / plugin['destination']).resolve()
-            if not target.is_relative_to(P.overwrite.resolve()):
-                raise Blocked('Staged plugin destination escapes overwrite')
-            if sha(source) != plugin['sha256']:
-                raise Blocked('Staged plugin hash mismatch: ' + str(source))
-            self.write(target, source.read_bytes())
+            target = staged_destination(P.overwrite, plugin['destination'])
+            self.write(target, checked_payload(source, plugin['sha256'], 'Staged plugin hash mismatch'))
             self.state.setdefault('stagedPlugins', []).append({'destination': str(target), 'sha256': plugin['sha256']})
             self.save()
         for path, digest in info.get('configHashes', {}).items():
@@ -1010,14 +1028,14 @@ class Session:
         # Isolated profile: never load or autosave over the owner's original saves.
         if self.state.get('borrowedMO2'):
             from . import profile_cache
-            key, profile_name = profile_cache.identity(P.profiles / info['profile'], P.profiles)
+            key, profile_name = profile_cache.identity(source_profile, P.profiles, order_snapshot=source_order)
             self.state['reusableProfile'] = {'key': key, 'name': profile_name}
             self.state['testProfile'] = str(P.profiles / profile_name)
             self.state['testProfileName'] = profile_name
             self.save()
             test_profile, reused = profile_cache.acquire(ROOT, P.profiles, key, profile_name,
                                                         self.state['id'], atomic_json)
-            profile_cache.reset(test_profile, P.profiles / info['profile'], self.dir / 'previous-profile')
+            profile_cache.reset(test_profile, source_profile, self.dir / 'previous-profile', order_snapshot=source_order)
             self.log('reusable-profile-prepared', profile=profile_name, reused=reused)
         else:
             profile_name = 'Autotest-' + self.state['id']
@@ -1029,9 +1047,11 @@ class Session:
             self.save()
             test_profile.mkdir()
             (test_profile / 'saves').mkdir()
-            for file in (P.profiles / info['profile']).iterdir():
-                if file.is_file():
-                    shutil.copy2(file, test_profile / file.name)
+            profile_inputs.copy_profile_files(source_profile, test_profile, order_snapshot=source_order)
+        profile_inputs.pinned_order_documents(test_profile, order_pins)
+        order_evidence['verifiedCopyBeforePreparation'] = str(test_profile)
+        self.save()
+        self.log('profile-order-copy-verified', **order_evidence)
         settings_file = test_profile / 'settings.ini'
         settings_text = settings_file.read_text(encoding='utf-8-sig') if settings_file.exists() else '[General]\n'
         for key in ('LocalSaves', 'LocalSettings'):
@@ -1061,14 +1081,13 @@ class Session:
             self.log('owned-save-directory-prepared', directory=self.state['ownedSaveDirectory'])
         fixture = self.state['scenario'].get('fixture')
         if fixture:
-            stem = fixture['saveStem']
-            if Path(stem).name != stem or '/' in stem or '\\' in stem:
-                raise Blocked('Invalid fixture save name')
-            for ext in ('ess', 'skse'):
-                source = (P.fixture_dir or P.profiles / info['profile'] / 'saves') / f'{stem}.{ext}'
-                if sha(source) != fixture[ext + 'Sha256']:
-                    raise Blocked('Save fixture hash mismatch: ' + ext)
-                shutil.copy2(source, test_profile / 'saves' / source.name)
+            from .fixture_files import stage
+
+            source = P.fixture_dir or P.profiles / info['profile'] / 'saves'
+            try:
+                stage(source, test_profile / 'saves', fixture['saveStem'], fixture)
+            except ValueError as error:
+                raise Blocked(str(error)) from error
             self.state['fixture'] = fixture
             self.save()
         if P.value.get('allow_owned_save_load') is True:
@@ -1080,7 +1099,7 @@ class Session:
         modlist.write_text(text, encoding='utf-8')
         if P.value.get('copied_profile_mods') is not None:
             from .copied_profile import apply as apply_copied_profile
-            apply_copied_profile(self, P.snapshot())
+            apply_copied_profile(self, P.snapshot(), source_order=source_order)
         prefs = test_profile / 'SkyrimPrefs.ini'
         if prefs.exists():
             text = prefs.read_text(encoding='utf-8-sig')
@@ -1109,7 +1128,8 @@ class Session:
         runtime = Path(info['runtime'])
         driver = runtime / 'drivers/null'
         # Disable autobuild's redirect case: registered SKSE is already game-root based.
-        self.write(P.game / 'openvr_api.dll', Path(info['stockOpenVR']).read_bytes())
+        self.write(P.game / 'openvr_api.dll',
+                   checked_payload(info['stockOpenVR'], info['stockOpenVRHash'], 'Stock OpenVR hash mismatch'))
         with zipfile.ZipFile(dep) as archive:
             binary = archive.read('null/bin/win64/driver_null.dll')
             if hashlib.sha256(binary).hexdigest() != DRIVER_DLL_HASH:
@@ -1125,7 +1145,8 @@ class Session:
             build = ROOT / 'dependencies/driver-build'
             if verified_driver_build() != manifest:
                 raise Blocked('External driver adapter changed during setup')
-            self.write(driver / 'bin/win64/driver_null.dll', (build / 'driver_null.dll').read_bytes())
+            self.write(driver / 'bin/win64/driver_null.dll',
+                       checked_payload(build / 'driver_null.dll', manifest['dllSha256'], 'VR driver adapter hash mismatch'))
             signature = driver / 'bin/win64/driver_null.dll.sig'
             if signature.exists():
                 signature.unlink()
@@ -1151,6 +1172,36 @@ class Session:
             self.write(actions / f'{name}_position_changes.txt', xyz)
             self.write(actions / f'{name}_rotation_changes.txt', '0 0 0')
         self.log('configured', driverHash=DRIVER_DLL_HASH, stockOpenVRHash=info['stockOpenVRHash'], profile=profile_name)
+
+    def verify_prepared_inputs(self):
+        configuration = self.state['configuration']
+        plugins = configuration.get('staged_plugins', [])
+        expected = []
+        if plugins:
+            overwrite = Path(configuration['overwrite'])
+            expected = [{'destination': str(staged_destination(overwrite, plugin['destination'])),
+                         'sha256': plugin['sha256']} for plugin in plugins]
+            if self.state.get('stagedPlugins') != expected:
+                raise Blocked('Prepared plugin destinations differ from the approved staging plan')
+            for plugin in expected:
+                target = Path(plugin['destination'])
+                if not target.is_file() or sha(target) != plugin['sha256']:
+                    raise Blocked('Prepared plugin differs at SKSE dispatch: ' + str(target))
+        fixture = self.state.get('scenario', {}).get('fixture')
+        if fixture:
+            from .fixture_files import verify
+
+            if self.state.get('fixture') != fixture:
+                raise Blocked('Owned save fixture was not prepared for this scenario')
+            try:
+                verify(Path(self.state['testProfile']) / 'saves', fixture['saveStem'], fixture)
+            except (OSError, ValueError) as error:
+                raise Blocked('Prepared save fixture failed SKSE dispatch verification: ' + str(error)) from error
+        if plugins or fixture:
+            proof = {'stagedPlugins': expected, 'fixture': fixture}
+            self.state['preparedInputsAtDispatch'] = proof
+            self.save()
+            self.log('prepared-inputs-verified', **proof)
 
     def launch(self):
         from . import devbench_startup, launch_lineage, launch_receipts
@@ -1242,10 +1293,12 @@ class Session:
 
         if startup:
             try:
-                launch = startup.dispatch(send_launch, P.game, correlation=correlation)
+                launch = startup.dispatch(send_launch, P.game, correlation=correlation,
+                                          verify_payload=self.verify_prepared_inputs)
             except vr_startup.Refused as error:
                 raise Blocked('SteamVR startup admission: ' + str(error)) from error
         else:
+            self.verify_prepared_inputs()
             with self.lock:
                 at = time.time()
                 dispatch = {'at': at, 'outcome': 'unknown', 'correlation': correlation}
@@ -1753,7 +1806,8 @@ class Session:
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
             'seInventoryActions', 'vrDriverQualification', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
-            'admissionId', 'dispatchInputs', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody')
+            'admissionId', 'dispatchInputs', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody',
+            'preparedInputsAtDispatch', 'profileOrderInputs')
             if key in self.state)
         if outcomes is not None:
             result['outcomes'] = outcomes

@@ -86,3 +86,24 @@ class CopiedProfileReductionTests(unittest.TestCase):
             self.assertEqual({name: (target / name).read_bytes() for name in SOURCE}, REDUCED)
             self.assertEqual({Path(row['path']).name: row['afterSha256'] for row in record['files']},
                              preview(SOURCE, POLICY)['projectedHashes'])
+
+    def test_owned_reduction_rejects_source_drift_even_if_a_copy_matches_the_drift(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, target = root / 'Source', root / 'Autotest-proof'
+            changed = {**SOURCE, 'loadorder.txt': SOURCE['loadorder.txt'].replace(
+                b'Alternate.esp\r\nUnselected.esp\r\nSkyUI_SE.esp\r\n',
+                b'SkyUI_SE.esp\r\nUnselected.esp\r\nAlternate.esp\r\n')}
+            self.assertNotEqual(changed, SOURCE)
+            for folder in (source, target):
+                folder.mkdir()
+                for name, raw in changed.items():
+                    (folder / name).write_bytes(raw)
+            session = SimpleNamespace(state={'id': 'proof', 'testProfileName': target.name,
+                                             'testProfile': str(target), 'preflight': {'profile': source.name}},
+                                      save=Mock(), log=Mock())
+            configuration = {'game_edition': 'se', 'profiles': str(root), 'copied_profile_mods': POLICY}
+            with self.assertRaisesRegex(ValueError, 'differs from preflight before composition'):
+                apply(session, configuration, source_order=SOURCE)
+            self.assertEqual({name: (target / name).read_bytes() for name in SOURCE}, changed)
+            session.save.assert_not_called()

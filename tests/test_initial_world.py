@@ -1,12 +1,14 @@
 """Initial native world continuity must work without spawning a probe or reloading."""
+from contextlib import contextmanager
 from hashlib import sha256
+import os
 from pathlib import Path
 import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import bootstrap, platform, runner
+from skyrim_autotest import bootstrap, fixture_files, platform, runner
 from skyrim_autotest.initial_world import InitialWorld
 
 
@@ -16,6 +18,16 @@ MENUS = dict(messageBoxOpen=False, openMenus=[], menuStates=[])
 
 def event(seq, name):
     return dict(seq=seq, topic='lifecycle', data=dict(event=name))
+
+
+def fixture_at(profile):
+    fixture = {'saveStem': 'pinned'}
+    saves = profile / 'saves'
+    saves.mkdir()
+    for extension, content in (('ess', b'TESV_SAVEGAME baseline'), ('skse', b'SKSE baseline')):
+        (saves / ('pinned.' + extension)).write_bytes(content)
+        fixture[extension + 'Sha256'] = sha256(content).hexdigest()
+    return fixture
 
 
 class Session:
@@ -30,9 +42,64 @@ class Session:
         self.wait_task_queue = Mock()
 
 
+class FixtureFilesTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.source, self.destination = (Path(folder) / name for name in ('fixture', 'saves'))
+        for path in (self.source, self.destination):
+            path.mkdir()
+        self.contents = {'ess': b'TESV_SAVEGAME original fixture', 'skse': b'SKSE original fixture'}
+        self.fixture = {'saveStem': 'pinned'}
+        for extension, contents in self.contents.items():
+            path = self.source / ('pinned.' + extension)
+            path.write_bytes(contents)
+            os.utime(path, (1700000000, 1700000000))
+            self.fixture[extension + 'Sha256'] = sha256(contents).hexdigest()
+
+    def test_the_bytes_publish_from_the_verified_stream_even_if_the_source_is_replaced(self):
+        path = self.source / 'pinned.ess'
+        original_open = Path.open
+
+        @contextmanager
+        def replace_after_read(*args, **kwargs):
+            with original_open(path, *args, **kwargs) as stream:
+                yield stream
+            path.write_bytes(b'different ESS')
+
+        def open_fixture(source, mode='r', *args, **kwargs):
+            if source == path and mode == 'rb':
+                return replace_after_read(mode, *args, **kwargs)
+            return original_open(source, mode, *args, **kwargs)
+
+        with patch.object(Path, 'open', open_fixture), patch.object(fixture_files, '_CHUNK_SIZE', 3):
+            fixture_files.stage(self.source, self.destination, 'pinned', self.fixture)
+        self.assertEqual(path.read_bytes(), b'different ESS')
+        self.assertEqual(sorted(p.name for p in self.destination.iterdir()), ['pinned.ess', 'pinned.skse'])
+        for extension, contents in self.contents.items():
+            staged = self.destination / ('pinned.' + extension)
+            self.assertEqual(staged.read_bytes(), contents)
+            self.assertEqual(staged.stat().st_mtime, 1700000000)
+        fixture_files.verify(self.destination, 'pinned', self.fixture)
+
+    def test_a_changed_cosave_prevents_publishing_either_file(self):
+        (self.source / 'pinned.skse').write_bytes(b'a different cosave')
+        with self.assertRaisesRegex(ValueError, 'Save fixture hash mismatch: skse'):
+            fixture_files.stage(self.source, self.destination, 'pinned', self.fixture)
+        self.assertEqual(list(self.destination.iterdir()), [])
+
+    def test_pre_dispatch_verification_requires_the_current_owned_file_bytes(self):
+        fixture_files.stage(self.source, self.destination, 'pinned', self.fixture)
+        (self.destination / 'pinned.ess').write_bytes(b'altered after setup')
+        with self.assertRaisesRegex(ValueError, 'Owned fixture save hash mismatch: ess'):
+            fixture_files.verify(self.destination, 'pinned', self.fixture)
+
+
 class InitialWorldTests(unittest.TestCase):
     def test_actual_fixture_bootstrap_then_guard_without_probe_save_or_second_load(self):
         s = Session()
+        profile = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fixture = fixture_at(profile)
+        s.state.update(fixture=fixture.copy(), testProfile=str(profile))
         calls = []
         def native_request(port, path, **kwargs):
             calls.append(path)
@@ -44,7 +111,7 @@ class InitialWorldTests(unittest.TestCase):
              patch.object(bootstrap.vr_probe, 'guard_fixture_modal', return_value=False), \
              patch.object(bootstrap.vr_probe, 'wait_test_cell', return_value=SCENE), \
              patch.object(runner, 'request', side_effect=native_request):
-            bootstrap.prepare_gameplay(s, dict(cell='QASmoke', fixture=dict(saveStem='pinned')))
+            bootstrap.prepare_gameplay(s, dict(cell='QASmoke', fixture=fixture))
             platform.Backend(s, time.monotonic()+10).guard_world()
         self.assertEqual(s.state['ownedWorldGeneration'], 1)
         self.assertTrue(s.state['initialWorldTransition']['completed'])
@@ -55,6 +122,20 @@ class InitialWorldTests(unittest.TestCase):
         s.tool.assert_called_once_with('game', dict(action='load', name='pinned'))
         self.assertTrue(any(c.kwargs.get('transition', {}).get('completed')
                             for c in s.log.call_args_list if c.args == ('initial-world-completed',)))
+
+    def test_changed_owned_save_blocks_the_load_before_the_durable_intent(self):
+        for edition, probe in (('se', False), ('vr', False), ('vr', True)):
+            with self.subTest(edition=edition, probe=probe), tempfile.TemporaryDirectory() as directory:
+                s = Session()
+                profile = Path(directory)
+                fixture = fixture_at(profile)
+                s.state.update(gameEdition=edition, fixture=fixture.copy(), testProfile=str(profile))
+                (profile / 'saves/pinned.skse').write_bytes(b'SKSE changed inside owned profile')
+                with self.assertRaisesRegex(ValueError, 'fixture save .*mismatch|fixture save pair differs'):
+                    bootstrap.load_pinned_fixture(s, fixture, Mock(), probe_fixture=probe)
+                self.assertNotIn('initialFixtureLoadIntent', s.state)
+                self.assertNotIn('probeFixtureLoadIntent', s.state)
+                s.tool.assert_not_called()
 
     def test_mobility_grip_prepares_qasmoke_after_the_existing_world(self):
         for pinned in (False, True):
@@ -68,11 +149,7 @@ class InitialWorldTests(unittest.TestCase):
                                loadedFixture=pinned), initialWorldTransition=initial, ownedWorldGeneration=1)
                 if pinned:
                     profile = Path(directory)
-                    (profile / 'saves').mkdir()
-                    fixture = {'saveStem': 'pinned'}
-                    for extension, content in [('ess', b'TESV_SAVEGAME baseline'), ('skse', b'SKSE baseline')]:
-                        (profile / 'saves' / ('pinned.' + extension)).write_bytes(content)
-                        fixture[extension + 'Sha256'] = sha256(content).hexdigest()
+                    fixture = fixture_at(profile)
                     scenario['fixture'] = fixture
                     s.state.update(fixture=fixture.copy(), testProfile=str(profile))
                 native_events = []

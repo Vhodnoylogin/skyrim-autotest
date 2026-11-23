@@ -1,5 +1,6 @@
 """Owned startup and world loading, completed before subject scenario dispatch."""
 import json
+from pathlib import Path
 import time
 
 from . import hardware, vr_probe
@@ -462,6 +463,21 @@ def load_pinned_fixture(session, fixture, transition, *, startup_listener=False,
     session.phase(purpose + '-load-pinned-fixture', 120)
     if session.state.get(key) is not None:
         raise ValueError('Pinned fixture load was already requested for this stage; no replay')
+    if session.state.get('fixture') != fixture or not session.state.get('testProfile'):
+        raise ValueError('Pinned fixture lacks an owned profile copy')
+    profile = Path(session.state['testProfile'])
+    if probe_fixture:
+        from .owned_saves import pair
+        from .profile_cache import regular_tree
+
+        regular_tree(profile)
+        files = pair(profile / 'saves', fixture['saveStem'])
+        if not files or any(files[ext]['sha256'] != fixture[ext + 'Sha256'] for ext in ('ess', 'skse')):
+            raise ValueError('Owned grip fixture save pair differs from the pinned copy')
+    else:
+        from .fixture_files import verify
+
+        verify(profile / 'saves', fixture['saveStem'], fixture)
     intent = {'fixture': dict(fixture), 'game': dict(session.state['game']),
               'cursor': transition.record['cursorBefore'], 'requestAttempted': True,
               'transport': 'official game/load', 'acknowledged': False}
@@ -507,16 +523,6 @@ def prepare_vr_grip_cell(session, scenario):
     vr_probe.require_probe_world(session, scenario)
     cell = 'QASmoke'
     fixture = scenario.get('fixture')
-    if fixture:
-        from pathlib import Path
-        from .owned_saves import pair
-        from .profile_cache import regular_tree
-        profile = Path(state['testProfile'])
-        regular_tree(profile)
-        files = pair(profile / 'saves', fixture['saveStem'])
-        if state.get('fixture') != fixture or not files or any(
-                files[ext]['sha256'] != fixture[ext + 'Sha256'] for ext in ('ess', 'skse')):
-            raise ValueError('Owned grip fixture save pair differs from the pinned copy')
     if not fixture and scenario['cell'] == cell:
         session.phase('probe-fixture-verify-existing-cell', 120)
         wait_gameplay_ready(session, cell, False)

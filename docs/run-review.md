@@ -143,6 +143,21 @@ when present. Older callers can still run without dispatch pins.
 Pin data identifies inputs. The operator controls the profile selection,
 launch authority and attempt window independently.
 
+Setup verifies the actual payload used to stage each configured file.
+A raw MO2 order snapshot pins the set and contents of `modlist.txt`,
+`plugins.txt` and `loadorder.txt` that exist in the source profile.
+Autotest copies and verifies those bytes before it makes intentional changes
+to the disposable profile. See `profileOrderInputs` for that boundary.
+Existing checks for approved MO2 registrations during boot still apply.
+A fixture ESS/SKSE pair is checked from the streams being copied before
+either file is published to the owned saves directory. The initial SKSE
+dispatch rechecks the staged destinations and the copy of the save pair
+after MO2 preparation. The original proof is kept in
+`preparedInputsAtDispatch`. An initial or grip-fixture load checks the
+actual owned pair again before its load request. These observations
+identify on-disk files at the sampled boundaries. VFS winner and loaded
+module receipts remain separate evidence.
+
 With a validated operator configuration, a refused `run` or `preflight` writes a
 technical receipt to `runtime/admission-receipts/<requestId>.json` when storage is
 available. It states the phase, failure code, and applicable HTTP status or OS

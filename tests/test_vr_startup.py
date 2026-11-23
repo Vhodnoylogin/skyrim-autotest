@@ -94,6 +94,17 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(self.state['vrSkseDispatch']['outcome'], 'not-sent')
         send.assert_not_called()
 
+    def test_changed_prepared_inputs_refuse_before_skse_reservation(self):
+        self.gate.ready()
+        verify = Mock(side_effect=runner.Blocked('Prepared plugin differs at SKSE dispatch'))
+        send = Mock()
+        with self.assertRaisesRegex(runner.Blocked, 'Prepared plugin differs'):
+            self.gate.dispatch(send, self.runtime / 'game', verify_payload=verify)
+        verify.assert_called_once()
+        send.assert_not_called()
+        self.assertNotIn('vrSkseDispatch', self.state)
+        self.assertNotIn('game', self.state['launchIntents'])
+
     def test_compositor_alone_times_out_under_the_original_deadline(self):
         self.mon.read.return_value = ''
         self.srv.read.return_value = ''

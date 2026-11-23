@@ -163,6 +163,43 @@ class RootBuilderRunnerTests(unittest.TestCase):
                 finally:
                     path.write_bytes(original)
 
+    def test_changed_source_profile_is_refused_before_closing_idle_mo2(self):
+        session = self.session()
+        idle = {'pid': 11, 'birth': 100, 'path': str(config.P.mo2_exe)}
+        self.fixture.identities[11] = idle
+        session.state['preflight']['idleMO2'] = idle
+        (self.fixture.profile / 'plugins.txt').write_text('*unverified.esm\n')
+        with (mock.patch.object(native, 'close') as close,
+              mock.patch.object(rb, 'prepare') as prepare,
+              self.assertRaisesRegex(ValueError, 'differs from preflight: plugins.txt')):
+            session.setup()
+        close.assert_not_called()
+        prepare.assert_not_called()
+        self.assertNotIn('testProfile', session.state)
+        self.assertEqual(session.state['snapshots'], [])
+
+    def test_profile_copy_uses_pinned_bytes_after_the_source_is_replaced(self):
+        session = self.session()
+        source = self.fixture.profile / 'plugins.txt'
+        original = source.read_bytes()
+        replacement = b'*unverified.esm\r\n'
+        actual = rb.prepare
+
+        def prepare_then_replace(owned, contract):
+            actual(owned, contract)
+            source.write_bytes(replacement)
+
+        with mock.patch.object(rb, 'prepare', side_effect=prepare_then_replace):
+            session.setup()
+        copied = Path(session.state['testProfile'])
+        self.assertEqual((copied / 'plugins.txt').read_bytes(), original)
+        self.assertEqual(source.read_bytes(), replacement)
+        proof = session.state['profileOrderInputs']
+        self.assertEqual(proof['files'], session.state['preflight']['profileHashes'])
+        self.assertEqual(proof['verifiedCopyBeforePreparation'], str(copied))
+        events = [json.loads(line)['kind'] for line in (session.dir / 'steps.jsonl').read_text().splitlines()]
+        self.assertLess(events.index('profile-order-source-verified'), events.index('profile-order-copy-verified'))
+
     def test_close_persisted_settings_and_new_version_metadata_refuse_prepare(self):
         session = self.session()
         idle = {'pid': 11, 'birth': 100, 'path': str(config.P.mo2_exe)}
@@ -240,7 +277,8 @@ class RootBuilderRunnerTests(unittest.TestCase):
                 return {'ok': True, 'pid': 13, 'port': 17777, 'exe': 'SkyrimVR.exe', 'vr': True,
                         'frame': next(frames)}
             raise AssertionError('Unexpected transport route: ' + route)
-        def dispatch(send, game_directory, *, correlation):
+        def dispatch(send, game_directory, *, correlation, verify_payload):
+            verify_payload()
             session.state['launchIntents']['game'] = {'at': runner.time.time() - 1, 'directory': str(game_directory)}
             return send(20)[0]
 

@@ -227,6 +227,48 @@ class EditionTests(unittest.TestCase):
         self.assertEqual((self.source / 'SkyrimCustom.ini').read_text(), source_custom)
         self.assertIn('bAlwaysActive=1', (directory / 'test-profile/SkyrimCustom.ini').read_text())
 
+    def test_se_staging_writes_the_exact_payload_that_was_hashed(self):
+        from contextlib import contextmanager
+
+        source = self.root / 'provider.dll'
+        source.write_bytes(b'approved provider')
+        destination = 'SKSE/Plugins/Provider.dll'
+        target = config.P.overwrite / destination
+        expected = runner.sha(source)
+        runner.configure({**self.value, 'staged_plugins': [
+            {'source': str(source), 'destination': destination, 'sha256': expected},
+        ]})
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'original overwrite provider')
+        info = self.preflight()
+        directory = runner.RUNS / 'se-stage-immutable'
+        directory.mkdir(parents=True)
+        state = dict(id='se-stage-immutable', runner=None, snapshots=[], owned=[], launchIntents={},
+                     preflight=info, configuration=config.P.snapshot(), scenario={}, driverBackend='none')
+        session = runner.Session(directory, state)
+        original_open = Path.open
+        source_reads = []
+
+        @contextmanager
+        def open_then_replace(path, mode='r', *args, **kwargs):
+            with original_open(path, mode, *args, **kwargs) as stream:
+                yield stream
+            if path == source and mode == 'rb':
+                source_reads.append(path)
+                if len(source_reads) == 1:
+                    with original_open(source, 'wb') as replacement:
+                        replacement.write(b'different provider after the read')
+
+        with patch.object(Path, 'open', new=open_then_replace):
+            session.setup()
+        self.assertEqual(len(source_reads), 1)
+        self.assertEqual(target.read_bytes(), b'approved provider')
+        self.assertEqual(source.read_bytes(), b'different provider after the read')
+        session.verify_prepared_inputs()
+        self.assertEqual(state['preparedInputsAtDispatch']['stagedPlugins'],
+                         [{'destination': str(target.resolve()), 'sha256': expected}])
+        self.assertEqual(runner.sha(target), expected)
+
     def test_missing_ini_key_preserves_last_value_without_terminal_newline(self):
         for newline in ('\n', '\r\n'):
             with self.subTest(newline=repr(newline)):

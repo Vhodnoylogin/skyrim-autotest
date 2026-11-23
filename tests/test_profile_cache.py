@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import profile_cache as cache, runner, native
+from skyrim_autotest import profile_cache as cache, profile_inputs, runner, native
 
 
 class ProfileCacheTests(unittest.TestCase):
@@ -51,6 +51,21 @@ class ProfileCacheTests(unittest.TestCase):
     def test_source_composition_change_gets_another_identity(self):
         (self.source / 'modlist.txt').write_text('+Other\n')
         self.assertNotEqual(cache.identity(self.source, self.profiles)[0], self.key)
+
+    def test_reusable_copy_retains_the_preflight_order_and_optional_absence(self):
+        modlist = self.source / 'modlist.txt'
+        pins = {'modlist.txt': runner.sha(modlist)}
+        snapshot = profile_inputs.pinned_order_documents(self.source, pins)
+        modlist.write_text('+Other\n')
+        (self.source / 'plugins.txt').write_text('*Late.esp\n')
+        self.assertEqual(cache.identity(self.source, self.profiles, order_snapshot=snapshot),
+                         (self.key, self.name))
+        target, _ = self.acquire('one')
+        cache.reset(target, self.source, self.root / 'previous', order_snapshot=snapshot)
+        self.assertEqual(profile_inputs.pinned_order_documents(target, pins), snapshot)
+        self.assertFalse((target / 'plugins.txt').exists())
+        self.assertEqual((self.source / 'saves' / 'owner.ess').read_bytes(), b'owner save')
+        self.release('one')
 
     def test_refuses_unresolved_owner_and_tampered_archive(self):
         target, _ = self.acquire('one')

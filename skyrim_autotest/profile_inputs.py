@@ -1,7 +1,9 @@
-"""Read-only MO2 source-profile checks shared with launch preflight."""
+"""MO2 source-profile checks and verified order-document copies."""
 
+from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 import os
+import shutil
 import stat
 
 from .editions import validate_mo2_loader
@@ -132,6 +134,36 @@ def order_documents(source, *, require_all=False):
                 raise ValueError('MO2 order document changed while reading: ' + name)
         result[name] = raw
     return result
+
+
+def pinned_order_documents(profile, expected):
+    """Return exactly the verified order bytes, including absence of optional order files."""
+    info = profile.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
+            or profile.resolve() != profile.parent.resolve() / profile.name):
+        raise ValueError('MO2 profile directory is linked or redirected')
+    if type(expected) is not dict or 'modlist.txt' not in expected:
+        raise ValueError('Preflight source profile order pins are missing')
+    documents = order_documents(profile)
+    observed = {name: sha256(raw).hexdigest() for name, raw in documents.items()}
+    changed = (expected.keys() ^ observed.keys()) | {
+        name for name in expected.keys() & observed.keys() if expected[name] != observed[name]}
+    if changed:
+        raise ValueError('MO2 profile order differs from preflight: ' + ', '.join(sorted(changed)))
+    return documents
+
+
+def copy_profile_files(source, target, *, order_snapshot=None):
+    """Copy top-level settings, using captured bytes when order documents are pinned."""
+    from .copied_profile import FILES
+
+    pinned_names = set(FILES) if order_snapshot is not None else set()
+    for path in source.iterdir():
+        if path.name.casefold() not in pinned_names and path.is_file():
+            shutil.copy2(path, target / path.name)
+    for name, raw in (order_snapshot or {}).items():
+        with (target / name).open('xb') as stream:
+            stream.write(raw)
 
 
 def qualification_locations(configuration, effective_mods):

@@ -246,6 +246,29 @@ class SELaunchBindingTests(unittest.TestCase):
         stages = [route for route in self.calls if route.startswith('passive-') or route == 'run']
         self.assertEqual(stages, ['passive-prepare', 'passive-verify', 'run'])
 
+    def test_staged_destination_drift_after_mo2_start_refuses_skse(self):
+        overwrite = self.session.dir / 'overwrite'
+        target = overwrite / 'SKSE/Plugins/Provider.dll'
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'pinned')
+        pin = runner.sha(target)
+        self.configuration.update(overwrite=str(overwrite), staged_plugins=[{
+            'destination': 'SKSE/Plugins/Provider.dll', 'sha256': pin,
+        }])
+        self.state['stagedPlugins'] = [{'destination': str(target.resolve()), 'sha256': pin}]
+
+        def request(port, route, *args, **kwargs):
+            if route == 'session':
+                target.write_bytes(b'mutated while MO2 was starting')
+            return self.request(port, route, *args, **kwargs)
+
+        with patch.object(runner, 'request', side_effect=request), \
+             self.assertRaisesRegex(runner.Blocked, 'Prepared plugin differs at SKSE dispatch'):
+            self.session.launch()
+        self.assertIn('session', self.calls)
+        self.assertNotIn('run', self.calls)
+        self.assertNotIn('seSkseDispatch', self.state)
+
     def test_tool_based_quit_is_skipped_until_devbench_is_attached(self):
         from skyrim_autotest import game_shutdown, menu_shutdown
 

@@ -231,7 +231,7 @@ def _atomic(path, data):
             os.unlink(temporary)
 
 
-def apply(session, configuration):
+def apply(session, configuration, *, source_order=None):
     policy = validate(configuration.get('copied_profile_mods'))
     if policy is None:
         return None
@@ -259,6 +259,8 @@ def apply(session, configuration):
         target_path = _plain(target / filename)
         source_bytes[filename] = original_path.read_bytes()
         originals[filename] = target_path.read_bytes()
+    if source_order is not None and source_bytes != source_order:
+        raise ValueError('Original source profile differs from preflight before composition')
     outputs, composition = _reduce(source_bytes, policy, original_copy=originals)
     record = {'status': 'preparing', 'policy': policy, 'profile': str(target), 'sourceProfile': str(source),
               'unmanagedEntries': [name for _, marker, name in _rows(outputs['modlist.txt'], mods=True) if marker == '*'],

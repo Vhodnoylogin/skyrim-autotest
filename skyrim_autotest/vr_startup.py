@@ -156,11 +156,13 @@ class Admission:
         self.session.save()
         self.session.log('vr-room-startup-admitted', proof=proof, gameplayReady=False)
 
-    def dispatch(self, send, game_directory, *, correlation=None):
+    def dispatch(self, send, game_directory, *, correlation=None, verify_payload=None):
         state = self.session.state
         if 'vrSkseDispatch' in state or 'game' in state['launchIntents']:
             raise Refused('Registered Skyrim VR SKSE launch previously reserved; never replay')
         proof = self.wait()
+        if verify_payload is not None:
+            verify_payload()
         at = self.clock.time()
         intent = {'at': at, 'outcome': 'unknown', 'roomProofSha256': proof['recordSha256']}
         if correlation is not None:

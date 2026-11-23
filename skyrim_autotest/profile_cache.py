@@ -25,13 +25,22 @@ def digest(root):
             for p in sorted(Path(root).rglob('*')) if p.is_file()}
 
 
-def identity(source, profiles):
+def identity(source, profiles, *, order_snapshot=None):
     source, profiles = Path(source).resolve(), Path(profiles).resolve()
     if source.parent != profiles or not source.is_dir():
         raise RuntimeError('Reusable profile source escapes configured profiles')
     regular_tree(source)
-    files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-             for p in sorted(source.iterdir()) if p.is_file()}
+    entries = [path for path in sorted(source.iterdir()) if path.is_file()]
+    if order_snapshot is None:
+        files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in entries}
+    else:
+        from .copied_profile import FILES
+
+        files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                 for path in entries if path.name.casefold() not in FILES}
+        original_spelling = {path.name.casefold(): path.name for path in entries}
+        files.update({original_spelling.get(name, name): hashlib.sha256(raw).hexdigest()
+                      for name, raw in order_snapshot.items()})
     key = hashlib.sha256(json.dumps([str(source), files], sort_keys=True).encode()).hexdigest()
     return key, 'Autotest-Reuse-' + key[:20]
 
@@ -75,7 +84,7 @@ def acquire(runtime, profiles, key, name, owner, atomic_json):
     return target, reused
 
 
-def reset(target, source, prior_evidence):
+def reset(target, source, prior_evidence, *, order_snapshot=None):
     """Keep directory identity, preserve old contents, then reset inactive files."""
     regular_tree(target)
     if any(p.is_dir() and p.name != 'saves' for p in Path(target).iterdir()):
@@ -91,9 +100,9 @@ def reset(target, source, prior_evidence):
             # Checked tree and exact owned directory; no cross-shell deletion.
             shutil.rmtree(path)
     (Path(target) / 'saves').mkdir()
-    for path in Path(source).iterdir():
-        if path.is_file():
-            shutil.copy2(path, Path(target) / path.name)
+    from .profile_inputs import copy_profile_files
+
+    copy_profile_files(Path(source), Path(target), order_snapshot=order_snapshot)
 
 
 def release(runtime, profiles, key, name, owner, evidence, atomic_json):
