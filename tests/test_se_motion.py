@@ -217,6 +217,23 @@ class MotionLeaseTests(unittest.TestCase):
         self.assertEqual('uncertain', self.record['status'])
         self.assertEqual(['down', 'up'], [request['action'] for request in self._mutations()])
 
+    def test_lease_cannot_grow_between_individually_valid_brackets(self):
+        original = self.device.input
+
+        def reported(args):
+            raw = original(args)
+            if args['action'] == 'status' and raw['held'] and self.record['heldSamples']:
+                raw['held'][0]['remainingMs'] += 1
+            return raw
+
+        self.device.input = reported
+        with self.assertRaisesRegex(ValueError, 'lease grew'):
+            self._hold()
+        self.assertEqual(1, len(self.record['heldSamples']))
+        self.assertEqual(5001, self.record['incompleteSample']['leaseAfterStatus']['held'][0]['remainingMs'])
+        self.assertEqual(['down', 'up'], [request['action'] for request in self._mutations()])
+        self.assertTrue(self.record['keyboardNeutral'])
+
     def test_world_replacement_prevents_release_into_later_world(self):
         def replaced(backend):
             self.device.world = {**WORLD, 'worldGeneration': 2}

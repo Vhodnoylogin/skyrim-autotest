@@ -110,7 +110,7 @@ be present in a single result. Inspect `seMotionAttempts` in `result.json`
 and the underlying input and observer receipts in `steps.jsonl`. Each accepted
 sample embeds both original keyboard status responses, including the exact
 owner, key, generation and remaining lease on each side. The remaining lease
-cannot grow within a sample or exceed the original bound. A rejected bracket
+cannot grow within or between samples or exceed the original bound. A rejected bracket
 keeps its available partial evidence in `incompleteSample`. Keep the entire
 run journal to match each native observer nonce and each scoped request to
 the original tool replies.

@@ -10,7 +10,7 @@ from .actor_domain import form
 from .fixture_actors import owned_world as _world
 from .platform import Backend
 from .scenarios import json_equal, result_type
-from .se_gameplay import CONTROLS, DOMAIN, INPUT_CONTRACT, _keyboard_capabilities, _pap, _ready
+from .se_gameplay import CONTROLS, DOMAIN, INPUT_CONTRACT, _pap, _ready, require_keyboard_capabilities
 
 
 ACTION = 'move-hold'
@@ -96,11 +96,27 @@ def _export(sha256):
 
 
 def _keyboard(b):
-    caps = _keyboard_capabilities(b, 'down')
+    return require_hold_capability(b.call('input', {'action': 'capabilities'}))
+
+
+def require_hold_capability(response):
+    caps = require_keyboard_capabilities(response, 'down')
     if (not json_equal(caps.get('fencedHold'), FENCE) or 'up' not in caps.get('actions', ())
             or type(caps.get('maximumMaxHoldMs')) is not int or caps['maximumMaxHoldMs'] != 60_000):
         raise ValueError('Native keyboard does not advertise the fenced hold and expiry contract')
     return caps
+
+
+def require_input_registry(registry):
+    tools = registry.get('tools') if type(registry) is dict else None
+    if type(tools) is not list or len(tools) > 512:
+        raise ValueError('Native keyboard registry is unavailable')
+    schemas = [row.get('inputSchema') for row in tools if type(row) is dict and row.get('name') == 'input']
+    props = schemas[0].get('properties') if len(schemas) == 1 and type(schemas[0]) is dict else None
+    generation = props.get('expectedGeneration') if type(props) is dict else None
+    if (not isinstance(generation, dict) or generation.get('type') != 'integer'
+            or not json_equal(generation.get('minimum'), 1)):
+        raise ValueError('Native input registry is missing the positive expectedGeneration argument')
 
 
 def _admit(b, world):
@@ -111,15 +127,8 @@ def _admit(b, world):
     keyboard = _keyboard(b)
     from .runner import request
     registry = request(world['port'], 'api/tools', timeout=min(3, b.remaining()))
-    tools = registry.get('tools') if type(registry) is dict else None
-    if type(tools) is not list or len(tools) > 512:
-        raise ValueError('Native keyboard registry is unavailable')
-    schemas = [row.get('inputSchema') for row in tools if type(row) is dict and row.get('name') == 'input']
-    props = schemas[0].get('properties') if len(schemas) == 1 and type(schemas[0]) is dict else None
-    generation = props.get('expectedGeneration') if type(props) is dict else None
-    if (not isinstance(generation, dict) or generation.get('type') != 'integer'
-            or not json_equal(generation.get('minimum'), 1)):
-        raise ValueError('Native input registry is missing the positive expectedGeneration argument')
+    require_input_registry(registry)
+    b.s.log('se-motion-input-registry', registry=registry)
     observer = inspect_extension.admit(b, export, world['game'], b.call('inspect', {'kind': 'extensions'}), [{}])
     if _world(b) != world:
         raise ValueError('Owned SE world changed during movement capability admission')
@@ -148,6 +157,10 @@ def _sample(b, world, export, admission, mode):
     raw, cursor = inspect_extension.snapshot(b, export, {}, world['game'], world['worldGeneration'], admission)
     b.s.state.setdefault('testExtensionReadCursors', {})[PROVIDER] = cursor
     b.s.save()
+    return observed_sample(raw, cursor, mode)
+
+
+def observed_sample(raw, cursor, mode):
     player, cell = raw['player'], raw['cell']
     if (raw.get('protocol') != PROTOCOL or raw.get('edition') != 'se' or raw.get('runtimeVersion') != RUNTIME
             or raw.get('units') != 'skyrim_engine_units' or player['formId'] != '0x00000014'
@@ -176,6 +189,10 @@ def _status(b, keep=None):
     status = b.call('input', {'action': 'status'})
     if keep is not None:
         keep(status)
+    return require_status(status)
+
+
+def require_status(status):
     if (type(status) is not dict or status.get('contract') != INPUT_CONTRACT or status.get('device') != 'keyboard'
             or status.get('ready') is not True or type(status.get('held')) is not list
             or any(type(row) is not dict for row in status['held'])):
@@ -188,7 +205,11 @@ def _generation(value):
 
 
 def _lease(b, owner, code, generation=None, keep=None):
-    rows = _status(b, keep)['held']
+    return lease_row(_status(b, keep), owner, code, generation)
+
+
+def lease_row(status, owner, code, generation=None):
+    rows = status['held']
     if len(rows) == 1:
         row = rows[0]
         if (row.get('owner') == owner and type(row.get('scancode')) is int and row['scancode'] == code
@@ -281,7 +302,9 @@ def _hold(b, world, args, duration, observe, record, save):
             after = _lease(sample_backend, owner, code, generation,
                            keep=lambda status: bracket.update(leaseAfterStatus=status))
             sample_backend.remaining()
-            if not 0 < after['remainingMs'] <= before['remainingMs'] <= args['maxHoldMs']:
+            earlier = record['heldSamples']
+            ceiling = earlier[-1]['leaseAfterRemainingMs'] if earlier else args['maxHoldMs']
+            if not 0 < after['remainingMs'] <= before['remainingMs'] <= ceiling:
                 raise ValueError('Native keyboard lease grew or exceeded the original hold bound')
             proof = {**sample, 'hostRequestedNs': started, 'hostReceivedNs': finished,
                      'leaseGeneration': generation, 'leaseBeforeRemainingMs': before['remainingMs'],

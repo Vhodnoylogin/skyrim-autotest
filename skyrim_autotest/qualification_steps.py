@@ -178,6 +178,7 @@ def _store_row(target, attempt, row, line_number):
 
 def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
     from . import qualification_se_look as se_look
+    from . import qualification_se_motion as se_motion
 
     by_id = {slot['proof']['receiptId']: slot for slot in slots}
     hasher = hashlib.sha256()
@@ -196,7 +197,8 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
             row = _decode(line)
             if type(row) is not dict:
                 raise ValueError('Malformed qualification journal row')
-            if se_admissions is not None and se_look.admission_row(row) and 'scenarioStep' not in row:
+            if (se_admissions is not None and 'scenarioStep' not in row
+                    and (se_look.admission_row(row) or se_motion.admission_row(row))):
                 retained_se_bytes += len(line)
                 if retained_se_bytes > 32 * 1024**2:
                     raise ValueError('SE qualification native evidence exceeds the archive bound')
@@ -232,6 +234,9 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
             if 'lookRows' in slot and attempt and se_look.native_row(row):
                 retained_se_bytes += len(line)
                 slot['lookRows'].append((line_number, row))
+            if 'motionRows' in slot and attempt and se_motion.native_row(row):
+                retained_se_bytes += len(line)
+                slot['motionRows'].append((line_number, row))
             if retained_se_bytes > 32 * 1024**2:
                 raise ValueError('SE qualification native evidence exceeds the archive bound')
             _step_row(slot, attempt, row, line_number)
@@ -330,12 +335,15 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
         example_provider = example.PROVIDER
         if context['edition'] == 'se':
             from . import qualification_se_look as se_look
+            from . import qualification_se_motion as se_motion
             from .qualification_run import canonical_scenario
             if canonical_scenario('se', scenario):
                 se_admissions = []
                 for slot in slots:
                     if se_look.tracks_step(slot):
                         slot['lookRows'] = []
+                    if se_motion.tracks_step(slot):
+                        slot['motionRows'] = []
     journal = directory / 'steps.jsonl'
     journal_hash = _read_journal(journal, slots, example_provider=example_provider, se_admissions=se_admissions)
     inventory_sample = (inventory_movie or {}).get('sampleId', 0)
@@ -354,6 +362,7 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     if inventory_movie is not None and inventory_sample <= inventory_movie['sampleId']:
         raise ValueError('Full SE qualification has no witnessed Inventory action')
     if se_admissions is not None:
+        se_motion.verify(slots, qualification_state, modules, se_admissions)
         se_look.verify(slots, qualification_state, modules, se_admissions)
     return {'schemaVersion': 1, 'section': section, 'count': len(slots),
             'journal': {'file': journal.name, 'sha256': journal_hash},

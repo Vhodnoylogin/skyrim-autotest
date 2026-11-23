@@ -28,6 +28,13 @@ one native hit to an exact actor, and same-process save/load. Equipment is
 changed between save and load, then observed restored. The independent ABI
 observation runs on both world generations.
 
+For forward travel, archive acceptance recomputes net horizontal displacement
+from original native samples bracketed by the same live keyboard lease.
+It checks the observed Forward mapping, the provider and input registries,
+one press, its generation-fenced release, a neutral keyboard, and two
+consecutive settled samples. It does not infer world heading or uninterrupted
+activity between samples.
+
 The SE archive check also validates the original look-provider registration,
 pin, nonce-bound camera geometry and exact native mouse acknowledgements.
 The off-axis dagger must produce observed camera rotation. A combat target

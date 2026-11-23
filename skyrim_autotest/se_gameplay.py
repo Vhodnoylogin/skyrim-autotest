@@ -22,6 +22,7 @@ ACTIONS = frozenset(('move', 'move-hold', 'look-at-fixture', 'inventory-open', '
                      'weapon-sheathe', 'attack',
                      'create-pickup-fixture', 'create-combat-fixture')) | INVENTORY_ACTIVATIONS
 FIXTURES = frozenset(('create-pickup-fixture', 'create-combat-fixture'))
+MAX_FIXTURE_TAGS = 8
 INVENTORY_TRANSITIONS = frozenset(('inventory-open', 'inventory-close'))
 INPUT_CONTRACT = {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}}
 PLAYER = '0x00000014'
@@ -279,7 +280,12 @@ def _drawn(raw):
 
 
 def _keyboard_capabilities(b, action):
-    caps = b.call('input', {'action': 'capabilities'})
+    return require_keyboard_capabilities(b.call('input', {'action': 'capabilities'}), action)
+
+
+def require_keyboard_capabilities(caps, action):
+    if type(caps) is not dict:
+        raise ValueError('Qualified native SE input contract unavailable')
     keyboard = caps.get('capabilities', {}).get('keyboard', {})
     if (caps.get('contract') != INPUT_CONTRACT or type(keyboard.get('version')) is not int or keyboard['version'] != 1
             or keyboard.get('available') is not True or keyboard.get('ready') is not True
@@ -447,7 +453,8 @@ def _create(b, request):
     tag = request['referenceTag' if pickup else 'actorTag']
     _ready(b)
     records = b.s.state.setdefault('seGameplayFixtures', {})
-    if tag in records or len(records) >= 8: raise ValueError('SE fixture tag already attempted or bound8 reached; no replay')
+    if tag in records or len(records) >= MAX_FIXTURE_TAGS:
+        raise ValueError(f'SE fixture tag already attempted or bound{MAX_FIXTURE_TAGS} reached; no replay')
     selector = request['item'] if pickup else dict(request['base'], type='NPC_')
     base = form(b.resolve(selector))
     actual = _ref(b, base)
