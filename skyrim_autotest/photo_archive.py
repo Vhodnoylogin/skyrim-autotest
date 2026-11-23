@@ -92,17 +92,57 @@ def _admission_reply(rows, tool, **args):
     return line, row['result']
 
 
+def _admission_interval(rows, line, admission):
+    start_line, marker = next((entry for entry in reversed(rows) if entry[0] < line
+                              and entry[1]['kind'] in (_ADMISSION_STARTED, _ADMITTED)), (0, {}))
+    scope = admission.get('scenarioStep')
+    _require(marker.get('kind') == _ADMISSION_STARTED and json_equal(marker.get('context'), admission['context'])
+             and json_equal(marker.get('scenarioStep'), scope),
+             'SE photography provider admission lacks an original same-world start')
+    return start_line, [(n, row) for n, row in rows
+                        if start_line < n < line and json_equal(row.get('scenarioStep'), scope)]
+
+
+def _require_replacement_sessions(rows, state, replaced, world, definition, policy, current):
+    prior_line, prior = next((entry for entry in reversed(rows) if entry[0] < replaced['stopLine']
+                              and entry[1]['kind'] == _ADMITTED), (0, {}))
+    context = prior.get('context', {})
+    _require(prior_line and _valid_game(context.get('game')) and not json_equal(context['game'], world['game'])
+             and context.get('policySha256') == world['policySha256']
+             and type(context.get('worldGeneration')) is int
+             and 1 <= context['worldGeneration'] <= replaced['beforeWorldGeneration'],
+             'Replacement photography lacks a prior provider admission in a different owned process')
+    start, original = _admission_interval(rows, prior_line, prior)
+    world_line, marker = next((entry for entry in reversed(rows) if entry[0] < start
+                               and entry[1]['kind'] in _WORLDS), (0, {}))
+    transition = marker.get('transition', {})
+    _, guard = next((entry for entry in reversed(rows) if world_line < entry[0] < prior_line
+                     and entry[1]['kind'] == inventory_events.VALIDATED), (0, {}))
+    _require(world_line and transition.get('completed') is True
+             and json_equal(transition.get('afterGame'), context['game'])
+             and json_equal(transition.get('worldGeneration'), context['worldGeneration'])
+             and json_equal(guard.get('game'), context['game'])
+             and json_equal(guard.get('port'), context['port'])
+             and json_equal(guard.get('generation'), context['worldGeneration'])
+             and any(item.get('role') == 'game' and json_equal(item.get('identity'), context['game'])
+                     for item in state.get('owned', ())),
+             'Prior photography provider admission has no exact owned process and listener guard')
+    for key, exported, requests in (('camera', definition, [{}]),
+                                    ('observer', policy['observer'], [se_photography.pose_query(policy)])):
+        _, capabilities = _admission_reply(original, 'inspect', kind=exported['provider'], action='capabilities')
+        token, epoch = inspect_extension.require_capabilities(exported, capabilities, context['game'], requests)
+        _require(token == prior[key]['session'] and json_equal(epoch, prior[key]['epoch'])
+                 and token != current[key]['session'],
+                 'Replacement photography reused a provider session or lacks its original prior capabilities')
+
+
 def _admission(rows, state, cutoff, policy, intent, load_proof):
     expected = {key: intent[key] for key in ('game', 'port', 'worldGeneration')}
     expected['policySha256'] = digest(policy)
     line, marker = _one([(n, row) for n, row in rows if n < cutoff],
                         lambda row: row['kind'] == _ADMITTED and json_equal(row.get('context'), expected),
                         'SE photography provider admission in the exact world')
-    prior, start = next((entry for entry in reversed(rows) if entry[0] < line
-                         and entry[1]['kind'] in (_ADMISSION_STARTED, _ADMITTED)), (0, {}))
-    _require(start.get('kind') == _ADMISSION_STARTED and json_equal(start.get('context'), expected),
-             'SE photography provider admission lacks an original same-world start')
-    admitted_rows = [(n, row) for n, row in rows if prior < n < line]
+    prior, admitted_rows = _admission_interval(rows, line, marker)
     descriptor_line, descriptor = _one(admitted_rows, _kind(_DESCRIPTOR), 'strict capture tool descriptor')
     capture_events.validate_descriptor({'tools': [descriptor['descriptor']]})
     provider = state['configuration']['photography']['captureProvider']
@@ -142,8 +182,13 @@ def _admission(rows, state, cutoff, policy, intent, load_proof):
                  'beforeWorldGeneration': original_load['beforeWorld']['worldGeneration'],
                  'worldGeneration': original_load['worldGeneration'],
                  'completionCursor': original_load['afterWorld']['cursor']}
+        replacement = load_proof.get('processReplacement')
+        if replacement:
+            bound['restartOrdinal'] = replacement['ordinal']
         _require(original_load['completedLine'] < prior and json_equal(marker.get('ownedLoad'), bound),
                  'SE photography admission is not bound to the preceding verified owned load')
+        if replacement:
+            _require_replacement_sessions(rows, state, replacement, expected, definition, policy, marker)
         projected_line, projected = _one(
             admitted_rows, lambda row: _tool(row, 'inspect', kind=_SE_OBSERVER, action='snapshot'),
             'native camera re-admission snapshot')
@@ -234,7 +279,8 @@ def _observer_epoch(rows, scoped, line, cursor, admission):
              'Original pose has no guard in its completed world')
     load = admission.get('ownedLoad')
     if load:
-        _require(marker['kind'] == 'owned-load-completed' and transition['ordinal'] == load['ordinal']
+        _require(marker['kind'] == 'owned-load-completed' and json_equal(guard.get('port'), world['port'])
+                 and transition['ordinal'] == load['ordinal']
                  and transition['saveTag'] == load['saveTag'] and transition['cursor'] == load['completionCursor'],
                  'World Observer sample does not follow the verified owned load')
     envelopes = [(n, row) for n, row in rows if boundary < n < guard_line
@@ -242,7 +288,7 @@ def _observer_epoch(rows, scoped, line, cursor, admission):
     if load:
         _require(all(row['transitionKey'] == 'ownedLoadTransition' and row.get('runId') == admission['runId']
                      and json_equal(row.get('port'), world['port']) and json_equal(row.get('loadOrdinal'), load['ordinal'])
-                     and row.get('restartOrdinal') is None for _, row in envelopes),
+                     and json_equal(row.get('restartOrdinal'), load.get('restartOrdinal')) for _, row in envelopes),
                  'World Observer lifecycle envelopes do not belong to the verified owned load')
         guards = [(n, row) for n, row in rows if boundary < n <= guard_line
                   and row['kind'] == inventory_events.VALIDATED]
@@ -262,24 +308,57 @@ def _observer_epoch(rows, scoped, line, cursor, admission):
         lifecycle, cursor, marker['kind'] == 'owned-load-completed' or transition.get('mode') == 'fixture')
 
 
-def _loaded_world(directory, rows, before, intent, journal):
+def _verify_load_row(directory, line, row, journal):
+    scope = row['scenarioStep']
+    proof = save_archive.verify(directory, scope['section'], scope['index'])
+    if proof['status'] != 'verified':
+        raise ValueError('Photo owned-load proof rejected: ' + proof['reason'])
+    _require(journal == proof['journalSha256'] and line == proof['load']['completedLine'],
+             'Photo owned-load proof does not match the original journal and completion')
+    return proof
+
+
+def _loaded_world(directory, rows, state, before, intent, journal):
     if intent['transitionKey'] != 'ownedLoadTransition':
         return None
     line, row = _one([(line, row) for line, row in rows if line < before],
                      lambda row: row['kind'] == 'owned-load-completed'
                      and json_equal(row.get('transition', {}).get('worldGeneration'), intent['worldGeneration']),
                      'completed owned load for the photography world')
-    scope = row['scenarioStep']
-    proof = save_archive.verify(directory, scope['section'], scope['index'])
-    if proof['status'] != 'verified':
-        raise ValueError('Photo owned-load proof rejected: ' + proof['reason'])
+    proof = _verify_load_row(directory, line, row, journal)
     load = proof['load']
     after = load['afterWorld']
-    _require(journal == proof['journalSha256'] and line == load['completedLine']
-             and 'restart' not in load and json_equal(load['beforeWorld']['game'], intent['game'])
-             and all(json_equal(after[key], intent[key]) for key in ('game', 'port', 'worldGeneration', 'transitionKey'))
+    _require(all(json_equal(after[key], intent[key]) for key in ('game', 'port', 'worldGeneration', 'transitionKey'))
              and after['cursor'] <= intent['cursor'],
-             'Photo world does not match the original same-process owned load')
+             'Photo world does not match the original owned load')
+    game = intent['game']
+    replacement_history = save_archive._restart_for_game(state, game)
+    if 'restart' in load or replacement_history:
+        replacement_line, replacement_row = _one(
+            [(n, row) for n, row in rows if n <= line],
+            lambda row: row['kind'] == 'owned-load-completed'
+            and row.get('transition', {}).get('restartRequested') is True
+            and json_equal(row['transition'].get('afterGame'), game),
+            'completed restart that certified the photography process')
+        source = proof
+        if replacement_line != line:
+            source = _verify_load_row(directory, replacement_line, replacement_row, journal)
+            _require('restart' not in load and replacement_line < load['intentLine']
+                     and source['load']['worldGeneration'] <= load['beforeWorld']['worldGeneration']
+                     and json_equal(load['beforeWorld']['game'], game)
+                     and json_equal(load['beforeWorld']['port'], after['port']),
+                     'Photo load does not follow the certified replacement on the same listener')
+        replacement = source['load']
+        certified = replacement.get('restart')
+        _require(replacement_history is not None and certified is not None
+                 and json_equal(certified['game'], game)
+                 and json_equal(certified['ordinal'], replacement_history['ordinal'])
+                 and json_equal(replacement['afterWorld']['port'], after['port']),
+                 'Photo world lacks the original certificate for the replacement process and listener')
+        proof['processReplacement'] = {**certified, 'completedLine': replacement_line,
+                                       'beforeWorldGeneration': replacement['beforeWorld']['worldGeneration']}
+    else:
+        _require(json_equal(load['beforeWorld']['game'], game), 'Photo load lacks a verified process replacement')
     return proof
 
 
@@ -505,7 +584,7 @@ def verify(directory, group, section='steps'):
         scopes = dict(zip(slots, groups))
         first_scope = min(line for scoped in groups for line, _ in scoped)
         first_intent = slots[shots[0][0]]['raw']['artifact']['captureIntent']
-        load = _loaded_world(directory, rows, first_scope, first_intent, journal)
+        load = _loaded_world(directory, rows, state, first_scope, first_intent, journal)
         cutoff = first_scope
         if load:
             cutoff = min(n for n, row in scopes[baseline_index]
@@ -539,6 +618,8 @@ def verify(directory, group, section='steps'):
                       renderedContentVerified=False, terminalRunResult=result.get('result'))
         if load:
             output['ownedLoad'] = {**admission['ownedLoad'], 'completedLine': load['load']['completedLine']}
+            if 'processReplacement' in load:
+                output['processReplacement'] = load['processReplacement']
     except (*_PROOF_ERRORS, zlib.error) as error:
         output['reason'] = str(error)
     return output

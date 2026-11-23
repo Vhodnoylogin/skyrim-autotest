@@ -109,15 +109,18 @@ fallbacks and archives missing the strict SE contract return exit code 2.
 
 ## Start a new comparison after an owned load
 
-Restore the normal camera before `load_game` and use a new comparison group
+Restore the normal camera before `load_game` or `restart_game` and use a new comparison group
 after the load has reached gameplay readiness. The first typed photography
-action admits both native providers against the new world in the same
-Skyrim process. Old disposable NPC tags retire and the player is sampled
-again. Use a fresh tag for any new NPC. Existing originals, photo IDs and
-the per-run capture limit still apply.
+action admits both native providers against the new world. A replacement
+process must match the original certified restart, its DevBench listener
+and fresh native provider sessions. Old disposable NPC tags retire and the
+player is sampled again. Use a fresh tag for any new NPC. Existing originals,
+photo IDs and the per-run capture limit still apply.
 
 Verify each group separately. For a post-load group, `verify-photo` also
 verifies the matching original save/load receipt, ESS/SKSE pair and native
-World Observer lifecycle. Keep the owned save pair with the full run
-archive. This workflow covers an in-process load. A replacement Skyrim
-process requires separate photography qualification.
+World Observer lifecycle. When the group uses a replacement process, the
+verifier also links to the restart that certified that process and listener.
+It uses that same restart proof for later loads in the replacement process.
+Keep the owned save pair and the replacement's mapping evidence with the
+full run archive.

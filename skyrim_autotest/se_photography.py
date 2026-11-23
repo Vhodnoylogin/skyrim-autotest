@@ -133,6 +133,13 @@ def qualify(session, policy, capture_provider, deadline, *, owned_load=None):
     options = {'required_capabilities': {'regionProjection': photography_region.CAPABILITY}} if regional else {}
     camera = inspect_extension.admit(backend, camera_export, game, registry, [{}], **options)
     observer = inspect_extension.admit(backend, policy['observer'], game, registry, [pose_query(policy)])
+    previous = state.get('sePhotographyAdmission')
+    if owned_load and previous is None:
+        raise ValueError('SE photography re-admission lacks the prior native provider binding')
+    if owned_load and previous['context']['game'] != game:
+        if any(binding['session'] == previous[key]['session']
+               for key, binding in (('camera', camera), ('observer', observer))):
+            raise ValueError('Replacement Skyrim must report fresh native photography provider sessions')
     capture = None
     renderer = None
     if capture_provider:
@@ -165,6 +172,60 @@ def qualify(session, policy, capture_provider, deadline, *, owned_load=None):
     session.log('se-photography-admitted', **result)
 
 
+def _replacement_ordinal(state, previous, current, committed):
+    """Bind the current listener to the original owned restart and its loaded world."""
+    from .restart_budget import verify
+
+    history = state.get('gameRestartHistory', [])
+    if not history:
+        if committed.get('restartRequested') or previous['game'] != current['game']:
+            raise ValueError('SE photography replacement lacks a certified owned restart')
+        return None
+    budget = verify(state)
+    count = state.get('ownedGameRestartCount')
+    if (type(count) is not int or count != len(history)
+            or not 1 <= len(history) <= budget['maximum']
+            or history[-1] != state.get('gameRestartTransition')
+            or history[-1].get('afterGame') != current['game']):
+        raise ValueError('SE photography replacement does not match its reserved restart history')
+    prior = state.get('launchLineage', {})
+    load_history = state['ownedLoadHistory']
+    games = []
+    for ordinal, record in enumerate(history, 1):
+        lineage = record.get('launchLineage', {})
+        load = record.get('loadTransition', {})
+        before, after = record.get('beforeGame'), record.get('afterGame')
+        load_number = load.get('ordinal')
+        baseline = load.get('restartBaseline', {})
+        runtime_file = record.get('devbenchStartup', {}).get('runtimeFile', {})
+        if (record.get('ordinal') != ordinal or record.get('completed') is not True or record.get('stage') != 'completed'
+                or record.get('plannedStep') != budget['slots'][ordinal - 1]
+                or prior.get('status') != 'admitted' or lineage.get('status') != 'admitted'
+                or prior.get('runId') != state['id'] or lineage.get('runId') != state['id']
+                or lineage.get('restartOrdinal') != ordinal or not lineage.get('key') or lineage['key'] == prior.get('key')
+                or lineage.get('previousLaunchKey') != prior.get('key') or record.get('previousLaunchKey') != prior.get('key')
+                or lineage.get('context') != prior.get('context') or lineage.get('manager') != prior.get('manager')
+                or before != prior.get('certificate', {}).get('proof', {}).get('game')
+                or after != lineage.get('certificate', {}).get('proof', {}).get('game') or before == after
+                or type(load_number) is not int or not 1 <= load_number <= len(load_history)
+                or load != load_history[load_number - 1] or load.get('restartRequested') is not True
+                or load.get('beforeGame') != before or load.get('afterGame') != after
+                or baseline.get('restartOrdinal') != ordinal or baseline.get('game') != after
+                or type(baseline.get('port')) is not int or baseline['port'] != runtime_file.get('port')):
+            raise ValueError('SE photography replacement certificate or original owned restart load changed')
+        games.append(before)
+        prior = lineage
+    last_load = history[-1]['loadTransition']
+    last_port = last_load['restartBaseline']['port']
+    if (previous['game'] not in [*games, current['game']] or last_port != current['port']
+            or not any(item.get('role') == 'game' and item.get('identity') == current['game']
+                       for item in state.get('owned', ()))
+            or (committed.get('restartRequested') is True and committed != last_load)
+            or (committed.get('restartRequested') is not True and last_load['ordinal'] >= committed['ordinal'])):
+        raise ValueError('SE photography replacement game, endpoint or load does not match its certificate')
+    return history[-1]['ordinal']
+
+
 def _owned_load_source(state, previous, current):
     from .initial_world import completed_transition
 
@@ -175,29 +236,37 @@ def _owned_load_source(state, previous, current):
         raise ValueError('SE photography re-admission requires an exact completed owned load')
     committed = history[-1]
     original = ('saveTag', 'ordinal', 'completed', 'beforeGame', 'afterGame',
-                'beforeWorld', 'worldGeneration', 'loadIntent', 'cursorBefore', 'destinationCell')
+                'beforeWorld', 'worldGeneration', 'loadIntent', 'cursorBefore', 'destinationCell',
+                'restartRequested', 'restartBaseline')
     source, intent = transition.get('beforeWorld'), transition.get('loadIntent')
     if type(source) is not dict or type(intent) is not dict:
         raise ValueError('SE photography re-admission lacks a recorded load source or intent')
     tag, game = transition['saveTag'], current['game']
     saved = state.get('ownedSaves', {}).get(tag, {})
+    restarted = committed.get('restartRequested') is True
+    cursor_before = committed.get('restartBaseline', {}).get('cursor') if restarted else source['cursor']
+    restart_ordinal = _replacement_ordinal(state, previous, current, committed)
     if (any(transition.get(name) != committed.get(name) for name in original)
-            or transition.get('restartRequested', False) or committed.get('restartRequested', False)
-            or (transition['beforeGame'], transition['afterGame'], source['game'], intent['game'], previous['game'])
-            != (game,) * 5
-            or source['port'] != current['port'] or previous['port'] != current['port']
+            or transition['beforeGame'] != source['game'] or transition['afterGame'] != game or intent['game'] != game
+            or (source['game'] != game) is not restarted
+            or (not restarted and source['port'] != current['port'])
+            or (previous['game'] == game and previous['port'] != current['port'])
             or previous['policySha256'] != current['policySha256']
             or not previous['worldGeneration'] <= source['worldGeneration'] == current['worldGeneration'] - 1
-            or type(committed.get('cursor')) is not int or committed['cursor'] < source['cursor']
-            or transition['cursorBefore'] != source['cursor']
+            or type(cursor_before) is not int or type(committed.get('cursor')) is not int
+            or committed['cursor'] < cursor_before or transition['cursorBefore'] != cursor_before
             or state['gameplayBootstrap'].get('loadedOwnedSave') != tag
             or saved.get('completed') is not True or saved.get('ownedByAttempt') is not True
             or intent.get('saveTag') != tag or intent.get('files') != saved['files'] or intent.get('stem') != saved['stem']
             or intent.get('requestAttempted') is not True or intent.get('acknowledged') is not True
             or intent.get('receipt', {}).get('queued') is not True):
-        raise ValueError('SE photography re-admission needs an acknowledged owned load in the same process and endpoint')
-    return {'ordinal': ordinal, 'saveTag': tag, 'beforeWorldGeneration': source['worldGeneration'],
-            'worldGeneration': current['worldGeneration'], 'completionCursor': committed['cursor']}
+        raise ValueError('SE photography re-admission needs an acknowledged owned load in the same '
+                         'process and endpoint or a certified replacement')
+    bound = {'ordinal': ordinal, 'saveTag': tag, 'beforeWorldGeneration': source['worldGeneration'],
+             'worldGeneration': current['worldGeneration'], 'completionCursor': committed['cursor']}
+    if restart_ordinal is not None:
+        bound['restartOrdinal'] = restart_ordinal
+    return bound
 
 
 def ensure_world(backend, policy):
