@@ -24,7 +24,8 @@ def perform(backend, request):
         result = transition(backend, request)
     # For the pinned host, close the observed event window after the last
     # native UI sample. The guard advances through original events only.
-    if backend.s.state.get('configuration', {}).get('inventory_movie') is not None:
+    configuration = backend.s.state.get('configuration')
+    if isinstance(configuration, dict) and configuration.get('inventory_movie') is not None:
         _guard(backend)
     return result
 
