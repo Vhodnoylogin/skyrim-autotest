@@ -78,10 +78,12 @@ def check_profile(configuration, profile, extension_plan):
     root, passive, original_openvr, _ = profile_inputs.root_builder_files(configuration, source, edition, require_idle=False)
     installed = profile_inputs.installed_dlls(mods, required, fingerprint=sha)
     pins = preflight_pins(configuration, edition, extension_plan, {'dlls': installed})
+    root_builder = {'mode': 'copy' if root else 'passive' if passive else 'legacy-backup' if original_openvr else 'none',
+                    'stockOpenVrSha256': sha(original_openvr) if original_openvr else None}
+    if passive and 'officialContent' in passive:
+        root_builder['officialContent'] = passive['officialContent']
     return {'scope': 'profile-files-only', 'profile': profile, 'edition': edition, 'sourcePath': str(source),
             'originalSelectedProfile': original, 'loader': loader, 'requiredMods': sorted(required),
             'enabledMods': sorted(effective), 'sourceHashes': {name: hashlib.sha256(raw).hexdigest()
                                                                for name, raw in documents.items()},
-            'copiedProfile': projection, 'moduleSha256': pins,
-            'rootBuilder': {'mode': 'copy' if root else 'passive' if passive else 'legacy-backup' if original_openvr else 'none',
-                            'stockOpenVrSha256': sha(original_openvr) if original_openvr else None}}
+            'copiedProfile': projection, 'moduleSha256': pins, 'rootBuilder': root_builder}

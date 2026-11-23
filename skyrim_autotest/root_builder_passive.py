@@ -13,7 +13,7 @@ import re
 import stat
 import time
 
-from . import native, root_builder as rb
+from . import native, root_builder as rb, se_official_profile
 from .copied_profile import FILES, _rows
 
 MODE = 'se-passive-5.1.1'
@@ -27,8 +27,11 @@ PROCESS_NAMES = {'modorganizer.exe', 'skyrimse.exe', 'skse64_loader.exe', 'skyri
 
 def configuration(value):
     fields = {'mode', 'pluginTreeSha256', 'dataTreeSha256', 'loaderSha256', 'mo2ExeSha256', 'settingsProof', 'mutableGameFiles'}
-    if type(value) is not dict or set(value) != fields or value.get('mode') != MODE or value.get('settingsProof') != PROOF:
+    if (type(value) is not dict or not fields <= value.keys() <= fields | {'officialContent'}
+            or value.get('mode') != MODE or value.get('settingsProof') != PROOF):
         raise ValueError('Explicit passive SE mode, exact pins and cold native-INI proof required')
+    if 'officialContent' in value and type(value['officialContent']) is not bool:
+        raise ValueError('Passive official Skyrim registration requires a boolean policy')
     if value['pluginTreeSha256'] != rb.SUPPORTED_PLUGIN_SHA256:
         raise ValueError('Passive mode requires the audited Root Builder 5.1.1 package')
     for name in ('dataTreeSha256', 'loaderSha256', 'mo2ExeSha256'):
@@ -143,7 +146,7 @@ def _installed_mod_dirs(root):
     return {'path': str(anchor), 'identity': [before.st_dev, before.st_ino], 'directories': dirs}
 
 
-def _registered_disabled_mods(before, after, installed):
+def _registered_disabled_mods(before, after, installed, *, official=()):
     """Find disabled registrations while requiring all original raw lines in order."""
     if before == after:
         return []
@@ -157,11 +160,13 @@ def _registered_disabled_mods(before, after, installed):
             retained.append(line)
         elif marker == '-' and name in installed and not name.casefold().endswith('_separator'):
             additions.append(name)
+        elif marker == '*' and name in official:
+            continue
         elif marker == '*':
             raise ValueError('Copied profile contains an unproved unmanaged registration after MO2 startup')
         else:
             raise ValueError('Copied profile contains an unproved disabled registration after MO2 startup')
-    if retained != [line for line, _, _ in old] or not additions:
+    if retained != [line for line, _, _ in old] or not (additions or official):
         raise ValueError('Copied profile changed an original modlist row after MO2 startup')
     return additions
 
@@ -171,6 +176,37 @@ def _plugin_order_pins(profile):
         return {name: rb._hash(profile / name) for name in FILES[1:]}
     except (OSError, rb.RootBuilderError):
         return None  # Missing proof rules out only the disabled-registration exception.
+
+
+def _retained_order_file(entry, expected):
+    path = rb._safe(Path(entry['path']))
+    with path.open('rb') as stream:
+        data = stream.read(expected['size'] + 1)
+    actual = {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
+    if actual != expected or actual != {key: entry[key] for key in actual}:
+        raise ValueError('Copied profile order evidence differs from its original file pin')
+    return data
+
+
+def _verify_official_boot(session, contract, proof, profile, post_boot):
+    paths = contract['paths']
+    if se_official_profile.snapshot(paths['game'], paths['mo2']) != contract['officialContent']:
+        raise ValueError('Physical official Skyrim content changed across MO2 startup')
+    if _plugin_order_pins(Path(contract['profile'])) != contract['sourcePluginOrder']:
+        raise ValueError('Source profile plugins.txt or loadorder.txt changed after MO2 startup')
+    order = _plugin_order_pins(profile)
+    if order is None or rb._hash(Path(contract['profile']) / 'modlist.txt')['sha256'] != contract['profileModlistSha256']:
+        raise ValueError('Official Skyrim registration needs intact source profile and copied plugin order files')
+    report = session.state['rootBuilderPassive']['postBootProfileChange']
+    for name in FILES[1:]:
+        if name not in report['files']:
+            raise ValueError('Could not retain post-boot copied profile plugin order evidence')
+        before = _retained_order_file(proof['profilePluginEvidence'][name], proof['profilePluginOrder'][name])
+        after = _retained_order_file(report['files'][name], order[name])
+        se_official_profile.require_equivalent_order(before, after)
+    if _plugin_order_pins(profile) != order or rb._hash(profile / 'modlist.txt')['sha256'] != post_boot:
+        raise ValueError('Copied profile files changed during official Skyrim registration verification')
+    return order
 
 
 def _describe_modlist_change(before, after):
@@ -357,10 +393,17 @@ def preflight(value, profile, *, require_idle=True):
     data, game = _inventory(value, policy)
     for path in _generic_write_targets(value):
         guard_snapshot_target(value, path)
-    return {'schemaVersion': 1, 'policy': policy, 'paths': {key: value[key] for key in ('mo2', 'mo2_ini', 'mo2_exe', 'mods', 'overwrite', 'game')},
-            'profile': str(Path(profile)), 'profileModlistSha256': rb._hash(Path(profile) / 'modlist.txt')['sha256'],
-            'iniPreimage': rb._hash(ini), 'loaderContract': loader_contract,
-            'portablePin': rb._hash(portable), 'data': data, 'game': game}
+    contract = {'schemaVersion': 1, 'policy': policy,
+                'paths': {key: value[key] for key in ('mo2', 'mo2_ini', 'mo2_exe', 'mods', 'overwrite', 'game')},
+                'profile': str(Path(profile)), 'profileModlistSha256': rb._hash(Path(profile) / 'modlist.txt')['sha256'],
+                'iniPreimage': rb._hash(ini), 'loaderContract': loader_contract,
+                'portablePin': rb._hash(portable), 'data': data, 'game': game}
+    if policy.get('officialContent'):
+        order = _plugin_order_pins(Path(profile))
+        if order is None:
+            raise ValueError('Official Skyrim registration needs pinned source plugin order files')
+        contract.update(officialContent=se_official_profile.snapshot(value['game'], mo2), sourcePluginOrder=order)
+    return contract
 
 
 def before_setup_writes(session, contract):
@@ -442,6 +485,17 @@ def before_launch(session):
         raise ValueError('Registered SE SKSE loader changed before cold MO2 startup')
     profile = Path(session.state['testProfile'])
     modlist = _evidence(session, profile / 'modlist.txt', 'cold-staged.modlist.txt')
+    plugin_order = _plugin_order_pins(profile)
+    official = {}
+    if 'officialContent' in contract:
+        paths = contract['paths']
+        if (plugin_order is None or se_official_profile.snapshot(paths['game'], paths['mo2']) != contract['officialContent']
+                or _plugin_order_pins(Path(contract['profile'])) != contract['sourcePluginOrder']):
+            raise ValueError('Official Skyrim content or plugin order drifted before cold MO2 startup')
+        order_evidence = {name: _evidence(session, profile / name, 'cold-staged.' + name) for name in FILES[1:]}
+        for name, artifact in order_evidence.items():
+            _retained_order_file(artifact, plugin_order[name])
+        official['profilePluginEvidence'] = order_evidence
     try:
         installed = _installed_mod_dirs(session.state['configuration']['mods'])
     except (OSError, ValueError):
@@ -449,7 +503,7 @@ def before_launch(session):
     record.update(phase='cold-start-proof', coldStartProof={'iniSha256': evidence['sha256'],
                   'rootBuilderSettings': settings, 'loaderContract': loader,
                   'profileModlistSha256': modlist['sha256'], 'profileModlist': modlist,
-                  'profilePluginOrder': _plugin_order_pins(profile),
+                  'profilePluginOrder': plugin_order, **official,
                   'installedModDirs': installed,
                   'minimumProcessBirth': 116444736000000000 + time.time_ns() // 100, 'method': PROOF})
     session.save()
@@ -479,14 +533,21 @@ def verify_boot(session, bridge):
     post_boot = rb._hash(modlist)['sha256']
     additions = []
     changed_evidence = {}
-    if post_boot != proof['profileModlistSha256']:
+    changed = post_boot != proof['profileModlistSha256']
+    official = contract.get('officialContent')
+    after = None
+    if changed or official is not None:
         after = _retain_post_boot_profile(session, record, proof, modlist.parent, post_boot)
+    if official is not None:
+        order = _verify_official_boot(session, contract, proof, modlist.parent, post_boot)
+        changed_evidence.update(registeredOfficialMods=[], postBootProfilePluginOrder=order)
+    if changed:
         original = proof.get('profileModlist')
         installed = proof.get('installedModDirs')
         if not original or not installed:
             raise ValueError('Copied profile modlist changed after MO2 startup')
         order_pins = proof.get('profilePluginOrder')
-        if not order_pins or _plugin_order_pins(modlist.parent) != order_pins:
+        if official is None and (not order_pins or _plugin_order_pins(modlist.parent) != order_pins):
             raise ValueError('Copied profile plugins.txt or loadorder.txt changed or unproved after MO2 startup')
         if rb._hash(Path(contract['profile']) / 'modlist.txt')['sha256'] != contract['profileModlistSha256']:
             raise ValueError('Source profile modlist changed after MO2 startup')
@@ -499,7 +560,10 @@ def verify_boot(session, bridge):
                 or rb._hash(modlist)['sha256'] != post_boot
                 or _installed_mod_dirs(session.state['configuration']['mods']) != installed):
             raise ValueError('Passive modlist or installed mod directory evidence changed across MO2 startup')
-        additions = _registered_disabled_mods(before_raw, after_raw, installed['directories'])
+        official_names = se_official_profile.append_names(before_raw, after_raw, official['rows']) if official else []
+        additions = _registered_disabled_mods(before_raw, after_raw, installed['directories'], official=official_names)
+        if official is not None:
+            changed_evidence['registeredOfficialMods'] = official_names
         changed_evidence['postBootProfileModlist'] = after
     record.update(phase='verified-before-game', effectiveSettingsProof={**proof, 'mo2': owned[0], 'bridge': copy.deepcopy(bridge),
                   'postBootIniSha256': evidence['sha256'], 'unrelatedIniSerializationChanged': evidence['sha256'] != proof['iniSha256'],

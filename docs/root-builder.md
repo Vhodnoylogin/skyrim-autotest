@@ -97,3 +97,30 @@ and all 464 file snapshots were restored. The downstream CLAW measurement
 failed independently on an empty diagnostic response. The live startup
 receipt SHA-256 is
 `53fadb040862e47422832ee51aac8e30c95fbbb9f4ac70a81478f831c5d53749`.
+
+### Official DLC and Creation Club registration
+
+Set `officialContent` to `true` in the operator's `root_builder_passive`
+configuration for the separate SE candidate. Preflight pins the physical
+DLC masters, installed exact entries from `Skyrim.ccc` and the MO2 Skyrim SE
+game plugin. The executor rechecks these files before and after MO2 starts.
+It accepts a new foreign suffix only when it matches the complete set of
+new official names in MO2's English display-name order. The original
+modlist records and the source profile order files retain their exact bytes.
+
+The copied `plugins.txt` and `loadorder.txt` are compared on every opted-in
+boot. MO2 can replace the known short profile comment with its generated
+header. Every byte after that header must match, including priorities and
+activation markers. The run retains the original and post-boot order
+files even when the check refuses to start SKSE. Another foreign mod,
+an ambiguous native plugin stem, and an added inactive plugin all fail
+this admission. These are checks of the copied files and physical content.
+Actual VFS winners and gameplay readiness are separate in-game evidence.
+
+The reference MO2 package and corresponding complete source archive are
+available in the [MO2 2.5.2 release](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2).
+See the core [foreign classification](https://github.com/ModOrganizer2/modorganizer/blob/v2.5.2/src/modinfo.cpp#L250-L265)
+and [profile serialization](https://github.com/ModOrganizer2/modorganizer/blob/v2.5.2/src/profile.cpp#L243-L276).
+The release Skyrim SE game plugin inspected for this candidate has SHA-256
+`5eaace8ec5e3f1e6dc6e85ffe22abdd30c99dfa414807e2d7e2ef242cc90a429`.
+The configured profile still needs its own native qualification.
