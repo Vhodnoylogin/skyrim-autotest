@@ -232,9 +232,11 @@ def create_archive(root, *, regional=False):
     directory = root / 'executor-source'
     directory.mkdir()
     catalogue = {}
-    for source in Path(runner.__file__).parent.glob('*.py'):
-        shutil.copyfile(source, directory / source.name)
-        catalogue[source.name] = runner.sha(source)
+    for name in ('runner.py', 'se_motion.py', 'scenario_evidence.py', 'photography.py',
+                 'se_photography.py', 'capture_events.py', 'photography_pose.py'):
+        source = Path(runner.__file__).with_name(name)
+        shutil.copyfile(source, directory / name)
+        catalogue[name] = runner.sha(source)
     state.update(done=True, executorHashes=catalogue)
     session.save()
     runner.atomic_json(root / 'result.json', {'id': RUN, 'result': 'failed', 'restored': True})
