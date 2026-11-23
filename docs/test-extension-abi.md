@@ -92,6 +92,12 @@ can then be checked from the matching source or portable distribution:
 python -m skyrim_autotest --config <operator-config.json> config-check --scenario <test-extension-load-order.scenario.json>
 ```
 
+For scenarios that use this ABI, `testExtensionPlan` lists each operation and
+its step locations, manifest digest, effect and provider or binding identity.
+The plan digest identifies the complete declaration. `liveAdmission: pending`
+means the configured provider or binding still needs to be checked in the
+running owned game before the declared actions can begin.
+
 The example manifest and scenario are runnable inputs once that configuration
 and the installed provider have been separately prepared and admitted. This
 document does not authorize a launch or select a live platform.

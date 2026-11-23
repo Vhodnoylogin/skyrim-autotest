@@ -56,6 +56,13 @@ def check_snapshot_example(portable, work, cwd, env, configurations):
         if (proof.get('configurationValid') is not True or proof.get('scenarioValid') is not True
                 or proof.get('extensionSteps') != 2 or proof.get('reservedRestarts') != 0):
             raise RuntimeError(f'Portable {edition} ABI example failed its two-step offline admission')
+        plan = proof['testExtensionPlan']
+        operation, = plan['operations']
+        if (plan['abiVersion'] != generated['abiVersion'] or plan['liveAdmission'] != 'pending'
+                or operation['manifestSha256'] != expected_pin['sha256'] or operation['operation'] != 'player'
+                or operation['effect'] != 'read' or operation['provider']['module'] != expected_module
+                or len(operation['steps']) != proof['extensionSteps']):
+            raise RuntimeError(f'Portable {edition} ABI example reported an incorrect extension plan')
         checks.append(f'portable-{edition}-synthetic-snapshot-example')
 
         # A semantically identical edit must still invalidate the exact frozen bytes.

@@ -101,7 +101,7 @@ def main(argv=None):
                 from .scenarios import validate
                 from .editions import target, validate_initial_world, validate_scenario
                 from .restart_budget import plan
-                from .test_extension import prepare as prepare_extensions
+                from .test_extension import describe_plan, prepare as prepare_extensions
                 validate(scenario)
                 edition = target(value)['edition']
                 se_fixture_budget = validate_scenario(value, scenario, 'none' if edition == 'se' else 'file',
@@ -113,6 +113,7 @@ def main(argv=None):
                 extensions, _ = prepare_extensions(value, scenario)
                 if extensions:
                     result['extensionSteps'] = len(extensions)
+                    result['testExtensionPlan'] = describe_plan(extensions)
                 if options.qualification:
                     from .qualification_inputs import check_files, check_profile, plan as qualification_plan
                     result['qualificationInputs'] = check_files(value, qualification_plan(value, scenario, extensions))

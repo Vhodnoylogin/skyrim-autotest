@@ -240,6 +240,29 @@ def prepare(configuration, scenario):
     return steps, sources
 
 
+def describe_plan(plan):
+    """Expose the frozen declarations a candidate will admit inside its owned game."""
+    operations = {}
+    for record in plan.values():
+        export = record['export']
+        operation = {key: record[key] for key in ('extension', 'version', 'operation', 'manifestSha256')}
+        kind = operation['kind'] = export['kind']
+        if kind == inspect_extension.KIND:
+            operation.update(effect='read', provider={
+                'id': export['provider'], 'version': export['providerVersion'], 'module': export['providerModule'],
+                'inputSchemaSha256': digest(export['inputSchema']), 'responseContract': export['responseContract'],
+            })
+        elif kind == 'native-binding':
+            binding = export['binding']
+            operation.update(effect=binding['effect'], bindingId=binding['id'], bindingSha256=digest(binding))
+        else:
+            operation['effect'] = 'mutate'
+        key = record['extension'], record['operation']
+        operations.setdefault(key, {**operation, 'steps': []})['steps'].append(record['step'])
+    return {'abiVersion': ABI_VERSION, 'planSha256': digest(plan), 'liveAdmission': 'pending',
+            'operations': list(operations.values())}
+
+
 def preserve(session, plan, sources):
     if not plan:
         return
@@ -271,7 +294,10 @@ def qualify(session, deadline):
     for provider, export in inspect_providers.items():
         requests = [record['request'] for record in plan.values()
                     if record['export']['kind'] == inspect_extension.KIND and record['export']['provider'] == provider]
-        observations[provider] = inspect_extension.admit(backend, export, game, registry, requests)
+        try:
+            observations[provider] = inspect_extension.admit(backend, export, game, registry, requests)
+        except ValueError as error:
+            raise ValueError(f'Cannot admit inspect provider {provider}: {error}') from error
     if any(export['kind'] == 'fixture-npc' for export in exports):
         fixture_actors._qualify(backend)
     descriptions = {}
