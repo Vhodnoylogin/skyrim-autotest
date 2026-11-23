@@ -92,9 +92,14 @@ class SEPhotographyTests(unittest.TestCase):
     def test_native_descriptor_matches_the_executor_export(self):
         source = Path(__file__).resolve().parents[1] / 'native/photography/SEPhotographyObserver.cpp'
         text, = re.findall(r'R"json\((.*?)\)json"', source.read_text(encoding='utf-8'), re.DOTALL)
-        export = se_photography.export(self.policy['readbackSha256'])
-        self.assertEqual(json.loads(text)['inputSchema'], export['inputSchema'])
-        inspect_extension.validate_export(export)
+        schema = json.loads(text)['inputSchema']
+        regional = se_photography.export(self.policy['readbackSha256'], regional=True)
+        self.assertEqual(schema, regional['inputSchema'])
+        inspect_extension.validate_export(regional)
+        legacy = se_photography.export(self.policy['readbackSha256'])
+        del schema['properties']['region']
+        self.assertEqual(schema, legacy['inputSchema'])
+        inspect_extension.validate_export(legacy)
         se_photography.configuration(self.policy)
 
     def test_admission_and_correlated_actor_read(self):
