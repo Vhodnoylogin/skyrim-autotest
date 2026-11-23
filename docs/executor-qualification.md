@@ -164,6 +164,13 @@ The generation advances from the world active at dispatch. The save may have
 been created in an earlier generation.
 
 The command exits 0 with `verified` or 2 with `unverified` and a reason.
+When checking an original step receipt fails, `receiptIssue` identifies the
+declared save, load, restart or readback step by name and zero-based index.
+It also gives the expected filename pattern and the number of matching files.
+It distinguishes a missing or duplicate receipt from an incomplete, invalid or
+unreadable record. A retained native load event can coexist with a missing
+receipt. Consult the original run verdict and event journal for that history.
+
 The native lifecycle events have no filename field. The proof links them by
 their ordered interval and independently pins the request and pair.
 The restart proof additionally checks the original reserved Bridge operation,

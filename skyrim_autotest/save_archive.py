@@ -9,7 +9,9 @@ import re
 
 from . import inventory_events, owned_saves, qualification_modules
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
-from .qualification_steps import _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT, _read_json, read_step_receipt
+from .qualification_steps import (
+    IncompleteStepReceipt, _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT, _read_json, read_step_receipt,
+)
 from .readiness_state import OFFICIAL_MENU_CONTRACT
 from .scenarios import json_equal, validate
 from .vr_save_mapping import MODE as VR_NONCE_MODE
@@ -56,29 +58,62 @@ def _declared(step, action):
     return None
 
 
+class _ReceiptIssue(ValueError):
+    def __init__(self, issue, reason):
+        super().__init__(reason)
+        self.issue = issue
+
+
+def _original_receipt(directory, run_id, kind, section, index, step):
+    pattern = f'scenario-step-{section}-{index:03d}-*.receipt.json'
+    paths = list(directory.glob(pattern))
+    declaration = {'section': section, 'index': index, 'name': step['name'], 'tool': step['tool']}
+    args = step.get('args', {})
+    action = (args if kind == 'readback' else args['request']).get('action')
+    if type(action) is str:
+        declaration['action'] = action
+    issue = {'kind': kind, 'step': declaration, 'expectedPattern': pattern, 'count': len(paths)}
+    operation = declaration.get('action', kind)
+    label = f'original scenario-step-receipt/1 for {operation} {step["name"]!r} ({section}:{index})'
+    if not paths:
+        raise _ReceiptIssue({**issue, 'code': 'missing'}, 'Missing ' + label)
+    if len(paths) > 1:
+        raise _ReceiptIssue({**issue, 'code': 'multiple'}, f'Found {len(paths)} candidates for ' + label)
+    path, = paths
+    try:
+        return read_step_receipt(directory, path, section, index, step, run_id)
+    except _PROOF_ERRORS as error:
+        if isinstance(error, IncompleteStepReceipt):
+            code, prefix = 'incomplete', 'Incomplete '
+        elif isinstance(error, OSError):
+            code, prefix = 'unreadable', 'Could not read '
+        else:
+            code, prefix = 'invalid', 'Invalid '
+        raise _ReceiptIssue({**issue, 'code': code, 'receiptFile': path.name},
+                            prefix + label + '. ' + str(error)) from error
+
+
 def _slots(directory, scenario, section, index, run_id, readback_index):
+    _require(index < len(scenario.get(section, ())), f'No declared load step at {section}:{index}')
     load_step = scenario[section][index]
-    tag = _declared(load_step, 'load_game') or _declared(load_step, 'restart_game')
+    load_tag = _declared(load_step, 'load_game')
+    kind = 'load' if load_tag is not None else 'restart'
+    tag = load_tag if kind == 'load' else _declared(load_step, 'restart_game')
     _require(type(tag) is str and re.fullmatch(r'[a-z][a-z0-9-]{0,31}', tag),
              'Selected step is not a declared load_game or restart_game with a safe save tag')
     order = [(part, i, step) for part in ('steps', 'postSteps')
              for i, step in enumerate(scenario.get(part, ()))]
     previous = order[:next(i for i, (part, j, _) in enumerate(order) if (part, j) == (section, index))]
     saves = [item for item in previous if _declared(item[2], 'save_game') == tag]
-    _require(len(saves) == 1, 'Expected one earlier declared save_game for the selected load tag')
-    selected = [*saves, (section, index, load_step)]
+    _require(len(saves) == 1, f'Step {section}:{index} requires one earlier declared save_game for {tag!r}. Found {len(saves)}')
+    selected = [('save', *saves[0]), (kind, section, index, load_step)]
     if readback_index is not None:
         _require(type(readback_index) is int and index < readback_index < len(scenario[section]),
                  'Readback must be a later declared step in the load section')
         readback = scenario[section][readback_index]
         _require(readback.get('tool') == 'inspect', 'Selected readback step is not an inspect request')
-        selected.append((section, readback_index, readback))
-    slots = []
-    for part, number, step in selected:
-        paths = list(directory.glob(f'scenario-step-{part}-{number:03d}-*.receipt.json'))
-        _require(len(paths) == 1, f'Expected one original receipt for {part}:{number}')
-        slot = read_step_receipt(directory, paths[0], part, number, step, run_id)
-        slots.append(slot)
+        selected.append(('readback', section, readback_index, readback))
+    slots = [_original_receipt(directory, run_id, *entry) for entry in selected]
     _require(all(slot['proof']['requestAttempts'] == 1 for slot in slots[:2]),
              'Save and load require one original attempt each')
     _require(all(left['finished'] <= right['started'] for left, right in zip(slots, slots[1:])),
@@ -425,6 +460,8 @@ def verify(directory, section, index, readback_index=None):
             output['readback'] = verify_readback(state, rows, groups[2], slots[2], load, dependencies)
         output.update(status='verified', game=load['afterWorld']['game'], saveTag=tag, save=save, load=load,
                       executorSource=source, journalSha256=journal_hash)
+    except _ReceiptIssue as error:
+        output.update(reason=str(error), receiptIssue=error.issue)
     except _PROOF_ERRORS as error:
         output['reason'] = str(error)
     return output

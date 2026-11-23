@@ -68,6 +68,10 @@ def _read_json(path, limit=_JSON_LIMIT):
     return _decode(data), hashlib.sha256(data).hexdigest()
 
 
+class IncompleteStepReceipt(ValueError):
+    """A receipt identifies the declared step but has no completed result."""
+
+
 def read_step_receipt(directory, path, section, index, step, run_id, *, response_limit=_JSON_LIMIT):
     match = _RECEIPT.fullmatch(path.name)
     if match is None or match.group(1, 2) != (section, f'{index:03d}'):
@@ -75,15 +79,19 @@ def read_step_receipt(directory, path, section, index, step, run_id, *, response
     identifier = match[3]
     expected = step_identity(section, index, step)
     asserted = bool(step.get('assert'))
+    mismatch = 'Qualification receipt is incomplete or differs from its declared step: ' + path.name
     record, record_hash = _read_json(path)
     if (type(record) is not dict or type(record.get('schemaVersion')) is not int
             or record['schemaVersion'] != 1 or record.get('contract') != 'scenario-step-receipt/1'
             or record.get('runId') != run_id or record.get('receiptId') != identifier
             or digest(record.get('step')) != digest(expected)
-            or record.get('stepSha256') != digest(step) or record.get('tool') != step['tool']
-            or record.get('status') != ('passed' if asserted else 'observed')
+            or record.get('stepSha256') != digest(step) or record.get('tool') != step['tool']):
+        raise ValueError(mismatch)
+    if record.get('status') in ('started', 'failed', 'interrupted'):
+        raise IncompleteStepReceipt(mismatch)
+    if (record.get('status') != ('passed' if asserted else 'observed')
             or 'failure' in record or 'lastReply' in record):
-        raise ValueError('Qualification receipt is incomplete or differs from its declared step: ' + path.name)
+        raise ValueError(mismatch)
     attempts = record.get('requestAttempts')
     started, finished = record.get('startedMonotonicNs'), record.get('finishedMonotonicNs')
     if (type(attempts) is not int or attempts < 1 or (attempts != 1 and step.get('poll') is not True)

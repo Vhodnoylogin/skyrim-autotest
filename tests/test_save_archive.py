@@ -239,6 +239,24 @@ class ArchiveTestCase(unittest.TestCase):
         edit(rows)
         self.journal.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
 
+    def receipt_path(self, index):
+        path, = self.directory.glob(f'scenario-step-steps-{index:03d}-*.receipt.json')
+        return path
+
+    def assert_receipt_issue(self, proof, code, kind, index, name, tool, *, action=None, count):
+        self.assertEqual(proof.get('status'), 'unverified', proof)
+        self.assertEqual(proof.get('runId'), RUN)
+        self.assertIn('receiptIssue', proof)
+        issue = proof['receiptIssue']
+        self.assertEqual(issue['code'], code, proof)
+        self.assertEqual(issue['kind'], kind)
+        self.assertEqual(issue['step'], {'section': 'steps', 'index': index, 'name': name, 'tool': tool,
+                                         **({'action': action} if action is not None else {})})
+        self.assertEqual(issue['expectedPattern'], f'scenario-step-steps-{index:03d}-*.receipt.json')
+        self.assertEqual(issue['count'], count)
+        self.assertNotIn('save', proof)
+        self.assertNotIn('load', proof)
+
 
 class SaveArchiveTests(ArchiveTestCase):
     def test_second_load_begins_in_the_latest_world_and_retains_both_pairs(self):
@@ -265,6 +283,7 @@ class SaveArchiveTests(ArchiveTestCase):
         proof = save_archive.verify(self.directory, 'steps', 2)
         self.assertEqual(proof.get('status'), 'unverified')
         self.assertIn('bytes differ', proof['reason'])
+        self.assertNotIn('receiptIssue', proof)
 
     def test_duplicate_native_load_anywhere_in_intent_window(self):
         def duplicate(rows):
@@ -300,6 +319,62 @@ class SaveArchiveTests(ArchiveTestCase):
 
 class InspectReadbackArchiveTests(ArchiveTestCase):
     with_readback = True
+
+    def test_missing_receipt_distinguishes_declared_save_load_and_readback(self):
+        for kind, index, name, tool, action in (
+            ('save', 0, 'save_game-fixture-a', 'platform', 'save_game'),
+            ('load', 2, 'load_game-fixture-a', 'platform', 'load_game'),
+            ('readback', 4, 'inspect generation 2', 'inspect', None),
+        ):
+            with self.subTest(kind=kind):
+                path = self.receipt_path(index)
+                held = path.rename(path.with_suffix('.held'))
+                try:
+                    proof = save_archive.verify(self.directory, 'steps', 2, 4)
+                finally:
+                    held.rename(path)
+                self.assert_receipt_issue(proof, 'missing', kind, index, name, tool, action=action, count=0)
+
+    def test_original_load_receipt_must_be_unique(self):
+        path = self.receipt_path(2)
+        duplicate = path.with_name(f'scenario-step-steps-002-{0:032x}.receipt.json')
+        shutil.copyfile(path, duplicate)
+        proof = save_archive.verify(self.directory, 'steps', 2, 4)
+        self.assert_receipt_issue(proof, 'multiple', 'load', 2, 'load_game-fixture-a', 'platform',
+                                  action='load_game', count=2)
+
+    def test_started_failed_and_interrupted_readback_receipts_cannot_confirm_load_evidence(self):
+        receipt = self.receipt_path(4)
+        original = json.loads(receipt.read_bytes())
+        for status in ('started', 'failed', 'interrupted'):
+            with self.subTest(status=status):
+                changed = {key: value for key, value in original.items()
+                           if key not in ('response', 'pollSummary', 'finishedMonotonicNs', 'requestAttempts')}
+                changed['status'] = status
+                if status != 'started':
+                    changed.update(finishedMonotonicNs=original['finishedMonotonicNs'], requestAttempts=1,
+                                   failure={'exceptionType': 'TimeoutError', 'reason': 'synthetic readback timeout'})
+                runner.atomic_json(receipt, changed)
+                proof = save_archive.verify(self.directory, 'steps', 2, 4)
+                self.assert_receipt_issue(proof, 'incomplete', 'readback', 4, 'inspect generation 2', 'inspect',
+                                          count=1)
+
+    def test_tampered_response_bytes_are_invalid_receipt_evidence(self):
+        receipt = json.loads(self.receipt_path(2).read_bytes())
+        response = self.directory / receipt['response']['file']
+        response.write_bytes(response.read_bytes() + b'\n')
+        proof = save_archive.verify(self.directory, 'steps', 2, 4)
+        self.assert_receipt_issue(proof, 'invalid', 'load', 2, 'load_game-fixture-a', 'platform',
+                                  action='load_game', count=1)
+
+    def test_unreadable_linked_response_keeps_the_original_receipt_identity(self):
+        path = self.receipt_path(2)
+        receipt = json.loads(path.read_bytes())
+        (self.directory / receipt['response']['file']).unlink()
+        proof = save_archive.verify(self.directory, 'steps', 2, 4)
+        self.assert_receipt_issue(proof, 'unreadable', 'load', 2, 'load_game-fixture-a', 'platform',
+                                  action='load_game', count=1)
+        self.assertEqual(proof['receiptIssue']['receiptFile'], path.name)
 
     def test_two_readbacks_use_each_worlds_original_admission_and_accepted_attempt(self):
         first = save_archive.verify(self.directory, 'steps', 2, 4)
@@ -378,6 +453,12 @@ class RestartArchiveTests(ArchiveTestCase):
         self.assertLess(load['restart']['replacementCursor'], load['beforeWorld']['cursor'])
         self.assertEqual(proof['readback']['worldGeneration'], 3)
         self.assertEqual(load['restart']['game'], load['afterWorld']['game'])
+
+    def test_missing_selected_restart_receipt_identifies_the_restart_step(self):
+        self.receipt_path(5).unlink()
+        proof = self.verify_restart()
+        self.assert_receipt_issue(proof, 'missing', 'restart', 5, 'restart_game-fixture-b', 'platform',
+                                  action='restart_game', count=0)
 
     def test_vr_restart_binds_replacement_task_endpoint(self):
         directory = self.directory / 'vr'
