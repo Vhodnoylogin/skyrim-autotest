@@ -18,6 +18,57 @@ from .readiness_reads import _abandoned_timeout
 HTTP_ERROR = re.compile(r'^HTTP ([45][0-9]{2})\b(?: api/tool/([^:\s]+):)?')
 DRIVER_COMMAND = re.compile(r'[a-f0-9]{32}')
 SCENARIO_GATE_CODE = re.compile(r'[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*')
+COLLECTION_EVENTS = ('evidence-collected', 'collect-error', 'recovery-collection-preserved')
+RESTART_COLLECTION = re.compile(r'before-restart-[1-9][0-9]{0,8}')
+
+
+def collection_event(row, phase, line):
+    """Project one original collection record without paths, error text or artifacts."""
+    kind = row['kind']
+    position = {'line': line, 'phase': phase, 'event': kind}
+    malformed = {**position, 'valid': False}
+    if kind == 'recovery-collection-preserved':
+        checkpoint = row.get('checkpoint')
+        legacy = row.get('legacyCheckpointUnavailable')
+        if not isinstance(checkpoint, dict) or type(legacy) is not bool or legacy != (not checkpoint):
+            return malformed
+        manifest_digest = checkpoint.get('manifestSha256')
+        if manifest_digest is not None and (not isinstance(manifest_digest, str)
+                                            or re.fullmatch(r'[0-9a-f]{64}', manifest_digest) is None):
+            return malformed
+        segment = 'final'
+    elif 'segment' not in row:
+        # The runner's outer collector exception occurs only during final collection.
+        if (kind == 'collect-error' and phase == 'stop-and-restore'
+                and row.get('restorationStillRequired') is True and isinstance(row.get('error'), str)):
+            return {**position, 'valid': True, 'segment': 'final', 'collectorException': True}
+        return malformed
+    else:
+        segment = row['segment']
+        if segment is None:
+            segment = 'final'
+        elif not isinstance(segment, str) or not RESTART_COLLECTION.fullmatch(segment):
+            return malformed
+
+    evidence = {**position, 'valid': True, 'segment': segment}
+    if kind == 'collect-error':
+        if not isinstance(row.get('path'), str) or not isinstance(row.get('error'), str):
+            return malformed
+        return {**evidence, 'collectorException': False}
+    complete = row.get('complete')
+    errors = row.get('errors')
+    if not isinstance(errors, list) or any(not isinstance(error, dict) for error in errors):
+        return malformed
+    if kind == 'recovery-collection-preserved':
+        if complete is not None and type(complete) is not bool:
+            return malformed
+        return {**evidence, 'completeSoFar': complete, 'recordedErrorCount': len(errors),
+                'checkpointRecorded': not legacy, 'manifestDigestRecorded': manifest_digest is not None}
+    artifacts = row.get('artifacts')
+    if (type(complete) is not bool or not isinstance(artifacts, list)
+            or any(not isinstance(artifact, dict) for artifact in artifacts)):
+        return malformed
+    return {**evidence, 'completeSoFar': complete, 'artifactCount': len(artifacts), 'segmentErrorCount': len(errors)}
 
 
 def driver_tick(value):
@@ -407,9 +458,10 @@ def read_steps(path, *, game=None, first_exit_at=None):
     observer_references = Counter()
     capture_receipts = []
     capture_operation_intervals = []
+    collection_events = []
     try:
         with path.open(encoding='utf-8') as stream:
-            for line in stream:
+            for line_number, line in enumerate(stream, 1):
                 try:
                     row = json.loads(line)
                 except json.JSONDecodeError:
@@ -425,6 +477,8 @@ def read_steps(path, *, game=None, first_exit_at=None):
                 if kind == 'phase' and isinstance(row.get('name'), str):
                     phases.append(row['name'])
                     waiting_for_queue = False
+                if kind in COLLECTION_EVENTS:
+                    collection_events.append(collection_event(row, phase, line_number))
                 if kind in ('exception', 'execution-blocked'):
                     exception_type = row.get('exceptionType')
                     failures.append({
@@ -526,7 +580,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
                 'scenarioGates': None, 'gameWaitOutcomes': None, 'engineHitOutcomes': None,
                 'devbenchCapabilities': None, 'nativePapyrusRefusals': None,
                 'worldObserverAvailability': None, 'worldObserverReference3D': None, 'captureReceipts': None,
-                'captureOperationIntervals': None}
+                'captureOperationIntervals': None, 'collectionEvents': None}
     joined = sum(gateway_requests[key] == 1 for key in resolved_gateways if key is not None)
     driver_timing = {}
     for command, writes in driver_publications.items():
@@ -573,6 +627,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
                 for (phase, reference, present), count in observer_references.items()],
             'captureReceipts': capture_receipts,
             'captureOperationIntervals': capture_operation_intervals,
+            'collectionEvents': collection_events,
             'bridgeLaunchRequests': bridge_requests, 'bridgeStartAcknowledgements': bridge_starts,
             'bridgeGameObservations': bridge_observations,
             'shutdownConsoleRequests': console_quit,

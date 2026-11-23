@@ -703,6 +703,58 @@ class RunReviewTests(unittest.TestCase):
         self.assertEqual(summarize({}, self.ledger)['execution']['gatewayDispositions'],
                          {'abandonedBeforeStart': 0, 'dispatchedCompletionUnknown': 0, 'unresolved': 4})
 
+    def test_collection_rows_preserve_phase_and_recovery_without_replacing_verdict(self):
+        error = {'path': 'PRIVATE_PATH', 'error': 'PRIVATE_DETAIL', 'segment': 'before-restart-1'}
+        final = {'kind': 'evidence-collected', 'segment': None, 'complete': False,
+                 'artifacts': [{'name': 'PRIVATE_ARTIFACT'}], 'errors': []}
+        preservation = {'kind': 'recovery-collection-preserved', 'checkpoint': {'manifestSha256': 'a' * 64},
+                        'legacyCheckpointUnavailable': False, 'complete': False, 'errors': [error]}
+        self.append({'kind': 'phase', 'name': 'scenario'},
+                    {'kind': 'collect-error', **error},
+                    {**final, 'segment': 'before-restart-1', 'artifacts': [], 'errors': [error]},
+                    {'kind': 'phase', 'name': 'stop-and-restore'},
+                    final, final, preservation, preservation)
+        review = summarize({'id': 'run', 'result': 'failed', 'scenarioResult': 'passed',
+                            'collectionComplete': False, 'restored': True, 'phase': 'unused'}, self.ledger)
+        self.assertEqual(review['runId'], 'run')
+        self.assertEqual((review['scenarioResult'], review['result'], review['restored']), ('passed', 'failed', True))
+        self.assertIs(review['collectionComplete'], False)
+        final_expected = {'phase': 'stop-and-restore', 'event': final['kind'], 'valid': True, 'segment': 'final',
+                          'completeSoFar': False, 'artifactCount': 1, 'segmentErrorCount': 0}
+        preserved = {'phase': 'stop-and-restore', 'event': preservation['kind'], 'valid': True, 'segment': 'final',
+                     'completeSoFar': False, 'recordedErrorCount': 1,
+                     'checkpointRecorded': True, 'manifestDigestRecorded': True}
+        self.assertEqual(review['execution']['collectionEvents'], [
+            {'line': 2, 'phase': 'scenario', 'event': 'collect-error', 'valid': True,
+             'segment': 'before-restart-1', 'collectorException': False},
+            {'line': 3, 'phase': 'scenario', 'event': final['kind'], 'valid': True, 'segment': 'before-restart-1',
+             'completeSoFar': False, 'artifactCount': 0, 'segmentErrorCount': 1},
+            {'line': 5, **final_expected}, {'line': 6, **final_expected},
+            {'line': 7, **preserved}, {'line': 8, **preserved},
+        ])
+        self.assertNotIn('PRIVATE_', json.dumps(review))
+
+    def test_collection_legacy_missing_and_malformed_evidence_are_distinct(self):
+        self.ledger.touch()
+        self.assertEqual(summarize({}, self.ledger)['execution']['collectionEvents'], [])
+        self.append({'kind': 'evidence-collected', 'segment': None, 'complete': 1, 'artifacts': [], 'errors': []},
+                    {'kind': 'phase', 'name': 'stop-and-restore'},
+                    {'kind': 'collect-error', 'restorationStillRequired': True, 'error': 'PRIVATE_DETAIL'},
+                    {'kind': 'collect-error', 'segment': 'PRIVATE_PATH', 'path': 'x', 'error': 'x'},
+                    {'kind': 'recovery-collection-preserved', 'checkpoint': {}, 'legacyCheckpointUnavailable': True,
+                     'complete': None, 'errors': []})
+        review = summarize({}, self.ledger)
+        self.assertEqual(review['execution']['collectionEvents'], [
+            {'line': 1, 'phase': None, 'event': 'evidence-collected', 'valid': False},
+            {'line': 3, 'phase': 'stop-and-restore', 'event': 'collect-error', 'valid': True,
+             'segment': 'final', 'collectorException': True},
+            {'line': 4, 'phase': 'stop-and-restore', 'event': 'collect-error', 'valid': False},
+            {'line': 5, 'phase': 'stop-and-restore', 'event': 'recovery-collection-preserved', 'valid': True,
+             'segment': 'final', 'completeSoFar': None, 'recordedErrorCount': 0,
+             'checkpointRecorded': False, 'manifestDigestRecorded': False},
+        ])
+        self.assertNotIn('PRIVATE_', json.dumps(review))
+
     def test_missing_or_damaged_log_and_foreign_exit_remain_distinct(self):
         passport = {'game': dict(self.game, pid=99), 'gameProcessObservations': [self.exit]}
         missing = summarize(passport, self.ledger)
@@ -713,6 +765,7 @@ class RunReviewTests(unittest.TestCase):
         self.assertIsNone(missing['execution']['scenarioGates'])
         self.assertIsNone(missing['execution']['bridgeGameObservations'])
         self.assertIsNone(missing['execution']['shutdownConsoleRequests'])
+        self.assertIsNone(missing['execution']['collectionEvents'])
         self.assertIsNone(missing['nativeExit'])
         self.ledger.write_text('invalid\n42\n', encoding='utf-8')
         damaged = summarize(dict(passport, restored=False), self.ledger)

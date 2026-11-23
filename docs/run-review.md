@@ -18,6 +18,25 @@ raised an exception or stopped with a block. It omits tracebacks and error
 messages. A historical exception can have an unknown exception type, and older
 ledgers can omit explicit blocks entirely.
 
+## Evidence collection and recovery
+
+`execution.collectionEvents` records the one-based ledger line and last
+observed phase for each collection result, error and recovery preservation
+event. Before-restart segments remain separate from final collection, even
+when the ledger records multiple events with the same phase and segment.
+A result's `artifactCount` and `segmentErrorCount` are counts for that collection
+operation. `completeSoFar` includes errors accumulated earlier in the run.
+Recovery has a separate `recordedErrorCount` for those accumulated errors.
+It records whether the recovery event referenced a checkpoint or manifest
+digest without asserting that the files were verified by the review.
+
+Malformed collection records retain their line and phase with `valid: false`.
+An empty list means the readable ledger contains no collection events. A null
+list means the ledger was unavailable. Legacy recovery may not know its
+collection status or have a checkpoint. Paths, error text and artifact content
+remain in the raw ledger. These entries do not change archived result or
+subject verdict, and they do not replace manifest integrity checks.
+
 ## Original saves
 
 A scenario with `requireSaveCustody: true` records two read-only inventories.
