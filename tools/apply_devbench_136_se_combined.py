@@ -1,4 +1,4 @@
-"""Stage the general SE DevBench candidate in a disposable 1.36 source tree."""
+"""Stage the general SE DevBench candidate in a pinned disposable source tree."""
 import argparse
 import json
 from pathlib import Path
@@ -47,8 +47,8 @@ def _git(source, *args):
     return subprocess.check_output(['git', '-C', str(source), *args], stderr=subprocess.PIPE, timeout=30)
 
 
-def _stock(source, relative):
-    return _git(source, 'show', f'{hit.DEV_BENCH}:{relative}')
+def _stock(source, relative, commit):
+    return _git(source, 'show', f'{commit}:{relative}')
 
 
 def _changed(source):
@@ -57,7 +57,7 @@ def _changed(source):
     return {path.decode('utf-8') for path in (tracked + unknown).split(b'\0') if path}
 
 
-def _decoder_inputs(source):
+def _decoder_inputs(source, commit):
     allowed = {'xmake.lua', 'xmake-requires.lock', *decoder.OWNED}
     if _changed(source) - allowed or _git(source, 'ls-files', '--others', '-z', '--', 'src'):
         raise ValueError('Unexpected local DevBench source. Use the decoder-only checkout')
@@ -68,12 +68,12 @@ def _decoder_inputs(source):
     for relative in ('lib/cpp-mcp', 'lib/commonlibsse-ng/extern/openvr'):
         if _changed(source / relative):
             raise ValueError('Unexpected local dependency source: ' + relative)
-    original = decoder.canonical(_stock(source, 'xmake.lua'))
+    original = decoder.canonical(_stock(source, 'xmake.lua', commit))
     extension = decoder.canonical((ROOT / 'tools/native/devbench_136_arraydecode.xmake.lua').read_bytes())
     if decoder.canonical((source / 'xmake.lua').read_bytes()) != original + b'\n' + extension:
         raise ValueError('Unexpected Xmake source or decoder regression targets')
     if decoder.digest(decoder.canonical((common / decoder_relative).read_bytes())) != decoder.AFTER:
-        raise ValueError('Apply the exact 1.36 CommonLib decoder repair first')
+        raise ValueError('Apply the exact CommonLib decoder repair first')
     for relative, owned in decoder.OWNED.items():
         expected = decoder.canonical((ROOT / 'tools/native' / owned).read_bytes())
         if decoder.canonical((source / relative).read_bytes()) != expected:
@@ -87,9 +87,10 @@ def _combined_core(tools, main):
             hit._patch(main, main, (*hit.MAIN_EDITS, *MAIN_EDITS, *look.MAIN_EDITS), 'main.cpp'))
 
 
-def prepare(path):
-    source, inputs, outputs, _, _ = hit.prepare(path)
-    decoder_hashes = _decoder_inputs(source)
+def prepare(path, version='1.36.0'):
+    commit, _ = decoder.RELEASES[version]
+    source, inputs, outputs, _, _ = hit.prepare(path, commit)
+    decoder_hashes = _decoder_inputs(source, commit)
     tools, main = (source / 'src' / name for name in ('Tools.cpp', 'main.cpp'))
     outputs[tools], outputs[main] = _combined_core(inputs[tools], inputs[main])
     keyboard, papyrus = (source / 'src' / name for name in ('KeyboardInput.cpp', 'Papyrus.cpp'))
@@ -97,7 +98,7 @@ def prepare(path):
         if target.is_symlink() or not target.resolve().is_relative_to(source):
             raise ValueError('Native source escapes the checkout: ' + target.name)
         inputs[target] = target.read_bytes()
-    outputs[keyboard] = inventory._patch(inputs[keyboard], _stock(source, 'src/KeyboardInput.cpp'),
+    outputs[keyboard] = inventory._patch(inputs[keyboard], _stock(source, 'src/KeyboardInput.cpp', commit),
                                          (*inventory.KEYBOARD_EDITS, *look.KEYBOARD_EDITS), keyboard.name)
     outputs[papyrus] = papyrus_text.transform(inputs[papyrus])
     outputs[source / 'src/PapyrusText.h'] = papyrus_text.header_bytes()
@@ -112,9 +113,10 @@ def prepare(path):
             raise ValueError('Combined staging output escapes the checkout')
         if target not in inputs and target.exists():
             raise ValueError('Combined staging output already exists; use a fresh checkout')
+    release_family = version.rsplit('.', 1)[0].replace('.', '')
     return source, inputs, outputs, receipt, {
-        'schemaVersion': 1, 'composition': 'devbench-136-se-combined', 'source': str(source),
-        'devBenchCommit': hit.DEV_BENCH, 'submodules': hit.SUBMODULES, 'npcSourceBase': NPC_BASE,
+        'schemaVersion': 1, 'composition': f'devbench-{release_family}-se-combined', 'source': str(source),
+        'devBenchCommit': commit, 'submodules': hit.SUBMODULES, 'npcSourceBase': NPC_BASE,
         'features': ['npc_persistence', 'inventory_menu', 'input.tapUi', 'input.fencedHold', 'se_look_input', 'engine_hits',
                      'papyrus.Game.GetGameSettingString.utf8'],
         'buildPerformed': False, 'gameValidated': False, 'installedFilesChanged': False,
@@ -127,9 +129,10 @@ def prepare(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--devbench-version', choices=decoder.RELEASES, default='1.36.0')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
-    plan = prepare(args.source)
+    plan = prepare(args.source, args.devbench_version)
     result = hit.stage(plan) if args.apply else {
         **plan[4], 'reviewOnly': True, 'writesPerformed': False, 'receipt': str(plan[3]),
     }

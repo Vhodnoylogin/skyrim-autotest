@@ -52,7 +52,7 @@ def _patch(original, pinned, edits, name):
     return safety.original_eol(text, original)
 
 
-def prepare(path):
+def prepare(path, devbench_commit=DEV_BENCH):
     source = safety.external_source(path)
 
     def git(directory, *args):
@@ -63,7 +63,7 @@ def prepare(path):
         raise ValueError('Provide the independent disposable DevBench checkout root')
     if git(source, 'remote', 'get-url', 'origin').decode().strip() != 'https://github.com/alandtse/devbench.git':
         raise ValueError('Unexpected official DevBench remote')
-    for relative, expected in {'.': DEV_BENCH, **SUBMODULES}.items():
+    for relative, expected in {'.': devbench_commit, **SUBMODULES}.items():
         if git(source / relative, 'rev-parse', 'HEAD').decode().strip() != expected:
             raise ValueError('Exact pinned source commit required: ' + relative)
     inputs, outputs = {}, {}
@@ -72,7 +72,7 @@ def prepare(path):
         if target.is_symlink() or not target.resolve().is_relative_to(source):
             raise ValueError('Source file escapes disposable checkout')
         inputs[target] = target.read_bytes()
-        outputs[target] = _patch(inputs[target], git(source, 'show', f'{DEV_BENCH}:src/{name}'), edits, name)
+        outputs[target] = _patch(inputs[target], git(source, 'show', f'{devbench_commit}:src/{name}'), edits, name)
     for name in PAYLOADS:
         owned = ROOT / 'native/devbench' / name
         if owned.is_symlink() or not owned.is_file():
@@ -84,7 +84,7 @@ def prepare(path):
             raise ValueError('Hit-witness output escapes disposable checkout')
         if target not in inputs and target.exists():
             raise ValueError('Hit-witness staging output already exists; never overwrite or replay')
-    result = {'schemaVersion': 1, 'source': str(source), 'devBenchCommit': DEV_BENCH,
+    result = {'schemaVersion': 1, 'source': str(source), 'devBenchCommit': devbench_commit,
               'commonLibCommit': COMMON_LIB, 'submodules': SUBMODULES,
               'gameValidated': False, 'installedFilesChanged': False, 'buildPerformed': False,
               'beforeSha256': {str(p.relative_to(source)): digest(data) for p, data in inputs.items()},

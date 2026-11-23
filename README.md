@@ -7,6 +7,8 @@ before selecting its provider/startup contracts. It is not a newly qualified VR
 platform. Earlier version entries below describe their historical scoped builds.
 The [combined DevBench SE recipe](docs/devbench-136-se-combined.md) prepares the
 common native provider for inventory, persistent NPC fixtures and hit evidence.
+Use the [DevBench 1.39 candidate recipe](docs/devbench-139.md) for new SE and VR
+host preparations based on the pinned 1.39.0 release.
 The [cold VR startup recipe](docs/vr-startup.md) describes the owned SteamVR
 Room Setup admission, runtime pins and recovery evidence.
 The [per-run review](docs/run-review.md) records executor behavior and highlights

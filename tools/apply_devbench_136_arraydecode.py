@@ -1,4 +1,4 @@
-"""Prepare only our exact DevBench 1.36/CommonLib decoder repair externally.
+"""Prepare the CommonLib decoder repair for a pinned DevBench release externally.
 
 Default is read-only review. --apply writes the repair, owned regressions and
 an original-TU negative control, never builds, installs, commits or starts a game.
@@ -22,6 +22,11 @@ TYPEINFO = 'lib/commonlibsse-ng/src/RE/T/TypeInfo.cpp'
 BEFORE = 'a3766c4636da466eb416af393a89ea124ffc235c742c904d55fb62eca4d3f74d'
 AFTER = '28b198b61889d9f8dcd479e4bb9333d8a8073a509df3d4515cbf4fae329d3ab9'
 XMAKE_BEFORE = '285926cad0ca7305aef9b32373ea27223213b6b1dc6c8a20d187a6e9ea6e19cd'
+RELEASES = {
+    '1.36.0': (DEV_BENCH, XMAKE_BEFORE),
+    '1.39.0': ('294f40e5b24ff5e75cd77ebb74da0fc4e7d35262',
+               '9b2d12e8b1eb05776283b13bca71c9754434784c9334a45d5fa1b5debe9cc42c'),
+}
 OWNED = {
     'tests/regressions/TypeInfoArrayDecode.cpp': 'typeinfo_array_decode_136.cpp',
     'tests/regressions/TypeInfoPCH.h': 'typeinfo_assertion_pch.h',
@@ -80,23 +85,26 @@ def external_source(path):
     return source
 
 
-def verify_checkout(source):
+def verify_checkout(source, devbench_commit=DEV_BENCH):
     def git(path, *args):
         return subprocess.check_output(['git', '-C', str(path), *args], text=True,
                                        stderr=subprocess.PIPE, timeout=30).strip()
     if git(source, 'remote', 'get-url', 'origin') != 'https://github.com/alandtse/devbench.git':
         raise ValueError('Unexpected official DevBench remote')
-    for path, expected in {'.': DEV_BENCH, **SUBMODULES}.items():
+    if Path(git(source, 'rev-parse', '--show-toplevel')).resolve() != source:
+        raise ValueError('Provide the independent disposable DevBench checkout root')
+    for path, expected in {'.': devbench_commit, **SUBMODULES}.items():
         checkout = source / path
         if (git(checkout, 'rev-parse', 'HEAD') != expected or
                 git(checkout, 'status', '--porcelain', '--untracked-files=all')):
             raise ValueError('Official checkout/submodule changed: ' + path)
 
 
-def prepare(path):
+def prepare(path, version='1.36.0'):
     """Read and validate every source/output precondition before any file write."""
+    commit, xmake_before = RELEASES[version]
     source = external_source(path)
-    verify_checkout(source)
+    verify_checkout(source, commit)
     inputs = {}
     for relative in (TYPEINFO, 'xmake.lua'):
         target = source / relative
@@ -106,14 +114,15 @@ def prepare(path):
     before = inputs[source / TYPEINFO]
     outputs = {source / TYPEINFO: transform(before)}
     xmake = canonical(inputs[source / 'xmake.lua'])
-    if digest(xmake) != XMAKE_BEFORE:
+    if digest(xmake) != xmake_before:
         raise ValueError('Pinned upstream Xmake preimage changed')
     snippet = canonical((ROOT / 'tools/native/devbench_136_arraydecode.xmake.lua').read_bytes())
     outputs[source / 'xmake.lua'] = original_eol(xmake + b'\n' + snippet, inputs[source / 'xmake.lua'])
     for relative, owned in OWNED.items():
         outputs[source / relative] = canonical((ROOT / 'tools/native' / owned).read_bytes())
     backup = source.parent / 'TypeInfo-before.cpp'
-    receipt = source.parent / 'devbench-136-arraydecode.json'
+    release_family = version.rsplit('.', 1)[0].replace('.', '')
+    receipt = source.parent / f'devbench-{release_family}-arraydecode.json'
     outputs[backup] = before
     for target in [*outputs, receipt]:
         allowed = target in inputs or target in (backup, receipt)
@@ -177,12 +186,12 @@ def checkpoint(receipt, state, *, initial=False):
         temporary.replace(receipt)
 
 
-def apply(path):
-    source, inputs, outputs, receipt = prepare(path)
+def apply(path, version='1.36.0'):
+    source, inputs, outputs, receipt = prepare(path, version)
     # Recheck immediately before the first write, including both captured files.
     if any(target.read_bytes() != before for target, before in inputs.items()):
         raise ValueError('Source changed after preparation; nothing written')
-    result = {'sourceCommit': DEV_BENCH, 'submodules': SUBMODULES,
+    result = {'sourceCommit': RELEASES[version][0], 'submodules': SUBMODULES,
               'canonicalTypeInfoBefore': BEFORE, 'canonicalTypeInfoAfter': AFTER,
               'gameValidated': False, 'installedFilesChanged': False, 'buildPerformed': False,
               'changes': [{'path': str(target), 'beforeSha256': digest(inputs[target]) if target in inputs else None,
@@ -245,12 +254,13 @@ def apply(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--devbench-version', choices=RELEASES, default='1.36.0')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     if args.apply:
-        result = apply(args.source)
+        result = apply(args.source, args.devbench_version)
     else:
-        source, _, outputs, receipt = prepare(args.source)
+        source, _, outputs, receipt = prepare(args.source, args.devbench_version)
         result = {'source': str(source), 'reviewOnly': True, 'writesPerformed': False,
                   'plannedFiles': [str(path) for path in outputs], 'receipt': str(receipt)}
     print(json.dumps(result, indent=2))

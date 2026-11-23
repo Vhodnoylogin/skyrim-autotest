@@ -51,14 +51,14 @@ class CombinedTests(unittest.TestCase):
     def test_subject_sources_refuse_the_composition(self):
         with patch.object(recipe, '_changed', return_value={'src/SubjectProvider.cpp'}), \
                 self.assertRaisesRegex(ValueError, 'Unexpected local DevBench source'):
-            recipe._decoder_inputs(Path('unused'))
+            recipe._decoder_inputs(Path('unused'), recipe.hit.DEV_BENCH)
         with patch.object(recipe, '_changed', return_value=set()), \
                 patch.object(recipe, '_git', return_value=b'src/IgnoredModule.cpp\0'), \
                 self.assertRaisesRegex(ValueError, 'Unexpected local DevBench source'):
-            recipe._decoder_inputs(Path('unused'))
+            recipe._decoder_inputs(Path('unused'), recipe.hit.DEV_BENCH)
 
     def test_decoder_checkout_must_have_only_exact_commonlib_repair(self):
         with patch.object(recipe, '_changed', side_effect=[set(), {'src/unrelated.cpp'}]), \
                 patch.object(recipe, '_git', return_value=b''), \
                 self.assertRaisesRegex(ValueError, 'Unexpected CommonLib changes'):
-            recipe._decoder_inputs(Path('unused'))
+            recipe._decoder_inputs(Path('unused'), recipe.hit.DEV_BENCH)

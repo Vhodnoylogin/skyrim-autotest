@@ -25,9 +25,11 @@ class RecipeTests(unittest.TestCase):
         self.before = self.prefix + b'\t\tObjectTypeInfo* TypeInfo::GetTypeInfo() const\n\t\t{ return nullptr; }' + self.suffix
         self.after = self.prefix + recipe.FIXED_FUNCTION + self.suffix
         self.xmake = b'-- synthetic original Xmake\n'
-        for attribute, value in (('BEFORE', self.before), ('AFTER', self.after), ('XMAKE_BEFORE', self.xmake)):
+        for attribute, value in (('BEFORE', self.before), ('AFTER', self.after)):
             patch = mock.patch.object(recipe, attribute, recipe.digest(value))
             patch.start(); self.addCleanup(patch.stop)
+        patch = mock.patch.dict(recipe.RELEASES, {'1.36.0': (recipe.DEV_BENCH, recipe.digest(self.xmake))})
+        patch.start(); self.addCleanup(patch.stop)
         patch = mock.patch.object(recipe, 'verify_checkout')
         self.checkout = patch.start(); self.addCleanup(patch.stop)
         self.decoder = self.source / recipe.TYPEINFO
@@ -76,8 +78,21 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(len(inputs), 2)
         self.assertEqual(len(outputs), 5)
         self.assertEqual(receipt.name, 'devbench-136-arraydecode.json')
-        self.checkout.assert_called_once_with(source)
+        self.checkout.assert_called_once_with(source, recipe.DEV_BENCH)
         self.untouched()
+
+    def test_139_uses_its_own_preimage_commit_and_receipt(self):
+        commit, _ = recipe.RELEASES['1.39.0']
+        xmake_139 = b'-- synthetic 1.39 Xmake\n'
+        with mock.patch.dict(recipe.RELEASES, {'1.39.0': (commit, recipe.digest(xmake_139))}):
+            with self.assertRaisesRegex(ValueError, 'Xmake preimage'):
+                recipe.prepare(self.source, '1.39.0')
+            self.untouched()
+            (self.source / 'xmake.lua').write_bytes(xmake_139)
+            source, _, _, receipt = recipe.prepare(self.source, '1.39.0')
+            self.checkout.assert_called_with(source, commit)
+            self.assertEqual(receipt.name, 'devbench-139-arraydecode.json')
+            self.assertFalse(receipt.exists())
 
     def test_checkout_identity_failure_precedes_writes(self):
         self.checkout.side_effect = ValueError('Official checkout/submodule changed')
@@ -91,6 +106,8 @@ class RecipeTests(unittest.TestCase):
             path, args = command[2], command[3:]
             if args == ['remote', 'get-url', 'origin']:
                 return 'https://github.com/alandtse/devbench.git\n'
+            if args == ['rev-parse', '--show-toplevel']:
+                return str(self.source) + '\n'
             if args == ['rev-parse', 'HEAD']:
                 return heads[path] + '\n'
             if args == ['status', '--porcelain', '--untracked-files=all']:
@@ -98,7 +115,7 @@ class RecipeTests(unittest.TestCase):
             self.fail('Unexpected Git invocation: ' + str(command))
         with mock.patch.object(recipe.subprocess, 'check_output', side_effect=git) as call:
             VERIFY_CHECKOUT(self.source)
-            self.assertEqual(call.call_count, 1 + 2 * len(heads))
+            self.assertEqual(call.call_count, 2 + 2 * len(heads))
             heads[str(self.source / 'lib/cpp-mcp')] = '0' * 40
             with self.assertRaisesRegex(ValueError, 'checkout/submodule'):
                 VERIFY_CHECKOUT(self.source)
@@ -137,8 +154,8 @@ class RecipeTests(unittest.TestCase):
 
     def test_changed_bytes_between_prepare_and_write_are_not_applied(self):
         real = recipe.prepare
-        def changed(path):
-            plan = real(path)
+        def changed(path, version):
+            plan = real(path, version)
             self.decoder.write_bytes(b'new concurrent source')
             return plan
         with mock.patch.object(recipe, 'prepare', side_effect=changed):
