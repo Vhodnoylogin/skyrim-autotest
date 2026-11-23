@@ -281,11 +281,11 @@ def _execute_step(session, step, evidence):
                 result = execute_extension(session, step, end)
             else:
                 args = resolve_args(step.get('args', {}), session.state)
-                if inspect_dependencies and step['tool'] == 'inspect':
-                    from .inspect_dependencies import validate_request
-                    validate_request(session, args)
-                result = session.tool(step['tool'], args,
-                                      timeout=min(remaining, 12), deadline=end)
+                if step['tool'] == 'inspect' and isinstance(args.get('kind'), str) and args['kind'] in (inspect_dependencies or {}):
+                    from .inspect_dependencies import observe
+                    result = observe(session, args, end)
+                else:
+                    result = session.tool(step['tool'], args, timeout=min(remaining, 12), deadline=end)
             evidence.received(result)
         except Exception as error:
             from .runner import ToolError

@@ -51,7 +51,7 @@ class InspectDependencyTests(unittest.TestCase):
             'owned': [{'role': 'game', 'identity': copy.deepcopy(GAME)}], 'scenario': scenario(),
             'gameplayBootstrap': {'completed': True}, 'ownedWorldGeneration': 4, 'testProfile': 'owned',
         }
-        self.registry = {'extensions': [{'kind': PROVIDER, 'descriptor': {'inputSchema': SCHEMA}}]}
+        self.registry = {'extensions': [{'kind': PROVIDER, 'descriptor': {'inputSchema': SCHEMA, 'readOnly': True}}]}
         self.probe_reply = {'schemaVersion': 1, 'status': {'available': True}, 'actorFormId': REQUEST['actorFormId']}
         self.on_probe = None
         self.events = []
@@ -176,6 +176,29 @@ class InspectDependencyTests(unittest.TestCase):
             inspect_dependencies.ensure(self.session, self.deadline())
         self.assertEqual(self.events, [{'kind': 'extensions'}, {'kind': PROVIDER, **REQUEST}])
         self.assertNotIn('inspectDependencyAdmission', self.session.state)
+
+    def test_undeclared_or_mutable_provider_refused_before_probe(self):
+        descriptor = self.registry['extensions'][0]['descriptor']
+        for flag in (None, False, 1):
+            with self.subTest(flag=flag):
+                descriptor.pop('readOnly', None)
+                if flag is not None:
+                    descriptor['readOnly'] = flag
+                self.events.clear()
+                with self.assertRaisesRegex(ValueError, 'ambiguous or mutable'):
+                    inspect_dependencies.ensure(self.session, self.deadline())
+                self.assertEqual(self.events, [{'kind': 'extensions'}])
+
+    def test_native_reply_is_not_accepted_if_followup_world_guard_fails(self):
+        inspect_dependencies.ensure(self.session, self.deadline())
+        admission = self.session.state['inspectDependencyAdmission']['context']
+        self.events.clear()
+        with patch('skyrim_autotest.initial_world.guard_checkpoint',
+                   side_effect=[admission, ValueError('Later world transition invalidates current world lifecycle')]):
+            with self.assertRaisesRegex(ValueError, 'Later world transition'):
+                inspect_dependencies.observe(self.session, {'kind': PROVIDER, **REQUEST}, self.deadline())
+        self.assertEqual(self.events, [{'kind': PROVIDER, **REQUEST}])
+        self.assertFalse(any(call.args[0] == 'inspect-dependency-observed' for call in self.session.log.call_args_list))
 
     def test_scenario_refuses_unused_pin_and_a_different_hit_provider_image(self):
         with self.assertRaises(ValueError):

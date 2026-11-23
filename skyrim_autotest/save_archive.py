@@ -51,7 +51,7 @@ def _declared(step, action):
     return None
 
 
-def _slots(directory, scenario, section, index, run_id):
+def _slots(directory, scenario, section, index, run_id, readback_index):
     load_step = scenario[section][index]
     tag = _declared(load_step, 'load_game')
     _require(type(tag) is str and re.fullmatch(r'[a-z][a-z0-9-]{0,31}', tag),
@@ -61,25 +61,35 @@ def _slots(directory, scenario, section, index, run_id):
     previous = order[:next(i for i, (part, j, _) in enumerate(order) if (part, j) == (section, index))]
     saves = [item for item in previous if _declared(item[2], 'save_game') == tag]
     _require(len(saves) == 1, 'Expected one earlier declared save_game for the selected load tag')
+    selected = [*saves, (section, index, load_step)]
+    if readback_index is not None:
+        _require(type(readback_index) is int and index < readback_index < len(scenario[section]),
+                 'Readback must be a later declared step in the load section')
+        readback = scenario[section][readback_index]
+        _require(readback.get('tool') == 'inspect', 'Selected readback step is not an inspect request')
+        selected.append((section, readback_index, readback))
     slots = []
-    for part, number, step in (*saves, (section, index, load_step)):
+    for part, number, step in selected:
         paths = list(directory.glob(f'scenario-step-{part}-{number:03d}-*.receipt.json'))
         _require(len(paths) == 1, f'Expected one original receipt for {part}:{number}')
         slot = read_step_receipt(directory, paths[0], part, number, step, run_id)
-        _require(slot['proof']['requestAttempts'] == 1, 'Save and load require one original attempt each')
         slots.append(slot)
-    _require(slots[0]['finished'] <= slots[1]['started'], 'Owned save and load receipt timing overlaps')
+    _require(all(slot['proof']['requestAttempts'] == 1 for slot in slots[:2]),
+             'Save and load require one original attempt each')
+    _require(all(left['finished'] <= right['started'] for left, right in zip(slots, slots[1:])),
+             'Selected archive receipts overlap or are out of order')
     return tag, slots
 
 
-def _journal(path, slots):
+def _journal(path, slots, dependencies=()):
     scopes = {}
     for rank, slot in enumerate(slots):
         proof = slot['proof']
         identity = proof['step']
         scopes[(identity['section'], identity['index'])] = rank, proof['receiptId']
-    groups = [[], []]
+    groups = [[] for _ in slots]
     rows = []
+    dependency_kinds = {*dependencies, 'extensions'} if dependencies else set()
     hasher = hashlib.sha256()
     consumed = retained = 0
     last_scope = (-1, 0)
@@ -98,19 +108,24 @@ def _journal(path, slots):
                 _require(selected is not None, 'Save/load receipt was assigned to a different declared step')
                 rank, identifier = selected
                 attempt = scope.get('requestAttempt')
-                _require(type(attempt) is int and attempt in (0, 1) and (rank, attempt) >= last_scope
+                _require(type(attempt) is int and 0 <= attempt <= slots[rank]['proof']['requestAttempts']
+                         and (rank, attempt) >= last_scope
                          and set(scope) == {'receiptId', 'section', 'index', 'requestAttempt'}
                          and scope.get('receiptId') == identifier and type(scope['index']) is int,
                          'Save/load receipt has a conflicting journal scope')
                 last_scope = rank, attempt
             keep = row['kind'] in _MARKERS or _tool(row, 'game') and row['args'].get('action') in ('save', 'load')
+            if dependency_kinds:
+                keep = keep or row['kind'] in ('inspect-dependency-admission-started', 'inspect-dependencies-admitted',
+                                              'inspect-dependency-observed') or (
+                    _tool(row, 'inspect') and row['args'].get('kind') in dependency_kinds)
             if selected is not None:
                 keep = keep or _tool(row, 'platform') or _tool(row, 'inspect', kind='scene') or _tool(row, 'menu', action='list')
             if keep:
                 retained += len(raw)
                 _require(retained <= _MAX_RETAINED, 'Save archive evidence exceeds its retention bound')
                 rows.append((line, row))
-                if selected is not None and attempt == 1:
+                if selected is not None and attempt >= 1:
                     groups[rank].append((line, row))
     return hasher.hexdigest(), rows, groups
 
@@ -325,7 +340,7 @@ def _load(state, rows, scoped, slot, tag, record, save_proof):
             'destinationCell': destination}
 
 
-def verify(directory, section, index):
+def verify(directory, section, index, readback_index=None):
     output = {'schemaVersion': 1, 'scope': 'declared-owned-save-load', 'status': 'unverified'}
     try:
         directory = Path(directory).absolute()
@@ -344,12 +359,21 @@ def verify(directory, section, index):
                  'Archive lacks a final run state bound to the exact original scenario and game process')
         output.update(runId=run_id, edition=edition, scenarioSha256=scenario_hash)
         validate(scenario)
-        tag, slots = _slots(directory, scenario, section, index, run_id)
+        tag, slots = _slots(directory, scenario, section, index, run_id, readback_index)
         _require('owned_saves.py' in state['executorHashes'], 'Run has no owned-save executor source pin')
         source = _archived_source_proof(directory, state['executorHashes'])
-        journal_hash, rows, groups = _journal(directory / 'steps.jsonl', slots)
+        dependencies = state['configuration'].get('inspect_dependencies', {}) if readback_index is not None else {}
+        if readback_index is not None:
+            _require(slots[2]['declared'].get('args', {}).get('kind') in dependencies,
+                     'Selected inspect readback has no configured pinned dependency')
+            _require({'initial_world.py', 'inspect_dependencies.py', 'scenarios.py'} <= state['executorHashes'].keys(),
+                     'Archive has no source catalogue for the guarded inspect contract')
+        journal_hash, rows, groups = _journal(directory / 'steps.jsonl', slots, dependencies)
         record, save = _save(directory, state, rows, groups[0], slots[0], tag)
         load = _load(state, rows, groups[1], slots[1], tag, record, save)
+        if readback_index is not None:
+            from .readback_archive import verify_readback
+            output['readback'] = verify_readback(state, rows, groups[2], slots[2], load, dependencies)
         output.update(status='verified', game=game, saveTag=tag, save=save, load=load,
                       executorSource=source, journalSha256=journal_hash)
     except _PROOF_ERRORS as error:
@@ -362,7 +386,8 @@ def main(args):
     parser.add_argument('--run-directory', required=True, type=Path)
     parser.add_argument('--section', default='steps', choices=('steps', 'postSteps'))
     parser.add_argument('--index', required=True, type=int, help='Zero-based index of the declared load_game step')
+    parser.add_argument('--readback-index', type=int, help='Zero-based index of a later pinned inspect step')
     options = parser.parse_args(args)
-    verdict = verify(options.run_directory, options.section, options.index)
+    verdict = verify(options.run_directory, options.section, options.index, options.readback_index)
     print(json.dumps(verdict, indent=2))
     return 0 if verdict['status'] == 'verified' else 2

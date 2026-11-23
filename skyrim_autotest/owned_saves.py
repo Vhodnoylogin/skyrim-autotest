@@ -378,17 +378,9 @@ def _save_world_changed(event):
             lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'))
 
 
-def _guard_checkpoint(backend):
-    from .initial_world import completed_transition
-
-    backend.guard_world()
-    state = backend.s.state
-    key, transition = completed_transition(state)
-    return {'transitionKey': key, 'game': copy.deepcopy(state['game']), 'worldGeneration': transition['worldGeneration'],
-            'cursor': transition['cursor'], 'port': state['port']}
-
-
 def perform(backend, req, restart_prepare=None):
+    from .initial_world import guard_checkpoint
+
     b, state, tag = backend, backend.s.state, req['saveTag']
     target = directory(b)
     records = state.setdefault('ownedSaves', {})
@@ -401,7 +393,7 @@ def perform(backend, req, restart_prepare=None):
         cell = _ready_cell(*_scene_and_menus(b))
         if cell is None or state.get('gameplayBootstrap', {}).get('completed') is not True:
             raise ValueError('Owned save requires a ready named cell with an exact form ID')
-        source = _guard_checkpoint(b)
+        source = guard_checkpoint(b)
         action = {'operation': 'save', 'tag': tag}
         events = Events(b, source['cursor'], save_action=action)
         save = {'action': 'save', 'name': marker}
@@ -465,7 +457,7 @@ def perform(backend, req, restart_prepare=None):
         from . import load_modal
         load_settings = load_modal.prepare(b)
     _saved_pair(state, target, tag)
-    source = _guard_checkpoint(b)
+    source = guard_checkpoint(b)
     cursor, previous_game = source['cursor'], source['game']
     old_tags = sorted(state.get('platformReferences', {}))
     state.setdefault('invalidatedReferenceTags', []).extend(old_tags)

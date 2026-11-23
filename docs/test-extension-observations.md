@@ -180,12 +180,21 @@ an available actor reader may report a valid provider session before the
 requested actor has accumulated mod state.
 
 The executor checks the registry, module pins and probe after common gameplay
-readiness and before any scenario steps. The result is scoped to the exact
-process, endpoint, owned world generation and configuration. A new game process
-or a completed owned world transition requires new admission. Raw arguments
-are checked against the admitted schema before each declared call. Use the
-versioned observation export above for per-sample process, lifecycle and
-producer-clock evidence.
+readiness and before any scenario steps. The registry entry must explicitly
+declare `readOnly:true`. The admission is scoped to the exact process, endpoint,
+owned world generation and configuration. A new game process or a completed
+owned world transition requires new admission. Each declared raw read checks
+its arguments against the schema and verifies the native world event stream
+before and after the request. Preserve the original registry, probe and read
+responses in the journal along with the step receipts.
+
+`verify-load --index <load-step> --readback-index <inspect-step>` checks a
+later literally declared read in that load's world. It verifies registry
+registration, the configured DLL images, probe fields and the accepted
+response. DevBench's raw registry does not identify the DLL that registered a
+given entry. Use the versioned observation export above for producer nonce,
+native lifecycle epoch and clock evidence.
+
 ## Bounded sample series
 
 For a read-only `devbench-inspect` export using `owned-snapshot-v2`, put

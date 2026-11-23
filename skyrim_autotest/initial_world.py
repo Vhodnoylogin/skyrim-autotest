@@ -24,6 +24,16 @@ def completed_transition(state):
     return key, transition
 
 
+def guard_checkpoint(backend):
+    """Advance the authoritative native event stream and capture its checkpoint."""
+    backend.guard_world()
+    state = backend.s.state
+    key, transition = completed_transition(state)
+    return {'transitionKey': key, 'game': copy.deepcopy(state['game']),
+            'worldGeneration': transition['worldGeneration'], 'cursor': transition['cursor'],
+            'port': state['port']}
+
+
 class InitialWorld:
     def __init__(self, session, mode, *, probe_fixture=False):
         from .platform import Backend

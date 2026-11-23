@@ -170,6 +170,13 @@ This scope covers same-process checkpoint transport. Use subject-specific
 readback for the contents and effects of the save. Older archives without the
 original markers cannot establish this proof.
 
+Add `--readback-index <index>` to verify a later raw `inspect` step in the same
+section whose provider is declared in `inspect_dependencies`. It links fresh
+registry, probe and module evidence for that load's world to the original
+request and accepted response. The verifier requires literal wire arguments
+and verifies the guards around each archived polling response. A probe with
+identical arguments is separate from the actual scenario read.
+
 The VR grip fixture starts its controlled transfer from the existing verified
 world cursor. A retained probe reference has a separate creation and binding
 record, and its guard advances the world cursor through the same original

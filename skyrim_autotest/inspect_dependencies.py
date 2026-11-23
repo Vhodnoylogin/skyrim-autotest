@@ -75,6 +75,51 @@ def _context(state, dependencies):
             'worldGeneration': state.get('ownedWorldGeneration'), 'policySha256': digest(dependencies)}
 
 
+def registry_proof(dependencies, registry):
+    from .inspect_extension import _matches, _schema
+
+    rows = registry.get('extensions') if type(registry) is dict else None
+    if type(rows) is not list or len(rows) > 512:
+        raise ValueError('Inspect dependency registry unavailable')
+
+    providers, modules = {}, {}
+    for kind, declaration in dependencies.items():
+        found = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
+                 and row['kind'].casefold() == kind]
+        descriptor = found[0].get('descriptor') if len(found) == 1 and found[0]['kind'] == kind else None
+        if type(descriptor) is not dict or descriptor.get('readOnly') is not True:
+            raise ValueError('Inspect dependency registration missing, ambiguous or mutable: ' + kind)
+        schema = descriptor.get('inputSchema')
+        _schema(schema)
+        expected_hash = declaration['inputSchemaSha256']
+        if digest(schema) != expected_hash:
+            raise ValueError('Inspect dependency schema differs from its pin: ' + kind)
+        request = probe_request(kind, declaration)
+        if not _matches(schema, request):
+            raise ValueError('Inspect dependency probe arguments violate the schema: ' + kind)
+        providers[kind] = {'inputSchemaSha256': expected_hash, 'inputSchema': schema,
+                           'probeFields': sorted(declaration['probe']['equals'])}
+        for name, sha in declaration['modules'].items():
+            if modules.setdefault(name.casefold(), sha) != sha:
+                raise ValueError('Conflicting inspect dependency pins for ' + name)
+    return providers, modules
+
+
+def probe_request(kind, declaration):
+    return {'kind': kind, **declaration['probe']['args']}
+
+
+def require_probe(kind, declaration, observed):
+    from .scenarios import field, json_equal
+
+    try:
+        matches = all(json_equal(field(observed, path), value) for path, value in declaration['probe']['equals'].items())
+    except (IndexError, KeyError, TypeError, ValueError):
+        matches = False
+    if not matches:
+        raise ValueError('Inspect dependency probe did not return its pinned fields: ' + kind)
+
+
 def ensure(session, deadline):
     """Admit one provider set in the current owned world without executing a subject step."""
     state = session.state
@@ -85,38 +130,17 @@ def ensure(session, deadline):
     if state.get('inspectDependencyAdmission', {}).get('context') == context:
         return
     from . import native
-    from .inspect_extension import _matches, _module, _schema
+    from .inspect_extension import _module
     from .platform import Backend
-    from .scenarios import field, json_equal
 
     backend = Backend(session, min(deadline, time.monotonic() + 20))
     game = context['game']
     if not state.get('testProfile') or not game or not context['port'] or not native.alive(game):
         raise ValueError('Inspect dependencies require a live owned game and endpoint')
     backend.guard_world()
+    session.log('inspect-dependency-admission-started', context=context)
     registry = backend.call('inspect', {'kind': 'extensions'})
-    rows = registry.get('extensions') if type(registry) is dict else None
-    if type(rows) is not list or len(rows) > 512:
-        raise ValueError('Inspect dependency registry unavailable')
-
-    providers, modules = {}, {}
-    for kind, declaration in dependencies.items():
-        found = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
-                 and row['kind'].casefold() == kind]
-        descriptor = found[0].get('descriptor') if len(found) == 1 and found[0]['kind'] == kind else None
-        if type(descriptor) is not dict or descriptor.get('readOnly') is False:
-            raise ValueError('Inspect dependency registration missing, ambiguous or mutable: ' + kind)
-        schema = descriptor.get('inputSchema')
-        _schema(schema)
-        expected_hash = declaration['inputSchemaSha256']
-        if digest(schema) != expected_hash:
-            raise ValueError('Inspect dependency schema differs from its pin: ' + kind)
-        request = {'kind': kind, **declaration['probe']['args']}
-        if not _matches(schema, request):
-            raise ValueError('Inspect dependency probe arguments violate the schema: ' + kind)
-        providers[kind] = {'inputSchemaSha256': expected_hash, 'inputSchema': schema,
-                           'probeFields': sorted(declaration['probe']['equals'])}
-        modules.update({name.casefold(): sha for name, sha in declaration['modules'].items()})
+    providers, modules = registry_proof(dependencies, registry)
 
     def images():
         return {name: _module(backend, game, {'basename': name, 'sha256': sha})
@@ -124,14 +148,8 @@ def ensure(session, deadline):
 
     pinned_images = images()
     for kind, declaration in dependencies.items():
-        probe = declaration['probe']
-        observed = backend.call('inspect', {'kind': kind, **probe['args']})
-        try:
-            matches = all(json_equal(field(observed, path), value) for path, value in probe['equals'].items())
-        except (IndexError, KeyError, TypeError, ValueError):
-            matches = False
-        if not matches:
-            raise ValueError('Inspect dependency probe did not return its pinned fields: ' + kind)
+        observed = backend.call('inspect', probe_request(kind, declaration))
+        require_probe(kind, declaration, observed)
 
     if images() != pinned_images:
         raise ValueError('Inspect dependency module binding changed during its probe')
@@ -157,6 +175,29 @@ def validate_request(session, args):
     descriptor = admission.get('providers', {}).get(kind)
     if admission.get('context') != _context(state, dependencies) or not descriptor or not _matches(descriptor['inputSchema'], args):
         raise ValueError('Inspect request does not match its admitted dependency: ' + kind)
+    return admission
+
+
+def observe(session, args, deadline):
+    """Read a configured provider between live guards in the same owned world."""
+    from .initial_world import guard_checkpoint
+    from .platform import Backend
+
+    admission = validate_request(session, args)
+    backend = Backend(session, deadline)
+    before = guard_checkpoint(backend)
+    keys = ('game', 'port', 'worldGeneration')
+    if any(before[key] != admission['context'][key] for key in keys):
+        raise ValueError('Owned inspect dependency world changed before reading: ' + args['kind'])
+    observed = backend.call('inspect', args)
+    after = guard_checkpoint(backend)
+    if (admission is not validate_request(session, args) or
+            any(after[key] != before[key] for key in (*keys, 'transitionKey'))):
+        raise ValueError('Owned inspect dependency world changed while reading: ' + args['kind'])
+    backend.remaining()
+    session.log('inspect-dependency-observed', kindName=args['kind'], admissionSha256=digest(admission),
+                before=before, after=after, requestSha256=digest(args), replySha256=digest(observed))
+    return observed
 
 
 def require(session, deadline):
