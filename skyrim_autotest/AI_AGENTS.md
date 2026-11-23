@@ -17,6 +17,10 @@ Use the matching extracted package and `python run.py qualify-run --edition se|v
 --run-directory <ARCHIVE>` to verify the complete archive from each edition
 separately. This reads preserved files only. Keep `not-qualified` outcomes and
 their specific failed gates rather than inferring acceptance from `passed`.
+Pin important loose ESP/NIF inputs with `vfs_pins` in the operator config.
+Review the combined `vfsPlan` in config-check. Use `compare-vfs` on two retained
+run directories to review sampled physical winners and hashes. Keep gameplay
+assertions about activated records or rendered geometry separate from that proof.
 
 For either Skyrim SE or VR, read docs/toolchain-refresh.md and the distributed
 agent-kit/PROMPT.txt. Select the target explicitly (`init --edition se|vr`), keep

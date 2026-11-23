@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from skyrim_autotest import executor_sources, qualification_run as qualification
 
@@ -48,6 +49,22 @@ class ArchiveTests(unittest.TestCase):
         self.assertIn('owned-and-original-saves', [row['name'] for row in report['checks']])
         after = {path.name: path.read_bytes() for path in self.directory.iterdir()}
         self.assertEqual(before, after)
+
+    def test_explicit_vfs_pins_require_an_original_cold_sample(self):
+        state = self.archive(example('se'))
+        state['configuration']['vfs_pins'] = [
+            {'path': 'Example.esp', 'real': r'D:\MO2\mods\Test\Example.esp', 'sha256': 'a' * 64},
+        ]
+        state_hash = self.write('state.json', state)
+        sample = {'stateSha256': state_hash, 'sourceLines': {'bridgeTarget': 1, 'vfs': 2, 'lineage': 4}}
+        for evidence, status in [(sample, 'verified'), ({**sample, 'stateSha256': 'b' * 64}, 'unverified'),
+                                 ({**sample, 'sourceLines': {'bridgeTarget': 1, 'vfs': 2}}, 'unverified')]:
+            with self.subTest(status=status), patch('skyrim_autotest.vfs_compare.verify_sample',
+                                                    return_value=(evidence, {})) as verify:
+                report = qualification.verify(self.directory, 'se')
+                check = next(row for row in report['checks'] if row['name'] == 'prelaunch-vfs')
+                self.assertEqual(check['status'], status)
+                verify.assert_called_once_with(self.directory, 0)
 
     def test_shortened_scenario_fails_even_when_rehashed_and_malformed_records_return_json(self):
         scenario = example('se')

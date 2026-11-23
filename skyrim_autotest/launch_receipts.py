@@ -233,7 +233,7 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
         gate = 'bridge-vfs'
         needs_vfs = launch_vfs.required(state['configuration'])
         if needs_vfs != (dispatch.get('prelaunchVfsRequired') is True):
-            raise Refused('Staged DLL VFS requirement differs from the reserved SKSE operation')
+            raise Refused('VFS requirement differs from the reserved SKSE operation')
         if needs_vfs:
             bridge_vfs.require_capability(capabilities[0])
             vfs = launch_vfs.capture(state, proof, capabilities[1], token=token, deadline=deadline, request=request)

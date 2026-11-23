@@ -11,7 +11,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="skyrim-autotest")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
-    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-load", "verify-photo"])
+    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-load", "verify-photo", "compare-vfs"])
     args, rest = parser.parse_known_args(argv)
     try:
         if args.command == 'asr-bridge':
@@ -46,6 +46,18 @@ def main(argv=None):
         if args.command == 'verify-photo':
             from .photo_archive import main as verify_photo
             return verify_photo(rest)
+        if args.command == 'compare-vfs':
+            from .vfs_compare import compare
+            sub = argparse.ArgumentParser(prog='skyrim-autotest compare-vfs')
+            sub.add_argument('--left', type=Path, required=True)
+            sub.add_argument('--right', type=Path, required=True)
+            sub.add_argument('--left-restart', type=int, default=0)
+            sub.add_argument('--right-restart', type=int, default=0)
+            options = sub.parse_args(rest)
+            comparison = compare(options.left, options.right, left_restart_ordinal=options.left_restart,
+                                 right_restart_ordinal=options.right_restart)
+            print(json.dumps(comparison, indent=2))
+            return 0 if comparison['status'] == 'verified' else 2
         if args.command == "guide":
             from importlib.resources import files
             print(files("skyrim_autotest").joinpath("AI_AGENTS.md").read_text(encoding="utf-8"))
@@ -108,6 +120,10 @@ def main(argv=None):
                 raise ConfigurationError('config-check --qualification requires --scenario PATH')
             result = {"schemaVersion": 1, "configurationValid": True,
                       "runtime": str(P.runtime), "windows": os.name == "nt"}
+            from .launch_vfs import configured_plan
+            vfs_plan = configured_plan(value)
+            if vfs_plan:
+                result['vfsPlan'] = {'state': 'planned', 'files': vfs_plan}
             if options.scenario:
                 scenario_bytes = options.scenario.read_bytes()
                 scenario = json.loads(scenario_bytes.decode('utf-8-sig'))

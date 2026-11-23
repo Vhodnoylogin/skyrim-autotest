@@ -43,7 +43,7 @@ def configure(value, base=None):
     missing = sorted(k for k in required if not value.get(k))
     if missing:
         raise ConfigurationError("Missing configuration fields: " + ", ".join(missing))
-    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "vr_save_mapping", "se_motion", "se_look", "inventory_movie"}
+    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "vfs_pins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "vr_save_mapping", "se_motion", "se_look", "inventory_movie"}
     if unknown:
         raise ConfigurationError("Unknown configuration fields: " + ", ".join(sorted(unknown)))
     base = Path(base or Path.cwd()).resolve()
@@ -352,6 +352,14 @@ def configure(value, base=None):
             raise ConfigurationError('Staged DLL SHA-256 conflicts with an inspect dependency pin: ' + target.name)
         normalized.append({**plugin, "source": str((base / Path(plugin["source"]).expanduser()).resolve()), "destination": destination.replace("\\", "/")})
     result["staged_plugins"] = normalized
+    from . import launch_vfs
+    try:
+        if 'vfs_pins' in result:
+            result['vfs_pins'] = launch_vfs.normalize_pins(result['vfs_pins'])
+        if launch_vfs.required(result):
+            launch_vfs.configured_plan(result)
+    except ValueError as error:
+        raise ConfigurationError(str(error)) from error
     runtime = Path(result["runtime"])
     package = Path(__file__).resolve().parent
     if runtime.is_relative_to(package.parent):

@@ -179,9 +179,9 @@ actual owned pair again before its load request. These observations
 identify on-disk files at the sampled boundaries. VFS winner and loaded
 module receipts remain separate evidence.
 
-When the executor stages DLLs directly under `SKSE/Plugins`, it checks the
-owned MO2 profile's loose-file winners before initial and replacement SKSE
-dispatch. The original `prelaunchVfs` proof in the dispatch and the corresponding
+The executor checks the owned MO2 profile's loose-file winners before initial
+and replacement SKSE dispatch for files declared in `vfs_pins` and DLLs staged
+directly under `SKSE/Plugins`. The original `prelaunchVfs` proof in the dispatch and the corresponding
 journal entry retain the Bridge snapshot and verified files. The startup and
 restart summaries expose `bridgeVfsRequired`, `bridgeVfsVerified`, and the
 verified file count, `bridgeVfsFileCount`. They omit the snapshot and paths.
@@ -189,11 +189,22 @@ A refusal at this gate reports `skseDispatchRefusal: "bridge-vfs"` and a dispatc
 outcome of `not-sent`.
 
 For a selected restart, `verify-load` checks the original VFS journal entry
-against the frozen staged DLLs and the exact reserved operation. It requires
+against the frozen file plan and the exact reserved operation. It requires
 the entry between the final Bridge target check and the launch reply. The
 result reports the journal line, plan digest and file count. Historical
 restart archives can be read without VFS evidence when their original
 reservation did not require it.
+For a run with explicit `vfs_pins`, `qualify-run` also checks the original
+initial-dispatch VFS receipt against the journal and launch lineage.
+
+Use `python run.py compare-vfs --left <run-directory> --right <run-directory>`
+to compare two retained predispatch samples offline. Add `--left-restart N`
+or `--right-restart N` to select a replacement dispatch on either side. The
+default on each side is the initial dispatch. The comparison identifies
+paths present on one side and differences in the physical winner or file
+hash on common paths. Paths outside each declared plan remain unobserved.
+Keep the archive directory containing `state.json` and `steps.jsonl` for each
+sample. A comparison with missing or inconsistent proof exits with code 2.
 
 With a validated operator configuration, a refused `run` or `preflight` writes a
 technical receipt to `runtime/admission-receipts/<requestId>.json` when storage is

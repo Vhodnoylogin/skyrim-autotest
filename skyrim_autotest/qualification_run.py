@@ -319,7 +319,8 @@ def verify(directory, edition):
 
     def intake():
         _entries(directory, directory=True)
-        state = json.loads(_bytes(directory / 'state.json'))
+        raw_state = _bytes(directory / 'state.json')
+        state = json.loads(raw_state)
         result = json.loads(_bytes(directory / 'result.json'))
         review = json.loads(_bytes(directory / 'run-review.json'))
         raw = _bytes(directory / 'scenario.json')
@@ -330,10 +331,10 @@ def verify(directory, edition):
                  and state.get('gameEdition') == state['configuration'].get('game_edition') == review.get('gameEdition') == edition
                  and _sha(raw) == state.get('scenarioHash') and _same(state.get('scenario'), scenario)
                  and canonical_scenario(edition, scenario), 'Archived identity or exact packaged full-cycle scenario does not match')
-        return state, result, review, scenario, _sha(raw)
+        return state, result, review, scenario, _sha(raw), _sha(raw_state)
 
     try:
-        state, result, review, scenario, scenario_hash = intake()
+        state, result, review, scenario, scenario_hash, state_hash = intake()
     except _PROOF_ERRORS as error:
         output['checks'].append({'name': 'archive', 'status': 'unverified', 'reason': str(error)})
         return output
@@ -344,6 +345,16 @@ def verify(directory, edition):
         check('dispatch-inputs', lambda: run_inputs.verify_record(state, result))
     check('run-lifecycle', lambda: _lifecycle(state, result, review, edition))
     check('owned-launch', lambda: _launch(state, edition))
+    if state['configuration'].get('vfs_pins'):
+        from .vfs_compare import verify_sample
+
+        def check_vfs():
+            sample, _ = verify_sample(directory, 0)
+            _require(sample['stateSha256'] == state_hash and 'lineage' in sample['sourceLines'],
+                     'Original VFS proof does not match the qualified launch state and lineage')
+            return sample
+
+        check('prelaunch-vfs', check_vfs)
     playable = check('playable-world', lambda: _world(state, scenario, edition))
     modules = check('loaded-modules', lambda: qualification_modules.verify(directory, state, edition))
     inventory = check('inventory-movie-admission', lambda: _inventory_movie_admission(state, result)) if edition == 'se' else None

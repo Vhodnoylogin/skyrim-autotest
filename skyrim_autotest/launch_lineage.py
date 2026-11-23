@@ -243,7 +243,7 @@ def record(session, launch, bridge, manager, *, native, restart=False, cleanup=F
         try:
             launch_vfs.require_proof(dispatch.get('prelaunchVfs'), state=state, target=dispatch['prelaunchTarget'])
         except (KeyError, ValueError) as error:
-            raise Refused('Loader receipt lacks the approved staged DLL VFS proof: ' + str(error)) from error
+            raise Refused('Loader receipt lacks the approved VFS proof: ' + str(error)) from error
     if correlation:
         _require(dispatch.get('at') == intent['at'] and
                  all(launch.get(field) == correlation.get(field) for field in ('callerRunId', 'operationId')) and

@@ -143,6 +143,7 @@ file whose content is read immediately before an authenticated request.
 | extra_files | Explicit paths to regular files that may change; existence/content snapshotted before launch |
 | collected_files | Optional explicit subset of extra_files to capture before restoration; each file is required, at most64MiB, and hash-pinned in evidence; defaults to empty |
 | staged_plugins | External source files staged into MO2 overwrite before launch, with source/destination/sha256 |
+| vfs_pins | Optional loose-file expectations for the owned MO2 profile, with `path` relative to `Data`, exact absolute Windows `real` winner, and lower-case `sha256` |
 | root_builder / root_builder_data | Optional audited copy-5.1.1 policy and exact existing game/version cache directory; see root-builder.md |
 | devbench_runtime_files | Optional discovery file override list; default LOCALAPPDATA/devbench/vr/runtime.json and overwrite/SKSE/Plugins/devbench/runtime.json |
 | controller_start_positions_metres | Optional platform-owned left/right tracking translations, three finite metre values each within [-2,2]; open-hand pose applied once after common gameplay readiness and before subject actions |
@@ -173,14 +174,21 @@ backed up/restored, new files removed. Source hashes are verified before setup
 and again at staging. Include the mod's configuration/output files in extra_files
 when they are not already captured under enabled mod directories.
 
-A staged DLL directly under `SKSE/Plugins` also needs a predispatch VFS receipt
-from MO2 Bridge. Use a Bridge that advertises `vfsBatchVerification`, such as
-the 2.3.7 candidate. One batch checks up to 128 staged DLLs in the exact
-test profile before either a cold launch or a game restart. Each reported
-physical winner must match the file staged in overwrite and its SHA-256.
-The response is retained with the reserved launch. The batch is a sampled
-view of the profile and files. Later loaded-DLL evidence still applies to
-the owned game process.
+A staged DLL directly under `SKSE/Plugins` needs a predispatch VFS receipt
+from MO2 Bridge. Add `vfs_pins` entries for other loose files the test depends
+on, such as an ESP or NIF. Set `real` to the expected file in the selected
+instance or game, including overwrite if the executor stages the file. When a
+pin names a staged destination, its physical path and hash must agree with
+the staged file. An installed file can be pinned without staging it. The
+combined plan allows up to 128 unique paths.
+
+Use a Bridge that advertises `vfsBatchVerification`, such as the 2.3.7
+candidate. The executor checks the exact test profile in one batch before
+each cold launch or game restart and retains the response with the reserved
+operation. `config-check` shows the planned files under `vfsPlan`.
+The batch verifies loose-file winners and bytes at the sampled boundary.
+BSA members, active ESP records, loaded modules and rendered geometry
+require their own evidence.
 
 `extra_files` protects restoration; it does not publish file contents. Select
 non-private runtime outputs explicitly through `collected_files` when the report

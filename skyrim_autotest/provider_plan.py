@@ -28,6 +28,10 @@ def validate(configuration, scenario, extension_plan):
         target = PureWindowsPath(stage['destination'])
         if target.parent == _PLUGIN_ROOT and target.suffix.casefold() == '.dll':
             add(f'staged {stage["destination"]}', {target.name: stage['sha256']})
+    for pin in configuration.get('vfs_pins', ()):
+        target = PureWindowsPath(pin['path'])
+        if target.parent == _PLUGIN_ROOT and target.suffix.casefold() == '.dll':
+            add(f'VFS pin {pin["path"]}', {target.name: pin['sha256']})
 
     inspect_kinds = {args['kind'] for step in steps if step['tool'] == 'inspect'
                      and type((args := step.get('args', {})).get('kind')) is str}

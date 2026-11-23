@@ -274,9 +274,11 @@ class SELaunchBindingTests(unittest.TestCase):
         self.assertNotIn('run', self.calls)
         self.assertNotIn('seSkseDispatch', self.state)
 
-    def vfs_response(self, target, *, winner):
-        pin = self.configuration['staged_plugins'][0]
-        path = pin['destination']
+    def vfs_response(self, target, *, winner, pin=None):
+        if pin is None:
+            staged = self.configuration['staged_plugins'][0]
+            pin = {'path': staged['destination'], 'sha256': staged['sha256']}
+        path = pin['path']
         profile = {'serverBootId': self.boot, 'instanceId': self.instance, 'profile': self.profile,
                    'profilePath': self.state['testProfile'], 'modCount': 2, 'modOrderSha256': 'a' * 64,
                    'pluginCount': 1, 'pluginOrderSha256': 'b' * 64,
@@ -329,6 +331,23 @@ class SELaunchBindingTests(unittest.TestCase):
         dispatch = self.state['seSkseDispatch']
         self.assertEqual((dispatch['outcome'], dispatch['predispatchRefusal']), ('not-sent', 'bridge-vfs'))
         self.assertNotIn('prelaunchVfs', dispatch)
+
+    def test_explicit_installed_nif_winner_is_verified_without_staging(self):
+        from skyrim_autotest.launch_vfs import normalize_pins
+
+        relative = 'Meshes/Test/Actor.nif'
+        winner = Path(self.configuration['mods']) / 'Test Asset' / relative
+        winner.parent.mkdir(parents=True)
+        winner.write_bytes(b'nif fixture')
+        pin = {'path': relative, 'sha256': runner.sha(winner), 'real': str(winner)}
+        self.configuration['vfs_pins'] = [pin]
+        self.state['testProfile'] = str(Path(self.configuration['profiles']) / self.profile)
+
+        with patch.object(runner, 'request', side_effect=self.vfs_response(winner, winner=winner, pin=pin)):
+            self.session.launch()
+        self.assertEqual([route for route in self.calls if route in ('vfs/verify', 'run')], ['vfs/verify', 'run'])
+        self.assertEqual(self.state['seSkseDispatch']['prelaunchVfs']['entries'], normalize_pins([pin]))
+        self.assertNotIn('stagedPlugins', self.state)
 
     def test_tool_based_quit_is_skipped_until_devbench_is_attached(self):
         from skyrim_autotest import game_shutdown, menu_shutdown
