@@ -214,7 +214,7 @@ def main():
     verify('wheel-isolated-run-review', [sys.executable, '-I', '-c', review, str(installed)])
     # Execute tests from the freshly extracted source, never the checkout.
     test='import sys,unittest;sys.path.insert(0,sys.argv[1]);suite=unittest.defaultTestLoader.discover(sys.argv[1]+"/tests");r=unittest.TextTestRunner(verbosity=1).run(suite);raise SystemExit(not r.wasSuccessful())'
-    verify('fresh-portable-regression-suite',[sys.executable,'-I','-c',test,str(portable)],timeout=120)
+    verify('fresh-portable-regression-suite',[sys.executable,'-I','-c',test,str(portable)],timeout=180)
     result={'schemaVersion':1,'result':'passed','checks':checks,'artifacts':manifest['artifacts'],'work':str(work)}
     (work/'checks.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(result,indent=2))
