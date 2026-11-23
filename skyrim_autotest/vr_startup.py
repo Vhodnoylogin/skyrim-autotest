@@ -173,6 +173,7 @@ class Admission:
         intent = {'at': at, 'outcome': 'unknown', 'roomProofSha256': proof['recordSha256']}
         if correlation is not None:
             intent['correlation'] = correlation
+            intent['prelaunchTargetRequired'] = True
         state['vrSkseDispatch'] = intent
         state['launchIntents']['game'] = {'at': at, 'directory': str(game_directory)}
         self.session.save()

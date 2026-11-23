@@ -1,5 +1,6 @@
 """Verify the old-process closure and new listener binding for an owned restart."""
 import hashlib
+import math
 import ntpath
 import re
 
@@ -27,10 +28,11 @@ def _bridge(scoped, state, history, before, game, stop, intent):
     context = lineage['context']
     boot = context['serverBootId']
     config = launch_lineage._configuration(state)
+    reservation = {key: value for key, value in dispatch.items() if key not in ('operationRecordId', 'prelaunchTarget')}
     _require(stop < exit_line < reserved_line < launch_line < record_line < admit_line < intent
              and json_equal(exit_call['args'], {'action': 'exec', 'command': 'qqq'})
              and dispatch['outcome'] in ('response-observed', 'operation-readback')
-             and json_equal(reserved['dispatch'], {**dispatch, 'outcome': 'unknown'})
+             and json_equal(reserved['dispatch'], {**reservation, 'outcome': 'unknown'})
              and json_equal(reserved['plannedStep'], history['plannedStep'])
              and json_equal(reserved['beforeGame'], before)
              and ordinal == dispatch['ordinal'] == lineage['restartOrdinal']
@@ -49,9 +51,24 @@ def _bridge(scoped, state, history, before, game, stop, intent):
              and recorded.get('key') == lineage['key'] and admitted.get('noLaunchReplay') is True
              and json_equal(admitted.get('proof'), proof) and json_equal(proof['game'], game),
              'Restart exit, dispatch reservation and replacement process journal do not agree')
+    checked = [(line, row) for line, row in scoped if row['kind'] == 'skse-predispatch-bridge-verified']
+    if reservation.get('prelaunchTargetRequired') is True or 'prelaunchTarget' in dispatch or checked:
+        check_line, check = _one(checked, lambda _: True, 'predispatch Bridge target check')
+        target = dispatch['prelaunchTarget']
+        _require(reserved_line < check_line < launch_line and isinstance(target, dict)
+                 and all(json_equal(check.get(key), value) for key, value in target.items())
+                 and target.get('context') == context and target.get('manager') == lineage['manager']
+                 and target.get('operationId') == correlation['operationId'] and target.get('runId') == state['id']
+                 and target.get('bridgePort') == config['bridgePort']
+                 and type(target.get('observedAt')) in (float, int) and math.isfinite(target['observedAt'])
+                 and dispatch['at'] <= target['observedAt'] < history['expiresAt']
+                 and isinstance(target.get('bridgeVersion'), str) and bool(target['bridgeVersion'])
+                 and target['bridgeVersion'] == context.get('bridgeVersion', target['bridgeVersion']),
+                 'Archived predispatch Bridge target check differs from the replacement launch')
     operation = lineage['operation']
     _require(operation == {key: receipt[key] for key in ('callerRunId', 'operationId', 'operationRecordId')}
              and all(operation[key] == correlation[key] for key in ('callerRunId', 'operationId'))
+             and dispatch.get('operationRecordId', operation['operationRecordId']) == operation['operationRecordId']
              and launch_lineage._operation_record_id(operation['operationRecordId'], boot)
              and receipt.get('serverBootId') == boot and receipt.get('binary') == 'SKSE' and receipt.get('op') == 'run'
              and all(receipt.get(key) is True for key in ('started', 'applied', 'processHandleOwned')),

@@ -151,7 +151,8 @@ def start(backend,before_launch=None):
     timeout = min(30, b.remaining())
     with s.lock:
         at = time.time()
-        dispatch = {'outcome': 'unknown', 'ordinal': ordinal, 'at': at, 'correlation': correlation}
+        dispatch = {'outcome': 'unknown', 'ordinal': ordinal, 'at': at, 'correlation': correlation,
+                    'prelaunchTargetRequired': True}
         update(state, stage='launching', launchPhase=state.get('phase'), launchPhaseDeadline=state.get('deadline'),
                previousLaunchKey=prior['key'], previousClosed=closed, skseDispatch=dispatch)
         if se and 'seStartupAdmission' in state:

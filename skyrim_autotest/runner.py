@@ -1305,7 +1305,7 @@ class Session:
             self.verify_prepared_inputs()
             with self.lock:
                 at = time.time()
-                dispatch = {'at': at, 'outcome': 'unknown', 'correlation': correlation}
+                dispatch = {'at': at, 'outcome': 'unknown', 'correlation': correlation, 'prelaunchTargetRequired': True}
                 self.state['seSkseDispatch'] = dispatch
                 self.state['launchIntents']['game'] = {'at': at, 'directory': str(P.game)}
                 self.save()

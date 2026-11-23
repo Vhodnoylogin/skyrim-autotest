@@ -230,8 +230,8 @@ def record(session, launch, bridge, manager, *, native, restart=False, cleanup=F
     _require(type(key) is str and re.fullmatch(re.escape(context['serverBootId']) + r':p[1-9][0-9]*', key),
              'Exact retained launch key unavailable')
     correlation = dispatch.get('correlation')
-    if 'prelaunchTarget' in dispatch:
-        target = dispatch['prelaunchTarget']
+    if dispatch.get('prelaunchTargetRequired') is True or 'prelaunchTarget' in dispatch:
+        target = dispatch.get('prelaunchTarget')
         _require(isinstance(target, dict) and correlation and
                  target.get('runId') == state['id'] and target.get('operationId') == correlation.get('operationId') and
                  target.get('bridgePort') == cfg['bridgePort'] and target.get('context') == context and

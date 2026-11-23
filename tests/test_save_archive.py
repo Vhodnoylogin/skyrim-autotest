@@ -508,6 +508,13 @@ class RestartArchiveTests(ArchiveTestCase):
         self.assertEqual(proof['status'], 'unverified', proof)
         self.assertIn('restart reservation', proof['reason'])
 
+    def test_restart_requires_original_predispatch_target_check(self):
+        self.mutate_journal(lambda rows: rows.__setitem__(
+            slice(None), [row for row in rows if row['kind'] != 'skse-predispatch-bridge-verified']))
+        proof = self.verify_restart()
+        self.assertEqual(proof['status'], 'unverified', proof)
+        self.assertIn('predispatch Bridge target check', proof['reason'])
+
     def test_replacement_stream_cannot_skip_earlier_world_events(self):
         def replace(rows):
             original = next(row for row in rows

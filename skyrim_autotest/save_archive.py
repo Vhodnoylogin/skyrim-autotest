@@ -26,6 +26,7 @@ _CROSSINGS = {'newGame', 'preLoadGame', 'postLoadGame'}
 _MARKERS = {*_WORLDS, 'owned-save-intent', 'owned-save-completed', 'owned-load-intent',
             'readiness-api-contract', inventory_events.ENVELOPE, inventory_events.VALIDATED}
 _RESTART_MARKERS = {'owned-game-restart-stop', 'owned-game-restart-dispatch-reserved',
+                    'skse-predispatch-bridge-verified',
                     'owned-game-restart-launch', 'launch-lineage-recorded', 'launch-lineage-admitted',
                     'devbench-startup-admitted', 'owned-game-restart-task-ready', 'se-native-startup-admitted',
                     'startup-ui-listener-baseline', 'owned-se-restart-save-mapping-verified',
