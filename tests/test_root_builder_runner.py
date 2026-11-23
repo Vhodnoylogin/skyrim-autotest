@@ -244,9 +244,12 @@ class RootBuilderRunnerTests(unittest.TestCase):
         runtime_file = self.root / 'devbench-runtime.json'
         mo2 = {'pid': 11, 'birth': 100, 'path': str(config.P.mo2_exe)}
         game = {'pid': 13, 'birth': 102, 'path': str(config.P.game / 'SkyrimVR.exe')}
-        ping = {'profile': session.state['testProfileName'], 'game': 'SkyrimVR', 'modsPath': str(config.P.mods)}
+        ping = {'ok': True, 'profile': session.state['testProfileName'], 'game': 'SkyrimVR',
+                'modsPath': str(config.P.mods)}
         identity = {'serverBootId': 'boot-1', 'instanceId': 'instance-1', 'mo2Pid': 11,
-                    'profilesPath': str(config.P.profiles)}
+                    'profilesPath': str(config.P.profiles), 'bridgeVersion': '2.3.7', 'protocolVersion': 1,
+                    'capabilities': {'launchOperationEvidence': True,
+                                     'expectedTargets': ['expectedServerBootId', 'expectedInstance', 'expectedProfile']}}
         receipt = {'serverBootId': 'boot-1', 'started': True, 'applied': True, 'processHandleOwned': True,
                    'pid': 12, 'key': 'boot-1:p1', 'process': {'pid': 12, 'creationTime': 101,
                    'exitTime': None, 'path': str(config.P.game / 'sksevr_loader.exe'), 'role': 'loader'}}
@@ -279,16 +282,24 @@ class RootBuilderRunnerTests(unittest.TestCase):
             raise AssertionError('Unexpected transport route: ' + route)
         def dispatch(send, game_directory, *, correlation, verify_payload):
             verify_payload()
-            session.state['launchIntents']['game'] = {'at': runner.time.time() - 1, 'directory': str(game_directory)}
-            return send(20)[0]
+            at = runner.time.time() - 1
+            state = session.state
+            state['launchIntents']['game'] = {'at': at, 'directory': str(game_directory)}
+            state['vrSkseDispatch'] = {'at': at, 'outcome': 'unknown', 'correlation': correlation,
+                                       'prelaunchTargetRequired': True}
+            response, outcome = send(20)
+            state['vrSkseDispatch']['outcome'] = outcome
+            return response
 
+        admission = mock.Mock(dispatch=dispatch, remaining=lambda: 60)
+        admission.confirm_dispatch_room.return_value = {'recordSha256': 'a' * 64}
         patches = [mock.patch.object(session, 'spawn', side_effect=spawn),
                    mock.patch.object(session, 'discover'),
                    mock.patch.object(session, 'own', side_effect=AssertionError('PID-only ownership forbidden')),
                    mock.patch.object(session, 'wait_task_queue'),
                    mock.patch.object(runner, 'request', side_effect=request),
                    mock.patch('skyrim_autotest.vr_startup.require_configuration'),
-                   mock.patch('skyrim_autotest.vr_startup.Admission', return_value=mock.Mock(dispatch=dispatch, remaining=lambda: 60)),
+                   mock.patch('skyrim_autotest.vr_startup.Admission', return_value=admission),
                    mock.patch('skyrim_autotest.launch_lineage.record'),
                    mock.patch('skyrim_autotest.launch_lineage.observe', side_effect=observe),
                    mock.patch('skyrim_autotest.editions.runtime_candidates', return_value=[runtime_file]),
@@ -303,11 +314,13 @@ class RootBuilderRunnerTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         session.launch()
-        self.assertEqual([route for _, route, _ in calls], ['ping', 'session', 'run', 'api/health', 'api/health'])
+        self.assertEqual([route for _, route, _ in calls],
+                         ['ping', 'session', 'session', 'ping', 'session', 'run', 'api/health', 'api/health'])
         launch = next(body for _, route, body in calls if route == 'run')
         self.assertEqual({key: launch[key] for key in ('expectedServerBootId', 'expectedInstance', 'expectedProfile')},
                          {'expectedServerBootId': 'boot-1', 'expectedInstance': 'instance-1',
                           'expectedProfile': session.state['testProfileName']})
+        self.assertEqual(session.state['vrSkseDispatch']['prelaunchTarget']['operationId'], launch['operationId'])
         receipt = session.state['rootBuilder']['loaderReceipt']
         self.assertEqual(receipt['identity'], {'pid': 12, 'birth': 101, 'path': str(config.P.game / 'sksevr_loader.exe')})
         self.assertIsNone(native.identity(12))
