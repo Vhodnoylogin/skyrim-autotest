@@ -92,6 +92,54 @@ void CheckProjectionInputs()
             "non-finite native observation refused");
 }
 
+Json BoneSegmentRequest()
+{
+    return {{"bones", Json::array({"Fixture Knee [Knee]", "Fixture Ankle [Ankl]"})}, {"paddingGameUnits", 2.5}};
+}
+
+void CheckRegionProjection()
+{
+    const auto wire = BoneSegmentRequest();
+    const auto request = ParseRegion(wire);
+    Require(request.has_value(), "valid two-anchor region");
+    const std::array<RE::NiPoint3, 2> anchors{{{10, 20, 30}, {4, 12, 22}}};
+    const auto project = [](const RE::NiPoint3& point, float& u, float& v, float& depth) {
+        u = point.x;
+        v = point.y;
+        depth = point.z;
+        return depth > 26.f;
+    };
+    const auto region = ProjectRegion(*request, anchors, project);
+    Require(region.at("paddingGameUnits") == 2.5 && region.at("bones").size() == 2,
+            "region reports the requested padding and two actual anchors");
+    for (std::size_t i = 0; i < anchors.size(); ++i) {
+        const auto& bone = region.at("bones").at(i);
+        const auto& anchor = anchors[i];
+        Require(bone.at("name") == wire.at("bones").at(i) &&
+                bone.at("position") == Json::array({anchor.x, anchor.y, anchor.z}) &&
+                bone.at("projected").at("uvDepth") == bone.at("position") &&
+                bone.at("projected").at("projected") == (anchor.z > 26.f),
+                "anchor identity, position and projection remain in request order");
+    }
+    const auto& corners = region.at("corners");
+    Require(corners.size() == 8, "region samples every padded bound corner");
+    std::size_t index = 0;
+    for (float z : {19.5f, 32.5f}) {
+        for (float y : {9.5f, 22.5f}) {
+            for (float x : {1.5f, 12.5f}) {
+                const auto& corner = corners.at(index++);
+                Require(corner.at("uvDepth") == Json::array({x, y, z}) && corner.at("projected") == (z > 26.f),
+                        "padded regional bound preserves each native projection and front/behind flag");
+            }
+        }
+    }
+    auto invalid = anchors;
+    invalid[1] = invalid[0];
+    Require(ProjectRegion(*request, invalid, project).is_null(), "coincident anchors refused");
+    invalid[1].x = std::numeric_limits<float>::quiet_NaN();
+    Require(ProjectRegion(*request, invalid, project).is_null(), "non-finite region anchor refused");
+}
+
 void CheckRequestsAndLifecycle()
 {
     Output output;
@@ -102,6 +150,7 @@ void CheckRequestsAndLifecycle()
     Require(active["ok"] == true && active["readOnly"] == true && active["lifecycleEpoch"] == 1 &&
             active["schemaVersion"] == 2 && active["contract"] == contract && active["protocol"] == protocol &&
             active["edition"] == "se" && active["runtimeVersion"] == "1.7.104.0" &&
+            active["providerVersion"] == "1.1.0" && active["regionProjection"] == "bone-segment-aabb/1" &&
             active["projectionSource"] == projectionSource &&
             active["process"]["pid"] == GetCurrentProcessId() &&
             active["process"]["createdFileTime100ns"].get<std::uint64_t>() > 0, "active typed capability");
@@ -128,6 +177,50 @@ void CheckRequestsAndLifecycle()
     Require(HandleRequest(capabilities)["lifecycleEpoch"] == 4, "successful load starts fresh epoch");
 }
 
+void CheckRegionRequests()
+{
+    const auto schema = Json::parse(descriptor).at("inputSchema").at("properties").at("region");
+    Require(schema.at("type") == "object" && schema.at("additionalProperties") == false &&
+            schema.at("required") == Json::array({"bones", "paddingGameUnits"}) &&
+            schema.at("properties").at("bones").at("minItems") == 2 &&
+            schema.at("properties").at("bones").at("maxItems") == 2 &&
+            schema.at("properties").at("paddingGameUnits").at("minimum") == 0.25 &&
+            schema.at("properties").at("paddingGameUnits").at("maximum") == 128.0,
+            "registered schema declares the exact bounded two-anchor request");
+
+    // Correct requests reach the existing thread gate. None may invoke the engine.
+    gameThread = GetCurrentThreadId();
+    auto request = Json::parse(snapshot);
+    request["region"] = BoneSegmentRequest();
+    Require(HandleRequest(snapshot)["error"] == "listener_on_game_thread", "legacy whole-body snapshot remains valid");
+    for (double padding : {0.25, 128.0}) {
+        request["region"]["paddingGameUnits"] = padding;
+        Require(HandleRequest(request.dump().c_str())["error"] == "listener_on_game_thread",
+                "region request accepts both padding bounds");
+    }
+    for (const auto& bones : {Json::array({"First"}), Json::array({"First", "First"}),
+                             Json::array({"First", "Second", "Third"}), Json::array({"", "Second"}),
+                             Json::array({std::string(129, 'X'), "Second"})}) {
+        request["region"] = BoneSegmentRequest();
+        request["region"]["bones"] = bones;
+        Require(HandleRequest(request.dump().c_str())["error"] == "invalid_region_request",
+                "invalid anchor list refused before any task is queued");
+    }
+    for (const auto& padding : {Json(0.249), Json(128.001), Json(false), Json()}) {
+        request["region"] = BoneSegmentRequest();
+        request["region"]["paddingGameUnits"] = padding;
+        Require(HandleRequest(request.dump().c_str())["error"] == "invalid_region_request",
+                "out-of-bounds or nonnumeric padding refused");
+    }
+    request["region"] = BoneSegmentRequest();
+    request["region"]["unexpected"] = 1;
+    Require(HandleRequest(request.dump().c_str())["error"] == "invalid_region_request", "region request is closed");
+    auto cap = Json::parse(capabilities);
+    cap["region"] = BoneSegmentRequest();
+    Require(HandleRequest(cap.dump().c_str())["error"] == "invalid_capabilities_request",
+            "capability request cannot include actor geometry");
+}
+
 void CheckTaskQueue()
 {
     gameThread = GetCurrentThreadId();
@@ -148,7 +241,7 @@ void CheckTaskQueue()
     const auto previousWorld = worldState.load();
     OnEvent(Message::kPreLoadGame);
     const SnapshotRequest oldRequest{{}, previousWorld, Clock::now() + 2s, playerFormId,
-                                     "0123456789abcdef0123456789abcdef"};
+                                     "0123456789abcdef0123456789abcdef", std::nullopt};
     Require(Observe(oldRequest)["error"] == "world_changed_before_snapshot", "old task rejects new epoch");
 }
 }
@@ -158,7 +251,9 @@ int main()
     try {
         CheckExactRuntime();
         CheckProjectionInputs();
+        CheckRegionProjection();
         CheckRequestsAndLifecycle();
+        CheckRegionRequests();
         CheckTaskQueue();
         std::cout << "Passed " << checks << " native SE photography observer checks without game launch.\n";
         return 0;

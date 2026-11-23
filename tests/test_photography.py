@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from skyrim_autotest import photography as p, config, platform
+from skyrim_autotest import photography as p, config, photography_region, platform
 from skyrim_autotest import runner  # Resolve normal runtime before test configuration.
 
 SPEC={'referenceTag':'sample-npc'}
@@ -185,6 +185,89 @@ class PhotographyTests(unittest.TestCase):
             self.assertTrue(p.restore(self.b)['camera']['restored'])
         self.assertEqual([args for tool,args in self.b.calls if tool=='camera' and args['action']=='freecam'],
                          [{'action':'freecam','on':True},{'action':'freecam','on':False}]*2)
+
+    def set_up_region(self):
+        region = {'bones': ['Calf', 'Foot'], 'paddingGameUnits': 3.5, 'distanceGameUnits': 60,
+                  'imageWidthPixels': 1920, 'imageHeightPixels': 1080,
+                  'minimumAnchorSpanPixels': 300, 'maximumAnchorDriftPixels': .6}
+        for key, value in (('gameEdition', 'se'), ('sePhotographyAdmission', {'context': {'worldGeneration': 1}}),
+                           ('game', {'pid': 7, 'birth': 9}), ('ownedWorldGeneration', 1), ('port', 9000),
+                           ('initialWorldTransition', {'cursor': 50})):
+            self.b.s.state[key] = value
+        self.b.camera.update(freeCam=False, freeCamOwned=False, freeCamBackend='engine', orbit={'on': False},
+                             pov='third', stateId=13, camY=60., camZ=25.)
+        state = p.state(self.b)
+        del state['initialCamera'], state['cameraStatus']
+        state['groups'].clear()
+        points = [{'name': name, 'position': [0, 0, height],
+                   'projected': {'projected': True, 'uvDepth': [.5, uv, 1.]}}
+                  for name, height, uv in [('Calf', 37, .3), ('Foot', 13, .7)]]
+        self.b.n['regionProjection'] = {'bones': points, 'paddingGameUnits': 3.5,
+            'corners': [{'projected': True, 'uvDepth': [.4, .25, 1.]} for _ in range(8)]}
+        self.b.n['camera']['projectedBoundCorners'][0]['projected'] = False
+        pose = {'bones': {point['name']: {'world': {'translation': point['position']}} for point in points}}
+        from skyrim_autotest import photography_pose, se_photography
+        policy = {'pose': {'bones': list(region['bones']), 'translationTolerance': .5}, 'capture': {},
+                  'regionProjection': photography_region.CAPABILITY}
+        config_value = {**config.P.value['photography'], 'seReadback': policy}
+        self.enterContext(patch.object(p, 'enabled', return_value=config_value))
+        self.enterContext(patch.object(p, 'native', return_value=self.b.n))
+        self.enterContext(patch.object(se_photography, 'pose', return_value=pose))
+        self.enterContext(patch.object(photography_pose, 'matches', return_value=True))
+        self.enterContext(patch.object(se_photography, 'capture_binding'))
+        self.enterContext(patch.object(se_photography, 'validate_owned_camera'))
+        return {**self.f, 'targetRegion': 'bone-segment', 'region': region}, config_value
+
+    def test_bone_segment_frames_and_captures_original_with_whole_body_outside(self):
+        framing, config_value = self.set_up_region()
+        request = {'action': 'frame_fixture_actor', 'actor': SPEC, 'framing': framing}
+        platform.validate({'operation': 'object.perform', 'request': request})
+        result = p.frame(self.b, request)
+        self.assertAlmostEqual(result['regionEvidence']['anchorSpanPixels'], 432)
+        drive, = [args for tool, args in self.b.calls if tool == 'camera' and args['action'] == 'drive']
+        self.assertEqual((drive['y'], drive['z']), (60., 25.))
+        photo = p.photo(self.b, self.req)['artifact']
+        self.assertEqual(photo['regionEvidence']['acrossCaptureDriftPixels'], 0)
+        self.assertEqual((photo['imageInfo']['width'], photo['imageInfo']['height']), (1920, 1080))
+        self.assertEqual(photo['rendererEvidence']['renderFrame'], 402)
+        declared = {'tool': 'platform', 'args': {'operation': 'object.perform', 'request': request}}
+        with self.assertRaisesRegex(ValueError, 'pinned SE regional'):
+            p.validate_edition('vr', [declared], config_value)
+        with self.assertRaisesRegex(ValueError, 'included in the pinned'):
+            p.validate_edition('se', [declared], {'seReadback': {**config_value['seReadback'], 'pose': {'bones': ['Calf']}}})
+
+    def test_region_drift_across_capture_counts_in_addition_to_baseline_drift(self):
+        framing, _ = self.set_up_region()
+        p.frame(self.b, {'actor': SPEC, 'framing': framing})
+        anchor = self.b.n['regionProjection']['bones'][0]['projected']['uvDepth']
+        anchor[0] = .5 - .5 / 1920
+        original_tool = self.b.call
+
+        def capture_and_drift(tool, args):
+            result = original_tool(tool, args)
+            if tool == 'capture':
+                anchor[0] = .5 + .5 / 1920
+            return result
+
+        self.b.call = capture_and_drift
+        with self.assertRaisesRegex(ValueError, 'drift exceeds'):
+            p.photo(self.b, self.req)
+        receipt = p.state(self.b)['photos']['baseline']
+        self.assertEqual(receipt['status'], 'unavailable_or_uncertain')
+        self.assertTrue(Path(receipt['image']).is_file())
+
+    def test_regional_projection_refuses_clipping_small_span_and_partial_viewports(self):
+        framing, _ = self.set_up_region()
+        region = framing['region']
+        bad = copy.deepcopy(self.b.n)
+        bad['regionProjection']['corners'][0]['uvDepth'][2] = 0.
+        with self.assertRaisesRegex(ValueError, 'behind the camera'):
+            photography_region.measure(bad, region, .1)
+        with self.assertRaisesRegex(ValueError, 'smaller than'):
+            photography_region.measure(self.b.n, {**region, 'minimumAnchorSpanPixels': 500}, .1)
+        bad['camera']['viewport'] = [0, .75, 1, 0]
+        with self.assertRaisesRegex(ValueError, 'full native viewport'):
+            photography_region.measure(bad, region, .1)
 
     def test_existing_player_requires_exact_base_and_incarnation_and_cannot_mutate(self):
         self.anchor.return_value=INC,{'baseForm':PLAYER['base'],'loaded3D':True},{}

@@ -241,13 +241,17 @@ def require_registration(registry, provider, input_schema):
     return descriptor
 
 
-def admit(backend, export, game, registry, requests):
+def admit(backend, export, game, registry, requests, *, required_capabilities=None):
     require_registration(registry, export['provider'], export['inputSchema'])
     image = _module(backend, game, export['providerModule'])
     capabilities = backend.call('inspect', {'kind': export['provider'], 'action': 'capabilities'})
     token, epoch = require_capabilities(export, capabilities, game, requests)
     admission = {'module': image, 'session': token, 'epoch': epoch,
                  'inputSchemaSha256': digest(export['inputSchema'])}
+    if required_capabilities:
+        if not all(json_equal(capabilities.get(key), value) for key, value in required_capabilities.items()):
+            raise ValueError('Inspect provider lacks its required capability values')
+        admission['capabilities'] = {key: capabilities[key] for key in required_capabilities}
     if export['responseContract'] == 'world-observer-v1':
         state = backend.s.state
         scenario = state.get('scenario', {})

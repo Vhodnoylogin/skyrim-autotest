@@ -12,6 +12,7 @@ import time
 
 from .actor_domain import actor_spec, anchor, base_state, bounded, form, returned_form
 from .actor_scene import selector
+from . import photography_region
 
 ACTIONS = {'create_fixture_actor', 'configure_fixture_actor', 'set_fixture_body_morphs',
            'update_fixture_body_model', 'clear_fixture_body_morph_key', 'frame_fixture_actor',
@@ -43,6 +44,12 @@ def readback_steps(steps):
 
 
 def validate_edition(edition, steps, config):
+    for step in steps:
+        if step.get('tool') != 'platform':
+            continue
+        framing = step.get('args', {}).get('request', {}).get('framing', {})
+        if isinstance(framing, dict) and framing.get('targetRegion') == photography_region.TARGET:
+            photography_region.require_policy(framing['region'], config.get('seReadback') if edition == 'se' else None)
     if edition == 'vr':
         return
     operations = readback_steps(steps)
@@ -124,11 +131,15 @@ def validate(operation, req):
         f=req['framing']
         keys={'targetRegion','azimuthDegrees','azimuthBasis','elevationDegrees','rollDegrees','comparisonGroup',
               'framingPolicy','includeWholeTarget','marginFraction','background','hud'}
+        if isinstance(f, dict) and f.get('targetRegion') == photography_region.TARGET:
+            keys.add('region')
         if not isinstance(f,dict) or set(f)!=keys:raise ValueError('Unsupported framing fields')
-        if (f['targetRegion']!='full-body' or f['azimuthBasis']!='actor-front-clockwise' or
+        if (f['targetRegion'] not in ('full-body', photography_region.TARGET) or f['azimuthBasis']!='actor-front-clockwise' or
             f['framingPolicy']!='fixed-camera-per-comparison-group' or f['includeWholeTarget'] is not True or
             f['background']!='existing-cell' or f['hud']!='hidden' or f['elevationDegrees']!=0 or f['rollDegrees']!=0):
             raise ValueError('Unsupported framing policy')
+        if 'region' in f:
+            photography_region.validate(f['region'])
         bounded(f['azimuthDegrees'],0,360);bounded(f['marginFraction'],.01,.3);name(f['comparisonGroup'])
     if kind == 'capture_fixture_photo':
         name(req['photoId']);c=req['configuration']
@@ -225,14 +236,14 @@ def actor(b,spec):
     b.guard_world();return entry,row,raw
 
 
-def native(b,entry):
+def native(b,entry,region=None):
     edition = game_edition(b)
     if edition == 'se':
         from .se_photography import read
         policy = enabled(b).get('seReadback')
         if not policy:
             require_readback_edition(edition)
-        raw = read(b, policy, entry['reference'])
+        raw = read(b, policy, entry['reference'], region=region)
         protocol = 'photography-readback/2'
     else:
         raw=b.call('photography_readback',{'actor':entry['reference'],'timeoutMs':max(1,min(3000,int(b.remaining()*1000)))})
@@ -267,8 +278,8 @@ def lighting(b):
     return {'sampledSceneLights':normalized,'atomicRenderSnapshot':False,'providerObservation':raw}
 
 
-def measure(b,spec):
-    e,row,raw=actor(b,spec);n=native(b,e)
+def measure(b,spec,region=None):
+    e,row,raw=actor(b,spec);n=native(b,e,region)
     result={'reference':e['reference'],'base':e['base'],'loaded3D':row['loaded3D'],**base_state(b,e['base']),
             'movementEnabled':not n['actor']['restrained'],'aiEnabled':n['actor']['aiEnabled'],
             'collisionsEnabled':n['actor']['collisionsEnabled'],'aggression':b.pap('Actor','GetActorValue',['Aggression'],e['reference']),
@@ -372,16 +383,21 @@ def frame(b,req):
     c=enabled(b);s=state(b);f=req['framing'];group=f['comparisonGroup']
     status = s.get('cameraStatus')
     policy = c.get('seReadback')
+    region = f.get('region')
+    if region:
+        photography_region.require_policy(region, policy)
     if status not in (None, 'enabled', 'restored') or (status is None and 'initialCamera' in s):
         raise ValueError('Photography camera transition was not verified')
     if status == 'restored':
         if not policy:
             raise ValueError('Photography camera reacquisition requires the SE engine backend')
         se_photography.validate_camera(s.get('restorationReadback'), False)
-    e,_,_=actor(b,req['actor']);n=native(b,e)
+    e,_,_=actor(b,req['actor']);n=native(b,e,region)
     subject_key = actor_key(req['actor'])
     previous=s['groups'].get(group)
     initial_pose = se_photography.pose(b, policy, e) if policy else None
+    if region:
+        photography_region.require_pose(n, region, initial_pose, policy['pose']['translationTolerance'])
     if previous and (previous.get('status')!='framed' or previous['actorTag']!=subject_key
                      or previous['framing']!=f or not same_pose(previous['actor'],n['actor'])):
         raise ValueError('Comparison group/actor pose changed; never reframe a changed variant')
@@ -420,20 +436,27 @@ def frame(b,req):
     if previous:
         command=previous['command']
     else:
-        centre=n['actor']['bound']['center'];angle=n['actor']['angles'][2]+math.radians(f['azimuthDegrees']);distance=c['distanceGameUnits']
+        centre = photography_region.centre(n, region) if region else n['actor']['bound']['center']
+        angle = n['actor']['angles'][2] + math.radians(f['azimuthDegrees'])
+        distance = region['distanceGameUnits'] if region else c['distanceGameUnits']
         command={'action':'drive','x':centre[0]+math.sin(angle)*distance,'y':centre[1]+math.cos(angle)*distance,
                  'z':centre[2],'pitch':0.,'yaw':(angle+math.pi)%(2*math.pi)}
         s['groups'][group]={'status':'driving','command':command,'actorTag':subject_key,
                             'framing':copy.deepcopy(f),'actor':copy.deepcopy(n['actor'])}
     save(b)
     b.call('camera',command)  # Once per requested framing; never retry a timeout.
-    b.pause(.2);now=native(b,e);observed=b.call('camera',{'action':'get'})
+    b.pause(.2);now=native(b,e,region);observed=b.call('camera',{'action':'get'})
     if policy:
         se_photography.validate_camera(observed, True)
     if observed.get('freeCamOwned') is not True or observed.get('camAngles')!='freeCameraState':raise ValueError('Native owned camera readback unavailable')
     for k,native_key in (('x','camX'),('y','camY'),('z','camZ'),('pitch','camPitch'),('yaw','camYaw')):
         if abs(bounded(observed.get(native_key),-1e7,1e7)-command[k])>1e-3:raise ValueError('Camera drive did not match readback')
-    if not same_pose(n['actor'],now['actor']) or not in_frame(now,f['marginFraction']):raise ValueError('Actor moved or measured whole bound outside fixed frame')
+    if not same_pose(n['actor'],now['actor']) or (not region and not in_frame(now,f['marginFraction'])):
+        raise ValueError('Actor moved or measured whole bound outside fixed frame')
+    region_evidence = None
+    if region:
+        baseline = previous['regionBaseline'] if previous else None
+        region_evidence = photography_region.measure(now, region, f['marginFraction'], baseline)
     signature=camera_signature(now)
     if previous and not close_numbers(signature,previous['signature']):raise ValueError('Paired camera/projection differs from baseline')
     lights=lighting(b)
@@ -441,6 +464,8 @@ def frame(b,req):
         raise ValueError('Paired sampled light configuration changed')
     if policy:
         current_pose = se_photography.pose(b, policy, e)
+        if region:
+            photography_region.require_pose(now, region, current_pose, policy['pose']['translationTolerance'])
         if not photography_pose.matches(initial_pose, current_pose, policy['pose']):
             raise ValueError('Sampled skeleton pose changed during framing')
         if previous and not photography_pose.matches(previous['pose'], current_pose, policy['pose']):
@@ -453,9 +478,15 @@ def frame(b,req):
     framed.update(status='framed',readback=now)
     if not previous:
         framed.update(signature=signature,lighting=lights)
+        if region_evidence is not None:
+            framed['regionBaseline'] = region_evidence
     s['currentGroup']=group;save(b)
-    return {'camera':{'framing':{'completed':True},'target':{'inFrame':True}},'nativePhotography':now,
-            'projectionBasis':'primary-camera enclosing bound; rendered provider alignment requires live qualification'}
+    result = {'camera': {'framing': {'completed': True}, 'target': {'inFrame': True}}, 'nativePhotography': now,
+              'projectionBasis': 'primary-camera enclosing bound; rendered provider alignment requires live qualification'}
+    if region_evidence is not None:
+        result['regionEvidence'] = region_evidence
+        result['projectionBasis'] = 'native SE projection of the padded bone segment bounds'
+    return result
 
 
 def photo(b,req):
@@ -469,20 +500,30 @@ def photo(b,req):
     group=s['groups'].get(s.get('currentGroup'))
     subject_key=actor_key(req['actor'])
     if not group or group.get('status')!='framed' or group['actorTag']!=subject_key:raise ValueError('Exact actor framing unavailable')
-    b.pause(req['settleSeconds']);before=measure(b,req['actor']);n=before['nativePhotography']
+    region = group['framing'].get('region')
+    margin = group['framing']['marginFraction']
+    if region and (req['minimumWidthPixels'] > region['imageWidthPixels']
+                   or req['minimumHeightPixels'] > region['imageHeightPixels']):
+        raise ValueError('Declared regional raster is smaller than the original PNG requirement')
+    b.pause(req['settleSeconds']);before=measure(b,req['actor'],region);n=before['nativePhotography']
     declared=req['configuration'];key=declared.get('morphKey');expected=declared.get('expectedMorphs')
     names=list(expected) if expected is not None else declared.get('morphs', [])
     measured=read_morphs(b,req['actor'],key,names) if names else {}
     if expected is not None and not close_numbers(expected,measured,1e-6):
         raise ValueError('Actual morph configuration differs')
     if (not same_pose(n['actor'],group['actor']) or not close_numbers(camera_signature(n),group['signature']) or
-        not in_frame(n,group['framing']['marginFraction'])):raise ValueError('Fixed camera/actor framing changed')
+        (not region and not in_frame(n,margin))):raise ValueError('Fixed camera/actor framing changed')
+    regional_evidence = None
+    if region:
+        regional_evidence = {'before': photography_region.measure(n, region, margin, group['regionBaseline'])}
     if not close_numbers(before['lighting']['sampledSceneLights'],group['lighting']['sampledSceneLights']):
         raise ValueError('Sampled scene light configuration changed before capture')
     policy=c.get('seReadback');pose_before=None
     if policy:
         e,_,_=actor(b,req['actor'])
         pose_before=se_photography.pose(b,policy,e)
+        if region:
+            photography_region.require_pose(n, region, pose_before, policy['pose']['translationTolerance'])
         if not photography_pose.matches(group.get('pose'),pose_before,policy['pose']):
             raise ValueError('Sampled skeleton pose differs from the framed baseline before capture')
         se_photography.capture_binding(b,policy,c['captureProvider'])
@@ -493,6 +534,7 @@ def photo(b,req):
            'runId':b.s.state['id'],'gameIdentity':copy.deepcopy(b.s.state.get('game')),
            'profile':b.s.state.get('profile'),'testProfileName':b.s.state.get('testProfileName')}
     if pose_before is not None:entry['poseBefore']=pose_before
+    if regional_evidence is not None:entry['regionEvidence']=regional_evidence
     s['photos'][photo_id]=entry;save(b)
     folder=b.s.dir/'photography-artifacts';folder.mkdir(exist_ok=True)
     intent = None
@@ -526,19 +568,27 @@ def photo(b,req):
         from .assisted_capture import image_info
         info=image_info(data)
         if info['format']!='png' or info['width']<req['minimumWidthPixels'] or info['height']<req['minimumHeightPixels']:raise ValueError('Original image resolution below request')
+        if region:
+            photography_region.require_original(info, region)
         if intent is not None:
             se_photography.validate_capture_receipt(receipt,photo_id,len(data),info)
             entry['rendererEvidence']=capture_events.verify(intent,entry['captureWindow'],receipt,info)
-        after=measure(b,req['actor']);final=read_morphs(b,req['actor'],key,names) if names else {};now=after['nativePhotography']
+        after=measure(b,req['actor'],region);final=read_morphs(b,req['actor'],key,names) if names else {};now=after['nativePhotography']
         if names:entry['morphsAfter']=final
         if (not close_numbers(final,measured,1e-6) or not same_pose(n['actor'],now['actor']) or
-            not close_numbers(camera_signature(now),group['signature']) or not in_frame(now,group['framing']['marginFraction'])):
+            not close_numbers(camera_signature(now),group['signature']) or (not region and not in_frame(now,margin))):
             raise ValueError('Configuration/camera/actor changed across capture')
+        if region:
+            regional_evidence['after'] = photography_region.measure(now, region, margin, group['regionBaseline'])
+            regional_evidence['acrossCaptureDriftPixels'] = photography_region.compare(
+                regional_evidence['after'], regional_evidence['before'], region)
         if after['cell']!=before['cell'] or not close_numbers(after['lighting']['sampledSceneLights'],before['lighting']['sampledSceneLights']):
             raise ValueError('Cell or sampled scene light configuration changed across capture')
         if policy:
             pose_after=se_photography.pose(b,policy,e)
             entry['poseAfter']=pose_after
+            if region:
+                photography_region.require_pose(now, region, pose_after, policy['pose']['translationTolerance'])
             if (not photography_pose.matches(pose_before,pose_after,policy['pose'])
                     or not photography_pose.matches(group['pose'],pose_after,policy['pose'])):
                 raise ValueError('Sampled skeleton pose changed across capture')

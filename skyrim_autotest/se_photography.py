@@ -3,7 +3,7 @@ import copy
 import re
 import time
 
-from . import inspect_extension
+from . import inspect_extension, photography_region
 from .restart_budget import digest
 
 
@@ -17,13 +17,15 @@ _INPUT_SCHEMA = {
                    'timeoutMs': {'type': 'integer', 'minimum': 100, 'maximum': 3000},
                    'requestNonce': {'type': 'string', 'pattern': '^[0-9a-f]{32}$'}},
 }
+_REGIONAL_SCHEMA = {**_INPUT_SCHEMA, 'properties': {**_INPUT_SCHEMA['properties'],
+                                                 'region': photography_region.WIRE_SCHEMA}}
 
 
 def configuration(value):
     from .photography_pose import configuration as pose_policy
 
     required = {'readbackSha256', 'devbenchSha256', 'observer', 'pose'}
-    if type(value) is not dict or not required <= set(value) <= required | {'capture'}:
+    if type(value) is not dict or not required <= set(value) <= required | {'capture', 'regionProjection'}:
         raise ValueError('SE photography needs its readback, DevBench, World Observer and pose policies')
     for key in ('readbackSha256', 'devbenchSha256'):
         if type(value[key]) is not str or not re.fullmatch(r'[0-9a-f]{64}', value[key]):
@@ -33,6 +35,8 @@ def configuration(value):
             or observer.get('provider') != 'world_observer'):
         raise ValueError('SE photography requires the pinned World Observer inspect export')
     pose_policy(value['pose'])
+    if 'regionProjection' in value and value['regionProjection'] != photography_region.CAPABILITY:
+        raise ValueError('Unsupported SE regional photography projection contract')
     inspect_extension.validate_export(observer)
     inspect_extension.validate_request(observer, pose_query(value), 'se', 5)
     if 'capture' in value:
@@ -49,10 +53,12 @@ def pose_query(policy):
         {'ref': '0x00000014', 'name': name, 'firstPerson': False} for name in policy['pose']['bones']]}
 
 
-def export(sha256):
-    return {'kind': inspect_extension.KIND, 'provider': _PROVIDER, 'providerVersion': '1.0.0',
-            'providerModule': {'basename': _DLL, 'sha256': sha256}, 'inputSchema': _INPUT_SCHEMA,
-            'inputs': ['actor'], 'responseContract': 'owned-snapshot-v2',
+def export(sha256, *, regional=False):
+    return {'kind': inspect_extension.KIND, 'provider': _PROVIDER,
+            'providerVersion': '1.1.0' if regional else '1.0.0',
+            'providerModule': {'basename': _DLL, 'sha256': sha256},
+            'inputSchema': _REGIONAL_SCHEMA if regional else _INPUT_SCHEMA,
+            'inputs': ['actor', 'region'] if regional else ['actor'], 'responseContract': 'owned-snapshot-v2',
             'resultTypes': {'actor.reference': 'string', 'actor.runtimeHandle': 'integer',
                             'camera.worldToCam': 'number[]', 'projectionSource': 'string'}}
 
@@ -110,8 +116,10 @@ def qualify(session, policy, capture_provider, deadline):
     devbench_pin = {'basename': 'DevBench.dll', 'sha256': policy['devbenchSha256']}
     devbench = inspect_extension._module(backend, game, devbench_pin)
     registry = backend.call('inspect', {'kind': 'extensions'})
-    camera_export = export(policy['readbackSha256'])
-    camera = inspect_extension.admit(backend, camera_export, game, registry, [{}])
+    regional = 'regionProjection' in policy
+    camera_export = export(policy['readbackSha256'], regional=regional)
+    options = {'required_capabilities': {'regionProjection': photography_region.CAPABILITY}} if regional else {}
+    camera = inspect_extension.admit(backend, camera_export, game, registry, [{}], **options)
     observer = inspect_extension.admit(backend, policy['observer'], game, registry, [pose_query(policy)])
     capture = None
     renderer = None
@@ -144,13 +152,22 @@ def _admission(backend, policy):
     return recorded
 
 
-def read(backend, policy, reference):
+def read(backend, policy, reference, region=None):
     backend.guard_world()
     admitted = _admission(backend, policy)
     context = admitted['context']
-    readback, cursor = inspect_extension.snapshot(backend, export(policy['readbackSha256']), {'actor': reference},
+    request = {'actor': reference}
+    if region is not None:
+        photography_region.require_policy(region, policy)
+        if admitted['camera'].get('capabilities', {}).get('regionProjection') != photography_region.CAPABILITY:
+            raise ValueError('SE regional projection was not admitted in the owned world')
+        request['region'] = photography_region.wire(region)
+    definition = export(policy['readbackSha256'], regional='regionProjection' in policy)
+    readback, cursor = inspect_extension.snapshot(backend, definition, request,
                                                   context['game'], context['worldGeneration'], admitted['camera'])
     validate_snapshot(readback, reference)
+    if region is not None:
+        photography_region.snapshot(readback, request['region'])
     backend.guard_world()
     _admission(backend, policy)
     backend.s.state.setdefault('testExtensionReadCursors', {})[_PROVIDER] = cursor

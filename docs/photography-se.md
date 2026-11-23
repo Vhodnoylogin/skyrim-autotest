@@ -40,6 +40,7 @@ captures an original. Add `seReadback` with these fields:
 | `observer` | [Exact World Observer export](test-extension-observations.md#response-contracts), with its `providerModule`, exact registry `inputSchema`, the `refs` and `nodes` inputs, and `resultTypes` such as `{"refs":"array","nodes":"array"}`. |
 | `pose` | `bones` with the explicit third-person node names for the subject skeleton, plus `translationTolerance` in engine units, `rotationTolerance` per dimensionless matrix element, and `scaleTolerance`. |
 | `capture` | Required for original PNG capture. Provide the producer DLL `basename`, its `sha256`, and `descriptorSha256` of the exact selected `capture {"kind":"extensions"}` descriptor. Use the same provider key as `captureProvider`. |
+| `regionProjection` | Set to `bone-segment-aabb/1` with the pinned observer 1.1.0 DLL. The executor checks the versioned schema and advertised capability during admission. Omit this field when using the legacy observer 1.0.0. |
 
 Hash descriptors as UTF-8 JSON with sorted keys, compact separators and
 non-ASCII characters preserved. Stage external binaries through the existing
@@ -78,6 +79,39 @@ Before and after a capture, the executor requests them together from the pinned
 World Observer, with the same actor handle, world epoch and sampled skeleton
 root. It checks pose against the original baseline. Retained metadata records
 both samples and the original image hash. These measurements bracket capture.
+
+### Frame a segment of the skeleton
+
+For a close-up, use `targetRegion: "bone-segment"` in the existing
+`frame_fixture_actor` framing and add a `region` object. Put both exact
+third-person bone names in the operator's pose policy. An example left calf
+region for a full-resolution 1920×1080 comparison is:
+
+```json
+{
+  "bones": ["NPC L Calf [LClf]", "NPC L Foot [Lft ]"],
+  "paddingGameUnits": 7,
+  "distanceGameUnits": 60,
+  "imageWidthPixels": 1920,
+  "imageHeightPixels": 1080,
+  "minimumAnchorSpanPixels": 400,
+  "maximumAnchorDriftPixels": 0.5
+}
+```
+
+The actor's third-person anchors determine the aim point. A single native
+camera sample projects those anchors and the eight corners of their padded
+world-axis bounds. The executor checks the full viewport, requested margins,
+forward depth, and minimum projected anchor separation. Each paired image
+uses the comparison group's original camera command, raster and projection
+baseline. The projected points also have to match immediately before and
+after capture within the declared pixel tolerance. The untouched PNG must
+have the exact declared raster dimensions.
+
+Choose padding and distance for the subject's actual scale and orientation.
+The measured envelope is based on bone anchors. In-game qualification must
+also establish visibility, align the native projection to the original
+renderer pixels and confirm the same capture, lighting and pose evidence.
 Render synchronization and equivalence of the engine projection to the capture
 viewport need separate game evidence.
 

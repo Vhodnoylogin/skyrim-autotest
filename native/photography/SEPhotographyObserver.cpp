@@ -18,6 +18,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,14 +29,18 @@ using Clock = std::chrono::steady_clock;
 
 constexpr auto supportedRuntime = SKSE::RUNTIME_SSE_1_7_104;
 constexpr auto provider = "autotest_se_photography";
-constexpr auto providerVersion = "1.0.0";
+constexpr auto providerVersion = "1.1.0";
 constexpr auto contract = "owned-snapshot-v2";
 constexpr auto protocol = "photography-readback/2";
 constexpr auto projectionSource = "primary-flat-ni-camera-world-to-cam";
+constexpr auto regionProjection = "bone-segment-aabb/1";
 constexpr std::uint32_t playerFormId = 0x14;
 constexpr std::uint64_t worldActive = 1;
 constexpr std::size_t cameraTreeLimit = 128;
 constexpr std::size_t requestLimit = 1024;
+constexpr std::size_t boneNameLimit = 128;
+constexpr double minimumPadding = 0.25;
+constexpr double maximumPadding = 128.0;
 
 constexpr auto descriptor = R"json({
     "description": "Sample the flat Skyrim camera projection and a loaded actor bound in one main-thread task.",
@@ -49,10 +54,25 @@ constexpr auto descriptor = R"json({
             "action": {"enum": ["snapshot", "capabilities"]},
             "timeoutMs": {"type": "integer", "minimum": 100, "maximum": 3000},
             "actor": {"type": "string", "pattern": "^0x[0-9a-fA-F]{1,8}$"},
-            "requestNonce": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
+            "requestNonce": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+            "region": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["bones", "paddingGameUnits"],
+                "properties": {
+                    "bones": {"type": "array", "minItems": 2, "maxItems": 2,
+                              "items": {"type": "string", "minLength": 1, "maxLength": 128}},
+                    "paddingGameUnits": {"type": "number", "minimum": 0.25, "maximum": 128.0}
+                }
+            }
         }
     }
 })json";
+
+struct RegionRequest {
+    std::array<std::string, 2> bones;
+    double padding;
+};
 
 struct SnapshotRequest {
     std::promise<Json> response;
@@ -60,6 +80,7 @@ struct SnapshotRequest {
     Clock::time_point deadline;
     std::uint32_t actor;
     std::string nonce;
+    std::optional<RegionRequest> region;
 };
 
 const SKSE::TaskInterface* tasks = nullptr;
@@ -119,6 +140,36 @@ std::uint32_t ParseActor(const Json& field)
 bool IsNonce(std::string_view nonce)
 {
     return nonce.size() == 32 && nonce.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+}
+
+std::optional<RegionRequest> ParseRegion(const Json& region)
+{
+    if (!region.is_object() || region.size() != 2 || !region.contains("bones") ||
+        !region.contains("paddingGameUnits") || !region.at("paddingGameUnits").is_number()) {
+        return std::nullopt;
+    }
+    const auto& bones = region.at("bones");
+    const auto padding = region.at("paddingGameUnits").get<double>();
+    if (!bones.is_array() || bones.size() != 2 || !std::isfinite(padding) ||
+        padding < minimumPadding || padding > maximumPadding) {
+        return std::nullopt;
+    }
+    std::array<std::string, 2> names;
+    for (std::size_t index = 0; index < names.size(); ++index) {
+        if (!bones[index].is_string()) {
+            return std::nullopt;
+        }
+        const auto& name = bones[index].get_ref<const std::string&>();
+        if (name.empty() || name.size() > boneNameLimit || name.find_first_not_of(' ') == std::string::npos ||
+            std::any_of(name.begin(), name.end(), [](unsigned char byte) { return byte < 0x20 || byte == 0x7F; })) {
+            return std::nullopt;
+        }
+        names[index] = name;
+    }
+    if (names[0] == names[1]) {
+        return std::nullopt;
+    }
+    return RegionRequest{std::move(names), padding};
 }
 
 Json Vector(const RE::NiPoint3& point)
@@ -193,26 +244,100 @@ const RE::NiCamera* FindPrimaryCamera(RE::NiAVObject& root)
     return result;
 }
 
-Json ProjectCorners(const RE::NiBound& bound, auto&& project)
+bool FinitePoint(const RE::NiPoint3& point)
 {
+    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+}
+
+Json ProjectPoint(const RE::NiPoint3& point, auto&& project)
+{
+    float x = 0, y = 0, depth = 0;
+    const bool valid = project(point, x, y, depth);
+    return {{"projected", valid}, {"uvDepth", Json::array({x, y, depth})}};
+}
+
+Json ProjectCorners(const RE::NiPoint3& lower, const RE::NiPoint3& upper, auto&& project)
+{
+    if (!FinitePoint(lower) || !FinitePoint(upper)) {
+        return nullptr;
+    }
     auto projected = Json::array();
     for (unsigned int corner = 0; corner < 8; ++corner) {
         const RE::NiPoint3 point{
-            bound.center.x + ((corner & 1) ? bound.radius : -bound.radius),
-            bound.center.y + ((corner & 2) ? bound.radius : -bound.radius),
-            bound.center.z + ((corner & 4) ? bound.radius : -bound.radius)
+            (corner & 1) ? upper.x : lower.x,
+            (corner & 2) ? upper.y : lower.y,
+            (corner & 4) ? upper.z : lower.z
         };
-        if (!(std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z))) {
-            return nullptr;
-        }
-        float x = 0, y = 0, depth = 0;
-        const bool valid = project(point, x, y, depth);
-        projected.push_back({{"projected", valid}, {"uvDepth", Json::array({x, y, depth})}});
+        projected.push_back(ProjectPoint(point, project));
     }
     return projected;
 }
 
-Json CameraProjection(const RE::NiCamera& camera, const RE::NiBound& bound)
+Json ProjectCorners(const RE::NiBound& bound, auto&& project)
+{
+    return ProjectCorners(
+        {bound.center.x - bound.radius, bound.center.y - bound.radius, bound.center.z - bound.radius},
+        {bound.center.x + bound.radius, bound.center.y + bound.radius, bound.center.z + bound.radius}, project);
+}
+
+Json ProjectRegion(const RegionRequest& region, const std::array<RE::NiPoint3, 2>& anchors, auto&& project)
+{
+    const auto& [first, second] = anchors;
+    if (!FinitePoint(first) || !FinitePoint(second) ||
+        std::hypot(static_cast<double>(first.x) - second.x, static_cast<double>(first.y) - second.y,
+                   static_cast<double>(first.z) - second.z) <= 1e-4) {
+        return nullptr;
+    }
+    const auto padding = static_cast<float>(region.padding);
+    const RE::NiPoint3 lower{
+        (std::min)(first.x, second.x) - padding,
+        (std::min)(first.y, second.y) - padding,
+        (std::min)(first.z, second.z) - padding
+    };
+    const RE::NiPoint3 upper{
+        (std::max)(first.x, second.x) + padding,
+        (std::max)(first.y, second.y) + padding,
+        (std::max)(first.z, second.z) + padding
+    };
+    if (lower.x >= upper.x || lower.y >= upper.y || lower.z >= upper.z) {
+        return nullptr;
+    }
+    auto corners = ProjectCorners(lower, upper, project);
+    if (corners.is_null()) {
+        return nullptr;
+    }
+    auto bones = Json::array();
+    for (std::size_t index = 0; index < anchors.size(); ++index) {
+        bones.push_back({
+            {"name", region.bones[index]}, {"position", Vector(anchors[index])},
+            {"projected", ProjectPoint(anchors[index], project)}
+        });
+    }
+    Json result = {
+        {"bones", std::move(bones)}, {"corners", std::move(corners)}, {"paddingGameUnits", region.padding}
+    };
+    if (!FiniteFloats(result)) {
+        return nullptr;
+    }
+    return result;
+}
+
+Json ProjectActorRegion(RE::NiAVObject& root, const RegionRequest& region, auto&& project)
+{
+    std::array<RE::NiPoint3, 2> anchors{};
+    for (std::size_t index = 0; index < region.bones.size(); ++index) {
+        const auto& name = region.bones[index];
+        const auto* node = root.GetObjectByName(RE::BSFixedString(name));
+        if (!node || std::string_view(node->name) != std::string_view(name)) {
+            return nullptr;
+        }
+        anchors[index] = node->world.translate;
+    }
+    return ProjectRegion(region, anchors, project);
+}
+
+Json CameraProjection(const RE::NiCamera& camera, const RE::NiBound& bound, RE::NiAVObject& actorRoot,
+                      const std::optional<RegionRequest>& region, Json& regionReply)
 {
     // Flat runtimes have a single projection matrix and a companion common viewport.
     // Copies here give the serialized and projected values the same task snapshot.
@@ -232,13 +357,17 @@ Json CameraProjection(const RE::NiCamera& camera, const RE::NiBound& bound)
     if (!FiniteFloats(result) || viewportData.port.GetWidth() <= 0 || viewportData.port.GetHeight() <= 0) {
         return nullptr;
     }
-    auto corners = ProjectCorners(bound, [&](const RE::NiPoint3& point, float& x, float& y, float& depth) {
+    const auto project = [&](const RE::NiPoint3& point, float& x, float& y, float& depth) {
         return RE::NiCamera::WorldPtToScreenPt3(matrixData.worldToCam, viewportData.port, point, x, y, depth, 1e-5f);
-    });
+    };
+    auto corners = ProjectCorners(bound, project);
     if (corners.is_null()) {
         return nullptr;
     }
     result["projectedBoundCorners"] = std::move(corners);
+    if (region) {
+        regionReply = ProjectActorRegion(actorRoot, *region, project);
+    }
     return result;
 }
 
@@ -256,7 +385,7 @@ Json Observe(const SnapshotRequest& request)
     }
 
     auto* actor = RE::TESForm::LookupByID<RE::Actor>(request.actor);
-    auto* root = actor && actor->GetParentCell() ? actor->Get3D() : nullptr;
+    auto* root = actor && actor->GetParentCell() ? (request.region ? actor->Get3D(false) : actor->Get3D()) : nullptr;
     if (!root || actor->GetFormID() != request.actor || !actor->GetCharController()) {
         return Failure(world, "loaded_actor_or_controller_unavailable");
     }
@@ -303,9 +432,16 @@ Json Observe(const SnapshotRequest& request)
         {"bound", {{"center", Vector(bound.center)}, {"radius", bound.radius}}}
     };
     reply["cameraRoot"] = Transform(playerCamera->cameraRoot->world);
-    reply["camera"] = CameraProjection(*camera, bound);
+    Json regionReply;
+    reply["camera"] = CameraProjection(*camera, bound, *root, request.region, regionReply);
     if (reply["camera"].is_null() || !FiniteFloats(reply)) {
         return Failure(world, "projection_or_actor_state_invalid");
+    }
+    if (request.region) {
+        if (regionReply.is_null()) {
+            return Failure(world, "region_projection_unavailable");
+        }
+        reply["regionProjection"] = std::move(regionReply);
     }
 
     const auto observed = Clock::now();
@@ -319,7 +455,8 @@ Json Observe(const SnapshotRequest& request)
     return reply;
 }
 
-Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::uint32_t actor, std::string nonce)
+Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::uint32_t actor, std::string nonce,
+              std::optional<RegionRequest> region)
 {
     if ((world & worldActive) == 0) {
         return Failure(world, "world_unavailable");
@@ -332,7 +469,7 @@ Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::uint3
     }
 
     auto request = std::make_shared<SnapshotRequest>(SnapshotRequest{
-        {}, world, Clock::now() + timeout, actor, std::move(nonce)
+        {}, world, Clock::now() + timeout, actor, std::move(nonce), std::move(region)
     });
     auto future = request->response.get_future();
     {
@@ -374,7 +511,8 @@ Json HandleRequest(const char* args)
     }
     for (const auto& field : input.items()) {
         const auto& key = field.key();
-        if (key != "kind" && key != "action" && key != "timeoutMs" && key != "requestNonce" && key != "actor") {
+        if (key != "kind" && key != "action" && key != "timeoutMs" && key != "requestNonce" &&
+            key != "actor" && key != "region") {
             return Failure(world, "invalid_request_key");
         }
     }
@@ -388,7 +526,7 @@ Json HandleRequest(const char* args)
     }
     const auto action = input.at("action").get_ref<const std::string&>();
     if (action == "capabilities") {
-        if (input.contains("actor") || input.contains("requestNonce")) {
+        if (input.contains("actor") || input.contains("requestNonce") || input.contains("region")) {
             return Failure(world, "invalid_capabilities_request");
         }
         if ((world & worldActive) == 0) {
@@ -397,6 +535,7 @@ Json HandleRequest(const char* args)
         auto reply = Envelope(world);
         reply["actions"] = Json::array({"capabilities", "snapshot"});
         reply["projectionSource"] = projectionSource;
+        reply["regionProjection"] = regionProjection;
         reply["phase"] = "skse_main_thread_task";
         return reply;
     }
@@ -408,7 +547,14 @@ Json HandleRequest(const char* args)
     if (actor == 0) {
         return Failure(world, "invalid_actor_form_id");
     }
-    return Snapshot(world, std::chrono::milliseconds(timeoutMs), actor, nonce.get<std::string>());
+    std::optional<RegionRequest> region;
+    if (input.contains("region")) {
+        region = ParseRegion(input.at("region"));
+        if (!region) {
+            return Failure(world, "invalid_region_request");
+        }
+    }
+    return Snapshot(world, std::chrono::milliseconds(timeoutMs), actor, nonce.get<std::string>(), std::move(region));
 }
 
 void Handle(void*, const char* args, void* sink, DevBenchAPI::WriteFn write)
@@ -467,7 +613,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
 }
 
 SKSE_EXPORT constinit SKSE::PluginDeclaration SKSEPlugin_Version({
-    .Version = {1, 0, 0, 0},
+    .Version = {1, 1, 0, 0},
     .Name = "AutotestSEPhotographyObserver",
     .Author = "Skyrim Autotest",
     .StructCompatibility = SKSE::StructCompatibility::Dependent,
