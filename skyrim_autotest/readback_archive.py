@@ -113,7 +113,7 @@ def verify_readback(state, rows, scoped, slot, load, dependencies):
     dependencies = inspect_dependencies.policy(dependencies)
     request = slot['declared']['args']
     kind = request['kind']
-    context = {'game': load['beforeWorld']['game'], 'port': load['beforeWorld']['port'],
+    context = {'game': load['afterWorld']['game'], 'port': load['afterWorld']['port'],
                'worldGeneration': load['worldGeneration'], 'policySha256': digest(dependencies)}
     attempts = _attempt_rows(scoped, kind)
     final = slot['proof']['requestAttempts']

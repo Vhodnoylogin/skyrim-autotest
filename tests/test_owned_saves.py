@@ -232,11 +232,13 @@ class OwnedSaveTests(unittest.TestCase):
         self.complete()
         def restart(b):
             b.s.state['game']={'pid':18,'birth':456}
-            b.s.state['gameRestartTransition']={'completed':False,'stage':'loading'}
+            b.s.state['gameRestartTransition']={'completed':False,'stage':'loading','ordinal':1,
+                                                'afterGame':b.s.state['game']}
         native=[event(1,'preLoadGame'),event(2,'postLoadGame')]
         with patch('skyrim_autotest.game_restart.start',side_effect=restart), \
              patch('skyrim_autotest.bootstrap.prepare_startup_screen') as startup, \
-             patch('skyrim_autotest.runner.request',side_effect=[{'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
+             patch('skyrim_autotest.runner.request',side_effect=[{'headSeq':0,'events':[]},
+                 {'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
              patch('skyrim_autotest.bootstrap.wait_gameplay_ready',return_value=({'playerLoaded':True,'cell':{'editorId':'QASmoke'}},{})) as ready, \
              patch('skyrim_autotest.platform.initialize_controllers'):
             value=owned_saves.perform(self.b,self.request('restart_game'))['lifecycle']
@@ -265,13 +267,18 @@ class OwnedSaveTests(unittest.TestCase):
         def restart(b):
             game = {'pid': 18, 'birth': 456}
             b.s.state.update(game=game, seStartupAdmission={'game': game, 'completed': True, 'cursor': 3},
-                             gameRestartTransition={'completed': False, 'stage': 'loading'})
+                             gameRestartTransition={'completed': False, 'stage': 'loading', 'ordinal': 1,
+                                                    'afterGame': game})
+        native_startup = [event(1, 'dataLoaded'),
+                          {'seq': 2, 'topic': 'menu', 'data': {'name': 'Main Menu', 'opening': True}},
+                          *[{'seq': seq, 'topic': 'input', 'data': {}} for seq in range(3, 6)]]
         lifecycle = [event(6, 'preLoadGame'), event(7, 'postLoadGame')]
         with patch('skyrim_autotest.game_restart.start', side_effect=restart), \
              patch('skyrim_autotest.startup_ui.listener_baseline', return_value=({}, 5)) as baseline, \
              patch('skyrim_autotest.load_modal.prepare') as gmst, \
              patch('skyrim_autotest.bootstrap.prepare_startup_screen') as startup, \
-             patch('skyrim_autotest.runner.request', side_effect=[{'headSeq': 7, 'events': lifecycle}, {'headSeq': 7, 'events': []}]), \
+             patch('skyrim_autotest.runner.request', side_effect=[{'headSeq': 5, 'events': native_startup},
+                 {'headSeq': 7, 'events': lifecycle}, {'headSeq': 7, 'events': []}]), \
              patch('skyrim_autotest.bootstrap.wait_gameplay_ready', return_value=({'playerLoaded': True}, {})), \
              patch('skyrim_autotest.platform.initialize_controllers'):
             value = owned_saves.perform(self.b, self.request('restart_game'))['lifecycle']

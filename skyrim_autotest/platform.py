@@ -295,7 +295,7 @@ class Backend:
         transition['cursor'] = events.cursor
         self.s.save()
         self.s.log('platform-current-world-validated',game=state['game'],generation=state['ownedWorldGeneration'],
-                   cursor=events.cursor,basis=key+' and contiguous native lifecycle; old probe remains invalid')
+                   port=state['port'],cursor=events.cursor,basis=key+' and contiguous native lifecycle; old probe remains invalid')
         return batch
 
     def tagged(self, req):

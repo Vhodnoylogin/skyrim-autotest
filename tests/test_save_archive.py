@@ -1,4 +1,5 @@
 import json
+from itertools import count
 from pathlib import Path
 import shutil
 import tempfile
@@ -7,9 +8,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import owned_saves, qualification_modules, runner, save_archive, scenarios
+from skyrim_autotest import game_restart, owned_saves, qualification_modules, restart_budget, runner, save_archive, scenarios
 from skyrim_autotest.restart_budget import digest
 from skyrim_autotest.scenario_evidence import journal_context
+from test_vr_restart_binding import _RestartBindingFixture
 
 
 RUN = '20261123-120000-ab1234'
@@ -34,11 +36,12 @@ def step(action, tag):
             'assert': [{'path': field, 'equals': True}]}
 
 
-def create_archive(root, edition='se', *, with_readback=False):
+def create_archive(root, edition='se', *, with_readback=False, restart_model=None):
     """Run the actual Python entrypoints with an entirely modeled DevBench transport."""
     scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [
         step('save_game', 'fixture-a'), step('save_game', 'fixture-b'),
-        step('load_game', 'fixture-a'), step('observe', 'fixture-a'), step('load_game', 'fixture-b')]}
+        step('load_game', 'fixture-a'), step('observe', 'fixture-a'),
+        step('restart_game' if restart_model else 'load_game', 'fixture-b')]}
     if with_readback:
         for index, generation in ((4, 2), (6, 3)):
             scenario['steps'].insert(index, {'name': 'inspect generation ' + str(generation), 'tool': 'inspect',
@@ -46,26 +49,38 @@ def create_archive(root, edition='se', *, with_readback=False):
                                             'assert': [{'path': 'ready', 'equals': True},
                                                        {'path': 'generation', 'equals': generation}]})
     runner.atomic_json(root / 'scenario.json', scenario)
-    profile = root / ('Autotest-' + RUN)
+    profile = root / (restart_model.state['testProfileName'] if restart_model else 'Autotest-' + RUN)
     target = profile / 'saves'
     target.mkdir(parents=True)
-    game = {'pid': 73, 'birth': 990000, 'path': 'C:/Synthetic/Skyrim' + edition.upper() + '.exe'}
-    configured = {'game_edition': edition, 'profiles': str(root), 'allow_owned_save_load': True}
+    game = restart_model.old_game if restart_model else {
+        'pid': 73, 'birth': 990000, 'path': 'C:/Synthetic/Skyrim' + edition.upper() + '.exe'}
+    origin = restart_model.state if restart_model else {}
+    configured = {**origin.get('configuration', {}), 'game_edition': edition, 'profiles': str(root),
+                  'allow_owned_save_load': True}
     if with_readback:
         configured['inspect_dependencies'] = {PROVIDER: {
             'inputSchemaSha256': digest(SCHEMA), 'modules': {'DevBench.dll': 'a' * 64, 'FixtureReader.dll': 'b' * 64},
             'probe': {'args': {'actorFormId': READ_ARGS['actorFormId']}, 'equals': {'available': True}}}}
-    state = {'id': RUN, 'game': game, 'port': 12345, 'gameEdition': edition,
+    state = {**origin, 'id': RUN, 'game': game, 'port': origin.get('port', 12345), 'gameEdition': edition,
              'testProfile': str(profile), 'testProfileName': profile.name, 'preflight': {'profile': 'Original'},
              'ownedSaveDirectory': str(target), 'gameplayBootstrap': {'completed': True},
              'ownedWorldGeneration': 1, 'configuration': configured,
              'scenario': scenario, 'scenarioHash': runner.sha(root / 'scenario.json'), 'checks': []}
+    state['ownedGameRestartBudget'] = restart_budget.plan(scenario)
     clock = type('Clock', (), {'monotonic': lambda _: next(ticks)})()
     ticks = iter(range(1000))
     events = []
+    replacement = [
+        {'seq': 1, 'topic': 'lifecycle', 'data': {'event': 'dataLoaded'}},
+        {'seq': 2, 'topic': 'menu', 'data': {'name': 'Main Menu', 'opening': True}},
+    ]
+
+    def stream():
+        return replacement if restart_model and state.get('game') == restart_model.new_game else events
 
     def event(topic, data):
-        events.append({'seq': len(events) + 1, 'topic': topic, 'data': data})
+        timeline = stream()
+        timeline.append({'seq': len(timeline) + 1, 'topic': topic, 'data': data})
 
     event('scene.cellLoaded', {'cell': 'QASmoke'})
     state['initialWorldTransition'] = {
@@ -73,15 +88,24 @@ def create_archive(root, edition='se', *, with_readback=False):
         'events': list(events), 'worldGeneration': 1, 'scene': SCENE, 'menus': {**MENUS, 'menuStates': []}}
 
     def request(port, route, args=None, **kwargs):
+        if restart_model and (route in ('session', 'ping', 'procs', 'run') or route.startswith('operations?')):
+            return restart_model.request(port, route, args, **kwargs)
         if route == 'api/health':
-            return {'pid': game['pid']}
+            if restart_model and state.get('game') == restart_model.new_game:
+                return restart_model.request(port, route, args, **kwargs)
+            return {'pid': state['game']['pid']}
         if route.startswith('api/events?since='):
             cursor = int(route.rsplit('=', 1)[1])
-            return {'events': events[cursor:], 'headSeq': len(events)}
+            timeline = stream()
+            return {'events': timeline[cursor:], 'headSeq': len(timeline)}
+        if restart_model and route == 'api/tool/console':
+            return restart_model.tool('console', args)
         if route == 'api/tool/papyrus' and args['function'] == 'GetINIString':
             return {'returned': str(target)}
         if route == 'api/tool/inspect' and args == {'kind': 'scene'}:
             return SCENE
+        if restart_model and route == 'api/tool/inspect' and args == {'kind': 'state'}:
+            return {}
         if with_readback and route == 'api/tool/inspect' and args == {'kind': 'extensions'}:
             return {'extensions': [{'kind': PROVIDER, 'descriptor': {'inputSchema': SCHEMA, 'readOnly': True}}]}
         if with_readback and route == 'api/tool/inspect' and args == READ_ARGS:
@@ -98,8 +122,16 @@ def create_archive(root, edition='se', *, with_readback=False):
             (target / (stem + '.ess')).write_bytes(b'TESV_SAVEGAME' + stem.encode('ascii'))
             (target / (stem + '.skse')).write_bytes(b'SKSE' + stem.encode('ascii'))
             event('lifecycle', {'event': 'saveGame'})
+        elif route == 'api/tool/game' and args['action'] == 'list':
+            stem = args['filter']
+            if not (target / (stem + '.ess')).is_file():
+                raise AssertionError(args)
+            return {'dir': str(target), 'count': 1, 'returned': 1, 'truncated': False,
+                    'metaAvailable': True, 'saves': [{'name': stem, 'meta': {}}]}
         elif route == 'api/tool/game' and args['action'] == 'load':
-            if args['dir'] != str(target) or not (target / (args['name'] + '.ess')).is_file():
+            direct = not (edition == 'se' and stream() is replacement)
+            if ('dir' in args) is not direct or args.get('dir', str(target)) != str(target) or not (
+                    target / (args['name'] + '.ess')).is_file():
                 raise AssertionError(args)
             event('lifecycle', {'event': 'preLoadGame'})
             event('world_observer.lifecycle', {'phase': 'invalidated'})
@@ -120,6 +152,22 @@ def create_archive(root, edition='se', *, with_readback=False):
                 'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'},
                 'basis': qualification_modules._BASIS}
 
+    start = game_restart.start
+
+    def restart(backend):
+        model = restart_model
+        model.state = model.session.state = backend.s.state
+        model.session.log = backend.s.log
+        model.session.tool = backend.s.tool
+        model.backend.call = backend.call
+        model.backend.end = backend.end
+
+        def save():
+            model.save()
+            backend.s.save()
+        model.session.save = save
+        return start(model.backend)
+
     with patch.object(runner, 'configure'):
         session = runner.Session(root, state)
     if edition == 'se':
@@ -127,7 +175,8 @@ def create_archive(root, edition='se', *, with_readback=False):
         session.log('readiness-api-contract', gameplayReady=False, **state['readinessApi'])
     session.log('initial-world-completed', transition=state['initialWorldTransition'])
     with (patch.object(runner, 'request', side_effect=request),
-          patch.object(runner.native, 'alive', return_value=True),
+          patch.object(runner.native, 'alive', side_effect=restart_model.alive if restart_model else lambda _: True),
+          patch.object(game_restart, 'start', side_effect=restart),
           patch.object(owned_saves, 'time', clock),
           patch.object(scenarios, 'time', SimpleNamespace(monotonic=time.monotonic, sleep=lambda _: None)),
           patch('skyrim_autotest.inspect_extension._module', side_effect=image),
@@ -140,7 +189,8 @@ def create_archive(root, edition='se', *, with_readback=False):
     directory.mkdir()
     catalogue = {}
     for name in ('runner.py', 'se_motion.py', 'scenario_evidence.py', 'owned_saves.py',
-                 'initial_world.py', 'inspect_dependencies.py', 'scenarios.py'):
+                 'initial_world.py', 'inspect_dependencies.py', 'scenarios.py',
+                 'game_restart.py', 'launch_lineage.py', 'devbench_startup.py', 'restart_budget.py'):
         source = Path(owned_saves.__file__).with_name(name)
         shutil.copyfile(source, directory / name)
         catalogue[name] = runner.sha(source)
@@ -151,6 +201,21 @@ def create_archive(root, edition='se', *, with_readback=False):
     # A later failure and its profile recovery do not reclassify earlier selected evidence.
     runner.atomic_json(root / 'result.json', {'id': RUN, 'result': 'failed', 'restored': True})
     return root
+
+
+def create_restart_archive(root, edition):
+    class Model(_RestartBindingFixture, unittest.TestCase):
+        run_id = RUN
+        profiles_location = str(root)
+
+    model = Model()
+    model.edition = edition
+    try:
+        model.setUp()
+        model.next_stage_frames = count(25)
+        return create_archive(root, edition, with_readback=True, restart_model=model)
+    finally:
+        model.doCleanups()
 
 
 class ArchiveTestCase(unittest.TestCase):
@@ -291,3 +356,58 @@ class InspectReadbackArchiveTests(ArchiveTestCase):
         proof = save_archive.verify(self.directory, 'steps', 2, 4)
         self.assertEqual(proof['status'], 'unverified', proof)
         self.assertIn('repeated native request', proof['reason'])
+
+
+class RestartArchiveTests(ArchiveTestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixture = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(fixture.cleanup)
+        cls.archive = create_restart_archive(Path(fixture.name), 'se')
+
+    def verify_restart(self):
+        return save_archive.verify(self.directory, 'steps', 5, 6)
+
+    def test_se_restart_retains_old_exit_new_menu_and_readback(self):
+        proof = self.verify_restart()
+        self.assertEqual(proof.get('status'), 'verified', proof)
+        previous = save_archive.verify(self.directory, 'steps', 2, 4)
+        self.assertEqual(previous.get('status'), 'verified', previous)
+        self.assertNotEqual(proof['game'], previous['game'])
+        load = proof['load']
+        self.assertLess(load['restart']['replacementCursor'], load['beforeWorld']['cursor'])
+        self.assertEqual(proof['readback']['worldGeneration'], 3)
+        self.assertEqual(load['restart']['game'], load['afterWorld']['game'])
+
+    def test_vr_restart_binds_replacement_task_endpoint(self):
+        directory = self.directory / 'vr'
+        directory.mkdir()
+        create_restart_archive(directory, 'vr')
+        proof = save_archive.verify(directory, 'steps', 5, 6)
+        self.assertEqual(proof.get('status'), 'verified', proof)
+        self.assertEqual(proof['edition'], 'vr')
+        self.assertNotEqual(proof['load']['beforeWorld']['port'], proof['load']['afterWorld']['port'])
+
+    def test_lost_restart_reservation_cannot_be_reconstructed_from_later_state(self):
+        self.mutate_journal(lambda rows: rows.__setitem__(
+            slice(None), [row for row in rows if row['kind'] != 'owned-game-restart-dispatch-reserved']))
+        proof = self.verify_restart()
+        self.assertEqual(proof['status'], 'unverified', proof)
+        self.assertIn('restart reservation', proof['reason'])
+
+    def test_replacement_stream_cannot_skip_earlier_world_events(self):
+        def replace(rows):
+            original = next(row for row in rows
+                            if row.get('saveAction', {}).get('operation') == 'restart-baseline')
+            original['envelope']['events'][0]['data']['event'] = 'preLoadGame'
+        self.mutate_journal(replace)
+        proof = self.verify_restart()
+        self.assertEqual(proof['status'], 'unverified', proof)
+        self.assertIn('changed worlds', proof['reason'])
+
+    def test_se_default_mapping_requires_original_probe_bytes(self):
+        path, = (self.directory / 'test-profile' / 'saves').glob('Autotest_Map_*.ess')
+        path.write_bytes(b'B' * path.stat().st_size)
+        proof = self.verify_restart()
+        self.assertEqual(proof['status'], 'unverified', proof)
+        self.assertIn('mapping fixture does not match', proof['reason'])

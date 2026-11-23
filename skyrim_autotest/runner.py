@@ -731,7 +731,8 @@ class Session:
             world['cursor'] = state['probeEventCursor'] = events.cursor
             self.save()
             self.log('platform-current-world-validated', game=game, generation=generation, cursor=events.cursor,
-                     basis=key + ' and contiguous native lifecycle; probe reference bound', probeBinding=binding)
+                     port=state['port'], basis=key + ' and contiguous native lifecycle; probe reference bound',
+                     probeBinding=binding)
             return batch
         except Exception as error:
             initial = state.get(binding.get('transitionKey'), {})

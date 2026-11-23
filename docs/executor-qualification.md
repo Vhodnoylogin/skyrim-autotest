@@ -148,7 +148,7 @@ provides the evidence above and has no game or MO2 dependency.
 It excludes time between holds and does not claim continuous movement. The motion
 result is independent of the mod verdict and the full-cycle `qualify-run` result.
 
-For a declared same-process `load_game` in SE or VR:
+For a declared same-process `load_game` or explicit `restart_game` in SE or VR:
 
 ```powershell
 python run.py verify-load --run-directory 'D:\path\to\runs\20261123-120000-abcdef' --section steps --index 10
@@ -166,9 +166,16 @@ been created in an earlier generation.
 The command exits 0 with `verified` or 2 with `unverified` and a reason.
 The native lifecycle events have no filename field. The proof links them by
 their ordered interval and independently pins the request and pair.
-This scope covers same-process checkpoint transport. Use subject-specific
-readback for the contents and effects of the save. Older archives without the
-original markers cannot establish this proof.
+The restart proof additionally checks the original reserved Bridge operation,
+closure of the old game and loader, the replacement process certificate and
+two advancing health samples for its listener. It reconciles the replacement's
+event stream from zero and checks its startup before the owned load. SE also
+requires the original temporary ESS mapping challenge in the archived saves.
+The replacement process can use a different port or reuse a PID with a new
+creation time. Its event cursor is independent of the old process.
+
+Use subject-specific readback for the contents and effects of the save. Older
+archives without the original markers cannot establish this proof.
 
 Add `--readback-index <index>` to verify a later raw `inspect` step in the same
 section whose provider is declared in `inspect_dependencies`. It links fresh

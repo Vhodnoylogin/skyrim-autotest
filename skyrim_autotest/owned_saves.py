@@ -252,7 +252,7 @@ class Events:
         for _ in range(3):
             envelope = request(b.s.state['port'], 'api/events?since=' + str(self.cursor), timeout=min(3, b.remaining()))
             b.s.log('owned-save-lifecycle-envelope',runId=b.s.state.get('id'),
-                    game=copy.deepcopy(b.s.state.get('game')),cursorRequested=self.cursor,
+                    game=copy.deepcopy(b.s.state.get('game')),port=b.s.state['port'],cursorRequested=self.cursor,
                     loadOrdinal=b.s.state.get('ownedLoadTransition',{}).get('ordinal'),
                     restartOrdinal=b.s.state.get('gameRestartTransition',{}).get('ordinal'),
                     envelope=envelope, **provenance)
@@ -339,6 +339,31 @@ def _verify_restart_save_mapping(backend, target, marker):
             raise ValueError('Native SE restart save directory differs from the owned profile and its MO2 alias')
     backend.s.log('owned-se-restart-save-mapping-verified', game=backend.s.state['game'],
                   directory=str(actual), marker=marker)
+
+
+def _restart_load_baseline(backend, tag, listener_cursor, mapping_marker):
+    """Reconcile the replacement listener from zero before dispatching the owned save."""
+    state = backend.s.state
+    restart = state['gameRestartTransition']
+    game = copy.deepcopy(state['game'])
+    if restart.get('stage') != 'loading' or game != restart.get('afterGame'):
+        raise ValueError('Replacement game is not admitted for the owned load')
+    events = Events(backend, 0, save_action={'operation': 'restart-baseline', 'tag': tag})
+    observed = events.read()
+    if (events.cursor < listener_cursor or any(lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame')
+                                               for event in observed)):
+        raise ValueError('Replacement listener differs from its startup checkpoint or changed worlds before owned load')
+    if mapping_marker is not None:
+        menu = [event['data'].get('opening') for event in observed if event['topic'] == 'menu'
+                and event.get('data', {}).get('name') == 'Main Menu']
+        if not menu or menu[-1] is not True:
+            raise ValueError('Replacement SE Main Menu closed before the owned load')
+    baseline = {'game': game, 'port': state['port'], 'cursor': events.cursor,
+                'restartOrdinal': restart['ordinal'], 'listenerCursor': listener_cursor}
+    if mapping_marker is not None:
+        baseline['mappingMarker'] = mapping_marker
+    backend.s.log('owned-restart-load-baseline', runId=state['id'], saveTag=tag, baseline=baseline)
+    return baseline
 
 
 def _scene_and_menus(backend):
@@ -481,20 +506,23 @@ def perform(backend, req, restart_prepare=None):
     if state.get('hardwareFrame'): b.call('driver', {'action':'release'})
     if restarting:
         from .game_restart import start
+        marker = None
+        listener_cursor = 0
         if se_restart:
             marker = _stage_restart_save_probe(target, record)
         if restart_prepare is None:start(b)
         else:start(b,before_launch=restart_prepare)
         if se:
             from .startup_ui import listener_baseline
-            _, cursor = listener_baseline(BoundSession(b), state['seStartupAdmission']['cursor'], deadline=b.end)
+            _, listener_cursor = listener_baseline(BoundSession(b), state['seStartupAdmission']['cursor'], deadline=b.end)
             _verify_restart_save_mapping(b, _owned_directory(state), marker)
             _saved_pair(state, target, tag)
         else:
             from .bootstrap import prepare_startup_screen
             prepare_startup_screen(BoundSession(b), deadline=b.end)
             saved(b,tag) # Reverify the exact owned pair and native mapping in the new process.
-            cursor = b.s.capture_probe_cursor()
+        transition['restartBaseline'] = _restart_load_baseline(b, tag, listener_cursor, marker)
+        cursor = transition['restartBaseline']['cursor']
         transition['cursorBefore']=cursor
         transition['restartRequested']=True
         b.s.save()

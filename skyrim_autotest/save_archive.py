@@ -1,4 +1,4 @@
-"""Verify an archived, same-process owned save/load checkpoint."""
+"""Verify an archived owned save/load checkpoint and optional process restart."""
 
 import argparse
 import hashlib
@@ -23,6 +23,11 @@ _WORLDS = {
 _CROSSINGS = {'newGame', 'preLoadGame', 'postLoadGame'}
 _MARKERS = {*_WORLDS, 'owned-save-intent', 'owned-save-completed', 'owned-load-intent',
             'readiness-api-contract', inventory_events.ENVELOPE, inventory_events.VALIDATED}
+_RESTART_MARKERS = {'owned-game-restart-stop', 'owned-game-restart-dispatch-reserved',
+                    'owned-game-restart-launch', 'launch-lineage-recorded', 'launch-lineage-admitted',
+                    'devbench-startup-admitted', 'owned-game-restart-task-ready', 'se-native-startup-admitted',
+                    'startup-ui-listener-baseline', 'owned-se-restart-save-mapping-verified',
+                    'owned-restart-load-baseline'}
 _MAX_RETAINED = 64 * 1024**2
 
 
@@ -53,9 +58,9 @@ def _declared(step, action):
 
 def _slots(directory, scenario, section, index, run_id, readback_index):
     load_step = scenario[section][index]
-    tag = _declared(load_step, 'load_game')
+    tag = _declared(load_step, 'load_game') or _declared(load_step, 'restart_game')
     _require(type(tag) is str and re.fullmatch(r'[a-z][a-z0-9-]{0,31}', tag),
-             'Selected step is not a declared same-process load_game with a safe save tag')
+             'Selected step is not a declared load_game or restart_game with a safe save tag')
     order = [(part, i, step) for part in ('steps', 'postSteps')
              for i, step in enumerate(scenario.get(part, ()))]
     previous = order[:next(i for i, (part, j, _) in enumerate(order) if (part, j) == (section, index))]
@@ -81,7 +86,7 @@ def _slots(directory, scenario, section, index, run_id, readback_index):
     return tag, slots
 
 
-def _journal(path, slots, dependencies=()):
+def _journal(path, slots, dependencies=(), *, restarting=False):
     scopes = {}
     for rank, slot in enumerate(slots):
         proof = slot['proof']
@@ -115,6 +120,10 @@ def _journal(path, slots, dependencies=()):
                          'Save/load receipt has a conflicting journal scope')
                 last_scope = rank, attempt
             keep = row['kind'] in _MARKERS or _tool(row, 'game') and row['args'].get('action') in ('save', 'load')
+            if restarting:
+                keep = keep or row['kind'] in _RESTART_MARKERS or _tool(row, 'console', action='exec')
+                if selected is not None:
+                    keep = keep or _tool(row, 'game', action='list')
             if dependency_kinds:
                 keep = keep or row['kind'] in ('inspect-dependency-admission-started', 'inspect-dependencies-admitted',
                                               'inspect-dependency-observed') or (
@@ -130,6 +139,12 @@ def _journal(path, slots, dependencies=()):
     return hasher.hexdigest(), rows, groups
 
 
+def _restart_for_game(state, game):
+    matches = [item for item in state.get('gameRestartHistory', ()) if json_equal(item.get('afterGame'), game)]
+    _require(len(matches) <= 1, 'Game identity was reused across restart records')
+    return matches[0] if matches else None
+
+
 def _checkpoint(rows, scoped, end, source, state):
     line, guard = next((entry for entry in reversed(scoped)
                        if entry[0] < end and entry[1]['kind'] == inventory_events.VALIDATED), (0, {}))
@@ -137,11 +152,22 @@ def _checkpoint(rows, scoped, end, source, state):
                           if entry[0] < line and entry[1]['kind'] in _WORLDS), (0, {}))
     transition = row.get('transition', {})
     key = source['transitionKey']
+    game, port = source['game'], source['port']
+    restart = _restart_for_game(state, game)
+    prior_process = not json_equal(state['game'], game)
+    if prior_process or restart:
+        _require(qualification_modules._valid_game(game) and any(
+            item.get('role') == 'game' and json_equal(item.get('identity'), game) for item in state.get('owned', ()))
+            and json_equal(guard.get('port'), port), 'Historic or restarted world lacks its owned process and endpoint')
+    if restart:
+        _require(json_equal(restart['devbenchStartup']['runtimeFile']['port'], port),
+                 'World guard differs from the replacement listener endpoint')
     _require(_WORLDS.get(row.get('kind')) == key and transition.get('completed') is True
-             and json_equal(source, {'transitionKey': key, 'game': state['game'],
+             and json_equal(source, {'transitionKey': key, 'game': game,
                                     'worldGeneration': transition['worldGeneration'], 'cursor': guard['cursor'],
-                                    'port': state['port']})
-             and json_equal(guard.get('game'), source['game'])
+                                    'port': port if prior_process else state['port']})
+             and type(port) is int and 0 < port <= 65535
+             and json_equal(guard.get('port', port), port) and json_equal(guard.get('game'), game)
              and json_equal(guard.get('generation'), source['worldGeneration'])
              and json_equal(transition['afterGame'], source['game'])
              and guard.get('basis') == key + ' and contiguous native lifecycle; ' +
@@ -160,7 +186,8 @@ def _checkpoint(rows, scoped, end, source, state):
         elif event['kind'] == inventory_events.ENVELOPE and 'transitionKey' in event:
             _require(event['transitionKey'] == key and event.get('runId') == state['id']
                      and event.get('loadOrdinal') == transition.get('ordinal')
-                     and event.get('restartOrdinal') is None,
+                     and event.get('restartOrdinal') == (restart and restart['ordinal'])
+                     and json_equal(event.get('port', None if prior_process or restart else port), port),
                      'Save/load source event stream changed its run or world')
             authority.append((cursor, event))
     anchor = boundary, {'cursor': transition['cursor'], 'game': source['game'],
@@ -184,13 +211,15 @@ def _dispatch(rows, scoped, slot, intent, completed, action, request, ack):
     return line
 
 
-def _lifecycle(rows, scoped, source, tag, operation, begin, end, cursor, run_id, ordinal):
+def _lifecycle(rows, scoped, source, tag, operation, begin, end, cursor, run_id, ordinal, restart_ordinal=None):
     envelopes = [(line, row) for line, row in rows if begin < line < end
                  and row['kind'] == inventory_events.ENVELOPE
                  and ('saveAction' in row or 'transitionKey' not in row)]
     _require(envelopes and all(entry in scoped and entry[1].get('runId') == run_id
                                and entry[1].get('loadOrdinal') == ordinal
-                               and entry[1].get('restartOrdinal') is None
+                               and entry[1].get('restartOrdinal') == restart_ordinal
+                               and json_equal(entry[1].get('port', source['port'] if restart_ordinal is None else None),
+                                              source['port'])
                                and 'transitionKey' not in entry[1]
                                and json_equal(entry[1].get('saveAction'), {'operation': operation, 'tag': tag})
                                for entry in envelopes),
@@ -264,8 +293,9 @@ def _save(directory, state, rows, scoped, slot, tag):
              'Original save step does not describe the archived pair')
     guard, ordinal = _checkpoint(rows, scoped, begin, source, state)
     line = _dispatch(rows, scoped, slot, begin, end, 'save', request, record['saveAcknowledgement'])
+    prior_restart = _restart_for_game(state, source['game'])
     envelopes, events = _lifecycle(rows, scoped, source, tag, 'save', line, end, record['eventCursor'],
-                                   state['id'], ordinal)
+                                   state['id'], ordinal, prior_restart and prior_restart['ordinal'])
     saves_observed = [event for event in events if owned_saves.lifecycle(event) == 'saveGame']
     _require(len(saves_observed) == 1 and json_equal(saves_observed[0], record['saveEvent'])
              and not any(owned_saves._save_world_changed(event) for event in events),
@@ -278,50 +308,61 @@ def _save(directory, state, rows, scoped, slot, tag):
                     'readiness': readiness, 'sourceWorld': source, 'files': files, 'stem': stem}
 
 
-def _load(state, rows, scoped, slot, tag, record, save_proof):
+def _load(directory, state, rows, scoped, slot, tag, record, save_proof):
     begin, marker = _one(scoped, _kind('owned-load-intent'), 'owned load intent')
     end, completion = _one(scoped, _kind('owned-load-completed'), 'owned load completion')
     transition = completion['transition']
     source, saved_world = transition['beforeWorld'], record['sourceWorld']
+    restarting = _declared(slot['declared'], 'restart_game') == tag
+    game = transition['afterGame']
     intent, ordinal, destination = transition['loadIntent'], transition['ordinal'], record['cell']
     request = {'action': 'load', 'name': record['stem']}
-    directory = state['ownedSaveDirectory']
+    save_directory = state['ownedSaveDirectory']
     default_mapping = state.get('ownedSaveMappingProbe', {}).get('kind') == VR_NONCE_MODE
     _require(not default_mapping or state['gameEdition'] == 'vr',
              'Default native load mapping is specific to the guarded VR provider')
-    if not default_mapping:
-        request['dir'] = directory
-    expected = {'game': source['game'], 'saveTag': tag, 'stem': record['stem'], 'files': record['files'],
-                'request': request, 'destinationCell': destination, 'directory': directory,
+    if not default_mapping and not (restarting and state['gameEdition'] == 'se'):
+        request['dir'] = save_directory
+    expected = {'game': game, 'saveTag': tag, 'stem': record['stem'], 'files': record['files'],
+                'request': request, 'destinationCell': destination, 'directory': save_directory,
                 'requestAttempted': True, 'acknowledged': False}
     _require(save_proof['completedLine'] < begin and marker.get('runId') == completion.get('runId') == state['id']
-             and ntpath.isabs(directory) and type(ordinal) is int and 1 <= ordinal <= len(state['ownedLoadHistory'])
+             and ntpath.isabs(save_directory) and type(ordinal) is int and 1 <= ordinal <= len(state['ownedLoadHistory'])
              and json_equal(transition, state['ownedLoadHistory'][ordinal - 1])
              and transition.get('completed') is True and transition.get('saveTag') == tag
              and json_equal(marker.get('ordinal'), ordinal) and json_equal(marker['source'], source)
-             and json_equal(marker['cursorBefore'], source['cursor'])
+             and json_equal(marker['cursorBefore'], transition['cursorBefore'])
              and json_equal(marker['intent'], expected)
              and json_equal(intent, {**expected, 'acknowledged': True, 'receipt': intent['receipt']})
              and json_equal(transition['destinationCell'], destination)
-             and transition.get('restartRequested', False) is False
-             and json_equal(transition['beforeGame'], transition['afterGame'])
-             and json_equal(transition['afterGame'], saved_world['game'])
-             and json_equal(transition['afterGame'], source['game'])
+             and transition.get('restartRequested', False) is restarting
+             and json_equal(transition['beforeGame'], source['game'])
+             and (not json_equal(game, source['game'])) is restarting
              and saved_world['worldGeneration'] <= source['worldGeneration']
-             and record['eventCursor'] <= source['cursor']
+             and (not json_equal(saved_world['game'], source['game']) or record['eventCursor'] <= source['cursor'])
              and json_equal(transition['worldGeneration'], source['worldGeneration'] + 1),
              'Load intent, exact saved pair, process or world progression differs from original history')
     lifecycle = slot['raw']['lifecycle']
-    _require(lifecycle.get('worldReady') is True and lifecycle.get('pidChanged') is False
+    _require(lifecycle.get('worldReady') is True and lifecycle.get('pidChanged') is restarting
              and lifecycle.get('generationChanged') is True
              and json_equal(lifecycle['destinationCell'], destination)
              and json_equal(lifecycle['worldGeneration'], transition['worldGeneration']),
-             'Original load step does not confirm a new ready world in the same process')
+             'Original load step does not confirm the declared process and new ready world')
     guard, previous = _checkpoint(rows, scoped, begin, source, state)
     _require(ordinal == (previous or 0) + 1, 'Load ordinal does not follow its source world')
+    after = source
+    restart_proof = {}
+    restart = _restart_for_game(state, game)
+    if restarting:
+        from .restart_archive import verify_restart
+        baseline, restart_proof = verify_restart(directory, state, rows, scoped, slot, guard, begin, transition, record)
+        after = {**source, **{key: baseline[key] for key in ('game', 'port', 'cursor')}}
+    else:
+        _require(json_equal(transition['cursorBefore'], source['cursor']),
+                 'Same-process load did not retain its source event cursor')
     line = _dispatch(rows, scoped, slot, begin, end, 'load', request, intent['receipt'])
-    envelopes, events = _lifecycle(rows, scoped, source, tag, 'load', line, end, transition['cursor'],
-                                   state['id'], ordinal)
+    envelopes, events = _lifecycle(rows, scoped, after, tag, 'load', line, end, transition['cursor'],
+                                   state['id'], ordinal, restart and restart['ordinal'])
     crossing = [event for event in events if owned_saves.lifecycle(event) in _CROSSINGS]
     _require([owned_saves.lifecycle(event) for event in crossing] == ['preLoadGame', 'postLoadGame']
              and crossing[-1]['data'].get('success', True) is True and json_equal(crossing, transition['events'])
@@ -337,7 +378,9 @@ def _load(state, rows, scoped, slot, tag, record, save_proof):
     return {'receipt': slot['proof'], 'intentLine': begin, 'completedLine': end, 'guardLine': guard,
             'dispatchLine': line, 'postLoadLine': post, 'events': crossing, 'readiness': readiness,
             'ordinal': ordinal, 'beforeWorld': source, 'worldGeneration': transition['worldGeneration'],
-            'destinationCell': destination}
+            'afterWorld': {'transitionKey': 'ownedLoadTransition', 'game': after['game'], 'port': after['port'],
+                           'cursor': transition['cursor'], 'worldGeneration': transition['worldGeneration']},
+            'destinationCell': destination, **restart_proof}
 
 
 def verify(directory, section, index, readback_index=None):
@@ -361,6 +404,10 @@ def verify(directory, section, index, readback_index=None):
         validate(scenario)
         tag, slots = _slots(directory, scenario, section, index, run_id, readback_index)
         _require('owned_saves.py' in state['executorHashes'], 'Run has no owned-save executor source pin')
+        restarting = _declared(slots[1]['declared'], 'restart_game') is not None
+        if restarting:
+            _require({'game_restart.py', 'launch_lineage.py', 'devbench_startup.py', 'restart_budget.py'} <=
+                     state['executorHashes'].keys(), 'Archive has no source catalogue for the owned restart contract')
         source = _archived_source_proof(directory, state['executorHashes'])
         dependencies = state['configuration'].get('inspect_dependencies', {}) if readback_index is not None else {}
         if readback_index is not None:
@@ -368,13 +415,13 @@ def verify(directory, section, index, readback_index=None):
                      'Selected inspect readback has no configured pinned dependency')
             _require({'initial_world.py', 'inspect_dependencies.py', 'scenarios.py'} <= state['executorHashes'].keys(),
                      'Archive has no source catalogue for the guarded inspect contract')
-        journal_hash, rows, groups = _journal(directory / 'steps.jsonl', slots, dependencies)
+        journal_hash, rows, groups = _journal(directory / 'steps.jsonl', slots, dependencies, restarting=restarting)
         record, save = _save(directory, state, rows, groups[0], slots[0], tag)
-        load = _load(state, rows, groups[1], slots[1], tag, record, save)
+        load = _load(directory, state, rows, groups[1], slots[1], tag, record, save)
         if readback_index is not None:
             from .readback_archive import verify_readback
             output['readback'] = verify_readback(state, rows, groups[2], slots[2], load, dependencies)
-        output.update(status='verified', game=game, saveTag=tag, save=save, load=load,
+        output.update(status='verified', game=load['afterWorld']['game'], saveTag=tag, save=save, load=load,
                       executorSource=source, journalSha256=journal_hash)
     except _PROOF_ERRORS as error:
         output['reason'] = str(error)
@@ -385,7 +432,7 @@ def main(args):
     parser = argparse.ArgumentParser(prog='skyrim-autotest verify-load')
     parser.add_argument('--run-directory', required=True, type=Path)
     parser.add_argument('--section', default='steps', choices=('steps', 'postSteps'))
-    parser.add_argument('--index', required=True, type=int, help='Zero-based index of the declared load_game step')
+    parser.add_argument('--index', required=True, type=int, help='Zero-based index of load_game or restart_game')
     parser.add_argument('--readback-index', type=int, help='Zero-based index of a later pinned inspect step')
     options = parser.parse_args(args)
     verdict = verify(options.run_directory, options.section, options.index, options.readback_index)

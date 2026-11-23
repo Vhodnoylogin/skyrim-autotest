@@ -159,6 +159,8 @@ def start(backend,before_launch=None):
         state.pop('game', None)
         state['launchIntents']['game'] = {'at': at, 'directory': state['configuration']['game']}
         s.save()
+    s.log('owned-game-restart-dispatch-reserved', dispatch=copy.deepcopy(dispatch), plannedStep=slot,
+          beforeGame=before, previousLaunchKey=prior['key'])
     def send(limit):
         return request(port, 'run', body, token=token, timeout=limit)
     launch, outcome = launch_receipts.send_once(s, send, timeout, token, correlation, b.end,
@@ -184,7 +186,8 @@ def start(backend,before_launch=None):
             state.update(game=game, port=accepted['port'])
             update(state, stage='loading', afterGame=game, devbenchStartup=accepted['evidence'])
             s.save()
-            s.log('devbench-startup-admitted', restartOrdinal=ordinal, evidence=accepted['evidence'], gameplayReady=False)
+            s.log('devbench-startup-admitted', restartOrdinal=ordinal, game=game, port=accepted['port'],
+                  evidence=accepted['evidence'], gameplayReady=False)
             if se:
                 from .owned_saves import BoundSession
                 from .se_startup import wait_main_menu

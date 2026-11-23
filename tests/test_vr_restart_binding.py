@@ -17,6 +17,9 @@ else:
 
 
 class _RestartBindingFixture:
+    run_id = 'owned-run'
+    profiles_location = 'D:/MO2/profiles'
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -46,7 +49,7 @@ class _RestartBindingFixture:
         self.old_key, self.new_key = self.boot + ':p1', self.boot + ':p2'
         self.bridge = {
             'session': {'serverBootId': self.boot, 'instanceId': 'exact-instance',
-                        'mo2Pid': self.manager['pid'], 'profilesPath': 'D:/MO2/profiles',
+                        'mo2Pid': self.manager['pid'], 'profilesPath': self.profiles_location,
                         'bridgeVersion': '2.3.7', 'protocolVersion': 1,
                         'capabilities': {'launchOperationEvidence': True, 'expectedTargets': [
                             'expectedServerBootId', 'expectedInstance', 'expectedProfile']}},
@@ -56,8 +59,8 @@ class _RestartBindingFixture:
         self.identities = {row['pid']: row for row in (self.manager, self.old_game, self.old_loader)}
         self.inventory_game, self.inventory_loader = self.old_game, self.old_loader
         self.state = {
-            'id': 'owned-run', 'configuration': {'game_edition': self.edition, 'mo2_exe': self.manager['path'],
-                'game': self.game_directory, 'profiles': 'D:/MO2/profiles', 'mods': 'D:/MO2/mods',
+            'id': self.run_id, 'configuration': {'game_edition': self.edition, 'mo2_exe': self.manager['path'],
+                'game': self.game_directory, 'profiles': self.profiles_location, 'mods': 'D:/MO2/mods',
                 'bridge_port': 18982, 'bridge_token': str(token), 'allow_owned_save_load': True,
                 'devbench_runtime_files': [str(self.runtime)]},
             'testProfileName': 'Autotest-owned', 'owned': [{'role': 'mo2', 'identity': self.manager}],
