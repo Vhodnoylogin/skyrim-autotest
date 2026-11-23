@@ -64,6 +64,30 @@ class ProviderPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'fixtureactorstate\.dll: staged .* and inspect dependency'):
             provider_plan.validate(cfg, {'steps': steps}, {})
 
+    def test_native14_expected_absence_conflicts_with_an_active_module(self):
+        sample = {'tool': 'native14', 'args': {'select': {'enabled': 'frame.holstersEnabled'}}}
+        passive = {'tool': 'inspect', 'args': {'kind': 'scene'}}
+        steps = {'steps': [sample]}
+        cfg = {'game_edition': 'vr',
+               'native14_live': {'maxAgeMicros': 1_000_000, 'absentModules': ['Bodyslots.DLL'],
+                                 'modules': [{'path': 'C:/Synthetic/DevBench.dll', 'sha256': 'a' * 64},
+                                             {'path': 'C:/Synthetic/VRIK.dll', 'sha256': 'b' * 64}]},
+               'staged_plugins': [{'destination': 'SKSE/Plugins/resources/BodySlots.dll', 'sha256': 'c' * 64}]}
+        provider_plan.validate(cfg, steps, {})
+
+        cfg['staged_plugins'][0]['destination'] = 'skse/PLUGINS/BodySlots.DlL'
+        provider_plan.validate(cfg, {'steps': [passive]}, {})
+        with self.assertRaisesRegex(ValueError, r'Native14 requires bodyslots\.dll to be absent, but staged '):
+            provider_plan.validate(cfg, steps, {})
+
+        cfg['staged_plugins'].clear()
+        extension = {'steps:1': {'extension': 'example.body', 'operation': 'observe',
+                                  'export': {'providerModule': {'basename': 'BodySlots.dll', 'sha256': 'c' * 64}}}}
+        extension_step = {'tool': 'test-extension', 'args': {'extension': 'example.body',
+                                                            'operation': 'observe', 'request': {}}}
+        with self.assertRaisesRegex(ValueError, r'test extension example\.body/observe requires it'):
+            provider_plan.validate(cfg, {'steps': [sample, extension_step]}, extension)
+
     def test_config_check_and_runner_reject_the_same_abi_and_raw_inspect_conflict(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)

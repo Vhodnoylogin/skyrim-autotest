@@ -66,3 +66,7 @@ def validate(configuration, scenario, extension_plan):
             native14 = native14_policy(configuration['native14_live'])
             add('VR Native14 observation', {PureWindowsPath(item['path']).name: item['sha256']
                                            for item in native14['modules']})
+            for name in native14['absentModules']:
+                if name in images:
+                    source = images[name][1]
+                    raise ValueError(f'Native14 requires {name} to be absent, but {source} requires it')

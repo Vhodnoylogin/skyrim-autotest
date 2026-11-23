@@ -98,6 +98,33 @@ class Native14LiveTests(unittest.TestCase):
         self.health_calls.append((port, route, timeout))
         return copy.deepcopy(self.health)
 
+    def real_tool_transport(self, retarget=None):
+        calls = []
+        original_port = self.session.state['port']
+
+        def request(port, route, args=None, *, timeout):
+            calls.append((port, route))
+            if route == 'api/health':
+                return dict(self.health, port=port)
+            self.assertEqual((route, args), ('api/tool/inspect', {'kind': 'vrik_native14_v1'}))
+            if retarget == 'after':
+                self.session.state['port'] = original_port + 1
+            return copy.deepcopy(self.raw)
+
+        def tool(name, args, *, timeout, deadline):
+            if retarget == 'before':
+                self.session.state['port'] = original_port + 1
+            try:
+                return runner.Session.tool(self.session, name, args, timeout=timeout, deadline=deadline)
+            finally:
+                self.session.state['port'] = original_port
+
+        self.enterContext(mock.patch.object(runner, 'request', request))
+        self.enterContext(mock.patch.object(native, 'alive', return_value=True))
+        self.session.heartbeat_failed = threading.Event()
+        self.session.tool = tool
+        return calls
+
     def execute(self, args=None, deadline=20):
         return live.execute(self.session, args or {'select': {'visible': 'frame.displayHolsters'}}, deadline)
 
@@ -162,6 +189,49 @@ class Native14LiveTests(unittest.TestCase):
         self.assertEqual(self.tool_calls[0][3], 20)
         self.assertEqual(self.saves, 1)
         self.assertEqual(self.session.state['native14Live']['tags']['before'], self.raw)
+
+    def test_original_wire_row_is_bound_to_the_same_port_as_health_and_cursor(self):
+        calls = self.real_tool_transport()
+        result = self.execute()
+        wire, = [row for kind, row in self.logs if kind == 'tool' and row['tool'] == 'inspect']
+        copied, = [row for kind, row in self.logs if kind == 'native14-live-raw']
+        expected_port = self.session.state['port']
+        self.assertEqual([port for port, _ in calls], [expected_port] * 4)
+        self.assertEqual(wire['port'], expected_port)
+        self.assertEqual(copied['port'], expected_port)
+        self.assertEqual(copied['worldGeneration'], result['worldGeneration'])
+        self.assertEqual(result['port'], expected_port)
+        self.assertEqual(self.session.state['native14Live']['port'], expected_port)
+        self.assertEqual(runner.devbench_endpoint(self.session), (expected_port, False))
+
+    def test_transient_listener_before_wire_request_is_refused(self):
+        calls = self.real_tool_transport('before')
+        self.fails_unchanged(error=runner.Blocked, message='DevBench endpoint or owned world changed')
+        self.assertEqual(calls, [(12345, 'api/health')])
+        self.assertEqual(self.saves, 0)
+        self.assertEqual(runner.devbench_endpoint(self.session), (12345, False))
+
+    def test_transient_listener_after_wire_request_keeps_original_reply_but_no_cursor(self):
+        calls = self.real_tool_transport('after')
+        self.fails_unchanged(error=runner.Blocked, message='DevBench endpoint or owned world changed')
+        self.assertEqual(calls, [(12345, 'api/health'), (12345, 'api/health'), (12345, 'api/tool/inspect')])
+        wire, = [row for kind, row in self.logs if kind == 'tool' and row['tool'] == 'inspect']
+        self.assertEqual(wire['port'], 12345)
+        self.assertEqual(wire['result'], self.raw)
+        self.assertNotIn('native14Live', self.session.state)
+        self.assertEqual(self.saves, 0)
+
+    def test_same_process_new_listener_or_unbound_cursor_cannot_reuse_prior_tags(self):
+        self.execute({'select': {'visible': 'frame.displayHolsters'}, 'tag': 'before'})
+        calls = list(self.tool_calls)
+        self.session.state['port'] += 1
+        self.health['port'] += 1
+        self.responses = [later(self.raw)]
+        request = {'select': {'visible': 'frame.displayHolsters'}, 'baseline': 'before'}
+        self.fails_unchanged(request, message='binding to the current DevBench listener')
+        self.session.state['native14Live'].pop('port')
+        self.fails_unchanged(request, message='binding to the current DevBench listener')
+        self.assertEqual(self.tool_calls, calls)
 
     def test_stable_absent_bodyslots_is_supported_but_loaded_absence_is_refused(self):
         self.session.state['configuration']['native14_live']['modules'].pop()

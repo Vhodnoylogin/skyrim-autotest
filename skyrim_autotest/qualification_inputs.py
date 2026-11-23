@@ -72,6 +72,8 @@ def check_profile(configuration, profile, extension_plan):
     _, required, effective = profile_inputs.selected_mods(configuration, documents['modlist.txt'])
     mods = Path(configuration['mods']).resolve()
     original = profile_inputs.qualification_locations(configuration, effective)
+    selection = {'basis': 'ModOrganizer.ini', 'requestedProfile': profile, 'persistedProfile': original,
+                 'status': 'matches-persisted-selection' if original == profile else 'persisted-selection-differs'}
     projection = None
     if 'copied_profile_mods' in configuration:
         projection = copied_profile.preview(documents, configuration['copied_profile_mods'])
@@ -83,7 +85,8 @@ def check_profile(configuration, profile, extension_plan):
     if passive and 'officialContent' in passive:
         root_builder['officialContent'] = passive['officialContent']
     return {'scope': 'profile-files-only', 'profile': profile, 'edition': edition, 'sourcePath': str(source),
-            'originalSelectedProfile': original, 'loader': loader, 'requiredMods': sorted(required),
+            'originalSelectedProfile': original, 'sourceProfileSelection': selection,
+            'loader': loader, 'requiredMods': sorted(required),
             'enabledMods': sorted(effective), 'sourceHashes': {name: hashlib.sha256(raw).hexdigest()
                                                                for name, raw in documents.items()},
             'copiedProfile': projection, 'moduleSha256': pins, 'rootBuilder': root_builder}

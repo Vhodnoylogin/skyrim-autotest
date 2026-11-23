@@ -40,8 +40,10 @@ python -B -m skyrim_autotest --config EXTERNAL_CONFIG.json config-check --scenar
 
 It checks syntax, VR target, required observation policy and reserved restarts
 without recovery/setup/launch. Native14 steps/postSteps without a valid VR policy
-are also refused by the runner before recovery or setup. This check does not
-inspect a live module and does not replace Polygon's admission/qualification-check.
+are also refused by the runner before recovery or setup. If a selected Native14
+step requires a DLL to be absent, the same planning check refuses a staged
+`SKSE/Plugins` DLL or an active provider that requires that basename. The actual
+loaded module inventory still belongs to runtime qualification.
 
 The reader brackets native module inventory and stable on-disk file hashing with
 the exact owned process identity. This establishes inventory and disk-image
@@ -117,6 +119,9 @@ named transition or consume a haptic interval. Complete raw responses remain in
 the normal logs; the returned `observations` contain only mask-checked values.
 The owner/game bootstrap, native endpoint/process and world epoch are checked
 before/after. There is no command to attach this reader to another runner's game.
+The original request records the owned DevBench port. The cursor and named tags
+can be reused only through that listener. An explicit `new-load` on the same
+listener can still use its prior named baseline.
 
 ## Project admission, restoration and actual readiness
 

@@ -4,6 +4,7 @@ Inventory paths plus stable disk-file hashes do not attest loaded memory bytes.
 No controller commands, launches, retries or subject verdicts are implemented.
 """
 import copy
+from contextlib import ExitStack
 import hashlib
 import math
 import ntpath
@@ -298,6 +299,7 @@ def execute(session, args, deadline):
     """Sample only copied reads within one deadline; commit only checked evidence."""
     from . import runner, native, platform
     raw = None
+    fence = ExitStack()
     try:
         if type(deadline) not in (int, float) or not math.isfinite(deadline):
             _error('One finite absolute monotonic deadline is required')
@@ -305,11 +307,16 @@ def execute(session, args, deadline):
         request = validate_request(args)
         policy = configuration(session.state.get('configuration', {}).get('native14_live'))
         game, port = _owner(session, native)
+        if fence.enter_context(runner.fence_devbench(session)) != port:
+            _error('Owned DevBench listener changed before native14 observation')
         original_live = copy.deepcopy(session.state.get('native14Live'))
         if original_live is not None and (type(original_live) is not dict or
-                set(original_live) != {'game', 'cursor', 'tags'} or original_live['game'] != game or
+                set(original_live) - {'game', 'port', 'cursor', 'tags'} or
+                not {'game', 'cursor', 'tags'} <= set(original_live) or original_live['game'] != game or
                 type(original_live['tags']) is not dict or len(original_live['tags']) > 128):
             _error('Native14 stream belongs to another game or is malformed; start a new owned session')
+        if original_live is not None and (type(original_live.get('port')) is not int or original_live['port'] != port):
+            _error('Native14 cursor and tags lack a binding to the current DevBench listener')
         tags = copy.deepcopy(original_live['tags']) if original_live else {}
         if 'tag' in request and (request['tag'] in tags or len(tags) >= 128):
             _error('Snapshot tag already exists or the 128-tag limit is reached')
@@ -334,7 +341,7 @@ def execute(session, args, deadline):
             dispatch_time = time.monotonic()
             raw = session.tool('inspect', {'kind': native14.KIND},
                                timeout=min(12, _remaining(deadline)), deadline=deadline)
-            session.log('native14-live-raw', raw=raw, game=game)
+            session.log('native14-live-raw', raw=raw, game=game, port=port, worldGeneration=generation)
             _remaining(deadline)
             waiting = 'pending' if _pending(raw, game['pid']) else None
             if waiting is None:
@@ -379,7 +386,7 @@ def execute(session, args, deadline):
             _error('Native14 conservative age including host read/postchecks exceeds policy')
         result = {'available': True, 'observations': observations,
                   'token': copy.deepcopy(checked['frame']['token']), 'publications': checked['publications'],
-                  'game': game, 'worldGeneration': generation,
+                  'game': game, 'port': port, 'worldGeneration': generation,
                   'moduleEvidence': {'basis': _BASIS, 'before': modules_before, 'after': modules_after,
                                      'absentModules': policy['absentModules']},
                   'healthEvidence': {'before': health_before, 'after': health_after},
@@ -392,12 +399,14 @@ def execute(session, args, deadline):
             tags[request['tag']] = copy.deepcopy(checked)
         _remaining(deadline)
         with session.lock:
+            runner.devbench_endpoint(session)
             if session.state.get('native14Live') != original_live:
                 _error('Native14 cursor changed concurrently')
-            session.state['native14Live'] = {'game': game, 'cursor': checked, 'tags': tags}
+            session.state['native14Live'] = {'game': game, 'port': port, 'cursor': checked, 'tags': tags}
             try:
                 session.save()
                 _remaining(deadline)
+                runner.devbench_endpoint(session)
             except Exception as commit_error:
                 if original_live is None:
                     session.state.pop('native14Live', None)
@@ -428,3 +437,5 @@ def execute(session, args, deadline):
         except Exception as log_error:
             error.add_note('Native14 error log could not be persisted: ' + str(log_error))
         raise
+    finally:
+        fence.close()

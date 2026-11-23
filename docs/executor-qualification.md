@@ -100,6 +100,11 @@ named local profile, exact SKSE registration, Root Builder inputs, original
 profile for save custody, and installed VR fixture pins. With
 `copied_profile_mods` it also computes the disposable copy's exact mod and
 plugin lists and their hashes. The receipt describes the local files checked.
+`qualificationProfile.sourceProfileSelection` compares the named source with
+the selection stored in `ModOrganizer.ini`. `persisted-selection-differs`
+identifies a mismatch in those files. Polygon checks the actual active
+selection at dispatch. An order for a different active profile needs the
+existing authorization for exclusive selection.
 Bridge ownership, VFS winners and loaded DLLs require their normal runtime checks.
 Plain `config-check --scenario <file>` remains available for general scenarios
 and can validate a draft whose dependencies are not yet prepared.

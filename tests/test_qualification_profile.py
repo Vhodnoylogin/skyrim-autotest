@@ -40,18 +40,32 @@ class ProfileQualificationTests(unittest.TestCase):
 
     def test_profile_receipt_uses_physical_source_and_projected_files_without_execution(self):
         before = {file.name: file.read_bytes() for file in self.source.iterdir()}
+        original_ini = self.ini.read_bytes()
         with (patch.object(runner.native, 'processes', side_effect=AssertionError('process query')),
               patch.object(runner, 'request', side_effect=AssertionError('Bridge request')),
               patch.object(runner, 'recover', side_effect=AssertionError('recovery'))):
             result = qualification_inputs.check_profile(self.configuration, self.source.name, {})
         self.assertEqual(result['scope'], 'profile-files-only')
         self.assertEqual(result['originalSelectedProfile'], self.original.name)
+        self.assertEqual(result['sourceProfileSelection'], {'basis': 'ModOrganizer.ini',
+                         'requestedProfile': self.source.name, 'persistedProfile': self.original.name,
+                         'status': 'persisted-selection-differs'})
         self.assertEqual(result['enabledMods'], ['Fixture'])
         self.assertEqual(result['copiedProfile']['enabledPlugins'], ['Skyrim.esm', 'Fixture.esp'])
         self.assertEqual(result['sourceHashes'], {name: hashlib.sha256(data).hexdigest() for name, data in before.items()})
         self.assertEqual(result['copiedProfile']['projectedHashes']['plugins.txt'],
                          hashlib.sha256(b'*Fixture.esp\r\n').hexdigest())
         self.assertEqual({file.name: file.read_bytes() for file in self.source.iterdir()}, before)
+        self.assertEqual(self.ini.read_bytes(), original_ini)
+
+    def test_named_source_matches_persisted_selection(self):
+        selected_ini = self.ini.read_bytes().replace(b'ByteArray(Original)', b'ByteArray(Source)')
+        self.ini.write_bytes(selected_ini)
+        result = qualification_inputs.check_profile(self.configuration, self.source.name, {})
+        self.assertEqual(result['sourceProfileSelection'], {'basis': 'ModOrganizer.ini',
+                         'requestedProfile': self.source.name, 'persistedProfile': self.source.name,
+                         'status': 'matches-persisted-selection'})
+        self.assertEqual(self.ini.read_bytes(), selected_ini)
 
     def test_disabled_plugin_refuses_even_when_named_in_load_order(self):
         plugins = self.source / 'plugins.txt'
