@@ -100,6 +100,7 @@ def create_archive(root, edition='se'):
     with (patch.object(runner, 'request', side_effect=request),
           patch.object(runner.native, 'alive', return_value=True),
           patch.object(owned_saves, 'time', clock),
+          patch('skyrim_autotest.platform.Backend.pause'),
           patch('skyrim_autotest.bootstrap.wait_gameplay_ready', side_effect=ready),
           patch('skyrim_autotest.load_modal.prepare', return_value={})):
         scenarios.execute(session, scenario)
@@ -121,10 +122,17 @@ def create_archive(root, edition='se'):
 
 
 class SaveArchiveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixture = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(fixture.cleanup)
+        cls.archive = create_archive(Path(fixture.name))
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.directory = create_archive(Path(temporary.name))
+        self.directory = Path(temporary.name) / 'archive'
+        shutil.copytree(self.archive, self.directory)
         self.journal = self.directory / 'steps.jsonl'
 
     def mutate_journal(self, edit):
