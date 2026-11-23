@@ -1,5 +1,7 @@
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
+import ntpath
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +9,48 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import inspect_extension, native14_live, qualification_modules
+from skyrim_autotest import mapped_image_win32, mapped_images, qualification_modules
+
+
+class MappedFileTransport:
+    """Give the real collector independent synthetic loader paths and file handles."""
+
+    def __init__(self, files, paths=None):
+        self.files = files
+        self.paths = list(files) if paths is None else paths
+
+    def process(self, game):
+        return nullcontext(game.copy())
+
+    def identity(self, process):
+        return process.copy()
+
+    def inventory(self, process):
+        return [{'name': ntpath.basename(path), 'path': path, 'base': slot * 65536, 'size': 65536}
+                for slot, path in enumerate(self.paths, 1)]
+
+    def mapping(self, process, base):
+        path = self.paths[base // 65536 - 1]
+        return {'base': base, 'ntPath': self.nt_path(path)}
+
+    def nt_path(self, path):
+        return '\\Device\\HarddiskVolume1\\Mapped\\' + self.files[path].parent.name + '\\' + ntpath.basename(path)
+
+    @contextmanager
+    def open_image(self, nt_path):
+        loader_path = next(path for path in self.paths if self.nt_path(path) == nt_path)
+        with self.files[loader_path].open('rb') as stream:
+            yield stream, nt_path
+
+    def file_info(self, handle):
+        stream, nt_path = handle
+        info = os.fstat(stream.fileno())
+        return {'ntPath': nt_path, 'physicalPath': 'C:' + nt_path.removeprefix('\\Device\\HarddiskVolume1'),
+                'volumeSerial': '1', 'fileId': '0000000000000001', 'size': info.st_size,
+                'createdTime': '3', 'lastWriteTime': str(info.st_mtime_ns)}
+
+    def read(self, handle, size):
+        return handle[0].read(size)
 
 
 class ModuleQualificationTests(unittest.TestCase):
@@ -29,7 +72,7 @@ class ModuleQualificationTests(unittest.TestCase):
             file = self.module_directory / name
             data = ('synthetic ' + name).encode('ascii')
             file.write_bytes(data)
-            image = str(file) if os.name == 'nt' else str(Path(r'C:\DummyImages') / name)
+            image = 'C:\\DummyImages\\' + name
             self.files[image] = file
             self.hashes[name] = hashlib.sha256(data).hexdigest()
         installed = vr[1:] if edition == 'vr' else []
@@ -58,17 +101,13 @@ class ModuleQualificationTests(unittest.TestCase):
 
     def capture(self, session, *, inventory=None, owned=None):
         edition = session.state['configuration']['game_edition']
-        inventory = list(self.files) if inventory is None else inventory
+        transport = MappedFileTransport(self.files, inventory)
         owned = {'return_value': self.owned} if owned is None else {'side_effect': owned}
         with (patch.object(qualification_modules, 'owned_world', **owned),
-              patch.object(inspect_extension.native, 'modules', return_value=inventory) as modules,
-              patch.object(inspect_extension, '_hash_image', side_effect=self.hash_image)):
+              patch.object(mapped_image_win32, 'Win32Backend', return_value=transport) as construct):
             proof = qualification_modules.capture(session, edition)
-        self.assertTrue(all(call.args == (session.state['game'],) for call in modules.call_args_list))
+        construct.assert_called_once_with()
         return proof
-
-    def hash_image(self, path, deadline):
-        return native14_live._hash_image(path if os.name == 'nt' else self.files[path], deadline)
 
     def rewrite(self, change):
         evidence = json.loads(self.path.read_bytes())
@@ -82,12 +121,15 @@ class ModuleQualificationTests(unittest.TestCase):
         proof = self.capture(session)
         self.assertEqual(proof['modules'], self.hashes)
         self.assertEqual(proof['game'], session.state['game'])
+        image = proof['images']['devbench.dll']
+        self.assertEqual(image['basis'], mapped_images.BASIS)
+        self.assertNotEqual(image['path'], image['backing']['physicalPath'])
         session.save.assert_called_once()
         self.assertEqual(proof['sha256'], hashlib.sha256(self.path.read_bytes()).hexdigest())
         for file in self.files.values():
             file.unlink()
         session.state['ownedWorldGeneration'] = 2  # A later owned load is expected.
-        with patch.object(inspect_extension.native, 'modules', side_effect=AssertionError('no live reads')):
+        with patch.object(mapped_images, 'collect', side_effect=AssertionError('no live reads')):
             self.assertEqual(qualification_modules.verify(self.directory, self.state, 'se'), proof)
         with self.assertRaisesRegex(ValueError, 'already recorded'):
             self.capture(session)
@@ -106,7 +148,7 @@ class ModuleQualificationTests(unittest.TestCase):
     def test_conflicting_before_module_reads(self):
         session = self.session('se')
         session.state['configuration']['se_motion']['devbenchSha256'] = 'f' * 64
-        with (patch.object(inspect_extension.native, 'modules', side_effect=AssertionError('no module reads')),
+        with (patch.object(mapped_images, 'collect', side_effect=AssertionError('no module reads')),
               self.assertRaisesRegex(ValueError, 'Conflicting qualification module SHA-256 pins: devbench.dll')):
             qualification_modules.capture(session, 'se')
         self.assertFalse(self.path.exists())
@@ -118,7 +160,7 @@ class ModuleQualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'missing or ambiguous: devbench.dll'):
             self.capture(session, inventory=list(self.files) + [image])
         self.files[image].write_bytes(b'different disk bytes')
-        with self.assertRaisesRegex(ValueError, 'disk image differs from its pin: devbench.dll'):
+        with self.assertRaisesRegex(ValueError, 'SHA-256 differs from its pin: devbench.dll'):
             self.capture(session)
         self.assertFalse(self.path.exists())
         session.save.assert_not_called()
@@ -158,6 +200,31 @@ class ModuleQualificationTests(unittest.TestCase):
         self.state['ownedWorldGeneration'] = 2
         self.rewrite(lambda evidence: evidence.update(worldGeneration=2))
         with self.assertRaisesRegex(ValueError, 'wrong schema, run, game or world identity'):
+            qualification_modules.verify(self.directory, self.state, 'se')
+
+    def test_v1_archive_retains_historical_images_and_v2_refuses_them(self):
+        session = self.session('se')
+        current = self.capture(session)
+        images = {name: {'path': image['path'], 'sha256': image['sha256'],
+                         'basis': 'unique loaded module path and stable disk image',
+                         'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'}}
+                  for name, image in current['images'].items()}
+        self.rewrite(lambda evidence: evidence.update(modules=images))
+        with self.assertRaisesRegex(ValueError, 'invalid image evidence'):
+            qualification_modules.verify(self.directory, self.state, 'se')
+
+        self.rewrite(lambda evidence: evidence.update(schemaVersion=1))
+        del self.state['qualificationModuleEvidenceVersion']
+        retained = qualification_modules.verify(self.directory, self.state, 'se')
+        self.assertEqual(retained['images'], images)
+        self.assertEqual(retained['modules'], current['modules'])
+
+        source = Path(qualification_modules.__file__).read_bytes()
+        directory = self.directory / 'executor-source'
+        directory.mkdir()
+        (directory / 'qualification_modules.py').write_bytes(source)
+        self.state['executorHashes'] = {'qualification_modules.py': hashlib.sha256(source).hexdigest()}
+        with self.assertRaisesRegex(ValueError, 'evidence version differs from its producer'):
             qualification_modules.verify(self.directory, self.state, 'se')
 
 

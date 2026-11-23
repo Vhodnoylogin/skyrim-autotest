@@ -217,7 +217,7 @@ def create_archive(root, *, regional=False):
     def synthetic_module(backend, game, pin):
         return {'path': 'C:/Synthetic/Data/SKSE/Plugins/' + pin['basename'], 'sha256': pin['sha256'],
                 'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'},
-                'basis': qualification_modules._BASIS}
+                'basis': qualification_modules._LEGACY_BASIS}
 
     with patch.object(runner, 'configure'):
         session = runner.Session(root, state)

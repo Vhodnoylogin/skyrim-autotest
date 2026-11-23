@@ -8,9 +8,10 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import scenarios, subject_state, test_extension
+from skyrim_autotest import mapped_image_win32, mapped_images, scenarios, subject_state, test_extension
 from skyrim_autotest.platform import Backend
 from skyrim_autotest.restart_budget import step_identity
+from test_qualification_modules import MappedFileTransport
 from test_test_extension import BINDING, DESCRIPTION, EXTENSION, step
 
 
@@ -108,10 +109,16 @@ class RequiredModuleRuntimeTests(unittest.TestCase):
     def setUp(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.module = directory / 'dependency.dll'
+        helper = directory / 'helper.dll'
         self.module.write_bytes(b'pinned test module')
+        helper.write_bytes(b'pinned test helper')
         self.pin = {'basename': self.module.name, 'sha256': hashlib.sha256(self.module.read_bytes()).hexdigest()}
+        helper_pin = {'basename': helper.name, 'sha256': hashlib.sha256(helper.read_bytes()).hexdigest()}
+        self.pins = {pin['basename']: pin['sha256'] for pin in (self.pin, helper_pin)}
+        self.loader = r'C:\Loader\dependency.dll'
+        self.helper_loader = r'C:\Loader\helper.dll'
         manifest = copy.deepcopy(EXTENSION)
-        manifest['exports']['mod-index']['requiredModules'] = [self.pin]
+        manifest['exports']['mod-index']['requiredModules'] = [self.pin, helper_pin]
         manifest['exports']['unused'] = {**manifest['exports']['mod-index'], 'requiredModules': [
             {'basename': 'unused.dll', 'sha256': '9' * 64},
         ]}
@@ -130,7 +137,7 @@ class RequiredModuleRuntimeTests(unittest.TestCase):
         self.session.dir = directory
         self.session.state = {
             'id': 'required-module-run', 'scenarioHash': '1' * 64, 'gameEdition': 'se',
-            'ownedWorldGeneration': 1, 'game': {'pid': 41, 'birth': 300, 'path': 'SkyrimSE.exe'},
+            'ownedWorldGeneration': 1, 'game': {'pid': 41, 'birth': 300, 'path': r'C:\Game\SkyrimSE.exe'},
             'port': 8800, 'testProfile': 'owned', 'gameplayBootstrap': {'completed': True},
             'phase': 'scenario', 'configuration': configuration, 'activeScenarioStep': step_identity('steps', 0, self.step),
         }
@@ -139,7 +146,9 @@ class RequiredModuleRuntimeTests(unittest.TestCase):
         self.session.tool.side_effect = self.native_call
         self.enterContext(patch.object(Backend, 'guard_world'))
         self.enterContext(patch.object(test_extension.native, 'alive', return_value=True))
-        self.modules = self.enterContext(patch.object(test_extension.native, 'modules', return_value=[str(self.module)]))
+        self.transport = MappedFileTransport({self.loader: self.module, self.helper_loader: helper})
+        self.enterContext(patch.object(mapped_image_win32, 'Win32Backend', return_value=self.transport))
+        self.collect = self.enterContext(patch.object(mapped_images, 'collect', wraps=mapped_images.collect))
         test_extension.preserve(self.session, plan, sources)
 
     def native_call(self, tool, args, **kwargs):
@@ -151,7 +160,9 @@ class RequiredModuleRuntimeTests(unittest.TestCase):
         path = self.module.parent / 'replacement' / self.module.name
         path.parent.mkdir()
         path.write_bytes(self.module.read_bytes())
-        self.modules.return_value = [str(path)]
+        new_loader = r'C:\Replacement\dependency.dll'
+        self.transport.files[new_loader] = path
+        self.transport.paths = [new_loader, self.helper_loader]
 
     def test_admitted_images_are_retained_before_and_after_the_selected_call(self):
         test_extension.qualify(self.session, time.monotonic() + 10)
@@ -160,9 +171,12 @@ class RequiredModuleRuntimeTests(unittest.TestCase):
 
         admission = self.session.state['testExtensionAdmission']
         images = admission['requiredModuleImages']
-        self.assertEqual(set(images), {self.module.name})
+        self.assertEqual(set(images), set(self.pins))
         self.assertEqual(images[self.module.name]['sha256'], self.pin['sha256'])
-        self.assertEqual(images[self.module.name]['path'], str(self.module))
+        self.assertEqual(images[self.module.name]['path'], self.loader)
+        self.assertEqual(images[self.module.name]['basis'], mapped_images.BASIS)
+        self.assertNotEqual(images[self.module.name]['path'], images[self.module.name]['backing']['physicalPath'])
+        self.assertEqual([call.args[1] for call in self.collect.call_args_list], [self.pins] * 6)
         self.assertEqual(admission['worldGeneration'], 2)
         self.assertEqual(receipt['evidence']['worldGeneration'], 2)
         self.assertEqual(receipt['evidence']['requiredModuleImages'], {'before': images, 'after': images})
@@ -170,18 +184,18 @@ class RequiredModuleRuntimeTests(unittest.TestCase):
         self.assertEqual(intent['evidence']['requiredModuleImages'], {'before': images})
 
     def test_missing_ambiguous_and_wrong_images_refuse_admission_before_native_calls(self):
-        for paths, message in (([], 'missing or ambiguous'),
-                               ([str(self.module)] * 2, 'missing or ambiguous'),
-                               ([str(self.module)], 'differs from its pin')):
+        for paths, message in (([self.helper_loader], 'missing or ambiguous'),
+                               ([self.loader, self.loader, self.helper_loader], 'missing or ambiguous'),
+                               ([self.loader, self.helper_loader], 'differs from its pin')):
             with self.subTest(paths=paths):
                 self.module.write_bytes(b'unexpected test module')
-                self.modules.return_value = paths
+                self.transport.paths = paths
                 with self.assertRaisesRegex(ValueError, message):
                     test_extension.qualify(self.session, time.monotonic() + 10)
                 refusal = self.journal[-1]
                 self.assertEqual(refusal[0], 'test-extension-required-module-refused')
                 self.assertEqual(refusal[1]['stage'], 'before-admission')
-                self.assertEqual(refusal[1]['pin'], self.pin)
+                self.assertEqual(refusal[1]['pins'], self.pins)
         self.session.tool.assert_not_called()
         self.assertNotIn('testExtensionAdmission', self.session.state)
 

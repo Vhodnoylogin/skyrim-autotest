@@ -2,6 +2,7 @@
 
 from pathlib import PureWindowsPath
 
+from .mapped_images import MAX_PINNED_MODULES
 from .restart_budget import digest
 
 
@@ -35,11 +36,13 @@ def validate(configuration, scenario, extension_plan):
     for kind, dependency in active_inspect.items():
         add(f'inspect dependency {kind}', dependency['modules'])
 
+    required_modules = set()
     for record in extension_plan.values():
         export = record['export']
         source = f'test extension {record["extension"]}/{record["operation"]}'
         for requirement in export.get('requiredModules', ()):
             add(source, {requirement['basename']: requirement['sha256']})
+            required_modules.add(requirement['basename'])
         provider = export.get('providerModule')
         if provider:
             add(source, {provider['basename']: provider['sha256']})
@@ -47,6 +50,8 @@ def validate(configuration, scenario, extension_plan):
             dependency = active_inspect.get(kind)
             if dependency and digest(export['inputSchema']) != dependency['inputSchemaSha256']:
                 raise ValueError(f'Conflicting inspect registry schema pins for {kind}: inspect dependency {kind} and {source}')
+    if len(required_modules) > MAX_PINNED_MODULES:
+        raise ValueError(f'Selected extension operations require more than {MAX_PINNED_MODULES} distinct DLLs')
 
     edition = configuration.get('game_edition', 'vr')
     if edition == 'se':

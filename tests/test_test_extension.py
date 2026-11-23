@@ -10,10 +10,10 @@ from types import MethodType
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import effect_archive, inspect_extension, runner, scenario_evidence, scenarios, test_extension
+from skyrim_autotest import effect_archive, inspect_extension, mapped_images, runner, scenario_evidence, scenarios, test_extension
 from skyrim_autotest.platform import Backend
 from skyrim_autotest.restart_budget import digest, step_identity
-from test_inspect_extension import IMAGE, owned_capabilities, owned_export, owned_snapshot
+from test_inspect_extension import IMAGE, mapped_image, owned_capabilities, owned_export, owned_snapshot
 
 
 BINDING = {
@@ -497,9 +497,17 @@ class TestExtensionTests(unittest.TestCase):
         observation = nullcontext() if archive else patch.object(test_extension.actor_domain, 'observe_actor',
                                                                   return_value={'actor': actor, 'incarnation': incarnation})
         physical_fixture = patch('skyrim_autotest.vr_probe.execute', side_effect=setup_probe) if live_probe else nullcontext()
+
+        def required_images(owned_game, pins, deadline):
+            self.assertEqual(owned_game, game)
+            self.assertGreater(deadline, time.monotonic())
+            return {name: mapped_image('C:\\Synthetic\\' + name, sha, ordinal=slot)
+                    for slot, (name, sha) in enumerate(pins.items(), 1)}
+
         with (guarded, observation, physical_fixture, patch('skyrim_autotest.runner.request', side_effect=events),
               patch.object(test_extension.native, 'alive', return_value=True),
               patch.object(inspect_extension, '_module', return_value=image),
+              patch.object(mapped_images, 'collect', side_effect=required_images),
               patch.object(test_extension.fixture_actors, '_qualify'),
               patch.object(test_extension.fixture_actors, 'create', side_effect=spawn),
               patch('skyrim_autotest.boundary_collection.after_step', side_effect=boundary)):
@@ -628,6 +636,7 @@ class TestExtensionTests(unittest.TestCase):
         checked = effect_archive.verify(self.directory, 'steps', 3)
         self.assertEqual(checked['status'], 'verified', checked)
         self.assertEqual(checked['requiredModuleImages'][name]['sha256'], pin['sha256'])
+        self.assertEqual(checked['requiredModuleImages'][name]['basis'], mapped_images.BASIS)
         changed = copy.deepcopy(self.rows)
         recorded = next(value for kind, value, _ in changed if kind == 'test-extension-admitted')
         recorded['requiredModuleImages'][name]['path'] = r'C:\Other\ExampleState.dll'

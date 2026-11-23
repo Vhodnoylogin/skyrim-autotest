@@ -6,6 +6,7 @@ No game, installed provider, endpoint or arbitrary extension Python is executed.
 import copy
 import hashlib
 import json
+import ntpath
 from pathlib import Path
 import tempfile
 import time
@@ -13,7 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import inspect_extension, inspect_series, runner, scenarios, test_extension
+from skyrim_autotest import inspect_extension, inspect_series, mapped_images, runner, scenarios, test_extension
 from skyrim_autotest.initial_world import InitialWorld
 from skyrim_autotest.platform import Backend
 from skyrim_autotest.restart_budget import step_identity
@@ -22,6 +23,15 @@ from skyrim_autotest.restart_budget import step_identity
 GAME = {'pid': 41, 'birth': 300, 'path': r'C:\Synthetic\SkyrimSE.exe'}
 IMAGE = {'sha256': 'a' * 64, 'bytes': 1234}
 MODULE = r'C:\Synthetic\SkyrimWorldObserver.dll'
+
+
+def mapped_image(path, sha256, *, ordinal=1, size=1234):
+    name = ntpath.basename(path)
+    return {'path': path, 'sha256': sha256, 'basis': mapped_images.BASIS,
+            'backing': {'ntPath': '\\Device\\HarddiskVolume1\\Physical\\' + name,
+                        'physicalPath': 'C:\\Physical\\' + name, 'volumeSerial': '1',
+                        'fileId': f'{ordinal:016x}', 'size': str(size), 'createdTime': '3', 'lastWriteTime': '4'},
+            'mapping': {'base': str(ordinal * 65536), 'size': '65536'}}
 
 
 def input_schema(provider, geometry=False):
@@ -166,6 +176,7 @@ class InspectExtensionTests(unittest.TestCase):
         session = Mock()
         session.dir = self.directory
         game = {**GAME, 'path': r'C:\Synthetic\SkyrimVR.exe'} if edition == 'vr' else copy.deepcopy(GAME)
+        self.owned_game = game.copy()
         session.state = {'id': 'synthetic-run', 'scenarioHash': '1' * 64, 'gameEdition': edition,
                          'scenario': self.scenario,
                          'ownedWorldGeneration': 1, 'game': game, 'port': 8800,
@@ -208,9 +219,19 @@ class InspectExtensionTests(unittest.TestCase):
     def run_scenario(self, session):
         with (patch.object(Backend, 'guard_world'),
               patch.object(test_extension.native, 'alive', return_value=True),
-              patch.object(inspect_extension.native, 'modules', return_value=self.module_paths),
-              patch.object(inspect_extension, '_hash_image', return_value=self.image)):
+              patch.object(mapped_images, 'collect', side_effect=self.collect_modules)):
             scenarios.execute(session, self.scenario)
+
+    def collect_modules(self, game, pins, deadline):
+        self.assertEqual(game, self.owned_game)
+        self.assertGreater(deadline, time.monotonic())
+        result = {}
+        for name, sha in pins.items():
+            paths = [path for path in self.module_paths if ntpath.basename(path).casefold() == name]
+            if len(paths) != 1 or self.image['sha256'] != sha:
+                raise ValueError('Unavailable pinned mapped module: ' + name)
+            result[name] = mapped_image(paths[0], sha, size=self.image['bytes'])
+        return result
 
     def use_owned(self):
         self.export, self.request = owned_export(), {}
@@ -485,8 +506,7 @@ class InspectExtensionTests(unittest.TestCase):
         with (patch.object(runner, 'request', side_effect=events),
               patch('skyrim_autotest.mobility_probe.execute', side_effect=probe_to_qasmoke),
               patch.object(test_extension.native, 'alive', return_value=True),
-              patch.object(inspect_extension.native, 'modules', return_value=self.module_paths),
-              patch.object(inspect_extension, '_hash_image', return_value=self.image)):
+              patch.object(mapped_images, 'collect', side_effect=self.collect_modules)):
             test_extension.qualify(session, time.monotonic() + 5)
             self.assertEqual(origin['observerSeedCursor']['sequence'], 1)
             self.assertEqual(origin['observerLifecycleEvents'], [native_epoch])
@@ -746,19 +766,17 @@ class InspectExtensionTests(unittest.TestCase):
         self.use_owned()
         session = self.prepare_session()
         plain_tool = session.tool.side_effect
-        paths = list(self.module_paths)
 
         def tool(name, request, **options):
             response = plain_tool(name, request, **options)
             if request.get('action') == 'capabilities':
-                paths.clear()
+                self.module_paths.clear()
             return response
 
         session.tool.side_effect = tool
         with (patch.object(Backend, 'guard_world'),
               patch.object(test_extension.native, 'alive', return_value=True),
-              patch.object(inspect_extension.native, 'modules', return_value=paths),
-              patch.object(inspect_extension, '_hash_image', return_value=self.image)):
+              patch.object(mapped_images, 'collect', side_effect=self.collect_modules)):
             with self.assertRaisesRegex(ValueError, 'module'):
                 test_extension.qualify(session, time.monotonic() + 5)
         self.assertEqual(session.tool.call_count, 2)
@@ -792,8 +810,7 @@ class InspectExtensionTests(unittest.TestCase):
         session.tool.side_effect = unavailable
         with (patch.object(Backend, 'guard_world'),
               patch.object(test_extension.native, 'alive', return_value=True),
-              patch.object(inspect_extension.native, 'modules', return_value=self.module_paths),
-              patch.object(inspect_extension, '_hash_image', return_value=self.image)):
+              patch.object(mapped_images, 'collect', side_effect=self.collect_modules)):
             with self.assertRaisesRegex(TimeoutError, 'outcome unknown'):
                 scenarios.execute(session, self.scenario)
             step = self.scenario['steps'][0]

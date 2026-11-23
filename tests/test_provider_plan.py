@@ -79,6 +79,15 @@ class ProviderPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'subject\.dll: test extension example\.subject/check and test extension example\.other/read'):
             provider_plan.validate({}, {}, {**plan, 'steps:1': conflicting})
 
+    def test_selected_extension_dll_limit_is_checked_before_admission(self):
+        plan = {}
+        for index in range(5):
+            pins = [{'basename': f'dependency-{index}-{number}.dll', 'sha256': 'a' * 64} for number in range(16)]
+            plan[f'steps:{index}'] = {'extension': 'example.multiple', 'operation': f'read-{index}',
+                                      'export': {'requiredModules': pins}}
+        with self.assertRaisesRegex(ValueError, 'more than 64 distinct DLLs'):
+            provider_plan.validate({}, {}, plan)
+
     def test_native14_expected_absence_conflicts_with_an_active_module(self):
         sample = {'tool': 'native14', 'args': {'select': {'enabled': 'frame.holstersEnabled'}}}
         passive = {'tool': 'inspect', 'args': {'kind': 'scene'}}

@@ -7,7 +7,7 @@ import stat
 import time
 
 from . import actor_domain, fixture_actors, interactive_bindings as bindings, native
-from . import effect_witness, inspect_extension, inspect_series
+from . import effect_witness, inspect_extension, inspect_series, mapped_images
 from .native_session import settings
 from .platform import Backend
 from .restart_budget import digest, step_identity
@@ -345,21 +345,20 @@ def archive_endpoint_evidence(directory, state):
 
 
 def _required_module_images(backend, game, pins, stage, expected=None):
-    images = {}
-    for pin in pins:
-        name = pin['basename']
-        try:
-            if expected is not None and name not in expected:
-                raise ValueError(f'Extension lacks an admitted required module image: {name}')
-            image = inspect_extension._module(backend, game, pin)
-            if expected is not None and image != expected[name]:
-                raise ValueError(f'Extension required module image changed: {name}')
-        except (OSError, RuntimeError, ValueError) as error:
-            backend.s.log('test-extension-required-module-refused', stage=stage, game=game,
-                          worldGeneration=backend.s.state.get('ownedWorldGeneration'),
-                          planSha256=backend.s.state.get('testExtensionPlanSha256'), pin=pin, reason=str(error))
-            raise
-        images[name] = image
+    requested = {pin['basename']: pin['sha256'] for pin in pins}
+    if not requested:
+        return {}
+    try:
+        if expected is not None and (missing := requested.keys() - expected.keys()):
+            raise ValueError('Extension lacks an admitted required module image: ' + ', '.join(sorted(missing)))
+        images = mapped_images.collect(game, requested, backend.end)
+        if expected is not None and (changed := [name for name in requested if images[name] != expected[name]]):
+            raise ValueError('Extension required module image changed: ' + ', '.join(changed))
+    except (OSError, RuntimeError, ValueError) as error:
+        backend.s.log('test-extension-required-module-refused', stage=stage, game=game,
+                      worldGeneration=backend.s.state.get('ownedWorldGeneration'),
+                      planSha256=backend.s.state.get('testExtensionPlanSha256'), pins=requested, reason=str(error))
+        raise
     return images
 
 

@@ -1,4 +1,4 @@
-"""Record the exact DLL disk images enumerated in a qualification's owned game."""
+"""Record the mapped DLLs and backing-file identities in an owned game."""
 
 import copy
 import hashlib
@@ -9,7 +9,7 @@ import stat
 import time
 from pathlib import Path
 
-from . import engine_hit_witness, inspect_extension, se_look, se_motion, vr_save_mapping
+from . import engine_hit_witness, mapped_images, se_look, se_motion, vr_save_mapping
 from .fixture_actors import owned_world
 from .platform import Backend
 
@@ -17,7 +17,8 @@ from .platform import Backend
 _FILE = 'qualification-modules.json'
 _LIMIT = 65536
 _MAX_IMAGE_SIZE = 512 * 1024 * 1024
-_BASIS = 'unique loaded module path and stable disk image'
+_LEGACY_BASIS = 'unique loaded module path and stable disk image'
+QUALIFICATION_MAPPED_IMAGE_EVIDENCE = 2
 _SHA256 = re.compile(r'[0-9a-f]{64}')
 _COMMON = ('devbench.dll', 'skyrimworldobserver.dll', 'autotestexampleobserver.dll')
 _VR_INSTALLED = ('vrik.dll', 'higgs_vr.dll')
@@ -149,16 +150,17 @@ def capture(session, edition):
     if (before['game'], before['runId'], before['worldGeneration']) != (binding['game'], binding['runId'], generation):
         raise ValueError('Owned game or initial world identity changed before qualification module capture')
 
-    modules = {name: inspect_extension._module(backend, before['game'], {'basename': name, 'sha256': sha256})
-               for name, sha256 in pins.items()}
+    modules = mapped_images.collect(before['game'], pins, backend.end)
     if owned_world(backend) != before or _binding(state, edition) != binding:
         raise ValueError('Owned game or world changed during qualification module capture')
 
-    evidence = {'schemaVersion': 1, **binding, 'worldGeneration': before['worldGeneration'], 'modules': modules}
+    evidence = {'schemaVersion': QUALIFICATION_MAPPED_IMAGE_EVIDENCE, **binding,
+                'worldGeneration': before['worldGeneration'], 'modules': modules}
     backend.remaining()
     atomic_json(path, evidence)
     pin = {'file': _FILE, 'sha256': hashlib.sha256(_artifact(path)).hexdigest(), **binding}
     state['qualificationModules'] = pin
+    state['qualificationModuleEvidenceVersion'] = QUALIFICATION_MAPPED_IMAGE_EVIDENCE
     session.save()
     return _proof(pin, evidence)
 
@@ -182,18 +184,32 @@ def _file_identity(value):
             and int(value['size']) <= _MAX_IMAGE_SIZE)
 
 
-def require_image(name, sha256, image):
-    if (type(image) is not dict or set(image) != {'path', 'sha256', 'fileIdentity', 'basis'}
-            or image['basis'] != _BASIS or image['sha256'] != sha256 or type(image['path']) is not str
-            or not ntpath.isabs(image['path']) or ntpath.basename(image['path']).casefold() != name
-            or not _file_identity(image['fileIdentity'])):
-        raise ValueError('Qualification module receipt has invalid image evidence for ' + name)
+def require_image(name, sha256, image, *, mapped_only=False):
+    if type(image) is dict and image.get('basis') == _LEGACY_BASIS and not mapped_only:
+        if (set(image) == {'path', 'sha256', 'fileIdentity', 'basis'}
+                and image['sha256'] == sha256 and type(image['path']) is str
+                and ntpath.isabs(image['path']) and ntpath.basename(image['path']).casefold() == name
+                and _file_identity(image['fileIdentity'])):
+            return
+    else:
+        try:
+            mapped_images.require_image(name, sha256, image)
+            return
+        except ValueError as error:
+            raise ValueError('Qualification module receipt has invalid image evidence for ' + name) from error
+    raise ValueError('Qualification module receipt has invalid image evidence for ' + name)
 
 
 def verify(directory, state, edition):
     """Validate archived evidence against the archived run, without querying a live machine."""
+    from .qualification_run import archived_evidence_marker
+
     binding, pins = _binding(state, edition), _pins(state, edition)
     generation = _initial_generation(state, binding['game'])
+    mapped = archived_evidence_marker(directory, state, 'qualification_modules.py',
+                                     'qualificationModuleEvidenceVersion', 'QUALIFICATION_MAPPED_IMAGE_EVIDENCE',
+                                     QUALIFICATION_MAPPED_IMAGE_EVIDENCE)
+    version = QUALIFICATION_MAPPED_IMAGE_EVIDENCE if mapped else 1
     pin = state.get('qualificationModules')
     if (type(pin) is not dict or set(pin) != {*binding, 'file', 'sha256'} or pin.get('file') != _FILE
             or not _matches_binding(pin, binding)
@@ -204,7 +220,7 @@ def verify(directory, state, edition):
         raise ValueError('Qualification module evidence SHA-256 differs from its recorded pin')
     evidence = json.loads(data)
     if (type(evidence) is not dict or set(evidence) != {*binding, 'schemaVersion', 'worldGeneration', 'modules'}
-            or type(evidence.get('schemaVersion')) is not int or evidence['schemaVersion'] != 1
+            or type(evidence.get('schemaVersion')) is not int or evidence['schemaVersion'] != version
             or not _matches_binding(evidence, binding)
             or type(evidence.get('worldGeneration')) is not int or evidence['worldGeneration'] != generation):
         raise ValueError('Qualification module receipt has the wrong schema, run, game or world identity')
@@ -212,5 +228,5 @@ def verify(directory, state, edition):
     if type(modules) is not dict or set(modules) != set(pins):
         raise ValueError('Qualification module receipt lacks the exact required module set')
     for name, sha256 in pins.items():
-        require_image(name, sha256, modules[name])
+        require_image(name, sha256, modules[name], mapped_only=mapped)
     return _proof(pin, evidence)

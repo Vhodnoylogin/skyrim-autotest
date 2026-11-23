@@ -52,10 +52,19 @@ hexadecimal FormID and capture ID patterns. Other schema keywords are refused.
 
 After common gameplay readiness, the executor requires a unique registration
 with `readOnly:true` and an exact match for the pinned input schema. It checks
-the version and the capabilities reply on the owned endpoint. It enumerates
-the current process's loaded modules and hashes the unique provider DLL's
-stable disk image. This evidence identifies the loaded path and selected file.
-It cannot attest loaded memory bytes or prove who registered an inspect key.
+the version and the capabilities reply on the owned endpoint. It locates the
+unique provider DLL in the owned process and hashes the stable physical file
+named by its committed image mapping. The receipt records the loader path,
+mapping range and backing file identity. Module proof alone does not identify
+the code that registered an inspect key or attest executable memory bytes.
+The current collector uses Windows x64 and local volumes. Opening the file
+named by the mapping is a separate operation. A same-name replacement before
+that open can escape detection. [GetMappedFileNameW](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew),
+[GetFinalPathNameByHandleW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew).
+
+Qualification archives retain the original evidence format for older runs.
+The Native14 diagnostic keeps its separate loaded-path and absence checks.
+
 Use a reviewed provider build. The executor compares the selected module
 before and after reading capabilities, then rechecks the admitted extension
 images before committing combined qualification. It also checks the exact

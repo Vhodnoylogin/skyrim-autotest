@@ -118,7 +118,7 @@ def create_archive(root):
     def image(backend, game, pin):
         return {'path': 'C:/Synthetic/Data/SKSE/Plugins/' + pin['basename'], 'sha256': pin['sha256'],
                 'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'},
-                'basis': qualification_modules._BASIS}
+                'basis': qualification_modules._LEGACY_BASIS}
 
     def ready(session, cell, _, *, lifecycle_poll, deadline):
         assert cell == CELL['editorId']

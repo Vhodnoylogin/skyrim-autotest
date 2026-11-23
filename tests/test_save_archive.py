@@ -151,7 +151,7 @@ def create_archive(root, edition='se', *, with_readback=False, restart_model=Non
     def image(backend, game, pin):
         return {'path': 'C:/Synthetic/Data/SKSE/Plugins/' + pin['basename'], 'sha256': pin['sha256'],
                 'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'},
-                'basis': qualification_modules._BASIS}
+                'basis': qualification_modules._LEGACY_BASIS}
 
     start = game_restart.start
 

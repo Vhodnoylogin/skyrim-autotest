@@ -1,12 +1,10 @@
 """Typed, read-only snapshots from pinned DevBench inspect providers."""
 import json
-import ntpath
 import re
 import uuid
 
-from . import native, observer_query
+from . import mapped_images, observer_query
 from .initial_world import current_transition_key
-from .native14_live import _hash_image
 from .restart_budget import digest
 from .scenarios import RESULT_TYPES, field, json_equal, result_type
 
@@ -191,16 +189,7 @@ def provider_contract(export):
 
 def _module(backend, game, pin):
     name = pin['basename'].casefold()
-    inventory = native.modules(game)
-    if type(inventory) is not list or len(inventory) > 4096 or any(type(item) is not str for item in inventory):
-        raise ValueError('Inspect provider module inventory unavailable')
-    paths = [path for path in inventory if ntpath.basename(path).casefold() == name]
-    if len(paths) != 1 or not ntpath.isabs(paths[0]):
-        raise ValueError('Inspect provider module missing or ambiguous: ' + name)
-    image = _hash_image(paths[0], backend.end)
-    if image['sha256'] != pin['sha256']:
-        raise ValueError('Inspect provider disk image differs from its pin: ' + name)
-    return {'path': paths[0], **image, 'basis': 'unique loaded module path and stable disk image'}
+    return mapped_images.collect(game, {name: pin['sha256']}, backend.end)[name]
 
 
 def _envelope(export, reply, game):

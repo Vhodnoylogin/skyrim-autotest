@@ -119,7 +119,8 @@ with the SHA-256 of the approved build:
 
 Use a lowercase DLL basename with no directory and the exact lowercase
 SHA-256. Each basename appears at most once in an export. Dependencies of
-selected operations are admitted together. If two of those operations pin
+selected operations are admitted together, with up to 64 distinct basenames.
+If two of those operations pin
 the same basename, they must agree on the hash. A pin must also agree with
 any selected inspect provider pin and any matching DLL declared for staging
 under `SKSE/Plugins`. `config-check` reports a conflicting pin before launch.
@@ -127,11 +128,12 @@ It lists the selected requirements in `testExtensionPlan`.
 
 The manifest declares a requirement. The operator supplies the approved
 build through the test profile or `staged_plugins`. An installed DLL can be
-used without a staging entry. After startup, admission checks that the exact
-owned game lists one loaded module with that basename and hashes the stable
-disk image at the loaded path. The executor checks the selected operation’s
-requirements again before and after its call. Keep the `requiredModuleImages` receipts
-in the original admission and step evidence. For an effect witness,
+used without a staging entry. After startup, admission locates the unique DLL
+in the owned game and hashes the file named by its committed image mapping.
+The proof records the loader path, mapping range and stable physical file
+identity. The executor checks the selected operation’s requirements again
+before and after its call and writes `requiredModuleImages` to the original
+admission and step evidence. For an effect witness,
 `verify-effect` checks those receipts against the frozen requirements and the
 original admission. Papyrus signatures, inspect schemas, and test assertions
 still provide their own evidence.
