@@ -1,13 +1,19 @@
 """Save lifecycle cannot authorize an overlapping or redundant cell transition."""
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
+
 from skyrim_autotest import bootstrap, runner
+from test_initial_world import fixture_at
 
 
 class FixtureTransitionTests(unittest.TestCase):
     def test_loaded_fixture_stabilizes_before_optional_single_cell_transition(self):
         for loaded_cell in ('QASmoke', 'OtherCell'):
-            with self.subTest(loaded_cell=loaded_cell):
+            with self.subTest(loaded_cell=loaded_cell), tempfile.TemporaryDirectory() as directory:
+                owned_profile = Path(directory)
+                fixture = fixture_at(owned_profile)
                 timeline = []
                 class Session:
                     state = {'port': 1}
@@ -30,8 +36,9 @@ class FixtureTransitionTests(unittest.TestCase):
                      patch.object(runner, 'request', return_value={'events': [
                          {'topic': 'lifecycle', 'event': 'postLoadGame', 'frame': 101}]}):
                     session = Session()
-                    session.state = {'port': 1, 'game': {'pid':17,'birth':3,'path':'SkyrimVR.exe'}}
-                    bootstrap.prepare_gameplay(session, {'cell': 'QASmoke', 'fixture': {'saveStem': 'pinned'}})
+                    session.state = {'port': 1, 'game': {'pid':17,'birth':3,'path':'SkyrimVR.exe'},
+                                     'testProfile': str(owned_profile), 'fixture': fixture}
+                    bootstrap.prepare_gameplay(session, {'cell': 'QASmoke', 'fixture': fixture})
                 transitions = [row for row in timeline if row[0] == 'console']
                 self.assertEqual(len(transitions), 0 if loaded_cell == 'QASmoke' else 1)
                 self.assertEqual(len([row for row in timeline if row[0] == 'game']), 1)
