@@ -24,12 +24,12 @@ Add `native14_live` to an external VR executor configuration:
 }
 ```
 
-These are illustrative paths, not an installation recipe. Replace them with the
-exact expected loaded module paths and hashes from the separately frozen actual
-deployment. Configuration can be checked before staged targets exist. Runtime
-checks require actual module inventory and readable files at those paths; they
-never hash an unrelated source archive/build as a fallback. To qualify legacy
-absence, omit the BodySlots pin and explicitly declare `absentModules:["BodySlots.dll"]`.
+Replace the example paths with the exact paths the Windows loader is expected
+to report for the owned game. For MO2 those paths may refer to the virtual
+`Data` directory. Each SHA-256 pins the physical DLL identified by the
+process's image mapping. Configuration can be checked before staged targets
+exist. To qualify legacy absence, omit the BodySlots pin and explicitly declare
+`absentModules:["BodySlots.dll"]`.
 Do not change installation or policy during a run.
 
 From the exact candidate's source directory, an optional offline combined check is:
@@ -45,12 +45,18 @@ step requires a DLL to be absent, the same planning check refuses a staged
 `SKSE/Plugins` DLL or an active provider that requires that basename. The actual
 loaded module inventory still belongs to runtime qualification.
 
-The reader brackets native module inventory and stable on-disk file hashing with
-the exact owned process identity. This establishes inventory and disk-image
-evidence, not a hash of executable memory or proof that no runtime hook exists.
-Missing/duplicate/unreadable modules, wrong paths/hashes or an expected-absent
-module invalidate the read. File and endpoint checks can take time: use settled
-boundaries, never insert them into a time-sensitive stroke or callback race.
+The reader checks the complete loader inventory, required paths, and absent
+basenames together with the mapped file identities. It repeats the checks
+after the native frame and retains both samples in `moduleEvidence` version 2.
+Each pinned image records the actual loader path, mapping range, physical
+backing path, file identity and SHA-256. The read requires the same pinned
+images in both samples. An unrelated DLL may appear between the samples.
+Sampled absence and identity apply to the observation points. The window
+between them and executable memory are outside the evidence. Historical
+results retain their original module evidence. The raw Native14 publisher
+schema and `validate-native14` are independent of this executor evidence.
+File and endpoint checks can take time. Use settled boundaries outside
+time-sensitive motion and callback checks.
 
 For a provider that explicitly declares Windows QueryPerformanceCounter
 timestamps, use `native.qpc_ticks()` and `native.qpc_frequency()` for

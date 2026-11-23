@@ -10,7 +10,8 @@ import time
 
 BASIS = 'unique mapped image and stable backing file'
 IMAGE_LIMIT = 512 * 1024**2
-MODULE_LIMIT = 2048
+MODULE_LIMIT = 4096
+INVENTORY_PATH_LIMIT = 1024**2
 MAX_PINNED_MODULES = 64
 _DLL = re.compile(r'[a-z0-9][a-z0-9_. -]{0,251}\.dll')
 _DIGEST = re.compile(r'[0-9a-f]{64}')
@@ -83,6 +84,8 @@ def _inventory(rows):
                 or not isinstance(row['name'], str) or not _matches_name(row['path'], row['name'].casefold())
                 or not _range(row['base'], row['size'])):
             raise ValueError('Loaded module identity, path or address range unavailable')
+    if sum(len(row['path']) for row in rows) > INVENTORY_PATH_LIMIT:
+        raise ValueError('Complete loaded module inventory exceeds its path bound')
     ordered = sorted(rows, key=lambda row: row['base'])
     if any(left['base'] + left['size'] > right['base'] for left, right in zip(ordered, ordered[1:])):
         raise ValueError('Overlapping or duplicate module ranges')
@@ -112,7 +115,12 @@ def _digest(backend, handle, size, deadline):
 
 
 def collect(game, pins, deadline, *, backend=None):
-    """Return receipts for pinned module names, using one held process handle.
+    """Return receipts for pinned module names."""
+    return observe(game, pins, deadline, backend=backend)['images']
+
+
+def observe(game, pins, deadline, *, loader_paths=None, absent_modules=(), backend=None):
+    """Return a complete loader inventory and pinned images from the same bracket.
 
     The loader path identifies a module row. Only the path named by that row's
     current image mapping is opened. The resulting digest describes the file
@@ -127,6 +135,13 @@ def collect(game, pins, deadline, *, backend=None):
     if (type(pins) is not dict or not 1 <= len(pins) <= MAX_PINNED_MODULES
             or any(not _match(_DLL, name) or not _match(_DIGEST, sha) for name, sha in pins.items())):
         raise ValueError(f'Mapped module evidence requires 1..{MAX_PINNED_MODULES} exact DLL name and SHA-256 pins')
+    if loader_paths is not None and (type(loader_paths) is not dict or loader_paths.keys() != pins.keys()
+                                     or any(not _matches_name(path, name) for name, path in loader_paths.items())):
+        raise ValueError('Mapped image loader policy requires the exact absolute path of each pinned DLL')
+    if (type(absent_modules) not in (list, tuple) or len(absent_modules) > MODULE_LIMIT
+            or any(not _match(_DLL, name) or name in pins for name in absent_modules)
+            or len(set(absent_modules)) != len(absent_modules)):
+        raise ValueError('Mapped image policy requires unique, disjoint absent DLL basenames')
     if backend is None:
         from .mapped_image_win32 import Win32Backend
 
@@ -142,12 +157,19 @@ def collect(game, pins, deadline, *, backend=None):
         require_identity()
         before = _inventory(backend.inventory(process))
         require_identity()
+        absent = set(absent_modules).intersection(row['name'].casefold() for row in before)
+        if absent:
+            raise ValueError('An explicitly absent module is loaded: ' + ', '.join(sorted(absent)))
         selected = {}
         for name in pins:
             matches = [row for row in before if row['name'].casefold() == name]
             if len(matches) != 1:
                 raise ValueError(f'Loaded module missing or ambiguous: {name}')
-            selected[name] = matches[0]
+            row = matches[0]
+            if (loader_paths is not None
+                    and ntpath.normcase(ntpath.normpath(row['path'])) != ntpath.normcase(ntpath.normpath(loader_paths[name]))):
+                raise ValueError(f'Pinned module actual loaded path differs: {name}')
+            selected[name] = row
         with ExitStack() as opened:
             observed = {}
             for name, row in selected.items():
@@ -182,4 +204,4 @@ def collect(game, pins, deadline, *, backend=None):
             require_identity()
         require_identity()
     _deadline(deadline)
-    return result
+    return {'inventory': [row['path'] for row in before], 'images': result}

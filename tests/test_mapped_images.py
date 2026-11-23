@@ -122,6 +122,21 @@ class MappedImagesTests(unittest.TestCase):
             self.collect()
         self.assertEqual(self.backend.opened_paths, [])
 
+    def test_optional_loader_path_and_absence_are_checked_on_the_verification_inventory(self):
+        deadline = time.monotonic() + 2
+        result = mapped_images.observe(GAME, {DLL: PIN}, deadline, loader_paths={DLL: LOADER_PATH},
+                                       absent_modules=['bodyslots.dll'], backend=self.backend)
+        self.assertEqual(result['inventory'], [LOADER_PATH])
+        self.assertEqual(result['images'][DLL]['path'], LOADER_PATH)
+        self.backend.opened_paths.clear()
+        with self.assertRaisesRegex(ValueError, 'actual loaded path differs'):
+            mapped_images.observe(GAME, {DLL: PIN}, deadline, loader_paths={DLL: PHYSICAL_PATH}, backend=self.backend)
+        forbidden = {'name': 'BodySlots.dll', 'path': r'D:\MO2\BodySlots.dll', 'base': 8192, 'size': 4096}
+        with patch.object(self.backend, 'inventory', return_value=[self.backend.module, forbidden]), \
+             self.assertRaisesRegex(ValueError, 'explicitly absent module is loaded'):
+            mapped_images.observe(GAME, {DLL: PIN}, deadline, absent_modules=['bodyslots.dll'], backend=self.backend)
+        self.assertEqual(self.backend.opened_paths, [])
+
     def test_retained_file_identity_and_mapping_must_remain_stable(self):
         info = self.backend.file_info
         mapping = self.backend.mapping

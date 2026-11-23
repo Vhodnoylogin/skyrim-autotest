@@ -1,20 +1,18 @@
 """Opt-in native14 copied reads inside the current executor-owned VR session.
 
-Inventory paths plus stable disk-file hashes do not attest loaded memory bytes.
+Mapped image paths plus stable disk-file hashes do not attest loaded memory bytes.
 No controller commands, launches, retries or subject verdicts are implemented.
 """
 import copy
 from contextlib import ExitStack
-import hashlib
 import math
 import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import re
-import stat
 import time
 
-from . import native14
+from . import mapped_images, native14
 
 
 class Native14LiveError(ValueError):
@@ -27,8 +25,9 @@ class Native14DurabilityError(Native14LiveError):
 
 _NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,127}')
 _PATH = re.compile(r'[A-Za-z_][A-Za-z_0-9]*(?:\.(?:[A-Za-z_][A-Za-z_0-9]*|0|[1-9][0-9]*))*')
-_DLL = re.compile(r'[A-Za-z0-9][A-Za-z0-9_. -]{0,250}\.dll', re.I)
-_BASIS = 'loaded_module_path_inventory_and_stable_disk_image_sha256; not_in_memory_byte_attestation'
+_DLL = re.compile(r'[A-Za-z0-9][A-Za-z0-9_. -]{0,250}\.dll', re.I | re.ASCII)
+_MODULE_EVIDENCE_VERSION = 2
+_BASIS = 'mapped_module_and_stable_backing_file_sha256; not_in_memory_byte_attestation'
 
 
 def _error(message):
@@ -177,62 +176,17 @@ def _health(session, runner, native, game, port, deadline):
     return copy.deepcopy(health)
 
 
-def _stamp(value):
-    return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
-
-
-def _hash_image(path, deadline):
-    """Hash the enumerated file itself; never substitute a configured source path."""
-    _remaining(deadline)
-    digest = hashlib.sha256()
-    with open(path, 'rb') as stream:
-        before = os.fstat(stream.fileno())
-        if not stat.S_ISREG(before.st_mode) or before.st_size > 512 * 1024 * 1024:
-            _error('Enumerated module image is not a bounded regular disk file')
-        while True:
-            _remaining(deadline)
-            block = stream.read(1024 * 1024)
-            _remaining(deadline)
-            if not block:
-                break
-            digest.update(block)
-        after = os.fstat(stream.fileno())
-        current = os.stat(path)
-    _remaining(deadline)
-    if _stamp(before) != _stamp(after) or _stamp(before) != _stamp(current):
-        _error('Enumerated module disk image changed while hashing')
-    return {'sha256': digest.hexdigest(), 'fileIdentity': {
-        key: str(value) for key, value in zip(('device', 'inode', 'size', 'mtimeNs'), _stamp(before))}}
-
-
-def _modules(native, game, policy, deadline):
-    _remaining(deadline)
-    inventory = native.modules(game)
-    _remaining(deadline)
-    if (type(inventory) is not list or not 1 <= len(inventory) <= 4096 or
-            any(type(path) is not str for path in inventory) or sum(map(len, inventory)) > 1024 * 1024):
-        _error('Loaded module inventory is unavailable or unbounded')
-    actual, normalized, names = {}, [], set()
-    for path in inventory:
-        canonical = _path(path)
-        name = _basename(path)
-        names.add(name)
-        normalized.append(canonical)
-        actual.setdefault(name, []).append(path)
-    if names.intersection(policy['absentModules']):
-        _error('An explicitly absent module is loaded')
-    images = []
-    for pin in policy['modules']:
-        name = _basename(pin['path'])
-        if name in actual and len(actual[name]) != 1:
-            _error('Pinned module inventory has ambiguous duplicate basenames or paths: ' + name)
-        if name not in actual or _path(actual[name][0]) != pin['path']:
-            _error('Pinned module is missing or its actual loaded path differs: ' + name)
-        observed = _hash_image(actual[name][0], deadline)
-        if observed['sha256'] != pin['sha256']:
-            _error('Actual enumerated module disk-image SHA256 mismatch: ' + name)
-        images.append({'basename': name, 'path': _path(actual[name][0]), **observed})
-    return {'inventory': sorted(normalized), 'images': images}
+def _modules(game, policy, deadline):
+    pins = {_basename(pin['path']): pin for pin in policy['modules']}
+    try:
+        snapshot = mapped_images.observe(
+            game, {name: pin['sha256'] for name, pin in pins.items()}, deadline,
+            loader_paths={name: pin['path'] for name, pin in pins.items()}, absent_modules=policy['absentModules'])
+    except ValueError as error:
+        raise Native14LiveError(str(error)) from error
+    return {'inventory': sorted(_path(path) for path in snapshot['inventory']),
+            'images': [{'basename': name, **image, 'path': _path(image['path'])}
+                       for name, image in snapshot['images'].items()]}
 
 
 def _ordering(current, previous):
@@ -418,7 +372,7 @@ def execute(session, args, deadline):
                  for world in (previous_world, baseline_world)):
             _error('Native14 cursor or named baseline belongs to a different owned world')
         health_before = _health(session, runner, native, game, port, deadline)
-        modules_before = _modules(native, game, policy, deadline)
+        modules_before = _modules(game, policy, deadline)
         last_metadata = _metadata(previous) if previous is not None else None
         while True:
             _remaining(deadline)
@@ -454,9 +408,9 @@ def execute(session, args, deadline):
             time.sleep(min(policy['pollIntervalMs'] / 1000, _remaining(deadline)))
             _remaining(deadline)
         health_after = _health(session, runner, native, game, port, deadline)
-        modules_after = _modules(native, game, policy, deadline)
+        modules_after = _modules(game, policy, deadline)
         if modules_before['images'] != modules_after['images']:
-            _error('Declared module inventory or disk-image identity changed during the read')
+            _error('Pinned mapped module identity changed during the Native14 read')
         world_after = _world_stamp(guard_checkpoint(backend), game, port)
         _remaining(deadline)
         _owner(session, native, game, port)
@@ -480,7 +434,8 @@ def execute(session, args, deadline):
                   'game': game, 'port': port, 'worldGeneration': generation,
                   'worldEvidence': {'before': world_before, 'after': world_after, 'baseline': baseline_world,
                                     'ownedLoads': loaded},
-                  'moduleEvidence': {'basis': _BASIS, 'before': modules_before, 'after': modules_after,
+                  'moduleEvidence': {'schemaVersion': _MODULE_EVIDENCE_VERSION, 'basis': _BASIS,
+                                     'before': modules_before, 'after': modules_after,
                                      'absentModules': policy['absentModules']},
                   'healthEvidence': {'before': health_before, 'after': health_after},
                   'ageEvidence': {'producerAgeMicros': checked['frame']['ageMicros'],

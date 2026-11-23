@@ -1,7 +1,7 @@
-"""Owned-read fixtures: mock processes/transport, and hash temporary plain files only."""
-import builtins
+"""Owned Native14 reads with simulated loader paths and real backing bytes."""
 import copy
 import hashlib
+import ntpath
 import os
 from pathlib import Path
 import tempfile
@@ -11,8 +11,9 @@ import unittest
 from unittest import mock
 
 from skyrim_autotest import native14_live as live
-from skyrim_autotest import native, platform, runner
+from skyrim_autotest import mapped_image_win32, mapped_images, native, platform, runner
 from test_native14 import snapshot
+from test_qualification_modules import MappedFileTransport
 
 
 def later(raw, *, frame=None, load=None, body=None):
@@ -36,16 +37,18 @@ class Native14LiveTests(unittest.TestCase):
         self.addCleanup(self.box.cleanup)
         self.root = Path(self.box.name)
         self.now = 10.0
-        self.owner = {'pid': os.getpid(), 'birth': 123, 'path': str(self.root / 'python.exe')}
+        self.owner = {'pid': os.getpid(), 'birth': 123, 'path': r'C:\Synthetic\python.exe'}
         self.game = {'pid': 77 if os.getpid() != 77 else 78, 'birth': 456,
-                     'path': str(self.root / 'SkyrimVR.exe')}
-        self.images = []
+                     'path': r'C:\Synthetic\SkyrimVR.exe'}
+        files = {}
         pins = []
         for name in ('devbench.dll', 'VRIK.dll', 'BodySlots.dll'):
             path = self.root / name
             path.write_bytes(('plain fixture bytes ' + name).encode())
-            self.images.append(str(path))
-            pins.append({'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+            loader_path = 'C:\\Virtual\\SKSE\\Plugins\\' + name
+            files[loader_path] = path
+            pins.append({'path': loader_path.lower(), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+        self.transport = MappedFileTransport(files)
         self.policy = {'maxAgeMicros': 1000000, 'modules': pins, 'absentModules': []}
         self.raw = snapshot()
         self.raw['processId'] = self.game['pid']
@@ -79,7 +82,7 @@ class Native14LiveTests(unittest.TestCase):
         for patch in (mock.patch.object(live.time, 'monotonic', lambda: self.now),
                       mock.patch.object(live.time, 'sleep', lambda seconds: setattr(self, 'now', self.now + seconds)),
                       mock.patch.object(native, 'identity', lambda pid: copy.deepcopy(self.identities.get(pid))),
-                      mock.patch.object(native, 'modules', lambda game: list(self.images)),
+                      mock.patch.object(mapped_image_win32, 'Win32Backend', return_value=self.transport),
                       mock.patch.object(runner, 'request', self.request),
                       mock.patch.object(platform, 'Backend', Backend)):
             patch.start()
@@ -203,12 +206,29 @@ class Native14LiveTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 live.validate_request(value)
 
-    def test_success_is_owned_kind_only_read_with_disk_evidence_and_observed_false(self):
-        result = self.execute({'select': {'visible': 'frame.displayHolsters'}, 'tag': 'before'})
+    def test_success_preserves_mapped_image_evidence_and_observed_false(self):
+        with mock.patch.object(mapped_images, 'observe', wraps=mapped_images.observe) as observe:
+            result = self.execute({'select': {'visible': 'frame.displayHolsters'}, 'tag': 'before'})
         self.assertTrue(result['available'])
         self.assertIs(result['observations']['visible'], False)
-        self.assertIn('not_in_memory_byte_attestation', result['moduleEvidence']['basis'])
-        self.assertEqual(len(result['moduleEvidence']['before']['images']), 3)
+        evidence = result['moduleEvidence']
+        self.assertEqual(evidence['schemaVersion'], 2)
+        self.assertIn('stable_backing_file_sha256', evidence['basis'])
+        self.assertIn('not_in_memory_byte_attestation', evidence['basis'])
+        self.assertEqual(evidence['before'], evidence['after'])
+        by_name = {image['basename']: image for image in evidence['before']['images']}
+        self.assertEqual(set(by_name), {'devbench.dll', 'vrik.dll', 'bodyslots.dll'})
+        for pin in self.policy['modules']:
+            name = ntpath.basename(pin['path'])
+            image = by_name[name]
+            self.assertEqual(image['path'], pin['path'])
+            self.assertNotEqual(image['backing']['physicalPath'].lower(), pin['path'])
+            mapped_images.require_image(name, pin['sha256'],
+                                        {key: value for key, value in image.items() if key != 'basename'})
+        self.assertEqual([call.args[0] for call in observe.call_args_list], [self.game, self.game])
+        self.assertEqual([call.args[2] for call in observe.call_args_list], [20, 20])
+        self.assertEqual([call.kwargs['loader_paths'] for call in observe.call_args_list],
+                         [{ntpath.basename(pin['path']): pin['path'] for pin in self.policy['modules']}] * 2)
         self.assertEqual(len(self.health_calls), 2)
         self.assertEqual(self.guard_calls, 2)
         self.assertEqual(self.tool_calls[0][:2], ('inspect', {'kind': 'vrik_native14_v1'}))
@@ -263,8 +283,19 @@ class Native14LiveTests(unittest.TestCase):
         self.session.state['configuration']['native14_live']['modules'].pop()
         self.session.state['configuration']['native14_live']['absentModules'] = ['BodySlots.dll']
         self.fails_unchanged(message='explicitly absent')
-        self.images.pop()
-        self.execute()
+        self.assertEqual(self.tool_calls, [])
+        self.transport.paths.pop()
+        result = self.execute()
+        self.assertEqual(result['moduleEvidence']['absentModules'], ['bodyslots.dll'])
+
+    def test_absent_bodyslots_arriving_during_read_is_refused(self):
+        self.session.state['configuration']['native14_live']['modules'].pop()
+        self.session.state['configuration']['native14_live']['absentModules'] = ['BodySlots.dll']
+        removed = self.transport.paths.pop()
+        self.tool_hook = lambda: self.transport.paths.append(removed)
+        self.fails_unchanged(message='explicitly absent')
+        self.assertEqual(len(self.tool_calls), 1)
+        self.assertEqual(self.saves, 0)
 
     def test_wrong_dead_foreign_or_finished_owner_is_refused_without_state_change(self):
         changes = [lambda: self.identities.pop(self.owner['pid']),
@@ -293,58 +324,70 @@ class Native14LiveTests(unittest.TestCase):
         self.assertEqual(self.tool_calls, [])
 
     def test_missing_duplicate_path_and_unreadable_actual_modules_are_refused(self):
-        original = list(self.images)
-        self.images.pop(1)
-        self.fails_unchanged(message='missing or its actual loaded path')
-        self.images = original + original[:1]
-        self.fails_unchanged(message='duplicate')
-        other = self.root / 'other' / 'VRIK.dll'
-        other.parent.mkdir()
-        other.write_bytes(Path(original[1]).read_bytes())
-        self.images = [original[0], str(other), original[2]]
+        original = list(self.transport.paths)
+        self.transport.paths.pop(1)
+        self.fails_unchanged(message='missing or ambiguous')
+        self.transport.paths = original + original[:1]
+        self.fails_unchanged(message='ambiguous')
+        other_loader = r'C:\DifferentProfile\VRIK.dll'
+        self.transport.files[other_loader] = self.transport.files[original[1]]
+        self.transport.paths = [original[0], other_loader, original[2]]
         self.fails_unchanged(message='actual loaded path differs')
-        self.images = original
-        real_open = builtins.open
-        def unreadable(path, *args, **kwargs):
-            if Path(path).name.lower() == 'vrik.dll':
-                raise PermissionError('actual enumerated path is unreadable')
-            return real_open(path, *args, **kwargs)
-        with mock.patch.object(live, 'open', unreadable, create=True):
+        self.transport.paths = original
+        real_open = self.transport.open_image
+
+        def unreadable(nt_path):
+            if ntpath.basename(nt_path).lower() == 'vrik.dll':
+                raise PermissionError('actual mapped backing path is unreadable')
+            return real_open(nt_path)
+
+        with mock.patch.object(self.transport, 'open_image', side_effect=unreadable):
             self.fails_unchanged(message='unreadable', error=PermissionError)
         self.assertEqual(self.tool_calls, [])
 
     def test_wrong_hash_never_uses_a_configured_alternative(self):
         self.session.state['configuration']['native14_live']['modules'][1]['sha256'] = '0' * 64
-        self.fails_unchanged(message='disk-image SHA256 mismatch')
+        self.fails_unchanged(message='SHA-256 differs from its pin')
         self.assertEqual(self.tool_calls, [])
 
+    def extra_module(self):
+        path = self.root / 'unexpected.dll'
+        path.write_bytes(b'unrelated module')
+        loader = r'C:\Virtual\unexpected.dll'
+        self.transport.files[loader] = path
+        return loader
+
     def test_unrelated_module_addition_is_evidence_without_invalidating_declared_images(self):
-        extra = self.root / 'unexpected.dll'
-        extra.write_bytes(b'unloaded fixture')
-        self.tool_hook = lambda: self.images.append(str(extra))
+        extra = self.extra_module()
+        self.tool_hook = lambda: self.transport.paths.append(extra)
         result = self.execute()
         self.assertNotEqual(result['moduleEvidence']['before']['inventory'], result['moduleEvidence']['after']['inventory'])
         self.assertEqual(result['moduleEvidence']['before']['images'], result['moduleEvidence']['after']['images'])
 
-    def test_same_byte_disk_identity_change_after_read_is_refused(self):
-        image = Path(self.images[0])
+    def test_same_byte_backing_identity_change_after_read_is_refused(self):
+        image = self.transport.files[self.transport.paths[0]]
         def change_stamp():
             st = image.stat()
             os.utime(image, ns=(st.st_atime_ns, st.st_mtime_ns + 1000000000))
         self.tool_hook = change_stamp
-        self.fails_unchanged(message='inventory or disk-image identity changed')
+        self.fails_unchanged(message='changed during the Native14 read')
 
-    def test_hash_checks_stable_fstat_before_after(self):
-        original = live.os.fstat
-        count = 0
-        def changed(descriptor):
-            nonlocal count
-            count += 1
-            row = original(descriptor)
-            return SimpleNamespace(st_dev=row.st_dev, st_ino=row.st_ino, st_size=row.st_size,
-                                   st_mtime_ns=row.st_mtime_ns + (1 if count == 2 else 0), st_mode=row.st_mode)
-        with mock.patch.object(live.os, 'fstat', changed):
-            self.fails_unchanged(message='changed while hashing')
+    def test_reloaded_images_at_different_bases_are_refused(self):
+        extra = self.extra_module()
+        self.tool_hook = lambda: self.transport.paths.insert(0, extra)
+        self.fails_unchanged(message='changed during the Native14 read')
+        self.assertEqual(len(self.tool_calls), 1)
+
+    def test_backing_read_consumes_the_original_deadline_before_any_native_call(self):
+        original = self.transport.read
+
+        def slow_read(handle, size):
+            self.now = 21
+            return original(handle, size)
+
+        with mock.patch.object(self.transport, 'read', side_effect=slow_read):
+            self.fails_unchanged(error=TimeoutError, message='original deadline')
+        self.assertEqual(self.tool_calls, [])
 
     def test_unavailable_error_wrong_pid_and_unobserved_selector_do_not_commit(self):
         bad = [dict(self.raw, availability='unavailable'), {'error': 'native unavailable'},
