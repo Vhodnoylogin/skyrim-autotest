@@ -105,7 +105,7 @@ def _open_shaders_sdr(backend):
             'enableHDR': False, 'hdrAutoDetected': True, 'upscalingLoaded': False}
 
 
-def qualify(session, policy, capture_provider, deadline):
+def qualify(session, policy, capture_provider, deadline, *, owned_load=None):
     """Bind the declared providers to the common gameplay epoch before fixture actions."""
     from .platform import Backend
     from .runner import request
@@ -113,10 +113,18 @@ def qualify(session, policy, capture_provider, deadline):
 
     backend = Backend(session, deadline)
     state = session.state
-    backend.guard_world()
     context = _context(state, policy)
+    game, generation = context['game'], context['worldGeneration']
+
+    def guard():
+        batch = backend.guard_world()
+        if _context(state, policy) != context:
+            raise ValueError('SE photography world changed during admission')
+        if owned_load and inspect_extension.retain_observer_lifecycle(state, game, generation, batch):
+            session.save()
+
+    guard()
     session.log('se-photography-admission-started', context=context)
-    game = context['game']
     devbench_pin = {'basename': 'DevBench.dll', 'sha256': policy['devbenchSha256']}
     devbench = inspect_extension._module(backend, game, devbench_pin)
     registry = backend.call('inspect', {'kind': 'extensions'})
@@ -133,20 +141,83 @@ def qualify(session, policy, capture_provider, deadline):
         capture = _capture(backend, game, capture_provider, policy['capture'])
         if capture_provider == 'openshaders':
             renderer = _open_shaders_sdr(backend)
-    readback, cursor = inspect_extension.snapshot(backend, camera_export, {}, game, context['worldGeneration'], camera)
+    readback, cursor = inspect_extension.snapshot(backend, camera_export, {}, game, generation, camera)
     validate_snapshot(readback, '0x00000014')
+    observer_cursor = None
+    if owned_load:
+        _, observer_cursor = inspect_extension.snapshot(backend, policy['observer'], {}, game, generation, observer)
     validate_camera(backend.call('camera', {'action': 'get'}), False)
-    backend.guard_world()
+    guard()
     if (_context(state, policy) != context or inspect_extension._module(backend, game, devbench_pin) != devbench):
         raise ValueError('SE photography world or DevBench image changed during admission')
     result = {'context': context, 'camera': camera, 'observer': observer, 'devbench': devbench,
               'capture': capture, 'captureProvider': capture_provider, 'initialSample': readback['sample']}
     if renderer is not None:
         result['openShaders'] = renderer
+    cursors = state.setdefault('testExtensionReadCursors', {})
+    if observer_cursor is not None:
+        observer_cursor['observerLifecycleSequence'] = inspect_extension.confirm_observer_epoch(state, observer_cursor)
+        result.update(ownedLoad=owned_load, observerSeed=observer_cursor)
+        cursors['world_observer'] = observer_cursor
     state['sePhotographyAdmission'] = result
-    state.setdefault('testExtensionReadCursors', {})[_PROVIDER] = cursor
+    cursors[_PROVIDER] = cursor
     session.save()
     session.log('se-photography-admitted', **result)
+
+
+def _owned_load_source(state, previous, current):
+    from .initial_world import completed_transition
+
+    key, transition = completed_transition(state)
+    history = state.get('ownedLoadHistory', [])
+    ordinal = transition.get('ordinal')
+    if key != 'ownedLoadTransition' or type(ordinal) is not int or not 1 <= ordinal == len(history):
+        raise ValueError('SE photography re-admission requires an exact completed owned load')
+    committed = history[-1]
+    original = ('saveTag', 'ordinal', 'completed', 'beforeGame', 'afterGame',
+                'beforeWorld', 'worldGeneration', 'loadIntent', 'cursorBefore', 'destinationCell')
+    source, intent = transition.get('beforeWorld'), transition.get('loadIntent')
+    if type(source) is not dict or type(intent) is not dict:
+        raise ValueError('SE photography re-admission lacks a recorded load source or intent')
+    tag, game = transition['saveTag'], current['game']
+    saved = state.get('ownedSaves', {}).get(tag, {})
+    if (any(transition.get(name) != committed.get(name) for name in original)
+            or transition.get('restartRequested', False) or committed.get('restartRequested', False)
+            or (transition['beforeGame'], transition['afterGame'], source['game'], intent['game'], previous['game'])
+            != (game,) * 5
+            or source['port'] != current['port'] or previous['port'] != current['port']
+            or previous['policySha256'] != current['policySha256']
+            or not previous['worldGeneration'] <= source['worldGeneration'] == current['worldGeneration'] - 1
+            or type(committed.get('cursor')) is not int or committed['cursor'] < source['cursor']
+            or transition['cursorBefore'] != source['cursor']
+            or state['gameplayBootstrap'].get('loadedOwnedSave') != tag
+            or saved.get('completed') is not True or saved.get('ownedByAttempt') is not True
+            or intent.get('saveTag') != tag or intent.get('files') != saved['files'] or intent.get('stem') != saved['stem']
+            or intent.get('requestAttempted') is not True or intent.get('acknowledged') is not True
+            or intent.get('receipt', {}).get('queued') is not True):
+        raise ValueError('SE photography re-admission needs an acknowledged owned load in the same process and endpoint')
+    return {'ordinal': ordinal, 'saveTag': tag, 'beforeWorldGeneration': source['worldGeneration'],
+            'worldGeneration': current['worldGeneration'], 'completionCursor': committed['cursor']}
+
+
+def ensure_world(backend, policy):
+    """Admit a new photography group only after the executor verified an owned load."""
+    from . import photography
+
+    state = backend.s.state
+    previous = state.get('sePhotographyAdmission')
+    context = _context(state, policy)
+    if not previous or previous.get('context') == context:
+        return
+    old_context = previous['context']
+    bound = _owned_load_source(state, old_context, context)
+    try:
+        qualify(backend.s, policy, previous['captureProvider'], min(backend.end, time.monotonic() + 20),
+                owned_load=bound)
+    except (OSError, RuntimeError, ValueError) as error:
+        backend.s.log('se-photography-admission-refused', context=context, ownedLoad=bound, reason=str(error))
+        raise
+    photography.enter_owned_world(backend, old_context, context)
 
 
 def _admission(backend, policy):

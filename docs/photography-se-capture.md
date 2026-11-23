@@ -106,3 +106,18 @@ events, and the PNG bytes. A group with multiple originals also checks their
 actor identity, pose, framing and resolution. The output reports the historical
 run result separately. Visual content still needs inspection. Older native
 fallbacks and archives missing the strict SE contract return exit code 2.
+
+## Start a new comparison after an owned load
+
+Restore the normal camera before `load_game` and use a new comparison group
+after the load has reached gameplay readiness. The first typed photography
+action admits both native providers against the new world in the same
+Skyrim process. Old disposable NPC tags retire and the player is sampled
+again. Use a fresh tag for any new NPC. Existing originals, photo IDs and
+the per-run capture limit still apply.
+
+Verify each group separately. For a post-load group, `verify-photo` also
+verifies the matching original save/load receipt, ESS/SKSE pair and native
+World Observer lifecycle. Keep the owned save pair with the full run
+archive. This workflow covers an in-process load. A replacement Skyrim
+process requires separate photography qualification.

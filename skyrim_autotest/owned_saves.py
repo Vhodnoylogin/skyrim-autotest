@@ -473,6 +473,8 @@ def perform(backend, req, restart_prepare=None):
     record = saved(b, tag)
     if state.get('ownedLoadTransition',{}).get('completed') is False:
         raise ValueError('Previous owned load is incomplete; no replay')
+    from .photography import before_owned_load
+    before_owned_load(b)
     destination = _saved_destination(state, record)
     restarting = req['action'] in ('restart_game', 'restart_with_fixture_subject_settings')
     se = state.get('configuration', {}).get('game_edition') == 'se'

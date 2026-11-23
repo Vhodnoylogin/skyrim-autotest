@@ -7,7 +7,7 @@ import ntpath
 from pathlib import Path
 import zlib
 
-from . import capture_artifact, capture_events, inspect_extension, inventory_events
+from . import capture_artifact, capture_events, inspect_extension, inventory_events, owned_saves, save_archive
 from . import photography, photography_pose, photography_region, se_photography
 from .actor_domain import form
 from .assisted_capture import image_info
@@ -34,9 +34,17 @@ def _planned(directory, scenario, section, group, run_id):
     frame = baseline = None
     for index, step in enumerate(scenario[section]):
         args = step.get('args', {})
-        if step['tool'] != 'platform' or args.get('operation') != 'object.perform':
+        if step['tool'] != 'platform':
             continue
         request = args.get('request', {})
+        action = request.get('action')
+        if ((args.get('operation') == 'input.perform' and action in ('load_game', 'restart_game',
+                                                                    'restart_with_fixture_subject_settings'))
+                or action == 'restore_fixture_photography_state'):
+            frame = None
+            continue
+        if args.get('operation') != 'object.perform':
+            continue
         if request.get('action') == 'frame_fixture_actor':
             frame = index if request['framing']['comparisonGroup'] == group else None
             if baseline is None:
@@ -64,6 +72,9 @@ def _retain(row, selected):
             or _tool(row, 'inspect', kind='extensions') or _tool(row, 'capture', kind='extensions')
             or _tool(row, 'inspect', kind=_SE_OBSERVER, action='capabilities')
             or _tool(row, 'inspect', kind='world_observer', action='capabilities')
+            or _tool(row, 'camera', action='get')
+            or (_tool(row, 'inspect', action='snapshot') and row['args'].get('kind') in (_SE_OBSERVER, 'world_observer')
+                and set(row['args']) <= {'kind', 'action', 'timeoutMs', 'requestNonce'})
             or selected and any(_tool(row, name) for name in ('inspect', 'camera', 'capture')))
 
 
@@ -81,10 +92,10 @@ def _admission_reply(rows, tool, **args):
     return line, row['result']
 
 
-def _admission(rows, state, first_scope, policy, intent):
+def _admission(rows, state, cutoff, policy, intent, load_proof):
     expected = {key: intent[key] for key in ('game', 'port', 'worldGeneration')}
     expected['policySha256'] = digest(policy)
-    line, marker = _one([(n, row) for n, row in rows if n < first_scope],
+    line, marker = _one([(n, row) for n, row in rows if n < cutoff],
                         lambda row: row['kind'] == _ADMITTED and json_equal(row.get('context'), expected),
                         'SE photography provider admission in the exact world')
     prior, start = next((entry for entry in reversed(rows) if entry[0] < line
@@ -123,8 +134,48 @@ def _admission(rows, state, first_scope, policy, intent):
     capture_line, capture_registry = _admission_reply(admitted_rows, 'capture', kind='extensions')
     _require(descriptor_line < capture_line, 'Capture registration was read before the strict descriptor')
     se_photography.require_capture_registration(capture_registry, provider, policy['capture'])
-    return {'line': line, 'descriptorLine': descriptor_line, 'definition': definition, 'provider': provider,
-            'camera': marker['camera'], 'observer': marker['observer'], 'context': expected}
+    admission = {'line': line, 'descriptorLine': descriptor_line, 'definition': definition, 'provider': provider,
+                 'camera': marker['camera'], 'observer': marker['observer'], 'context': expected, 'runId': state['id']}
+    if load_proof:
+        original_load = load_proof['load']
+        bound = {'ordinal': original_load['ordinal'], 'saveTag': load_proof['saveTag'],
+                 'beforeWorldGeneration': original_load['beforeWorld']['worldGeneration'],
+                 'worldGeneration': original_load['worldGeneration'],
+                 'completionCursor': original_load['afterWorld']['cursor']}
+        _require(original_load['completedLine'] < prior and json_equal(marker.get('ownedLoad'), bound),
+                 'SE photography admission is not bound to the preceding verified owned load')
+        projected_line, projected = _one(
+            admitted_rows, lambda row: _tool(row, 'inspect', kind=_SE_OBSERVER, action='snapshot'),
+            'native camera re-admission snapshot')
+        camera_wire, camera_raw = projected['args'], projected['result']
+        _require(projected['kind'] == 'tool' and set(camera_wire) == {'kind', 'action', 'requestNonce', 'timeoutMs'}
+                 and inspect_extension._matches(definition['inputSchema'], camera_wire)
+                 and json_equal(marker['initialSample'], camera_raw['sample']),
+                 'Camera re-admission seed differs from its original snapshot')
+        se_photography.validate_snapshot(camera_raw, '0x00000014')
+        admission['cameraSeed'] = inspect_extension.snapshot_cursor(
+            definition, {}, camera_raw, expected['game'], expected['worldGeneration'],
+            marker['camera'], camera_wire['requestNonce'])
+        observer_line, row = _one(
+            admitted_rows, lambda row: _tool(row, 'inspect', kind='world_observer', action='snapshot'),
+            'native World Observer re-admission snapshot')
+        wire = row['args']
+        _require(capture_line < projected_line < observer_line and row['kind'] == 'tool'
+                 and set(wire) == {'kind', 'action', 'timeoutMs'}
+                 and inspect_extension._matches(policy['observer']['inputSchema'], wire),
+                 'World Observer re-admission did not take the original read-only snapshot')
+        camera_line, reply = _admission_reply(admitted_rows, 'camera', action='get')
+        _require(observer_line < camera_line, 'Expected normal camera after the new World Observer sample')
+        se_photography.validate_camera(reply, False)
+        cursor = inspect_extension.snapshot_cursor(policy['observer'], {}, row['result'], expected['game'],
+                                                   expected['worldGeneration'], marker['observer'], None)
+        admission['ownedLoad'] = bound
+        _observer_epoch(rows, admitted_rows, observer_line, cursor, admission)
+        _require(json_equal(marker.get('observerSeed'), cursor), 'Owned load observer seed differs from the native snapshot')
+        admission['observerSeed'] = cursor
+    else:
+        _require('ownedLoad' not in marker, 'Initial-world photo admission claims owned-load evidence')
+    return admission
 
 
 def _native(scoped, readback, reference, region, admission, *, before=None, after=0):
@@ -163,27 +214,73 @@ def _pose(rows, scoped, stored, incarnation, reference, admission, policy, *, af
     world = admission['context']
     cursor = inspect_extension.snapshot_cursor(exported, request, raw, world['game'], world['worldGeneration'],
                                                admission['observer'], None, {int(reference, 16): incarnation})
-    guard_line, guard = next((entry for entry in relevant if entry[0] > line
+    _observer_epoch(rows, relevant, line, cursor, admission)
+    original = photography_pose.measurement(raw, cursor, reference, incarnation, admission['observer'])
+    _require(json_equal(original, stored), 'Archived pose differs from the original World Observer snapshot')
+    return line, cursor
+
+
+def _observer_epoch(rows, scoped, line, cursor, admission):
+    world = admission['context']
+    guard_line, guard = next((entry for entry in scoped if entry[0] > line
                               and entry[1]['kind'] == inventory_events.VALIDATED), (0, {}))
     boundary, marker = next((entry for entry in reversed(rows) if entry[0] < line
                              and entry[1]['kind'] in _WORLDS), (0, {}))
-    transition = marker['transition']
+    transition = marker.get('transition', {})
     _require(boundary and guard_line and json_equal(guard.get('game'), world['game'])
              and json_equal(guard.get('generation'), world['worldGeneration'])
              and json_equal(transition.get('afterGame'), world['game'])
              and json_equal(transition.get('worldGeneration'), world['worldGeneration']),
              'Original pose has no guard in its completed world')
-    native_events = [event for n, row in rows if boundary < n < guard_line
-                     and row['kind'] == inventory_events.ENVELOPE and row.get('transitionKey') == _WORLDS[marker['kind']]
-                     for event in row['envelope']['events']]
-    lifecycle = max((event for event in [*transition['events'], *native_events]
+    load = admission.get('ownedLoad')
+    if load:
+        _require(marker['kind'] == 'owned-load-completed' and transition['ordinal'] == load['ordinal']
+                 and transition['saveTag'] == load['saveTag'] and transition['cursor'] == load['completionCursor'],
+                 'World Observer sample does not follow the verified owned load')
+    envelopes = [(n, row) for n, row in rows if boundary < n < guard_line
+                 and row['kind'] == inventory_events.ENVELOPE and 'transitionKey' in row]
+    if load:
+        _require(all(row['transitionKey'] == 'ownedLoadTransition' and row.get('runId') == admission['runId']
+                     and json_equal(row.get('port'), world['port']) and json_equal(row.get('loadOrdinal'), load['ordinal'])
+                     and row.get('restartOrdinal') is None for _, row in envelopes),
+                 'World Observer lifecycle envelopes do not belong to the verified owned load')
+        guards = [(n, row) for n, row in rows if boundary < n <= guard_line
+                  and row['kind'] == inventory_events.VALIDATED]
+        anchor = {'cursor': transition['cursor'], 'game': world['game'], 'generation': world['worldGeneration']}
+        _, _, native_events = inventory_events._window(sorted(envelopes + guards),
+                                                        (boundary, anchor), (guard_line, guard))
+        _require(not any(owned_saves.lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame')
+                         for event in native_events), 'World Observer sample crossed a subsequent game load')
+    else:
+        native_events = [event for _, row in envelopes if row['transitionKey'] == _WORLDS[marker['kind']]
+                         for event in row['envelope']['events']]
+    finished_events = transition['observerLifecycleEvents'] if load else transition['events']
+    lifecycle = max((event for event in [*finished_events, *native_events]
                      if event.get('topic') == 'world_observer.lifecycle' and type(event.get('seq')) is int
                      and 0 < event['seq'] <= guard['cursor']), key=lambda event: event['seq'], default={})
     cursor['observerLifecycleSequence'] = inspect_extension._require_observer_lifecycle(
         lifecycle, cursor, marker['kind'] == 'owned-load-completed' or transition.get('mode') == 'fixture')
-    original = photography_pose.measurement(raw, cursor, reference, incarnation, admission['observer'])
-    _require(json_equal(original, stored), 'Archived pose differs from the original World Observer snapshot')
-    return line, cursor
+
+
+def _loaded_world(directory, rows, before, intent, journal):
+    if intent['transitionKey'] != 'ownedLoadTransition':
+        return None
+    line, row = _one([(line, row) for line, row in rows if line < before],
+                     lambda row: row['kind'] == 'owned-load-completed'
+                     and json_equal(row.get('transition', {}).get('worldGeneration'), intent['worldGeneration']),
+                     'completed owned load for the photography world')
+    scope = row['scenarioStep']
+    proof = save_archive.verify(directory, scope['section'], scope['index'])
+    if proof['status'] != 'verified':
+        raise ValueError('Photo owned-load proof rejected: ' + proof['reason'])
+    load = proof['load']
+    after = load['afterWorld']
+    _require(journal == proof['journalSha256'] and line == load['completedLine']
+             and 'restart' not in load and json_equal(load['beforeWorld']['game'], intent['game'])
+             and all(json_equal(after[key], intent[key]) for key in ('game', 'port', 'worldGeneration', 'transitionKey'))
+             and after['cursor'] <= intent['cursor'],
+             'Photo world does not match the original same-process owned load')
+    return proof
 
 
 def _lighting(scoped, *, after, before):
@@ -408,7 +505,12 @@ def verify(directory, group, section='steps'):
         scopes = dict(zip(slots, groups))
         first_scope = min(line for scoped in groups for line, _ in scoped)
         first_intent = slots[shots[0][0]]['raw']['artifact']['captureIntent']
-        admission = _admission(rows, state, first_scope, policy, first_intent)
+        load = _loaded_world(directory, rows, first_scope, first_intent, journal)
+        cutoff = first_scope
+        if load:
+            cutoff = min(n for n, row in scopes[baseline_index]
+                         if _tool(row, 'camera') and row['args'].get('action') in ('freecam', 'drive'))
+        admission = _admission(rows, state, cutoff, policy, first_intent, load)
         baseline = _frame(rows, scopes[baseline_index], slots[baseline_index], None, admission, policy)
         frames = {baseline_index: baseline}
         photographs = []
@@ -425,8 +527,8 @@ def verify(directory, group, section='steps'):
         for shot in photographs:
             samples.update(zip(shot['cameraLines'], shot['samples']))
             poses.update(shot['poseSamples'])
-        for observations in (samples, poses):
-            previous = None
+        for observations, seed in ((samples, admission.get('cameraSeed')), (poses, admission.get('observerSeed'))):
+            previous = seed
             for line in sorted(observations):
                 inspect_extension.require_fresh_snapshot(previous, observations[line])
                 previous = observations[line]
@@ -435,6 +537,8 @@ def verify(directory, group, section='steps'):
                       world=admission['context'], admissionLine=admission['line'], frames=list(frames.values()),
                       photographs=photographs, pairedComparison=len(photographs) > 1,
                       renderedContentVerified=False, terminalRunResult=result.get('result'))
+        if load:
+            output['ownedLoad'] = {**admission['ownedLoad'], 'completedLine': load['load']['completedLine']}
     except (*_PROOF_ERRORS, zlib.error) as error:
         output['reason'] = str(error)
     return output

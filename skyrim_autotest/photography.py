@@ -218,6 +218,9 @@ def enabled(b):
     configuration(c, game_edition(b))
     if not b.s.state.get('testProfile') or b.s.state.get('gameplayBootstrap',{}).get('completed') is not True:
         raise ValueError('Photography requires owned disposable profile and common gameplay readiness')
+    if 'seReadback' in c:
+        from .se_photography import ensure_world
+        ensure_world(b, c['seReadback'])
     b.guard_world()
     return c
 
@@ -234,6 +237,44 @@ def state(b):return b.s.state.setdefault('photography',{'actors':{},'groups':{},
 def save(b):
     from .runner import atomic_json
     b.s.save();atomic_json(b.s.dir/'photography.json',copy.deepcopy(state(b)))
+
+
+def before_owned_load(b):
+    """Camera custody must end in its original world before dispatching a load."""
+    if game_edition(b) != 'se':
+        return
+    photos = b.s.state.get('photography', {})
+    status = photos.get('cameraStatus')
+    if status not in (None, 'restored') or ('initialCamera' in photos and status != 'restored'):
+        raise ValueError('SE photography must restore the owned camera before load or restart')
+    if status == 'restored':
+        from .se_photography import validate_camera
+        b.guard_world()
+        validate_camera(b.call('camera', {'action': 'get'}), False)
+
+
+def enter_owned_world(b, previous, current):
+    photos = b.s.state.get('photography')
+    if photos is None:
+        return
+    invalidated = []
+    for tag, actor_record in photos['actors'].items():
+        if actor_record['status'] == 'created':
+            actor_record.update(status='invalidated-by-load', invalidatedInWorld=current['worldGeneration'])
+            invalidated.append(tag)
+    for group in photos['groups'].values():
+        if group['status'] == 'framed':
+            group['status'] = 'retired-after-load'
+    change = {'from': previous, 'to': current, 'invalidatedActorTags': invalidated}
+    player = photos.pop('observedPlayer', None)
+    if player is not None:
+        change['previousPlayer'] = player
+    for field in ('cameraStatus', 'cameraActor', 'initialCamera', 'initialUi', 'restorationReadback',
+                  'ownedCameraContext', 'currentGroup'):
+        photos.pop(field, None)
+    photos.setdefault('ownedWorldChanges', []).append(change)
+    save(b)
+    b.s.log('photography-world-changed', **change)
 
 
 def actor(b,spec):
@@ -352,7 +393,9 @@ def create(b,req):
                   'destination':destination,'createdAt':time.time()};save(b)
     try:
         ref=returned_form(b.pap('ObjectReference','PlaceAtMe',[{'form':base},1,False,False],'0x14'))
-        if int(ref,16)>>24!=0xff or ref in [e.get('reference') for e in records.values()]:raise ValueError('New distinct dynamic NPC not returned')
+        if int(ref,16)>>24!=0xff or any(e.get('reference')==ref and e['status']!='invalidated-by-load'
+                                      for e in records.values()):
+            raise ValueError('New distinct dynamic NPC not returned')
         records[tag]['reference']=ref;save(b)
         b.pap('ObjectReference','MoveTo',[{'form':'0x14'},destination[0]-pos[0],destination[1]-pos[1],0.,False],ref)
         b.pap('ObjectReference','SetAngle',[0.,0.,math.degrees(heading)],ref)
@@ -408,6 +451,9 @@ def frame(b,req):
     status = s.get('cameraStatus')
     policy = c.get('seReadback')
     region = f.get('region')
+    previous = s['groups'].get(group)
+    if previous and previous.get('status') == 'retired-after-load':
+        raise ValueError('Photography comparison group belongs to a previous world; declare a new group')
     if region:
         photography_region.require_policy(region, policy)
     if status not in (None, 'enabled', 'restored') or (status is None and 'initialCamera' in s):
@@ -418,7 +464,6 @@ def frame(b,req):
         se_photography.validate_camera(s.get('restorationReadback'), False)
     e,_,_=actor(b,req['actor']);n=native(b,e,region)
     subject_key = actor_key(req['actor'])
-    previous=s['groups'].get(group)
     initial_pose = se_photography.pose(b, policy, e) if policy else None
     if region:
         photography_region.require_pose(n, region, initial_pose, policy['pose']['translationTolerance'])
