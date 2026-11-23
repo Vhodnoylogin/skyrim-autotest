@@ -185,5 +185,7 @@ def main(argv=None):
         result = {'result': 'blocked', 'reason': admission['failure']['reason'] if admission else str(error)}
         if admission is not None:
             result['admission'] = admission
+        if isinstance(error, ConfigurationError) and error.diagnostic is not None:
+            result['configurationError'] = error.diagnostic
         print(json.dumps(result))
         return 130 if isinstance(error, KeyboardInterrupt) else 2

@@ -12,7 +12,49 @@ def default_runtime():
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local/share"))) / "Skyrim Autotest"
 
 class ConfigurationError(ValueError):
-    pass
+    def __init__(self, *args, diagnostic=None):
+        super().__init__(*args)
+        self.diagnostic = diagnostic
+
+
+def _field_error(field, code, reason, **details):
+    return ConfigurationError(f'{field} {reason}', diagnostic={'field': field, 'code': code, **details})
+
+
+def validate_staged_rows(plugins):
+    """Report malformed staging declarations before consulting the environment."""
+    if not isinstance(plugins, list):
+        raise _field_error('staged_plugins', 'invalid-type', 'must be an array')
+    fields = {'source', 'destination', 'sha256'}
+    for index, plugin in enumerate(plugins):
+        row = f'staged_plugins[{index}]'
+        if not isinstance(plugin, dict):
+            raise _field_error(row, 'invalid-type', 'must be an object')
+        if plugin.keys() != fields:
+            missing = sorted(fields - plugin.keys())
+            unexpected = sorted({key if isinstance(key, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,63}', key)
+                                 else '<nonstandard field name>' for key in plugin.keys() - fields})
+            problems = []
+            if missing:
+                problems.append('missing fields ' + ', '.join(missing))
+            if unexpected:
+                problems.append('unexpected fields ' + ', '.join(unexpected))
+            raise _field_error(row, 'invalid-fields', 'has ' + ' and '.join(problems),
+                               missingFields=missing, unexpectedFields=unexpected)
+        for name in ('source', 'destination', 'sha256'):
+            if not isinstance(plugin[name], str):
+                raise _field_error(f'{row}.{name}', 'invalid-type', 'must be a string')
+        source, destination = plugin['source'], plugin['destination']
+        if not source or '\0' in source:
+            raise _field_error(f'{row}.source', 'invalid-value', 'must be a nonempty file path')
+        target = PureWindowsPath(destination)
+        if (not destination or '\0' in destination or target.is_absolute() or target.drive
+                or destination.startswith(('/', '\\')) or any(
+                    part in ('..', '.') for part in destination.replace('\\', '/').split('/'))):
+            raise _field_error(f'{row}.destination', 'invalid-value', 'must stay under overwrite')
+        if not re.fullmatch(r'[0-9a-f]{64}', plugin['sha256']):
+            raise _field_error(f'{row}.sha256', 'invalid-value', 'must be a lower-case SHA-256 digest')
+    return plugins
 
 class Paths:
     def __init__(self):
@@ -46,6 +88,7 @@ def configure(value, base=None):
     unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "vfs_pins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "vr_save_mapping", "se_motion", "se_look", "inventory_movie"}
     if unknown:
         raise ConfigurationError("Unknown configuration fields: " + ", ".join(sorted(unknown)))
+    plugins = validate_staged_rows(value.get('staged_plugins', []))
     base = Path(base or Path.cwd()).resolve()
     result = dict(value)
     result['game_edition'] = selected['edition']
@@ -319,23 +362,14 @@ def configure(value, base=None):
                 raise ConfigurationError('Body-slot baseline must be an immutable external copy')
             binding['bodySlotsSource']={**source,'path':str(path)}
     result['subject_state_bindings']=normalized_bindings
-    plugins = result.setdefault("staged_plugins", [])
-    if not isinstance(plugins, list):
-        raise ConfigurationError("staged_plugins must be a list")
     normalized = []
-    for plugin in plugins:
-        if not isinstance(plugin, dict) or set(plugin) != {"source", "destination", "sha256"}:
-            raise ConfigurationError("Each staged plugin needs source, destination and sha256")
-        destination = plugin["destination"]
-        if not isinstance(destination, str) or not destination or PureWindowsPath(destination).is_absolute() or PureWindowsPath(destination).drive or any(p in ("..", ".") for p in destination.replace("\\", "/").split("/")) or destination.startswith(("/", "\\")):
-            raise ConfigurationError("Staged plugin destination must remain under overwrite")
-        if not re.fullmatch(r"[0-9a-f]{64}", plugin["sha256"]):
-            raise ConfigurationError("Staged plugin needs a lower-case SHA256")
+    for index, plugin in enumerate(plugins):
+        destination = plugin['destination']
+        target = PureWindowsPath(destination)
         hit_witness = result.get('engine_hit_witness')
-        if (hit_witness is not None and PureWindowsPath(destination) == PureWindowsPath('SKSE/Plugins/devbench.dll')
+        if (hit_witness is not None and target == PureWindowsPath('SKSE/Plugins/devbench.dll')
                 and plugin['sha256'] != hit_witness['devbenchSha256']):
             raise ConfigurationError('Staged DevBench DLL SHA-256 conflicts with the engine hit witness pin')
-        target = PureWindowsPath(destination)
         motion_digest = motion_pins.get(target.name.casefold())
         if target.parent == PureWindowsPath('SKSE/Plugins') and motion_digest and plugin['sha256'] != motion_digest:
             raise ConfigurationError('Staged DLL SHA-256 conflicts with an SE movement hold pin: ' + target.name)
@@ -350,7 +384,11 @@ def configure(value, base=None):
                 for dependency in result.get('inspect_dependencies', {}).values()
                 for name, digest in dependency['modules'].items()):
             raise ConfigurationError('Staged DLL SHA-256 conflicts with an inspect dependency pin: ' + target.name)
-        normalized.append({**plugin, "source": str((base / Path(plugin["source"]).expanduser()).resolve()), "destination": destination.replace("\\", "/")})
+        try:
+            source = str((base / Path(plugin['source']).expanduser()).resolve())
+        except (OSError, RuntimeError, ValueError) as error:
+            raise _field_error(f'staged_plugins[{index}].source', 'invalid-value', 'cannot be resolved') from error
+        normalized.append({**plugin, 'source': source, 'destination': destination.replace('\\', '/')})
     result["staged_plugins"] = normalized
     from . import launch_vfs
     try:

@@ -117,6 +117,7 @@ def _load_spec(spec_path):
              'required_mods', 'dependencies', 'provider', 'destination_allowlist'})
     if type(value['schemaVersion']) is not int or value['schemaVersion'] != SCHEMA or value['game_edition'] not in ('se', 'vr'):
         raise SetupError('Setup requires schemaVersion 1 and explicit game_edition se or vr')
+    staged_rows = config.validate_staged_rows(value.get('staged_plugins', []))
     paths = value['paths']
     required = (config.REQUIRED - {'openvr_paths'}) | {'mo2_exe', 'mo2_ini'}
     if value['game_edition'] == 'vr':
@@ -153,18 +154,13 @@ def _load_spec(spec_path):
     if len({item.casefold() for item in allowed}) != len(allowed) or PROVIDER_DESTINATION not in allowed:
         raise SetupError('destination_allowlist must uniquely include ' + PROVIDER_DESTINATION)
     plugins = []
-    if not isinstance(value.get('staged_plugins', []), list):
-        raise SetupError('staged_plugins must be a list')
     destinations = {PROVIDER_DESTINATION.casefold()}
-    for item in value.get('staged_plugins', []):
-        _object(item, 'staged plugin', {'source', 'destination', 'sha256'}, {'source', 'destination', 'sha256'})
+    for index, item in enumerate(staged_rows):
         destination = _destination(item['destination'])
         if destination not in allowed or destination.casefold() in destinations:
             raise SetupError('Staged destination is duplicate or outside destination_allowlist')
         destinations.add(destination.casefold())
-        if not isinstance(item['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', item['sha256']):
-            raise SetupError('Staged source requires lower-case SHA256')
-        source = _absolute(item['source'], 'staged source')
+        source = _absolute(item['source'], f'staged_plugins[{index}].source')
         _no_links(Path(normalized['overwrite']) / destination)
         plugins.append(dict(source=str(source),
                             destination=destination, sha256=item['sha256']))
@@ -581,7 +577,10 @@ def main(argv=None):
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if result['preparationReady'] else 2
     except (SetupError, config.ConfigurationError, OSError, ValueError, TypeError) as error:
-        print(json.dumps({'result': 'blocked', 'preparationReady': False, 'liveQualified': False, 'reason': str(error)}))
+        report = {'result': 'blocked', 'preparationReady': False, 'liveQualified': False, 'reason': str(error)}
+        if isinstance(error, config.ConfigurationError) and error.diagnostic is not None:
+            report['configurationError'] = error.diagnostic
+        print(json.dumps(report))
         return 2
 
 

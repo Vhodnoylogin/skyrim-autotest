@@ -211,6 +211,10 @@ editor or disabling the logger. Record crash-spawned viewer identity/ancestry
 when reviewing a blocked historical session.
 
 `config-check` validates schema and path policy without launching programs.
+For malformed staging entries, `config-check`, `setup` and `doctor` report
+the zero-based row and field in `configurationError.field`. A row with missing
+or unexpected keys reports their names. Use `source`, `destination`, and `sha256`
+in each staging entry. Store auxiliary metadata in the order's evidence.
 With `--scenario`, it also checks the initial gameplay source, executable step
 sections, known edition restrictions, and required owned-save authorization.
 Scenario planning compares DLL SHA-256 pins for active providers and staged
