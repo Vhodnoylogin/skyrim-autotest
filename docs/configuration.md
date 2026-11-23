@@ -173,6 +173,15 @@ backed up/restored, new files removed. Source hashes are verified before setup
 and again at staging. Include the mod's configuration/output files in extra_files
 when they are not already captured under enabled mod directories.
 
+A staged DLL directly under `SKSE/Plugins` also needs a predispatch VFS receipt
+from MO2 Bridge. Use a Bridge that advertises `vfsBatchVerification`, such as
+the 2.3.7 candidate. One batch checks up to 128 staged DLLs in the exact
+test profile before either a cold launch or a game restart. Each reported
+physical winner must match the file staged in overwrite and its SHA-256.
+The response is retained with the reserved launch. The batch is a sampled
+view of the profile and files. Later loaded-DLL evidence still applies to
+the owned game process.
+
 `extra_files` protects restoration; it does not publish file contents. Select
 non-private runtime outputs explicitly through `collected_files` when the report
 needs their full bytes. Missing, linked, changing or oversized selected files make

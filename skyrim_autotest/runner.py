@@ -1204,7 +1204,7 @@ class Session:
             self.log('prepared-inputs-verified', **proof)
 
     def launch(self):
-        from . import devbench_startup, launch_lineage, launch_receipts
+        from . import bridge_vfs, devbench_startup, launch_lineage, launch_receipts, launch_vfs
         from .editions import target, runtime_candidates
         selected = target(P.snapshot())
         startup = None
@@ -1267,6 +1267,13 @@ class Session:
         if self.state.get('rootBuilderPassive'):
             from . import root_builder_passive
             root_builder_passive.verify_boot(self, bridge_identity)
+        requires_vfs = launch_vfs.required(self.state['configuration'])
+        if requires_vfs:
+            try:
+                bridge_vfs.require_capability(bridge_identity.get('capabilities'))
+                launch_vfs.plan(self.state)
+            except ValueError as error:
+                raise Blocked('Skyrim predispatch VFS: ' + str(error)) from error
         if vr:
             self.phase('start-steamvr', 90)
             try:
@@ -1306,6 +1313,8 @@ class Session:
             with self.lock:
                 at = time.time()
                 dispatch = {'at': at, 'outcome': 'unknown', 'correlation': correlation, 'prelaunchTargetRequired': True}
+                if requires_vfs:
+                    dispatch['prelaunchVfsRequired'] = True
                 self.state['seSkseDispatch'] = dispatch
                 self.state['launchIntents']['game'] = {'at': at, 'directory': str(P.game)}
                 self.save()

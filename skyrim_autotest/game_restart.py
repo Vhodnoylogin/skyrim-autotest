@@ -67,7 +67,7 @@ def settle_owned_loaders(backend):
 
 
 def start(backend,before_launch=None):
-    from . import devbench_startup, launch_lineage, launch_receipts, native
+    from . import bridge_vfs, devbench_startup, launch_lineage, launch_receipts, launch_vfs, native
     from .editions import target
     from .runner import request, GAME_NAMES
     b,s,state=backend,backend.s,backend.s.state
@@ -93,6 +93,9 @@ def start(backend,before_launch=None):
                 raise ValueError('Foreign game/loader blocks owned restart')
     token=Path(state['configuration']['bridge_token']).read_text().strip()
     port=state['configuration'].get('bridge_port',8930)
+    requires_vfs = launch_vfs.required(state['configuration'])
+    if requires_vfs:
+        launch_vfs.plan(state)
     def bridge_ready():
         ping=request(port,'ping',token=token,timeout=min(3,b.remaining()))
         if (ping.get('profile')!=state['testProfileName'] or ping.get('game')!=selected['bridgeGame'] or
@@ -100,6 +103,8 @@ def start(backend,before_launch=None):
             raise ValueError('MO2 instance/profile changed before game restart')
         reply = request(port, 'session', token=token, timeout=min(3, b.remaining()))
         launch_lineage.require_dispatch_capabilities(reply)
+        if requires_vfs:
+            bridge_vfs.require_capability(reply.get('capabilities'))
         bridge = {'session': reply, 'ping': ping}
         return bridge, launch_lineage.restart_origin(state, ordinal, before, bridge, native=native)
 
@@ -153,6 +158,8 @@ def start(backend,before_launch=None):
         at = time.time()
         dispatch = {'outcome': 'unknown', 'ordinal': ordinal, 'at': at, 'correlation': correlation,
                     'prelaunchTargetRequired': True}
+        if requires_vfs:
+            dispatch['prelaunchVfsRequired'] = True
         update(state, stage='launching', launchPhase=state.get('phase'), launchPhaseDeadline=state.get('deadline'),
                previousLaunchKey=prior['key'], previousClosed=closed, skseDispatch=dispatch)
         if se and 'seStartupAdmission' in state:

@@ -179,6 +179,22 @@ actual owned pair again before its load request. These observations
 identify on-disk files at the sampled boundaries. VFS winner and loaded
 module receipts remain separate evidence.
 
+When the executor stages DLLs directly under `SKSE/Plugins`, it checks the
+owned MO2 profile's loose-file winners before initial and replacement SKSE
+dispatch. The original `prelaunchVfs` proof in the dispatch and the corresponding
+journal entry retain the Bridge snapshot and verified files. The startup and
+restart summaries expose `bridgeVfsRequired`, `bridgeVfsVerified`, and the
+verified file count, `bridgeVfsFileCount`. They omit the snapshot and paths.
+A refusal at this gate reports `skseDispatchRefusal: "bridge-vfs"` and a dispatch
+outcome of `not-sent`.
+
+For a selected restart, `verify-load` checks the original VFS journal entry
+against the frozen staged DLLs and the exact reserved operation. It requires
+the entry between the final Bridge target check and the launch reply. The
+result reports the journal line, plan digest and file count. Historical
+restart archives can be read without VFS evidence when their original
+reservation did not require it.
+
 With a validated operator configuration, a refused `run` or `preflight` writes a
 technical receipt to `runtime/admission-receipts/<requestId>.json` when storage is
 available. It states the phase, failure code, and applicable HTTP status or OS

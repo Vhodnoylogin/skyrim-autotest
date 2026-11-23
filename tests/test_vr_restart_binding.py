@@ -394,6 +394,21 @@ class _RestartBindingFixture:
 class VRRestartBindingTests(_RestartBindingFixture, unittest.TestCase):
     edition = 'vr'
 
+    def test_unavailable_vfs_capability_cannot_stop_the_current_game(self):
+        relative = 'SKSE/Plugins/DevBench.dll'
+        overwrite = 'D:/MO2/overwrite'
+        pin = 'f' * 64
+        self.state['configuration'].update(overwrite=overwrite,
+            staged_plugins=[{'destination': relative, 'sha256': pin}])
+        self.state['stagedPlugins'] = [{'destination': overwrite + '/' + relative, 'sha256': pin}]
+        with self.assertRaisesRegex(ValueError, 'does not advertise VFS batch verification'):
+            game_restart.start(self.backend)
+        self.assertEqual(self.state['game'], self.old_game)
+        self.assertTrue(self.alive(self.old_game))
+        self.assertNotIn('gameRestartTransition', self.state)
+        self.assertNotIn('console', (route for route, _ in self.calls))
+        self.assertEqual(self.launches(), [])
+
 
 class SERestartBindingTests(_RestartBindingFixture, unittest.TestCase):
     edition = 'se'

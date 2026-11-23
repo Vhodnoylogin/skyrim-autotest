@@ -648,16 +648,32 @@ def vr_startup_summary(state):
     return {'roomProofRecorded': isinstance(proof, dict) and proof.get('calibrationState') == 201,
             'skseDispatch': outcome if outcome in ('unknown', 'not-sent', 'response-observed', 'operation-readback') else 'not-reserved',
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True,
-            **_predispatch_fields(dispatch)}
+            **_predispatch_fields(state, dispatch)}
 
 
-def _predispatch_fields(dispatch):
+def _predispatch_fields(state, dispatch):
     fields = {}
     if isinstance(dispatch, dict):
         if isinstance(dispatch.get('prelaunchTarget'), dict):
             fields['bridgeTargetVerified'] = True
+        if dispatch.get('prelaunchVfsRequired') is True:
+            from .launch_vfs import require_proof
+
+            fields.update(bridgeVfsRequired=True, bridgeVfsVerified=False)
+            proof, target = dispatch.get('prelaunchVfs'), dispatch.get('prelaunchTarget')
+            reservation = dispatch.get('correlation')
+            if (isinstance(proof, dict) and isinstance(target, dict) and isinstance(reservation, dict)
+                    and target.get('operationId') == reservation.get('operationId')
+                    and target.get('runId') == reservation.get('callerRunId')):
+                try:
+                    require_proof(proof, state=state, target=target)
+                except (KeyError, TypeError, ValueError):
+                    pass
+                else:
+                    fields.update(bridgeVfsVerified=True, bridgeVfsFileCount=len(proof['entries']))
         cause = dispatch.get('predispatchRefusal')
-        if dispatch.get('outcome') == 'not-sent' and cause in ('ownership', 'bridge-target', 'steamvr-room', 'deadline'):
+        if dispatch.get('outcome') == 'not-sent' and cause in (
+                'ownership', 'bridge-target', 'bridge-vfs', 'steamvr-room', 'deadline'):
             fields['skseDispatchRefusal'] = cause
     return fields
 
@@ -686,7 +702,7 @@ def process_startup_summary(state):
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
     if se:
         summary['skseDispatch'] = dispatch.get('outcome')
-        summary.update(_predispatch_fields(dispatch))
+        summary.update(_predispatch_fields(state, dispatch))
     if state.get('launchReadbackRecovery'):
         recovery = state['launchReadbackRecovery']
         summary['shutdownReadback'] = {name: recovery[name] for name in ('outcome', 'restartOrdinal') if name in recovery}
@@ -709,7 +725,7 @@ def restart_summaries(state):
                        'devbenchFrames': _startup_frames(record.get('devbenchStartup') or {}),
                        'restorationDeferred': deferred is not None and ordinal == deferred,
                        'gameplayReady': record.get('completed') is True and load.get('completed') is True,
-                       **_predispatch_fields(dispatch)})
+                       **_predispatch_fields(state, dispatch)})
     return output
 
 

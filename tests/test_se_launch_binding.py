@@ -53,7 +53,8 @@ class SELaunchBindingTests(unittest.TestCase):
         self.bridge = {
             'serverBootId': self.boot, 'instanceId': self.instance, 'mo2Pid': self.manager['pid'],
             'profilesPath': str(paths['profiles']), 'protocolVersion': 1, 'bridgeVersion': '2.3.7',
-            'capabilities': {'launchOperationEvidence': True, 'expectedTargets': TARGET_FIELDS[:]},
+            'capabilities': {'launchOperationEvidence': True, 'expectedTargets': TARGET_FIELDS[:],
+                             'vfsBatchVerification': True},
         }
         self.state = {'id': 'test-se-run', 'owned': [], 'launchIntents': {}, 'snapshots': [],
                       'testProfileName': self.profile, 'scenario': {}, 'restored': False,
@@ -246,7 +247,7 @@ class SELaunchBindingTests(unittest.TestCase):
         stages = [route for route in self.calls if route.startswith('passive-') or route == 'run']
         self.assertEqual(stages, ['passive-prepare', 'passive-verify', 'run'])
 
-    def test_staged_destination_drift_after_mo2_start_refuses_skse(self):
+    def stage_provider(self):
         overwrite = self.session.dir / 'overwrite'
         target = overwrite / 'SKSE/Plugins/Provider.dll'
         target.parent.mkdir(parents=True)
@@ -256,7 +257,11 @@ class SELaunchBindingTests(unittest.TestCase):
             'destination': 'SKSE/Plugins/Provider.dll', 'sha256': pin,
         }])
         self.state['stagedPlugins'] = [{'destination': str(target.resolve()), 'sha256': pin}]
+        self.state['testProfile'] = str(Path(self.configuration['profiles']) / self.profile)
+        return target
 
+    def test_staged_destination_drift_after_mo2_start_refuses_skse(self):
+        target = self.stage_provider()
         def request(port, route, *args, **kwargs):
             if route == 'session':
                 target.write_bytes(b'mutated while MO2 was starting')
@@ -268,6 +273,62 @@ class SELaunchBindingTests(unittest.TestCase):
         self.assertIn('session', self.calls)
         self.assertNotIn('run', self.calls)
         self.assertNotIn('seSkseDispatch', self.state)
+
+    def vfs_response(self, target, *, winner):
+        pin = self.configuration['staged_plugins'][0]
+        path = pin['destination']
+        profile = {'serverBootId': self.boot, 'instanceId': self.instance, 'profile': self.profile,
+                   'profilePath': self.state['testProfile'], 'modCount': 2, 'modOrderSha256': 'a' * 64,
+                   'pluginCount': 1, 'pluginOrderSha256': 'b' * 64,
+                   'bridgeMutation': {'generation': 0, 'active': False}}
+        reply = {'profile': self.profile, 'count': 1, 'complete': True,
+                 'snapshot': {'state': 'no-observed-divergence', 'mappingRechecked': True, 'nativeAtomic': False,
+                              'diskAtomic': False, 'externalWritersTracked': False,
+                              'unobservedIntermediateChangesPossible': True,
+                              'observations': {'before': profile, 'after': copy.deepcopy(profile)}},
+                 'files': [{'path': path, 'status': 'verified', 'winner': 'Resolved', 'origins': ['Resolved'],
+                            'archive': None, 'real': str(winner), 'sha256': pin['sha256']}]}
+
+        def request(port, route, body=None, *, token=None, timeout=12):
+            if route == 'vfs/verify':
+                self.calls.append(route)
+                self.assertEqual(body, {'paths': [path], 'expectedServerBootId': self.boot,
+                                        'expectedInstance': self.instance, 'expectedProfile': self.profile})
+                self.assertEqual(token, 'test-token')
+                self.assertGreater(timeout, 0)
+                self.assertTrue(target.is_file())
+                return reply
+            if route == 'run':
+                persisted = json.loads((self.session.dir / 'state.json').read_bytes())
+                proof = persisted['seSkseDispatch']['prelaunchVfs']
+                self.assertEqual(proof['observation']['files'][0]['real'], str(winner))
+                self.assertEqual(proof['operationId'], body['operationId'])
+                self.assertIs(persisted['seSkseDispatch']['prelaunchVfsRequired'], True)
+            return self.request(port, route, body, token=token, timeout=timeout)
+        return request
+
+    def test_staged_dll_winner_is_verified_and_persisted_before_skse(self):
+        target = self.stage_provider()
+        with patch.object(runner, 'request', side_effect=self.vfs_response(target, winner=target)):
+            self.session.launch()
+        self.assertEqual(self.calls.count('vfs/verify'), 1)
+        self.assertEqual(self.calls.count('run'), 1)
+        self.assertLess(self.calls.index('vfs/verify'), self.calls.index('run'))
+        self.assertEqual(self.state['seSkseDispatch']['prelaunchVfs']['schemaVersion'], 1)
+
+    def test_same_byte_vfs_file_from_a_different_winner_stops_skse(self):
+        target = self.stage_provider()
+        other = self.session.dir / 'other' / target.name
+        other.parent.mkdir()
+        other.write_bytes(target.read_bytes())
+        with patch.object(runner, 'request', side_effect=self.vfs_response(target, winner=other)), \
+             self.assertRaisesRegex(runner.Blocked, 'physical winner'):
+            self.session.launch()
+        self.assertEqual(self.calls.count('vfs/verify'), 1)
+        self.assertNotIn('run', self.calls)
+        dispatch = self.state['seSkseDispatch']
+        self.assertEqual((dispatch['outcome'], dispatch['predispatchRefusal']), ('not-sent', 'bridge-vfs'))
+        self.assertNotIn('prelaunchVfs', dispatch)
 
     def test_tool_based_quit_is_skipped_until_devbench_is_attached(self):
         from skyrim_autotest import game_shutdown, menu_shutdown

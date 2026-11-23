@@ -11,6 +11,29 @@ from .save_archive import _kind, _lifecycle, _one, _restart_for_game, _tool
 from .scenarios import json_equal
 
 
+def _vfs_checks(scoped, state, dispatch, target, target_line, launch_line, expires_at):
+    checked = [(line, row) for line, row in scoped if row['kind'] == 'skse-predispatch-vfs-verified']
+    required = dispatch.get('prelaunchVfsRequired') is True
+    if not required and 'prelaunchVfs' not in dispatch and not checked:
+        return {}
+
+    from .launch_vfs import require_proof
+
+    check_line, check = _one(checked, lambda _: True, 'predispatch Bridge VFS winner check')
+    proof = dispatch.get('prelaunchVfs')
+    _require(required and target_line is not None and target_line < check_line < launch_line
+             and type(proof) is dict and all(json_equal(check.get(key), value) for key, value in proof.items()),
+             'Archived predispatch Bridge VFS winner check differs from the replacement launch')
+    try:
+        require_proof(proof, state=state, target=target)
+    except ValueError as error:
+        raise ValueError('Archived predispatch Bridge VFS proof differs from its frozen launch plan') from error
+    _require(dispatch['at'] <= proof['observedAt'] < expires_at,
+             'Archived predispatch Bridge VFS observation is outside the replacement launch window')
+    return {'prelaunchVfs': {'line': check_line, 'planSha256': proof['planSha256'],
+                             'fileCount': len(proof['entries'])}}
+
+
 def _bridge(scoped, state, history, before, game, stop, intent):
     reserved_line, reserved = _one(scoped, _kind('owned-game-restart-dispatch-reserved'), 'restart reservation')
     launch_line, launch = _one(scoped, _kind('owned-game-restart-launch'), 'replacement Bridge launch reply')
@@ -28,7 +51,8 @@ def _bridge(scoped, state, history, before, game, stop, intent):
     context = lineage['context']
     boot = context['serverBootId']
     config = launch_lineage._configuration(state)
-    reservation = {key: value for key, value in dispatch.items() if key not in ('operationRecordId', 'prelaunchTarget')}
+    reservation = {key: value for key, value in dispatch.items()
+                   if key not in ('operationRecordId', 'prelaunchTarget', 'prelaunchVfs')}
     _require(stop < exit_line < reserved_line < launch_line < record_line < admit_line < intent
              and json_equal(exit_call['args'], {'action': 'exec', 'command': 'qqq'})
              and dispatch['outcome'] in ('response-observed', 'operation-readback')
@@ -52,10 +76,11 @@ def _bridge(scoped, state, history, before, game, stop, intent):
              and json_equal(admitted.get('proof'), proof) and json_equal(proof['game'], game),
              'Restart exit, dispatch reservation and replacement process journal do not agree')
     checked = [(line, row) for line, row in scoped if row['kind'] == 'skse-predispatch-bridge-verified']
+    target_line, target = None, None
     if reservation.get('prelaunchTargetRequired') is True or 'prelaunchTarget' in dispatch or checked:
-        check_line, check = _one(checked, lambda _: True, 'predispatch Bridge target check')
-        target = dispatch['prelaunchTarget']
-        _require(reserved_line < check_line < launch_line and isinstance(target, dict)
+        target_line, check = _one(checked, lambda _: True, 'predispatch Bridge target check')
+        target = dispatch.get('prelaunchTarget')
+        _require(reserved_line < target_line < launch_line and isinstance(target, dict)
                  and all(json_equal(check.get(key), value) for key, value in target.items())
                  and target.get('context') == context and target.get('manager') == lineage['manager']
                  and target.get('operationId') == correlation['operationId'] and target.get('runId') == state['id']
@@ -65,6 +90,7 @@ def _bridge(scoped, state, history, before, game, stop, intent):
                  and isinstance(target.get('bridgeVersion'), str) and bool(target['bridgeVersion'])
                  and target['bridgeVersion'] == context.get('bridgeVersion', target['bridgeVersion']),
                  'Archived predispatch Bridge target check differs from the replacement launch')
+    vfs = _vfs_checks(scoped, state, dispatch, target, target_line, launch_line, history['expiresAt'])
     operation = lineage['operation']
     _require(operation == {key: receipt[key] for key in ('callerRunId', 'operationId', 'operationRecordId')}
              and all(operation[key] == correlation[key] for key in ('callerRunId', 'operationId'))
@@ -97,7 +123,7 @@ def _bridge(scoped, state, history, before, game, stop, intent):
                                   TARGETS[config['edition']]['executable'])
     return admit_line, {'stopLine': stop, 'dispatchReservationLine': reserved_line, 'bridgeReplyLine': launch_line,
                         'certificateLine': admit_line, 'operationId': operation['operationId'],
-                        'oldGameExitFileTime': game_exit, 'loader': lineage['loader'], 'game': game}
+                        'oldGameExitFileTime': game_exit, 'loader': lineage['loader'], 'game': game, **vfs}
 
 
 def _startup(scoped, state, history, baseline, admitted, target):

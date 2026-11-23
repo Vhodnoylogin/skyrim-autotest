@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from . import launch_lineage
+from . import bridge_vfs, launch_lineage, launch_vfs
 from .editions import TARGETS
 
 
@@ -212,8 +212,9 @@ def _refresh_target(state, original, token, reservation, deadline, *, request, n
         actual = launch_lineage.verify_context(state, {'session': reply, 'ping': ping}, manager, native=native)
         if actual != (cfg, expected) or launch_lineage.require_dispatch_capabilities(reply) != version:
             raise Refused('Bridge boot, instance or profile changed before SKSE dispatch')
-    return {'runId': state['id'], 'bridgePort': port, 'manager': dict(manager), 'context': expected,
-            'bridgeVersion': version, 'operationId': reservation['operationId'], 'observedAt': time.time()}
+    proof = {'runId': state['id'], 'bridgePort': port, 'manager': dict(manager), 'context': expected,
+             'bridgeVersion': version, 'operationId': reservation['operationId'], 'observedAt': time.time()}
+    return proof, (before.get('capabilities'), after.get('capabilities'))
 
 
 def _authorize_send(session, original, token, reservation, deadline, *, request, native, room_check):
@@ -222,24 +223,30 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
         _, dispatch = _reserved_dispatch(state, reservation)
         if dispatch.get('outcome') != 'unknown' or 'prelaunchTarget' in dispatch:
             raise Refused('Bridge launch authorization already used or closed; never replay')
-    proof, room, reason = None, None, None
+    proof, vfs, room, reason = None, None, None, None
     gate = 'ownership'
     try:
         if state.get('phase', '').startswith('stop-and-restore'):
             raise Refused('Owned shutdown began before SKSE dispatch')
         gate = 'bridge-target'
-        proof = _refresh_target(state, original, token, reservation, deadline, request=request, native=native)
+        proof, capabilities = _refresh_target(state, original, token, reservation, deadline, request=request, native=native)
+        gate = 'bridge-vfs'
+        needs_vfs = launch_vfs.required(state['configuration'])
+        if needs_vfs != (dispatch.get('prelaunchVfsRequired') is True):
+            raise Refused('Staged DLL VFS requirement differs from the reserved SKSE operation')
+        if needs_vfs:
+            bridge_vfs.require_capability(capabilities[0])
+            vfs = launch_vfs.capture(state, proof, capabilities[1], token=token, deadline=deadline, request=request)
         if room_check is not None:
             gate = 'steamvr-room'
             room = room_check()
     except TRANSPORT_ERRORS as error:
-        proof = None
         reason = 'SKSE predispatch verification: ' + str(error)
     with session.lock:
         restart, current = _reserved_dispatch(state, reservation)
         if current is not dispatch or dispatch.get('outcome') != 'unknown' or 'prelaunchTarget' in dispatch:
             raise Refused('Durable SKSE dispatch changed during target verification')
-        if proof is not None:
+        if reason is None:
             try:
                 gate = 'ownership'
                 if state.get('phase', '').startswith('stop-and-restore'):
@@ -248,19 +255,23 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
                 _remaining(deadline)
             except Refused as error:
                 reason = str(error)
-                proof = None
-        if proof is None:
+        if reason is not None:
             dispatch.update(outcome='not-sent', reason=reason, predispatchRefusal=gate)
-        else:
+        if proof is not None:
             dispatch['prelaunchTarget'] = proof
-            if room is not None:
-                dispatch.update(dispatchRoomProof=room, dispatchRoomProofSha256=room['recordSha256'],
-                                dispatchRoomObservedAt=time.time())
+        if vfs is not None:
+            dispatch['prelaunchVfs'] = vfs
+        if room is not None:
+            dispatch.update(dispatchRoomProof=room, dispatchRoomProofSha256=room['recordSha256'],
+                            dispatchRoomObservedAt=time.time())
         _save_dispatch(session, restart, dispatch)
-    if proof is None:
+    if proof is not None:
+        session.log('skse-predispatch-bridge-verified', **proof)
+    if vfs is not None:
+        session.log('skse-predispatch-vfs-verified', **vfs)
+    if reason is not None:
         session.log('skse-predispatch-bridge-refused', operationId=reservation['operationId'], gate=gate, reason=reason)
         raise Refused(reason)
-    session.log('skse-predispatch-bridge-verified', **proof)
     return dispatch
 
 
@@ -281,6 +292,9 @@ def send_once(session, send, timeout, token, reservation, deadline, *, bridge, r
             cfg, context = launch_lineage.verify_context(state, bridge, reservation['manager'], native=native)
             if (state['id'] != proof['runId'] or cfg['bridgePort'] != proof['bridgePort'] or context != proof['context']):
                 raise Refused('Owned Bridge authority changed before SKSE transport')
+            gate = 'bridge-vfs'
+            if launch_vfs.required(state['configuration']) or dispatch.get('prelaunchVfsRequired') is True:
+                launch_vfs.require_proof(dispatch.get('prelaunchVfs'), state=state, target=proof)
             gate = 'deadline'
             bounded = min(timeout, _remaining(deadline))
         except TRANSPORT_ERRORS as error:

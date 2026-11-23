@@ -4,6 +4,7 @@ import json
 import unittest
 
 from skyrim_autotest.run_review import summarize
+from test_save_archive import staged_vfs_proof
 
 
 def inspect_abandonment_error():
@@ -117,6 +118,47 @@ class RunReviewTests(unittest.TestCase):
         startup = summarize(state, self.ledger)['processStartup']
         self.assertEqual(startup, {'seProcessBinding': None, 'skseDispatch': 'unknown', 'devbenchFrames': None,
                                    'devbenchFailedPolls': None, 'restorationDeferred': True, 'gameplayReady': False})
+
+    def test_vfs_projection_is_bound_to_dispatch_and_keeps_winner_paths_private(self):
+        self.ledger.touch()
+        for edition, scope in (('se', 'processStartup'), ('vr', 'vrStartup'), ('se', 'processRestarts')):
+            with self.subTest(edition=edition, scope=scope):
+                state = {'id': 'run', 'configuration': {'game_edition': edition},
+                         'testProfile': r'C:\PrivateVfsProfileRoot\Autotest-run'}
+                context = {'profile': 'Autotest-run', 'profilesPath': r'C:\PrivateVfsProfileRoot',
+                           'serverBootId': 'boot-fixture', 'instanceId': 'instance-fixture'}
+                target = {'runId': state['id'], 'operationId': 'reserved-op', 'bridgePort': 9876,
+                          'observedAt': 100.0, 'context': context}
+                proof = staged_vfs_proof(state, target)
+                dispatch = {'outcome': 'response-observed', 'correlation': {'callerRunId': state['id'],
+                             'operationId': target['operationId']}, 'prelaunchTarget': target,
+                            'prelaunchVfsRequired': True, 'prelaunchVfs': proof}
+                if scope == 'processRestarts':
+                    state['gameRestartHistory'] = [{'ordinal': 1, 'stage': 'loading', 'skseDispatch': dispatch}]
+                else:
+                    state[edition + 'SkseDispatch'] = dispatch
+
+                def startup():
+                    review = summarize(state, self.ledger)
+                    self.assertNotIn('privatevfs', json.dumps(review).lower())
+                    return review[scope][0] if scope == 'processRestarts' else review[scope]
+
+                accepted = startup()
+                self.assertTrue(accepted['bridgeVfsRequired'])
+                self.assertTrue(accepted['bridgeVfsVerified'])
+                self.assertEqual(accepted['bridgeVfsFileCount'], 1)
+
+                dispatch['correlation']['operationId'] = 'other-reservation'
+                unbound = startup()
+                self.assertFalse(unbound['bridgeVfsVerified'])
+                self.assertNotIn('bridgeVfsFileCount', unbound)
+
+                dispatch.pop('prelaunchVfs')
+                dispatch.update(outcome='not-sent', predispatchRefusal='bridge-vfs', reason='PrivateVfs diagnostic')
+                refused = startup()
+                self.assertFalse(refused['bridgeVfsVerified'])
+                self.assertEqual(refused['skseDispatch'], 'not-sent')
+                self.assertEqual(refused['skseDispatchRefusal'], 'bridge-vfs')
 
     def test_profile_startup_projects_the_typed_refusal_into_both_reports(self):
         from skyrim_autotest.runner import Session

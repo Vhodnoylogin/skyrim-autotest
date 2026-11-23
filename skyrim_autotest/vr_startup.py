@@ -163,6 +163,8 @@ class Admission:
         return proof
 
     def dispatch(self, send, game_directory, *, correlation=None, verify_payload=None):
+        from . import launch_vfs
+
         state = self.session.state
         if 'vrSkseDispatch' in state or 'game' in state['launchIntents']:
             raise Refused('Registered Skyrim VR SKSE launch previously reserved; never replay')
@@ -174,6 +176,8 @@ class Admission:
         if correlation is not None:
             intent['correlation'] = correlation
             intent['prelaunchTargetRequired'] = True
+            if launch_vfs.required(state.get('configuration', {})):
+                intent['prelaunchVfsRequired'] = True
         state['vrSkseDispatch'] = intent
         state['launchIntents']['game'] = {'at': at, 'directory': str(game_directory)}
         self.session.save()

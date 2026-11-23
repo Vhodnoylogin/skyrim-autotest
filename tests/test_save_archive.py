@@ -1,5 +1,7 @@
+import copy
 import json
 from itertools import count
+import ntpath
 import os
 from pathlib import Path
 import shutil
@@ -9,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import game_restart, owned_saves, qualification_modules, restart_budget, runner, save_archive, scenarios
+from skyrim_autotest import game_restart, launch_vfs, owned_saves, qualification_modules, restart_budget, runner, save_archive, scenarios
 from skyrim_autotest.restart_budget import digest
 from skyrim_autotest.scenario_evidence import journal_context
 from test_vr_restart_binding import _RestartBindingFixture
@@ -217,6 +219,28 @@ def create_restart_archive(root, edition):
         return create_archive(root, edition, with_readback=True, restart_model=model)
     finally:
         model.doCleanups()
+
+
+def staged_vfs_proof(state, target):
+    """An offline original Bridge success for one staged DLL and its owned profile."""
+    destination, sha = 'SKSE/Plugins/ReplayOnly.dll', 'a' * 64
+    overwrite = r'C:\PrivateVfsBacking\Overwrite'
+    state['configuration'].update(overwrite=overwrite, staged_plugins=[{'destination': destination, 'sha256': sha}])
+    state['stagedPlugins'] = [{'destination': ntpath.join(overwrite, destination), 'sha256': sha}]
+    entries = launch_vfs.plan(state)
+    profile = target['context']
+    observation = {key: profile[key] for key in ('serverBootId', 'instanceId', 'profile')}
+    observation.update(profilePath=state['testProfile'], modCount=1, pluginCount=1, modOrderSha256='b' * 64,
+                       pluginOrderSha256='c' * 64, bridgeMutation={'generation': 2, 'active': False})
+    snapshot = {'state': 'no-observed-divergence', 'observations': {'before': observation, 'after': copy.deepcopy(observation)},
+                'nativeAtomic': False, 'diskAtomic': False, 'externalWritersTracked': False,
+                'unobservedIntermediateChangesPossible': True, 'mappingRechecked': True}
+    rows = [{**entry, 'winner': 'Overwrite', 'origins': ['Overwrite'], 'status': 'verified', 'archive': None}
+            for entry in entries]
+    return {'schemaVersion': 1, **{key: target[key] for key in ('runId', 'operationId', 'bridgePort', 'observedAt')},
+            'entries': entries, 'planSha256': digest(entries),
+            'observation': {'profile': profile['profile'], 'count': len(rows), 'complete': True,
+                            'snapshot': snapshot, 'files': rows}}
 
 
 class ArchiveTestCase(unittest.TestCase):
@@ -475,6 +499,24 @@ class RestartArchiveTests(ArchiveTestCase):
     def verify_restart(self):
         return save_archive.verify(self.directory, 'steps', 5, 6)
 
+    def add_original_vfs_check(self):
+        path = self.directory / 'state.json'
+        state = json.loads(path.read_bytes())
+        dispatch = state['gameRestartHistory'][0]['skseDispatch']
+        proof = staged_vfs_proof(state, dispatch['prelaunchTarget'])
+        dispatch.update(prelaunchVfsRequired=True, prelaunchVfs=proof)
+        runner.atomic_json(path, state)
+
+        def inject(rows):
+            reservation = next(row for row in rows if row['kind'] == 'owned-game-restart-dispatch-reserved')
+            reservation['dispatch']['prelaunchVfsRequired'] = True
+            position = next(i for i, row in enumerate(rows) if row['kind'] == 'skse-predispatch-bridge-verified')
+            target = rows[position]
+            rows.insert(position + 1, {'kind': 'skse-predispatch-vfs-verified', 'at': target['at'],
+                                       'scenarioStep': target['scenarioStep'], **proof})
+        self.mutate_journal(inject)
+        return proof
+
     def test_se_restart_retains_old_exit_new_menu_and_readback(self):
         proof = self.verify_restart()
         self.assertEqual(proof.get('status'), 'verified', proof)
@@ -514,6 +556,52 @@ class RestartArchiveTests(ArchiveTestCase):
         proof = self.verify_restart()
         self.assertEqual(proof['status'], 'unverified', proof)
         self.assertIn('predispatch Bridge target check', proof['reason'])
+
+    def test_restart_recovers_original_vfs_check_without_exposing_paths(self):
+        vfs = self.add_original_vfs_check()
+        proof = self.verify_restart()
+        self.assertEqual(proof['status'], 'verified', proof)
+        restart = proof['load']['restart']
+        vfs_line = next(line for line, row in enumerate(self.journal.read_text(encoding='utf-8').splitlines(), 1)
+                        if json.loads(row)['kind'] == 'skse-predispatch-vfs-verified')
+        self.assertEqual(restart['prelaunchVfs'], {'line': vfs_line, 'planSha256': vfs['planSha256'], 'fileCount': 1})
+        self.assertNotIn('privatevfsbacking', json.dumps(restart).lower())
+
+    def test_restart_rejects_missing_duplicate_or_late_vfs_journal_check(self):
+        self.add_original_vfs_check()
+        original = self.journal.read_bytes()
+
+        def relocate(rows, mode):
+            position = next(i for i, row in enumerate(rows) if row['kind'] == 'skse-predispatch-vfs-verified')
+            event = rows.pop(position)
+            if mode == 'duplicate':
+                rows[position:position] = [event, event]
+            elif mode == 'late':
+                position = next(i for i, row in enumerate(rows) if row['kind'] == 'owned-game-restart-launch')
+                rows.insert(position + 1, event)
+
+        for mode in ('missing', 'duplicate', 'late'):
+            with self.subTest(mode=mode):
+                self.journal.write_bytes(original)
+                self.mutate_journal(lambda rows: relocate(rows, mode))
+                proof = self.verify_restart()
+                self.assertEqual(proof['status'], 'unverified', proof)
+                self.assertIn('predispatch Bridge VFS winner check', proof['reason'])
+
+    def test_restart_revalidates_matching_state_and_journal_against_the_vfs_contract(self):
+        vfs = self.add_original_vfs_check()
+        path = self.directory / 'state.json'
+        state = json.loads(path.read_bytes())
+        vfs['observation']['files'][0]['real'] = r'D:\PrivateVfsCompetingWinner\ReplayOnly.dll'
+        state['gameRestartHistory'][0]['skseDispatch']['prelaunchVfs'] = vfs
+        runner.atomic_json(path, state)
+        self.mutate_journal(lambda rows: next(row for row in rows
+                            if row['kind'] == 'skse-predispatch-vfs-verified').update(vfs))
+
+        proof = self.verify_restart()
+        self.assertEqual(proof['status'], 'unverified', proof)
+        self.assertIn('differs from its frozen launch plan', proof['reason'])
+        self.assertNotIn('PrivateVfsCompetingWinner', proof['reason'])
 
     def test_replacement_stream_cannot_skip_earlier_world_events(self):
         def replace(rows):
