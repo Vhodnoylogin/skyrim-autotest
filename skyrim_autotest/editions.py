@@ -115,6 +115,8 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('SE UI New Game requires a cell and cannot substitute for a pinned save fixture')
     elif scenario.get('startMode') == 'new-game':
         raise ValueError('SE New Game UI is not qualified; use a declared cell or pinned save fixture')
+    from .se_fixture_plan import plan as plan_se_fixtures
+    return plan_se_fixtures(scenario)
 
 
 def validate_initial_world(scenario):

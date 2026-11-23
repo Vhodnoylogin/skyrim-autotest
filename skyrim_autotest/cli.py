@@ -104,10 +104,12 @@ def main(argv=None):
                 from .test_extension import prepare as prepare_extensions
                 validate(scenario)
                 edition = target(value)['edition']
-                validate_scenario(value, scenario, 'none' if edition == 'se' else 'file',
-                                  'devbench' if edition == 'se' else 'driver')
+                se_fixture_budget = validate_scenario(value, scenario, 'none' if edition == 'se' else 'file',
+                                                      'devbench' if edition == 'se' else 'driver')
                 validate_initial_world(scenario)
                 result.update(scenarioValid=True, reservedRestarts=plan(scenario)['maximum'])
+                if se_fixture_budget is not None:
+                    result['seFixtureBudget'] = se_fixture_budget
                 extensions, _ = prepare_extensions(value, scenario)
                 if extensions:
                     result['extensionSteps'] = len(extensions)

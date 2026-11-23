@@ -10,6 +10,33 @@ session, configured module pins, finite deadline and mask-checked measurements.
 It does not move startup handling into a mod scenario or qualify a platform by
 being syntactically accepted.
 
+For a flat-game scenario, `config-check --scenario <file>` also returns
+`seFixtureBudget`. It checks literal `se-gameplay` fixture and attack steps
+before startup. `maxFixtureTags` is8, shared by pickup and combat creation tags
+within **one fresh executor attempt**. Duplicate tags and a ninth creation are
+refused. Each controlled attack needs an earlier combat tag in the current
+world and `maxAttacksPerCombatTag` is1. A second declared attack on that tag
+cannot turn into a new attempt at an uncertain input.
+
+The report includes `plannedFixtureTags`, `remainingFixtureTags`,
+`plannedAttacks` and `unusedCurrentWorldCombatTags`. These are projections of
+the declared scenario, not current engine actors or proof of successful future
+actions. `unusedCurrentWorldCombatTags` contains only newly created combat
+tags that remain usable after the final declared world transition and have no
+planned attack. Owned save loads and game restarts invalidate old targets;
+they **never replenish the retained tag budget or permit a tag to be reused**.
+Saving alone does not invalidate a target. A new executor attempt has its own
+budget, independently of restart slots and launch authority.
+
+The ordinary full SE qualification declares one pickup fixture, one combat
+fixture and one attack:2tags,1attack and6remaining creation slots. Its save load
+invalidates both old tags, so no unused current-world combat tag remains.
+Independent plugin/NPC fixture APIs have separate ledgers and are not counted
+as controlled SE combat targets. The optional interactive phase follows the
+declarative scenario; its future commands are outside this projected report.
+`review-plan` reviews declared behavior coverage and time, so use this concrete
+scenario/configuration check alongside that planning advice.
+
 Typed native return checks use a separate assertion, for example
 `{"path":"returned","type":"string[]"}` or type `boolean`/`number`. Arrays
 validate every element; booleans never coerce strings/numbers, and `number`
