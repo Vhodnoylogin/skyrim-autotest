@@ -165,7 +165,7 @@ class SEPhotographyTests(unittest.TestCase):
                  'seReadback': deepcopy(self.policy)}
         configuration = {'game_edition': 'se', 'photography': photo}
         step = {'tool': 'platform', 'args': {'operation': 'object.perform',
-                                           'request': {'action': 'capture_fixture_photo'}}}
+                                           'request': {'action': 'capture_fixture_photo', 'photoId': 'baseline'}}}
         photography.configuration(photo, 'se')
         editions.validate_scenario(configuration, {'steps': [step]}, 'none', 'devbench')
         port = {'tool': 'photography_readback'}

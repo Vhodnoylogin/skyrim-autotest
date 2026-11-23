@@ -55,14 +55,14 @@ def png(width,height,pixels):
 
 def write(session):
     from .runner import atomic_json,sha
-    from .photography import name
+    from .photography import fixture_requests, name
     s=session.state['photography'];planned=[];group=None;scenario=session.dir/'scenario.json'
     if scenario.is_file():
         expected=session.state.get('scenarioHash')
         if expected and sha(scenario)!=expected:raise ValueError('Frozen scenario changed before photography indexing')
-        for step in json.loads(scenario.read_text(encoding='utf-8-sig')).get('steps',[]):
-            args=step.get('args',{});request=args.get('request',{})
-            if step.get('tool')!='platform':continue
+        declaration = json.loads(scenario.read_text(encoding='utf-8-sig'))
+        steps = [*declaration.get('steps', []), *declaration.get('postSteps', [])]
+        for request in fixture_requests(steps):
             if request.get('action')=='frame_fixture_actor':group=request['framing']['comparisonGroup']
             if request.get('action')=='capture_fixture_photo':planned.append({'id':name(request['photoId']),'group':group})
     if not planned:planned=[{'id':name(k),'group':v.get('group')} for k,v in s['photos'].items()]

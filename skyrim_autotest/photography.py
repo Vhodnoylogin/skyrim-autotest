@@ -44,21 +44,41 @@ def readback_steps(steps):
     return operations
 
 
-def validate_edition(edition, steps, config):
+def fixture_requests(steps):
     for step in steps:
-        if step.get('tool') != 'platform':
-            continue
-        framing = step.get('args', {}).get('request', {}).get('framing', {})
+        args = step.get('args', {})
+        request = args.get('request', {})
+        if (step.get('tool') == 'platform' and args.get('operation') == 'object.perform'
+                and request.get('action') in ACTIONS):
+            yield request
+
+
+def validate_edition(edition, steps, config):
+    ids = []
+    for request in fixture_requests(steps):
+        framing = request.get('framing', {})
         if isinstance(framing, dict) and framing.get('targetRegion') == photography_region.TARGET:
             photography_region.require_policy(framing['region'], config.get('seReadback') if edition == 'se' else None)
-    if edition == 'vr':
-        return
-    operations = readback_steps(steps)
-    if 'photography_readback' in operations or (operations and 'seReadback' not in config):
-        require_readback_edition(edition)
-    if ('capture_fixture_photo' in operations
-            and ('capture' not in config['seReadback'] or 'captureProvider' not in config)):
-        raise ValueError('SE fixture photography requires a pinned original capture provider')
+        if request['action'] == 'capture_fixture_photo':
+            ids.append(request.get('photoId'))
+    if edition == 'se':
+        operations = readback_steps(steps)
+        if 'photography_readback' in operations or (operations and 'seReadback' not in config):
+            require_readback_edition(edition)
+        if ids and ('capture' not in config['seReadback'] or 'captureProvider' not in config):
+            raise ValueError('SE fixture photography requires a pinned original capture provider')
+    if ids:
+        limit = config.get('maximumPhotos')
+        if type(limit) is not int or not 1 <= limit <= 32:
+            raise ValueError('Declared fixture photos require photography.maximumPhotos in 1..32')
+        seen = set()
+        for value in ids:
+            identifier = name(value)
+            if identifier in seen:
+                raise ValueError(f'Duplicate declared fixture photoId {identifier!r}')
+            seen.add(identifier)
+        if len(ids) > limit:
+            raise ValueError(f'Planned fixture photos ({len(ids)}) exceed photography.maximumPhotos ({limit})')
 
 
 def name(value):

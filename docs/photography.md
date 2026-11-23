@@ -30,6 +30,13 @@ Operator configuration, outside Git:
 }
 ```
 
+`maximumPhotos` caps the declared fixture capture steps for a whole run.
+`config-check` and run admission require a unique literal `photoId` for
+each `capture_fixture_photo`, including VR probe `postSteps`. A save,
+load or camera restore does not reset the limit. Ordinary DevBench and
+assisted screenshots use their own capture paths. The photo index
+includes the declared probe post-steps alongside regular scenario steps.
+
 Replace the capture key with an actually registered provider discovered using
 `capture {"kind":"extensions"}`. Pin its installed DLL/configuration separately
 in the operator's qualification evidence. An example string is not provider

@@ -94,6 +94,53 @@ class EditionTests(unittest.TestCase):
                     runner.run('Source', scenario_path)
                 recover.assert_not_called()
 
+    def test_config_check_and_run_enforce_the_declared_photo_budget_in_both_editions(self):
+        from tests.test_se_photography import policy_fixture
+
+        def shot(photo_id):
+            request = {'action': 'capture_fixture_photo', 'actor': {'referenceTag': 'npc'}, 'photoId': photo_id,
+                       'format': 'png', 'minimumWidthPixels': 640, 'minimumHeightPixels': 480,
+                       'configuration': {}, 'requireActualMetadata': True, 'settleSeconds': 0,
+                       'qualityPolicy': 'original-render-no-upscale'}
+            return {'name': 'Capture ' + photo_id, 'tool': 'platform',
+                    'args': {'operation': 'object.perform', 'request': request},
+                    'assert': [{'path': 'photo.saved', 'equals': True}]}
+
+        for edition in ('se', 'vr'):
+            value = config.template(edition)
+            value.update({key: str(self.root / key) for key in config.REQUIRED})
+            photo = {'captureProvider': 'synthetic', 'distanceGameUnits': 800}
+            if edition == 'se':
+                photo['seReadback'] = policy_fixture()
+            for ids, limit, reason in (
+                    (('first', 'second'), 1, 'Planned fixture photos (2) exceed photography.maximumPhotos (1)'),
+                    (('first', 'first'), 2, "Duplicate declared fixture photoId 'first'"),
+                    (('first', 'second'), 2, None)):
+                with self.subTest(edition=edition, ids=ids, limit=limit), patch.object(runner, 'recover') as recover:
+                    value['photography'] = dict(photo, maximumPhotos=limit)
+                    # The ordinary DevBench capture is separate from the fixture photo budget.
+                    steps = [{'name': 'Diagnostic capture', 'tool': 'capture',
+                              'args': {'kind': 'native'}, 'observe': True}, *[shot(photo_id) for photo_id in ids]]
+                    scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': steps}
+                    if edition == 'vr':
+                        scenario = dict(scenario, kind='vr-hand-probe', steps=[], postSteps=steps)
+                    config_path, scenario_path = self.root / 'operator.json', self.root / 'scenario.json'
+                    config_path.write_text(json.dumps(value), encoding='utf-8')
+                    scenario_path.write_text(json.dumps(scenario), encoding='utf-8')
+                    with contextlib.redirect_stdout(io.StringIO()) as output:
+                        code = cli.main(['--config', str(config_path), 'config-check', '--scenario', str(scenario_path)])
+                    verdict = json.loads(output.getvalue())
+                    if reason is None:
+                        self.assertEqual(code, 0, verdict)
+                        self.assertTrue(verdict['scenarioValid'])
+                    else:
+                        self.assertEqual(code, 2, verdict)
+                        self.assertEqual(verdict['reason'], reason)
+                        with self.assertRaises(ValueError) as refusal:
+                            runner.run('Source', scenario_path)
+                        self.assertEqual(str(refusal.exception), reason)
+                    recover.assert_not_called()
+
     def test_offline_edition_rejects_flat_gameplay_and_diagnostic_mobility_backend(self):
         vr = config.template('vr')
         move = {'tool':'platform', 'args':{'operation':'input.perform', 'request':{'domain':'se-gameplay'}}}

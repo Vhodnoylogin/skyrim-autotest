@@ -97,6 +97,8 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('Native14 scenario reads require the VR target')
         from .native14_live import configuration as native14_policy
         native14_policy(configuration.get('native14_live'))
+    from .photography import validate_edition as validate_photography
+    validate_photography(edition, steps, configuration.get('photography', {}))
     if edition != 'se':
         return
     if (scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe') or
@@ -108,8 +110,6 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
     if any(s.get('tool') == 'platform' and s.get('args', {}).get('operation') == 'controller.perform'
            for s in scenario.get('steps', [])):
         raise ValueError('Physical VR controller operations cannot run against Skyrim SE')
-    from .photography import validate_edition as validate_photography
-    validate_photography(edition, steps, configuration.get('photography', {}))
     if configuration.get('se_new_game_ui'):
         if not scenario.get('cell') or scenario.get('fixture'):
             raise ValueError('SE UI New Game requires a cell and cannot substitute for a pinned save fixture')

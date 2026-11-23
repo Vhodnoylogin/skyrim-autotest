@@ -486,13 +486,21 @@ class PhotographyTests(unittest.TestCase):
     def test_index_includes_unrun_plans_and_derivative_preview(self):
         from skyrim_autotest import photo_index
         import json
-        steps=[{'tool':'platform','args':{'request':{'action':'frame_fixture_actor','framing':{'comparisonGroup':'pair'}}}},
-               *[{'tool':'platform','args':{'request':{'action':'capture_fixture_photo','photoId':v}}} for v in ('baseline','changed')]]
-        file=self.b.s.dir/'scenario.json';file.write_text(json.dumps({'steps':steps}),encoding='utf-8')
-        self.b.s.state['scenarioHash']=hashlib.sha256(file.read_bytes()).hexdigest()
-        p.photo(self.b,self.req);index=photo_index.write(self.b.s)
-        self.assertEqual([s['status'] for s in index['shots']],['verified','not_run'])
-        self.assertEqual(len(index['pairs']),1);self.assertTrue(index['contactSheet']['derivedPreview'])
+        requests = [{'action': 'frame_fixture_actor', 'framing': {'comparisonGroup': 'pair'}},
+                    *[{'action': 'capture_fixture_photo', 'photoId': name} for name in ('baseline', 'changed')]]
+        steps = [{'tool': 'platform', 'args': {'operation': 'object.perform', 'request': request}}
+                 for request in requests]
+        file = self.b.s.dir / 'scenario.json'
+        p.photo(self.b, self.req)
+        scenarios = ({'steps': steps}, {'kind': 'vr-hand-probe', 'steps': [], 'postSteps': steps})
+        for scenario in scenarios:
+            with self.subTest(kind=scenario.get('kind')):
+                file.write_text(json.dumps(scenario), encoding='utf-8')
+                self.b.s.state['scenarioHash'] = hashlib.sha256(file.read_bytes()).hexdigest()
+                index = photo_index.write(self.b.s)
+                self.assertEqual([shot['status'] for shot in index['shots']], ['verified', 'not_run'])
+                self.assertEqual(len(index['pairs']), 1)
+                self.assertTrue(index['contactSheet']['derivedPreview'])
         file.write_text('{}',encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'scenario changed'):photo_index.write(self.b.s)
 
