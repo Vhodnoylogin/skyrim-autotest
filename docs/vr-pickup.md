@@ -42,6 +42,18 @@ The owned game must report the actual direct primary binding before any
 controller input begins. The old trackpad jump diagnostic is skipped because
 its pulse overlaps the activation fixture.
 
+The full-cycle stock scenario requires the loaded Vive-secondary trackpad
+click for `Teleport Or Activate`. The direct scenario requires the loaded
+Vive-primary trackpad click for `Activate`. Both checks run before controller
+input and at the pickup boundary. The archive verifier also checks the
+selected binding against the original native observation. This confirms the
+activation route used in the run. A loaded mapping does not identify the bytes
+of the winning control-map file.
+
+Native input observation compares the buttons and all five analog axis pairs
+on both controllers to the intended frame. A release is neutral only when
+the axes have also returned within the same observation tolerance.
+
 ## Acceptance
 
 Preserve the before-press native reference, base, runtime handle and world

@@ -103,6 +103,8 @@ def binding_identity(binding):
 
 
 def input_matches(observed, expected, role):
+    if role not in ('left', 'right'):
+        return False
     for hand in ('left', 'right'):
         device = observed.get(hand) if type(observed) is dict else None
         actual = device.get('controller') if type(device) is dict and device.get('valid') is True else None
@@ -111,12 +113,14 @@ def input_matches(observed, expected, role):
                 or actual['pressed'] != command['pressed'] or type(actual.get('touched')) is not int
                 or actual['touched'] != command['touched']):
             return False
-        if hand == role and command['pressed'] == 1 << 32:
-            axes = actual.get('axes')
-            if (type(axes) is not list or not axes or type(axes[0]) is not list or len(axes[0]) != 2
-                    or any(type(v) not in (float, int) or not math.isfinite(v) for v in axes[0])
-                    or math.dist(axes[0], command['axes'][0]) > .04):
-                return False
+        axes = actual.get('axes')
+        wanted_axes = command['axes']
+        if (type(axes) is not list or len(axes) != len(wanted_axes)
+                or any(type(pair) is not list or len(pair) != 2
+                       or any(type(value) not in (float, int) or not math.isfinite(value) for value in pair)
+                       or math.dist(pair, wanted) > .04
+                       for pair, wanted in zip(axes, wanted_axes, strict=True))):
+            return False
     return True
 
 

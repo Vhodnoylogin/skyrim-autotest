@@ -77,10 +77,11 @@ def native_sample(sample, pos):
             'units': 'skyrim_engine_units', 'ok': True, 'refs': [actor(PLAYER, '0x00000007', 19, pos)]}
 
 
-def pickup_sample(sample, present):
+def pickup_sample(sample, present, *, stock=False):
     raw = native_sample(sample, [15, 1, 4])
     item = actor(ITEM, BASE, 23, [13, 1, 3])
     raw['refs'].append(item if present else {'status': 'unavailable', 'form': ITEM, 'reason': 'Reference not resolved'})
+    device, event = ('viveSecondary', 'Teleport Or Activate') if stock else ('vivePrimary', 'Activate')
     raw['vrPicking'] = {
         'phase': 'skse_main_thread_task', 'space': 'world', 'units': 'skyrim_engine_units', 'status': 'available',
         'devices': {'right': {'targetStatus': 'available' if present else 'none',
@@ -88,7 +89,7 @@ def pickup_sample(sample, present):
         'nodes': {role: {'status': 'available', 'world': {'translation': [offset, 0, 0]}}
                   for role, offset in (('primaryAim', 20), ('rightWand', 21), ('leftWand', -20))},
         'gameplayBindings': {'status': 'available', 'context': 'gameplay',
-                             'devices': {'vivePrimary': {'Activate': [{'key': 32, 'modifier': 0, 'linked': False}]}}},
+                             'devices': {device: {event: [{'key': 32, 'modifier': 0, 'linked': False}]}}},
     }
     return {'raw': raw, 'world': deepcopy(WORLD), 'itemHandle': 23, 'playerHandle': 19, 'itemInWorld': present,
             'sessionId': '40-observer', 'loadGeneration': 3, 'sampleId': sample, 'cell': int(CELL, 16),
@@ -173,7 +174,7 @@ class QualificationVRTests(unittest.TestCase):
     def observe(self, native):
         self.tool('input', INPUT, {'source': 'physical_openvr', 'frame': native})
 
-    def prepare(self):
+    def prepare(self, *, stock=False):
         plain, moved = frame(), frame(move=True)
         self.phase('qualify-vr-grip-observer')
         self.tool('inspect', vr_grip_observation.REGISTRY, deepcopy(REGISTRY))
@@ -202,29 +203,32 @@ class QualificationVRTests(unittest.TestCase):
             'worldSamples': [first, last], 'driverInput': drive, 'driverDuring': deepcopy(drive), 'driverNeutral': neutral,
         })
         self.phase('mobility-vanilla-pickup')
-        selected, after = pickup_sample(4, True), pickup_sample(5, False)
+        selected, after = pickup_sample(4, True, stock=stock), pickup_sample(5, False, stock=stock)
         self.native_pick = {'kind': 'world_observer', 'refs': [PLAYER, ITEM]}
         binding = mobility_probe.vive_activation(selected['raw'])
         self.state['vrPickupIntent'] = {'reference': ITEM, 'runtimeHandle': 23, 'sampleId': 4,
                                         'selectionRole': 'right', 'binding': binding,
                                         'beforeItems': 0, 'dispatchAttempted': True}
         activate, release = publication(6, 22_000, False), publication(7, 22_300, True)
-        right = frame('right', 32)
+        settings = {'bActivateWithBothWands:VRInput': False,
+                    'fDeadzonePercent:VRInput': .1, 'fThumbstickTeleportActivateZone:VRInput': .5}
+        trackpad = mobility_probe.activation_trackpad(binding, settings)
+        pressed = frame(binding['role'], 32, axis=trackpad)
         self.tool('papyrus', COUNT, {'returned': 0})
         self.tool('inspect', self.native_pick, selected['raw'])
-        self.driver('publish', activate, right)
-        self.observe(right)
+        self.driver('publish', activate, pressed)
+        self.observe(pressed)
         self.driver('release', release, plain)
         self.observe(plain)
         self.tool('papyrus', COUNT, {'returned': 1})
         self.tool('inspect', self.native_pick, after['raw'])
-        events = [{'kind': 'input', 'eventType': 'button', 'userEvent': 'Activate',
-                   'device': 'vivePrimary', 'idCode': 32, 'state': name, 'seq': seq, 'tMs': seq * 30}
+        events = [{'kind': 'input', 'eventType': 'button', 'userEvent': binding['event'],
+                   'device': binding['device'], 'idCode': 32, 'state': name, 'seq': seq, 'tMs': seq * 30}
                   for seq, name in enumerate(('down', 'held', 'up'), 1)]
         value = {'meta': {'correlationId': RUN, 'format': 'devbench-recording-3', 'vr': True},
                  'activityEvents': events}
         path = self.directory / 'evidence' / 'pickup-input-recording.json'
-        path.parent.mkdir()
+        path.parent.mkdir(exist_ok=True)
         data = json.dumps(value).encode()
         path.write_bytes(data)
         self.rows.append({'kind': 'pickup-input-activity-collected', 'path': str(path),
@@ -232,8 +236,8 @@ class QualificationVRTests(unittest.TestCase):
                           'meta': value['meta'], 'inputEvents': events})
         self.pickup = self.check('vanilla physical inventory pickup', {
             'reference': ITEM, 'beforeCount': 0, 'afterCount': 1, 'effectObserved': True, 'binding': binding,
-            'settings': {'bActivateWithBothWands:VRInput': False}, 'requestedTrackpad': [0, 0],
-            'physicalPressObserved': True, 'physicalReleaseObserved': True, 'observedPress': right,
+            'settings': settings, 'requestedTrackpad': trackpad,
+            'physicalPressObserved': True, 'physicalReleaseObserved': True, 'observedPress': pressed,
             'observedRelease': plain, 'selectionBeforePress': selected, 'observationAfterPress': after,
             'driverInput': activate, 'driverNeutral': release, 'engineInputBus': vr_pickup.input_edges(value, binding),
         })
@@ -301,6 +305,23 @@ class QualificationVRTests(unittest.TestCase):
             self.assertEqual(row['handWorldPosition'], sample['raw']['nodes'][0]['world']['translation'])
             self.assertEqual(row['referenceSceneOrigin'], sample['raw']['refs'][1]['sceneTransform']['translation'])
             self.assertEqual(row['handToSceneOriginGameUnits'], sample['handToSceneOriginGameUnits'])
+
+    def test_stock_and_direct_archives_cannot_be_qualified_under_the_other_mode(self):
+        self.scenario.pop('pickupBindingMode')
+        with self.assertRaisesRegex(ValueError, 'stock Vive-secondary'):
+            self.verify()
+
+        self.rows.clear()
+        self.state['checks'].clear()
+        self.state.pop('vrGripGeometry')
+        self.prepare(stock=True)
+        proof = self.verify()
+        self.assertEqual(proof['pickup']['event'], 'Teleport Or Activate')
+        self.assertEqual(proof['pickup']['role'], 'left')
+        self.assertEqual(proof['pickup']['inventory'], [0, 1])
+        self.scenario['pickupBindingMode'] = 'direct-vive-primary'
+        with self.assertRaisesRegex(ValueError, 'direct Vive-primary'):
+            self.verify()
 
     def geometry_row(self, stage):
         sample = self.state['vrGripGeometry'][stage]

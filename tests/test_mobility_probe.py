@@ -2,7 +2,7 @@ import copy
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import bootstrap, mobility_probe, scenarios
+from skyrim_autotest import bootstrap, mobility_probe, qualification_run, scenarios
 from skyrim_autotest.runner import Blocked
 
 
@@ -132,6 +132,28 @@ class MobilityProbeTests(unittest.TestCase):
         with self.assertRaises(AssertionError):mobility_probe.vive_activation(sample)
         picking['nodes']['leftWand']['world']['translation']=[14.7,10,84]
         with self.assertRaisesRegex(AssertionError,'identity unavailable'):mobility_probe.vive_activation(sample)
+
+    def test_full_probe_refuses_a_swapped_mapping_before_any_controller_input(self):
+        for direct in (False, True):
+            scenario = qualification_run.packaged_scenario('vr', direct_vive=direct)
+            sample = self.vr_sample()
+            picking = sample['vrPicking']
+            picking['nodes'].update({'rightWand': {'status': 'available', 'world': {'translation': [14.7, 10, 84]}},
+                                     'leftWand': {'status': 'available', 'world': {'translation': [-14.7, 10, 84]}}})
+            device, event = (('viveSecondary', 'Teleport Or Activate') if direct else ('vivePrimary', 'Activate'))
+            picking['gameplayBindings'] = {'status': 'available', 'context': 'gameplay', 'devices': {
+                device: {event: [{'key': 32, 'modifier': 0, 'linked': False}]}}}
+            session = Mock()
+            session.state = {'inputBackend': 'driver', 'driverBackend': 'file'}
+            session.tool.side_effect = [{}, sample]
+            expected = 'direct Vive-primary' if direct else 'stock Vive-secondary'
+            with (self.subTest(direct=direct), patch.object(mobility_probe.vr_probe, 'require_probe_world'),
+                  patch('skyrim_autotest.api_contract.qualify'),
+                  patch('skyrim_autotest.api_contract.validate_observer_descriptor'),
+                  patch.object(mobility_probe.PlayerMotion, 'read'),
+                  self.assertRaisesRegex(ValueError, expected)):
+                mobility_probe.execute(session, scenario)
+            self.assertEqual([call.args[0] for call in session.tool.call_args_list], ['inspect', 'inspect'])
 
     def test_unsafe_pose_or_missing_device_target_cannot_authorize_input(self):
         for field,value in [('units','openvr_metres'),('space','local'),('status','unavailable')]:

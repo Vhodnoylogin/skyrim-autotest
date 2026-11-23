@@ -185,6 +185,21 @@ def vive_activation(snapshot):
     raise AssertionError('No supported physical Vive activation mapping')
 
 
+def require_pickup_binding(binding, *, direct):
+    if direct:
+        from .vr_pickup_binding import matches
+
+        if not matches(binding):
+            raise ValueError('The game did not load the exact direct Vive-primary Activate mapping')
+        return
+    role = binding.get('role')
+    primary = binding.get('primaryRole')
+    if (role not in ('left', 'right') or primary not in ('left', 'right') or role == primary
+            or binding.get('device') != 'viveSecondary' or binding.get('event') != 'Teleport Or Activate'
+            or type(binding.get('key')) is not int or binding['key'] != 32):
+        raise ValueError('The game did not load the stock Vive-secondary Teleport Or Activate mapping')
+
+
 def activation_trackpad(binding, settings):
     """Stay outside the live radial deadzone and below teleport activation.
 
@@ -272,13 +287,15 @@ def execute(session, scenario):
     initial_player = motion.read()
 
     direct_pickup = scenario.get('pickupBindingMode') == 'direct-vive-primary'
+    from .qualification_run import canonical_scenario
+
+    require_pickup_mode = direct_pickup or canonical_scenario('vr', scenario)
     movement_role = 'left'
-    if direct_pickup:
-        from .vr_pickup_binding import matches
-        direct_binding = vive_activation(session.tool('inspect', {'kind': 'world_observer', 'refs': ['0x14']}))
-        if not matches(direct_binding):
-            raise ValueError('The game did not load the exact direct Vive-primary Activate mapping')
-        movement_role = 'left' if direct_binding['role'] == 'right' else 'right'
+    if require_pickup_mode:
+        loaded_binding = vive_activation(session.tool('inspect', {'kind': 'world_observer', 'refs': ['0x14']}))
+        require_pickup_binding(loaded_binding, direct=direct_pickup)
+        if direct_pickup:
+            movement_role = 'left' if loaded_binding['role'] == 'right' else 'right'
 
     record('mobility cell ready', True, scene)
     vr_probe.ensure_owned_focus(session, scenario, 'mobility-owned-focus')
@@ -418,8 +435,8 @@ def execute(session, scenario):
         if activation_fixture.apply(binding, settings, scenario.get('activationHandFixture', False)):
             fixture = vr_pickup.read_sample(backend, ref, base['form'], fixture)
             binding = vive_activation(fixture['raw'])
-        if direct_pickup and not matches(binding):
-            raise ValueError('The game did not retain the exact direct Vive-primary Activate mapping')
+        if require_pickup_mode:
+            require_pickup_binding(binding, direct=direct_pickup)
         selection_role = binding['role'] if settings[activation_fixture.name] is True else binding['primaryRole']
         aim_name = 'primaryAim' if selection_role == binding['primaryRole'] else 'secondaryAim'
         session.log('vanilla-pickup-live-settings', settings=settings,

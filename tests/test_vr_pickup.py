@@ -119,6 +119,21 @@ class VRPickupTests(unittest.TestCase):
             self.assertEqual(calls[-1], 'release')
         controller.publish.assert_called_with(pressed, .45)
 
+    def test_neutral_release_requires_native_axes_on_both_hands(self):
+        expected = hardware.neutral()
+        observed = deepcopy(expected)
+        for hand in ('left', 'right'):
+            observed[hand]['valid'] = True
+        self.assertTrue(vr_pickup.input_matches(observed, expected, 'right'))
+        for hand, axis, value in (('right', 0, [0.3, 0]), ('left', 1, [0.2, 0]),
+                                  ('left', 0, [float('nan'), 0]), ('right', 4, [])):
+            with self.subTest(hand=hand, axis=axis, value=value):
+                altered = deepcopy(observed)
+                altered[hand]['controller']['axes'][axis] = value
+                self.assertFalse(vr_pickup.input_matches(altered, expected, 'right'))
+        observed['right']['controller']['axes'][0] = [.02, 0]
+        self.assertTrue(vr_pickup.input_matches(observed, expected, 'right'))
+
     def test_direct_qualification_needs_the_bound_map_and_disables_overlapping_jump(self):
         scenario = {'schemaVersion': 1, 'kind': 'vr-mobility-probe', 'cell': 'RealmLorkhan',
                     'pickupBindingMode': 'direct-vive-primary', 'controllerJumpRequired': False}

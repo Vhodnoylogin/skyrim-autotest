@@ -6,7 +6,7 @@ import math
 from pathlib import Path, PureWindowsPath
 import stat
 
-from . import hardware, mobility_probe, vr_control, vr_grip_observation as grip_observer, vr_pickup, vr_pickup_binding
+from . import hardware, mobility_probe, vr_control, vr_grip_observation as grip_observer, vr_pickup
 from .reference_state import form
 from .restart_budget import digest
 from .runner import Blocked
@@ -298,8 +298,7 @@ def _recording(directory, state, rows, binding, expected):
 def _pickup(directory, state, scenario, rows, check, world, motion):
     reference, binding, settings = check['reference'], check['binding'], check['settings']
     direct = scenario.get('pickupBindingMode') == 'direct-vive-primary'
-    _require(form(reference) >> 24 == 0xFF and (not direct or vr_pickup_binding.matches(binding)),
-             'VR pickup fixture or direct activation binding is unverified')
+    _require(form(reference) >> 24 == 0xFF, 'VR pickup fixture is unverified')
     selection_role = binding['role'] if settings['bActivateWithBothWands:VRInput'] is True else binding['primaryRole']
     selected, after = check['selectionBeforePress'], check['observationAfterPress']
     before_count, after_count = check['beforeCount'], check['afterCount']
@@ -453,6 +452,7 @@ def verify(directory, state, scenario, *, modules=None):
         tracking = _tracking(checks, tracker)
         pickup_check = checks['vanilla physical inventory pickup']
         direct = scenario.get('pickupBindingMode') == 'direct-vive-primary'
+        mobility_probe.require_pickup_binding(pickup_check['binding'], direct=direct)
         movement_role = 'right' if direct and pickup_check['binding']['role'] == 'left' else 'left'
         movement, motion = _motion_checks(state, checks, journal['mobility-controller-forward'],
                                           movement_role, world, cell)
