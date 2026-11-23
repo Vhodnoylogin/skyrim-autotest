@@ -100,16 +100,21 @@ expected subject observations separately in the actual operator/origin plan.
 Game startup and world loading belong to the common executor, never these steps.
 
 `transition` is `same-context` by default. An explicit `new-load` requires a named
-baseline, a new load generation and advancing frame serial. `new-body` requires
-the same load and a new body generation; its frame serial may stay equal according
-to the producer contract. Both compare with the stream cursor as well as the
-named baseline; a historical tag cannot manufacture another transition.
-Native generations are the producer's identity proxies, not proof of every
-model/subnode lifetime. Controlled fixtures remain necessary.
+baseline, a new producer load generation and advancing frame serial. The
+executor also checks the chain of acknowledged owned save loads from the
+baseline through the current gameplay-ready world. Producer generations and
+executor generations have independent counts. `new-body` requires the same
+executor world and producer load, a new body generation and a nonbackward frame.
+Both compare with the stream cursor and the named baseline.
+The result includes the guarded world checkpoints and the verified load records.
+These two signals tie the observation to a proved load interval. The exact
+producer publication event within that interval remains unobserved.
 
-Only known pending responses or otherwise valid duplicate frames are sampled
-again within the original deadline. Errors, malformed data, unknown/unavailable
-outcomes, identity failures or unexpected context changes are not replayed.
+Known pending responses and valid duplicate frames can be sampled again within
+the original deadline. After a verified owned load, a valid nonbackward frame
+from the previous producer load can also be polled until the new frame arrives.
+Errors, malformed or unavailable outcomes and unexpected context changes stop
+the observation.
 Every response remains logged; no tag/cursor is committed before all guards and
 selected measurements succeed. The age bound includes a conservative host-time
 allowance for the read and subsequent checks, not only producer age at copy time.

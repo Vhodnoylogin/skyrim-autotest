@@ -295,6 +295,80 @@ def _transition(current, previous, transition):
         _error('Expected a newer native14 body in the same load with nonbackward frame')
 
 
+_WORLD_FIELDS = ('transitionKey', 'game', 'port', 'worldGeneration')
+_WORLD_KEYS = {'initialWorldTransition', 'probeFixtureTransition', 'ownedLoadTransition'}
+
+
+def _world_stamp(world, game, port):
+    if (type(world) is not dict or set(world) != {*_WORLD_FIELDS, 'cursor'}
+            or type(world['transitionKey']) is not str or world['transitionKey'] not in _WORLD_KEYS
+            or world['game'] != game or type(world['port']) is not int or world['port'] != port
+            or type(world['worldGeneration']) is not int or world['worldGeneration'] <= 0
+            or type(world['cursor']) is not int or world['cursor'] < 0):
+        _error('Native14 world checkpoint lacks complete owned identity')
+    return world
+
+
+def _follows_world(previous, current):
+    return (all(previous[key] == current[key] for key in _WORLD_FIELDS)
+            and previous['cursor'] <= current['cursor'])
+
+
+def _owned_loads(state, baseline, previous, current):
+    from .owned_saves import lifecycle
+
+    error = 'Native14 new-load requires a contiguous acknowledged owned save load history'
+    first = baseline['worldGeneration']
+    last = current['worldGeneration']
+    prior = previous['worldGeneration']
+    if not first <= prior < last:
+        _error('Native14 new-load requires an executor-owned world advance after the cursor and baseline')
+    history = state.get('ownedLoadHistory')
+    if type(history) is not list or len(history) < last - first or current['transitionKey'] != 'ownedLoadTransition':
+        _error(error)
+    earlier = baseline
+    loads = []
+    game, port = current['game'], current['port']
+    for ordinal in range(len(history) - (last - first) + 1, len(history) + 1):
+        record = history[ordinal - 1]
+        if type(record) is not dict:
+            _error(error)
+        source = _world_stamp(record.get('beforeWorld'), game, port)
+        events, intent, tag = record.get('events'), record.get('loadIntent'), record.get('saveTag')
+        end = record.get('cursor')
+        if (type(record.get('ordinal')) is not int or record['ordinal'] != ordinal
+                or record.get('completed') is not True or record.get('restartRequested') is True
+                or record.get('beforeGame') != game or record.get('afterGame') != game
+                or not _follows_world(earlier, source) or type(record.get('cursorBefore')) is not int
+                or record['cursorBefore'] != source['cursor']
+                or type(record.get('worldGeneration')) is not int
+                or record['worldGeneration'] != earlier['worldGeneration'] + 1
+                or type(tag) is not str or not tag or type(intent) is not dict
+                or intent.get('game') != game or intent.get('saveTag') != tag
+                or intent.get('requestAttempted') is not True or intent.get('acknowledged') is not True
+                or type(intent.get('receipt')) is not dict or intent['receipt'].get('queued') is not True
+                or type(events) is not list or len(events) != 2
+                or any(type(event) is not dict or type(event.get('seq')) is not int for event in events)
+                or [lifecycle(event) for event in events] != ['preLoadGame', 'postLoadGame']
+                or events[-1]['data'].get('success', True) is not True
+                or type(end) is not int or not source['cursor'] < events[0]['seq'] < events[1]['seq'] <= end):
+            _error(error)
+        if earlier['worldGeneration'] == prior and (
+                not _follows_world(earlier, previous) or not _follows_world(previous, source)):
+            _error(error)
+        earlier = {**current, 'worldGeneration': record['worldGeneration'], 'cursor': end}
+        loads.append({'ordinal': ordinal, 'saveTag': tag, 'beforeWorld': copy.deepcopy(source), 'afterWorld': earlier,
+                      'events': copy.deepcopy(events)})
+    active, committed = state['ownedLoadTransition'], history[-1]
+    if (not _follows_world(earlier, current) or active.get('cursor') != current['cursor']
+            or state['gameplayBootstrap'].get('loadedOwnedSave') != committed.get('saveTag')
+            or any(active.get(key) != committed.get(key)
+                   for key in ('ordinal', 'saveTag', 'beforeWorld', 'beforeGame', 'afterGame', 'worldGeneration',
+                               'cursorBefore', 'completed', 'restartRequested', 'loadIntent', 'events'))):
+        _error(error)
+    return loads
+
+
 def execute(session, args, deadline):
     """Sample only copied reads within one deadline; commit only checked evidence."""
     from . import runner, native, platform
@@ -311,13 +385,16 @@ def execute(session, args, deadline):
             _error('Owned DevBench listener changed before native14 observation')
         original_live = copy.deepcopy(session.state.get('native14Live'))
         if original_live is not None and (type(original_live) is not dict or
-                set(original_live) - {'game', 'port', 'cursor', 'tags'} or
+                set(original_live) - {'game', 'port', 'cursor', 'tags', 'cursorWorld', 'tagWorlds'} or
                 not {'game', 'cursor', 'tags'} <= set(original_live) or original_live['game'] != game or
                 type(original_live['tags']) is not dict or len(original_live['tags']) > 128):
             _error('Native14 stream belongs to another game or is malformed; start a new owned session')
         if original_live is not None and (type(original_live.get('port')) is not int or original_live['port'] != port):
             _error('Native14 cursor and tags lack a binding to the current DevBench listener')
         tags = copy.deepcopy(original_live['tags']) if original_live else {}
+        tag_worlds = copy.deepcopy(original_live.get('tagWorlds')) if original_live else {}
+        if type(tag_worlds) is not dict or tag_worlds.keys() != tags.keys():
+            _error('Native14 named tags lack owned world checkpoints')
         if 'tag' in request and (request['tag'] in tags or len(tags) >= 128):
             _error('Snapshot tag already exists or the 128-tag limit is reached')
         if 'baseline' in request and request['baseline'] not in tags:
@@ -326,12 +403,20 @@ def execute(session, args, deadline):
                                      max_age_micros=policy['maxAgeMicros']) if original_live else None)
         baseline = (native14.validate(tags[request['baseline']], expected_pid=game['pid'],
                                      max_age_micros=policy['maxAgeMicros']) if 'baseline' in request else None)
+        previous_world = _world_stamp(original_live.get('cursorWorld'), game, port) if original_live else None
+        baseline_world = _world_stamp(tag_worlds[request['baseline']], game, port) if baseline is not None else None
+        from .initial_world import guard_checkpoint
+
         backend = platform.Backend(session, deadline)
-        backend.guard_world()
+        world_before = _world_stamp(guard_checkpoint(backend), game, port)
         _remaining(deadline)
-        generation = session.state.get('ownedWorldGeneration')
-        if type(generation) is not int or generation <= 0:
-            _error('Owned world generation is unavailable')
+        generation = world_before['worldGeneration']
+        loaded = []
+        if request['transition'] == 'new-load':
+            loaded = _owned_loads(session.state, baseline_world, previous_world, world_before)
+        elif any(world is not None and not _follows_world(world, world_before)
+                 for world in (previous_world, baseline_world)):
+            _error('Native14 cursor or named baseline belongs to a different owned world')
         health_before = _health(session, runner, native, game, port, deadline)
         modules_before = _modules(native, game, policy, deadline)
         last_metadata = _metadata(previous) if previous is not None else None
@@ -346,19 +431,25 @@ def execute(session, args, deadline):
             waiting = 'pending' if _pending(raw, game['pid']) else None
             if waiting is None:
                 checked = native14.validate(raw, expected_pid=game['pid'], max_age_micros=policy['maxAgeMicros'])
-                if previous is not None and _duplicate(checked, previous):
-                    waiting = 'same-frame'
+                if previous is not None:
+                    duplicate = _duplicate(checked, previous)
+                    token, last = checked['frame']['token'], previous['frame']['token']
+                    if (loaded and token['loadGeneration'] == last['loadGeneration']
+                            and int(token['frameSerial']) >= int(last['frameSerial'])):
+                        waiting = 'awaiting-owned-load-frame'
+                    elif duplicate:
+                        waiting = 'same-frame'
             metadata = _metadata(raw)
             if last_metadata is not None and any(now < old for now, old in zip(metadata, last_metadata)):
                 _error('Native14 publication/copy metadata regressed during serial sampling')
             last_metadata = metadata
             if waiting is None:
                 break
-            session.log('native14-live-sampling', outcome=waiting, game=game)
+            session.log('native14-live-sampling', outcome=waiting, game=game, port=port, worldGeneration=generation)
             _owner(session, native, game, port)
-            backend.guard_world()
+            sampling_world = _world_stamp(guard_checkpoint(backend), game, port)
             _remaining(deadline)
-            if session.state.get('ownedWorldGeneration') != generation:
+            if not _follows_world(world_before, sampling_world):
                 _error('Owned world generation drifted during native14 sampling')
             time.sleep(min(policy['pollIntervalMs'] / 1000, _remaining(deadline)))
             _remaining(deadline)
@@ -366,10 +457,10 @@ def execute(session, args, deadline):
         modules_after = _modules(native, game, policy, deadline)
         if modules_before['images'] != modules_after['images']:
             _error('Declared module inventory or disk-image identity changed during the read')
-        backend.guard_world()
+        world_after = _world_stamp(guard_checkpoint(backend), game, port)
         _remaining(deadline)
         _owner(session, native, game, port)
-        if session.state.get('ownedWorldGeneration') != generation:
+        if not _follows_world(world_before, world_after):
             _error('Owned world generation drifted during native14 observation')
         if configuration(session.state['configuration']['native14_live']) != policy:
             _error('Native14 policy changed during observation')
@@ -387,6 +478,8 @@ def execute(session, args, deadline):
         result = {'available': True, 'observations': observations,
                   'token': copy.deepcopy(checked['frame']['token']), 'publications': checked['publications'],
                   'game': game, 'port': port, 'worldGeneration': generation,
+                  'worldEvidence': {'before': world_before, 'after': world_after, 'baseline': baseline_world,
+                                    'ownedLoads': loaded},
                   'moduleEvidence': {'basis': _BASIS, 'before': modules_before, 'after': modules_after,
                                      'absentModules': policy['absentModules']},
                   'healthEvidence': {'before': health_before, 'after': health_after},
@@ -397,12 +490,14 @@ def execute(session, args, deadline):
             result['hapticRequests'] = haptics
         if 'tag' in request:
             tags[request['tag']] = copy.deepcopy(checked)
+            tag_worlds[request['tag']] = copy.deepcopy(world_after)
         _remaining(deadline)
         with session.lock:
             runner.devbench_endpoint(session)
             if session.state.get('native14Live') != original_live:
                 _error('Native14 cursor changed concurrently')
-            session.state['native14Live'] = {'game': game, 'port': port, 'cursor': checked, 'tags': tags}
+            session.state['native14Live'] = {'game': game, 'port': port, 'cursor': checked, 'tags': tags,
+                                             'cursorWorld': copy.deepcopy(world_after), 'tagWorlds': tag_worlds}
             try:
                 session.save()
                 _remaining(deadline)

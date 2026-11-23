@@ -62,14 +62,16 @@ class Native14LiveTests(unittest.TestCase):
             'runner': copy.deepcopy(self.owner), 'game': copy.deepcopy(self.game), 'done': False,
             'owned': [{'role': 'game', 'identity': copy.deepcopy(self.game)}], 'port': 12345,
             'configuration': {'game_edition': 'vr', 'native14_live': copy.deepcopy(self.policy)},
-            'gameplayBootstrap': {'completed': True}, 'ownedWorldGeneration': 1}, lock=threading.RLock())
+            'gameplayBootstrap': {'completed': True}, 'ownedWorldGeneration': 1,
+            'initialWorldTransition': {'completed': True, 'afterGame': copy.deepcopy(self.game),
+                                       'worldGeneration': 1, 'cursor': 10}}, lock=threading.RLock())
         self.session.log = lambda kind, **value: self.logs.append((kind, copy.deepcopy(value)))
         self.session.save = self.save
         self.session.tool = self.tool
         test = self
         class Backend:
             def __init__(self, session, deadline):
-                self.session, self.deadline = session, deadline
+                self.s, self.deadline = session, deadline
             def guard_world(self):
                 test.guard_calls += 1
                 if test.guard_hook:
@@ -85,6 +87,30 @@ class Native14LiveTests(unittest.TestCase):
 
     def save(self):
         self.saves += 1
+
+    def complete_owned_load(self):
+        from skyrim_autotest.initial_world import completed_transition
+
+        state = self.session.state
+        key, prior = completed_transition(state)
+        game, gen, cursor = state['game'], state['ownedWorldGeneration'], prior['cursor']
+        history = state.setdefault('ownedLoadHistory', [])
+        tag = f'fixture-{len(history) + 1}'
+        record = {
+            'saveTag': tag, 'ordinal': len(history) + 1, 'completed': True,
+            'beforeGame': game, 'afterGame': game, 'worldGeneration': gen + 1,
+            'beforeWorld': {'transitionKey': key, 'game': game, 'port': state['port'],
+                            'worldGeneration': gen, 'cursor': cursor},
+            'cursorBefore': cursor, 'cursor': cursor + 3,
+            'loadIntent': {'game': game, 'saveTag': tag, 'requestAttempted': True,
+                           'acknowledged': True, 'receipt': {'queued': True}},
+            'events': [{'topic': 'lifecycle', 'seq': cursor + 1, 'data': {'event': 'preLoadGame'}},
+                       {'topic': 'lifecycle', 'seq': cursor + 2, 'data': {'event': 'postLoadGame', 'success': True}}],
+        }
+        history.append(copy.deepcopy(record))
+        state.update(ownedLoadTransition=record, ownedWorldGeneration=gen + 1)
+        state['gameplayBootstrap']['loadedOwnedSave'] = tag
+        return record
 
     def tool(self, name, args, timeout, deadline):
         self.tool_calls.append((name, copy.deepcopy(args), timeout, deadline))
@@ -352,7 +378,7 @@ class Native14LiveTests(unittest.TestCase):
             if number == 2:
                 self.session.state['ownedWorldGeneration'] = 2
         self.guard_hook = drift
-        with self.assertRaisesRegex(ValueError, 'world generation drifted'):
+        with self.assertRaisesRegex(ValueError, 'world generation is unavailable'):
             self.execute()
         self.assertNotIn('native14Live', self.session.state)
         self.assertEqual(self.session.state['ownedWorldGeneration'], 2)
@@ -524,8 +550,66 @@ class Native14LiveTests(unittest.TestCase):
         self.responses = [later(self.raw, frame=2, body=4)]
         self.execute({'select': {'x': 'frame.contextFlags'}, 'baseline': 'start', 'transition': 'new-body', 'tag': 'body'})
         previous = self.session.state['native14Live']['cursor']
-        self.responses = [later(previous, frame=3, load=2, body=5)]
-        self.execute({'select': {'x': 'frame.contextFlags'}, 'baseline': 'body', 'transition': 'new-load'})
+        self.responses = [later(previous, frame=3, load=3, body=5)]
+        request = {'select': {'x': 'frame.contextFlags'}, 'baseline': 'body', 'transition': 'new-load'}
+        calls = len(self.tool_calls)
+        self.fails_unchanged(request, message='requires an executor-owned world advance')
+        self.assertEqual(len(self.tool_calls), calls)
+        receipt = self.complete_owned_load()
+        receipt['cursor'] += 1
+        result = self.execute(request)
+        self.assertEqual(result['worldGeneration'], 2)
+        self.assertEqual(result['token']['loadGeneration'], '3')
+        self.assertEqual(result['worldEvidence']['baseline']['worldGeneration'], 1)
+        self.assertEqual(result['worldEvidence']['ownedLoads'][0]['saveTag'], 'fixture-1')
+        self.assertEqual(result['worldEvidence']['after']['cursor'], receipt['cursor'])
+
+    def test_absent_frame_from_new_world_is_not_replaced_by_an_advancing_old_frame(self):
+        self.execute({'select': {'x': 'frame.contextFlags'}, 'tag': 'start'})
+        self.complete_owned_load()
+        stale = later(self.raw, frame=8)
+        self.responses = [stale]
+        calls = len(self.tool_calls)
+        self.fails_unchanged(message='different owned world')
+        self.assertEqual(len(self.tool_calls), calls)
+        request = {'select': {'x': 'frame.contextFlags'}, 'baseline': 'start', 'transition': 'new-load'}
+        self.fails_unchanged(request, error=TimeoutError, deadline=self.now + .06)
+        fresh = later(stale, frame=9, load=3, body=5)
+        self.responses = [stale, fresh]
+        self.assertEqual(self.execute(request)['token']['frameSerial'], '9')
+        self.assertTrue(any(kind == 'native14-live-sampling' and row['outcome'] == 'awaiting-owned-load-frame'
+                            for kind, row in self.logs))
+        self.fails_unchanged({'select': {'x': 'frame.contextFlags'}, 'baseline': 'start'},
+                             message='different owned world')
+
+    def test_cell_transfer_is_not_a_confirmed_save_load(self):
+        self.execute({'select': {'x': 'frame.contextFlags'}, 'tag': 'start'})
+        self.session.state.update(ownedWorldGeneration=2, probeFixtureTransition={
+            'mode': 'cell', 'completed': True, 'afterGame': self.game, 'worldGeneration': 2, 'cursor': 15})
+        self.responses = [later(self.raw, load=3, body=6)]
+        calls = len(self.tool_calls)
+        self.fails_unchanged({'select': {'x': 'frame.contextFlags'}, 'baseline': 'start', 'transition': 'new-load'},
+                             message='acknowledged owned save load history')
+        self.assertEqual(len(self.tool_calls), calls)
+
+    def test_old_baseline_joins_every_owned_load_and_requires_history_agreement(self):
+        self.execute({'select': {'x': 'frame.contextFlags'}, 'tag': 'start'})
+        self.complete_owned_load()
+        latest = self.complete_owned_load()
+        previous = later(self.raw, frame=7, load=4, body=5)
+        self.responses = [previous]
+        request = {'select': {'x': 'frame.contextFlags'}, 'baseline': 'start', 'transition': 'new-load'}
+        latest['loadIntent']['acknowledged'] = False
+        calls = len(self.tool_calls)
+        self.fails_unchanged(request, message='acknowledged owned save load history')
+        self.assertEqual(len(self.tool_calls), calls)
+        latest['loadIntent']['acknowledged'] = True
+        result = self.execute(request)
+        self.assertEqual([record['ordinal'] for record in result['worldEvidence']['ownedLoads']], [1, 2])
+        self.complete_owned_load()
+        self.responses = [later(previous, frame=8, load=7, body=8)]
+        result = self.execute(request)
+        self.assertEqual([record['ordinal'] for record in result['worldEvidence']['ownedLoads']], [1, 2, 3])
 
     def test_tagged_multiframe_haptic_interval_uses_only_observed_new_requests(self):
         self.execute({'select': {'x': 'frame.contextFlags'}, 'tag': 'start'})
