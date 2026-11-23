@@ -27,7 +27,7 @@ def admission_row(row):
 
 
 def native_row(row):
-    return (row.get('kind') in ('se-motion-held-sample', 'se-motion-completed')
+    return (row.get('kind') in ('se-motion-held-sample', 'se-motion-sampled-coverage', 'se-motion-completed')
             or row.get('kind') in ('tool', 'tool-error') and row.get('tool') in ('inspect', 'input', 'papyrus'))
 
 
@@ -205,17 +205,28 @@ def verify(slots, state, modules, admissions):
              and json_equal(samples[baseline[0]], record['baseline']) and samples[baseline[0]]['moving'] is False,
              'SE motion baseline or release does not match the original neutral keyboard and stationary start')
     settled = [samples[line] for line in post[-2:]]
-    _require(json_equal(settled, record['settled']) and all(sample['moving'] is False for sample in settled)
-             and math.dist(settled[0]['position'][:2], settled[1]['position'][:2]) <= motion.SETTLED_DRIFT,
+    _require(json_equal(settled, record['settled']) and motion.settled_pair(*settled),
              'SE motion lacks two original consecutive stable samples after release')
     _verify_brackets(rows, samples, record, down_line, up_line, owner, code, generation, applied, releasing)
     movement = motion._movement(record['heldSamples'], args['minimumTravelGameUnits'])
+    sampled = motion.sampled_movement(record)
     completed_line, completed = _one(rows, lambda row: row.get('kind') == 'se-motion-completed',
                                       'SE movement completion')
+    coverage_rows = [(line, row) for line, row in rows if row.get('kind') == 'se-motion-sampled-coverage']
+    if coverage_rows or 'sampledMovement' in record or 'minimumSampledMovementSeconds' in args:
+        _require(sampled['acknowledgementToReleaseRequestNs'] >= motion.hold_duration_ns(args['durationSeconds']),
+                 'SE movement hold ended before its requested acknowledgement-to-release span')
+        _require(sampled['sampledMovementNs'] >= motion.hold_duration_ns(args.get('minimumSampledMovementSeconds', 0)),
+                 'SE movement has insufficient original sampled coverage')
+        _require(len(coverage_rows) == 1 and neutral_line < coverage_rows[0][0] < post[0]
+                 and json_equal(record.get('sampledMovement'), sampled)
+                 and json_equal(_body(coverage_rows[0][1]), {'actionId': action_id, 'sampledMovement': sampled}),
+                 'SE movement sampled coverage differs from its original lease-bracketed observations')
     _require(post[-1] < completed_line and json_equal(movement, record['movement'])
              and json_equal(_body(completed), {'actionId': action_id, 'movement': movement}),
              'SE movement summary differs from the observed displacement, timing or completion')
     slot['proof']['nativeMovement'] = {
         **movement, 'downLine': down_line, 'upLine': up_line, 'neutralLine': neutral_line, 'settledLines': post[-2:],
         'scancode': code, 'leaseGeneration': generation, 'playerHandle': settled[-1]['handle'], 'observerEpoch': settled[-1]['epoch'],
+        'sampledMovement': sampled,
     }

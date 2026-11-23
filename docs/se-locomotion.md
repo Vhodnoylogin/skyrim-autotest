@@ -75,7 +75,8 @@ confirmed gameplay readiness and admitted both providers.
       "direction": "forward",
       "durationSeconds": 4,
       "locomotion": "not-swimming",
-      "minimumTravelGameUnits": 20
+      "minimumTravelGameUnits": 20,
+      "minimumSampledMovementSeconds": 2.5
     }
   }
 }
@@ -92,8 +93,8 @@ and the engine reports swimming. Every action ID is single-use within the run.
 The original short `move` action remains available.
 
 The release evidence is a native input-poll acknowledgement for the exact
-owner, key and generation, followed by a neutral keyboard and two stationary
-snapshots. A completed movement also requires a streak of at least three fresh,
+owner, key and generation, followed by a neutral keyboard and two adjacent
+stationary snapshots within the maximum sample gap. A completed movement also requires a streak of at least three fresh,
 moving, same-player and same-cell snapshots. Each snapshot is bracketed by
 live lease observations. The streak must reach the requested net horizontal
 displacement over at least two observed moving intervals. Evidence includes the
@@ -101,6 +102,21 @@ streak's producer span and largest gap, the accepted samples, and both input
 edges. The step reports movement observed during the hold. It cannot establish
 world-axis heading, gait, the duration of uninterrupted movement, or the state
 of an unsampled frame.
+
+`sampledMovement` describes the whole hold rather than only the qualifying
+streak. It keeps the host acknowledgement-to-release-request span, sample
+count, maximum native gap, and counts of moving, stationary, stalled and
+cadence-gap intervals. `sampledMovementNs` sums bounded adjacent intervals
+whose endpoints both indicated movement and whose horizontal positions
+advanced. The host delays before and after the observation window remain
+separate from the producer clock. `continuousMovementProven` is false.
+
+Use the optional `minimumSampledMovementSeconds` when a test needs a floor
+on that sampled evidence. Leave time for the unsampled start and release
+margins when choosing the floor. A shortfall keeps the sampled observations
+and release receipt and fails that action. A mod-specific classifier can
+apply a stricter activity rule or evaluate separate holds without crediting
+the gaps between them.
 
 If an acknowledgement or the sample stream becomes uncertain, the executor
 tries one scoped release against the same owned world. It records available

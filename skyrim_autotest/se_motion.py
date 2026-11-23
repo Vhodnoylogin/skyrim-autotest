@@ -27,6 +27,7 @@ CLEANUP_RESERVE = 10
 SAMPLE_INTERVAL = .5
 MAX_GAP_NS = 1_500_000_000
 SETTLED_DRIFT = 3
+MIN_SAMPLE_ADVANCE = .05
 _FORM = re.compile(r'0x[0-9A-F]{8}\Z')
 _SHA = re.compile(r'[0-9a-f]{64}\Z')
 
@@ -52,6 +53,10 @@ def validate_request(request):
             or not result_type(duration, 'number') or not MIN_SECONDS <= duration <= MAX_SECONDS
             or not result_type(minimum, 'number') or not 0 < minimum <= 1_000_000):
         raise ValueError('SE movement hold requires a direction, locomotion mode, bounded duration and positive travel threshold')
+    if 'minimumSampledMovementSeconds' in request:
+        observed = request['minimumSampledMovementSeconds']
+        if not result_type(observed, 'number') or not 0 < observed <= duration:
+            raise ValueError('Minimum sampled movement must be positive and no longer than the requested hold')
 
 
 def planned(scenario, configuration):
@@ -244,7 +249,7 @@ def _movement(samples, minimum):
         if streak:
             gap = sample['producerNs'] - streak[-1]['producerNs']
             distance = math.dist(streak[-1]['position'][:2], sample['position'][:2])
-            if not 0 < gap <= MAX_GAP_NS or distance <= .05:
+            if not 0 < gap <= MAX_GAP_NS or distance <= MIN_SAMPLE_ADVANCE:
                 streak.clear()
                 maximum_gap = 0
             else:
@@ -262,6 +267,45 @@ def _movement(samples, minimum):
     return best
 
 
+def sampled_movement(record):
+    """Account for all adjacent native sample intervals, without inferring continuous motion."""
+    held = record['heldSamples']
+    start, end = record['downAcknowledgedHostNs'], record['upIntentHostNs']
+    moving_ns = maximum_gap = 0
+    counts = {'moving': 0, 'stationary': 0, 'stalled': 0, 'cadenceGap': 0}
+    for left, right in zip(held, held[1:]):
+        gap = right['producerNs'] - left['producerNs']
+        maximum_gap = max(maximum_gap, gap)
+        if not 0 < gap <= MAX_GAP_NS:
+            counts['cadenceGap'] += 1
+        elif not (left['moving'] and right['moving']):
+            counts['stationary'] += 1
+        elif math.dist(left['position'][:2], right['position'][:2]) <= MIN_SAMPLE_ADVANCE:
+            counts['stalled'] += 1
+        else:
+            counts['moving'] += 1
+            moving_ns += gap
+    first, last = (held[0], held[-1]) if held else (None, None)
+    return {'acknowledgementToReleaseRequestNs': end - start, 'sampleCount': len(held),
+            'movingSampleCount': sum(sample['moving'] for sample in held),
+            'firstProducerNs': first['producerNs'] if first else None,
+            'lastProducerNs': last['producerNs'] if last else None,
+            'maximumProducerGapNs': maximum_gap, 'intervalCounts': counts, 'sampledMovementNs': moving_ns,
+            'hostDelayBeforeFirstReadNs': first['hostRequestedNs'] - start if first else None,
+            'hostDelayAfterLastReplyNs': end - last['hostReceivedNs'] if last else None,
+            'continuousMovementProven': False}
+
+
+def hold_duration_ns(seconds):
+    return math.ceil(seconds * 1_000_000_000)
+
+
+def settled_pair(before, after):
+    return (before is not None and not (before['moving'] or after['moving'])
+            and 0 < after['producerNs'] - before['producerNs'] <= MAX_GAP_NS
+            and math.dist(before['position'][:2], after['position'][:2]) <= SETTLED_DRIFT)
+
+
 def _hold(b, world, args, duration, observe, record, save):
     """Send one down and one generation-fenced up, even on an observation failure."""
     owner, code = args['owner'], args['key']
@@ -275,12 +319,13 @@ def _hold(b, world, args, duration, observe, record, save):
         down = motion.call('input', args)
         record['downReceipt'] = down
         generation = _edge(down, 'down', owner, code)
-        down_at = time.monotonic()
-        save('held', downAcknowledgedHostNs=time.monotonic_ns())
-        stop = down_at + duration
+        down_at_ns = time.monotonic_ns()
+        save('held', downAcknowledgedHostNs=down_at_ns)
+        stop_ns = down_at_ns + hold_duration_ns(duration)
+        stop = stop_ns / 1_000_000_000
         if stop + .1 >= motion.end:
             raise TimeoutError('First keyboard poll consumed the planned motion window')
-        sample_at = down_at + .15
+        sample_at = down_at_ns / 1_000_000_000 + .15
         while stop - sample_at > .25:
             delay = sample_at - time.monotonic()
             if delay > 0:
@@ -315,9 +360,8 @@ def _hold(b, world, args, duration, observe, record, save):
             save('held')
             b.s.log('se-motion-held-sample', actionId=record['actionId'], sample=proof)
             sample_at = max(sample_at + SAMPLE_INTERVAL, time.monotonic() + .05)
-        delay = stop - time.monotonic()
-        if delay > 0:
-            motion.pause(delay)
+        while (remaining_ns := stop_ns - time.monotonic_ns()) > 0:
+            motion.pause(remaining_ns / 1_000_000_000)
     except BaseException as error:
         original_error = error
         record['holdError'] = {'type': type(error).__name__, 'reason': str(error)}
@@ -398,20 +442,25 @@ def perform(b, request):
     args = {'action': 'down', 'key': code, 'owner': 'autotest-motion-' + uuid.uuid4().hex,
             'maxHoldMs': math.ceil((duration + CLEANUP_RESERVE) * 1000)}
     _hold(b, world, args, duration, observe, record, save)
+    sampled = sampled_movement(record)
+    save('released', sampledMovement=sampled)
+    b.s.log('se-motion-sampled-coverage', actionId=action_id, sampledMovement=sampled)
     if _world(b) != world:
         raise ValueError('SE world changed before the post-release sample')
     settle = Backend(b.s, min(b.end, time.monotonic() + 3))
     previous = None
     while True:
         sample = observe(settle)
-        if (not sample['moving'] and previous is not None and not previous['moving']
-                and sample['producerNs'] > previous['producerNs']
-                and math.dist(previous['position'][:2], sample['position'][:2]) <= SETTLED_DRIFT):
+        if settled_pair(previous, sample):
             save('released', settled=[previous, sample])
             break
         previous = sample
         settle.pause(.2)
     movement = _movement(record['heldSamples'], request['minimumTravelGameUnits'])
+    required = hold_duration_ns(request.get('minimumSampledMovementSeconds', 0))
+    if sampled['sampledMovementNs'] < required:
+        save('released', movement=movement)
+        raise ValueError(f"Sampled movement was {sampled['sampledMovementNs']} ns, below the declared minimum {required} ns")
     if _world(b) != world:
         raise ValueError('SE world changed before movement evidence was committed')
     save('completed', movement=movement)

@@ -37,6 +37,37 @@ class MotionPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'standard Skyrim SE'):
             se_motion.planned({'postSteps': [step]}, self.config)
 
+    def test_optional_sampling_minimum_must_fit_requested_hold(self):
+        se_motion.validate_request({**REQUEST, 'minimumSampledMovementSeconds': 2.5})
+        for invalid in (True, 0, 4.01, float('inf')):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'Minimum sampled movement'):
+                se_motion.validate_request({**REQUEST, 'minimumSampledMovementSeconds': invalid})
+
+
+class SampledMovementTests(unittest.TestCase):
+    def test_visible_motion_then_stall_and_gap_do_not_add_to_movement(self):
+        def measurement(seconds, x, moving=True):
+            stamp = se_motion.hold_duration_ns(seconds)
+            return {'producerNs': stamp, 'position': [x, 0, 0], 'moving': moving,
+                    'hostRequestedNs': stamp + 40_000_000, 'hostReceivedNs': stamp + 49_000_000}
+
+        held = [measurement(.15, 0), measurement(.65, 10), measurement(1.15, 20),
+                measurement(1.65, 20), measurement(2.15, 20, False),
+                measurement(3.15, 20, False), measurement(39, 20, False)]
+        coverage = se_motion.sampled_movement({'heldSamples': held, 'downAcknowledgedHostNs': 0,
+                                               'upIntentHostNs': 40_000_000_000})
+        self.assertEqual(se_motion._movement(held, 20)['distanceGameUnits'], 20)
+        self.assertEqual(coverage['acknowledgementToReleaseRequestNs'], 40_000_000_000)
+        self.assertEqual(coverage['sampledMovementNs'], 1_000_000_000)
+        self.assertEqual(coverage['intervalCounts'], {'moving': 2, 'stationary': 2, 'stalled': 1, 'cadenceGap': 1})
+        self.assertGreater(coverage['maximumProducerGapNs'], 35_000_000_000)
+        self.assertFalse(coverage['continuousMovementProven'])
+
+    def test_neutral_stillness_requires_two_nearby_samples(self):
+        before = {'producerNs': 12, 'moving': False, 'position': [0, 0, 0]}
+        self.assertTrue(se_motion.settled_pair(before, {**before, 'producerNs': 500_000_012}))
+        self.assertFalse(se_motion.settled_pair(before, {**before, 'producerNs': 1_500_000_013}))
+
 
 class MotionReadinessTests(unittest.TestCase):
     def setUp(self):

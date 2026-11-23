@@ -76,6 +76,8 @@ def validate(operation, request):
         if request['nativeUi'] is not True:
             raise ValueError('Native Inventory transition requires nativeUi:true')
         fields = {'nativeUi', 'actionId'}
+    if action == 'move-hold':
+        fields |= set(request) & {'minimumSampledMovementSeconds'}
     if action == 'attack' and 'requireEngineHit' in request:
         if request['requireEngineHit'] is not True:
             raise ValueError('Engine hit confirmation requires requireEngineHit:true')

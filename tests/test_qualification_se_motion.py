@@ -177,14 +177,9 @@ class Session:
 
 
 class MovementQualificationTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        directory = Path(temporary.name)
-        session = Session(directory)
+    def execute(self, session, scenario):
         registry = {'tools': [{'name': 'input', 'inputSchema': {
             'properties': {'expectedGeneration': {'type': 'integer', 'minimum': 1}}}}]}
-        scenario = {'schemaVersion': 1, 'steps': [MOVEMENT]}
         with (patch.object(runner, 'request', return_value=registry),
               patch.object(inspect_extension, '_module', side_effect=lambda backend, game, pin: (
                   MODULES['images'][pin['basename'].casefold()])),
@@ -196,6 +191,15 @@ class MovementQualificationTests(unittest.TestCase):
               patch.object(scenario_evidence, 'time', session.clock)):
             se_motion.qualify_scenario(session, scenario)
             scenarios.execute(session, scenario)
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        self.directory = directory
+        session = Session(directory)
+        scenario = {'schemaVersion': 1, 'steps': [MOVEMENT]}
+        self.execute(session, scenario)
         self.state = session.state
         self.state['ownedWorldGeneration'] = 2  # The canonical run later loads its owned checkpoint.
         self.journal = session.journal
@@ -232,6 +236,50 @@ class MovementQualificationTests(unittest.TestCase):
                  and row.get('tool') == 'inspect' and row['args'].get('kind') == se_motion.PROVIDER]
         self.assertEqual(len(after), 4)
         self.assertEqual(proof['settledLines'], [line for line, _ in after[-2:]])
+        coverage = proof['sampledMovement']
+        self.assertGreater(coverage['sampledMovementNs'], 0)
+        self.assertGreaterEqual(coverage['acknowledgementToReleaseRequestNs'],
+                                se_motion.hold_duration_ns(MOVEMENT['args']['request']['durationSeconds']))
+        self.assertFalse(coverage['continuousMovementProven'])
+
+    def test_refuses_shortened_host_hold_even_with_consistent_edited_coverage(self):
+        record = self.slot['raw']
+        duration = se_motion.hold_duration_ns(record['requestedDurationSeconds'])
+        record['upIntentHostNs'] = record['downAcknowledgedHostNs'] + duration - 1
+        edited = se_motion.sampled_movement(record)
+        record['sampledMovement'] = edited
+        self.alter_summary()
+        marker = next(row for _, row in self.slot['motionRows'] if row.get('kind') == 'se-motion-sampled-coverage')
+        marker['sampledMovement'] = edited
+        with self.assertRaisesRegex(ValueError, 'ended before its requested'):
+            self.verify()
+
+    def test_refuses_coverage_that_disagrees_with_unchanged_native_samples(self):
+        record = self.slot['raw']
+        record['sampledMovement']['sampledMovementNs'] += 1
+        self.alter_summary()
+        marker = next(row for _, row in self.slot['motionRows'] if row.get('kind') == 'se-motion-sampled-coverage')
+        marker['sampledMovement'] = copy.deepcopy(record['sampledMovement'])
+        with self.assertRaisesRegex(ValueError, 'coverage differs'):
+            self.verify()
+
+    def test_sampled_minimum_refuses_after_release_and_preserves_partial_evidence(self):
+        directory = self.directory / 'insufficient-coverage'
+        directory.mkdir()
+        step = copy.deepcopy(MOVEMENT)
+        request = step['args']['request']
+        request['minimumSampledMovementSeconds'] = request['durationSeconds']
+        session = Session(directory)
+        with self.assertRaisesRegex(ValueError, 'below the declared minimum'):
+            self.execute(session, {'schemaVersion': 1, 'steps': [step]})
+        record = session.state['seMotionAttempts'][request['actionId']]
+        self.assertTrue(record['keyboardNeutral'])
+        self.assertTrue(record['upReceipt']['released'])
+        self.assertEqual(record['status'], 'released')
+        self.assertGreater(record['sampledMovement']['sampledMovementNs'], 0)
+        self.assertLess(record['sampledMovement']['sampledMovementNs'], se_motion.hold_duration_ns(request['durationSeconds']))
+        self.assertEqual([row['args']['action'] for row in session.journal if row.get('tool') == 'input'
+                          and row['args']['action'] in ('down', 'up')], ['down', 'up'])
 
     def test_refuses_lost_original_admission_or_foreign_extra_input_mutation(self):
         original = self.admissions
