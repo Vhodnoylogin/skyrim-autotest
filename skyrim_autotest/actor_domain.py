@@ -73,6 +73,10 @@ def returned_form(value):
 
 def anchor(b, ref):
     raw = b.call('inspect', {'kind': 'world_observer', 'refs': [ref]})
+    return anchor_result(raw, ref)
+
+
+def anchor_result(raw, ref):
     rows = raw.get('refs', [])
     if raw.get('ok') is not True or len(rows) != 1: raise ValueError('Actor observer unavailable')
     row = rows[0]; ident = row.get('identity', {})

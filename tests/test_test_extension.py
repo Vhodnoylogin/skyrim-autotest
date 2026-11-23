@@ -1,5 +1,6 @@
 """Exercise declarative extensions through the normal scenario executor offline."""
 import copy
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import inspect_extension, scenario_evidence, scenarios, test_extension
+from skyrim_autotest import effect_archive, inspect_extension, scenario_evidence, scenarios, test_extension
 from skyrim_autotest.platform import Backend
 from skyrim_autotest.restart_budget import digest, step_identity
 from test_inspect_extension import IMAGE, owned_capabilities, owned_export, owned_snapshot
@@ -65,7 +66,7 @@ class TestExtensionTests(unittest.TestCase):
         game = {'pid': 41, 'birth': 300, 'path': 'SkyrimSE.exe'}
         session = Mock()
         session.dir = self.directory
-        session.state = {'id': 'fixture-run', 'scenarioHash': '1' * 64, 'gameEdition': 'se',
+        session.state = {'id': 'fixture-run', 'scenarioHash': '1' * 64, 'gameEdition': self.configuration['game_edition'],
                          'ownedWorldGeneration': 1, 'game': game, 'configuration': self.configuration,
                          'checks': [], 'testProfile': 'owned', 'gameplayBootstrap': {'completed': True},
                          'scenario': self.scenario}
@@ -258,7 +259,7 @@ class TestExtensionTests(unittest.TestCase):
         self.scenario['steps'] = [fixture, before, action, after]
         return export
 
-    def run_effect_fixture(self, session, export, *, replace_at=None, damage_baseline=False):
+    def run_effect_fixture(self, session, export, *, replace_at=None, damage_baseline=False, archive=False):
         actor = {'reference': '0xFF000D08', 'base': '0x000A2C91', 'loaded3D': True, 'sex': 'female'}
         incarnation = {'sessionId': 'synthetic-observer', 'loadGeneration': 2, 'runtimeHandle': 124}
         registry = {'extensions': [
@@ -269,16 +270,32 @@ class TestExtensionTests(unittest.TestCase):
         capability = {**owned_capabilities(), 'schemaVersion': 2, 'contract': 'owned-snapshot-v2'}
         description = {'name': 'SyntheticQuestNative', 'globalFunctions': [
             {'name': 'ChangeQuantity', 'params': [{'type': 'Actor'}], 'returnType': 'None', 'native': True}]}
-        sequence = 0
+        sequence, observer_sequence = 0, 0
         self.native_calls, self.observation_requests, self.rows = [], [], []
+        game = session.state['game']
+        image = IMAGE
+        if archive:
+            game['path'] = (r'C:\Synthetic\SkyrimVR.exe' if session.state['gameEdition'] == 'vr' else r'C:\Synthetic\SkyrimSE.exe')
+            scenario_bytes = json.dumps(self.scenario, indent=2).encode('utf-8')
+            (self.directory / 'scenario.json').write_bytes(scenario_bytes)
+            session.state.update(id='20261123-120000-abc123', port=8800, scenarioHash=hashlib.sha256(scenario_bytes).hexdigest(),
+                                 initialWorldTransition={'completed': True, 'afterGame': game, 'worldGeneration': 1, 'cursor': 10})
+            image = {'path': r'C:\Synthetic\ExampleState.dll', 'sha256': IMAGE['sha256'],
+                     'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'},
+                     'basis': 'unique loaded module path and stable disk image'}
 
         def log(kind, **data):
             self.rows.append((kind, copy.deepcopy(data), scenario_evidence.journal_context(session)))
 
         def tool(name, request, *, timeout, deadline):
-            nonlocal sequence
+            nonlocal sequence, observer_sequence
             if request == {'kind': 'extensions'}:
                 response = registry
+            elif request.get('kind') == 'world_observer':
+                observer_sequence += 1
+                response = {'ok': True, **incarnation, 'sampleId': observer_sequence, 'refs': [{
+                    'identity': {'form': actor['reference'], **incarnation}, 'status': 'available',
+                    'deleted': False, 'disabled': False, 'loaded3D': True, 'baseForm': actor['base']}]}
             elif request['action'] == 'capabilities':
                 response = capability
             elif name == 'inspect':
@@ -290,6 +307,8 @@ class TestExtensionTests(unittest.TestCase):
                 response['sample']['requestNonce'] = request['requestNonce']
             elif request['action'] == 'describe':
                 response = description
+            elif request.get('script') in ('Actor', 'ActorBase'):
+                response = {'returned': {'GetSex': 1, 'GetRace': {'formId': '0x00013746'}, 'GetWeight': 50}[request['function']]}
             else:
                 self.native_calls.append(request)
                 response = {'called': True, 'returnedType': 'none', 'returned': None}
@@ -311,15 +330,46 @@ class TestExtensionTests(unittest.TestCase):
             if damage_baseline and index == 1:
                 (session.dir / 'step-001.json').write_text('{}', encoding='utf-8')
 
+        def events(_port, route, *, timeout):
+            prefix = 'api/events?since='
+            self.assertTrue(route.startswith(prefix))
+            cursor = int(route.removeprefix(prefix))
+            index = session.state['activeScenarioStep']['index']
+            events = [{'seq': number, 'topic': 'menu', 'data': {'name': 'InventoryMenu', 'opening': opening}}
+                      for number, opening in ((11, False), (12, True)) if cursor < number <= 10 + max(0, index - 1)]
+            return {'headSeq': events[-1]['seq'] if events else cursor, 'events': events}
+
         session.tool.side_effect = tool
         session.log.side_effect = log
-        with (patch.object(Backend, 'guard_world'), patch.object(test_extension.native, 'alive', return_value=True),
-              patch.object(inspect_extension, '_module', return_value=IMAGE),
+        guarded = nullcontext() if archive else patch.object(Backend, 'guard_world')
+        observation = nullcontext() if archive else patch.object(test_extension.actor_domain, 'observe_actor',
+                                                                  return_value={'actor': actor, 'incarnation': incarnation})
+        with (guarded, observation, patch('skyrim_autotest.runner.request', side_effect=events),
+              patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(inspect_extension, '_module', return_value=image),
               patch.object(test_extension.fixture_actors, '_qualify'),
               patch.object(test_extension.fixture_actors, 'create', side_effect=spawn),
-              patch.object(test_extension.actor_domain, 'observe_actor', return_value={'actor': actor, 'incarnation': incarnation}),
               patch('skyrim_autotest.boundary_collection.after_step', side_effect=boundary)):
             scenarios.execute(session, self.scenario)
+        if archive:
+            source = self.directory / 'executor-source'
+            source.mkdir()
+            catalogue = {}
+            for name in ('runner.py', 'se_motion.py', 'scenario_evidence.py', 'test_extension.py', 'effect_witness.py'):
+                raw = (Path(scenarios.__file__).parent / name).read_bytes()
+                (source / name).write_bytes(raw)
+                catalogue[name] = hashlib.sha256(raw).hexdigest()
+            session.state.update(done=True, executorHashes=catalogue)
+            (self.directory / 'state.json').write_text(json.dumps(session.state), encoding='utf-8')
+            self.write_effect_journal(self.rows)
+
+    def write_effect_journal(self, rows):
+        with (self.directory / 'steps.jsonl').open('w', encoding='utf-8') as stream:
+            for kind, data, scope in rows:
+                row = {'kind': kind, **data}
+                if scope is not None:
+                    row['scenarioStep'] = scope
+                stream.write(json.dumps(row) + '\n')
 
     def test_effect_witness_joins_receipts_and_awaits_the_same_npc_after_one_mutation(self):
         export = self.effect_fixture()
@@ -369,3 +419,86 @@ class TestExtensionTests(unittest.TestCase):
         self.assertEqual(partial['result']['count'], 1)
         self.assertEqual(partial['result']['convergence']['status'], 'unavailable')
         self.assertIn('mutation', partial['evidence']['effectWitness'])
+
+    def test_effect_archive_replays_original_scoped_samples_and_world_guards(self):
+        export = self.effect_fixture()
+        self.run_effect_fixture(self.session(*self.prepare()), export, archive=True)
+        checked = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(checked['status'], 'verified', checked)
+        self.assertEqual(checked['effectWitness']['delta'], -1)
+        self.assertEqual(len(checked['readbackNativeLines']), 2)
+        self.assertEqual(len(checked['mutation']['actorGuardLines']), 3)
+        self.assertEqual([m['data']['opening'] for m in checked['lifecycle']['transitions']], [False, True])
+        self.assertFalse(checked['lifecycle']['continuousPauseProven'])
+
+    def test_effect_archive_refuses_unscoped_replay_and_missing_guard_envelope(self):
+        export = self.effect_fixture()
+        self.run_effect_fixture(self.session(*self.prepare()), export, archive=True)
+        rows = list(self.rows)
+        i = next(i for i, (kind, value, _) in enumerate(rows) if kind == 'tool'
+                 and value['args'].get('function') == 'ChangeQuantity')
+        repeat = (rows[i][0], rows[i][1], None)
+        self.write_effect_journal([*rows[:i], repeat, *rows[i:]])
+        rejected = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(rejected['status'], 'unverified')
+        self.assertIn('repeated, failed or missing native mutation', rejected['reason'])
+
+        without = [row for row in rows if not (row[0] == 'owned-save-lifecycle-envelope' and
+                                              row[1]['envelope']['events'] and row[1]['cursorRequested'] == 10)]
+        self.write_effect_journal(without)
+        rejected = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(rejected['status'], 'unverified')
+        self.assertEqual(rejected['observations'], 'verified')
+        self.assertEqual(rejected['lifecycle']['reason'], 'unreconciled-world-guard')
+
+        changed = copy.deepcopy(rows)
+        original_events = next(value['envelope']['events'] for kind, value, _ in changed
+                               if kind == 'owned-save-lifecycle-envelope' and value['envelope']['events'])
+        original_events[0].update(topic='lifecycle', data={'event': 'postLoadGame'})
+        self.write_effect_journal(changed)
+        rejected = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(rejected['observations'], 'verified')
+        self.assertIn('load crossed the original effect interval', rejected['lifecycle']['reason'])
+
+    def test_effect_archive_replays_a_regular_vr_world_and_only_needs_used_manifests(self):
+        self.configuration['game_edition'] = 'vr'
+        export = self.effect_fixture()
+        session = self.session(*self.prepare())
+        self.run_effect_fixture(session, export, archive=True)
+        path = self.directory / 'state.json'
+        state = json.loads(path.read_bytes())
+        state['configuration']['test_extensions'].append({'path': 'unused-and-unavailable.json', 'sha256': 'f' * 64})
+        path.write_text(json.dumps(state), encoding='utf-8')
+        checked = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(checked['status'], 'verified', checked)
+
+    def test_effect_archive_rejects_edited_comparison_even_with_original_snapshot(self):
+        export = self.effect_fixture()
+        self.run_effect_fixture(self.session(*self.prepare()), export, archive=True)
+        mark = next(value for kind, value, scope in self.rows if kind == 'test-extension-series-sample')
+        mark['comparison']['matchingStreak'] = 1
+        self.write_effect_journal(self.rows)
+        rejected = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(rejected['status'], 'unverified')
+        self.assertIn('comparison differs from the native reply', rejected['reason'])
+
+    def test_effect_archive_reconstructs_the_native_target_even_when_altered_hashes_match(self):
+        export = self.effect_fixture()
+        self.run_effect_fixture(self.session(*self.prepare()), export, archive=True)
+        original = next(value for kind, value, scope in self.rows if kind == 'tool'
+                        and value['args'].get('function') == 'ChangeQuantity')
+        original['args']['args'][0]['form'] = '0xFF000D09'
+        new_hash = digest(original['args'])
+        next(value for kind, value, scope in self.rows if kind == 'interactive-binding-invocation')['requestSha256'] = new_hash
+        reply = self.directory / 'step-002.json'
+        response = json.loads(reply.read_bytes())
+        response['result']['invocation']['requestSha256'] = new_hash
+        reply.write_text(json.dumps(response), encoding='utf-8')
+        path, = self.directory.glob('scenario-step-steps-002-*.receipt.json')
+        receipt = json.loads(path.read_bytes())
+        receipt['response']['sha256'] = hashlib.sha256(reply.read_bytes()).hexdigest()
+        path.write_text(json.dumps(receipt), encoding='utf-8')
+        self.write_effect_journal(self.rows)
+        rejected = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(rejected['status'], 'unverified')
+        self.assertIn('Native callback differs from the frozen typed mutation, target or original hashes', rejected['reason'])

@@ -183,6 +183,22 @@ original tool rows and readback receipt. The joined evidence establishes an
 ordered measurement on one actor. Item consumption, an effect's cause, and
 uninterrupted state between samples require their own observations.
 
+Verify a finalized archive with the zero-based index of the readback step:
+
+```powershell
+python run.py verify-effect --run-directory 'D:\runs\20261123-120000-abc123' --index 3
+```
+
+Use `--section postSteps` for a triplet declared there. Keep the run state,
+scenario, archived executor source, used manifests, step receipts and raw
+journal. The command reconstructs the frozen plan, checks the actual callback
+target and inspects every original snapshot in the series. It reconciles the
+original world event stream across all three steps and preserves observed menu
+and cell transitions. The command reports those events independently of the
+measured effect. It exits with code 0 on a verified triplet or code 2 with a
+refusal reason. When the original world guards are unavailable, the output
+can still record that the measurements were corroborated.
+
 Assertions address the actual returned wrapper, such as `result.returned` in
 the example. A native callback's typed return establishes that callback result.
 The load-order example does not prove mod behavior, rendered state or gameplay

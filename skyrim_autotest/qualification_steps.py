@@ -60,15 +60,15 @@ def _decode(data):
     return json.loads(data, object_pairs_hook=_pairs, parse_constant=_invalid_constant)
 
 
-def _read_json(path):
-    with _artifact(path, _JSON_LIMIT) as stream:
-        data = stream.read(_JSON_LIMIT + 1)
-    if len(data) > _JSON_LIMIT:
+def _read_json(path, limit=_JSON_LIMIT):
+    with _artifact(path, limit) as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
         raise ValueError('Qualification response exceeds the JSON bound: ' + path.name)
     return _decode(data), hashlib.sha256(data).hexdigest()
 
 
-def read_step_receipt(directory, path, section, index, step, run_id):
+def read_step_receipt(directory, path, section, index, step, run_id, *, response_limit=_JSON_LIMIT):
     match = _RECEIPT.fullmatch(path.name)
     if match is None or match.group(1, 2) != (section, f'{index:03d}'):
         raise ValueError('Unexpected qualification receipt filename: ' + path.name)
@@ -94,7 +94,7 @@ def read_step_receipt(directory, path, section, index, step, run_id):
     if (type(response) is not dict or set(response) != {'file', 'sha256'}
             or type(response['file']) is not str or response['file'] not in filenames or not _is_digest(response['sha256'])):
         raise ValueError('Qualification receipt does not name its own flat response: ' + path.name)
-    raw, raw_hash = _read_json(directory / response['file'])
+    raw, raw_hash = _read_json(directory / response['file'], response_limit)
     if raw_hash != response['sha256']:
         raise ValueError('Qualification response byte hash differs: ' + response['file'])
     failure = first_unsatisfied(raw, step.get('assert', []))
