@@ -10,6 +10,7 @@ import sys
 from .actor_domain import form
 from .api_contract import NPC_IDENTITY_FIELDS, NPC_IDENTITY_OUTCOMES
 from .exit_projection import first_exit_observation, terminal_exit_observation
+from .qualification_steps import _decode
 from .run_outcomes import ASSERTION_FAILURES, project as project_outcomes
 from .collected_fault import collected_game_faults
 from .readiness_reads import _abandoned_timeout
@@ -170,7 +171,8 @@ def native_papyrus_refusal(args, result):
     """Recognize a provider refusal inside a successfully returned typed call."""
     if (not isinstance(args, dict) or args.get('action') != 'call'
             or not isinstance(result, dict) or result.get('called') is not True
-            or result.get('returnedType') != 'string' or result.get('error') or result.get('isError')):
+            or result.get('returnedType') != 'string' or result.get('ok') is False
+            or result.get('error') or result.get('isError')):
         return None
     script, function = args.get('script'), args.get('function')
     if not all(isinstance(name, str) and len(name) <= 96 and name.isidentifier() for name in (script, function)):
@@ -179,14 +181,76 @@ def native_papyrus_refusal(args, result):
     if not isinstance(raw, str) or len(raw) > 16384 or not raw.lstrip().startswith('{'):
         return None
     try:
-        reply = json.loads(raw)
+        reply = _decode(raw)
     except (ValueError, RecursionError):
         return None
+    if not isinstance(reply, dict) or reply.get('status') != 'refused':
+        return None
+    if 'providerRefusal' in reply:
+        reason = refusal_code(reply)
+        return (script, function, reason, True) if reason is not None else None
     version, reason = reply.get('schemaVersion'), reply.get('reason')
-    if (reply.get('status') == 'refused' and type(version) is int and version > 0
-            and isinstance(reason, str) and len(reason) <= 96 and SCENARIO_GATE_CODE.fullmatch(reason)):
-        return script, function, reason
+    if type(version) is int and version > 0 and _bounded_code(reason):
+        return script, function, reason, False
     return None
+
+
+def _bounded_code(value):
+    return isinstance(value, str) and len(value) <= 96 and SCENARIO_GATE_CODE.fullmatch(value) is not None
+
+
+def refusal_code(reply):
+    """Read the versioned refusal carried alongside a provider's own response schema."""
+    diagnostic = reply.get('providerRefusal')
+    if (reply.get('status') != 'refused' or reply.get('ok') is True or not isinstance(diagnostic, dict)
+            or diagnostic.keys() != {'schemaVersion', 'reasonCode'}
+            or type(diagnostic['schemaVersion']) is not int or diagnostic['schemaVersion'] != 1
+            or not _bounded_code(diagnostic['reasonCode'])):
+        return None
+    return diagnostic['reasonCode']
+
+
+def _inspect_refusal(args, result):
+    if (not isinstance(args, dict) or args.get('action', 'snapshot') != 'snapshot'
+            or not isinstance(result, dict) or result.get('ok') is not False
+            or result.get('error') or result.get('isError')):
+        return None
+    provider = args.get('kind')
+    if not _bounded_code(provider) or result.get('provider') != provider:
+        return None
+    code = refusal_code(result)
+    return {'provider': provider, 'reasonCode': code} if code is not None else None
+
+
+def _reported_refusal(row, raw, phase, line):
+    tool = row['tool']
+    args, result = row.get('args'), row.get('result')
+    if tool == 'papyrus':
+        refusal = native_papyrus_refusal(args, result)
+        if refusal is None:
+            return None
+        script, function, code, versioned = refusal
+        fields = {'script': script, 'function': function, 'reasonCode': code}
+    else:
+        fields = _inspect_refusal(args, result)
+        if fields is None:
+            return None
+        versioned = True
+    try:
+        # A duplicate field in the outer row makes the source ambiguous even
+        # when the provider's returned string is valid.
+        _decode(raw)
+    except (ValueError, RecursionError):
+        return None
+    event = {'phase': phase, 'line': line, 'tool': tool, **fields}
+    scope = row.get('scenarioStep')
+    if (versioned and isinstance(scope, dict) and scope.keys() == {'section', 'index', 'receiptId', 'requestAttempt'}
+            and scope['section'] in ('steps', 'postSteps')
+            and type(scope['index']) is int and 0 <= scope['index'] < 2**32
+            and type(scope['requestAttempt']) is int and 0 < scope['requestAttempt'] < 2**32
+            and isinstance(scope['receiptId'], str) and DRIVER_COMMAND.fullmatch(scope['receiptId'])):
+        event['scenarioStep'] = scope
+    return event, versioned
 
 
 def devbench_capability_check(row, phase):
@@ -458,6 +522,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
     hit_outcomes = []
     capability_checks = []
     native_refusals = Counter()
+    provider_refusals = []
     observer_availability = Counter()
     observer_references = Counter()
     capture_receipts = []
@@ -549,10 +614,14 @@ def read_steps(path, *, game=None, first_exit_at=None):
                     capability = devbench_capability_check(row, phase)
                     if capability is not None:
                         capability_checks.append(capability)
-                if kind == 'tool' and row.get('tool') == 'papyrus':
-                    refusal = native_papyrus_refusal(row.get('args'), row.get('result'))
-                    if refusal is not None:
-                        native_refusals[(phase, *refusal)] += 1
+                if kind == 'tool' and row.get('tool') in ('papyrus', 'inspect'):
+                    response = _reported_refusal(row, line, phase, line_number)
+                    if response is not None:
+                        refusal, versioned = response
+                        if refusal['tool'] == 'papyrus':
+                            native_refusals[phase, refusal['script'], refusal['function'], refusal['reasonCode']] += 1
+                        if versioned:
+                            provider_refusals.append(refusal)
                 if kind == 'tool' and row.get('tool') == 'inspect':
                     world_observer_availability(row, phase, observer_availability, observer_references)
                 if kind == 'tool' and row.get('tool') == 'capture':
@@ -582,7 +651,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
                 'taskQueue': None, 'abandonedStartupReads': None, 'gatewayDispositions': None,
                 'driver': None, 'driverAcknowledgementTiming': None, 'nativeSamplingWindows': None,
                 'scenarioGates': None, 'gameWaitOutcomes': None, 'engineHitOutcomes': None,
-                'devbenchCapabilities': None, 'nativePapyrusRefusals': None,
+                'devbenchCapabilities': None, 'nativePapyrusRefusals': None, 'providerRefusals': None,
                 'worldObserverAvailability': None, 'worldObserverReference3D': None, 'captureReceipts': None,
                 'captureOperationIntervals': None, 'collectionEvents': None}
     joined = sum(gateway_requests[key] == 1 for key in resolved_gateways if key is not None)
@@ -623,6 +692,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
             'nativePapyrusRefusals': [{'phase': phase, 'script': script, 'function': function,
                                       'reasonCode': reason, 'count': count}
                                      for (phase, script, function, reason), count in native_refusals.items()],
+            'providerRefusals': provider_refusals,
             'worldObserverAvailability': [
                 {'phase': phase, 'domain': domain, 'status': status, 'requested': requested, 'count': count}
                 for (phase, domain, status, requested), count in observer_availability.items()],
@@ -828,6 +898,9 @@ def summarize(state, steps_path):
     if log['nativePapyrusRefusals']:
         improvements.append({'area': 'native-provider', 'trigger': 'typed-papyrus-refusal',
                              'suggestion': 'Use the provider reason code when diagnosing the failed scenario phase.'})
+    if any(row['tool'] == 'inspect' for row in log['providerRefusals'] or []):
+        improvements.append({'area': 'native-provider', 'trigger': 'typed-inspect-refusal',
+                             'suggestion': 'Use the original inspect reply and provider reason code to diagnose the observation.'})
     if any(row['outcome'] != 'schema-compatible' for row in log['devbenchCapabilities'] or []):
         improvements.append({'area': 'native-provider', 'trigger': 'devbench-capability-unverified',
                              'suggestion': 'Compare the owning DevBench build and its registered request schema.'})

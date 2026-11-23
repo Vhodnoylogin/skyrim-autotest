@@ -255,12 +255,18 @@ these records with the current phase in `execution.scenarioGates`. It retains
 the scenario's reported decision without copying diagnostic payloads or using
 the decision to change the recorded scenario result, native exit or restoration.
 
-`execution.nativePapyrusRefusals` counts completed typed Papyrus calls whose
-versioned JSON return explicitly reports `status: "refused"` and a short
-`reason` code. It retains the phase, script, function and reason code without
-copying call arguments or the native response payload. Normal polling and
-transport errors retain their existing dispositions. The scenario verdict
-still comes from the scenario.
+`execution.providerRefusals` lists versioned refusals declared by a provider
+in a completed response. Each row gives the phase, one-based line in the
+run's `steps.jsonl`, route, reason code and Papyrus entry point or inspect
+provider. A valid scenario receipt locator is included when present. See
+[the provider refusal contract](test-extension-observations.md#reporting-refusals).
+Arguments and free-form response details remain in the original evidence.
+The report keeps provider refusals, transport errors, scenario verdict, game
+exit and restoration independent.
+
+`execution.nativePapyrusRefusals` continues to group Papyrus refusals by phase,
+script, function and reason code. It also accepts a legacy typed return with a
+positive integer `schemaVersion`, `status: "refused"` and a short `reason` code.
 
 `execution.worldObserverAvailability` counts the declared physics and render
 statuses of successful schema-1 World Observer snapshots by phase. The

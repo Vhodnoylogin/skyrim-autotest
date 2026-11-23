@@ -114,6 +114,37 @@ epoch. That version has no per-invocation check for a cached first response.
 With v2 the nonce correlates the reply with the current call. The provider
 implementation remains responsible for copying fresh data on the game thread.
 
+## Reporting refusals
+
+An inspect provider or a typed Papyrus function can include `providerRefusal`
+in a completed reply to report why it could not produce an observation.
+This object has its own version, independent of the observation contract.
+
+```json
+{
+  "status": "refused",
+  "providerRefusal": {
+    "schemaVersion": 1,
+    "reasonCode": "observation-unavailable"
+  }
+}
+```
+
+Use that object in the JSON returned by the Papyrus function as a string.
+For inspect, add `ok: false` and `provider` with the exact registered name
+from the request's `kind`. The inspect route covers `snapshot`, including a
+request with the default action. Return the diagnostic through the normal
+reply path with no transport error. Keep any free-form explanation in the
+original domain payload. The diagnostic object contains only `schemaVersion`
+and `reasonCode`. The code starts with a lowercase ASCII letter and uses up
+to 96 lowercase letters, digits and single hyphen or underscore separators.
+Choose a stable category instead of identifiers or runtime values.
+
+The run review records the provider's declaration and its original log line.
+A refusal supplies no measurement, successful snapshot or mod verdict. The
+executor keeps its existing world and provider checks, deadlines and retry
+policy.
+
 ## World Observer geometry
 
 Declare `refs` and `nodes` in `inputs` and use the exact schema of the
