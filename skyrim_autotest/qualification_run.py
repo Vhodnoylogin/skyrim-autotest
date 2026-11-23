@@ -8,6 +8,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import stat
 
+from . import executor_sources
 from .restart_budget import digest
 from .scenarios import json_equal
 
@@ -73,9 +74,8 @@ def _same(left, right):
 
 def _source_proof(directory, state):
     package = Path(__file__).parent
-    source = {p.name: _sha(p.read_bytes()) for p in package.iterdir()
-              if p.is_file() and p.suffix in ('.py', '.h', '.json')}
-    _require(source == state.get('executorHashes'), 'Run requires the exact executor build that produced its archive')
+    source = state.get('executorHashes')
+    executor_sources.require_current(package, source, 'Run requires the exact executor build that produced its archive')
     return _archived_source_proof(directory, source)
 
 
@@ -338,8 +338,10 @@ def verify(directory, edition):
         output['checks'].append({'name': 'archive', 'status': 'unverified', 'reason': str(error)})
         return output
     output.update(runId=state['id'], scenarioSha256=scenario_hash)
-    from . import qualification_modules, qualification_saves, qualification_steps
+    from . import qualification_modules, qualification_saves, qualification_steps, run_inputs
     check('executor-build', lambda: _source_proof(directory, state))
+    if 'dispatchInputs' in state or 'dispatchInputs' in result:
+        check('dispatch-inputs', lambda: run_inputs.verify_record(state, result))
     check('run-lifecycle', lambda: _lifecycle(state, result, review, edition))
     check('owned-launch', lambda: _launch(state, edition))
     playable = check('playable-world', lambda: _world(state, scenario, edition))

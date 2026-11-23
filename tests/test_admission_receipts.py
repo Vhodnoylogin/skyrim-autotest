@@ -11,7 +11,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import cli, config, guardian_startup, queue, runner
+from skyrim_autotest import (cli, config, guardian_startup, qualification_inputs, qualification_modules,
+                             qualification_run, queue, run_inputs, runner)
 
 
 class AdmissionTests(unittest.TestCase):
@@ -37,6 +38,12 @@ class AdmissionTests(unittest.TestCase):
 
     def receipts(self):
         return sorted((self.runtime / 'admission-receipts').glob('*.json'))
+
+    def checked_input_pins(self):
+        with redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(cli.main(['--config', str(self.configuration), 'config-check',
+                                       '--scenario', str(self.scenario)]), 0)
+        return json.loads(stdout.getvalue())['runInputPins']
 
     def test_two_invalid_json_requests_create_distinct_receipts_without_recovery(self):
         raw = b'{"cell": malformed}'
@@ -116,6 +123,7 @@ class AdmissionTests(unittest.TestCase):
 
     def test_guardian_spawn_failure_finishes_registered_run_without_native_cleanup(self):
         identity = {'pid':17, 'birth':6, 'path':'python.exe'}
+        pins = self.checked_input_pins()
         with patch.object(runner.native, 'SessionMutex', return_value=nullcontext()), \
              patch.object(runner.native, 'identity', return_value=identity), \
              patch.object(runner.native, 'alive', return_value=True), \
@@ -123,7 +131,7 @@ class AdmissionTests(unittest.TestCase):
              patch.object(runner.Session, 'setup') as setup, patch.object(runner.Session, '_cleanup') as cleanup, \
              patch.object(guardian_startup.subprocess, 'Popen', side_effect=OSError('guardian unavailable')) as spawn, \
              redirect_stdout(io.StringIO()):
-            self.assertEqual(runner.run('Source', self.scenario), 1)
+            self.assertEqual(runner.run('Source', self.scenario, input_pins=pins), 1)
         spawn.assert_called_once()
         setup.assert_not_called()
         cleanup.assert_not_called()
@@ -134,12 +142,87 @@ class AdmissionTests(unittest.TestCase):
         self.assertFalse(state['setupStarted'])
         self.assertTrue(state['restorationNotRequired'])
         self.assertEqual(result['admissionId'], state['admissionId'])
+        self.assertEqual(result['dispatchInputs'], {**pins, 'verifiedFields': list(run_inputs.FIELDS)})
+        self.assertEqual(run_inputs.verify_record(state, result), result['dispatchInputs'])
+        result['dispatchInputs']['configurationSha256'] = 'a' * 64
+        with self.assertRaisesRegex(ValueError, 'differs from the archived'):
+            run_inputs.verify_record(state, result)
         self.assertEqual(result['outcomes']['subject']['status'], 'not_started')
         self.assertEqual(result['outcomes']['restoration'], 'not_required')
         self.assertEqual(result['outcomes']['stages'][0]['name'], 'initialization')
         self.assertEqual(result['outcomes']['stages'][0]['lastPhase'], 'start-independent-guardian')
         self.assertEqual(result['guardianStartup']['status'], 'spawn_requested')
         self.assertEqual(self.receipts(), [])
+
+    def test_raw_and_semantic_replacements_fail_before_recovery(self):
+        scenario = json.loads(self.scenario.read_bytes())
+        scenario['steps'][0]['assert'] = [{'path': 'playerLoaded', 'equals': True}]
+        self.scenario.write_text(json.dumps(scenario), encoding='utf-8')
+        original = self.scenario.read_bytes()
+        pins = self.checked_input_pins()
+        changed = json.loads(original)
+        changed['steps'][0]['assert'][0]['equals'] = 1
+        self.assertEqual(changed, scenario)
+        self.scenario.write_text(json.dumps(changed), encoding='utf-8')
+        for field in ('scenarioPlanSha256', 'scenarioBytesSha256'):
+            with self.subTest(field=field), patch.object(runner, 'recover') as recover:
+                with self.assertRaisesRegex(run_inputs.InputMismatch, field):
+                    runner.run('Source', self.scenario, input_pins={'schemaVersion': 1, field: pins[field]})
+                recover.assert_not_called()
+        self.scenario.write_bytes(original)
+        changed_config = {**config.P.snapshot(), 'bridge_port': 34123}
+        runner.configure(changed_config)
+        with patch.object(runner, 'recover') as recover:
+            with self.assertRaisesRegex(run_inputs.InputMismatch, 'configurationSha256'):
+                runner.run('Source', self.scenario, input_pins=pins)
+            with self.assertRaisesRegex(run_inputs.InputMismatch, 'executorSourceSha256'):
+                runner.run('Source', self.scenario,
+                           input_pins={'schemaVersion': 1, 'executorSourceSha256': 'a' * 64})
+            recover.assert_not_called()
+        receipts = [runner.read_json(p) for p in self.receipts()]
+        self.assertEqual({row['failure']['inputField'] for row in receipts}, set(run_inputs.FIELDS))
+        self.assertTrue(all(row['stage'] == 'dispatch_inputs' and row['gameLaunchDispatched'] is False
+                            for row in receipts))
+        self.assertFalse(runner.RUNS.exists())
+
+    def test_queue_binds_the_scenario_even_if_it_changes_after_its_hash_check(self):
+        item = {'id': 'changed-order', 'status': 'ordered', 'owner': 'chat', 'profile': 'Source',
+                'scenario': str(self.scenario), 'scenarioHash': runner.sha(self.scenario)}
+        runner.atomic_json(queue.queue_file(), [item])
+        raw = self.scenario.read_bytes()
+
+        def replace_after_hash(path):
+            self.assertEqual(Path(path), self.scenario)
+            self.scenario.write_bytes(raw + b'\n')  # Semantically unchanged bytes still violate the queue pin.
+            return item['scenarioHash']
+
+        with patch.object(runner.native, 'SessionMutex', return_value=nullcontext()), \
+             patch.object(runner, 'sha', side_effect=replace_after_hash), patch.object(runner, 'recover') as recover:
+            with self.assertRaisesRegex(run_inputs.InputMismatch, 'scenarioBytesSha256'):
+                queue.main(['next'])
+        recover.assert_called_once()  # Initial queue housekeeping only, no runner intake recovery.
+        self.assertEqual(queue.read()[0]['result'], 'blocked')
+        self.assertFalse(runner.RUNS.exists())
+
+    def test_full_cycle_admission_keeps_the_original_error_and_precise_stage(self):
+        refusal = ValueError('Pinned qualification input unavailable')
+        for stage, planning_error, preflight_error in (
+            ('qualification_inputs', refusal, None), ('qualification_preflight', None, refusal),
+        ):
+            with (
+                self.subTest(stage=stage), patch.object(qualification_run, 'canonical_scenario', return_value=True),
+                patch.object(qualification_inputs, 'plan', side_effect=planning_error),
+                patch.object(qualification_modules, 'preflight_pins', side_effect=preflight_error),
+                patch.object(runner.native, 'SessionMutex', return_value=nullcontext()),
+                patch.object(runner, 'recover'), patch.object(runner, 'preflight'),
+            ):
+                with self.assertRaises(ValueError) as raised:
+                    runner.run('Source', self.scenario)
+                self.assertIs(raised.exception, refusal)
+                self.assertEqual(refusal.admission['stage'], stage)
+                receipt = runner.read_json(Path(refusal.admission['receipt']))
+                self.assertFalse(receipt['gameLaunchDispatched'])
+        self.assertFalse(runner.RUNS.exists())
 
     def test_interrupt_after_first_atomic_write_keeps_the_durable_run_for_recovery(self):
         identity = {'pid':17, 'birth':6, 'path':'python.exe'}

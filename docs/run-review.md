@@ -112,6 +112,37 @@ independent. Evidence collection and restoration each record their own outcome.
 
 ## Before the game starts
 
+### Bind dispatch to the approved inputs
+
+`config-check --scenario <file>` returns a `runInputPins` object. Keep that
+object with the approved plan from the same executor package. A caller can
+pass it to `runner.run(..., input_pins=pins)`. For the CLI, write just the
+object to a JSON file and pass `run --expected-inputs <pins.json>`. Version
+1 accepts any nonempty subset of the four SHA-256 fields. Preserve all fields
+when launching the exact validated files.
+
+- `configurationSha256` hashes the normalized configuration after paths
+  are resolved. Relocating a file with relative paths may change this pin.
+- `scenarioPlanSha256` hashes typed JSON values. Changes in indent and
+  object-key order are immaterial. Booleans and numbers remain distinct.
+- `scenarioBytesSha256` hashes the exact scenario file, including its
+  encoding and whitespace. The bundled local queue supplies this pin.
+- `executorSourceSha256` hashes the canonical catalogue of package-root
+  Python, header and JSON file hashes. It identifies those files on disk.
+  It does not attest loaded bytecode or replace native dependency pins.
+
+The runner compares supplied pins before recovery and setup. For a
+mismatch it reports the approved and observed digests for that field.
+The archive copies the same source bytes that supplied the catalogue.
+The runner rechecks the complete catalogue before setup, after launch,
+before subject dispatch and before accepting the scenario result.
+The `dispatchInputs` record identifies which pins the caller supplied.
+Full-cycle verification checks that record against the archived inputs
+when present. Older callers can still run without dispatch pins.
+
+Pin data identifies inputs. The operator controls the profile selection,
+launch authority and attempt window independently.
+
 With a validated operator configuration, a refused `run` or `preflight` writes a
 technical receipt to `runtime/admission-receipts/<requestId>.json` when storage is
 available. It states the phase, failure code, and applicable HTTP status or OS

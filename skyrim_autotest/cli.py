@@ -109,7 +109,8 @@ def main(argv=None):
             result = {"schemaVersion": 1, "configurationValid": True,
                       "runtime": str(P.runtime), "windows": os.name == "nt"}
             if options.scenario:
-                scenario = json.loads(options.scenario.read_text(encoding='utf-8-sig'))
+                scenario_bytes = options.scenario.read_bytes()
+                scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
                 from .scenarios import validate
                 from .editions import target, validate_initial_world, validate_scenario
                 from .restart_budget import plan
@@ -125,6 +126,10 @@ def main(argv=None):
                 extensions, _ = prepare_extensions(value, scenario)
                 from .provider_plan import validate as validate_provider_plan
                 validate_provider_plan(value, scenario, extensions)
+                from . import executor_sources, run_inputs
+                sources = executor_sources.catalogue(executor_sources.read(Path(runner.__file__).parent))
+                result['runInputPins'] = run_inputs.fingerprints(
+                    value, scenario, run_inputs.scenario_bytes_sha256(scenario_bytes), sources)
                 if extensions:
                     result['extensionSteps'] = len(extensions)
                     result['testExtensionPlan'] = describe_plan(extensions)

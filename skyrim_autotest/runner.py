@@ -1753,7 +1753,7 @@ class Session:
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
             'seInventoryActions', 'vrDriverQualification', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
-            'admissionId', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody')
+            'admissionId', 'dispatchInputs', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody')
             if key in self.state)
         if outcomes is not None:
             result['outcomes'] = outcomes
@@ -2066,11 +2066,13 @@ def guardian_command(directory, nonce=None):
     return argv if nonce is None else [*argv, nonce]
 
 
-def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, driver_backend=None, input_backend=None):
+def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, driver_backend=None, input_backend=None,
+        *, input_pins=None):
     from .admission_receipts import Admission
     admission = Admission(P.snapshot(), profile, 'run', order)
     try:
-        return _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend)
+        return _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend,
+                    input_pins)
     except (Exception, KeyboardInterrupt) as error:
         directory = admission.registered_or_uncertain_directory()
         if directory is None:
@@ -2080,12 +2082,38 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
         raise
 
 
-def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend):
+def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend,
+         input_pins=None):
+    from . import executor_sources, run_inputs
+
+    package = Path(__file__).parent
+    expected = {}
+    if input_pins is not None:
+        admission.stage = 'dispatch_inputs'
+        expected = run_inputs.validate(input_pins)
+    admission.stage = 'scenario_read'
     scenario_bytes = Path(scenario_file).read_bytes()
-    scenario_hash = hashlib.sha256(scenario_bytes).hexdigest()
+    scenario_hash = run_inputs.scenario_bytes_sha256(scenario_bytes)
     admission.data['scenarioSha256'] = scenario_hash
+    if expected:
+        admission.stage = 'dispatch_inputs'
+        run_inputs.require(expected, {'scenarioBytesSha256': scenario_hash})
     admission.stage = 'scenario_decode'
     scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
+    admission.stage = 'executor_sources'
+    source_snapshot = executor_sources.read(package)
+    source_catalogue = executor_sources.catalogue(source_snapshot)
+    if expected:
+        admission.stage = 'dispatch_inputs'
+        observed = run_inputs.fingerprints(P.snapshot(), scenario, scenario_hash, source_catalogue)
+        run_inputs.require(expected, observed)
+
+    def require_current_sources(reason):
+        try:
+            executor_sources.require_current(package, source_catalogue, reason)
+        except ValueError as error:
+            raise Blocked(str(error)) from error
+
     admission.stage = 'scenario_validate'
     from .scenarios import validate
     validate(scenario)
@@ -2174,10 +2202,10 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         state['ownedGameRestartBudget'] = restart_budget
         source = directory / 'executor-source'
         source.mkdir()
-        state['executorHashes'] = {}
-        for file in [*Path(__file__).parent.glob('*.py'), *Path(__file__).parent.glob('*.h'), *Path(__file__).parent.glob('*.json')]:
-            shutil.copy2(file, source / file.name)
-            state['executorHashes'][file.name] = sha(file)
+        executor_sources.preserve(source, source_snapshot)
+        state['executorHashes'] = source_catalogue
+        if expected:
+            state['dispatchInputs'] = run_inputs.recorded(observed, expected)
         state['driverBackend'] = driver_backend
         state['inputBackend'] = input_backend
         if order:
@@ -2207,6 +2235,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             session.phase('start-run-heartbeat', 15)
             heartbeat = threading.Thread(target=session.heartbeat, daemon=True)
             heartbeat.start()
+            require_current_sources('Executor source changed before setup')
             run_outcomes.start(session, 'setup')
             state['setupStarted'] = True
             session.save()
@@ -2221,8 +2250,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             if session.state.get('rootBuilder'):
                 from . import root_builder
                 root_builder.verify_started(session)
-            if any(sha(Path(__file__).parent / name) != digest for name, digest in state['executorHashes'].items()):
-                raise Blocked('Executor source changed during startup; rerun with stable sources')
+            require_current_sources('Executor source changed during startup; rerun with stable sources')
             if fault == 'after-ready':
                 os._exit(99)  # Recovery acceptance with the actual game and compositor alive.
             from .scenarios import execute
@@ -2280,6 +2308,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
                         admit_vr_grip_observer(session, module_proof)
                     except (OSError, RuntimeError, TypeError, KeyError, ValueError, AssertionError) as error:
                         raise Blocked('VR grip geometry capability unavailable: ' + str(error)) from error
+            require_current_sources('Executor source changed before subject dispatch')
             run_outcomes.start(session, 'scenario')
             scenario_started = True
             execute(session, scenario)
@@ -2292,8 +2321,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             from .actor_scene import finish_captures
             run_outcomes.start(session, 'evidence')
             finish_captures(session)
-            if any(sha(Path(__file__).parent / name) != digest for name, digest in state['executorHashes'].items()):
-                raise Blocked('Executor source changed during the scenario; evidence needs a stable rerun')
+            require_current_sources('Executor source changed during the scenario; evidence needs a stable rerun')
             session.state['result'] = 'passed'
             run_outcomes.complete(session)
         except Blocked as e:
@@ -2341,6 +2369,7 @@ def main(argv=None):
         item.add_argument('--profile', required=True)
         if name == 'run':
             item.add_argument('--scenario', type=Path, required=True)
+            item.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
             item.add_argument('--fault', choices=['after-setup', 'after-ready', 'while-held'])
             item.add_argument('--driver-backend', choices=['file', 'devkit', 'none'])
             item.add_argument('--input-backend', choices=['driver', 'devbench'], help='Compare injection with the same staged driver; default is physical driver control')
@@ -2363,7 +2392,10 @@ def main(argv=None):
             raise
         print(json.dumps(result, indent=2))
     elif args.command == 'run':
-        return run(args.profile, args.scenario, args.fault, args.restart_idle_mo2, driver_backend=args.driver_backend, input_backend=args.input_backend)
+        from .run_inputs import validate
+        input_pins = validate(read_json(args.expected_inputs)) if args.expected_inputs is not None else None
+        return run(args.profile, args.scenario, args.fault, args.restart_idle_mo2, driver_backend=args.driver_backend,
+                   input_backend=args.input_backend, input_pins=input_pins)
     elif args.command == 'guardian':
         guardian(args.directory, args.nonce)
     elif args.command == 'recover':

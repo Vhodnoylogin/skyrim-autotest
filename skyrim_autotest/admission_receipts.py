@@ -9,6 +9,8 @@ import uuid
 
 STAGES = {
     'scenario_read': 'The scenario file could not be read',
+    'dispatch_inputs': 'The approved run inputs do not match executor intake',
+    'executor_sources': 'The executor source catalogue could not be read',
     'scenario_decode': 'The scenario must be UTF-8 JSON',
     'scenario_validate': 'The scenario fields or step route are invalid',
     'boundary_plan': 'Boundary collection does not match the selected scenario',
@@ -17,11 +19,13 @@ STAGES = {
     'edition_and_backend': 'The selected edition, startup world or input backend is incompatible with this scenario',
     'extension_inputs': 'The declared test extension inputs could not be verified',
     'provider_plan': 'The selected DLL providers require inconsistent module fingerprints',
+    'qualification_inputs': 'The full-cycle qualification inputs could not be verified',
     'startup_policy': 'The required startup policy could not be verified',
     'prior_recovery': 'Recovery of a previous session did not complete',
     'session_lock': 'The exclusive test session could not be acquired',
     'command_endpoint': 'The configured command endpoint could not be admitted',
     'preflight': 'The host, profile or runtime did not pass preflight',
+    'qualification_preflight': 'The full-cycle profile or module fingerprints could not be verified',
     'run_state': 'The new run state could not be persisted',
 }
 REASONS = {
@@ -57,9 +61,12 @@ BRIDGE_ROUTES = {'procs', 'ping', 'session', 'profiles/capabilities'}
 def failure(stage, error):
     from . import native
     from .runner import Blocked, HTTPResponseError, ToolError
+    from .run_inputs import InputMismatch
 
     result = {'code': stage, 'reason': STAGES[stage], 'exceptionType': type(error).__name__}
-    if isinstance(error, HTTPResponseError):
+    if isinstance(error, InputMismatch):
+        result.update(inputField=error.field, expectedSha256=error.expected, observedSha256=error.observed)
+    elif isinstance(error, HTTPResponseError):
         result.update(code='http_failure', reason='A required endpoint returned an HTTP error', httpStatus=error.status)
         if error.route in BRIDGE_ROUTES:
             result['route'] = error.route

@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from skyrim_autotest import qualification_run as qualification
+from skyrim_autotest import executor_sources, qualification_run as qualification
 
 
 RUN_ID = '20261122-140005-5152da'
@@ -67,6 +67,44 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(qualification.canonical_scenario('se', scenario))
         scenario['recordPickupInput'] = False
         self.assertFalse(qualification.canonical_scenario('vr', scenario))
+
+    def test_executor_source_snapshot_preserves_the_bytes_it_hashes(self):
+        package = self.directory / 'installed'
+        package.mkdir()
+        archive = self.directory / 'executor-source'
+        archive.mkdir()
+        modules = {'runner.py': b'original runner\r\n', 'se_motion.py': b'', 'scenario_evidence.py': b''}
+        for name, contents in modules.items():
+            (package / name).write_bytes(contents)
+        (package / 'guide.md').write_bytes(b'not part of the root source catalogue')
+        snapshot = executor_sources.read(package)
+        self.assertEqual(snapshot, modules)
+        pins = executor_sources.catalogue(snapshot)
+        executor_sources.require_current(package, pins, 'executor changed')
+
+        runner = package / 'runner.py'
+        controls = {
+            'changed': (runner, b'replacement runner\n'),
+            'added': (package / 'new.json', b'{}'),
+            'removed': (runner, None),
+        }
+        for case, (path, replacement) in controls.items():
+            with self.subTest(case=case):
+                if replacement is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(replacement)
+                with self.assertRaisesRegex(ValueError, 'executor changed'):
+                    executor_sources.require_current(package, pins, 'executor changed')
+                if path.name in modules:
+                    path.write_bytes(modules[path.name])
+                else:
+                    path.unlink()
+
+        runner.write_bytes(b'changed before the archive copy')
+        executor_sources.preserve(archive, snapshot)
+        self.assertEqual((archive / runner.name).read_bytes(), modules[runner.name])
+        self.assertEqual(qualification._archived_source_proof(self.directory, pins)['files'], len(modules))
 
     def test_native_new_game_is_required_even_with_ready_scene_and_menu_events(self):
         scene = {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}

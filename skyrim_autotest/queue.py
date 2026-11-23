@@ -96,7 +96,8 @@ def main(argv=None):
             board(item, 'running', 'Dispatched to executor admission')
             try:
                 code = runner.run(item['profile'], Path(item['scenario']), restart_idle_mo2=args.restart_idle_mo2,
-                                  order={'id': item['id'], 'owner': item['owner']})
+                                  order={'id': item['id'], 'owner': item['owner']},
+                                  input_pins={'schemaVersion': 1, 'scenarioBytesSha256': item['scenarioHash']})
                 reconcile(items)
                 return code
             except Exception as e:
