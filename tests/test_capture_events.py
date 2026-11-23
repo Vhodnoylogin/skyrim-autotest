@@ -15,19 +15,20 @@ def event(sequence, topic, data):
 class CaptureEventsTests(unittest.TestCase):
     def setUp(self):
         self.intent = {'checkpointId': 'p1', 'runId': 17, 'cursor': 77, 'port': 9000,
-                       'game': {'pid': 41, 'birth': 100}, 'worldGeneration': 2, 'expectedCellFormID': 0x32AE7}
+                       'game': {'pid': 41, 'birth': 100}, 'worldGeneration': 2, 'expectedCellFormID': 0x32AE7,
+                       'transitionKey': 'initialWorldTransition'}
         self.image = {'width': 1920, 'height': 1080}
         self.ready = {'requestId': 'p1#17#0', 'ok': True, 'uiExcluded': True, 'renderFrame': 420, **self.image}
         self.receipt = {'requestId': self.ready['requestId'], 'readyBy': 'event', 'runId': 17,
                         'cellFormID': 0x32AE7, 'uiExcluded': True, 'frame': 100, **self.image}
         self.sequence = [event(78, 'capture.ready', self.ready), event(79, 'capture.saved', deepcopy(self.receipt))]
 
-    def window(self):
+    def window(self, transition='initialWorldTransition'):
         state = {'game': self.intent['game'], 'port': 9000, 'ownedWorldGeneration': 2,
-                 'initialWorldTransition': {'cursor': 77}}
+                 transition: {'cursor': 77}}
 
         def guard():
-            state['initialWorldTransition']['cursor'] = self.sequence[-1]['seq']
+            state[transition]['cursor'] = self.sequence[-1]['seq']
             return deepcopy(self.sequence)
 
         return capture_events.finish(SimpleNamespace(s=SimpleNamespace(state=state), guard_world=guard), self.intent)
@@ -70,6 +71,13 @@ class CaptureEventsTests(unittest.TestCase):
         self.sequence[1]['data']['cellFormID'] = 9
         with self.assertRaisesRegex(ValueError, 'saved event'):
             capture_events.verify(self.intent, self.window(), self.receipt, self.image)
+
+    def test_cell_event_or_different_owned_transition_refuses(self):
+        with self.assertRaisesRegex(ValueError, 'crossed an owned world transition'):
+            self.window('ownedLoadTransition')
+        self.sequence.append(event(80, 'scene.cellLoaded', {'cell': 'QASmoke'}))
+        with self.assertRaisesRegex(ValueError, 'interval includes a cell or world transition'):
+            self.window()
 
 
 class CaptureArtifactTests(unittest.TestCase):
