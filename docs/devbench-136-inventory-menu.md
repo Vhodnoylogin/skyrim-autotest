@@ -81,6 +81,22 @@ The generic `inventory_movie.verify_journal_samples` can consume original
 replies from another archived case whose receipt and attempt have already
 been verified.
 
+Full-cycle `inventoryInputPulses` corroborates each original `tapUi` request,
+its matching executor checkpoint, the exact before/after UI samples, and
+neutral keyboard status before dispatch and after release. Repeated keys
+must retain distinct native generations. A navigation that starts at the
+requested selection can legitimately report zero pulses. This corroborates
+the owned native input queue; the separate UI reads establish its effect.
+
+`inventoryMenuEvents` reads original DevBench event envelopes bracketed by
+the same owned process and world guards. It reconciles a leading producer
+head only from subsequent contiguous sequences. A recorded close/reopen
+invalidates an action that requires an open Inventory. An observed world
+load or cell transition also invalidates the bracket. If the stream is
+missing, gapped or does not contain the expected opening/closing event,
+its corroboration is unavailable. An empty observed menu event list does
+not establish that the native menu sink delivered all possible transitions.
+
 The offline build and synthetic checks cover the candidate contract. Live
 focus, category, keyboard and exact count behavior remain to be qualified with
 the pinned SE profile and a generic provider build.

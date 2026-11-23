@@ -4,14 +4,17 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import RLock
+from threading import Event, RLock
 import unittest
+from unittest.mock import patch
 
-from skyrim_autotest import qualification_example as example, qualification_steps, runner
+from skyrim_autotest import qualification_example as example, qualification_steps, runner, se_gameplay
 from skyrim_autotest.restart_budget import digest, step_identity
 from skyrim_autotest.scenario_evidence import StepReceipt
 from test_inventory_movie import CELL, DIGEST, observed
+from test_inventory_actions import Backend, CLOSE, OPEN, transition_sample
 from test_qualification_inputs import example_input
+from test_skyui_navigation import NAVIGATE, sky_sample
 
 
 RUN = 'offline-qualification'
@@ -27,11 +30,15 @@ READY = {'world': {'ready': True}}
 
 class EvidenceSession:
     log = runner.Session.log
+    tool = runner.Session.tool
 
     def __init__(self, directory):
         self.dir = directory
         self.state = {'id': RUN}
         self.lock = RLock()
+
+    def save(self):
+        pass
 
 
 class QualificationStepTests(unittest.TestCase):
@@ -156,46 +163,100 @@ class QualificationStepTests(unittest.TestCase):
             scenario['kind'] = 'vr-mobility-probe'
         return qualification_steps.verify(self.directory, scenario, RUN, scenario_sha256=scenario_sha256)
 
-    def test_inventory_qualification_checks_every_bound_original_sample(self):
-        action = 'inventory-consume-selected'
-        step = {'name': 'Use selected apple', 'tool': 'platform',
-                'args': {'operation': 'input.perform', 'request': {'domain': 'se-gameplay', 'action': action,
-                         'actionId': 'use-apple', 'itemFormId': '0x00064B2E', 'skyUi': True}},
+    def inventory_archive(self, request, samples, *, menu_events=()):
+        step = {'name': 'Act in Inventory', 'tool': 'platform',
+                'args': {'operation': 'input.perform', 'request': request},
                 'assert': [{'path': 'gameplay.completed', 'equals': True}]}
-        before, middle, after = (observed(sample_id, True) for sample_id in (101, 102, 103))
-        result = {'gameplay': {'completed': True, 'action': action},
-                  'beforeObservation': before, 'afterObservation': after}
-        with StepReceipt(self.session, step_identity('steps', 0, step), step) as receipt:
+        for sample in samples:
+            opened = sample['inventory']['open']
+            sample['assetIdentity'] = observed(sample['sampleId'], opened)['providerObservation']['assetIdentity']
+        backend = Backend(samples)
+        backend.keys += (28, 205, 208)
+        session = self.session
+        session.heartbeat_failed = Event()
+        game = {'pid': 52, 'birth': 127, 'path': 'SkyrimSE.exe'}
+        session.state.update(configuration={'game_edition': 'se', 'inventory_movie': {'sha256': DIGEST}},
+                             gameplayBootstrap={'completed': True}, game=game, testProfile='fixture-profile',
+                             ownedWorldGeneration=2, port=8920, initialWorldTransition={
+                                 'completed': True, 'afterGame': game, 'worldGeneration': 2, 'cursor': 0})
+        generation = 0
+        events = []
+
+        def transport(port, route, arguments=None, timeout=None):
+            nonlocal generation
+            if route == 'api/health':
+                return {'pid': session.state['game']['pid']}
+            if route == 'api/tool/inspect' and arguments == {'kind': 'scene'}:
+                return {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': CELL}}
+            if route == 'api/tool/menu' and arguments.get('action') == 'list':
+                return {'openMenus': [], 'menuStates': [], 'messageBoxOpen': False}
+            if route.startswith('api/events?since='):
+                cursor = int(route.split('=')[1])
+                return {'headSeq': len(events), 'events': events[cursor:]}
+            if route == 'api/tool/input' and arguments.get('action') == 'tapUi':
+                generation += 1
+                for opening in menu_events:
+                    events.append({'seq': len(events) + 1, 'frame': 421, 'topic': 'menu',
+                                   'data': {'name': 'InventoryMenu', 'opening': opening}})
+                edge = {'generation': generation, 'accepted': True, 'pending': False,
+                        'owner': arguments['owner'], 'scancode': arguments['key']}
+                return {'contract': se_gameplay.INPUT_CONTRACT, 'action': 'tapUi', 'scancode': arguments['key'],
+                        'down': edge, 'up': {**edge, 'released': True}}
+            return backend.call(route.removeprefix('api/tool/'), arguments)
+
+        with (patch.object(runner, 'request', side_effect=transport),
+              patch.object(runner.native, 'alive', return_value=True),
+              StepReceipt(session, step_identity('steps', 0, step), step) as receipt):
             receipt.attempt = 1
-            for sample in (before, middle, after):
-                self.session.log('tool', tool='inventory_menu', args={'assetIdentity': True},
-                                 result=sample['providerObservation'])
-            self.session.log('tool', tool='platform', args=step['args'], result=result)
+            result = session.tool('platform', step['args'])
             receipt.received(result)
             receipt.complete(result, asserted=True)
+        return {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [step]}
+
+    def test_inventory_qualification_checks_original_samples_and_one_released_pulse(self):
+        request = {'domain': 'se-gameplay', 'action': 'inventory-consume-selected',
+                   'actionId': 'use-apple', 'itemFormId': '0x00064B2E', 'skyUi': True}
+        scenario = self.inventory_archive(request, [sky_sample(i, count=int(i < 104)) for i in (101, 102, 103, 104)])
         journal = self.directory / 'steps.jsonl'
         rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
-        scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [step]}
-
         def qualify():
-            return qualification_steps.verify(self.directory, scenario, RUN,
-                                              inventory_movie={'sha256': DIGEST, 'sampleId': 100})
+            step, = qualification_steps.verify(self.directory, scenario, RUN,
+                                                inventory_movie={'sha256': DIGEST, 'sampleId': 100})['steps']
+            return step
 
-        proof = qualify()['steps'][0]['inventoryWindow']
-        self.assertEqual((proof['sampleCount'], proof['firstSampleId'], proof['lastSampleId']), (3, 101, 103))
+        qualified = qualify()
+        proof = qualified['inventoryWindow']
+        self.assertEqual((proof['sampleCount'], proof['firstSampleId'], proof['lastSampleId']), (4, 101, 104))
         self.assertEqual(proof['worldCellFormId'], CELL)
-        self.assertEqual((proof['firstLine'], proof['lastLine']), (1, 3))
         self.assertTrue(proof['openAndUiPausedAtAllSamples'])
         self.assertFalse(proof['continuousPauseProven'])
+        self.assertEqual(qualified['inventoryMenuEvents']['status'], 'observed-stream')
+        self.assertEqual(qualified['inventoryMenuEvents']['menuTransitions'], [])
+        self.assertFalse(qualified['inventoryMenuEvents']['continuousPauseProven'])
+        pulse, = qualified['inventoryInputPulses']
+        self.assertEqual((pulse['scancode'], pulse['generation']), (28, 1))
+        self.assertLess(pulse['beforeSampleLine'], pulse['nativeReplyLine'])
+        self.assertLess(pulse['nativeReplyLine'], pulse['checkpointLine'])
+        self.assertLess(pulse['neutralAfterLine'], pulse['afterSampleLine'])
+        index = pulse['afterSampleLine'] - 1
+        reply, marker = pulse['nativeReplyLine'] - 1, pulse['checkpointLine'] - 1
+        sample = rows[index]['result']
         mutations = (
-            (1, {**rows[1], 'result': observed(102, False)['providerObservation']}, 'line 2:.*menu closed'),
-            (1, {**rows[1], 'result': {**rows[1]['result'], 'worldPaused': False}}, 'line 2:.*pause inactive'),
-            (1, {**rows[1], 'result': {**rows[1]['result'], 'worldCellFormId': '0x00000ABC'}}, 'line 2:.*cell changed'),
-            (1, {**rows[1], 'kind': 'tool-error'}, 'failed or misplaced'),
-            (1, {**rows[1], 'result': before['providerObservation']}, 'sample IDs are not increasing'),
-            (1, {**rows[1], 'result': {**rows[1]['result'], 'sampleId': 100}}, 'sample IDs are not increasing'),
-            (0, {**rows[0], 'result': {**before['providerObservation'], 'differentPayload': True}},
+            (index, {**rows[index], 'result': observed(103, False)['providerObservation']}, 'menu closed'),
+            (index, {**rows[index], 'result': {**sample, 'worldPaused': False}}, 'pause inactive'),
+            (index, {**rows[index], 'result': {**sample, 'worldCellFormId': '0x00000ABC'}}, 'cell changed'),
+            (index, {**rows[index], 'kind': 'tool-error'}, 'failed or misplaced'),
+            (index, {**rows[index], 'result': {**sample, 'sampleId': 102}}, 'sample IDs are not increasing'),
+            (pulse['beforeSampleLine'] - 1, {**rows[pulse['beforeSampleLine'] - 1],
+                                            'result': {**rows[pulse['beforeSampleLine'] - 1]['result'],
+                                                       'differentPayload': True}},
              'differs from a retained action sample'),
+            (reply, {**rows[reply], 'args': {**rows[reply]['args'], 'owner': 'another-run'}}, 'native pulse differs'),
+            (reply, {**rows[reply], 'args': {**rows[reply]['args'], 'action': 'press'}}, 'undeclared native input'),
+            (marker, {**rows[marker], 'actionId': 'unrelated'}, 'native pulse differs'),
+            (marker, {**rows[marker], 'kind': 'other'}, 'exactly its declared native UI pulses'),
+            (pulse['neutralAfterLine'] - 1, {**rows[pulse['neutralAfterLine'] - 1], 'result': {'held': [28]}},
+             'neutral native keyboard'),
         )
         for index, replacement, message in mutations:
             modified = list(rows)
@@ -203,6 +264,48 @@ class QualificationStepTests(unittest.TestCase):
             journal.write_text(''.join(json.dumps(row) + '\n' for row in modified), encoding='utf-8')
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 qualify()
+
+    def test_inventory_navigation_proves_repeated_keys_and_already_selected_case(self):
+        for index, (samples, expected) in enumerate((
+                ([sky_sample(1, category=0), sky_sample(2, category=0),
+                  sky_sample(3, selected=None, unavailable='updating'),
+                  sky_sample(4, selected=None), sky_sample(5, selected=None),
+                  sky_sample(6, selected=0), sky_sample(7, selected=0), sky_sample(8), sky_sample(9)],
+                 [205, 208, 208]),
+                ([sky_sample(1), sky_sample(2)], []))):
+            if index:
+                self.directory = self.directory / 'already-selected'
+                self.directory.mkdir()
+                self.session = EvidenceSession(self.directory)
+            scenario = self.inventory_archive(NAVIGATE, samples)
+            step, = qualification_steps.verify(self.directory, scenario, RUN,
+                                                inventory_movie={'sha256': DIGEST, 'sampleId': 0})['steps']
+            self.assertEqual([row['scancode'] for row in step['inventoryInputPulses']], expected)
+            self.assertEqual([row['generation'] for row in step['inventoryInputPulses']], list(range(1, len(expected) + 1)))
+
+    def test_inventory_archive_refuses_close_reopen_between_consistent_samples(self):
+        request = {'domain': 'se-gameplay', 'action': 'inventory-consume-selected',
+                   'actionId': 'use-apple', 'itemFormId': '0x00064B2E', 'skyUi': True}
+        scenario = self.inventory_archive(request, [sky_sample(1), sky_sample(2), sky_sample(3, count=0)],
+                                          menu_events=(False, True))
+        with self.assertRaisesRegex(ValueError, 'menu events contradict'):
+            qualification_steps.verify(self.directory, scenario, RUN, inventory_movie={'sha256': DIGEST, 'sampleId': 0})
+
+    def test_inventory_native_open_and_close_keep_the_matching_menu_event(self):
+        root = self.directory
+        for request, ending, key in ((OPEN, True, 23), (CLOSE, False, 15)):
+            with self.subTest(action=request['action']):
+                separate = root / request['action']
+                separate.mkdir()
+                self.directory, self.session = separate, EvidenceSession(separate)
+                scenario = self.inventory_archive(request, [transition_sample(1, not ending),
+                                                           transition_sample(2, not ending),
+                                                           transition_sample(3, ending)], menu_events=(ending,))
+                step, = qualification_steps.verify(self.directory, scenario, RUN,
+                                                    inventory_movie={'sha256': DIGEST, 'sampleId': 0})['steps']
+                self.assertEqual(step['inventoryMenuEvents']['menuTransitions'], [{'sequence': 1, 'opening': ending}])
+                pulse, = step['inventoryInputPulses']
+                self.assertEqual(pulse['scancode'], key)
 
     def test_pass_and_hash_exact_ordered_receipts_and_journal(self):
         first, second = self.platform(), self.extension(1)

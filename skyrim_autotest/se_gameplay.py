@@ -572,18 +572,10 @@ def perform(b, request):
     if action == 'look-at-fixture':
         from . import se_look
         return se_look.perform(b, request)
-    if action == 'inventory-consume-selected':
-        from .inventory_actions import consume_selected
-        return consume_selected(b, request)
-    if action in INVENTORY_EQUIPMENT_ACTIONS:
-        from .inventory_actions import change_selected_equipment
-        return change_selected_equipment(b, request)
-    if action == 'inventory-navigate-skyui':
-        from .skyui_navigation import navigate
-        return navigate(b, request)
-    if action in INVENTORY_TRANSITIONS and request.get('nativeUi'):
-        from .inventory_actions import transition
-        return transition(b, request)
+    if (action in INVENTORY_ACTIVATIONS or action == 'inventory-navigate-skyui'
+            or action in INVENTORY_TRANSITIONS and request.get('nativeUi')):
+        from .inventory_actions import perform as inventory_action
+        return inventory_action(b, request)
     _ready(b, action == 'inventory-close')
     if action in FIXTURES:
         result = _create(b, request)

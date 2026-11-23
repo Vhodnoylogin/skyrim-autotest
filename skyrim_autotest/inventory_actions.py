@@ -11,6 +11,24 @@ def _world(state):
     return state.get('id'), state.get('game'), state.get('ownedWorldGeneration'), state.get('port')
 
 
+def perform(backend, request):
+    action = request['action']
+    if action == 'inventory-consume-selected':
+        result = consume_selected(backend, request)
+    elif action in ('inventory-equip-selected', 'inventory-unequip-selected'):
+        result = change_selected_equipment(backend, request)
+    elif action == 'inventory-navigate-skyui':
+        from .skyui_navigation import navigate
+        result = navigate(backend, request)
+    else:
+        result = transition(backend, request)
+    # For the pinned host, close the observed event window after the last
+    # native UI sample. The guard advances through original events only.
+    if backend.s.state.get('configuration', {}).get('inventory_movie') is not None:
+        _guard(backend)
+    return result
+
+
 def _sample(backend, item_id, world, previous_id=0, *, navigation=False, equipment=False):
     _guard(backend)
     if _world(backend.s.state) != world:

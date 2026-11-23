@@ -10,6 +10,7 @@ import stat
 
 from .restart_budget import digest, step_identity
 from .scenarios import VR_PROBE_KINDS, first_unsatisfied, validate
+from . import inventory_events
 
 
 _RECEIPT = re.compile(r'scenario-step-(steps|postSteps)-([0-9]{3,})-([0-9a-f]{32})\.receipt\.json\Z')
@@ -242,6 +243,16 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None):
                     raise ValueError('Inventory journal response is outside the single action attempt')
                 retained_se_bytes += len(line)
                 slot['inventoryRows'].append((line_number, row))
+            if 'inventoryInputRows' in slot and (row.get('tool') == 'input' or row.get('kind') == 'se-inventory-input'):
+                if attempt != 1:
+                    raise ValueError('Inventory input is outside the single action attempt')
+                retained_se_bytes += len(line)
+                slot['inventoryInputRows'].append((line_number, row))
+            if 'inventoryEventRows' in slot and row.get('kind') in (inventory_events.ENVELOPE, inventory_events.VALIDATED):
+                if attempt != 1:
+                    raise ValueError('Inventory event evidence is outside the single action attempt')
+                retained_se_bytes += len(line)
+                slot['inventoryEventRows'].append((line_number, row))
             if retained_se_bytes > 32 * 1024**2:
                 raise ValueError('SE qualification native evidence exceeds the archive bound')
             _step_row(slot, attempt, row, line_number)
@@ -333,7 +344,7 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
         if action:
             if slot['proof']['requestAttempts'] != 1:
                 raise ValueError('Inventory qualification requires a single action attempt')
-            slot['inventoryAction'], slot['inventoryRows'] = action, []
+            slot.update(inventoryAction=action, inventoryRows=[], inventoryInputRows=[], inventoryEventRows=[])
     extensions = [slot['extension'] for slot in slots if 'extension' in slot]
     if (len({row['nonce'] for row in extensions}) != len(extensions)
             or len({row['scenarioSha256'] for row in extensions}) > 1):
@@ -341,6 +352,7 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     context, example_provider = None, None
     se_admissions = None
     inventory_cell = None
+    inventory_world = None
     if qualification_state is not None:
         from . import qualification_example as example
         context = _example_context(directory, scenario, qualification_state, modules, saves)
@@ -351,7 +363,9 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
             from .qualification_run import canonical_scenario
             if canonical_scenario('se', scenario):
                 se_admissions = []
-                inventory_cell = qualification_state['initialWorldTransition']['scene']['cell']['formId']
+                initial = qualification_state['initialWorldTransition']
+                inventory_cell = initial['scene']['cell']['formId']
+                inventory_world = (initial['afterGame'], initial['worldGeneration'])
                 for slot in slots:
                     if se_look.tracks_step(slot):
                         slot['lookRows'] = []
@@ -363,12 +377,17 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     for slot in slots:
         _verify_journal_result(slot)
         if 'inventoryAction' in slot:
+            from .qualification_inventory import verify_pulses
             action, pin = slot['inventoryAction'], inventory_movie['sha256']
             slot['proof']['inventoryWindow'] = inventory.verify_journal_samples(
                 slot['inventoryRows'], slot['raw'], action, slot['proof']['journal']['returnedLine'],
                 expected_sha256=pin, expected_cell=inventory_cell, previous_sample=inventory_sample)
             inventory_sample = inventory.verify_action(slot['raw'], action, pin, inventory_sample)
             slot['proof']['inventoryMovieSampleId'] = inventory_sample
+            slot['proof']['inventoryInputPulses'] = verify_pulses(slot, run_id)
+            slot['proof']['inventoryMenuEvents'] = inventory_events.observe(
+                slot['inventoryEventRows'], slot['proof']['inventoryWindow'], slot['proof']['journal']['returnedLine'],
+                action, expected_world=inventory_world)
     if context is not None:
         previous = None
         for slot, generation in zip((slot for slot in slots if 'extension' in slot), context['generations'], strict=True):
