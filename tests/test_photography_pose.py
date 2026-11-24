@@ -118,6 +118,10 @@ class PhotographyPoseTests(unittest.TestCase):
             self.observe(reply)
         reply = fixture_response()
         reply['nodes'][0]['rootIdentity'] = {**ROOT, 'sampledRootToken': ROOT['sampledRootToken'] + 1}
+        with self.assertRaisesRegex(ValueError, 'same sampled scene root'):
+            self.observe(reply)
+        reply = fixture_response()
+        reply['nodes'][0]['rootIdentity'] = {**ROOT, 'identityBasis': 'different native token policy'}
         with self.assertRaisesRegex(ValueError, 'different sampled skeleton'):
             self.observe(reply)
 
