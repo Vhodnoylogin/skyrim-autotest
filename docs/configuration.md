@@ -180,7 +180,11 @@ on, such as an ESP or NIF. Set `real` to the expected file in the selected
 instance or game, including overwrite if the executor stages the file. When a
 pin names a staged destination, its physical path and hash must agree with
 the staged file. An installed file can be pinned without staging it. The
-combined plan allows up to 128 unique paths.
+combined plan allows up to 256 unique paths. Bridge versions that omit
+`capabilities.vfsBatchPathLimit` are limited to 128 paths by the executor.
+An advertised limit can be lower, so larger plans require matching Bridge
+capacity in the exact test instance. `config-check` reports
+`vfsPlan.minimumBridgePathLimit` for plans above the legacy threshold.
 
 Use `{"path":"SKSE/Plugins/Example/optional.xml","absent":true}` to require a
 path to be unmapped in the sampled MO2 profile. A staged destination or needed
@@ -195,7 +199,11 @@ mappings. They do not inventory every BSA or prove continuously absent files.
 Use a Bridge that advertises `vfsBatchVerification`, such as the 2.3.7
 candidate. The executor checks the exact test profile in one batch before
 each cold launch or game restart and retains the response with the reserved
-operation. `config-check` shows the planned files under `vfsPlan`.
+operation. The Bridge must advertise a consistent effective limit across its
+initial and predispatch readings. The executor refuses an oversized plan
+before the batch request. It does not split one guarded plan into separate
+snapshots. Path capacity, the original deadline, file hashing budgets and
+journal size are independent bounds.
 The batch verifies loose-file winners and bytes at the sampled boundary.
 BSA members, active ESP records, loaded modules and rendered geometry
 require their own evidence.

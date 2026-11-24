@@ -34,6 +34,15 @@ def observation():
     return {'profile': PROFILE, 'count': len(files), 'complete': True, 'snapshot': snapshot, 'files': files}
 
 
+def absence_pins(count):
+    return [{'path': f'Textures/Fixture/Optional-{index}.dds', 'absent': True} for index in range(count)]
+
+
+def missing_row(path):
+    return {'path': path, 'status': 'not-found', 'winner': None, 'origins': [],
+            'real': None, 'archive': None, 'sha256': None}
+
+
 class BridgeVfsTests(unittest.TestCase):
     def setUp(self):
         self.reply = observation()
@@ -80,6 +89,39 @@ class BridgeVfsTests(unittest.TestCase):
             self.verify()
         self.request.assert_not_called()
 
+    def test_negotiated_capacity_is_strict_and_older_bridge_keeps_128(self):
+        caps = {'vfsBatchVerification': True}
+        self.assertEqual(bridge_vfs.require_capability(caps, count=128), 128)
+        with self.assertRaises(ValueError):
+            bridge_vfs.require_capability(caps, count=129)
+        for value in (True, False, 0, -1, 257, 256.0, '256', None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                bridge_vfs.require_capability({**caps, 'vfsBatchPathLimit': value})
+        self.assertEqual(bridge_vfs.require_capability({**caps, 'vfsBatchPathLimit': 1}, count=1), 1)
+        self.assertEqual(bridge_vfs.require_capability({**caps, 'vfsBatchPathLimit': 256}, count=256), 256)
+
+    def test_mixed_expanded_batch_is_read_once_without_dropping_paths(self):
+        absent = absence_pins(150)
+        self.entries.extend(absent)
+        self.reply['files'].extend(missing_row(entry['path']) for entry in absent)
+        self.reply['count'] = len(self.entries)
+        caps = self.options['capabilities']
+        for low_limit in (None, 151):
+            with self.subTest(low_limit=low_limit):
+                if low_limit is not None:
+                    caps['vfsBatchPathLimit'] = low_limit
+                with self.assertRaises(ValueError):
+                    self.verify()
+                self.request.assert_not_called()
+
+        caps['vfsBatchPathLimit'] = 256
+        proof = self.verify()
+        self.request.assert_called_once()
+        paths = [entry['path'] for entry in self.entries]
+        self.assertEqual(self.request.call_args.args[2]['paths'], paths)
+        self.assertEqual([row['path'] for row in proof['observation']['files']], paths)
+        self.assertEqual(len(proof['entries']), 152)
+
     def test_rejects_unsafe_data_paths_before_request(self):
         for invalid in ('../x.dll', r'..\x.dll', './x.dll', '/x.dll', r'D:\x.dll', r'\x.dll',
                         r'\\server\share\x.dll', 'a//x.dll', 'aux.dll', 'a/x.dll:stream',
@@ -107,8 +149,7 @@ class BridgeVfsTests(unittest.TestCase):
 
     def add_missing(self):
         self.entries.append({'path': UNWANTED, 'absent': True})
-        row = {'path': UNWANTED, 'status': 'not-found', 'winner': None, 'origins': [],
-               'real': None, 'archive': None, 'sha256': None}
+        row = missing_row(UNWANTED)
         self.reply['files'].append(row)
         self.reply['count'] += 1
         return row

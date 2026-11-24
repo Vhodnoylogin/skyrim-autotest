@@ -235,7 +235,10 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
         if needs_vfs != (dispatch.get('prelaunchVfsRequired') is True):
             raise Refused('VFS requirement differs from the reserved SKSE operation')
         if needs_vfs:
-            bridge_vfs.require_capability(capabilities[0])
+            batch_limits = {(bridge_vfs.require_capability(item), bridge_vfs.PATH_LIMIT_CAPABILITY in item)
+                            for item in (original['session'].get('capabilities'), *capabilities)}
+            if len(batch_limits) != 1:
+                raise Refused('Bridge VFS batch path limit changed before SKSE dispatch')
             vfs = launch_vfs.capture(state, proof, capabilities[1], token=token, deadline=deadline, request=request)
         if room_check is not None:
             gate = 'steamvr-room'

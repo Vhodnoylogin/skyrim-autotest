@@ -94,8 +94,7 @@ def start(backend,before_launch=None):
     token=Path(state['configuration']['bridge_token']).read_text().strip()
     port=state['configuration'].get('bridge_port',8930)
     requires_vfs = launch_vfs.required(state['configuration'])
-    if requires_vfs:
-        launch_vfs.plan(state)
+    vfs_count = len(launch_vfs.plan(state)) if requires_vfs else 0
     def bridge_ready():
         ping=request(port,'ping',token=token,timeout=min(3,b.remaining()))
         if (ping.get('profile')!=state['testProfileName'] or ping.get('game')!=selected['bridgeGame'] or
@@ -103,8 +102,8 @@ def start(backend,before_launch=None):
             raise ValueError('MO2 instance/profile changed before game restart')
         reply = request(port, 'session', token=token, timeout=min(3, b.remaining()))
         launch_lineage.require_dispatch_capabilities(reply)
-        if requires_vfs:
-            bridge_vfs.require_capability(reply.get('capabilities'))
+        if vfs_count:
+            bridge_vfs.require_capability(reply.get('capabilities'), count=vfs_count)
         bridge = {'session': reply, 'ping': ping}
         return bridge, launch_lineage.restart_origin(state, ordinal, before, bridge, native=native)
 

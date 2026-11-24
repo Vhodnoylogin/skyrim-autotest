@@ -8,7 +8,9 @@ import re
 import time
 
 
-MAX_PATHS = 128
+LEGACY_MAX_PATHS = 128
+MAX_PATHS = 256
+PATH_LIMIT_CAPABILITY = 'vfsBatchPathLimit'
 MAX_PATH_BYTES = 1024
 MAX_OBSERVATION_BYTES = 1024**2
 _SHA = re.compile(r'[0-9a-f]{64}')
@@ -253,18 +255,27 @@ def _remaining(deadline):
     return left
 
 
-def require_capability(capabilities):
+def require_capacity(path_limit, count):
+    if type(path_limit) is not int or not 1 <= path_limit <= MAX_PATHS:
+        raise ValueError('Invalid Bridge VFS batch path limit')
+    if count > path_limit:
+        raise ValueError(f'Bridge VFS batch path limit is {path_limit}; the frozen plan requires {count} paths')
+    return path_limit
+
+
+def require_capability(capabilities, *, count=0):
     """Require the advertised read-only batch contract."""
     if type(capabilities) is not dict or capabilities.get('vfsBatchVerification') is not True:
         raise ValueError('Owned Bridge does not advertise VFS batch verification')
+    return require_capacity(capabilities.get(PATH_LIMIT_CAPABILITY, LEGACY_MAX_PATHS), count)
 
 
 def verify(*, context, profile_dir, entries, capabilities, request, port, token, deadline):
     """Read Bridge VFS once under the original owned launch deadline."""
-    require_capability(capabilities)
     if type(port) is not int or not 0 < port <= 65535 or type(token) is not str or not token:
         raise ValueError('Exact owned Bridge VFS endpoint or credential unavailable')
     expected = normalize_entries(entries)
+    require_capability(capabilities, count=len(expected))
     target, directory = _target(context, profile_dir)
     body = {'paths': [entry['path'] for entry in expected], **target}
     timeout = _remaining(deadline)

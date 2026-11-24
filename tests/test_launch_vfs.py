@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from skyrim_autotest import launch_vfs, provider_plan
 
-from test_bridge_vfs import CONTEXT, PROFILE_DIR, UNWANTED, observation
+from test_bridge_vfs import CONTEXT, PROFILE_DIR, UNWANTED, absence_pins, missing_row, observation
 
 
 class LaunchVfsPlanTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class LaunchVfsPlanTests(unittest.TestCase):
         for pins, reason in (
                 ([{**pin, 'path': '../Outside.nif'}], 'Data-relative path'),
                 ([pin, {**pin, 'path': 'meshes/body.nif'}], 'Duplicate'),
-                ([{**pin, 'path': f'Meshes/{index}.nif'} for index in range(128)], '1..128'),
+                ([{**pin, 'path': f'Meshes/{index}.nif'} for index in range(256)], '1..256'),
         ):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 launch_vfs.configured_plan({**self.configuration, 'vfs_pins': pins})
@@ -91,6 +91,38 @@ class LaunchVfsPlanTests(unittest.TestCase):
 
 
 class LaunchVfsArchiveTests(unittest.TestCase):
+    def test_expanded_observation_requires_bound_capacity_in_success_and_refusal(self):
+        entries = absence_pins(152)
+        run = '20261124-100432-f1e6d9'
+        state = {'id': run, 'testProfile': PROFILE_DIR, 'configuration': {'vfs_pins': entries}}
+        target = {'runId': run, 'operationId': 'reservation-expanded', 'bridgePort': 8910, 'context': CONTEXT,
+                  'observedAt': time.time() - 1}
+        rows = [missing_row(entry['path']) for entry in entries]
+        reply = observation()
+        reply.update(count=len(entries), files=rows)
+        options = {'token': 'test-only', 'deadline': time.monotonic() + 5, 'request': Mock(return_value=reply)}
+        capabilities = {'vfsBatchVerification': True, 'vfsBatchPathLimit': 256}
+        success = launch_vfs.capture(state, target, capabilities, **options)
+        launch_vfs.require_proof(success, state=state, target=target)
+
+        rows[-1].update(status='archive-member', winner='Inherited Overlay', origins=['Inherited Overlay'],
+                        archive='Legacy.bsa')
+        reply['complete'] = False
+        with self.assertRaises(launch_vfs.VfsRefused) as refused:
+            launch_vfs.capture(state, target, capabilities, **options)
+        rejection = refused.exception.proof
+        self.assertEqual(launch_vfs.require_refusal(rejection, state=state, target=target), [rows[-1]])
+
+        for proof, check in ((success, launch_vfs.require_proof), (rejection, launch_vfs.require_refusal)):
+            self.assertEqual((proof['schemaVersion'], proof['vfsBatchPathLimit']), (2, 256))
+            legacy = {key: value for key, value in proof.items() if key != 'vfsBatchPathLimit'}
+            for invalid in (legacy, {**legacy, 'schemaVersion': 1},
+                            {**proof, 'vfsBatchPathLimit': 151}, {**proof, 'vfsBatchPathLimit': 257},
+                            {**proof, 'vfsBatchPathLimit': True}):
+                with self.subTest(proof=check.__name__, schema=invalid['schemaVersion'],
+                                  limit=invalid.get('vfsBatchPathLimit')), self.assertRaises(ValueError):
+                    check(invalid, state=state, target=target)
+
     def test_refusal_cannot_move_between_reserved_dispatches_plans_or_paths(self):
         run = '20261124-100432-f1e6d9'
         state = {'id': run, 'testProfile': PROFILE_DIR,

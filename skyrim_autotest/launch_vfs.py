@@ -103,27 +103,35 @@ def capture(state, target, capabilities, *, token, deadline, request):
                                      entries=entries, capabilities=capabilities, port=target['bridgePort'],
                                      token=token, deadline=deadline, request=request)
     except bridge_vfs.UnexpectedFiles as error:
-        proof = {**_scope(target, entries), 'snapshot': error.snapshot, 'files': error.files}
+        proof = {**_scope(target, entries, capabilities), 'snapshot': error.snapshot, 'files': error.files}
         raise VfsRefused(str(error), proof) from error
-    return {**_scope(target, entries), **observed}
+    return {**_scope(target, entries, capabilities), **observed}
 
 
-def _scope(target, entries):
-    return {'schemaVersion': 1, **{key: target[key] for key in ('runId', 'operationId', 'bridgePort')},
-            'observedAt': time.time(), 'planSha256': digest(entries)}
+def _scope(target, entries, capabilities):
+    proof = {'schemaVersion': 1, **{key: target[key] for key in ('runId', 'operationId', 'bridgePort')},
+             'observedAt': time.time(), 'planSha256': digest(entries)}
+    if len(entries) > bridge_vfs.LEGACY_MAX_PATHS:
+        proof.update(schemaVersion=2, vfsBatchPathLimit=bridge_vfs.require_capability(capabilities, count=len(entries)))
+    return proof
 
 
 def _require_scope(proof, *, state, target, payload):
     entries = plan(state)
     keys = {'schemaVersion', 'runId', 'operationId', 'bridgePort', 'observedAt', 'planSha256'} | payload
+    extended = len(entries) > bridge_vfs.LEGACY_MAX_PATHS
+    if extended:
+        keys.add('vfsBatchPathLimit')
     if (not entries or not isinstance(proof, dict) or proof.keys() != keys
-            or type(proof['schemaVersion']) is not int or proof['schemaVersion'] != 1
+            or type(proof['schemaVersion']) is not int or proof['schemaVersion'] != (2 if extended else 1)
             or proof['runId'] != state['id']
             or any(proof[key] != target[key] for key in ('runId', 'operationId', 'bridgePort'))
             or type(proof['observedAt']) not in (int, float) or not math.isfinite(proof['observedAt'])
             or proof['observedAt'] < target['observedAt']
             or proof['planSha256'] != digest(entries)):
         raise ValueError('Predispatch VFS proof differs from the frozen plan or reserved SKSE operation')
+    if extended:
+        bridge_vfs.require_capacity(proof['vfsBatchPathLimit'], len(entries))
     return entries
 
 

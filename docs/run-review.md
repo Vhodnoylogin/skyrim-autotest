@@ -198,6 +198,12 @@ The executor can retain these identified conflicts when another file in the
 same coherent snapshot prevents the full batch from completing. An uncertain
 mapping never supplies a verified winner or authorizes dispatch.
 
+Predispatch proofs for more than 128 declared paths use schema version 2 and
+retain the agreed `vfsBatchPathLimit`. The original record still describes a
+single batch with the same profile and mapping boundaries. Archive readers
+validate that the retained limit covers the frozen plan. Smaller batches keep
+the existing version 1 receipt format.
+
 For a selected restart, `verify-load` checks the original VFS journal entry
 against the frozen file plan and the exact reserved operation. It requires
 the entry between the final Bridge target check and the launch reply. The

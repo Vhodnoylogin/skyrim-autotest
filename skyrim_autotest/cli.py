@@ -124,9 +124,12 @@ def main(argv=None):
             result = {"schemaVersion": 1, "configurationValid": True,
                       "runtime": str(P.runtime), "windows": os.name == "nt"}
             from .launch_vfs import configured_plan
+            from .bridge_vfs import LEGACY_MAX_PATHS
             vfs_plan = configured_plan(value)
             if vfs_plan:
                 result['vfsPlan'] = {'state': 'planned', 'files': vfs_plan}
+                if len(vfs_plan) > LEGACY_MAX_PATHS:
+                    result['vfsPlan']['minimumBridgePathLimit'] = len(vfs_plan)
             if options.scenario:
                 scenario_bytes = options.scenario.read_bytes()
                 scenario = json.loads(scenario_bytes.decode('utf-8-sig'))

@@ -1270,8 +1270,7 @@ class Session:
         requires_vfs = launch_vfs.required(self.state['configuration'])
         if requires_vfs:
             try:
-                bridge_vfs.require_capability(bridge_identity.get('capabilities'))
-                launch_vfs.plan(self.state)
+                bridge_vfs.require_capability(bridge_identity.get('capabilities'), count=len(launch_vfs.plan(self.state)))
             except ValueError as error:
                 raise Blocked('Skyrim predispatch VFS: ' + str(error)) from error
         if vr:

@@ -11,6 +11,8 @@ from unittest.mock import Mock, patch
 
 from skyrim_autotest import editions, launch_lineage, native, runner
 
+from test_bridge_vfs import absence_pins, missing_row, observation
+
 
 TARGET_FIELDS = ['expectedServerBootId', 'expectedInstance', 'expectedProfile']
 FILETIME_EPOCH = 116444736000000000
@@ -317,6 +319,75 @@ class SELaunchBindingTests(unittest.TestCase):
         self.assertEqual(self.calls.count('run'), 1)
         self.assertLess(self.calls.index('vfs/verify'), self.calls.index('run'))
         self.assertEqual(self.state['seSkseDispatch']['prelaunchVfs']['schemaVersion'], 1)
+
+    def prepare_expanded_vfs_plan(self):
+        pins = absence_pins(152)
+        self.configuration['vfs_pins'] = pins
+        self.state['testProfile'] = str(Path(self.configuration['profiles']) / self.profile)
+        return [pin['path'] for pin in pins]
+
+    def test_legacy_path_capacity_is_refused_before_reserving_skse(self):
+        self.prepare_expanded_vfs_plan()
+        with self.assertRaisesRegex(runner.Blocked, '(?i)vfs.*152.*128|vfs.*128.*152'):
+            self.session.launch()
+        self.assertIn('session', self.calls)
+        self.assertNotIn('vfs/verify', self.calls)
+        self.assertNotIn('run', self.calls)
+        self.assertNotIn('seSkseDispatch', self.state)
+
+    def assert_capacity_drift_refused(self, before, after):
+        self.prepare_expanded_vfs_plan()
+        capacities = iter((256, before, after))
+
+        def request(port, route, *args, **kwargs):
+            result = self.request(port, route, *args, **kwargs)
+            if route == 'session':
+                result['capabilities']['vfsBatchPathLimit'] = next(capacities)
+            return result
+
+        with patch.object(runner, 'request', side_effect=request), \
+             self.assertRaisesRegex(runner.Blocked, '(?i)vfs'):
+            self.session.launch()
+        self.assertEqual(self.calls.count('session'), 3)
+        self.assertNotIn('vfs/verify', self.calls)
+        self.assertNotIn('run', self.calls)
+        dispatch = self.state['seSkseDispatch']
+        self.assertEqual((dispatch['outcome'], dispatch['predispatchRefusal']), ('not-sent', 'bridge-vfs'))
+        self.assertNotIn('prelaunchVfs', dispatch)
+
+    def test_capacity_drift_from_original_is_refused_even_when_fresh_samples_agree(self):
+        self.assert_capacity_drift_refused(200, 200)
+
+    def test_capacity_drift_between_fresh_samples_is_refused_before_loading(self):
+        self.assert_capacity_drift_refused(256, 200)
+
+    def test_expanded_vfs_proof_is_persisted_before_the_only_skse_request(self):
+        paths = self.prepare_expanded_vfs_plan()
+        self.bridge['capabilities']['vfsBatchPathLimit'] = 256
+        reply = observation()
+        reply.update(profile=self.profile, count=len(paths), files=[missing_row(path) for path in paths])
+        for boundary in reply['snapshot']['observations'].values():
+            boundary.update(serverBootId=self.boot, instanceId=self.instance, profile=self.profile,
+                            profilePath=self.state['testProfile'])
+
+        def request(port, route, body=None, *, token=None, timeout=12):
+            if route == 'vfs/verify':
+                self.calls.append(route)
+                self.assertEqual(body, {'paths': paths, 'expectedServerBootId': self.boot,
+                                        'expectedInstance': self.instance, 'expectedProfile': self.profile})
+                return reply
+            if route == 'run':
+                persisted = json.loads((self.session.dir / 'state.json').read_bytes())
+                proof = persisted['seSkseDispatch']['prelaunchVfs']
+                self.assertEqual(proof['operationId'], body['operationId'])
+                self.assertEqual((proof['schemaVersion'], proof['vfsBatchPathLimit']), (2, 256))
+                self.assertEqual([entry['path'] for entry in proof['entries']], paths)
+                self.assertEqual(proof['observation']['count'], len(paths))
+            return self.request(port, route, body, token=token, timeout=timeout)
+
+        with patch.object(runner, 'request', side_effect=request):
+            self.session.launch()
+        self.assertEqual([route for route in self.calls if route in ('vfs/verify', 'run')], ['vfs/verify', 'run'])
 
     def test_same_byte_vfs_file_from_a_different_winner_stops_skse(self):
         target = self.stage_provider()
