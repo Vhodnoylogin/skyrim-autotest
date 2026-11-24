@@ -79,6 +79,50 @@ class QualificationFullCycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'absolute profiles and ModOrganizer.ini'):
             self.validate()
 
+    def profile_dispatch_inputs(self):
+        plan = {'order': str(self.order_path), 'orderData': self.order, 'configuration': self.configuration,
+                'scenario': self.scenario, 'scenarioSha256': 'a' * 64}
+        profile = {'edition': 'se', 'profile': self.order['profile'],
+                   'sourcePath': str(Path(self.configuration['profiles']) / self.order['profile']),
+                   'sourceHashes': {name: '1' * 64 for name in ('modlist.txt', 'plugins.txt', 'loadorder.txt')},
+                   'moduleSha256': {'devbench.dll': '2' * 64}}
+        pins = {'schemaVersion': 1, 'scenarioBytesSha256': plan['scenarioSha256'],
+                'scenarioPlanSha256': contract._scenario_digest(self.scenario),
+                'configurationSha256': '3' * 64, 'executorSourceSha256': '4' * 64,
+                'qualificationProfileSha256': contract._scenario_digest(profile)}
+        return plan, {'runInputPins': pins, 'qualificationProfile': profile}
+
+    def test_timed_profile_fingerprint_is_verifiable_and_reaches_dispatch(self):
+        plan, proof = self.profile_dispatch_inputs()
+        pins = contract.timed_dispatch_pins(plan, proof)
+        fields = [*contract._DISPATCH_FIELDS, 'qualificationProfileSha256']
+        evidence = {**pins, 'verifiedFields': fields}
+        review = {'checks': [{'name': 'dispatch-inputs', 'evidence': evidence}]}
+        self.assertTrue(contract.dispatch_matches(review, pins))
+        review['checks'][0]['evidence'] = {**evidence, 'verifiedFields': fields[:-1]}
+        self.assertFalse(contract.dispatch_matches(review, pins))
+        legacy_pins = {field: value for field, value in pins.items() if field != 'qualificationProfileSha256'}
+        self.assertEqual(legacy_pins, contract.timed_dispatch_pins(plan, {'runInputPins': legacy_pins}))
+
+    def test_timed_fingerprint_does_not_approve_rehashed_profile_order_drift(self):
+        plan, proof = self.profile_dispatch_inputs()
+        profile = proof['qualificationProfile']
+        profile['sourceHashes']['plugins.txt'] = '5' * 64
+        proof['runInputPins']['qualificationProfileSha256'] = contract._scenario_digest(profile)
+        with self.assertRaisesRegex(ValueError, 'differ from the original order pins'):
+            contract.timed_dispatch_pins(plan, proof)
+
+    def test_timed_fingerprint_rejects_tampered_or_foreign_receipt(self):
+        plan, proof = self.profile_dispatch_inputs()
+        profile = proof['qualificationProfile']
+        profile['moduleSha256']['devbench.dll'] = '5' * 64
+        with self.assertRaisesRegex(ValueError, 'fingerprint differs'):
+            contract.timed_dispatch_pins(plan, proof)
+        profile['sourcePath'] = str(self.root / 'other-profile')
+        proof['runInputPins']['qualificationProfileSha256'] = contract._scenario_digest(profile)
+        with self.assertRaisesRegex(ValueError, 'different source profile'):
+            contract.timed_dispatch_pins(plan, proof)
+
     def test_vr_checks_include_imperative_and_post_steps(self):
         steps = [{'name': 'Read the loaded player', 'assert': [{'path': 'loaded', 'equals': True}]}]
         scenario = {'kind': 'vr-mobility-probe', 'steps': [], 'postSteps': steps}

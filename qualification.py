@@ -122,7 +122,9 @@ class Qualifications:
             m.required_string(request, key)
         for key in ('order', 'executor'):
             request[key] = str((path.parent / m.required_string(request, key)).resolve())
-        order = m.read(request['order'])
+        order_path = Path(request['order'])
+        order_bytes = order_path.read_bytes()
+        order = json.loads(order_bytes.decode('utf-8-sig'))
         selection = order.get('profileSelection', {'mode': 'active'})
         allowed_selection = ('active', 'exclusive') if scoped else ('active',)
         if (order.get('schemaVersion') != 1 or order.get('mode') != 'automatic'
@@ -165,7 +167,8 @@ class Qualifications:
             if expected is not None and sha != expected:
                 raise ValueError('Qualification input changed or differs from its pin: ' + str(file))
             pins.append({'path': str(file), 'sha256': sha})
-        for file in (path, request['order'], config_path, scenario_path,
+        pin(order_path, hashlib.sha256(order_bytes).hexdigest())
+        for file in (path, config_path, scenario_path,
                      self.local / 'config.json', request['ownerAuthorization']['path']):
             pin(file)
         if scoped and next(p['sha256'] for p in pins if p['path'] == str(scenario_path)) != request['scenarioSha256']:
@@ -233,14 +236,10 @@ class Qualifications:
                                           'sha256': m.digest(accounting_path)}, *history_pins]
         for item in order.get('inputs', []):
             file = (Path(request['order']).parent / item['path']).resolve()
-            if m.digest(file) != item.get('sha256'):
-                raise ValueError('Qualification input mismatch')
-            pin(file)
+            pin(file, item.get('sha256') or '')
         for item in config.get('staged_plugins', []):
             file = Path(item['source']).resolve()
-            if m.digest(file) != item.get('sha256'):
-                raise ValueError('Staged qualification plugin mismatch')
-            pin(file)
+            pin(file, item.get('sha256') or '')
         fixture = scenario.get('fixture')
         if fixture:
             directory = Path(config.get('fixture_dir') or Path(config['profiles']) / order['profile'] / 'saves')
@@ -550,7 +549,7 @@ class Qualifications:
                         pins = full_cycle.timed_dispatch_pins(plan, m.read(dispatch_path))
                         if not full_cycle.dispatch_matches(review, pins):
                             raise ValueError('Archive dispatch inputs differ from the planned pins')
-                    except (OSError, TypeError, ValueError) as error:
+                    except (KeyError, OSError, TypeError, ValueError) as error:
                         review = {**review, 'qualification': 'not-qualified',
                                   'reason': 'Timed qualification input receipt could not be joined: ' + str(error)}
             if archive_inventory(state_path.parent) != (all_pins, directories):

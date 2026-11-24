@@ -39,6 +39,8 @@ _PROFILE_FILES = ('modlist.txt', 'plugins.txt', 'loadorder.txt')
 _INVALID_PROFILE_CHAR = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _SHA256 = re.compile(r'[0-9a-f]{64}')
 _DISPATCH_FIELDS = ('configurationSha256', 'scenarioPlanSha256', 'scenarioBytesSha256', 'executorSourceSha256')
+_PROFILE_DISPATCH_FIELD = 'qualificationProfileSha256'
+_PROFILE_RECEIPT_FIELDS = ('edition', 'profile', 'sourcePath', 'sourceHashes', 'moduleSha256')
 _TIMED_FILES = {'dllSha256': PureWindowsPath('SKSE/Plugins/AutotestTimedActionExample.dll'),
                 'scriptSha256': PureWindowsPath('Scripts/AutotestTimedExample.pex')}
 
@@ -82,13 +84,17 @@ def scenario_variant(edition, scenario):
 
 def timed_dispatch_pins(plan, proof):
     pins = proof.get('runInputPins')
-    if (type(pins) is not dict or pins.keys() != {'schemaVersion', *_DISPATCH_FIELDS}
+    required = {'schemaVersion', *_DISPATCH_FIELDS}
+    if (type(pins) is not dict or not required <= pins.keys()
+            or pins.keys() - required - {_PROFILE_DISPATCH_FIELD}
             or type(pins['schemaVersion']) is not int or pins['schemaVersion'] != 1
             or any(type(pins[field]) is not str or not _SHA256.fullmatch(pins[field])
-                   for field in _DISPATCH_FIELDS)
+                   for field in pins.keys() - {'schemaVersion'})
             or pins['scenarioBytesSha256'] != plan['scenarioSha256']
             or pins['scenarioPlanSha256'] != _scenario_digest(plan['scenario'])):
         raise ValueError('Timed qualification requires exact normalized configuration, scenario and executor pins')
+    if _PROFILE_DISPATCH_FIELD in pins:
+        _verify_profile_receipt(plan, proof.get('qualificationProfile'), pins[_PROFILE_DISPATCH_FIELD])
     return pins
 
 
@@ -111,7 +117,10 @@ def timed_input_receipt(plan, proof):
 
 
 def dispatch_matches(review, pins):
-    expected = {**pins, 'verifiedFields': list(_DISPATCH_FIELDS)}
+    fields = [*_DISPATCH_FIELDS]
+    if _PROFILE_DISPATCH_FIELD in pins:
+        fields.append(_PROFILE_DISPATCH_FIELD)
+    expected = {**pins, 'verifiedFields': fields}
     rows = [row for row in review['checks'] if row['name'] == 'dispatch-inputs']
     return len(rows) == 1 and rows[0].get('evidence') == expected
 
@@ -131,12 +140,43 @@ def _profile_pins(order, configuration, order_path):
     source = profiles / profile
     if source.resolve() != source:
         raise ValueError('Full-cycle qualification source profile cannot resolve to another path')
-    required = {(source / name).resolve() for name in _PROFILE_FILES}
+    order_files = {name: (source / name).resolve() for name in _PROFILE_FILES}
+    required = set(order_files.values())
     required.add(Path(ini_path).resolve())
     base = Path(order_path).resolve().parent
-    provided = {(base / item['path']).resolve() for item in order.get('inputs', [])}
-    if not required <= provided:
+    provided = {}
+    for item in order.get('inputs', []):
+        path = (base / item['path']).resolve()
+        if path in required:
+            digest = item.get('sha256')
+            if (not isinstance(digest, str) or not _SHA256.fullmatch(digest)
+                    or provided.setdefault(path, digest) != digest):
+                raise ValueError('Invalid or conflicting qualification source profile file pin: ' + str(path))
+    if not required <= provided.keys():
         raise ValueError('Full-cycle qualification needs pins for source profile files and ModOrganizer.ini')
+    return source, {name: provided[path] for name, path in order_files.items()}
+
+
+def _verify_profile_receipt(plan, profile, digest):
+    order_path = plan.get('order')
+    if (not isinstance(order_path, str) or not Path(order_path).is_absolute()
+            or not isinstance(profile, dict) or not set(_PROFILE_RECEIPT_FIELDS) <= profile.keys()):
+        raise ValueError('Timed profile fingerprint requires its original order and complete profile receipt')
+    order, configuration = plan['orderData'], plan['configuration']
+    source, order_hashes = _profile_pins(order, configuration, order_path)
+    if (profile['edition'] != configuration['game_edition'] or profile['profile'] != order['profile']
+            or not isinstance(profile['sourcePath'], str) or Path(profile['sourcePath']) != source):
+        raise ValueError('Timed profile receipt names a different source profile')
+    if profile['sourceHashes'] != order_hashes:
+        raise ValueError('Timed source profile order hashes differ from the original order pins')
+    modules = profile['moduleSha256']
+    if (not isinstance(modules, dict) or not modules
+            or any(not isinstance(name, str) or not name.endswith('.dll') or name != name.casefold()
+                   or PureWindowsPath(name).name != name or not isinstance(pin, str) or not _SHA256.fullmatch(pin)
+                   for name, pin in modules.items())):
+        raise ValueError('Timed profile receipt has invalid module pins')
+    if _scenario_digest({key: profile[key] for key in _PROFILE_RECEIPT_FIELDS}) != digest:
+        raise ValueError('Timed profile fingerprint differs from the original profile receipt')
 
 
 def validate(order, configuration, scenario, order_path):

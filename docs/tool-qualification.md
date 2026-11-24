@@ -73,6 +73,13 @@ The operator configuration pins both extension manifests, the staged DLL and
 Papyrus PEX, and the PEX's physical VFS winner. The Dashboard pins the exact
 configuration bytes and verifies that both its original and frozen copies yield
 the same normalized configuration, scenario and executor fingerprints.
+With an executor that returns `qualificationProfileSha256`, the Dashboard
+also verifies the named source profile receipt against the original order's
+three file pins and passes the profile fingerprint to the runner. The receipt
+binds the edition, source profile path and name, source order inputs and native
+provider hashes. The frozen and original configuration checks must agree on
+that fingerprint. Archive replay also checks the full set of dispatch pins
+reported by that executor. Earlier candidates retain the four-field contract.
 
 The order pins `modlist.txt`, `plugins.txt` and `loadorder.txt` from the selected
 source profile and that MO2 instance's `ModOrganizer.ini`. For a profile other

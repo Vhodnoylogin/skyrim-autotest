@@ -128,6 +128,37 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual({row['id'] for row in self.p.pipeline_status()['holds']},
                          {'foreign-hold', 'qualification-candidate-one'})
 
+    def test_registration_binds_the_exact_order_bytes_it_parsed(self):
+        original_digest = m.digest
+        order_path = self.root / 'order.json'
+
+        def drift(path):
+            return 'f' * 64 if Path(path) == order_path else original_digest(path)
+
+        with patch.object(m, 'digest', side_effect=drift):
+            with self.assertRaisesRegex(ValueError, 'Qualification input changed'):
+                self.register()
+        with self.assertRaisesRegex(ValueError, 'Unknown qualification'):
+            self.p.qualification_show('candidate-one')
+
+    def test_registration_does_not_rebaseline_a_changed_order_input(self):
+        original_digest = m.digest
+        profile_file = self.root / 'modlist.txt'
+        profile_file.write_bytes(b'+Approved\n')
+        self.order['inputs'] = [{'path': profile_file.name, 'sha256': original_digest(profile_file)}]
+        m.write(self.root / 'order.json', self.order)
+
+        def drift(path):
+            observed = original_digest(path)
+            if Path(path) == profile_file:
+                profile_file.write_bytes(b'+Changed\n')
+            return observed
+
+        with patch.object(m, 'digest', side_effect=drift):
+            self.register()
+        with self.assertRaisesRegex(ValueError, 'Qualification pin changed'):
+            self.p.qualification_verify(self.p.qualification_show('candidate-one'))
+
     def test_full_cycle_checks_named_profile_and_collects_exact_bytes(self):
         self.request['scenarioContract'] = CONTRACT
         self.config.update(game_edition='se', profiles=str(self.root / 'profiles'),
@@ -205,36 +236,47 @@ print(json.dumps({'configurationValid': True, 'scenarioValid': True, 'reservedRe
 
         run = self.root / '20261122-145454-00f234'
         original = 'a' * 64
-        plan = {'scenarioContract': CONTRACT, 'configuration': {'game_edition': 'se'},
-                'scenario': self.scenario, 'scenarioSha256': original}
+        profiles = self.root / 'MO2' / 'profiles'
+        source = profiles / self.order['profile']
+        ini = self.root / 'MO2' / 'ModOrganizer.ini'
+        order_hashes = {name: 'd' * 64 for name in ('modlist.txt', 'plugins.txt', 'loadorder.txt')}
+        order = {**self.order, 'inputs': [{'path': str(source / name), 'sha256': digest}
+                                         for name, digest in order_hashes.items()]
+                 + [{'path': str(ini), 'sha256': 'e' * 64}]}
+        plan = {'scenarioContract': CONTRACT, 'scenario': self.scenario,
+                'configuration': {'game_edition': 'se', 'profiles': str(profiles), 'mo2_ini': str(ini)},
+                'order': str(self.root / 'order.json'), 'orderData': order, 'scenarioSha256': original}
+        profile = {'edition': 'se', 'profile': order['profile'], 'sourcePath': str(source),
+                   'sourceHashes': order_hashes, 'moduleSha256': {'devbench.dll': 'f' * 64}}
         review_path = self.root / 'full-cycle-verification.json'
         inputs_path = self.root / 'qualification-inputs.json'
         fields = {'configurationSha256': 'b' * 64, 'scenarioPlanSha256': _scenario_digest(self.scenario),
                   'scenarioBytesSha256': original, 'executorSourceSha256': 'c' * 64}
-        inputs = {'schemaVersion': 1, **fields}
-        m.write(inputs_path, {'runInputPins': inputs})
-        inputs_pin = {'path': str(inputs_path), 'sha256': m.digest(inputs_path)}
         names = ('executor-build', 'run-lifecycle', 'owned-launch', 'playable-world',
                  'loaded-modules', 'declared-gameplay', 'inventory-movie-admission',
                  'owned-and-original-saves', 'shutdown-and-restoration', 'prelaunch-vfs', 'native-timed-example')
         review = {'schemaVersion': 1, 'edition': 'se', 'qualification': 'verified', 'runId': run.name,
                   'scenarioSha256': original, 'variant': TIMED_VARIANT,
                   'checks': [{'name': name, 'status': 'verified'} for name in names]}
-        for configuration, fields_verified, accepted in (
-                (fields['configurationSha256'], list(fields), True),
-                ('e' * 64, list(fields), False),
-                (fields['configurationSha256'], ['scenarioBytesSha256'], False)):
-            with self.subTest(configuration=configuration, fields_verified=fields_verified):
-                m.write(review_path, {**review, 'checks': [*review['checks'], {
-                    'name': 'dispatch-inputs', 'status': 'verified', 'evidence': {
-                        **inputs, 'configurationSha256': configuration, 'verifiedFields': fields_verified}}]})
-                review_pin = {'path': str(review_path), 'sha256': m.digest(review_path)}
-                packet = {'runDirectory': str(run), 'fullCycleVerification': review_pin, 'fullCycleInputs': inputs_pin,
-                          'files': [review_pin, inputs_pin], 'executionOutcome': 'passed', 'actualGameStarts': 1,
-                          'restored': True, 'testResult': {'testingStarted': True}}
-                with patch.dict('qualification_full_cycle._TIMED_SCENARIOS', se={_scenario_digest(self.scenario)}):
-                    self.assertEqual(self.p.qualification_successful_result(plan, packet), accepted)
-                    self.assertFalse(self.p.qualification_successful_result(plan, dict(packet, files=[review_pin])))
+        for extra_pins in ({}, {'qualificationProfileSha256': _scenario_digest(profile)}):
+            verified_fields = [*fields, *extra_pins]
+            inputs = {'schemaVersion': 1, **fields, **extra_pins}
+            m.write(inputs_path, {'runInputPins': inputs, 'qualificationProfile': profile})
+            inputs_pin = {'path': str(inputs_path), 'sha256': m.digest(inputs_path)}
+            for overrides, observed_fields, accepted in (
+                    ({}, verified_fields, True), ({'configurationSha256': 'e' * 64}, verified_fields, False),
+                    ({}, verified_fields[:-1], False)):
+                with self.subTest(extra_pins=extra_pins, overrides=overrides, observed_fields=observed_fields):
+                    m.write(review_path, {**review, 'checks': [*review['checks'], {
+                        'name': 'dispatch-inputs', 'status': 'verified',
+                        'evidence': {**inputs, **overrides, 'verifiedFields': observed_fields}}]})
+                    review_pin = {'path': str(review_path), 'sha256': m.digest(review_path)}
+                    packet = {'runDirectory': str(run), 'fullCycleVerification': review_pin, 'fullCycleInputs': inputs_pin,
+                              'files': [review_pin, inputs_pin], 'executionOutcome': 'passed', 'actualGameStarts': 1,
+                              'restored': True, 'testResult': {'testingStarted': True}}
+                    with patch.dict('qualification_full_cycle._TIMED_SCENARIOS', se={_scenario_digest(self.scenario)}):
+                        self.assertEqual(self.p.qualification_successful_result(plan, packet), accepted)
+                        self.assertFalse(self.p.qualification_successful_result(plan, dict(packet, files=[review_pin])))
 
     def unknown_accounting_fixture(self):
         prior = self.root / 'prior-packet.json'
