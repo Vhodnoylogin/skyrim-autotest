@@ -17,6 +17,7 @@ from .scenarios import VR_PROBE_KINDS, json_equal
 TOOL = 'test-extension'
 ABI_VERSION = 1
 EXTENSION_ENDPOINT_EVIDENCE = 2
+EXTENSION_SERIES_MODULE_EVIDENCE = 1
 MAX_MANIFEST = 64 * 1024
 IDENTIFIER = re.compile(r'[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*\Z')
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}\Z')
@@ -284,8 +285,11 @@ def prepare(configuration, scenario):
                   'manifestSha256': pin['sha256'], 'export': export}
         if export['kind'] == inspect_extension.KIND:
             record['request'] = args['request']
-            if 'until' in args.get('sampling', {}):
-                record['convergence'] = args['sampling']
+            sampling = args.get('sampling', {})
+            if 'until' in sampling:
+                record['convergence'] = sampling
+            if 'witness' in sampling:
+                record['sampleWitness'] = sampling['witness']
         if effect is not None:
             record[effect_witness.FIELD] = effect
         steps[slot] = record
@@ -324,6 +328,8 @@ def describe_plan(plan):
         item['steps'].append(record['step'])
         if 'convergence' in record:
             item.setdefault('convergenceSteps', []).append({'step': record['step'], 'sampling': record['convergence']})
+        if 'sampleWitness' in record:
+            item.setdefault('sampleWitnessSteps', []).append({'step': record['step'], 'witness': record['sampleWitness']})
         if effect_witness.FIELD in record:
             item.setdefault('effectWitnessSteps', []).append({'step': record['step'], **record[effect_witness.FIELD]})
     return {'abiVersion': ABI_VERSION, 'planSha256': digest(plan), 'liveAdmission': 'pending',
@@ -340,6 +346,7 @@ def preserve(session, plan, sources):
     session.state['testExtensionPlan'] = plan
     session.state['testExtensionPlanSha256'] = digest(plan)
     session.state['testExtensionEvidenceVersion'] = EXTENSION_ENDPOINT_EVIDENCE
+    session.state['testExtensionSeriesModuleEvidenceVersion'] = EXTENSION_SERIES_MODULE_EVIDENCE
 
 
 def archive_endpoint_evidence(directory, state):
@@ -348,6 +355,13 @@ def archive_endpoint_evidence(directory, state):
 
     return archived_evidence_marker(directory, state, 'test_extension.py', 'testExtensionEvidenceVersion',
                                     'EXTENSION_ENDPOINT_EVIDENCE', EXTENSION_ENDPOINT_EVIDENCE)
+
+
+def archive_series_module_evidence(directory, state):
+    from .qualification_run import archived_evidence_marker
+
+    return archived_evidence_marker(directory, state, 'test_extension.py', 'testExtensionSeriesModuleEvidenceVersion',
+                                    'EXTENSION_SERIES_MODULE_EVIDENCE', EXTENSION_SERIES_MODULE_EVIDENCE)
 
 
 def _required_module_images(backend, game, pins, stage, expected=None):
@@ -546,8 +560,12 @@ def _execute(session, step, deadline, port):
                         raise ValueError('Effect witness readback is not newer in the baseline world')
                 return effect_witness.sample_value(spec['paths'], raw, proof['actor'])
         if 'sampling' in step['args']:
+            def check_sample_modules(stage):
+                return _required_module_images(backend, game, required, stage, expected=before)
+
             result = inspect_series.collect(backend, export, request, admitted, step['args']['sampling'],
-                                            evidence, attempts[attempt], _world, check_sample=check_sample)
+                                            evidence, attempts[attempt], _world, check_sample=check_sample,
+                                            check_modules=check_sample_modules if required else None)
             if check_sample is not None:
                 last = result['samples'][-1]
                 effect_witness.after_value(proof, check_sample(last['result'], last['sample']))

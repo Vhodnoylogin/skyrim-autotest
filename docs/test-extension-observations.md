@@ -195,6 +195,8 @@ A scenario that needs loaded geometry must assert it or request an available
 node. These core fields were already emitted by the original Observer0.1.0
 source; newer sampled `rootIdentity` tokens remain optional for older VR builds.
 When supplied, their loaded/null token and tree must agree with the sampled row.
+Rows with the same reference and tree within one reply must agree on any
+observed root token. The first-person tree has its own token scope.
 Physics/render availability and asynchronous phase information remain unchanged.
 
 In a VR mobility probe that transfers to its grip cell, the executor captures
@@ -263,6 +265,13 @@ typed fields apply to each raw result. A stopped series writes a partial JSON
 artifact when storage is available. Accepted rows are also recorded in the
 durable run log and can be joined to raw replies using their request nonces.
 
+For an export with `requiredModules`, the executor checks the admitted images
+before each request and again before accepting the sample. The sample and its
+journal marker retain `requiredModuleImagesSha256`, the digest of that image
+set at both checks. A missing or changed image stops the series and preserves
+previously accepted samples in the partial artifact. These paired checks
+observe image identities at their boundaries only.
+
 This feature is used by the [SE player locomotion observer](se-locomotion.md).
 
 ## Wait for an observed state
@@ -312,3 +321,59 @@ address the item count and the sampled effect. A native consumption event, if
 required by the mod test, needs its own witness. Consecutive matching samples
 establish a sampled condition and do not measure the engine's exact response
 time or continuous state between observations.
+
+## Per-sample identity and phase
+
+`witness` applies to each accepted sample in a fixed or converging series.
+Declare the provider's precise identity and observation fields in the
+export's `resultTypes`. Each `identityPaths` entry must be a typed integer
+or string, present and unchanged from the first accepted sample. Each
+`requireEvidence` entry must satisfy a typed scalar `equals`, `min` or `max`
+condition in the raw provider reply. Either list can be empty when the
+other list defines the required evidence.
+
+For a provider that reports `actor.handle` as an integer, `actor.form`
+as a string and `scene.phase` as a string, a `sampling` declaration can use:
+
+```json
+{
+  "samples": 4,
+  "intervalSeconds": 0.5,
+  "witness": {
+    "identityPaths": ["actor.form", "actor.handle"],
+    "requireEvidence": [{"path": "scene.phase", "equals": "post_scene_update"}]
+  }
+}
+```
+
+The phase name is an example. Use the producer's documented phase in the
+measurement payload. For a known initial actor, also require its expected
+FormID or handle. The executor copies the observed identity and prerequisite
+values into each accepted sample and its original journal marker. A missing
+prerequisite or changed identity stops collection with `evidence_unavailable`
+and preserves accepted samples in the partial artifact. An ordinary subject
+assertion still evaluates the behavior after successful collection.
+
+The phase and identity are scoped to this observation provider's reply.
+To compare different producers, establish their actor mapping, their clock
+relationship and the relevant collection phases independently. An executor
+world generation or a numerically identical local epoch is insufficient to
+bind a native solver token to an actor or to align two phase measurements.
+
+## Verify a retained standalone series
+
+Use `verify-snapshot-series` on a finalized archive and the declared
+zero-based step index. The command replays the standalone v2 read series
+from the frozen scenario, manifest, admission, and original journal and step
+receipt. It checks accepted samples against the scoped native responses and
+recomputes the sample witness and convergence when declared.
+
+```powershell
+python run.py verify-snapshot-series --run-directory 'D:\runs\20261124-120000-abcdef' --index 2
+```
+
+Use `--section postSteps` for a series after a VR probe. For series inside a
+declared mutation and readback witness, run `verify-effect` on the original
+triplet. Archive replay qualifies that retained observation and its declared
+scope. Live gameplay, mechanism outcomes and comparison of two different
+provider clocks require their own evidence.

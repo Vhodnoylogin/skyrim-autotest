@@ -257,7 +257,7 @@ def _snapshot(row, export, wired, world, admitted, previous):
 
 
 def _reads(slot, rows, extent, export, admitted, world, spec, actor, previous=None, nonces=None,
-           *, operation_nonce=None):
+           *, operation_nonce=None, series_module_evidence=False):
     _, intent, returned = extent
     sampling = slot['declared']['args'].get('sampling')
     wired = effect_witness.wire(export, slot['declared']['args']['request'], spec, actor['reference'],
@@ -272,6 +272,8 @@ def _reads(slot, rows, extent, export, admitted, world, spec, actor, previous=No
     envelope = {'identifier': provider, 'version': export['providerVersion'], 'module': admitted['module'],
                 'inputSchemaSha256': admitted['inputSchemaSha256']}
     result = slot['raw']['result']
+    module_digest = (digest(slot['raw']['evidence']['requiredModuleImages']['before'])
+                     if series_module_evidence and export.get('requiredModules') else None)
     if nonces is None:
         nonces = set()
     samples = []
@@ -299,10 +301,17 @@ def _reads(slot, rows, extent, export, admitted, world, spec, actor, previous=No
                  'Effect sample marker does not follow its exact native reply')
         times = ['requestedAtMonotonicNs', 'receivedAtMonotonicNs']
         sample = {'result': raw, 'sample': previous}
+        sample.update(inspect_series.require_sample_module_digest(mark, module_digest))
+        if 'witness' in sampling:
+            predecessor = samples[-1]['witness'] if samples else None
+            projected = inspect_series.project_witness(raw, predecessor, sampling['witness'])
+            _require(json_equal(mark.get('witness'), projected), 'Effect sample witness differs from the native reply')
+            sample['witness'] = projected
         if 'until' in sampling:
             comparison = inspect_series._compare(raw, samples, sampling['until'])
             _require(json_equal(mark.get('comparison'), comparison), 'Effect convergence comparison differs from the native reply')
             sample['comparison'] = comparison
+        if 'witness' in sampling or 'until' in sampling:
             times.append('acceptedAtMonotonicNs')
         stamps = [mark.get(k) for k in times]
         _require(all(type(us) is int for us in stamps) and stamps == sorted(stamps)
@@ -446,7 +455,7 @@ def _lifecycle(rows, before_line, after_line, returned, world, slots, probe_hist
         return context.get('receiptId') == slot['proof']['receiptId'] and context.get('requestAttempt') == 1
 
     begin = next((item for item in reversed(guards) if item[0] < before_line and witness(item, slots[0])), None)
-    end = next((item for item in guards if after_line < item[0] < returned and witness(item, slots[2])), None)
+    end = next((item for item in guards if after_line < item[0] < returned and witness(item, slots[-1])), None)
     if begin is None or end is None:
         raise ValueError('Missing original world guards around the full effect interval')
     anchor = begin[1]
@@ -529,6 +538,7 @@ def verify(directory, section, index):
         output.update(runId=run_id, scenarioSha256=scenario_hash, section=section, index=index)
         output['executorSource'] = _archived_source_proof(directory, state['executorHashes'])
         endpoint_required = test_extension.archive_endpoint_evidence(directory, state)
+        series_module_evidence = test_extension.archive_series_module_evidence(directory, state)
         plan = _plan(directory, state, scenario)
         records = [plan[f'{section}:{i}'] for i in range(index - 2, index + 1)]
         slots = _slots(directory, scenario, section, index, run_id)
@@ -575,7 +585,8 @@ def verify(directory, section, index):
                              timing=timing, operation_nonce=operation_nonce)
         after, final_cursor, native_after, _, final_raw = _reads(slots[2], groups[2], extents[2], export, admitted,
                                                                 world, spec, actor, cursor, nonces,
-                                                                operation_nonce=operation_nonce)
+                                                                operation_nonce=operation_nonce,
+                                                                series_module_evidence=series_module_evidence)
         before_link, mutation_link = (effect_witness._link(slot) for slot in slots[:2])
         expected = {'schemaVersion': 1, 'actor': actor, 'receiptId': slots[0]['proof']['receiptId'], 'role': 'baseline', 'value': before}
         middle = {**expected, 'receiptId': slots[1]['proof']['receiptId'], 'role': 'mutation'}

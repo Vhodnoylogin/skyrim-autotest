@@ -4,6 +4,8 @@ import time
 from . import inspect_extension
 from .interactive_bindings import child_deadline
 from .platform import Backend
+from .scenario_evidence import ObservationUnavailable
+from .restart_budget import digest
 from .scenarios import field, first_unsatisfied, json_equal, result_type
 
 
@@ -15,10 +17,23 @@ def reserve(export):
 MATCHED_ASSERTION = {'path': 'result.convergence.status', 'equals': 'matched'}
 
 
+def require_sample_module_digest(marker, expected_digest):
+    """Replay the required image fence against the admitted module subset."""
+    field = 'requiredModuleImagesSha256'
+    if expected_digest is None:
+        if field in marker:
+            raise ValueError('Inspect series sample includes undeclared required module evidence')
+        return {}
+    if marker.get(field) != expected_digest:
+        raise ValueError('Inspect series sample lacks its admitted required module digest')
+    return {field: expected_digest}
+
+
 def validate(sampling, timeout, reserve_seconds=0, *, result_types=None):
     required = {'samples', 'intervalSeconds'}
-    if type(sampling) is not dict or not required <= sampling.keys() or sampling.keys() - required - {'until'}:
-        raise ValueError('Extension sampling requires samples, intervalSeconds and optional until')
+    if (type(sampling) is not dict or not required <= sampling.keys()
+            or sampling.keys() - required - {'until', 'witness'}):
+        raise ValueError('Extension sampling requires samples, intervalSeconds and optional until or witness')
     count, interval = sampling['samples'], sampling['intervalSeconds']
     if type(count) is not int or not 2 <= count <= 64 or type(interval) not in (int, float) or not .2 <= interval <= 5:
         raise ValueError('Extension sampling requires 2..64 samples and a .2..5 second interval')
@@ -26,22 +41,44 @@ def validate(sampling, timeout, reserve_seconds=0, *, result_types=None):
         raise ValueError('Extension sampling requires an explicit timeout covering the schedule and provider minimum')
     if 'until' in sampling:
         _validate_until(sampling['until'], count, result_types)
+    if 'witness' in sampling:
+        witness = sampling['witness']
+        if type(witness) is not dict or set(witness) != {'identityPaths', 'requireEvidence'}:
+            raise ValueError('Extension sample witness requires identityPaths and requireEvidence')
+        paths, rules = witness['identityPaths'], witness['requireEvidence']
+        if not _valid_paths(paths) or type(rules) is not list or len(rules) > 16 or not (paths or rules):
+            raise ValueError('Extension sample witness needs a bound on observation or identity')
+        _check_identity_types(paths, result_types)
+        _validate_comparisons(rules, result_types)
 
 
 def _validate_until(until, count, result_types):
     if type(until) is not dict or set(until) != {'assert', 'identityPaths', 'consecutiveSamples'}:
         raise ValueError('Extension sampling until requires assert, identityPaths and consecutiveSamples')
     rules, paths, streak = until['assert'], until['identityPaths'], until['consecutiveSamples']
-    if (type(rules) is not list or not 1 <= len(rules) <= 16 or type(paths) is not list or len(paths) > 8
-            or any(not inspect_extension._name(path, inspect_extension._PATH, 256) for path in paths)
-            or len(set(paths)) != len(paths) or type(streak) is not int or not 1 <= streak <= count):
+    if (type(rules) is not list or not 1 <= len(rules) <= 16 or not _valid_paths(paths)
+            or type(streak) is not int or not 1 <= streak <= count):
         raise ValueError('Extension sampling until has invalid comparisons, identity paths or streak length')
+    _check_identity_types(paths, result_types)
+    _validate_comparisons(rules, result_types)
+
+
+def _valid_paths(paths):
+    return (type(paths) is list and len(paths) <= 8
+            and all(inspect_extension._name(path, inspect_extension._PATH, 256) for path in paths)
+            and len(set(paths)) == len(paths))
+
+
+def _check_identity_types(paths, result_types):
     if result_types is not None and any(result_types.get(path) not in ('integer', 'string') for path in paths):
-        raise ValueError('Extension convergence identity paths require declared string or integer result types')
+        raise ValueError('Extension sample identity paths require declared string or integer result types')
+
+
+def _validate_comparisons(rules, result_types):
     for rule in rules:
         if type(rule) is not dict or len(rule) != 2 or not inspect_extension._name(
                 rule.get('path'), inspect_extension._PATH, 256):
-            raise ValueError('Extension convergence assertion requires a typed path and one scalar comparison')
+            raise ValueError('Extension sample condition requires a typed path and one scalar comparison')
         operator, = rule.keys() - {'path'}
         value = rule[operator]
         kind = result_types.get(rule['path']) if result_types is not None else None
@@ -51,7 +88,27 @@ def _validate_until(until, count, result_types):
         if operator in ('min', 'max') and result_type(value, 'number'):
             if result_types is None or kind in ('integer', 'number'):
                 continue
-        raise ValueError('Extension convergence comparison must match a declared scalar result type')
+        raise ValueError('Extension sample comparison must match a declared scalar result type')
+
+
+def project_witness(raw, previous, spec):
+    """Derive admitted per-sample domains and identity directly from the native reply."""
+    unavailable = first_unsatisfied(raw, spec['requireEvidence'])
+    if unavailable is not None:
+        raise ObservationUnavailable(unavailable[1], 'Extension sample prerequisite was not observed')
+    identity = {}
+    for path in spec['identityPaths']:
+        try:
+            value = field(raw, path)
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise ObservationUnavailable(path, 'Extension sample identity is unavailable') from None
+        if type(value) not in (int, str) or value == '':
+            raise ObservationUnavailable(path, 'Extension sample identity is unavailable')
+        if previous is not None and not json_equal(value, previous['identity'].get(path)):
+            raise ObservationUnavailable(path, 'Extension sample subject identity changed')
+        identity[path] = value
+    conditions = {rule['path']: field(raw, rule['path']) for rule in spec['requireEvidence']}
+    return {'identity': identity, 'conditions': conditions}
 
 
 def _result(samples, complete, until):
@@ -85,11 +142,12 @@ def _compare(raw, samples, until):
     return {'identity': identity, 'matchingStreak': streak, 'mismatchPath': mismatch[1] if mismatch else None}
 
 
-def collect(backend, export, request, admission, sampling, evidence, attempt, world, *, check_sample=None):
+def collect(backend, export, request, admission, sampling, evidence, attempt, world, *,
+            check_sample=None, check_modules=None):
     session = backend.s
     expected = evidence['game'], evidence['worldGeneration']
     interval, count = sampling['intervalSeconds'], sampling['samples']
-    until = sampling.get('until')
+    until, witness = sampling.get('until'), sampling.get('witness')
     reserve_seconds = reserve(export)
     samples = []
     provider = export['provider']
@@ -113,6 +171,9 @@ def collect(backend, export, request, admission, sampling, evidence, attempt, wo
                 stage = 'world_before'
                 if world(backend) != expected:
                     raise ValueError('Owned world changed before the next inspect sample')
+            if check_modules is not None:
+                stage = 'required_modules_before'
+                modules_before = check_modules('before-sample')
             stage = 'schedule'
             if time.monotonic() >= due + interval or backend.remaining() <= reserve_seconds:
                 raise TimeoutError('Inspect sample missed its scheduled slot or safe submission deadline')
@@ -121,6 +182,13 @@ def collect(backend, export, request, admission, sampling, evidence, attempt, wo
             raw, cursor = inspect_extension.snapshot(Backend(session, child_deadline(backend.end)),
                                                      export, request, *expected, admission)
             received_at = time.monotonic_ns()
+            accepted_evidence = {}
+            if check_modules is not None:
+                stage = 'required_modules_after'
+                modules_after = check_modules('after-sample')
+                if modules_before != modules_after:
+                    raise ValueError('Required module images changed during an inspect sample')
+                accepted_evidence['requiredModuleImagesSha256'] = digest(modules_before)
             stage = 'world_after'
             if world(backend) != expected:
                 raise ValueError('Owned world changed during an inspect sample')
@@ -128,15 +196,20 @@ def collect(backend, export, request, admission, sampling, evidence, attempt, wo
             stage = 'producer_clock'
             if samples and cursor['clock'] <= samples[-1]['sample']['clock']:
                 raise ValueError('Inspect series requires advancing producer monotonic sample times')
+            if witness is not None:
+                stage = 'sample_witness'
+                previous_witness = samples[-1]['witness'] if samples else None
+                accepted_evidence['witness'] = project_witness(raw, previous_witness, witness)
             if check_sample is not None:
                 stage = 'effect_witness'
                 check_sample(raw, cursor)
-            row = {'result': raw, 'sample': cursor, 'requestedAtMonotonicNs': requested_at,
-                   'receivedAtMonotonicNs': received_at}
             if until is not None:
                 stage = 'comparison'
-                row['comparison'] = _compare(raw, samples, until)
-                row['acceptedAtMonotonicNs'] = time.monotonic_ns()
+                accepted_evidence['comparison'] = _compare(raw, samples, until)
+            if until is not None or witness is not None:
+                accepted_evidence['acceptedAtMonotonicNs'] = time.monotonic_ns()
+            row = {'result': raw, 'sample': cursor, 'requestedAtMonotonicNs': requested_at,
+                   'receivedAtMonotonicNs': received_at, **accepted_evidence}
             samples.append(row)
             session.state.setdefault('testExtensionReadCursors', {})[provider] = cursor
             # Session.tool has already persisted the raw reply. The echoed nonce
@@ -144,8 +217,7 @@ def collect(backend, export, request, admission, sampling, evidence, attempt, wo
             stage = 'evidence'
             session.log('test-extension-series-sample', runId=evidence['runId'], step=step, provider=provider,
                         sampleNumber=sample_number, requestNonce=raw['sample']['requestNonce'], sample=cursor,
-                        requestedAtMonotonicNs=requested_at, receivedAtMonotonicNs=received_at,
-                        **({key: row[key] for key in ('comparison', 'acceptedAtMonotonicNs')} if until is not None else {}))
+                        requestedAtMonotonicNs=requested_at, receivedAtMonotonicNs=received_at, **accepted_evidence)
             if until is not None and row['comparison']['matchingStreak'] >= until['consecutiveSamples']:
                 break
         stage = 'deadline'
@@ -157,6 +229,8 @@ def collect(backend, export, request, admission, sampling, evidence, attempt, wo
 
         path = session.dir / f'test-extension-series-{step["section"]}-{step["index"]:03d}-partial.json'
         failure = {'stage': stage, 'sampleNumber': sample_number, 'exceptionType': type(error).__name__}
+        if isinstance(error, ObservationUnavailable):
+            failure.update(kind='evidence_unavailable', assertionPath=error.path)
         try:
             partial = _result(samples, False, until)
             atomic_json(path, {'schemaVersion': 1, 'evidence': evidence, 'sampling': sampling,

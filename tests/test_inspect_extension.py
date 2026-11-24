@@ -17,7 +17,7 @@ from unittest.mock import Mock, patch
 from skyrim_autotest import inspect_extension, inspect_series, mapped_images, runner, scenarios, test_extension
 from skyrim_autotest.initial_world import InitialWorld
 from skyrim_autotest.platform import Backend
-from skyrim_autotest.restart_budget import step_identity
+from skyrim_autotest.restart_budget import digest, step_identity
 
 
 GAME = {'pid': 41, 'birth': 300, 'path': r'C:\Synthetic\SkyrimSE.exe'}
@@ -271,6 +271,40 @@ class InspectExtensionTests(unittest.TestCase):
         self.assertEqual(session.state['testExtensionReadCursors']['example_state']['sequence'], 3)
         self.assertEqual(session.state['testExtensionAttempts']['steps:0']['status'], 'returned')
 
+    def test_series_preserves_only_samples_bracketed_by_admitted_required_modules(self):
+        self.use_owned_series([1000, 2000, 3000])
+        supporting_dll = r'C:\Synthetic\Support.dll'
+        self.module_paths.append(supporting_dll)
+        self.export['requiredModules'] = [{'basename': 'support.dll', 'sha256': IMAGE['sha256']}]
+        session = self.prepare_session(sampling={'samples': 3, 'intervalSeconds': .2})
+        original_tool = session.tool.side_effect
+
+        def tool(name, args, **options):
+            reply = original_tool(name, args, **options)
+            if args.get('action') == 'snapshot':
+                if reply['sample']['sequence'] == 2:
+                    self.module_paths.remove(supporting_dll)
+                elif reply['sample']['sequence'] == 3:
+                    self.module_paths.append(supporting_dll)
+            return reply
+
+        session.tool.side_effect = tool
+        with self.assertRaisesRegex(ValueError, 'support.dll'):
+            self.run_scenario(session)
+        snapshots = [call for call in session.tool.call_args_list if call.args[1].get('action') == 'snapshot']
+        self.assertEqual(len(snapshots), 2)
+        markers = [call.kwargs for call in session.log.call_args_list
+                   if call.args[0] == 'test-extension-series-sample']
+        self.assertEqual([marker['sampleNumber'] for marker in markers], [1])
+        required = session.state['testExtensionAdmission']['requiredModuleImages']
+        self.assertEqual(markers[0]['requiredModuleImagesSha256'], digest(required))
+        attempt = session.state['testExtensionAttempts']['steps:0']
+        partial = json.loads((self.directory / attempt['seriesArtifact']).read_bytes())
+        self.assertEqual(partial['failure'], {'stage': 'required_modules_after', 'sampleNumber': 2,
+                                              'exceptionType': 'ValueError'})
+        self.assertEqual(partial['result']['count'], 1)
+        self.assertEqual(partial['result']['samples'][0]['requiredModuleImagesSha256'], digest(required))
+
     def test_failed_series_preserves_partial_without_dispatching_remaining_samples(self):
         self.use_owned_series([1000, 2000, 3000, 4000])
         self.snapshots[2]['sample']['requestNonce'] = '1' * 32
@@ -382,6 +416,53 @@ class InspectExtensionTests(unittest.TestCase):
                     'until': {'consecutiveSamples': 2, 'identityPaths': [identity_path],
                               'assert': [{'path': count_path, 'equals': 1}]}}
         return self.prepare_session(sampling=sampling)
+
+    def prepare_scene_witness(self):
+        self.use_owned_series([1000, 2000, 3000])
+        identity = 'subject.runtime.actorHandle'
+        phase = 'subject.runtime.observationPhase'
+        self.export['resultTypes'].update({identity: 'integer', phase: 'string'})
+        for response in self.snapshots:
+            response['subject']['runtime'].update(actorHandle=1111944, observationPhase='post_scene_update')
+        witness = {'identityPaths': [identity],
+                   'requireEvidence': [{'path': phase, 'equals': 'post_scene_update'}]}
+        return self.prepare_session(sampling={'samples': 3, 'intervalSeconds': .2, 'witness': witness})
+
+    def test_fixed_series_witness_preserves_identity_and_declared_phase_on_every_sample(self):
+        session = self.prepare_scene_witness()
+        self.run_scenario(session)
+        rows = json.loads((self.directory / 'step-000.json').read_text())['result']['samples']
+        projection = {'identity': {'subject.runtime.actorHandle': 1111944},
+                      'conditions': {'subject.runtime.observationPhase': 'post_scene_update'}}
+        self.assertEqual([row['witness'] for row in rows], [projection] * 3)
+        self.assertTrue(all(row['receivedAtMonotonicNs'] <= row['acceptedAtMonotonicNs'] for row in rows))
+        retained = [call.kwargs['witness'] for call in session.log.call_args_list
+                    if call.args[0] == 'test-extension-series-sample']
+        self.assertEqual(retained, [projection] * 3)
+
+    def test_changed_phase_or_object_identity_leaves_a_partial_series_and_unavailable_evidence(self):
+        for field, value in [('actorHandle', 1111945), ('observationPhase', 'not_synchronized')]:
+            with self.subTest(field=field):
+                self.directory = Path(self.temporary.name) / field
+                self.directory.mkdir()
+                session = self.prepare_scene_witness()
+                self.snapshots[1]['subject']['runtime'][field] = value
+                with self.assertRaisesRegex(ValueError, 'Extension sample'):
+                    self.run_scenario(session)
+                artifact = session.state['testExtensionAttempts']['steps:0']['seriesArtifact']
+                partial = json.loads((self.directory / artifact).read_text())
+                self.assertEqual(partial['result']['count'], 1)
+                self.assertEqual(partial['failure']['stage'], 'sample_witness')
+                self.assertEqual(partial['failure']['assertionPath'], 'subject.runtime.' + field)
+                self.assertEqual(session.state['scenarioStepFailure']['kind'], 'evidence_unavailable')
+                self.assertEqual(sum(call.args[1].get('action') == 'snapshot'
+                                     for call in session.tool.call_args_list), 2)
+
+    def test_sample_witness_paths_must_be_declared_before_the_series_is_admitted(self):
+        session = self.prepare_scene_witness()
+        self.scenario['steps'][0]['args']['sampling']['witness']['identityPaths'] = ['other.unknown']
+        with self.assertRaisesRegex(ValueError, 'declared string or integer result types'):
+            test_extension.prepare(session.state['configuration'], self.scenario)
 
     def test_convergence_records_delayed_effect_once_and_stops_at_the_required_streak(self):
         session = self.prepare_convergence([0, 1, 1], max_samples=5)

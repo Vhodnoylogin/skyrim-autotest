@@ -64,7 +64,9 @@ def _pinned_binary(path, basename, magic, label):
 
 
 def prepare(dll, output, edition, *, locomotion=False, cell='QASmoke', timing=False, pex=None, overwrite=None,
-            full_cycle=False, direct_vive=False):
+            full_cycle=False, direct_vive=False, series=False):
+    if series and (timing or locomotion):
+        raise ValueError('The standalone series uses the independent player observer')
     if full_cycle and not timing:
         raise ValueError('Full-cycle packet requires --timing')
     if direct_vive and (not full_cycle or edition != 'vr'):
@@ -115,6 +117,22 @@ def prepare(dll, output, edition, *, locomotion=False, cell='QASmoke', timing=Fa
         steps = [{'name': label, 'tool': 'test-extension', 'timeout': 20, 'assert': assertions,
                   'args': {'extension': identifier, 'version': VERSION, 'operation': 'player', 'request': {}}}
                  for label in ('Observe the player', 'Observe the player again')]
+        if series:
+            name = 'Independent native player observation series'
+            result_types['sample.phase'] = 'string'
+            sample_count = 4
+            sampling = {'samples': sample_count, 'intervalSeconds': .5,
+                        'witness': {'identityPaths': ['player.formId'], 'requireEvidence': [
+                            {'path': 'player.formId', 'equals': '0x00000014'},
+                            {'path': 'player.loaded3D', 'equals': True},
+                            {'path': 'units', 'equals': 'skyrim_engine_units'},
+                            {'path': 'sample.phase', 'equals': 'skse_main_thread_task'}]}}
+            step = steps[0]
+            step['name'] = 'Observe the same loaded player in four main-thread samples'
+            step['args']['sampling'] = sampling
+            step['assert'] = [{'path': 'result.count', 'equals': sample_count},
+                              {'path': 'result.complete', 'equals': True}]
+            steps = [step]
     if not timing:
         exports = {'player': {'kind': 'devbench-inspect', 'provider': schema['properties']['kind']['const'],
                               'providerVersion': VERSION, 'providerModule': {'basename': basename, 'sha256': dll_hash},
@@ -152,6 +170,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--locomotion', action='store_true', help='Prepare the exact SE locomotion read and sample window')
     modes.add_argument('--timing', action='store_true', help='Prepare the bounded disposable actor alpha pulse')
+    modes.add_argument('--series', action='store_true', help='Prepare the standalone main-thread player observation series')
     parser.add_argument('--full-cycle', action='store_true', help='Prepare the packaged full cycle with the timed pulse after save/load')
     parser.add_argument('--direct-vive-primary', action='store_true', help='Use the direct Vive Activate full-cycle scenario')
     parser.add_argument('--pex', type=Path, help='Compiled timed example Papyrus script')
@@ -161,7 +180,7 @@ def main():
     try:
         prepare(args.dll, args.output, args.edition, locomotion=args.locomotion, cell=args.cell,
                 timing=args.timing, pex=args.pex, overwrite=args.overwrite,
-                full_cycle=args.full_cycle, direct_vive=args.direct_vive_primary)
+                full_cycle=args.full_cycle, direct_vive=args.direct_vive_primary, series=args.series)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

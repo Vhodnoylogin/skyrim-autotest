@@ -337,6 +337,7 @@ def _observer_geometry(row, kind):
 
 def _observer_rows(request, result, witnesses):
     handles = {}
+    roots = {}
     for key in ('refs', 'nodes'):
         submitted, rows = request.get(key, []), result.get(key)
         if type(rows) is not list or len(rows) != len(submitted):
@@ -365,6 +366,12 @@ def _observer_rows(request, result, witnesses):
                                         or witness.get('runtimeHandle') != handle):
                 raise ValueError('World Observer snapshot refers to a different disposable actor incarnation')
             _observer_geometry(row, key)
+            if 'rootIdentity' in row:
+                root = row['rootIdentity']
+                scope = (form, root['firstPerson'])
+                token = root['sampledRootToken']
+                if roots.setdefault(scope, token) != token:
+                    raise ValueError('World Observer rows disagree on the same sampled scene root')
 
 
 def _completed_observer_transition(transition, game, generation):

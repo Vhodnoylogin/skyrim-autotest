@@ -10,6 +10,14 @@ from .restart_budget import digest
 _active = ContextVar('scenario_step_evidence', default=None)
 
 
+class ObservationUnavailable(ValueError):
+    """A required observation cannot be attributed to the declared scope."""
+
+    def __init__(self, path, reason):
+        super().__init__(f'{reason}: {path}')
+        self.path = path
+
+
 def journal_context(session):
     receipt = _active.get()
     if receipt is not None and receipt.session is session:

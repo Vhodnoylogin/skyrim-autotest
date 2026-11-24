@@ -823,6 +823,21 @@ class TestExtensionTests(unittest.TestCase):
         self.assertEqual(rejected['status'], 'unverified', rejected)
         self.assertIn('required module image differs from admission', rejected['reason'])
 
+    def test_effect_archive_requires_original_required_module_digest_for_each_sample(self):
+        export = self.effect_fixture()
+        export['requiredModules'] = [{'basename': 'support.dll', 'sha256': 'a' * 64}]
+        self.write_manifest()
+        self.run_effect_fixture(self.session(*self.prepare()), export, archive=True)
+        checked = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(checked['status'], 'verified', checked)
+        rows = copy.deepcopy(self.rows)
+        marker = next(value for kind, value, _ in rows if kind == 'test-extension-series-sample')
+        self.assertRegex(marker.pop('requiredModuleImagesSha256'), '[0-9a-f]{64}')
+        self.write_effect_journal(rows)
+        rejected = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(rejected['status'], 'unverified', rejected)
+        self.assertIn('sample lacks its admitted required module digest', rejected['reason'])
+
     def test_effect_archive_refuses_conflicting_endpoint_evidence_or_stripped_version(self):
         export = self.effect_fixture()
         self.run_effect_fixture(self.session(*self.prepare()), export, archive=True)

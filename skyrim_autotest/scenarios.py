@@ -247,6 +247,8 @@ def execute(session, scenario):
 
 
 def _execute_step(session, step, evidence):
+    from .scenario_evidence import ObservationUnavailable
+
     name = step['name']
     timeout = float(step.get('timeout', 20))
     session.phase('scenario: ' + name, timeout + 15)
@@ -321,8 +323,11 @@ def _execute_step(session, step, evidence):
                             remainingSeconds=remaining, reason='abandoned_before_start')
                 time.sleep(min(1, remaining))
                 continue
-            fail('Tool request failed: ' + str(error),
-                 'deadline_exceeded' if isinstance(error, TimeoutError) else 'tool_execution_failed')
+            if isinstance(error, ObservationUnavailable):
+                fail(str(error), 'evidence_unavailable', error.path)
+            else:
+                fail('Tool request failed: ' + str(error),
+                     'deadline_exceeded' if isinstance(error, TimeoutError) else 'tool_execution_failed')
             raise
         # Even an affirmative response is not timely evidence if it arrives
         # after the absolute step deadline. Never accept it or retry mutation.

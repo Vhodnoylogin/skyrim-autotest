@@ -98,6 +98,13 @@ registration descriptor, both step results, run and world identities, and
 restoration receipt. `config-check` checks the inputs. Runtime registration,
 game-thread observations and restoration require a game run.
 
+Use `--series` with the same observer DLL to generate a standalone four-sample
+scenario instead. It requires the player FormID, loaded 3D, game-world units
+and the main-thread phase in each reply. Generate it into a new directory.
+After a qualified run, use `verify-snapshot-series --run-directory <archive>
+--index 0` to replay its native observations. The standalone example API
+reports the player FormID and does not expose a runtime handle.
+
 ## Build the timed actor example
 
 The [timed example](../native/examples/OwnedTimedActionExample.cpp) registers
