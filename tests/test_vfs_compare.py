@@ -56,7 +56,10 @@ def archive(directory, run_id, pins, *, edition='se', restart=False, legacy=Fals
     snapshot = {'state': 'no-observed-divergence', 'observations': {'before': boundary, 'after': deepcopy(boundary)},
                 'nativeAtomic': False, 'diskAtomic': False, 'externalWritersTracked': False,
                 'unobservedIntermediateChangesPossible': True, 'mappingRechecked': True}
-    files = [{**entry, 'status': 'verified', 'winner': 'Test', 'origins': ['Test'], 'archive': None} for entry in entries]
+    files = [{'path': entry['path'], 'status': 'not-found', 'winner': None, 'origins': [],
+              'real': None, 'sha256': None, 'archive': None} if entry.get('absent') is True else
+             {**entry, 'status': 'verified', 'winner': 'Test', 'origins': ['Test'], 'archive': None}
+             for entry in entries]
     proof = {'schemaVersion': 1, 'runId': run_id, 'operationId': operation, 'bridgePort': cfg['bridgePort'],
              'observedAt': 102., 'planSha256': restart_budget.digest(entries), 'entries': entries,
              'observation': {'profile': profile, 'count': len(entries), 'complete': True, 'snapshot': snapshot, 'files': files}}
@@ -151,6 +154,24 @@ class VfsCompareTests(unittest.TestCase):
         self.assertEqual(final['status'], 'verified', final)
         self.assertNotEqual(first['left']['journalSha256'], final['left']['journalSha256'])
         self.assertEqual(first['paths'], final['paths'])
+
+    def test_verified_absence_is_distinct_from_present_and_undeclared(self):
+        absent = {'path': PLUGIN, 'absent': True}
+        archive(self.left, LEFT, [absent, {'path': 'Meshes/UnobservedOnRight.nif', 'absent': True}])
+        archive(self.right, RIGHT, [pin()])
+        comparison = vfs_compare.compare(self.left, self.right)
+        self.assertEqual(comparison['status'], 'verified', comparison)
+        undeclared, present = comparison['paths']
+        self.assertEqual(undeclared['presence'], 'only-left')
+        self.assertIsNone(undeclared['right'])
+        self.assertIs(undeclared['left']['absent'], True)
+        self.assertEqual(present['presence'], 'both')
+        self.assertTrue(present['mappingChanged'])
+        self.assertNotIn('contentChanged', present)
+        self.assertNotIn('physicalWinnerChanged', present)
+        same = vfs_compare.compare(self.left, self.left)
+        self.assertEqual(same['status'], 'verified', same)
+        self.assertTrue(all(row['mappingChanged'] is False for row in same['paths']))
 
     def test_distinct_restart_scope_and_readback_recovery(self):
         archive(self.left, LEFT, [pin()], restart=True, outcome='operation-readback')

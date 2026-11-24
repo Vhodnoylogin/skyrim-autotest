@@ -11,6 +11,7 @@ from .actor_domain import form
 from .api_contract import NPC_IDENTITY_FIELDS, NPC_IDENTITY_OUTCOMES
 from .exit_projection import first_exit_observation, terminal_exit_observation
 from .qualification_steps import _decode
+from .restart_budget import digest
 from .run_outcomes import ASSERTION_FAILURES, project as project_outcomes
 from .collected_fault import collected_game_faults
 from .readiness_reads import _abandoned_timeout
@@ -494,7 +495,24 @@ def bridge_game_observation(row, phase, launches, game, first_exit_at):
             'gameExitStatus': status, 'gameExitCode': code, 'msFromFirstNativeExitObservation': offset}
 
 
-def read_steps(path, *, game=None, first_exit_at=None):
+def _record_vfs_refusal(records, operation, line, source_line):
+    if not isinstance(operation, str) or not 0 < len(operation) <= 128:
+        return
+    if operation in records:
+        records[operation] = None
+        return
+    records[operation] = None
+    try:
+        row = _decode(source_line)
+        at = row['at']
+        if type(at) in (int, float) and 0 < at < 2**53:
+            proof = {key: value for key, value in row.items() if key not in ('at', 'kind', 'scenarioStep')}
+            records[operation] = (line, at, digest(proof))
+    except (KeyError, TypeError, ValueError, RecursionError):
+        pass
+
+
+def read_steps(path, *, game=None, first_exit_at=None, vfs_refusals=None):
     """Summarize the retained tool log without copying arguments or response bodies."""
     phases = []
     failures = []
@@ -592,6 +610,8 @@ def read_steps(path, *, game=None, first_exit_at=None):
                     observation = bridge_game_observation(row, phase, bridge_launches, game, first_exit_at)
                     if observation is not None:
                         bridge_observations.append(observation)
+                if kind == 'skse-predispatch-vfs-refused' and vfs_refusals is not None:
+                    _record_vfs_refusal(vfs_refusals, row.get('operationId'), line_number, line)
                 if kind == 'driver':
                     record_driver(row, phase, driver_counts, driver_publications, driver_acknowledgements)
                 if kind == 'native-sampling-window':
@@ -708,7 +728,7 @@ def read_steps(path, *, game=None, first_exit_at=None):
             'ownedGameWindowClose': window_close, 'malformedRows': malformed}
 
 
-def vr_startup_summary(state):
+def vr_startup_summary(state, vfs_refusals=None):
     admission, dispatch = state.get('vrStartupAdmission'), state.get('vrSkseDispatch')
     if not isinstance(admission, dict) and not isinstance(dispatch, dict) and not (
             state.get('preflight', {}).get('vrStartup') and state.get('launchIntents', {}).get('vr')):
@@ -718,10 +738,38 @@ def vr_startup_summary(state):
     return {'roomProofRecorded': isinstance(proof, dict) and proof.get('calibrationState') == 201,
             'skseDispatch': outcome if outcome in ('unknown', 'not-sent', 'response-observed', 'operation-readback') else 'not-reserved',
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True,
-            **_predispatch_fields(state, dispatch)}
+            **_predispatch_fields(state, dispatch, vfs_refusals)}
 
 
-def _predispatch_fields(state, dispatch):
+def _vfs_refusal_summary(state, dispatch, target, reservation, recorded):
+    from .launch_vfs import require_refusal
+
+    proof = dispatch.get('prelaunchVfsRefusal')
+    operation = target.get('operationId')
+    evidence = (recorded or {}).get(operation) if isinstance(operation, str) else None
+    context = target.get('context')
+    if (dispatch.get('outcome') != 'not-sent' or dispatch.get('predispatchRefusal') != 'bridge-vfs'
+            or 'prelaunchVfs' in dispatch or not isinstance(proof, dict) or evidence is None
+            or not isinstance(context, dict)
+            or any(context.get(key) != reservation.get(key) for key in ('serverBootId', 'instanceId', 'profile'))
+            or not isinstance(reservation.get('manager'), dict) or target.get('manager') != reservation['manager']):
+        return None
+    line, at, checksum = evidence
+    try:
+        if digest(proof) != checksum or not proof['observedAt'] <= at:
+            return None
+        conflict_rows = require_refusal(proof, state=state, target=target)
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return None
+    if not conflict_rows:
+        return None
+    conflicts = [{key: row[key] for key in ('path', 'winner', 'sha256', 'archive') if row[key] is not None}
+                 for row in conflict_rows]
+    return {'reasonCode': 'required-vfs-path-present', 'operationId': proof['operationId'],
+            'sourceLine': line, 'conflicts': conflicts}
+
+
+def _predispatch_fields(state, dispatch, vfs_refusals=None):
     fields = {}
     if isinstance(dispatch, dict):
         if isinstance(dispatch.get('prelaunchTarget'), dict):
@@ -732,15 +780,20 @@ def _predispatch_fields(state, dispatch):
             fields.update(bridgeVfsRequired=True, bridgeVfsVerified=False)
             proof, target = dispatch.get('prelaunchVfs'), dispatch.get('prelaunchTarget')
             reservation = dispatch.get('correlation')
-            if (isinstance(proof, dict) and isinstance(target, dict) and isinstance(reservation, dict)
+            if (isinstance(target, dict) and isinstance(reservation, dict)
                     and target.get('operationId') == reservation.get('operationId')
                     and target.get('runId') == reservation.get('callerRunId')):
-                try:
-                    require_proof(proof, state=state, target=target)
-                except (KeyError, TypeError, ValueError):
-                    pass
-                else:
-                    fields.update(bridgeVfsVerified=True, bridgeVfsFileCount=len(proof['entries']))
+                if 'prelaunchVfsRefusal' in dispatch:
+                    refusal = _vfs_refusal_summary(state, dispatch, target, reservation, vfs_refusals)
+                    if refusal is not None:
+                        fields['bridgeVfsRefusal'] = refusal
+                elif isinstance(proof, dict):
+                    try:
+                        require_proof(proof, state=state, target=target)
+                    except (KeyError, TypeError, ValueError):
+                        pass
+                    else:
+                        fields.update(bridgeVfsVerified=True, bridgeVfsFileCount=len(proof['entries']))
         cause = dispatch.get('predispatchRefusal')
         if dispatch.get('outcome') == 'not-sent' and cause in (
                 'ownership', 'bridge-target', 'bridge-vfs', 'steamvr-room', 'deadline'):
@@ -755,7 +808,7 @@ def _startup_frames(startup):
     return None
 
 
-def process_startup_summary(state):
+def process_startup_summary(state, vfs_refusals=None):
     lineage = state.get('launchLineage') or {}
     startup = state.get('devbenchStartup') or {}
     failed = state.get('devbenchStartupFailure') or {}
@@ -772,14 +825,14 @@ def process_startup_summary(state):
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
     if se:
         summary['skseDispatch'] = dispatch.get('outcome')
-        summary.update(_predispatch_fields(state, dispatch))
+        summary.update(_predispatch_fields(state, dispatch, vfs_refusals))
     if state.get('launchReadbackRecovery'):
         recovery = state['launchReadbackRecovery']
         summary['shutdownReadback'] = {name: recovery[name] for name in ('outcome', 'restartOrdinal') if name in recovery}
     return summary
 
 
-def restart_summaries(state):
+def restart_summaries(state, vfs_refusals=None):
     deferred = (state.get('startupRecoveryUncertainty') or {}).get('restartOrdinal')
     binding = 'seProcessBinding' if state.get('configuration', {}).get('game_edition') == 'se' else 'vrProcessBinding'
     output = []
@@ -795,7 +848,7 @@ def restart_summaries(state):
                        'devbenchFrames': _startup_frames(record.get('devbenchStartup') or {}),
                        'restorationDeferred': deferred is not None and ordinal == deferred,
                        'gameplayReady': record.get('completed') is True and load.get('completed') is True,
-                       **_predispatch_fields(state, dispatch)})
+                       **_predispatch_fields(state, dispatch, vfs_refusals)})
     return output
 
 
@@ -867,7 +920,9 @@ def summarize(state, steps_path):
     observations = state.get('gameProcessObservations')
     termination = terminal_exit_observation(observations, game)
     first_exit = first_exit_observation(observations, game)
-    log = read_steps(Path(steps_path), game=game, first_exit_at=first_exit_epoch(termination))
+    vfs_refusals = {}
+    log = read_steps(Path(steps_path), game=game, first_exit_at=first_exit_epoch(termination),
+                     vfs_refusals=vfs_refusals)
     collected_faults = collected_game_faults(state, Path(steps_path).parent, termination)
     check_rows = [row for row in (state.get('checks') or ())
                   if isinstance(row, dict) and isinstance(row.get('result'), str)]
@@ -923,8 +978,9 @@ def summarize(state, steps_path):
         'nativeExit': None if termination is None else {
             'code': termination['exitCode'], 'hex': termination['exitCodeHex'],
             'stage': termination.get('stage'),
-        }, 'gracefulExit': graceful_exit_summary(state), 'vrStartup': vr_startup_summary(state),
-        'processStartup': process_startup_summary(state), 'processRestarts': restart_summaries(state),
+        }, 'gracefulExit': graceful_exit_summary(state), 'vrStartup': vr_startup_summary(state, vfs_refusals),
+        'processStartup': process_startup_summary(state, vfs_refusals),
+        'processRestarts': restart_summaries(state, vfs_refusals),
         'windowsFault': state.get('windowsFault'),
         'collectedGameFaults': collected_faults,
         'outcomes': project_outcomes(state, termination, first_exit, collected_faults),

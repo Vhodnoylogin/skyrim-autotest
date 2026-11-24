@@ -285,8 +285,11 @@ def compare(left_directory, right_directory, *, left_restart_ordinal=0, right_re
         presence = 'both' if original and current else 'only-left' if original else 'only-right'
         row = {'path': (original or current)['path'], 'presence': presence, 'left': original, 'right': current}
         if original and current:
-            row.update(contentChanged=original['sha256'] != current['sha256'],
-                       physicalWinnerChanged=original['real'] != current['real'])
+            if original.get('absent') is True or current.get('absent') is True:
+                row['mappingChanged'] = original.get('absent') != current.get('absent')
+            else:
+                row.update(contentChanged=original['sha256'] != current['sha256'],
+                           physicalWinnerChanged=original['real'] != current['real'])
         changes.append(row)
     output.update(status='verified', paths=changes)
     return output

@@ -1,8 +1,13 @@
 """Check asset pins against the same frozen plan used at dispatch."""
 
+from copy import deepcopy
+import time
 import unittest
+from unittest.mock import Mock
 
 from skyrim_autotest import launch_vfs, provider_plan
+
+from test_bridge_vfs import CONTEXT, PROFILE_DIR, UNWANTED, observation
 
 
 class LaunchVfsPlanTests(unittest.TestCase):
@@ -46,6 +51,27 @@ class LaunchVfsPlanTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 launch_vfs.configured_plan({**self.configuration, 'vfs_pins': pins})
 
+    def test_absence_only_plan_requires_vfs_without_a_staging_write_receipt(self):
+        configuration = {'vfs_pins': [{'path': r'SKSE\Plugins\Off.dll', 'absent': True}]}
+        self.assertTrue(launch_vfs.required(configuration))
+        self.assertEqual(launch_vfs.plan({'configuration': configuration}), [
+            {'path': 'SKSE/Plugins/Off.dll', 'absent': True},
+        ])
+
+    def test_absence_conflicts_with_any_staged_destination(self):
+        for stage in self.configuration['staged_plugins']:
+            destination = stage['destination'].swapcase().replace('/', '\\')
+            configuration = {**self.configuration, 'vfs_pins': [{'path': destination, 'absent': True}]}
+            with self.subTest(destination=destination), self.assertRaisesRegex(ValueError, 'staged'):
+                launch_vfs.configured_plan(configuration)
+
+    def test_absence_and_presence_must_not_alias_in_a_combined_plan(self):
+        present = self.configuration['vfs_pins'][1]
+        absent = {'path': present['path'].swapcase().replace('\\', '/'), 'absent': True}
+        config = {**self.configuration, 'vfs_pins': [present, absent]}
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            launch_vfs.configured_plan(config)
+
     def test_installed_dll_pin_conflicts_with_a_required_provider(self):
         configuration = {'game_edition': 'se', 'vfs_pins': [
             {'path': 'SKSE/Plugins/Provider.dll', 'real': r'D:\MO2\mods\Example\Provider.dll', 'sha256': 'a' * 64},
@@ -53,3 +79,45 @@ class LaunchVfsPlanTests(unittest.TestCase):
         scenario = {'steps': [{'tool': 'inspect', 'args': {'kind': 'example'}}]}
         with self.assertRaisesRegex(ValueError, 'Conflicting DLL SHA-256 pins for provider.dll: VFS pin'):
             provider_plan.validate(configuration, scenario, {})
+
+    def test_dll_absence_conflicts_only_when_the_selected_steps_need_it(self):
+        configuration = {'game_edition': 'se', 'vfs_pins': [
+            {'path': 'SKSE/Plugins/Provider.dll', 'absent': True},
+        ], 'inspect_dependencies': {'example': {'modules': {'provider.dll': 'b' * 64}}}}
+        provider_plan.validate(configuration, {'steps': []}, {})
+        scenario = {'steps': [{'tool': 'inspect', 'args': {'kind': 'example'}}]}
+        with self.assertRaisesRegex(ValueError, 'provider.dll to be absent.*requires it'):
+            provider_plan.validate(configuration, scenario, {})
+
+
+class LaunchVfsArchiveTests(unittest.TestCase):
+    def test_refusal_cannot_move_between_reserved_dispatches_plans_or_paths(self):
+        run = '20261124-100432-f1e6d9'
+        state = {'id': run, 'testProfile': PROFILE_DIR,
+                 'configuration': {'vfs_pins': [{'path': UNWANTED, 'absent': True}]}}
+        target = {'runId': run, 'operationId': 'reservation-one', 'bridgePort': 8910, 'context': CONTEXT,
+                  'observedAt': time.time() - 1}
+        reply = observation()
+        row = {'path': UNWANTED, 'status': 'archive-member', 'winner': 'Subject', 'origins': ['Subject'],
+               'real': None, 'archive': 'Subject.bsa', 'sha256': None}
+        reply.update(count=1, complete=False, files=[row])
+        request = Mock(return_value=reply)
+        with self.assertRaises(launch_vfs.VfsRefused) as refused:
+            launch_vfs.capture(state, target, {'vfsBatchVerification': True}, token='test-only',
+                               deadline=time.monotonic() + 5, request=request)
+        request.assert_called_once()
+        proof = refused.exception.proof
+        self.assertEqual(launch_vfs.require_refusal(proof, state=state, target=target), [row])
+        with self.assertRaises(ValueError):
+            launch_vfs.require_proof(proof, state=state, target=target)
+        for key, value in {'runId': 'foreign-run', 'operationId': 'reservation-two', 'bridgePort': 8938,
+                           'observedAt': target['observedAt'] - 1, 'planSha256': '0' * 64}.items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                launch_vfs.require_refusal({**proof, key: value}, state=state, target=target)
+        for field, value in (('path', 'Different.xml'), ('winner', 'Different Mod'), ('sha256', 'a' * 64)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                launch_vfs.require_refusal({**proof, 'files': [{**row, field: value}]}, state=state, target=target)
+        diverged = deepcopy(proof)
+        diverged['snapshot']['observations']['after']['modCount'] += 1
+        with self.assertRaises(ValueError):
+            launch_vfs.require_refusal(diverged, state=state, target=target)

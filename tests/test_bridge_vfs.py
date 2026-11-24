@@ -14,6 +14,7 @@ CONTEXT = {'serverBootId': 'bridge-boot', 'instanceId': 'exact-instance', 'profi
            'profilesPath': PROFILES, 'mo2Pid': 24}
 DEVBENCH = 'SKSE/Plugins/DevBench.dll'
 SUBJECT = 'SKSE/Plugins/Subject.dll'
+UNWANTED = 'SKSE/Plugins/hdtSkinnedMeshConfigs/CLAW/CLAWMotionMale.xml'
 ENTRIES = [
     {'path': DEVBENCH, 'sha256': 'a' * 64, 'real': r'D:\MO2\overwrite\SKSE\Plugins\DevBench.dll'},
     {'path': SUBJECT, 'sha256': 'b' * 64, 'real': r'D:\MO2\overwrite\SKSE\Plugins\Subject.dll'},
@@ -103,6 +104,108 @@ class BridgeVfsTests(unittest.TestCase):
         self.reply['files'][0].update(status='not-found', winner=None, origins=[], real=None, sha256=None)
         with self.assertRaisesRegex(ValueError, 'verify a loose file.*DevBench.dll'):
             self.check_reply()
+
+    def add_missing(self):
+        self.entries.append({'path': UNWANTED, 'absent': True})
+        row = {'path': UNWANTED, 'status': 'not-found', 'winner': None, 'origins': [],
+               'real': None, 'archive': None, 'sha256': None}
+        self.reply['files'].append(row)
+        self.reply['count'] += 1
+        return row
+
+    def test_mixed_positive_and_absent_expectations_use_one_exact_observation(self):
+        missing = self.add_missing()
+        proof = self.verify()
+        self.assertEqual(proof, self.check_reply())
+        self.assertEqual(proof['entries'][-1], {'path': UNWANTED, 'absent': True})
+        self.assertEqual(proof['observation']['files'][-1], missing)
+        self.request.assert_called_once()
+        self.assertEqual(self.request.call_args.args[2]['paths'], [DEVBENCH, SUBJECT, UNWANTED])
+
+    def test_uncertain_or_malformed_rows_cannot_prove_absence(self):
+        for changes, complete in (
+            ({'status': 'file-missing', 'winner': 'Overwrite', 'origins': ['Overwrite'],
+              'real': r'D:\MO2\overwrite\stale.xml'}, False),
+            ({'status': 'native-unavailable'}, False),
+            ({'status': 'not-run'}, False),
+            ({'origins': None}, True),
+            ({'winner': 'Overwrite'}, True),
+            ({'real': r'D:\MO2\overwrite\stale.xml'}, True),
+            ({'archive': 'Subject.bsa'}, True),
+            ({'sha256': 'a' * 64}, True),
+            ({'path': UNWANTED.lower()}, True),
+            ({}, False),
+        ):
+            with self.subTest(changes=changes, complete=complete):
+                self.reply = observation()
+                self.entries[:] = deepcopy(ENTRIES)
+                self.add_missing().update(changes)
+                self.reply['complete'] = complete
+                with self.assertRaises(ValueError) as caught:
+                    self.check_reply()
+                self.assertNotIsInstance(caught.exception, bridge_vfs.UnexpectedFiles)
+
+    def test_refusal_preserves_verified_offender_when_another_row_is_unavailable(self):
+        offender = self.add_missing()
+        mod = 'CLAW Physics - FSMP Lifecycle Qualification'
+        relative = UNWANTED.replace('/', '\\')
+        offender.update(status='verified', winner=mod, origins=[mod], sha256='e' * 64,
+                        real=rf'D:\MO2\mods\{mod}\{relative}')
+        self.reply['files'][0].update(status='file-unreadable', sha256=None)
+        self.reply['complete'] = False
+        with self.assertRaises(bridge_vfs.UnexpectedFiles) as caught:
+            self.verify()
+        self.request.assert_called_once()
+        self.assertEqual(caught.exception.snapshot, self.reply['snapshot'])
+        self.assertEqual(caught.exception.files, [offender])
+        self.assertNotIn(DRY_TOKEN, str(caught.exception))
+        self.assertIsNot(caught.exception.files[0], offender)
+
+    def test_archive_member_is_an_offender_with_no_loose_hash(self):
+        offender = self.add_missing()
+        offender.update(status='archive-member', winner='Subject', origins=['Subject'], archive='Subject.bsa')
+        self.reply['complete'] = False
+        with self.assertRaises(bridge_vfs.UnexpectedFiles) as caught:
+            self.check_reply()
+        self.assertEqual(caught.exception.files, [offender])
+        self.assertIsNone(caught.exception.files[0]['sha256'])
+        self.reply['snapshot']['observations']['after']['bridgeMutation']['generation'] += 1
+        with self.assertRaisesRegex(ValueError, 'changed during observation') as divergent:
+            self.check_reply()
+        self.assertNotIsInstance(divergent.exception, bridge_vfs.UnexpectedFiles)
+
+    def test_bad_winner_identity_is_never_structured_conflict_evidence(self):
+        for status, changes in (
+                ('verified', {'winner': 'Stranger'}),
+                ('verified', {'real': 'relative.xml'}),
+                ('verified', {'sha256': 'a' * 63}),
+                ('archive-member', {'archive': ''}),
+                ('archive-member', {'real': r'D:\MO2\mods\Subject\real.xml'}),
+        ):
+            with self.subTest(status=status, changes=changes):
+                self.reply = observation()
+                self.entries[:] = deepcopy(ENTRIES)
+                row = self.add_missing()
+                row.update(status=status, winner='Subject', origins=['Subject'])
+                if status == 'verified':
+                    row.update(real=r'D:\MO2\mods\Subject\real.xml', sha256='e' * 64)
+                else:
+                    row['archive'] = 'Subject.bsa'
+                    self.reply['complete'] = False
+                row.update(changes)
+                with self.assertRaises(ValueError) as caught:
+                    self.check_reply()
+                self.assertNotIsInstance(caught.exception, bridge_vfs.UnexpectedFiles)
+
+    def test_negative_declarations_must_be_unambiguous(self):
+        for invalid in ({'path': UNWANTED, 'absent': False}, {'path': UNWANTED, 'absent': 1},
+                        {'path': UNWANTED, 'absent': True, 'sha256': 'a' * 64},
+                        {'path': UNWANTED, 'absent': True, 'real': r'D:\MO2\overwrite\file.xml'}):
+            with self.subTest(invalid=invalid):
+                self.entries[:] = [invalid]
+                with self.assertRaises(ValueError):
+                    self.verify()
+        self.request.assert_not_called()
 
     def test_oversized_reply_cannot_become_durable_launch_evidence(self):
         with patch.object(bridge_vfs, 'MAX_OBSERVATION_BYTES', 100), \

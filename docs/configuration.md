@@ -143,7 +143,7 @@ file whose content is read immediately before an authenticated request.
 | extra_files | Explicit paths to regular files that may change; existence/content snapshotted before launch |
 | collected_files | Optional explicit subset of extra_files to capture before restoration; each file is required, at most64MiB, and hash-pinned in evidence; defaults to empty |
 | staged_plugins | External source files staged into MO2 overwrite before launch, with source/destination/sha256 |
-| vfs_pins | Optional loose-file expectations for the owned MO2 profile, with `path` relative to `Data`, exact absolute Windows `real` winner, and lower-case `sha256` |
+| vfs_pins | Optional file expectations for the owned MO2 profile, with `path` relative to `Data` and either exact `real`/`sha256` for a loose winner or `absent: true` for an unmapped path |
 | root_builder / root_builder_data | Optional audited copy-5.1.1 policy and exact existing game/version cache directory; see root-builder.md |
 | devbench_runtime_files | Optional discovery file override list; default LOCALAPPDATA/devbench/vr/runtime.json and overwrite/SKSE/Plugins/devbench/runtime.json |
 | controller_start_positions_metres | Optional platform-owned left/right tracking translations, three finite metre values each within [-2,2]; open-hand pose applied once after common gameplay readiness and before subject actions |
@@ -181,6 +181,16 @@ instance or game, including overwrite if the executor stages the file. When a
 pin names a staged destination, its physical path and hash must agree with
 the staged file. An installed file can be pinned without staging it. The
 combined plan allows up to 128 unique paths.
+
+Use `{"path":"SKSE/Plugins/Example/optional.xml","absent":true}` to require a
+path to be unmapped in the sampled MO2 profile. A staged destination or needed
+standard SKSE provider DLL cannot also be declared absent. A usable absence
+sample needs both native mapping observations, a complete batch and an exact
+`not-found` row with no origins or backing identity. An unreadable mapped file,
+timeout or uncertain mapping stops preparation. A verified loose winner or an
+identified archive member blocks dispatch and keeps the competing mod and the
+available backing identity. These observations are scoped to MO2's own reported
+mappings. They do not inventory every BSA or prove continuously absent files.
 
 Use a Bridge that advertises `vfsBatchVerification`, such as the 2.3.7
 candidate. The executor checks the exact test profile in one batch before

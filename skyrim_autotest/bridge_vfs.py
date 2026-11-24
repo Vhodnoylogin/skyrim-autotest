@@ -16,6 +16,16 @@ _DRIVE = re.compile(r'[a-z]:', re.I)
 _DOS_NAMES = {'CON', 'PRN', 'AUX', 'NUL'} | {f'{kind}{i}' for kind in ('COM', 'LPT') for i in range(1, 10)}
 _PROFILE_KEYS = {'serverBootId', 'instanceId', 'profile', 'profilePath', 'modCount', 'modOrderSha256',
                  'pluginCount', 'pluginOrderSha256', 'bridgeMutation'}
+_FILE_KEYS = {'path', 'status', 'winner', 'origins', 'real', 'archive', 'sha256'}
+
+
+class UnexpectedFiles(ValueError):
+    """A coherent Bridge observation found a path required to be absent."""
+
+    def __init__(self, snapshot, files):
+        self.snapshot = copy.deepcopy(snapshot)
+        self.files = copy.deepcopy(files)
+        super().__init__('Bridge VFS found a path required to be absent: ' + files[0]['path'])
 
 
 def _part(value):
@@ -72,13 +82,18 @@ def normalize_entries(entries):
         raise ValueError(f'Bridge VFS requires 1..{MAX_PATHS} explicit path pins')
     normalized, seen = [], set()
     for entry in entries:
-        if type(entry) is not dict or entry.keys() != {'path', 'sha256', 'real'} or not _sha(entry['sha256']):
-            raise ValueError('Bridge VFS entry requires an exact path, physical winner and SHA-256')
-        path = _data_path(entry['path'])
+        if type(entry) is dict and entry.keys() == {'path', 'absent'} and entry['absent'] is True:
+            pin = {'path': _data_path(entry['path']), 'absent': True}
+        elif type(entry) is dict and entry.keys() == {'path', 'sha256', 'real'} and _sha(entry['sha256']):
+            pin = {'path': _data_path(entry['path']), 'sha256': entry['sha256'],
+                   'real': _absolute_path(entry['real'])}
+        else:
+            raise ValueError('Bridge VFS entry requires an exact path, physical winner and SHA-256, or absent: true')
+        path = pin['path']
         if path.casefold() in seen:
             raise ValueError('Duplicate Bridge VFS request path: ' + path)
         seen.add(path.casefold())
-        normalized.append({'path': path, 'sha256': entry['sha256'], 'real': _absolute_path(entry['real'])})
+        normalized.append(pin)
     return normalized
 
 
@@ -128,36 +143,97 @@ def _snapshot(value, target, profile_dir):
         raise ValueError('Bridge VFS profile, order or mutation generation changed during observation')
 
 
-def _winner(row, expected):
-    path = expected['path']
-    if (type(row) is not dict or row.keys() != {'path', 'status', 'winner', 'origins', 'real', 'archive', 'sha256'}
-            or row['path'] != path):
+def _file_row(row, path):
+    if type(row) is not dict or row.keys() != _FILE_KEYS or row['path'] != path:
         raise ValueError('Bridge VFS returned a missing, malformed or out-of-order row for ' + path)
-    if row['status'] != 'verified' or row['archive'] is not None:
-        raise ValueError('Bridge VFS did not verify a loose file for ' + path)
+
+
+def _origins(row, path):
     origins = row['origins']
     if (type(origins) is not list or not 1 <= len(origins) <= 4096
             or not all(_text(name, 1024) for name in origins) or row['winner'] != origins[0]):
         raise ValueError('Bridge VFS winner or origins are unavailable for ' + path)
+
+
+def _winner(row, expected):
+    path = expected['path']
+    if row['status'] != 'verified' or row['archive'] is not None:
+        raise ValueError('Bridge VFS did not verify a loose file for ' + path)
+    _origins(row, path)
     if _absolute_path(row['real']) != expected['real']:
         raise ValueError('Bridge VFS physical winner differs from the pin for ' + path)
     if row['sha256'] != expected['sha256']:
         raise ValueError('Bridge VFS SHA-256 differs from the pin for ' + path)
 
 
+def _unexpected_file(row):
+    path = row['path']
+    _origins(row, path)
+    if row['status'] == 'verified':
+        _absolute_path(row['real'])
+        if row['archive'] is None and _sha(row['sha256']):
+            return
+    if (row['status'] == 'archive-member' and row['real'] is None and row['sha256'] is None
+            and _text(row['archive'], MAX_PATH_BYTES)):
+        return
+    raise ValueError('Bridge VFS found no verified mounted file identity for ' + path)
+
+
+def _absent(row):
+    if (row['status'] != 'not-found' or row['origins'] != []
+            or any(row[key] is not None for key in ('winner', 'real', 'archive', 'sha256'))):
+        raise ValueError('Bridge VFS did not prove the path unmapped: ' + row['path'])
+
+
+def _bounded(value):
+    if len(json.dumps(value, separators=(',', ':'), allow_nan=False)) > MAX_OBSERVATION_BYTES:
+        raise ValueError('Bridge VFS observation exceeds its journal size bound')
+
+
+def validate_unexpected(*, context, profile_dir, entries, snapshot, files):
+    """Recheck a retained conflict against the frozen plan, without admitting launch."""
+    target, directory = _target(context, profile_dir)
+    _snapshot(snapshot, target, directory)
+    absent_paths = [entry['path'] for entry in normalize_entries(entries) if entry.get('absent') is True]
+    if type(files) is not list or not 0 < len(files) <= len(absent_paths):
+        raise ValueError('Bridge VFS refusal contains no declared unexpected path')
+    _bounded({'snapshot': snapshot, 'files': files})
+    remaining = iter(absent_paths)
+    for row in files:
+        path = row.get('path') if type(row) is dict else None
+        if not any(expected == path for expected in remaining):
+            raise ValueError('Bridge VFS refusal contains a wrong, repeated or out-of-order path')
+        _file_row(row, path)
+        _unexpected_file(row)
+    return files
+
+
 def _validated_reply(reply, expected, target, profile_dir):
     if (type(reply) is not dict or reply.keys() != {'profile', 'count', 'complete', 'snapshot', 'files'}
             or reply['profile'] != target['expectedProfile'] or type(reply['count']) is not int
             or reply['count'] != len(expected) or type(reply['files']) is not list
-            or len(reply['files']) != len(expected)):
+            or len(reply['files']) != len(expected) or type(reply['complete']) is not bool):
         raise ValueError('Bridge VFS response has an invalid profile, count or file list')
     _snapshot(reply['snapshot'], target, profile_dir)
+    _bounded(reply)
     for row, entry in zip(reply['files'], expected, strict=True):
-        _winner(row, entry)
+        _file_row(row, entry['path'])
+    conflicts = []
+    for row, entry in zip(reply['files'], expected, strict=True):
+        if entry.get('absent') is True and row['status'] in ('verified', 'archive-member'):
+            _unexpected_file(row)
+            conflicts.append(row)
+    if conflicts:
+        if reply['complete'] != all(row['status'] in ('verified', 'not-found') for row in reply['files']):
+            raise ValueError('Bridge VFS response has a contradictory completion flag')
+        raise UnexpectedFiles(reply['snapshot'], conflicts)
+    for row, entry in zip(reply['files'], expected, strict=True):
+        if entry.get('absent') is True:
+            _absent(row)
+        else:
+            _winner(row, entry)
     if reply['complete'] is not True:
         raise ValueError('Bridge VFS did not complete the exact requested observation')
-    if len(json.dumps(reply, separators=(',', ':'))) > MAX_OBSERVATION_BYTES:
-        raise ValueError('Bridge VFS observation exceeds its journal size bound')
     return {'entries': expected, 'observation': copy.deepcopy(reply)}
 
 
@@ -201,6 +277,10 @@ def verify(*, context, profile_dir, entries, capabilities, request, port, token,
         suffix = f' (HTTP {status})' if type(status) is int and 100 <= status <= 599 else ''
         raise OSError('Bridge VFS read-only request failed' + suffix) from None
     _remaining(deadline)
-    proof = _validated_reply(reply, expected, target, directory)
+    try:
+        proof = _validated_reply(reply, expected, target, directory)
+    except UnexpectedFiles:
+        _remaining(deadline)
+        raise
     _remaining(deadline)
     return proof

@@ -20,6 +20,7 @@ Use the matching extracted package and `python run.py qualify-run --edition se|v
 separately. This reads preserved files only. Keep `not-qualified` outcomes and
 their specific failed gates rather than inferring acceptance from `passed`.
 Pin important loose ESP/NIF inputs with `vfs_pins` in the operator config.
+Declare `absent: true` for a path that must stay unmapped in the owned profile.
 Review the combined `vfsPlan` in config-check. Use `compare-vfs` on two retained
 run directories to review sampled physical winners and hashes. Keep gameplay
 assertions about activated records or rendered geometry separate from that proof.

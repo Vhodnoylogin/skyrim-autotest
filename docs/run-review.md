@@ -188,6 +188,16 @@ verified file count, `bridgeVfsFileCount`. They omit the snapshot and paths.
 A refusal at this gate reports `skseDispatchRefusal: "bridge-vfs"` and a dispatch
 outcome of `not-sent`.
 
+If MO2 identifies a mapping for a declared `absent: true` path, the reserved
+dispatch retains `prelaunchVfsRefusal` and an original
+`skse-predispatch-vfs-refused` row. `bridgeVfsRefusal` in the startup or restart
+summary cites the journal line and lists the requested path, winning mod and
+SHA-256 of a verified loose file, or the identified archive member's container.
+The retained refusal includes the observed physical path for loose files.
+The executor can retain these identified conflicts when another file in the
+same coherent snapshot prevents the full batch from completing. An uncertain
+mapping never supplies a verified winner or authorizes dispatch.
+
 For a selected restart, `verify-load` checks the original VFS journal entry
 against the frozen file plan and the exact reserved operation. It requires
 the entry between the final Bridge target check and the launch reply. The
@@ -201,8 +211,10 @@ Use `python run.py compare-vfs --left <run-directory> --right <run-directory>`
 to compare two retained predispatch samples offline. Add `--left-restart N`
 or `--right-restart N` to select a replacement dispatch on either side. The
 default on each side is the initial dispatch. The comparison identifies
-paths present on one side and differences in the physical winner or file
-hash on common paths. Paths outside each declared plan remain unobserved.
+paths declared on one side and differences in the physical winner or file
+hash on common mapped paths. For shared paths with an `absent` observation,
+`mappingChanged` distinguishes an unmapped path from a pinned loose winner.
+Paths outside each declared plan remain unobserved.
 Keep the archive directory containing `state.json` and `steps.jsonl` for each
 sample. A comparison with missing or inconsistent proof exits with code 2.
 

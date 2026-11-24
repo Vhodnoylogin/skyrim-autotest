@@ -16,10 +16,15 @@ def validate(configuration, scenario, extension_plan):
 
     steps = [*scenario.get('steps', ()), *scenario.get('postSteps', ())]
     images = {}
+    vfs_dlls = {target.name.casefold(): pin for pin in configuration.get('vfs_pins', ())
+                if (target := PureWindowsPath(pin['path'])).parent == _PLUGIN_ROOT
+                and target.suffix.casefold() == '.dll'}
 
     def add(source, pins):
         for name, sha in pins.items():
             basename = name.casefold()
+            if vfs_dlls.get(basename, {}).get('absent') is True:
+                raise ValueError(f'VFS requires {basename} to be absent, but {source} requires it')
             previous_pin, previous_source = images.setdefault(basename, (sha, source))
             if previous_pin != sha:
                 raise ValueError(f'Conflicting DLL SHA-256 pins for {basename}: {previous_source} and {source}')
@@ -28,10 +33,9 @@ def validate(configuration, scenario, extension_plan):
         target = PureWindowsPath(stage['destination'])
         if target.parent == _PLUGIN_ROOT and target.suffix.casefold() == '.dll':
             add(f'staged {stage["destination"]}', {target.name: stage['sha256']})
-    for pin in configuration.get('vfs_pins', ()):
-        target = PureWindowsPath(pin['path'])
-        if target.parent == _PLUGIN_ROOT and target.suffix.casefold() == '.dll':
-            add(f'VFS pin {pin["path"]}', {target.name: pin['sha256']})
+    for name, pin in vfs_dlls.items():
+        if pin.get('absent') is not True:
+            add(f'VFS pin {pin["path"]}', {name: pin['sha256']})
 
     inspect_kinds = {args['kind'] for step in steps if step['tool'] == 'inspect'
                      and type((args := step.get('args', {})).get('kind')) is str}

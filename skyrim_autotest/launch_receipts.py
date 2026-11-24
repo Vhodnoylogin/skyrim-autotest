@@ -223,7 +223,7 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
         _, dispatch = _reserved_dispatch(state, reservation)
         if dispatch.get('outcome') != 'unknown' or 'prelaunchTarget' in dispatch:
             raise Refused('Bridge launch authorization already used or closed; never replay')
-    proof, vfs, room, reason = None, None, None, None
+    proof, vfs, vfs_refusal, room, reason = None, None, None, None, None
     gate = 'ownership'
     try:
         if state.get('phase', '').startswith('stop-and-restore'):
@@ -241,6 +241,8 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
             gate = 'steamvr-room'
             room = room_check()
     except TRANSPORT_ERRORS as error:
+        if gate == 'bridge-vfs' and isinstance(error, launch_vfs.VfsRefused):
+            vfs_refusal = error.proof
         reason = 'SKSE predispatch verification: ' + str(error)
     with session.lock:
         restart, current = _reserved_dispatch(state, reservation)
@@ -261,6 +263,8 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
             dispatch['prelaunchTarget'] = proof
         if vfs is not None:
             dispatch['prelaunchVfs'] = vfs
+        if vfs_refusal is not None:
+            dispatch['prelaunchVfsRefusal'] = vfs_refusal
         if room is not None:
             dispatch.update(dispatchRoomProof=room, dispatchRoomProofSha256=room['recordSha256'],
                             dispatchRoomObservedAt=time.time())
@@ -269,6 +273,8 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
         session.log('skse-predispatch-bridge-verified', **proof)
     if vfs is not None:
         session.log('skse-predispatch-vfs-verified', **vfs)
+    if vfs_refusal is not None:
+        session.log('skse-predispatch-vfs-refused', **vfs_refusal)
     if reason is not None:
         session.log('skse-predispatch-bridge-refused', operationId=reservation['operationId'], gate=gate, reason=reason)
         raise Refused(reason)

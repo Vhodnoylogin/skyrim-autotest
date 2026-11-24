@@ -12,6 +12,14 @@ from .restart_budget import digest
 _PLUGIN_DIRECTORY = PureWindowsPath('SKSE/Plugins')
 
 
+class VfsRefused(ValueError):
+    """A non-dispatch observation bound to the reserved SKSE operation."""
+
+    def __init__(self, message, proof):
+        super().__init__(message)
+        self.proof = proof
+
+
 def _staged_dll(path):
     return path.parent == _PLUGIN_DIRECTORY and path.suffix.casefold() == '.dll'
 
@@ -39,7 +47,10 @@ def _plans(configuration):
     staged = []
     for entry in configuration.get('staged_plugins', ()):
         path = PureWindowsPath(entry['destination'])
-        if _staged_dll(path) or path.as_posix().casefold() in explicit:
+        pin = explicit.get(path.as_posix().casefold())
+        if pin and pin.get('absent') is True:
+            raise ValueError('Absent VFS pin conflicts with the staged file: ' + path.as_posix())
+        if _staged_dll(path) or pin:
             staged.append({'path': path.as_posix(), 'sha256': entry['sha256'],
                            'real': str(PureWindowsPath(_windows(configuration.get('overwrite'))) / path)})
     staged = normalize_pins(staged)
@@ -87,24 +98,46 @@ def _profile_directory(state, target):
 
 def capture(state, target, capabilities, *, token, deadline, request):
     entries = plan(state)
-    observed = bridge_vfs.verify(context=target['context'], profile_dir=_profile_directory(state, target),
-                                 entries=entries, capabilities=capabilities, port=target['bridgePort'],
-                                 token=token, deadline=deadline, request=request)
+    try:
+        observed = bridge_vfs.verify(context=target['context'], profile_dir=_profile_directory(state, target),
+                                     entries=entries, capabilities=capabilities, port=target['bridgePort'],
+                                     token=token, deadline=deadline, request=request)
+    except bridge_vfs.UnexpectedFiles as error:
+        proof = {**_scope(target, entries), 'snapshot': error.snapshot, 'files': error.files}
+        raise VfsRefused(str(error), proof) from error
+    return {**_scope(target, entries), **observed}
+
+
+def _scope(target, entries):
     return {'schemaVersion': 1, **{key: target[key] for key in ('runId', 'operationId', 'bridgePort')},
-            'observedAt': time.time(), 'planSha256': digest(entries), **observed}
+            'observedAt': time.time(), 'planSha256': digest(entries)}
 
 
-def require_proof(proof, *, state, target):
-    """Validate a retained VFS proof without a live Bridge or filesystem reads."""
+def _require_scope(proof, *, state, target, payload):
     entries = plan(state)
-    keys = {'schemaVersion', 'runId', 'operationId', 'bridgePort', 'observedAt', 'planSha256', 'entries', 'observation'}
+    keys = {'schemaVersion', 'runId', 'operationId', 'bridgePort', 'observedAt', 'planSha256'} | payload
     if (not entries or not isinstance(proof, dict) or proof.keys() != keys
             or type(proof['schemaVersion']) is not int or proof['schemaVersion'] != 1
             or proof['runId'] != state['id']
             or any(proof[key] != target[key] for key in ('runId', 'operationId', 'bridgePort'))
             or type(proof['observedAt']) not in (int, float) or not math.isfinite(proof['observedAt'])
             or proof['observedAt'] < target['observedAt']
-            or proof['entries'] != entries or proof['planSha256'] != digest(entries)):
+            or proof['planSha256'] != digest(entries)):
+        raise ValueError('Predispatch VFS proof differs from the frozen plan or reserved SKSE operation')
+    return entries
+
+
+def require_proof(proof, *, state, target):
+    """Validate a retained admissible sample without a live Bridge."""
+    entries = _require_scope(proof, state=state, target=target, payload={'entries', 'observation'})
+    if digest(proof['entries']) != proof['planSha256']:
         raise ValueError('Predispatch VFS proof differs from the frozen plan or reserved SKSE operation')
     bridge_vfs.validate_reply(reply=proof['observation'], context=target['context'],
                               profile_dir=_profile_directory(state, target), entries=entries)
+
+
+def require_refusal(proof, *, state, target):
+    """Validate only the recorded unexpected winners in a refused dispatch."""
+    entries = _require_scope(proof, state=state, target=target, payload={'snapshot', 'files'})
+    return bridge_vfs.validate_unexpected(context=target['context'], profile_dir=_profile_directory(state, target),
+                                          entries=entries, snapshot=proof['snapshot'], files=proof['files'])

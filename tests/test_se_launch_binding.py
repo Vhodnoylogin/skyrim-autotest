@@ -349,6 +349,55 @@ class SELaunchBindingTests(unittest.TestCase):
         self.assertEqual(self.state['seSkseDispatch']['prelaunchVfs']['entries'], normalize_pins([pin]))
         self.assertNotIn('stagedPlugins', self.state)
 
+    def test_unexpected_loose_winner_is_preserved_without_sending_skse(self):
+        from skyrim_autotest import launch_recovery, run_review
+
+        relative = 'SKSE/Plugins/example/Legacy.xml'
+        winner = Path(self.configuration['mods']) / 'Inherited Overlay' / relative
+        winner.parent.mkdir(parents=True)
+        winner.write_bytes(b'<Legacy/>')
+        sha = runner.sha(winner)
+        self.configuration['vfs_pins'] = [{'path': relative, 'absent': True}]
+        self.state['testProfile'] = str(Path(self.configuration['profiles']) / self.profile)
+        reply = self.vfs_response(winner, winner=winner, pin={'path': relative, 'sha256': sha})
+
+        def request(port, route, *args, **kwargs):
+            result = reply(port, route, *args, **kwargs)
+            if route == 'vfs/verify':
+                result['files'][0].update(winner='Inherited Overlay', origins=['Inherited Overlay'])
+            return result
+
+        with patch.object(runner, 'request', side_effect=request), \
+             self.assertRaisesRegex(runner.Blocked, 'required to be absent'):
+            self.session.launch()
+        self.assertEqual(self.calls.count('vfs/verify'), 1)
+        self.assertNotIn('run', self.calls)
+        self.assertNotIn('game', self.state)
+        self.assertNotIn('launchLineage', self.state)
+        state = json.loads((self.session.dir / 'state.json').read_bytes())
+        dispatch = state['seSkseDispatch']
+        self.assertEqual((dispatch['outcome'], dispatch['predispatchRefusal']), ('not-sent', 'bridge-vfs'))
+        self.assertNotIn('prelaunchVfs', dispatch)
+        proof = dispatch['prelaunchVfsRefusal']
+        self.assertEqual(proof['files'], [{'path': relative, 'status': 'verified', 'winner': 'Inherited Overlay',
+                                         'origins': ['Inherited Overlay'], 'archive': None, 'real': str(winner),
+                                         'sha256': sha}])
+        journal = self.session.dir / 'steps.jsonl'
+        rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
+        line, recorded = next((line, row) for line, row in enumerate(rows, 1)
+                              if row['kind'] == 'skse-predispatch-vfs-refused')
+        self.assertEqual({key: value for key, value in recorded.items() if key not in ('at', 'kind')}, proof)
+        projected = run_review.summarize(state, journal)['processStartup']
+        self.assertFalse(projected['bridgeVfsVerified'])
+        self.assertEqual(projected['bridgeVfsRefusal'], {
+            'reasonCode': 'required-vfs-path-present', 'operationId': proof['operationId'], 'sourceLine': line,
+            'conflicts': [{'path': relative, 'winner': 'Inherited Overlay', 'sha256': sha}],
+        })
+        recovery = Mock(side_effect=AssertionError('Unsent operation must not query the Bridge'))
+        self.state['phase'] = 'stop-and-restore'
+        self.assertFalse(launch_recovery.recover_pending(self.session, request=recovery, native=native))
+        recovery.assert_not_called()
+
     def test_tool_based_quit_is_skipped_until_devbench_is_attached(self):
         from skyrim_autotest import game_shutdown, menu_shutdown
 

@@ -4,6 +4,7 @@ import json
 import unittest
 
 from skyrim_autotest.run_review import summarize
+from skyrim_autotest.restart_budget import digest
 from test_save_archive import staged_vfs_proof
 
 
@@ -159,6 +160,55 @@ class RunReviewTests(unittest.TestCase):
                 self.assertFalse(refused['bridgeVfsVerified'])
                 self.assertEqual(refused['skseDispatch'], 'not-sent')
                 self.assertEqual(refused['skseDispatchRefusal'], 'bridge-vfs')
+
+    def test_vfs_absence_conflict_requires_one_original_bound_journal_row(self):
+        path = 'Example/Excluded.txt'
+        state = {'id': 'run', 'configuration': {'game_edition': 'vr'},
+                 'testProfile': r'C:\PrivateVfsProfileRoot\Autotest-run'}
+        context = {'profile': 'Autotest-run', 'profilesPath': r'C:\PrivateVfsProfileRoot',
+                   'serverBootId': 'boot-fixture', 'instanceId': 'instance-fixture'}
+        manager = {'pid': 123, 'birth': 450, 'path': r'C:\MO2\ModOrganizer.exe'}
+        target = {'runId': state['id'], 'operationId': 'reserved-op', 'bridgePort': 9876,
+                  'observedAt': 100.0, 'context': context, 'manager': manager}
+        snapshot = staged_vfs_proof(state, target)['observation']['snapshot']
+        plan = [{'path': path, 'absent': True}]
+        state['configuration'].pop('staged_plugins')
+        state['configuration']['vfs_pins'] = plan
+        conflict = {'path': path, 'status': 'archive-member', 'winner': 'Example Mod', 'origins': ['Example Mod'],
+                    'real': None, 'archive': 'Example.bsa', 'sha256': None}
+        proof = {'schemaVersion': 1, 'runId': state['id'], 'operationId': target['operationId'],
+                 'bridgePort': target['bridgePort'], 'observedAt': 100.5, 'planSha256': digest(plan),
+                 'snapshot': snapshot, 'files': [conflict]}
+        dispatch = {'outcome': 'not-sent', 'predispatchRefusal': 'bridge-vfs', 'prelaunchVfsRequired': True,
+                    'correlation': {'callerRunId': state['id'], 'operationId': target['operationId'], 'manager': manager,
+                                    **{key: context[key] for key in ('serverBootId', 'instanceId', 'profile')}},
+                    'prelaunchTarget': target, 'prelaunchVfsRefusal': proof}
+        state['gameRestartHistory'] = [{'ordinal': 1, 'stage': 'launching', 'skseDispatch': dispatch}]
+
+        def projected():
+            return summarize(state, self.ledger)['processRestarts'][0]
+
+        event = {'kind': 'skse-predispatch-vfs-refused', 'at': 101.0, **proof}
+        self.assertNotIn('bridgeVfsRefusal', projected())
+        self.append({**event, 'at': 99.0})
+        self.assertNotIn('bridgeVfsRefusal', projected())
+        self.ledger.write_text('', encoding='utf-8')
+        self.append(event)
+        self.assertEqual(projected()['bridgeVfsRefusal'], {
+            'reasonCode': 'required-vfs-path-present', 'operationId': target['operationId'], 'sourceLine': 1,
+            'conflicts': [{'path': path, 'winner': 'Example Mod', 'archive': 'Example.bsa'}],
+        })
+        dispatch['correlation']['serverBootId'] = 'other-boot'
+        self.assertNotIn('bridgeVfsRefusal', projected())
+        dispatch['correlation']['serverBootId'] = context['serverBootId']
+        conflict['winner'] = 'Forged Mod'
+        self.assertNotIn('bridgeVfsRefusal', projected())
+        conflict['winner'] = 'Example Mod'
+        dispatch['outcome'] = 'response-observed'
+        self.assertNotIn('bridgeVfsRefusal', projected())
+        dispatch['outcome'] = 'not-sent'
+        self.append(event)
+        self.assertNotIn('bridgeVfsRefusal', projected())
 
     def test_profile_startup_projects_the_typed_refusal_into_both_reports(self):
         from skyrim_autotest.runner import Session
