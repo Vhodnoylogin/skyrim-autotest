@@ -236,6 +236,9 @@ uninterrupted state between samples require their own observations.
 
 ### Measure a timed operation at its source
 
+The [timed actor alpha example](owned-snapshot-example.md#build-the-timed-actor-example)
+ships source and a recipe for generating its test packet.
+
 An extension can opt into `owned-producer-edges-v1` when its native provider
 records actual apply and reset events. It uses the same baseline, mutation and
 readback steps. The provider schedules and verifies the reset in its own engine

@@ -97,3 +97,76 @@ host together in a Polygon window for the selected edition. Retain the
 registration descriptor, both step results, run and world identities, and
 restoration receipt. `config-check` checks the inputs. Runtime registration,
 game-thread observations and restoration require a game run.
+
+## Build the timed actor example
+
+The [timed example](../native/examples/OwnedTimedActionExample.cpp) registers
+the read-only `autotest_example_timing` provider and one Papyrus native function,
+`AutotestTimedExample.StartPulse`. It applies alpha `0.5` to one locally
+observed disposable NPC of base `Skyrim.esm:013475` in QASmoke, then attempts
+to restore its original alpha after 120 ms. The queued apply and reset check
+the original world and runtime handle. The deadline wakes the reset off-thread.
+Both writes and their readbacks take place in SKSE game-thread tasks. The
+provider keeps the successful readback timestamps, including scheduler delay.
+
+Copy the following additional inputs from Autotest into the corresponding
+paths in the pinned SDK build directory:
+
+```text
+native/examples/OwnedTimedActionExample.cpp
+native/examples/OwnedTimedActionState.h
+native/examples/AutotestTimedExample.psc
+tests/native/owned_timed_action_example.cpp
+```
+
+Build the DLL and execute the deterministic native scheduler tests:
+
+```powershell
+xmake build -y -j 6 AutotestTimedActionExample
+xmake build -y -j 6 owned-timed-action-check
+& './build/windows/x64/releasedbg/owned-timed-action-check.exe'
+```
+
+Compile `AutotestTimedExample.psc` to `AutotestTimedExample.pex` with a Skyrim
+Papyrus compiler and matching game script declarations for `Actor` and its
+base types. Set an external PEX output directory. A Skyrim SE Creation Kit
+compiler can emit this native-only script in Skyrim's PEX format. Pin the
+compiled bytes for each selected packet.
+
+```powershell
+$compiler = 'C:/path/to/Creation Kit/Papyrus Compiler/PapyrusCompiler.exe'
+$declarations = "$build/native/examples"
+$stockScripts = 'C:/path/to/Skyrim stock Papyrus sources'
+$compiledScripts = 'C:/TestBuilds/owned-snapshot/scripts'
+New-Item -ItemType Directory -Path $compiledScripts -Force | Out-Null
+& $compiler 'AutotestTimedExample.psc' "-f=$stockScripts/TESV_Papyrus_Flags.flg" `
+  "-i=$declarations;$stockScripts" "-o=$compiledScripts"
+```
+
+Generate the packet using the exact selected test instance's `overwrite`
+directory:
+
+```powershell
+python "$autotest/tools/prepare_owned_snapshot_example.py" --timing --edition se `
+  --dll "$build/build/windows/x64/releasedbg/AutotestTimedActionExample.dll" `
+  --pex 'C:/TestBuilds/owned-snapshot/scripts/AutotestTimedExample.pex' `
+  --overwrite 'D:/MO2 Test SE/overwrite' --output 'C:/TestBuilds/owned-snapshot/timing-se'
+```
+
+Use `--edition vr` with a separately reviewed VR configuration and overwrite
+directory. Merge the fragment's `staged_plugins`, `vfs_pins`, and
+`test_extensions` into the existing lists. Add the `native_session.nativeBindings`
+entry and its fixture base, preserving any other declared native policies. The
+generated PEX and DLL pins establish the expected loose winners. Use compatible
+DevBench and World Observer builds for readiness, short-lived actor identity
+and Papyrus checks.
+
+Run `config-check --scenario <timing.scenario.json>` against the merged config.
+The four-step example spawns the fixture, reads alpha `1.0`, submits one native
+request, and reads the restored alpha with both producer events. It requests
+neither a save nor a load. Use a disposable profile and keep saves outside
+the pulse interval. The provider attempts cleanup on lifecycle changes and
+only emits completion after an observed reset. The native harness exercises
+the scheduler without Skyrim.
+Registration, actual game-thread alpha and teardown still need qualification
+in each edition. See the [timed receipt contract](test-extension-abi.md#measure-a-timed-operation-at-its-source).

@@ -24,3 +24,5 @@ end
 
 snapshot_target("AutotestExampleObserver", "shared", "native/examples/OwnedSnapshotExample.cpp")
 snapshot_target("owned-snapshot-check", "binary", "tests/native/owned_snapshot_example.cpp")
+snapshot_target("AutotestTimedActionExample", "shared", "native/examples/OwnedTimedActionExample.cpp")
+snapshot_target("owned-timed-action-check", "binary", "tests/native/owned_timed_action_example.cpp")

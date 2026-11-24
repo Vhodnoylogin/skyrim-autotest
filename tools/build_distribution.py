@@ -38,7 +38,7 @@ def main():
                  'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock'):
         entries[name] = (ROOT / name).read_bytes()
     allowed = {'docs': {'.md'}, 'tests': {'.py', '.cpp', '.h'}, 'tools': {'.py', '.cpp', '.h'},
-               'native': {'.cpp', '.h'}, 'integrations': {'.js'}, 'agent-kit': {'.txt', '.md', '.json'}}
+               'native': {'.cpp', '.h', '.psc'}, 'integrations': {'.js'}, 'agent-kit': {'.txt', '.md', '.json'}}
     for folder, suffixes in allowed.items():
         for p in (ROOT/folder).rglob('*'):
             if p.is_file() and '__pycache__' not in p.parts and p.suffix in suffixes:

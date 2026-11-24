@@ -25,9 +25,11 @@ using Clock = std::chrono::steady_clock;
 // admit one additional targetFormId and sample it inside the same fenced task.
 template <class Policy>
 class Provider {
-    static constexpr bool requiresTarget = requires(const Json& field, Json& reply, std::uint32_t target) {
+    static constexpr bool withOperationNonce = requires(Json& reply, std::uint32_t target, std::string_view nonce) {
+        { Policy::Sample(reply, target, nonce) } -> std::same_as<const char*>;
+    };
+    static constexpr bool requiresTarget = requires(const Json& field) {
         { Policy::ParseTarget(field) } -> std::same_as<std::uint32_t>;
-        { Policy::Sample(reply, target) } -> std::same_as<const char*>;
     };
 
 public:
@@ -51,13 +53,13 @@ public:
             Register();
             break;
         case SKSE::MessagingInterface::kPreLoadGame:
-            Transition(false);
+            Transition(false, message->type);
             break;
         case SKSE::MessagingInterface::kPostLoadGame:
-            Transition(message->data != nullptr);
+            Transition(message->data != nullptr, message->type);
             break;
         case SKSE::MessagingInterface::kNewGame:
-            Transition(true);
+            Transition(true, message->type);
             break;
         }
     }
@@ -85,7 +87,7 @@ public:
         for (const auto& field : input.items()) {
             const auto& key = field.key();
             if (key != "kind" && key != "action" && key != "timeoutMs" && key != "requestNonce" &&
-                !(requiresTarget && key == "targetFormId")) {
+                !(requiresTarget && key == "targetFormId") && !(withOperationNonce && key == "operationNonce")) {
                 return Failure(world, "invalid_request_key");
             }
         }
@@ -98,7 +100,8 @@ public:
             return Failure(world, "invalid_timeout");
         }
         const auto action = input.at("action").get<std::string>();
-        if (action == "capabilities" && !input.contains("requestNonce") && !input.contains("targetFormId")) {
+        if (action == "capabilities" && !input.contains("requestNonce") && !input.contains("targetFormId") &&
+            !input.contains("operationNonce")) {
             if ((world & active) == 0) {
                 return Failure(world, "world_unavailable");
             }
@@ -116,7 +119,18 @@ public:
                 return Failure(world, "invalid_snapshot_target");
             }
         }
-        return Snapshot(world, std::chrono::milliseconds(timeoutMs), nonce.get<std::string>(), target);
+        std::string operationNonce;
+        if constexpr (withOperationNonce) {
+            static_assert(requiresTarget);
+            if (const auto op = input.find("operationNonce"); op != input.end()) {
+                if (!op->is_string() || !ValidNonce(op->get_ref<const std::string&>()) || *op == nonce) {
+                    return Failure(world, "invalid_operation_nonce");
+                }
+                operationNonce = op->get<std::string>();
+            }
+        }
+        return Snapshot(world, std::chrono::milliseconds(timeoutMs), nonce.get<std::string>(), target,
+                        std::move(operationNonce));
     }
 
 private:
@@ -128,6 +142,7 @@ private:
         Clock::time_point deadline;
         std::string nonce;
         std::uint32_t target = 0;
+        std::string operationNonce;
     };
 
     static bool ValidNonce(std::string_view value)
@@ -177,7 +192,9 @@ private:
             return Failure(world, "process_identity_unavailable");
         }
         const char* error = nullptr;
-        if constexpr (requiresTarget) {
+        if constexpr (withOperationNonce) {
+            error = Policy::Sample(reply, request.target, std::string_view(request.operationNonce));
+        } else if constexpr (requiresTarget) {
             error = Policy::Sample(reply, request.target);
         } else {
             error = Policy::Sample(reply);
@@ -198,7 +215,8 @@ private:
         return reply;
     }
 
-    Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::string nonce, std::uint32_t target)
+    Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::string nonce, std::uint32_t target,
+                  std::string operationNonce)
     {
         if ((world & active) == 0) {
             return Failure(world, "world_unavailable");
@@ -209,7 +227,8 @@ private:
         if (!tasks_) {
             return Failure(world, "skse_tasks_unavailable");
         }
-        auto request = std::make_shared<Request>(Request{{}, world, Clock::now() + timeout, std::move(nonce), target});
+        auto request = std::make_shared<Request>(Request{{}, world, Clock::now() + timeout, std::move(nonce), target,
+                                                        std::move(operationNonce)});
         auto future = request->response.get_future();
         {
             std::scoped_lock lock(pendingMutex_);
@@ -235,9 +254,12 @@ private:
         return future.get();
     }
 
-    void Transition(bool loaded)
+    void Transition(bool loaded, std::uint32_t event)
     {
         const auto epoch = (world_.load() >> 1) + 1;
+        if constexpr (requires { Policy::OnTransition(epoch, loaded, event); }) {
+            Policy::OnTransition(epoch, loaded, event);
+        }
         world_.store((epoch << 1) | (loaded ? active : 0));
     }
 
