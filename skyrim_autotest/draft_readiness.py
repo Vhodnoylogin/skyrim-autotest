@@ -62,10 +62,12 @@ def _directory_chain(directory):
     return chain
 
 
+def _file_identity(info):
+    return info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode), info.st_size, info.st_mtime_ns
+
+
 def _signature(info):
-    # Windows lstat and fstat can report different ctime for the same handle.
-    identity_time = getattr(info, 'st_birthtime_ns', None) if os.name == 'nt' else info.st_ctime_ns
-    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, identity_time
+    return _file_identity(info), info.st_mode, info.st_ctime_ns, getattr(info, 'st_birthtime_ns', None)
 
 
 def _snapshot(path, capture_limit=None):
@@ -78,7 +80,9 @@ def _snapshot(path, capture_limit=None):
     digest, capture, count = hashlib.sha256(), bytearray(), 0
     try:
         with path.open('rb') as stream:
-            if (_signature(os.fstat(stream.fileno())) != signature
+            opened = os.fstat(stream.fileno())
+            # Windows path and handle views may report different permissions and ctime.
+            if (_file_identity(opened) != _file_identity(initial)
                     or _directory_chain(path.parent) != ancestors):
                 raise FileObservationError('unstable', 'Path was replaced before reading')
             for block in iter(lambda: stream.read(1024**2), b''):
@@ -88,7 +92,7 @@ def _snapshot(path, capture_limit=None):
                 digest.update(block)
                 if capture_limit is not None:
                     capture.extend(block)
-            if (count != initial.st_size or _signature(os.fstat(stream.fileno())) != signature
+            if (count != initial.st_size or _signature(os.fstat(stream.fileno())) != _signature(opened)
                     or _signature(_checked_info(path, directory=False)) != signature
                     or _directory_chain(path.parent) != ancestors):
                 raise FileObservationError('unstable', 'File or directory changed during reading')

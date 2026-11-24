@@ -6,7 +6,9 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -267,6 +269,37 @@ class DraftReadinessTests(unittest.TestCase):
         sample = self.file_record(report, self.modlist, 'input')
         self.assertEqual(sample['status'], 'matched')
         self.assertEqual(sample['observedSha256'], digest(self.modlist))
+
+    def test_snapshot_compares_windows_path_and_handle_metadata_in_each_view(self):
+        initial = self.modlist.lstat()
+        checked_info = draft_readiness._checked_info
+        shared = {name: getattr(initial, name) for name in ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns')}
+        path_view = dict(shared, st_mode=stat.S_IFREG | 0o777, st_ctime_ns=100)
+        handle_view = dict(shared, st_mode=stat.S_IFREG | 0o666, st_ctime_ns=200)
+        cases = (
+            ('stable', {}, {}, {}, None),
+            ('changed-path', {'st_ctime_ns': 101}, {}, {}, 'File or directory changed during reading'),
+            ('changed-handle', {}, {}, {'st_ctime_ns': 201}, 'File or directory changed during reading'),
+            ('different-file', {}, {'st_ino': initial.st_ino + 1}, {}, 'Path was replaced before reading'),
+            ('different-kind', {}, {'st_mode': stat.S_IFDIR | 0o666}, {}, 'Path was replaced before reading'),
+        )
+        for name, path_after, handle_before, handle_after, error in cases:
+            with self.subTest(name=name):
+                path_samples = iter((SimpleNamespace(**path_view), SimpleNamespace(**(path_view | path_after))))
+
+                def observe_path(path, *, directory):
+                    return next(path_samples) if path == self.modlist else checked_info(path, directory=directory)
+
+                handle_samples = [SimpleNamespace(**(handle_view | change)) for change in (handle_before, handle_after)]
+                with (patch.object(draft_readiness, '_checked_info', side_effect=observe_path),
+                      patch.object(draft_readiness.os, 'fstat', side_effect=handle_samples)):
+                    if error is None:
+                        observed, _ = draft_readiness._snapshot(self.modlist)
+                        self.assertEqual(observed, digest(self.modlist))
+                    else:
+                        with self.assertRaisesRegex(draft_readiness.FileObservationError, error) as failure:
+                            draft_readiness._snapshot(self.modlist)
+                        self.assertEqual(failure.exception.status, 'unstable')
 
     def test_ambiguous_or_relative_draft_is_rejected(self):
         order = self.create_draft()
