@@ -110,6 +110,11 @@ inconclusive. The legacy `result` and `scenarioResult` remain available to
 existing consumers. Historical results without typed stages carry an unknown
 subject status and preserve the original `scenarioResult` separately.
 
+A step's optional [observation prerequisites](scenarios.md) are checked
+before its subject assertions. When the reply does not establish a required
+observation, the step keeps that reply and records `evidence_unavailable`
+with the prerequisite's path. The subject verdict is inconclusive.
+
 For a completed or failed polling step, `pollSummary` in the receipt and its
 local result check counts successful replies received within the deadline. It
 records the first and last such timings in nanoseconds from the step receipt's
@@ -131,7 +136,7 @@ independent. Evidence collection and restoration each record their own outcome.
 object with the approved plan from the same executor package. A caller can
 pass it to `runner.run(..., input_pins=pins)`. For the CLI, write just the
 object to a JSON file and pass `run --expected-inputs <pins.json>`. Version
-1 accepts any nonempty subset of the four SHA-256 fields. Preserve all fields
+1 accepts any nonempty subset of the available SHA-256 fields. Preserve all fields
 when launching the exact validated files.
 
 - `configurationSha256` hashes the normalized configuration after paths
@@ -143,6 +148,14 @@ when launching the exact validated files.
 - `executorSourceSha256` hashes the canonical catalogue of package-root
   Python, header and JSON file hashes. It identifies those files on disk.
   It does not attest loaded bytecode or replace native dependency pins.
+- `qualificationProfileSha256` is available with named-profile qualification.
+  It pins the checked source order files and declared native provider hashes.
+
+When `plugin_order_pins` is configured, the `skse-predispatch-vfs-verified`
+event also retains `pluginOrder`. The rows bind the required active/inactive
+plugins to the VFS snapshot's roster digest. `bridgePluginOrderVerified`
+indicates a replayable match for that dispatch. Without the opt-in policy,
+the ordinary VFS observation carries no activation claim.
 
 The runner compares supplied pins before recovery and setup. For a
 mismatch it reports the approved and observed digests for that field.

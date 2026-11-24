@@ -387,7 +387,7 @@ def verify(directory, edition):
     check('run-lifecycle', lambda: _lifecycle(state, result, review, edition))
     check('owned-launch', lambda: _launch(state, edition))
     vfs = None
-    if state['configuration'].get('vfs_pins'):
+    if state['configuration'].get('vfs_pins') or 'plugin_order_pins' in state['configuration']:
         from .vfs_compare import verify_sample
 
         def check_vfs():

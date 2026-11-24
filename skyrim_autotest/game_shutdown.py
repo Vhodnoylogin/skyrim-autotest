@@ -11,6 +11,7 @@ import math
 import time
 
 from . import native
+from .exit_projection import first_exit_observation, terminal_exit_observation
 
 
 def _identity(value):
@@ -140,7 +141,7 @@ def request_and_wait(session, seconds=10, *, route='qqq'):
 
 
 def classify_exit(session):
-    """Classify only actual latest identity-verified telemetry for this game."""
+    """Classify only a consistent exit code from an exact retained handle."""
     state = session.state
     game = copy.deepcopy(state.get('game'))
     record = state.get('gracefulGameExit', {})
@@ -156,24 +157,14 @@ def classify_exit(session):
     result = {'kind': 'forced_stop' if forced else 'unknown', 'game': game,
               'exitCode': None, 'exitCodeHex': None, 'exitCodeAvailable': False,
               'identityVerified': False, 'ownQuitRequest': own_quit, 'forcedGameStop': forced}
-    observations = state.get('gameProcessObservations', [])
-    if not isinstance(observations, list):
-        result['reason'] = 'Game exit telemetry unavailable'
+    terminal = terminal_exit_observation(state.get('gameProcessObservations'), game)
+    if terminal is None:
+        result['reason'] = 'No consistent exact retained-handle game exit code'
         return result
-    latest = next((row for row in reversed(observations) if isinstance(row, dict)
-                   and row.get('identityVerified') is True and game is not None
-                   and row.get('identity') == game and row.get('expectedIdentity', game) == game), None)
-    if latest is None:
-        result['reason'] = 'No exact identity-verified game exit observation'
-        return result
-    result.update(identityVerified=True, observationStage=latest.get('stage'),
-                  observedAtUtc=latest.get('observedAtUtc'))
-    code = latest.get('exitCode')
-    if (latest.get('status') != 'exited' or latest.get('exitCodeAvailable') is not True
-            or type(code) is not int or not 0 <= code <= 0xFFFFFFFF):
-        result['reason'] = 'Latest exact game observation has no actual exit code'
-        return result
-    result.update(exitCode=code, exitCodeHex=f'0x{code:08X}', exitCodeAvailable=True)
+    code = terminal['exitCode']
+    result.update(identityVerified=True, observationStage=terminal.get('stage'),
+                  observedAtUtc=terminal.get('observedAtUtc'), exitCode=code,
+                  exitCodeHex=terminal['exitCodeHex'], exitCodeAvailable=True)
     if not forced:
         result['kind'] = 'abnormal_exit' if code else 'normal_close' if own_quit else 'unknown'
     if result['kind'] == 'unknown':
@@ -204,7 +195,6 @@ def vr_exit(state):
     if not any(row.get('role') == 'game' and row.get('identity') == game
                for row in state.get('owned', [])):
         return None
-    from .exit_projection import first_exit_observation, terminal_exit_observation
     observations = state.get('gameProcessObservations')
     terminal = terminal_exit_observation(observations, game)
     if terminal is None:

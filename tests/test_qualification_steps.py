@@ -178,6 +178,22 @@ class QualificationStepTests(unittest.TestCase):
             scenario['kind'] = 'vr-mobility-probe'
         return qualification_steps.verify(self.directory, scenario, RUN, scenario_sha256=scenario_sha256)
 
+    def test_receipt_cannot_certify_an_unfulfilled_evidence_prerequisite(self):
+        step = dict(PLATFORM, requireEvidence=[{'path': 'world.measured', 'equals': True}])
+        reply = {'world': {'ready': True, 'measured': False}}
+        path = self.platform(step=step, attempts=(reply,))
+        with self.assertRaisesRegex(ValueError, 'fails evidence_unavailable at world.measured'):
+            qualification_steps.read_step_receipt(self.directory, path, 'steps', 0, step, RUN)
+
+    def test_archive_replays_evidence_prerequisite_before_counting_an_earlier_poll(self):
+        step = dict(PLATFORM, poll=True, requireEvidence=[{'path': 'world.measured', 'equals': True}])
+        attempts = ({'world': {'ready': True, 'measured': False}},
+                    {'world': {'ready': True, 'measured': True}})
+        self.platform(step=step, attempts=attempts)
+        proof, = self.verify(steps=(step,))['steps']
+        self.assertEqual(proof['requestAttempts'], 2)
+        self.assertEqual(proof['assertionCount'], 1)
+
     def inventory_archive(self, request, samples, *, menu_events=()):
         step = {'name': 'Act in Inventory', 'tool': 'platform',
                 'args': {'operation': 'input.perform', 'request': request},

@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import Mock
 
-from skyrim_autotest import launch_vfs, provider_plan
+from skyrim_autotest import launch_vfs, plugin_order, provider_plan
 
 from test_bridge_vfs import CONTEXT, PROFILE_DIR, UNWANTED, absence_pins, missing_row, observation
 
@@ -57,6 +57,19 @@ class LaunchVfsPlanTests(unittest.TestCase):
         self.assertEqual(launch_vfs.plan({'configuration': configuration}), [
             {'path': 'SKSE/Plugins/Off.dll', 'absent': True},
         ])
+
+    def test_required_active_plugin_must_have_a_staged_or_explicit_positive_pin(self):
+        order = plugin_order.policy({'active': ['DataExample.esp', 'Installed.esp']})
+        configuration = {**self.configuration, 'plugin_order_pins': order, 'vfs_pins': []}
+        with self.assertRaisesRegex(ValueError, 'positive VFS pin or staging for: Installed.esp'):
+            launch_vfs.configured_plan(configuration)
+        configuration['vfs_pins'] = [{'path': 'Installed.esp', 'absent': True}]
+        with self.assertRaisesRegex(ValueError, 'positive VFS pin or staging for: Installed.esp'):
+            launch_vfs.configured_plan(configuration)
+        installed = {'path': 'Installed.esp', 'sha256': 'd' * 64, 'real': r'D:\MO2\Mods\Mod\Installed.esp'}
+        configuration['vfs_pins'] = [installed]
+        self.assertEqual([row['path'] for row in launch_vfs.configured_plan(configuration)],
+                         ['SKSE/Plugins/Example.dll', 'DataExample.esp', 'Installed.esp'])
 
     def test_absence_conflicts_with_any_staged_destination(self):
         for stage in self.configuration['staged_plugins']:

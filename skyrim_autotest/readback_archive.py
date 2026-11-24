@@ -7,7 +7,7 @@ from .qualification_modules import require_image
 from .qualification_run import _require, archived_evidence_marker
 from .restart_budget import digest
 from .save_archive import _checkpoint, _kind, _one, _tool
-from .scenarios import first_unsatisfied, json_equal
+from .scenarios import first_step_failure, json_equal
 
 
 _REQUEST_ID = re.compile(r'[0-9a-f]{32}\Z')
@@ -168,7 +168,7 @@ def verify_readback(directory, state, rows, scoped, slot, load, dependencies):
     for index in range(1, final + 1):
         reply, last_checkpoint, attempt = _read_attempt(attempts[index], context, request, admission_sha, ids,
                                                         endpoint_required, expected_modules)
-        _require((first_unsatisfied(reply, slot['declared'].get('assert', [])) is None) == (index == final),
+        _require((first_step_failure(reply, slot['declared']) is None) == (index == final),
                  'Original replies do not corroborate when the readback assertions passed')
         answers.append(attempt)
     _require(json_equal(reply, slot['raw']), 'Original readback reply differs from the selected step receipt')

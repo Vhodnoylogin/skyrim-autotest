@@ -1,11 +1,12 @@
 """Bind declared VFS files to one reserved SKSE operation."""
 
+from http.client import HTTPException
 import math
 import ntpath
 from pathlib import PureWindowsPath
 import time
 
-from . import bridge_vfs
+from . import bridge_vfs, plugin_order
 from .restart_budget import digest
 
 
@@ -25,8 +26,8 @@ def _staged_dll(path):
 
 
 def required(configuration):
-    return bool(configuration.get('vfs_pins')) or any(
-        _staged_dll(PureWindowsPath(entry['destination'])) for entry in configuration.get('staged_plugins', ()))
+    return ('plugin_order_pins' in configuration or bool(configuration.get('vfs_pins')) or any(
+        _staged_dll(PureWindowsPath(entry['destination'])) for entry in configuration.get('staged_plugins', ())))
 
 
 def _windows(path):
@@ -44,13 +45,15 @@ def normalize_pins(pins):
 
 def _plans(configuration):
     explicit = {entry['path'].casefold(): entry for entry in normalize_pins(configuration.get('vfs_pins', []))}
+    order = plugin_order.policy(configuration['plugin_order_pins']) if 'plugin_order_pins' in configuration else None
+    required_plugins = {name.casefold() for name in order['active']} if order is not None else set()
     staged = []
     for entry in configuration.get('staged_plugins', ()):
         path = PureWindowsPath(entry['destination'])
         pin = explicit.get(path.as_posix().casefold())
         if pin and pin.get('absent') is True:
             raise ValueError('Absent VFS pin conflicts with the staged file: ' + path.as_posix())
-        if _staged_dll(path) or pin:
+        if _staged_dll(path) or pin or path.as_posix().casefold() in required_plugins:
             staged.append({'path': path.as_posix(), 'sha256': entry['sha256'],
                            'real': str(PureWindowsPath(_windows(configuration.get('overwrite'))) / path)})
     staged = normalize_pins(staged)
@@ -59,7 +62,12 @@ def _plans(configuration):
         pin = explicit.pop(key, None)
         if pin is not None and (pin['sha256'], pin['real']) != (entry['sha256'], entry['real']):
             raise ValueError('Explicit VFS pin conflicts with the staged file: ' + entry['path'])
-    return normalize_pins([*staged, *explicit.values()]), staged
+    entries = normalize_pins([*staged, *explicit.values()])
+    pinned = {entry['path'].casefold() for entry in entries if entry.get('absent') is not True}
+    if required_plugins - pinned:
+        missing = [name for name in order['active'] if name.casefold() not in pinned]
+        raise ValueError('Active plugin order requires a positive VFS pin or staging for: ' + ', '.join(missing))
+    return entries, staged
 
 
 def configured_plan(configuration):
@@ -105,6 +113,17 @@ def capture(state, target, capabilities, *, token, deadline, request):
     except bridge_vfs.UnexpectedFiles as error:
         proof = {**_scope(target, entries, capabilities), 'snapshot': error.snapshot, 'files': error.files}
         raise VfsRefused(str(error), proof) from error
+    order = state['configuration'].get('plugin_order_pins')
+    if order is not None:
+        timeout = min(5, bridge_vfs._remaining(deadline))
+        try:
+            reply = request(target['bridgePort'], 'plugins', token=token, timeout=timeout)
+        except (OSError, ValueError, RuntimeError, HTTPException) as error:
+            status = getattr(error, 'status', None)
+            suffix = f' (HTTP {status})' if type(status) is int and 100 <= status <= 599 else ''
+            raise ValueError('MO2 plugin roster read failed' + suffix) from None
+        bridge_vfs._remaining(deadline)
+        observed['pluginOrder'] = plugin_order.from_bridge(reply, order, observed['observation']['snapshot'])
     return {**_scope(target, entries, capabilities), **observed}
 
 
@@ -137,11 +156,17 @@ def _require_scope(proof, *, state, target, payload):
 
 def require_proof(proof, *, state, target):
     """Validate a retained admissible sample without a live Bridge."""
-    entries = _require_scope(proof, state=state, target=target, payload={'entries', 'observation'})
+    order = state['configuration'].get('plugin_order_pins')
+    payload = {'entries', 'observation'}
+    if order is not None:
+        payload.add('pluginOrder')
+    entries = _require_scope(proof, state=state, target=target, payload=payload)
     if digest(proof['entries']) != proof['planSha256']:
         raise ValueError('Predispatch VFS proof differs from the frozen plan or reserved SKSE operation')
     bridge_vfs.validate_reply(reply=proof['observation'], context=target['context'],
                               profile_dir=_profile_directory(state, target), entries=entries)
+    if order is not None:
+        plugin_order.require_proof(proof['pluginOrder'], order, proof['observation']['snapshot'])
 
 
 def require_refusal(proof, *, state, target):

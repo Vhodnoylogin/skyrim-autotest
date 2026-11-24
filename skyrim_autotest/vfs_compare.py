@@ -254,6 +254,8 @@ def verify_sample(directory, ordinal=0):
     summary = {'status': 'verified', 'runId': state['id'], 'edition': edition, 'restartOrdinal': ordinal,
                'operationId': operation, 'skseDispatch': dispatch['outcome'], 'planSha256': proof['planSha256'],
                'stateSha256': state_hash, 'journalSha256': journal_hash, 'sourceLines': lines}
+    if 'pluginOrder' in proof:
+        summary['pluginOrderVerified'] = True
     return summary, {entry['path'].casefold(): entry for entry in proof['entries']}
 
 

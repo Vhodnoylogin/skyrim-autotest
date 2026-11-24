@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import run_outcomes, runner, scenarios
+from skyrim_autotest import game_shutdown, run_outcomes, runner, scenarios
 from skyrim_autotest.run_review import graceful_exit_summary, summarize
 
 
@@ -90,6 +90,60 @@ class OutcomesTests(unittest.TestCase):
         self.assertEqual(outcome['restoration'], 'restored')
         state['windowsFault'] = {'status': 'matched', 'eventId': 1000, 'recordId': 31, 'exceptionHex': '0xC0000005'}
         self.assertEqual(self.read()['outcomes']['game']['faultEvidence'], ['windows_application_error'])
+
+    def test_se_exit_classification_preserves_a_retained_code_across_unavailable_observations(self):
+        exact = self.exit(0, 'owned-processes-ended')
+        unavailable = dict(exact, status='unavailable', handleRetained=False, exitCodeAvailable=False,
+                           exitCode=None, exitCodeHex=None, stage='cleanup-finally')
+        state = self.session.state
+        state.update(gameProcessObservations=[exact, unavailable],
+                     gracefulGameExit={'game': self.game, 'requestAttempted': True, 'command': 'menu-main-quit',
+                                       'desktopQuit': {'game': self.game, 'requestAttempted': True}})
+        state['gameTermination'] = game_shutdown.classify_exit(self.session)
+        self.assertEqual(state['gameTermination']['kind'], 'normal_close')
+        self.assertEqual(state['gameTermination']['observationStage'], 'owned-processes-ended')
+        self.assertEqual(self.read()['outcomes']['game']['status'], 'normal_close')
+
+    def test_se_exit_classification_rejects_invalid_or_contradictory_codes(self):
+        exact = self.exit(0, 'owned-processes-ended')
+        state = self.session.state
+        state['gracefulGameExit'] = {'game': self.game, 'requestAttempted': True, 'command': 'qqq'}
+        for rows in ([dict(exact, handleRetained=False)], [dict(exact, exitCodeHex='0x00000005')],
+                     [self.exit(0xC0000005, 'before-cleanup'), exact]):
+            with self.subTest(rows=rows):
+                state['gameProcessObservations'] = rows
+                state['gameTermination'] = game_shutdown.classify_exit(self.session)
+                self.assertEqual(state['gameTermination']['kind'], 'unknown')
+                self.assertFalse(state['gameTermination']['exitCodeAvailable'])
+                self.assertEqual(self.read()['outcomes']['game']['status'], 'exit_unverified')
+
+    def test_se_cleanup_guard_refusal_keeps_a_separate_terminal_game_code(self):
+        state = self.session.state
+        state.update(configuration={'game_edition': 'se'}, result='passed')
+        session = runner.Session.__new__(runner.Session)
+        session.state = state
+        session.save = self.session.save
+        session.log = self.session.log
+        run_outcomes.start(session, 'scenario')
+        run_outcomes.start(session, 'cleanup')
+
+        def observe(owner, stage):
+            if stage == 'cleanup-finally':
+                owner.state['gameProcessObservations'] = [self.exit(0xC0000005, stage)]
+
+        with (patch.object(runner.Session, 'observe_game_exit', autospec=True, side_effect=observe),
+              patch.object(runner.Session, '_cleanup', side_effect=RuntimeError('Foreign game blocks restoration'))):
+            with self.assertRaisesRegex(RuntimeError, 'Foreign game blocks restoration') as error:
+                session.cleanup()
+        run_outcomes.fail(session, error.exception, 'failed')
+        self.assertEqual(state['gameTermination']['kind'], 'abnormal_exit')
+        self.assertEqual(state['gameTermination']['exitCodeHex'], '0xC0000005')
+        self.assertEqual(state['executionStages'][-1]['failure']['reason'], 'Foreign game blocks restoration')
+        self.assertEqual(state['result'], 'failed')
+        outcome = self.read()['outcomes']
+        self.assertEqual(outcome['subject']['verdict'], 'passed')
+        self.assertEqual(outcome['game']['status'], 'abnormal_exit')
+        self.assertEqual(outcome['restoration'], 'failed')
 
     def test_interrupted_scenario_and_failed_recovery_have_separate_outcomes(self):
         run_outcomes.start(self.session, 'scenario')

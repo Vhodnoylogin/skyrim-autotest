@@ -1506,14 +1506,22 @@ class Session:
                 Session.observe_game_exit(self, 'cleanup-finally')
             finally:
                 Session.close_game_exit_tracker(self)
-            from .game_shutdown import vr_exit
-            termination = vr_exit(self.state)
+            from .game_shutdown import classify_exit, vr_exit
+            se = self.state.get('configuration', {}).get('game_edition') == 'se'
+            if se:
+                termination = classify_exit(self) if self.state.get('game') else None
+            else:
+                termination = vr_exit(self.state)
             if termination is not None:
-                if termination['kind'] != 'normal_close':
+                if termination['kind'] != 'normal_close' and (not se or self.state.get('result') == 'passed'):
                     self.state.setdefault('scenarioResult', scenario['result'])
                     self.state.setdefault('scenarioReason', scenario['reason'])
                     self.state['result'] = 'failed'
-                    reason = f'Owned Skyrim VR process exited with {termination["exitCodeHex"]}'
+                    if se:
+                        code = termination['exitCodeHex'] or 'unavailable'
+                        reason = f'All action checks completed; owned game shutdown was {termination["kind"]} ({code})'
+                    else:
+                        reason = f'Owned Skyrim VR process exited with {termination["exitCodeHex"]}'
                     previous = self.state.get('reason')
                     if not previous:
                         self.state['reason'] = reason
@@ -1599,16 +1607,6 @@ class Session:
             if any(native.alive(i) for i in owned):
                 raise RuntimeError(f'Owned {role} process did not exit; refusing file restoration')
         Session.observe_game_exit(self, 'owned-processes-ended')
-        if self.state.get('configuration', {}).get('game_edition') == 'se':
-            from .game_shutdown import classify_exit
-            self.state['gameTermination'] = classify_exit(self)
-            termination = self.state['gameTermination']
-            if termination['kind'] != 'normal_close' and self.state.get('result') == 'passed':
-                self.state['result'] = 'failed'
-                self.state['reason'] = ('All action checks completed; owned game shutdown was ' + termination['kind']
-                                        + ' (' + str(termination.get('exitCodeHex', 'unavailable')) + ')')
-            self.save()
-            self.log('game-termination-summary', termination=termination, subjectChecksUnchanged=True)
         if self.state.get('crashCapture'):
             from .crash_capture import stop as stop_crash_capture
             try:

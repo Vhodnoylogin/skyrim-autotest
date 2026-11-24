@@ -794,6 +794,8 @@ def _predispatch_fields(state, dispatch, vfs_refusals=None):
                         pass
                     else:
                         fields.update(bridgeVfsVerified=True, bridgeVfsFileCount=len(proof['entries']))
+                        if 'pluginOrder' in proof:
+                            fields['bridgePluginOrderVerified'] = True
         cause = dispatch.get('predispatchRefusal')
         if dispatch.get('outcome') == 'not-sent' and cause in (
                 'ownership', 'bridge-target', 'bridge-vfs', 'steamvr-room', 'deadline'):

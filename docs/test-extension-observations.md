@@ -41,7 +41,9 @@ Use the normal `test-extension` step with `operation: "read-status"` and
 `request: {}`. Assertions see the native response under `result`, for example
 `result.subject.count`. Include separate assertions about the behavior you
 intend to test. The export's type checks establish the shape of the
-measurement. The scenario sets the expected observed value and units.
+measurement. Use [requireEvidence](scenarios.md) with tested availability
+fields such as `result.render.available` when a valid native reply can leave
+a domain unobserved. The scenario sets the expected observed value and units.
 
 The exporter calls only `capabilities` and `snapshot`. It supplies the provider
 key, action and native timeout. Callers can set only fields named in `inputs`.

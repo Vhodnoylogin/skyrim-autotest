@@ -143,6 +143,7 @@ file whose content is read immediately before an authenticated request.
 | extra_files | Explicit paths to regular files that may change; existence/content snapshotted before launch |
 | collected_files | Optional explicit subset of extra_files to capture before restoration; each file is required, at most64MiB, and hash-pinned in evidence; defaults to empty |
 | staged_plugins | External source files staged into MO2 overwrite before launch, with source/destination/sha256 |
+| plugin_order_pins | Optional MO2 active plugin order, explicit inactive plugins and last active plugin |
 | vfs_pins | Optional file expectations for the owned MO2 profile, with `path` relative to `Data` and either exact `real`/`sha256` for a loose winner or `absent: true` for an unmapped path |
 | root_builder / root_builder_data | Optional audited copy-5.1.1 policy and exact existing game/version cache directory; see root-builder.md |
 | devbench_runtime_files | Optional discovery file override list; default LOCALAPPDATA/devbench/vr/runtime.json and overwrite/SKSE/Plugins/devbench/runtime.json |
@@ -207,6 +208,30 @@ journal size are independent bounds.
 The batch verifies loose-file winners and bytes at the sampled boundary.
 BSA members, active ESP records, loaded modules and rendered geometry
 require their own evidence.
+
+Use `plugin_order_pins` when a test needs an ESP to be active in the same
+owned MO2 profile whose VFS winners were verified. For example:
+
+```json
+{
+  "plugin_order_pins": {
+    "active": ["Subject.esp", "Fixture.esp"],
+    "inactive": ["Competing.esp"],
+    "lastActive": "Fixture.esp"
+  }
+}
+```
+
+`active` is an ordered subsequence of MO2's active load order, and each
+named plugin must have a loose-file VFS pin or a matching root-level
+`staged_plugins` entry. `inactive` is optional and names present plugins
+that must be disabled. Optional `lastActive` must be the last name in
+`active` and the last active plugin in MO2. The executor reads `/plugins`
+and checks the roster digest against the same profile's VFS receipt. Missing,
+disabled or out-of-order required plugins stop the SKSE request. This check
+does not toggle plugins or write order files. It observes the sampled MO2
+roster and backing files, while actual record use still requires a game
+observation.
 
 `extra_files` protects restoration; it does not publish file contents. Select
 non-private runtime outputs explicitly through `collected_files` when the report

@@ -117,6 +117,19 @@ an absent world object. Every tool request, including health and legacy tools,
 shares the enclosing step's absolute deadline; an exhausted health check cannot
 be followed by a mutation.
 
+Use optional `requireEvidence` when a provider can return a valid reply without
+observing the domain needed by a subject assertion. It accepts 1 to 16 rules
+with the same syntax and paths up to 256 characters. For example, put
+`{"path":"render.available","equals":true}` in `requireEvidence` before
+asserting a value from the captured frame. All prerequisites must hold on the
+same reply before the executor checks `assert`. An unmet prerequisite preserves
+the reply and records `evidence_unavailable`. The outcome is inconclusive.
+A valid observation that disagrees with a subject assertion records an
+assertion failure. Prerequisites do not count toward required assertions.
+Existing read-only polling may wait for evidence or for the asserted value
+within the original deadline. The final timely observation determines which
+condition remained unresolved. Archive verification rechecks the same rules.
+
 ```json
 {
   "schemaVersion": 1,

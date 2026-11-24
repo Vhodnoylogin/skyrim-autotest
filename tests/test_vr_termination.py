@@ -153,13 +153,13 @@ class VrTerminationTests(unittest.TestCase):
                 self.assertNotIn('scenarioResult', self.session.state)
                 self.assertNotIn('gameTermination', self.session.state)
 
-    def test_vr_policy_requires_owned_game_and_leaves_se_unchanged(self):
-        for overrides in ({'owned': []}, {'configuration': {'game_edition': 'se'}}):
-            with self.subTest(overrides=overrides):
-                self.session.state = self.state(**overrides)
-                self.cleanup([self.nonzero])
-                self.assertEqual(self.session.state['result'], 'passed')
-                self.assertNotIn('scenarioResult', self.session.state)
+    def test_vr_policy_requires_owned_vr_game(self):
+        self.session.state = self.state(owned=[])
+        self.cleanup([self.nonzero])
+        self.assertEqual(self.session.state['result'], 'passed')
+        self.assertNotIn('scenarioResult', self.session.state)
+        se_state = self.state(configuration={'game_edition': 'se'}, gameProcessObservations=[self.nonzero])
+        self.assertIsNone(game_shutdown.vr_exit(se_state))
 
     def test_known_tool_forced_stop_preserves_its_label_and_recovery_is_idempotent(self):
         self.session.state.update(forcedGameStop=True)

@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import runner, scenarios
+from skyrim_autotest import run_outcomes, runner, scenarios
 from skyrim_autotest.restart_budget import digest, step_identity
 
 
@@ -182,6 +182,61 @@ class ScenarioEvidenceTests(unittest.TestCase):
         receipt = self.assert_poll_summary(2, 50_000_000, 1_100_000_000)
         self.assertEqual(receipt['status'], 'passed')
         self.assertEqual(runner.read_json(self.session.dir / 'step-000.json'), reply)
+
+    def test_available_snapshot_with_unobserved_domain_is_inconclusive(self):
+        prerequisite = {'path': 'observability.renderedPixelsVerified', 'equals': True}
+        self.step.update(requireEvidence=[prerequisite], **{'assert': [{'path': 'value', 'equals': 1}]})
+        for available in (False, True):
+            with self.subTest(available=available):
+                self.session = self.make_session(f'domain-{available}')
+                run_outcomes.start(self.session, 'scenario')
+                # A successfully collected reply can leave one domain unobserved.
+                reply = {'ok': True, 'available': True, 'value': 0,
+                         'observability': {'renderedPixelsVerified': available}}
+                with self.assertRaises(AssertionError) as error:
+                    self.execute(reply)
+                run_outcomes.fail(self.session, error.exception, 'failed')
+                outcome = run_outcomes.project(self.session.state, None, None, False)
+                receipt, = self.receipts()
+                self.assertEqual(receipt['lastReply']['result'], reply)
+                self.assertEqual(outcome['subject']['verdict'], 'failed' if available else 'inconclusive')
+                failure = outcome['stages'][0]['failure']
+                self.assertEqual(failure['kind'], 'assertion_failed' if available else 'evidence_unavailable')
+                self.assertEqual(failure['assertionPath'], 'value' if available else prerequisite['path'])
+
+    def test_poll_cannot_accept_a_matching_value_from_an_unavailable_domain(self):
+        self.step.update(poll=True, timeout=5, requireEvidence=[{'path': 'available', 'equals': True}])
+        scenarios.validate({'schemaVersion': 1, 'steps': [self.step]})
+        reply = {'available': True, 'value': 4}
+        self.execute_poll({'available': False, 'value': 4}, reply)
+
+        receipt = self.assert_poll_summary(2, 50_000_000, 1_100_000_000)
+        self.assertEqual(receipt['status'], 'passed')
+        self.assertEqual(runner.read_json(self.session.dir / 'step-000.json'), reply)
+
+    def test_poll_deadline_preserves_an_unfulfilled_evidence_prerequisite(self):
+        self.step.update(poll=True, timeout=.1, requireEvidence=[{'path': 'available', 'equals': True}])
+        reply = {'available': False, 'value': 4}
+        with self.assertRaisesRegex(TimeoutError, 'Step deadline exceeded'):
+            self.execute_poll(reply)
+
+        receipt = self.assert_poll_summary(1, 50_000_000, 50_000_000)
+        self.assertEqual(receipt['failure']['kind'], 'evidence_unavailable')
+        self.assertEqual(receipt['failure']['assertionPath'], 'available')
+        self.assertEqual(receipt['lastReply']['result'], reply)
+
+    def test_evidence_prerequisites_are_bounded_and_do_not_count_as_assertions(self):
+        prerequisite = {'path': 'available', 'equals': True}
+        for rules in ([], None, [prerequisite] * 17, [{'path': 'available', 'chosen': True}],
+                      [{**prerequisite, 'max': 1}], [{**prerequisite, 'comment': 'ignored'}],
+                      [{**prerequisite, 'path': 'a' * 257}]):
+            with self.subTest(rules=rules):
+                step = dict(self.step, requireEvidence=rules)
+                with self.assertRaises(ValueError):
+                    scenarios.validate({'schemaVersion': 1, 'steps': [step]})
+        observation = {**self.step, 'observe': True, 'assert': [], 'requireEvidence': [prerequisite]}
+        with self.assertRaisesRegex(ValueError, 'Observation-only'):
+            scenarios.validate({'schemaVersion': 1, 'steps': [observation]})
 
     def test_empty_claw_readbacks_count_as_observations_at_assertion_timeout(self):
         self.step.update({

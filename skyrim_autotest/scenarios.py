@@ -84,18 +84,15 @@ def validate(scenario):
         if not rules and (step.get('observe') is not True or step.get('poll')):
             raise ValueError('A step needs assertions, or explicit non-polling observe:true')
         for rule in rules:
-            if not isinstance(rule, dict):
-                raise ValueError('Each assertion must be an object')
-            operators = [k for k in ('equals', 'contains', 'min', 'max', 'exists', 'type') if k in rule]
-            if len(operators) != 1 or not isinstance(rule.get('path', ''), str):
-                raise ValueError('Assertion needs exactly one operator and a string path')
-            if 'exists' in rule and type(rule['exists']) is not bool:
-                raise ValueError('exists assertion needs a boolean')
-            if 'type' in rule and (type(rule['type']) is not str or rule['type'] not in RESULT_TYPES):
-                raise ValueError('Unsupported returned JSON type assertion')
-            for operator in ('min', 'max'):
-                if operator in rule and (type(rule[operator]) not in (int, float) or not math.isfinite(rule[operator])):
-                    raise ValueError(operator + ' assertion needs a finite number')
+            _validate_assertion(rule)
+        if 'requireEvidence' in step:
+            prerequisites = step['requireEvidence']
+            if type(prerequisites) is not list or not 1 <= len(prerequisites) <= 16:
+                raise ValueError('requireEvidence needs 1..16 observation prerequisites')
+            for rule in prerequisites:
+                _validate_assertion(rule)
+                if set(rule) - _ASSERTION_OPERATORS - {'path'} or len(rule.get('path', '')) > 256:
+                    raise ValueError('Invalid requireEvidence rule fields or path length')
         if step['tool'] != 'driver':
             assertion_count += len(rules)
         if step['tool'] == 'driver':
@@ -127,6 +124,23 @@ def validate(scenario):
                 raise ValueError('Polling is limited to known read-only inspection/status tools')
     if not assertion_count:
         raise ValueError('Observation-only or driver-publication-only scenario cannot establish a passing test')
+
+
+_ASSERTION_OPERATORS = {'equals', 'contains', 'min', 'max', 'exists', 'type'}
+
+
+def _validate_assertion(rule):
+    if not isinstance(rule, dict):
+        raise ValueError('Each assertion must be an object')
+    if len(_ASSERTION_OPERATORS.intersection(rule)) != 1 or not isinstance(rule.get('path', ''), str):
+        raise ValueError('Assertion needs exactly one operator and a string path')
+    if 'exists' in rule and type(rule['exists']) is not bool:
+        raise ValueError('exists assertion needs a boolean')
+    if 'type' in rule and (type(rule['type']) is not str or rule['type'] not in RESULT_TYPES):
+        raise ValueError('Unsupported returned JSON type assertion')
+    for operator in ('min', 'max'):
+        if operator in rule and not result_type(rule[operator], 'number'):
+            raise ValueError(operator + ' assertion needs a finite number')
 
 
 def field(value, path):
@@ -316,7 +330,7 @@ def _execute_step(session, step, evidence):
             fail('Step response arrived after deadline', 'deadline_exceeded')
             raise TimeoutError('Step response arrived after deadline: ' + name)
         evidence.observe_poll()
-        unsatisfied = first_unsatisfied(result, step.get('assert', []))
+        unsatisfied = first_step_failure(result, step)
         if unsatisfied is None:
             break
         if not step.get('poll'):
@@ -324,7 +338,8 @@ def _execute_step(session, step, evidence):
             reason = ('Returned-state assertion failed' if kind == 'assertion_failed'
                       else 'Required assertion evidence is unavailable')
             fail(reason, kind, assertion_path)
-            raise AssertionError(f'Assertion failed: {name}')
+            summary = 'Assertion failed' if kind == 'assertion_failed' else reason
+            raise AssertionError(f'{summary}: {name}')
         time.sleep(min(1, max(0, end - time.monotonic())))
     evidence.complete(result, bool(step.get('assert')))
     record_check('passed' if step.get('assert') else 'observed')
@@ -341,6 +356,13 @@ def first_unsatisfied(value, rules):
         except (KeyError, IndexError, TypeError, ValueError):
             return 'evidence_unavailable', path
     return None
+
+
+def first_step_failure(value, step):
+    missing = first_unsatisfied(value, step.get('requireEvidence', []))
+    if missing is not None:
+        return 'evidence_unavailable', missing[1]
+    return first_unsatisfied(value, step.get('assert', []))
 
 
 def scenario_platform_call(session, step, remaining, deadline):

@@ -9,7 +9,7 @@ import re
 import stat
 
 from .restart_budget import digest, step_identity
-from .scenarios import VR_PROBE_KINDS, first_unsatisfied, validate
+from .scenarios import VR_PROBE_KINDS, first_step_failure, validate
 from . import inventory_events
 
 
@@ -105,7 +105,7 @@ def read_step_receipt(directory, path, section, index, step, run_id, *, response
     raw, raw_hash = _read_json(directory / response['file'], response_limit)
     if raw_hash != response['sha256']:
         raise ValueError('Qualification response byte hash differs: ' + response['file'])
-    failure = first_unsatisfied(raw, step.get('assert', []))
+    failure = first_step_failure(raw, step)
     if failure is not None:
         raise ValueError(f'Qualification response fails {failure[0]} at {failure[1]}: {path.name}')
     return {'declared': step, 'raw': raw, 'rawDigest': digest(raw),
@@ -347,7 +347,7 @@ def _verify_journal_result(slot, example_context=None):
         if any(digest(row.get('args')) != expected_args or 'result' not in row for _, row in slot['returned'].values()):
             raise ValueError('Qualification journal request does not match the declared tool arguments')
         if (digest(returned['result']) != slot['rawDigest']
-                or any(first_unsatisfied(slot['returned'][index][1]['result'], slot['declared'].get('assert', [])) is None
+                or any(first_step_failure(slot['returned'][index][1]['result'], slot['declared']) is None
                        for index in range(1, final))):
             raise ValueError('Qualification journal tool response does not match the declared attempt outcome')
         proof['journal'] = {'returnedLine': line}

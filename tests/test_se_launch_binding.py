@@ -276,7 +276,7 @@ class SELaunchBindingTests(unittest.TestCase):
         self.assertNotIn('run', self.calls)
         self.assertNotIn('seSkseDispatch', self.state)
 
-    def vfs_response(self, target, *, winner, pin=None):
+    def vfs_response(self, target, *, winner, pin=None, plugin_rows=None, changed_rows=None):
         if pin is None:
             staged = self.configuration['staged_plugins'][0]
             pin = {'path': staged['destination'], 'sha256': staged['sha256']}
@@ -285,6 +285,14 @@ class SELaunchBindingTests(unittest.TestCase):
                    'profilePath': self.state['testProfile'], 'modCount': 2, 'modOrderSha256': 'a' * 64,
                    'pluginCount': 1, 'pluginOrderSha256': 'b' * 64,
                    'bridgeMutation': {'generation': 0, 'active': False}}
+        if plugin_rows is not None:
+            import hashlib
+
+            roster = sorted(plugin_rows, key=lambda row: row['plugin'])
+            digest_rows = [(row['plugin'], row['active'], row['priority'], row['loadOrder']) for row in roster]
+            profile.update(pluginCount=len(roster), pluginOrderSha256=hashlib.sha256(
+                json.dumps(digest_rows, ensure_ascii=False).encode('utf-8')).hexdigest())
+            roster_reply = plugin_rows if changed_rows is None else changed_rows
         reply = {'profile': self.profile, 'count': 1, 'complete': True,
                  'snapshot': {'state': 'no-observed-divergence', 'mappingRechecked': True, 'nativeAtomic': False,
                               'diskAtomic': False, 'externalWritersTracked': False,
@@ -302,6 +310,12 @@ class SELaunchBindingTests(unittest.TestCase):
                 self.assertGreater(timeout, 0)
                 self.assertTrue(target.is_file())
                 return reply
+            if route == 'plugins' and plugin_rows is not None:
+                self.calls.append(route)
+                self.assertIsNone(body)
+                self.assertEqual(token, 'test-token')
+                self.assertGreater(timeout, 0)
+                return {'count': len(roster_reply), 'plugins': roster_reply}
             if route == 'run':
                 persisted = json.loads((self.session.dir / 'state.json').read_bytes())
                 proof = persisted['seSkseDispatch']['prelaunchVfs']
@@ -319,6 +333,61 @@ class SELaunchBindingTests(unittest.TestCase):
         self.assertEqual(self.calls.count('run'), 1)
         self.assertLess(self.calls.index('vfs/verify'), self.calls.index('run'))
         self.assertEqual(self.state['seSkseDispatch']['prelaunchVfs']['schemaVersion'], 1)
+
+    def stage_ordered_plugin(self):
+        from skyrim_autotest.plugin_order import policy
+
+        overwrite = self.session.dir / 'overwrite'
+        overwrite.mkdir()
+        target = overwrite / 'Graphless.esp'
+        target.write_bytes(b'test ESP stage')
+        pin = {'path': target.name, 'sha256': runner.sha(target)}
+        self.configuration.update(overwrite=str(overwrite), staged_plugins=[{
+            'destination': target.name, 'sha256': pin['sha256'],
+        }], plugin_order_pins=policy({'active': [target.name], 'lastActive': target.name,
+                                      'inactive': ['Old Override.esp']}))
+        self.state['stagedPlugins'] = [{'destination': str(target), 'sha256': pin['sha256']}]
+        self.state['testProfile'] = str(Path(self.configuration['profiles']) / self.profile)
+        roster = [{'plugin': target.name, 'active': True, 'priority': 1, 'loadOrder': 1},
+                  {'plugin': 'Skyrim.esm', 'active': True, 'priority': 0, 'loadOrder': 0},
+                  {'plugin': 'Old Override.esp', 'active': False, 'priority': 2, 'loadOrder': -1}]
+        return target, pin, roster
+
+    def test_staged_esp_winner_and_activated_roster_are_bound_to_the_same_skse_request(self):
+        from skyrim_autotest.launch_vfs import require_proof
+
+        target, pin, roster = self.stage_ordered_plugin()
+        with patch.object(runner, 'request', side_effect=self.vfs_response(target, winner=target, pin=pin, plugin_rows=roster)):
+            self.session.launch()
+        self.assertEqual([route for route in self.calls if route in ('vfs/verify', 'plugins', 'run')],
+                         ['vfs/verify', 'plugins', 'run'])
+        dispatch = self.state['seSkseDispatch']
+        proof = dispatch['prelaunchVfs']
+        self.assertEqual(proof['pluginOrder'][0], roster[0])
+        require_proof(proof, state=self.state, target=dispatch['prelaunchTarget'])
+        with self.assertRaisesRegex(ValueError, 'frozen plan or reserved SKSE operation'):
+            require_proof({key: value for key, value in proof.items() if key != 'pluginOrder'},
+                          state=self.state, target=dispatch['prelaunchTarget'])
+
+    def test_esp_vfs_winner_that_is_disabled_refuses_before_skse(self):
+        target, pin, roster = self.stage_ordered_plugin()
+        roster[0].update(active=False, loadOrder=-1)
+        with (patch.object(runner, 'request', side_effect=self.vfs_response(target, winner=target, pin=pin, plugin_rows=roster)),
+              self.assertRaisesRegex(runner.Blocked, 'Required active MO2 plugin is disabled: Graphless.esp')):
+            self.session.launch()
+        self.assertIn('plugins', self.calls)
+        self.assertNotIn('run', self.calls)
+        self.assertEqual(self.state['seSkseDispatch']['outcome'], 'not-sent')
+
+    def test_plugin_roster_drift_from_vfs_sample_refuses_before_skse(self):
+        target, pin, roster = self.stage_ordered_plugin()
+        changed = copy.deepcopy(roster)
+        changed[0]['priority'] += 1
+        transport = self.vfs_response(target, winner=target, pin=pin, plugin_rows=roster, changed_rows=changed)
+        with (patch.object(runner, 'request', side_effect=transport),
+              self.assertRaisesRegex(runner.Blocked, 'MO2 native plugin order differs from the verified VFS snapshot')):
+            self.session.launch()
+        self.assertNotIn('run', self.calls)
 
     def prepare_expanded_vfs_plan(self):
         pins = absence_pins(152)

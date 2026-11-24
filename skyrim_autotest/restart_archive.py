@@ -14,7 +14,8 @@ from .scenarios import json_equal
 def _vfs_checks(scoped, state, dispatch, target, target_line, launch_line, expires_at):
     checked = [(line, row) for line, row in scoped if row['kind'] == 'skse-predispatch-vfs-verified']
     required = dispatch.get('prelaunchVfsRequired') is True
-    _require(required or not state['configuration'].get('vfs_pins'),
+    config = state['configuration']
+    _require(required or (not config.get('vfs_pins') and 'plugin_order_pins' not in config),
              'Archived replacement launch lacks the explicit VFS requirement')
     if not required and 'prelaunchVfs' not in dispatch and not checked:
         return {}
