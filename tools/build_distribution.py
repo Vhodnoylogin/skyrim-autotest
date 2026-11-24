@@ -60,7 +60,8 @@ def main():
             b'(../skyrim_autotest/examples/', b'(../examples/')
     for p in (ROOT/'integrations').glob('*.js'):
         wheel_entries['skyrim_autotest/integrations/' + p.name] = p.read_bytes()
-    wheel_entries['skyrim_autotest/dependencies.json'] = (ROOT/'dependencies.json').read_bytes()
+    # Keep wheel-only documentation outside the executor root source catalogue.
+    wheel_entries['skyrim_autotest/docs/dependencies.json'] = entries['dependencies.json']
     for p in (ROOT / 'agent-kit').iterdir():
         if p.is_file() and p.suffix in ('.txt', '.md', '.json'):
             wheel_entries['skyrim_autotest/agent-kit/' + p.name] = p.read_bytes()

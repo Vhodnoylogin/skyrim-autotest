@@ -3,7 +3,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tempfile
@@ -15,6 +15,38 @@ def call(args, cwd, env=None, expected=0, *, timeout=60):
     if result.returncode != expected:
         raise RuntimeError(str(args) + '\n' + result.stdout + result.stderr)
     return result.stdout
+
+
+def archive_sources(path):
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+        if len({entry.filename.casefold() for entry in entries}) != len(entries):
+            raise RuntimeError('Duplicate package path: ' + path.name)
+        return {entry.filename: hashlib.sha256(archive.read(entry)).hexdigest() for entry in entries}
+
+
+def check_archive_sources(portable, kit, wheel, expected):
+    portable_files = archive_sources(portable)
+    if portable_files != expected:
+        raise RuntimeError('Portable contents differ from the complete source manifest')
+    kit_expected = dict(expected)
+    for name in ('START-HERE.md', 'PROMPT.txt', 'test-plan.example.json'):
+        kit_expected[name] = expected['agent-kit/' + name]
+    if archive_sources(kit) != kit_expected:
+        raise RuntimeError('Agent kit contents differ from the portable source and mirrored guide')
+    wheel_files = archive_sources(wheel)
+    if any(wheel_files.get(name) != digest for name, digest in expected.items()
+           if name.startswith('skyrim_autotest/')):
+        raise RuntimeError('Wheel package bytes differ from the portable executor')
+    package = PurePosixPath('skyrim_autotest')
+    def root_sources(entries):
+        return {name for name in entries if PurePosixPath(name).parent == package
+                and PurePosixPath(name).suffix in ('.py', '.h', '.json')}
+
+    if root_sources(wheel_files) != root_sources(expected):
+        raise RuntimeError('Wheel and portable executor root source catalogues differ')
+    if wheel_files.get('skyrim_autotest/docs/dependencies.json') != expected['dependencies.json']:
+        raise RuntimeError('Wheel acquisition manifest differs from the portable recipe')
 
 
 def check_snapshot_example(portable, work, cwd, env, configurations):
@@ -106,9 +138,14 @@ def main():
     for entry in manifest['artifacts']:
         if hashlib.sha256((dist/entry['name']).read_bytes()).hexdigest() != entry['sha256']:
             raise RuntimeError('Artifact hash mismatch: '+entry['name'])
+    names = [entry['name'] for entry in manifest['artifacts']]
+    portable_archive, = [dist / name for name in names if name.endswith('-portable.zip')]
+    kit_archive, = [dist / name for name in names if name.endswith('-agent-kit.zip')]
+    wheel_archive, = [dist / name for name in names if name.endswith('.whl')]
+    check_archive_sources(portable_archive, kit_archive, wheel_archive, manifest['sourceFiles'])
     portable = work/'portable'
     portable.mkdir()
-    with zipfile.ZipFile(next(dist.glob('*-portable.zip'))) as archive:
+    with zipfile.ZipFile(portable_archive) as archive:
         archive.extractall(portable)
     empty = work/'empty'
     empty.mkdir()
@@ -196,7 +233,7 @@ def main():
             raise RuntimeError('Init qualification scenario missing or changed: ' + name)
     checks.append('portable-per-edition-qualification-scenarios')
     kit = work / 'agent-kit'
-    with zipfile.ZipFile(next(dist.glob('*-agent-kit.zip'))) as archive:
+    with zipfile.ZipFile(kit_archive) as archive:
         archive.extractall(kit)
     for name in ('START-HERE.md', 'PROMPT.txt', 'test-plan.example.json'):
         if (kit / name).read_bytes() != (portable / 'agent-kit' / name).read_bytes():
@@ -208,7 +245,21 @@ def main():
         raise RuntimeError('Init must refuse overwriting existing config')
     checks.append('init-refuses-overwrite')
     installed=work/'installed'
-    call([sys.executable,'-m','pip','install','--no-index','--no-deps','--target',str(installed),str(next(dist.glob('*.whl')))],empty,env)
+    call([sys.executable,'-m','pip','install','--no-index','--no-deps','--target',str(installed),str(wheel_archive)],empty,env)
+    catalogue_command = '''
+import json
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+from skyrim_autotest import executor_sources
+print(json.dumps(executor_sources.catalogue(executor_sources.read(root / 'skyrim_autotest'))))
+'''
+    catalogues = [json.loads(call([sys.executable, '-I', '-B', '-c', catalogue_command, str(package)],
+                                  empty, env))
+                  for package in (portable, kit, installed)]
+    if not catalogues[0] or catalogues[1:] != [catalogues[0], catalogues[0]]:
+        raise RuntimeError('Installed wheel and extracted executors report different source catalogues')
     bootstrap='import sys; sys.path.insert(0,sys.argv[1]); from skyrim_autotest.cli import main; raise SystemExit(main(sys.argv[2:]))'
     verify('wheel-isolated-version',[sys.executable,'-I','-c',bootstrap,str(installed),'--version'])
     verify('wheel-isolated-guide',[sys.executable,'-I','-c',bootstrap,str(installed),'guide'])
