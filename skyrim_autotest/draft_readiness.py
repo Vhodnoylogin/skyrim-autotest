@@ -22,6 +22,13 @@ class FileObservationError(ValueError):
         self.status = status
 
 
+def _reserved_windows_part(part):
+    if hasattr(os.path, 'isreserved'):
+        return os.path.isreserved(part)
+    return (part.endswith(('.', ' ')) or PureWindowsPath(part).is_reserved()
+            or any(character in part for character in '*?"<>|'))
+
+
 def _local_path(value):
     raw = os.fspath(value) if isinstance(value, Path) else value
     if type(raw) is not str or not raw or raw.startswith(('//', '\\')):
@@ -30,8 +37,7 @@ def _local_path(value):
     parts = path.parts[1:]
     if (not path.is_absolute() or '..' in parts or any(':' in part for part in parts)
             or any(ord(character) < 32 for character in raw)
-            or (os.name == 'nt' and any(part.endswith(('.', ' ')) or PureWindowsPath(part).is_reserved()
-                                        for part in parts))):
+            or (os.name == 'nt' and any(_reserved_windows_part(part) for part in parts))):
         raise ValueError('Draft evidence requires an explicit absolute local path')
     return path
 
