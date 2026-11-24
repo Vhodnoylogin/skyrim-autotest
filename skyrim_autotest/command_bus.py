@@ -311,7 +311,7 @@ class CommandBus:
         return {"sessionId": sessionId, "binding": json.loads(value), "duplicate": False}
 
     def submit(self, sessionId, sourceId, sourceEventId, kind, text, priority="normal", metadata=None,
-               expectedBinding=_EXPECTED_UNSET):
+               expectedBinding=_EXPECTED_UNSET, *, expectedChannel=None):
         _identifier(sourceId, "sourceId")
         _identifier(sourceEventId, "sourceEventId")
         _text(text)
@@ -331,6 +331,8 @@ class CommandBus:
             expected_json = _json(content["expectedBinding"])
         digest = hashlib.sha256(_json(content, 65536).encode("utf-8")).hexdigest()
         with self._transaction() as con:
+            if expectedChannel is not None and self._identity(con) != expectedChannel:
+                raise _conflict("Command channel changed before ingress")
             session = self._session(con, sessionId)
             old = con.execute("SELECT * FROM commands WHERE source_id=? AND source_event_id=?", (sourceId, sourceEventId)).fetchone()
             if old:

@@ -128,6 +128,76 @@ class ShutdownBoundaryTests(unittest.TestCase):
         recovered.cleanup.side_effect = lambda: current.update(restored=True)
         return initial, recovered
 
+    def guardian_game_loss(self, *, cleans_up=False, phase_seconds=90,
+                           heartbeat_age=0, owner_alive=True, extend_phase=False):
+        directory = Path(tempfile.mkdtemp(dir=self.root))
+        clock = 0.
+        start = 1000.
+        owner = {'pid': 99, 'birth': 201, 'path': 'python.exe'}
+        state = {**self.state, 'runner': owner, 'game': self.game, 'done': False,
+                 'phase': 'interactive-session', 'deadline': start + phase_seconds}
+        recovered = Mock()
+        recovered.state = state
+        recovered.cleanup.side_effect = lambda: state.update(restored=True)
+        sleeps = []
+
+        def sleep(seconds):
+            nonlocal clock
+            sleeps.append(seconds)
+            clock += seconds
+            if cleans_up:
+                state.update(done=True, result='passed', restored=True)
+            if extend_phase:
+                state['deadline'] = start + 90
+
+        with patch.object(runner, 'read_json', return_value=state), \
+             patch.object(runner_monitor, 'observed_at', return_value=(start - heartbeat_age, None)), \
+             patch.object(native, 'alive', side_effect=lambda identity: owner_alive and identity == owner), \
+             patch.object(native, 'SessionMutex', return_value=nullcontext()), \
+             patch.object(runner.time, 'time', side_effect=lambda: start + clock), \
+             patch.object(runner.time, 'monotonic', side_effect=lambda: clock), \
+             patch.object(runner.time, 'sleep', side_effect=sleep), \
+             patch.object(runner, 'Session', return_value=recovered), \
+             patch.object(native, 'terminate') as terminate:
+            runner.guardian(directory)
+        rows = [json.loads(line) for line in (directory / 'guardian-decisions.jsonl').read_text().splitlines()]
+        return [row for row in rows if row['kind'] == 'recovery-decision'], sleeps, terminate, recovered
+
+    def test_healthy_owner_can_finish_cleanup_after_external_game_loss(self):
+        decisions, sleeps, terminate, recovered = self.guardian_game_loss(cleans_up=True)
+        self.assertEqual([row['action'] for row in decisions], ['await-owner-exit-cleanup'])
+        self.assertEqual(decisions[0]['reasons'], ['owned-game-unavailable'])
+        self.assertEqual(decisions[0]['reason'], 'Owned game process became unavailable')
+        self.assertEqual(sleeps, [2])
+        terminate.assert_not_called()
+        recovered.cleanup.assert_not_called()
+
+    def test_repeated_game_loss_does_not_extend_owner_cleanup_grace(self):
+        decisions, sleeps, terminate, recovered = self.guardian_game_loss()
+        self.assertEqual(sleeps, [2, 2, 2])
+        self.assertEqual([row['action'] for row in decisions],
+                         ['await-owner-exit-cleanup'] * 3 + ['terminate-expired-owner'])
+        terminate.assert_called_once_with(recovered.state['runner'])
+        recovered.cleanup.assert_called_once()
+
+    def test_original_phase_deadline_caps_grace_even_if_owner_extends_phase(self):
+        decisions, sleeps, terminate, recovered = self.guardian_game_loss(phase_seconds=3, extend_phase=True)
+        self.assertEqual(sleeps, [2, 1])
+        self.assertEqual(decisions[-1]['action'], 'terminate-expired-owner')
+        terminate.assert_called_once_with(recovered.state['runner'])
+        recovered.cleanup.assert_called_once()
+
+    def test_stale_heartbeat_or_dead_owner_still_allows_immediate_recovery(self):
+        for owner_alive, heartbeat_age, expected in (
+                (True, 36, 'terminate-expired-owner'), (False, 0, 'claim-recovery-mutex')):
+            with self.subTest(owner_alive=owner_alive):
+                decisions, sleeps, terminate, recovered = self.guardian_game_loss(
+                    owner_alive=owner_alive, heartbeat_age=heartbeat_age)
+                self.assertEqual([row['action'] for row in decisions], [expected])
+                self.assertEqual(sleeps, [])
+                self.assertEqual(terminate.call_count, int(owner_alive))
+                recovered.cleanup.assert_called_once()
+
     def test_guardian_rechecks_completed_state_after_claiming_mutex(self):
         initial, recovered = self.guardian_fixture({'done': True, 'result': 'passed'})
         with patch.object(runner, 'read_json', return_value=initial), \

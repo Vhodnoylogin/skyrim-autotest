@@ -303,3 +303,27 @@ subject files during a run. Bytes written and native settings observed are
 separate evidence. Collection pins every owned variant before restoration.
 These capabilities do not install their providers, release orders or grant
 launch authority. They remain pending live qualification in the paused setup.
+
+## Finish an owned interactive session
+
+For a run configured with `interactive_session`, the authorized operator can
+ask the active executor to finish after it has logged `interactive-ready`.
+Use the run's exact directory.
+
+```powershell
+python run.py finish-interactive --run-directory 'D:\path\to\runtime\runs\20261124-120000-abcdef'
+```
+
+The command queues one request on that runner's admitted channel. Repeated
+requests during the hold have the same command ID. Queue acceptance, the
+executor's `interactive-owner-finish-acknowledged` event, the game exit and
+restoration are separate observations. Use the final result and original
+process observations to confirm exit, then check collection and restoration.
+The executor uses the configured shutdown route after it releases owned input.
+For SE the explicit `window-close-v1` policy uses the exact owned game window.
+
+Preview providers can perform finite setup and return to the executor's built-in
+interactive hold. They can use the ordinary interactive channel for reads while
+the owner inspects the game. A custom loop outside that hold has no such command
+channel. Closing the game window outside the executor can leave the exit cause
+unknown. It can also prevent active collection from finishing.

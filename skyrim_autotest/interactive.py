@@ -1,13 +1,15 @@
 """Bounded machine-action loop inside an already initialized owned session.
 
-No launch, receiver, microphone, interpretation, recovery or replay lives here.
+The owner may request the ordinary executor shutdown through the command bus.
 """
+import argparse
 import math
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
+import sqlite3
 import time
 import uuid
 
@@ -291,6 +293,81 @@ def _manual_hold(session, bus, session_id, binding, metadata, command, request, 
     session.save()
 
 
+def _command_target(run_id):
+    return 'game-' + run_id, {'provider': 'skyrim-autotest', 'conversationId': run_id,
+                              'agentId': 'owned-game-executor'}
+
+
+def request_owner_finish(directory):
+    """Queue one structured finish for an exact, already-owned interactive hold."""
+    from .qualification_run import _bytes
+    from .process_exit import _identity
+
+    directory = Path(directory).absolute()
+    state = strict_json(_bytes(directory / 'state.json').decode('utf-8'))
+    if not isinstance(state, dict) or not isinstance(state.get('configuration'), dict):
+        raise InteractiveError('The selected run state is unavailable')
+    run_id, configuration = state.get('id'), state['configuration']
+    runtime = configuration.get('runtime')
+    if (type(run_id) is not str or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{6}', run_id)
+            or not isinstance(runtime, str) or not Path(runtime).is_absolute()
+            or directory != Path(runtime).resolve() / 'runs' / run_id):
+        raise InteractiveError('Select the exact interactive run directory')
+    metadata, phase, deadline = state.get('interactiveSession'), state.get('phase'), state.get('deadline')
+    bootstrap = state.get('gameplayBootstrap')
+    if (not isinstance(metadata, dict) or metadata.get('ready') is not True or state.get('done') is True
+            or not isinstance(phase, str) or not phase.startswith('interactive-')
+            or not isinstance(bootstrap, dict) or bootstrap.get('completed') is not True
+            or type(deadline) not in (int, float) or not math.isfinite(deadline) or deadline <= time.time()):
+        raise InteractiveError('The owned interactive hold is unavailable or expired')
+    session_id, binding = _command_target(run_id)
+    settings = configuration.get('interactive_session')
+    channel_path = metadata.get('channelConfig')
+    channel_identity = metadata.get('channelIdentity')
+    if (metadata.get('sessionId') != session_id or metadata.get('binding') != binding
+            or metadata.get('sourceId') != 'operator.actions' or not isinstance(channel_path, str)
+            or not isinstance(settings, dict) or channel_path != settings.get('channelConfig')
+            or not isinstance(channel_identity, dict)):
+        raise InteractiveError('The run does not identify its admitted operator command channel')
+    owner, game = (_identity(state.get(key)) for key in ('runner', 'game'))
+    edition = configuration.get('game_edition', 'vr')
+    game_image = {'se': 'skyrimse.exe', 'vr': 'skyrimvr.exe'}.get(edition)
+    owned = state.get('owned')
+    if (PureWindowsPath(game['path']).name.casefold() != game_image or not isinstance(owned, list)
+            or [row.get('identity') for row in owned if isinstance(row, dict) and row.get('role') == 'game'] != [game]
+            or not native.alive(owner) or not native.alive(game)):
+        raise InteractiveError('The original runner and exact owned game must still be running')
+    channel = load_config(channel_path)
+    if not Path(channel['database']).is_file():
+        raise InteractiveError('The admitted operator command database is unavailable')
+    try:
+        bus = CommandBus(channel['database'], channel['claimTimeoutSeconds'])
+        response = bus.submit(session_id, 'operator.actions', 'owner.finish.' + run_id, 'text',
+                              _json({'schemaVersion': 1, 'operation': 'finish'}), expectedBinding=binding,
+                              expectedChannel=channel_identity)
+    except sqlite3.Error as error:
+        raise InteractiveError('The admitted operator command database could not accept the request') from error
+    command = response['command']
+    status = 'queued'
+    if command['state'] == 'completed':
+        status = 'owner-acknowledged' if command['result'] == {'outcome': 'owner-finished'} else 'refused'
+    elif command['state'] == 'uncertain':
+        status = 'uncertain'
+    return {'runId': run_id, 'sessionId': session_id, 'commandId': command['id'], 'status': status,
+            'duplicate': response['duplicate']}
+
+
+def finish_main(args):
+    parser = argparse.ArgumentParser(prog='skyrim-autotest finish-interactive')
+    parser.add_argument('--run-directory', type=Path, required=True)
+    options = parser.parse_args(args)
+    if os.name != 'nt':
+        raise InteractiveError('Interactive owner commands require Windows')
+    result = request_owner_finish(options.run_directory)
+    print(json.dumps(result, indent=2))
+    return 0 if result['status'] in ('queued', 'owner-acknowledged') else 2
+
+
 def run(session, settings):
     """Use the caller's mutex/guardian/session; every request is single-attempt."""
     settings = validate(settings)
@@ -307,21 +384,20 @@ def run(session, settings):
         session.state['commandEndpoint'] = endpoint_metadata
         session.log('command-endpoint-ready', phase='interactive-ready', **endpoint_metadata)
     run_id = session.state['id']
-    session_id = 'game-' + run_id
-    binding = {'provider': 'skyrim-autotest', 'conversationId': run_id, 'agentId': 'owned-game-executor'}
+    session_id, binding = _command_target(run_id)
     if any(item['sessionId'] == session_id for item in bus.status()['sessions']):
         raise InteractiveError('This machine-action session already exists; no reconnect or old-command replay is allowed')
     bus.create_session(session_id)
     bus.bind(session_id, binding)
     end = time.monotonic() + settings['maximumSeconds']
     metadata = {'sessionId': session_id, 'binding': binding, 'sourceId': settings['sourceId'],
-        'channelConfig': settings['channelConfig'], 'maximumSeconds': settings['maximumSeconds'],
+        'channelConfig': settings['channelConfig'], 'channelIdentity': bus.identity(), 'maximumSeconds': settings['maximumSeconds'],
         'ready': True, 'liveQualified': False, 'timeoutPolicy': settings.get('timeoutPolicy', 'stop')}
     if endpoint_metadata is not None:
         metadata['commandEndpoint'] = endpoint_metadata
     session.state['interactiveSession'] = metadata
     session.phase('interactive-session', settings['maximumSeconds'] + 5)
-    session.save()
+    session.observe_game_exit('interactive-ready')
     session.log('interactive-ready', **metadata)
     command, keyboard_owned, completed_normally = None, False, False
     try:
@@ -329,6 +405,7 @@ def run(session, settings):
             if session.heartbeat_failed.is_set():
                 raise InteractiveError('Executor heartbeat failed during interactive hold')
             if not native.alive(session.state.get('game')):
+                session.observe_game_exit('interactive-game-unavailable')
                 raise InteractiveError('Owned game exited or changed identity during interactive hold')
             if time.monotonic() >= end:
                 raise InteractiveError('Interactive maximumSeconds expired; no automatic extension or relaunch')
@@ -418,12 +495,15 @@ def run(session, settings):
                 _manual_hold(session, bus, session_id, binding, metadata, command, request, action_error, end)
                 command = None
                 continue
-            command = None
             if request['operation'] == 'finish':
-                metadata.update(ready=False, reason='owner-finished')
+                finish = {'commandId': command['id'], 'sourceEventId': command['sourceEventId'], 'status': 'acknowledged'}
+                command = None
+                metadata.update(ready=False, reason='owner-finished', ownerFinish=finish)
                 session.save()
+                session.log('interactive-owner-finish-acknowledged', **finish)
                 completed_normally = True
                 return metadata
+            command = None
     except Exception as error:
         if command is not None:
             try:

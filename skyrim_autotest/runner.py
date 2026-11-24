@@ -1862,6 +1862,10 @@ def _manual_health_diagnostic(state):
             and isinstance(state.get('interactiveSession'), dict))
 
 
+_OWNER_EXIT_CLEANUP_GRACE_SECONDS = 6
+_OWNED_GAME_UNAVAILABLE = 'Owned game process became unavailable'
+
+
 def _guardian_recheck(directory, previous, last_health, health_changed, connection_failed):
     """Fresh evidence may cancel a candidate; a live owner alone never permits kill."""
     from . import runner_monitor
@@ -1882,7 +1886,7 @@ def _guardian_recheck(directory, previous, last_health, health_changed, connecti
     if state.get('game') and not stopping and not restarting:
         result['gameAlive'] = native.alive(state['game'])
         if not result['gameAlive']:
-            reason = 'Owned game process exited unexpectedly (CTD or external termination)'
+            reason = _OWNED_GAME_UNAVAILABLE
             result['reasons'].append('owned-game-unavailable')
         elif state.get('port'):
             try:
@@ -1934,6 +1938,7 @@ def guardian(directory, nonce=None):
     health_changed = time.monotonic()
     connection_failed = None
     since = 0
+    exit_cleanup_grace = (None, 0.)
     from . import guardian_startup, runner_monitor
     awaiting_readiness = True
     registration_deadline = time.monotonic() + 10
@@ -1961,7 +1966,7 @@ def guardian(directory, nonce=None):
             last_health=None;health_changed=time.monotonic();connection_failed=None;since=0
         if state.get('game') and not state.get('phase', '').startswith('stop-and-restore') and not restarting:
             if not native.alive(state['game']):
-                reason, expired = 'Owned game process exited unexpectedly (CTD or external termination)', True
+                reason, expired = _OWNED_GAME_UNAVAILABLE, True
             elif state.get('port'):
                 try:
                     health = request(state['port'], 'api/health', timeout=2)
@@ -2023,6 +2028,16 @@ def guardian(directory, nonce=None):
                 decision['action'] = 'cancelled'
             else:
                 decision['action'] = 'terminate-expired-owner' if decision['ownerAlive'] else 'claim-recovery-mutex'
+                if decision['ownerAlive'] and decision['reasons'] == ['owned-game-unavailable']:
+                    # Give the healthy owner a single bounded interval to sample its retained game handle.
+                    binding = (decision['id'], decision['runner'], decision['game'])
+                    now = time.monotonic()
+                    phase_remaining = decision['timing']['deadline'] - time.time()
+                    if exit_cleanup_grace[0] != binding:
+                        exit_cleanup_grace = (binding, now + min(_OWNER_EXIT_CLEANUP_GRACE_SECONDS, phase_remaining))
+                    remaining = min(exit_cleanup_grace[1] - now, phase_remaining)
+                    if remaining > 0:
+                        decision.update(action='await-owner-exit-cleanup', exitCleanupSecondsRemaining=remaining)
             _guardian_audit(directory, decision)
         except (OSError, ValueError, RuntimeError):
             # Never kill from stale evidence when the fresh proof/audit failed.
@@ -2033,6 +2048,9 @@ def guardian(directory, nonce=None):
             return
         if decision['action'] == 'cancelled':
             time.sleep(2)
+            continue
+        if decision['action'] == 'await-owner-exit-cleanup':
+            time.sleep(min(2, decision['exitCleanupSecondsRemaining']))
             continue
         reason = decision['reason']
         if decision['ownerAlive'] and decision['expired']:

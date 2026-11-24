@@ -11,7 +11,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="skyrim-autotest")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
-    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-load", "verify-photo", "compare-vfs", "review-draft"])
+    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-load", "verify-photo", "compare-vfs", "review-draft", "finish-interactive"])
     args, rest = parser.parse_known_args(argv)
     try:
         if args.command == 'asr-bridge':
@@ -34,6 +34,9 @@ def main(argv=None):
         if args.command == 'qualify-run':
             from .qualification_run import main as qualify_run
             return qualify_run(rest)
+        if args.command == 'finish-interactive':
+            from .interactive import finish_main
+            return finish_main(rest)
         if args.command == 'verify-motion':
             from .motion_archive import main as verify_motion
             return verify_motion(rest)
