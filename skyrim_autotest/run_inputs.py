@@ -7,6 +7,8 @@ from .restart_budget import digest
 
 VERSION = 1
 FIELDS = ('configurationSha256', 'scenarioPlanSha256', 'scenarioBytesSha256', 'executorSourceSha256')
+PROFILE_FIELD = 'qualificationProfileSha256'
+PIN_FIELDS = (*FIELDS, PROFILE_FIELD)
 _SHA256 = re.compile('[0-9a-f]{64}')
 
 
@@ -18,8 +20,9 @@ class InputMismatch(ValueError):
 
 def validate(pins):
     if (type(pins) is not dict or type(pins.get('schemaVersion')) is not int or pins['schemaVersion'] != VERSION
-            or not pins.keys() & set(FIELDS) or pins.keys() - {'schemaVersion', *FIELDS}
-            or any(type(pins[key]) is not str or not _SHA256.fullmatch(pins[key]) for key in FIELDS if key in pins)):
+            or not pins.keys() & set(PIN_FIELDS) or pins.keys() - {'schemaVersion', *PIN_FIELDS}
+            or any(type(pins[key]) is not str or not _SHA256.fullmatch(pins[key])
+                   for key in PIN_FIELDS if key in pins)):
         raise ValueError('Expected run input pins require schemaVersion 1 and at least one recognized SHA-256')
     return pins.copy()
 
@@ -31,25 +34,31 @@ def fingerprints(configuration, scenario, scenario_sha256, source_catalogue):
 
 
 def require(expected, observed):
-    for key in FIELDS:
+    for key in PIN_FIELDS:
         if key in expected and key in observed and expected[key] != observed[key]:
             raise InputMismatch(key, expected[key], observed[key])
 
 
 def recorded(observed, expected):
-    return {**observed, 'verifiedFields': [key for key in FIELDS if key in expected]}
+    return {**observed, 'verifiedFields': [key for key in PIN_FIELDS if key in expected]}
 
 
 def verify_record(state, result):
     proof = state.get('dispatchInputs')
-    if proof is None and 'dispatchInputs' not in state and 'dispatchInputs' not in result:
+    has_profile = 'qualificationProfileInputs' in state or 'qualificationProfileInputs' in result
+    if proof is None and not has_profile and 'dispatchInputs' not in state and 'dispatchInputs' not in result:
         return None
     observed = fingerprints(state['configuration'], state['scenario'], state['scenarioHash'], state['executorHashes'])
+    if has_profile or isinstance(proof, dict) and PROFILE_FIELD in proof:
+        from .qualification_inputs import verify_profile_dispatch
+
+        observed[PROFILE_FIELD] = verify_profile_dispatch(state, result)
     if type(proof) is not dict or set(proof) != {*observed, 'verifiedFields'}:
         raise ValueError('Run dispatch input proof is incomplete')
     fields = proof['verifiedFields']
     result_proof = result.get('dispatchInputs')
-    if (type(fields) is not list or not fields or fields != [key for key in FIELDS if key in fields]
+    if (type(fields) is not list or not fields or fields != [key for key in PIN_FIELDS if key in fields]
+            or (PROFILE_FIELD in observed) != (PROFILE_FIELD in fields)
             or type(proof['schemaVersion']) is not int or proof != recorded(observed, fields)
             or type(result_proof) is not dict or type(result_proof.get('schemaVersion')) is not int
             or result_proof != proof):

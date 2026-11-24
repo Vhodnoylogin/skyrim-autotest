@@ -12,6 +12,7 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 from release_bundle import verify_bundle
 from release_packet import read_packet
 from skyrim_autotest import qualification_run, run_inputs
+from skyrim_autotest.qualification_inputs import profile_input_sha256
 from skyrim_autotest.scenarios import json_equal
 
 
@@ -55,7 +56,7 @@ def verify_edition(edition, selection, bundle):
     _require(checks['executor-build']['evidence']['catalogueSha256'] == catalogue,
              'Archived executor source differs from the pinned release distribution')
     pins = run_inputs.validate(packet['inputProof']['runInputPins'])
-    _require(pins.keys() == {'schemaVersion', *run_inputs.FIELDS}
+    _require(pins.keys() == {'schemaVersion', *run_inputs.PIN_FIELDS}
              and pins['executorSourceSha256'] == catalogue and pins['scenarioBytesSha256'] == review['scenarioSha256']
              and json_equal(checks['dispatch-inputs']['evidence'], run_inputs.recorded(pins, pins)),
              'Archived dispatch inputs differ from the original complete Polygon preflight pins')
@@ -63,6 +64,7 @@ def verify_edition(edition, selection, bundle):
     profile_order = state['profileOrderInputs']
     modules = checks['loaded-modules']['evidence']['modules']
     _require(profile['edition'] == edition and profile['profile'] == state['preflight']['profile']
+             and pins[run_inputs.PROFILE_FIELD] == profile_input_sha256(profile)
              and Path(profile['sourcePath']) == Path(profile_order['sourceProfile'])
              and json_equal(profile['sourceHashes'], profile_order['files'])
              and json_equal(profile['moduleSha256'], modules),

@@ -204,6 +204,29 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(queue.read()[0]['result'], 'blocked')
         self.assertFalse(runner.RUNS.exists())
 
+    def test_qualification_rejects_changed_profile_or_provider_before_setup(self):
+        approved = {'edition': 'se', 'profile': 'Source', 'sourcePath': str(config.P.profiles / 'Source'),
+                    'sourceHashes': {'modlist.txt': 'a' * 64}, 'moduleSha256': {'devbench.dll': 'c' * 64}}
+        pins = {'schemaVersion': 1, run_inputs.PROFILE_FIELD: qualification_inputs.profile_input_sha256(approved)}
+        for hashes, modules in (({'modlist.txt': 'b' * 64}, approved['moduleSha256']),
+                                (approved['sourceHashes'], {'devbench.dll': 'd' * 64})):
+            with (self.subTest(hashes=hashes, modules=modules),
+                  patch.object(qualification_run, 'canonical_scenario', return_value=True),
+                  patch.object(qualification_inputs, 'plan'),
+                  patch.object(qualification_modules, 'preflight_pins', return_value=modules),
+                  patch.object(runner.native, 'SessionMutex', return_value=nullcontext()),
+                  patch.object(runner, 'recover'),
+                  patch.object(runner, 'preflight', return_value={'profile': 'Source', 'profileHashes': hashes}),
+                  patch.object(runner.Session, 'setup') as setup):
+                with self.assertRaises(run_inputs.InputMismatch) as error:
+                    runner.run('Source', self.scenario, input_pins=pins)
+                self.assertEqual(error.exception.field, run_inputs.PROFILE_FIELD)
+                self.assertEqual(error.exception.admission['stage'], 'qualification_preflight')
+                receipt = runner.read_json(Path(error.exception.admission['receipt']))
+                self.assertFalse(receipt['gameLaunchDispatched'])
+                setup.assert_not_called()
+        self.assertFalse(runner.RUNS.exists())
+
     def test_full_cycle_admission_keeps_the_original_error_and_precise_stage(self):
         refusal = ValueError('Pinned qualification input unavailable')
         for stage, planning_error, preflight_error in (

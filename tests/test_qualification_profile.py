@@ -3,10 +3,11 @@
 import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from copy import deepcopy
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import profile_inputs, qualification_inputs, runner
+from skyrim_autotest import profile_inputs, qualification_inputs, run_inputs, runner, vr_save_mapping
 
 
 class ProfileQualificationTests(unittest.TestCase):
@@ -83,6 +84,56 @@ class ProfileQualificationTests(unittest.TestCase):
         for name in ('', '..', r'Other\Source', r'C:Source', 'Source.', 'Source '):
             with self.subTest(name=name), self.assertRaisesRegex(runner.Blocked, 'Invalid profile'):
                 profile_inputs.launch_files(self.configuration, name, {'edition': 'se'})
+
+    def test_approved_profile_receipt_rechecks_real_sources_and_installed_vr_provider(self):
+        configuration = {**self.configuration, 'game_edition': 'vr'}
+        configuration['staged_plugins'] = [{'destination': 'SKSE/Plugins/' + name, 'sha256': 'a' * 64} for name in (
+            'DevBench.dll', 'SkyrimWorldObserver.dll', 'AutotestExampleObserver.dll', vr_save_mapping.MODULE)]
+        mods = Path(configuration['mods'])
+        plugins = mods / 'Fixture' / 'SKSE' / 'Plugins'
+        plugins.mkdir(parents=True)
+        for name in ('VRIK.dll', 'higgs_vr.dll'):
+            (plugins / name).write_bytes(name.encode())
+        info = {'profile': self.source.name,
+                'profileHashes': {p.name: runner.sha(p) for p in self.source.iterdir()},
+                'dlls': profile_inputs.installed_dlls(mods, ['Fixture'], fingerprint=runner.sha)}
+        proof = qualification_inputs.profile_inputs_from_preflight(configuration, 'vr', {}, info)
+        field = run_inputs.PROFILE_FIELD
+        pin = qualification_inputs.profile_input_sha256(proof)
+        state = {'configuration': configuration, 'preflight': info, 'qualificationProfileInputs': proof,
+                 'dispatchInputs': {field: pin}}
+        self.assertEqual(qualification_inputs.verify_live_profile(state), pin)
+        replacement = plugins / 'VRIK.dll'
+        replacement.write_bytes(b'changed VRIK')
+        with self.assertRaisesRegex(run_inputs.InputMismatch, field):
+            qualification_inputs.verify_live_profile(state)
+        replacement.write_bytes(b'VRIK.dll')
+        (self.source / 'plugins.txt').write_bytes(b'*Other.esp\r\n')
+        with self.assertRaisesRegex(ValueError, 'plugins.txt'):
+            qualification_inputs.verify_live_profile(state)
+
+    def test_archive_profile_pin_requires_original_profile_copy_and_dispatch_receipt(self):
+        result = qualification_inputs.check_profile(self.configuration, self.source.name, {})
+        preflight = {'profile': self.source.name, 'profileHashes': result['sourceHashes']}
+        profile = qualification_inputs.profile_inputs_from_preflight(self.configuration, 'se', {}, preflight)
+        field = run_inputs.PROFILE_FIELD
+        pin = qualification_inputs.profile_input_sha256(result)
+        self.assertEqual(pin, qualification_inputs.profile_input_sha256(profile))
+        copied = str(self.source.parent / 'Autotest-Fake')
+        state = {'configuration': self.configuration, 'preflight': preflight, 'gameEdition': 'se',
+                 'scenario': {}, 'scenarioHash': 'b' * 64, 'executorHashes': {},
+                 'qualificationProfileInputs': profile, 'testProfile': copied,
+                 'profileOrderInputs': {'sourceProfile': str(self.source), 'files': result['sourceHashes'],
+                                       'verifiedCopyBeforePreparation': copied},
+                 'preparedInputsAtDispatch': {field: pin}}
+        core = run_inputs.fingerprints(self.configuration, {}, state['scenarioHash'], state['executorHashes'])
+        observed = {**core, field: pin}
+        state['dispatchInputs'] = run_inputs.recorded(observed, observed)
+        raw = deepcopy(state)
+        self.assertEqual(run_inputs.verify_record(state, raw), state['dispatchInputs'])
+        raw['preparedInputsAtDispatch'] = {}
+        with self.assertRaisesRegex(ValueError, 'pre-SKSE recheck'):
+            run_inputs.verify_record(state, raw)
 
 
 if __name__ == '__main__':

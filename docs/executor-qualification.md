@@ -115,6 +115,12 @@ the selection stored in `ModOrganizer.ini`. `persisted-selection-differs`
 identifies a mismatch in those files. Polygon checks the actual active
 selection at dispatch. An order for a different active profile needs the
 existing authorization for exclusive selection.
+The named-profile check adds `qualificationProfileSha256` to the dispatch
+inputs. This fingerprint covers the edition, profile name and path, three
+source order documents and required native module hashes. The executor checks
+it before setup and rechecks the order and module files before SKSE dispatch.
+The run archive retains both receipts. The Bridge separately observes the
+declared VFS winners from the prepared copy.
 Bridge ownership, VFS winners and loaded DLLs require their normal runtime checks.
 Plain `config-check --scenario <file>` remains available for general scenarios
 and can validate a draft whose dependencies are not yet prepared.

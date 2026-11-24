@@ -382,7 +382,7 @@ def verify(directory, edition):
         output['variant'] = 'native-timed-example'
     from . import qualification_modules, qualification_saves, qualification_steps, run_inputs
     check('executor-build', lambda: _source_proof(directory, state))
-    if 'dispatchInputs' in state or 'dispatchInputs' in result:
+    if any(key in state or key in result for key in ('dispatchInputs', 'qualificationProfileInputs')):
         check('dispatch-inputs', lambda: run_inputs.verify_record(state, result))
     check('run-lifecycle', lambda: _lifecycle(state, result, review, edition))
     check('owned-launch', lambda: _launch(state, edition))

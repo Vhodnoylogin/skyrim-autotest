@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from tools import qualify_release as release
 from skyrim_autotest import run_inputs
+from skyrim_autotest.qualification_inputs import profile_input_sha256
 
 
 CATALOGUE = '1' * 64
@@ -37,7 +38,8 @@ class ReleaseQualificationTests(unittest.TestCase):
                      'profileOrderInputs': {'sourceProfile': str(source), 'files': hashes}}
             (run / 'state.json').write_text(json.dumps(state), encoding='utf-8')
             pins = {'schemaVersion': 1, 'configurationSha256': '9' * 64, 'scenarioPlanSha256': 'a' * 64,
-                    'scenarioBytesSha256': 'b' * 64, 'executorSourceSha256': CATALOGUE}
+                    'scenarioBytesSha256': 'b' * 64, 'executorSourceSha256': CATALOGUE,
+                    run_inputs.PROFILE_FIELD: profile_input_sha256(profile)}
             timed = {'manifestSha256': 'c' * 64, 'dllSha256': 'd' * 64, 'scriptSha256': 'e' * 64}
             evidence = {'executor-build': {'catalogueSha256': CATALOGUE},
                         'dispatch-inputs': run_inputs.recorded(pins, pins),

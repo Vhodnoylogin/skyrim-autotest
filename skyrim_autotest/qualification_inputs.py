@@ -5,6 +5,61 @@ from pathlib import Path
 
 from .editions import target
 from .qualification_run import canonical_scenario
+from .restart_budget import digest
+from .scenarios import json_equal
+
+
+def profile_input_sha256(proof):
+    return digest({key: proof[key] for key in ('edition', 'profile', 'sourcePath', 'sourceHashes', 'moduleSha256')})
+
+
+def profile_inputs_from_preflight(configuration, edition, extension_plan, preflight):
+    from .qualification_modules import preflight_pins
+
+    profile = preflight['profile']
+    return {'edition': edition, 'profile': profile, 'sourcePath': str(Path(configuration['profiles']) / profile),
+            'sourceHashes': preflight['profileHashes'],
+            'moduleSha256': preflight_pins(configuration, edition, extension_plan, preflight)}
+
+
+def verify_live_profile(state):
+    """Recheck approved source order and required provider bytes before SKSE."""
+    from . import profile_inputs
+    from .runner import sha
+
+    approved = state['qualificationProfileInputs']
+    configuration = state['configuration']
+    profile_inputs.pinned_order_documents(Path(approved['sourcePath']), approved['sourceHashes'])
+    dlls = profile_inputs.installed_dlls(Path(configuration['mods']), configuration['required_mods'], fingerprint=sha)
+    actual = profile_inputs_from_preflight(configuration, approved['edition'], state.get('testExtensionPlan', {}),
+                                          {**state['preflight'], 'dlls': dlls})
+    observed = profile_input_sha256(actual)
+    from .run_inputs import PROFILE_FIELD, require
+
+    require(state['dispatchInputs'], {PROFILE_FIELD: observed})
+    return observed
+
+
+def verify_profile_dispatch(state, result):
+    """Reconstruct the preflight pin and bind its final pre-SKSE receipt."""
+    from .run_inputs import PROFILE_FIELD
+
+    expected = profile_inputs_from_preflight(state['configuration'], state['gameEdition'],
+                                             state.get('testExtensionPlan', {}), state['preflight'])
+    pin = profile_input_sha256(expected)
+    source = state['profileOrderInputs']
+    prepared = state['preparedInputsAtDispatch']
+    copied = state.get('testProfile')
+    if (not json_equal(state.get('qualificationProfileInputs'), expected)
+            or not json_equal(result.get('qualificationProfileInputs'), expected)
+            or source.get('sourceProfile') != expected['sourcePath']
+            or not json_equal(source.get('files'), expected['sourceHashes'])
+            or not isinstance(copied, str) or not copied or source.get('verifiedCopyBeforePreparation') != copied
+            or not json_equal(result.get('profileOrderInputs'), source)
+            or prepared.get(PROFILE_FIELD) != pin
+            or not json_equal(result.get('preparedInputsAtDispatch'), prepared)):
+        raise ValueError('Qualification profile input proof differs from source order or the pre-SKSE recheck')
+    return pin
 
 
 def plan(configuration, scenario, extension_plan):

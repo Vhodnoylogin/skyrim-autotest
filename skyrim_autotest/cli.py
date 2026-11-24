@@ -161,10 +161,12 @@ def main(argv=None):
                     result['extensionSteps'] = len(extensions)
                     result['testExtensionPlan'] = describe_plan(extensions)
                 if options.qualification:
-                    from .qualification_inputs import check_files, check_profile, plan as qualification_plan
+                    from .qualification_inputs import check_files, check_profile, plan as qualification_plan, profile_input_sha256
                     result['qualificationInputs'] = check_files(value, qualification_plan(value, scenario, extensions))
                     if options.profile is not None:
-                        result['qualificationProfile'] = check_profile(value, options.profile, extensions)
+                        profile = check_profile(value, options.profile, extensions)
+                        result['qualificationProfile'] = profile
+                        result['runInputPins'][run_inputs.PROFILE_FIELD] = profile_input_sha256(profile)
             # Tokens are paths only; their contents are never read or returned here.
             print(json.dumps(result, indent=2))
             return 0

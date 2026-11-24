@@ -1177,6 +1177,7 @@ class Session:
         configuration = self.state['configuration']
         plugins = configuration.get('staged_plugins', [])
         expected = []
+        proof = {}
         if plugins:
             overwrite = Path(configuration['overwrite'])
             expected = [{'destination': str(staged_destination(overwrite, plugin['destination'])),
@@ -1197,8 +1198,16 @@ class Session:
                 verify(Path(self.state['testProfile']) / 'saves', fixture['saveStem'], fixture)
             except (OSError, ValueError) as error:
                 raise Blocked('Prepared save fixture failed SKSE dispatch verification: ' + str(error)) from error
-        if plugins or fixture:
-            proof = {'stagedPlugins': expected, 'fixture': fixture}
+        if 'qualificationProfileInputs' in self.state:
+            from .qualification_inputs import verify_live_profile
+            from .run_inputs import PROFILE_FIELD
+
+            try:
+                proof[PROFILE_FIELD] = verify_live_profile(self.state)
+            except (OSError, ValueError) as error:
+                raise Blocked('Qualification inputs changed before SKSE dispatch: ' + str(error)) from error
+        if plugins or fixture or proof:
+            proof.update(stagedPlugins=expected, fixture=fixture)
             self.state['preparedInputsAtDispatch'] = proof
             self.save()
             self.log('prepared-inputs-verified', **proof)
@@ -1826,7 +1835,7 @@ class Session:
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
             'seInventoryActions', 'vrDriverQualification', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
             'admissionId', 'dispatchInputs', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody',
-            'preparedInputsAtDispatch', 'profileOrderInputs')
+            'preparedInputsAtDispatch', 'profileOrderInputs', 'qualificationProfileInputs')
             if key in self.state)
         if outcomes is not None:
             result['outcomes'] = outcomes
@@ -2257,6 +2266,9 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     validate_provider_plan(P.snapshot(), scenario, extension_plan)
     from .qualification_run import canonical_scenario
     qualifying = canonical_scenario(selected['edition'], scenario)
+    expected_profile = run_inputs.PROFILE_FIELD in expected
+    if expected_profile and not qualifying:
+        raise Blocked('Approved profile fingerprint requires an exact full-cycle qualification scenario')
     if qualifying:
         from .qualification_inputs import plan as qualification_plan
         admission.stage = 'qualification_inputs'
@@ -2282,9 +2294,17 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         info = (preflight(profile, restart_idle_mo2, qualification=True) if qualifying
                 else preflight(profile, restart_idle_mo2))
         if qualifying:
+            from .qualification_inputs import profile_input_sha256, profile_inputs_from_preflight
             from .qualification_modules import preflight_pins
+
             admission.stage = 'qualification_preflight'
-            preflight_pins(P.snapshot(), selected['edition'], extension_plan, info)
+            if expected_profile:
+                approved_profile = profile_inputs_from_preflight(P.snapshot(), selected['edition'], extension_plan, info)
+                field = run_inputs.PROFILE_FIELD
+                observed[field] = profile_input_sha256(approved_profile)
+                run_inputs.require(expected, {field: observed[field]})
+            else:
+                preflight_pins(P.snapshot(), selected['edition'], extension_plan, info)
         admission.stage = 'run_state'
         run_id = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
         directory = RUNS / run_id
@@ -2303,6 +2323,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         state['executorHashes'] = source_catalogue
         if expected:
             state['dispatchInputs'] = run_inputs.recorded(observed, expected)
+        if expected_profile:
+            state['qualificationProfileInputs'] = approved_profile
         state['driverBackend'] = driver_backend
         state['inputBackend'] = input_backend
         if order:
