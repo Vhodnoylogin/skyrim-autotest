@@ -18,6 +18,7 @@ _BEFORE = 'original-saves-before.json'
 _AFTER = 'original-saves-final.json'
 _PER_CAPTURE_SECONDS = 80
 _MAX_RECEIPT_BYTES = 64 * 1024 * 1024
+PROFILE_INI_LIMIT = 2 * 1024 * 1024
 
 
 def documents_folder():
@@ -53,8 +54,12 @@ def _profile_name(value):
 
 def selected_profile(ini):
     with Path(ini).open('rb') as stream:
-        raw = stream.read(2 * 1024 * 1024 + 1)
-    if len(raw) > 2 * 1024 * 1024:
+        raw = stream.read(PROFILE_INI_LIMIT + 1)
+    return selected_profile_bytes(raw)
+
+
+def selected_profile_bytes(raw):
+    if len(raw) > PROFILE_INI_LIMIT:
         raise ValueError('MO2 configuration exceeds the profile selection read limit')
     section, selections = None, []
     for line in raw.decode('utf-8-sig').splitlines():

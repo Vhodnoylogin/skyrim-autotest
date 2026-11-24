@@ -113,6 +113,33 @@ Bridge ownership, VFS winners and loaded DLLs require their normal runtime check
 Plain `config-check --scenario <file>` remains available for general scenarios
 and can validate a draft whose dependencies are not yet prepared.
 
+To diagnose an already prepared automatic order, review its exact draft files
+without registering the order or connecting to MO2 or the game:
+
+```powershell
+python run.py review-draft --draft 'D:\path\to\se.order.draft.json'
+python run.py review-draft --draft 'D:\path\to\vr-stock.order.draft.json' `
+  --installation 'D:\path\to\installation.json' --installation-sha256 <receipt SHA-256>
+```
+
+`current.files` identifies matched, changed, missing or unreadable inputs by
+path and SHA-256. An `observed` file has no applicable expected digest; for
+example, an older draft may reference a local copy of the scenario at a different
+path from the one pinned by the current installation. Paths that are links or
+reparse points are refused. If the configuration is unavailable or its pinned
+bytes changed, the other input files are listed as `not-inspected`.
+`current.profile` reads the requested and persisted selection using the same
+INI bytes that were hashed. `current.rootBuilder` checks only the explicit copy
+directory for `BuildData.json` and `Backup`; use `config-check --qualification`
+for the separate passive or full Root Builder checks.
+
+`recordedAdmission` comes from exactly one matching draft path and hash in the
+optional pinned installation receipt. The `current` observations are independent
+of that historical decision. Exit 0 means the reported local checks passed;
+exit 2 means an input was invalid or a local check failed. File observations
+are per-file snapshots. Polygon still controls dispatch and preserves its own
+holds. This command always reports `authorizesRun: false` for a valid review.
+
 After a live attempt, keep the complete run directory. Use the same extracted
 executor that produced it to verify the original archive without opening a game,
 profile manager or live endpoint:

@@ -249,6 +249,8 @@ it. The mobility probe disposes of its grip fixture first.
 
 Use the [executor qualification scenarios](docs/executor-qualification.md) for
 candidate end-to-end SE and VR checks with the standalone example extension.
+Their `review-draft` command checks prepared order pins and the persisted MO2
+selection before dispatch and shows any separately recorded admission status.
 
 Observation-only steps do not become success assertions. Poll only supported
 read-only inspection/status. Mutations are executed once, and whole scenarios
