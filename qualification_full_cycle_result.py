@@ -7,11 +7,14 @@ import re
 import subprocess
 import sys
 
+from qualification_full_cycle import TIMED_VARIANT, scenario_variant
+
 
 _COMMON_PROOFS = {'executor-build', 'run-lifecycle', 'owned-launch', 'playable-world', 'loaded-modules',
                   'declared-gameplay', 'owned-and-original-saves', 'shutdown-and-restoration'}
 _REQUIRED_PROOFS = {'se': _COMMON_PROOFS | {'inventory-movie-admission'},
                     'vr': _COMMON_PROOFS | {'vr-physical-gameplay'}}
+_TIMED_PROOFS = {'dispatch-inputs', 'prelaunch-vfs', TIMED_VARIANT}
 
 
 def _unique_object(items):
@@ -30,7 +33,13 @@ def _proof_checks(checks):
             and len({check['name'] for check in checks}) == len(checks))
 
 
-def verified(review, edition, run_id, scenario_sha256):
+def _matches_variant(review, variant):
+    if variant == 'base':
+        return 'variant' not in review
+    return variant == TIMED_VARIANT and review.get('variant') == variant
+
+
+def verified(review, edition, run_id, scenario_sha256, *, variant='base', prelaunch_vfs=False):
     """Recognize complete native proof bound to the packet's exact identity."""
     if (edition not in ('se', 'vr') or not isinstance(run_id, str)
             or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{6}', run_id)
@@ -38,19 +47,29 @@ def verified(review, edition, run_id, scenario_sha256):
             or not isinstance(review, dict) or type(review.get('schemaVersion')) is not int
             or review['schemaVersion'] != 1 or review.get('edition') != edition
             or review.get('runId') != run_id or review.get('scenarioSha256') != scenario_sha256
+            or not _matches_variant(review, variant)
             or review.get('qualification') != 'verified' or not _proof_checks(review.get('checks'))):
         return False
-    return ({check['name'] for check in review['checks']} == _REQUIRED_PROOFS[edition]
+    required = _REQUIRED_PROOFS[edition]
+    if variant == TIMED_VARIANT:
+        required = required | _TIMED_PROOFS
+    elif prelaunch_vfs:
+        required = required | {'prelaunch-vfs'}
+    return ({check['name'] for check in review['checks']} == required
             and all(check['status'] == 'verified' for check in review['checks']))
 
 
 def review_archive(plan, run_directory, run_id):
-    edition = plan['configuration'].get('game_edition')
+    configuration = plan['configuration']
+    edition = configuration.get('game_edition')
     review = {'schemaVersion': 1, 'edition': edition, 'runId': run_id,
               'qualification': 'not-qualified', 'checks': []}
     executor = Path(plan['executor'])
     run_directory = Path(run_directory)
-    if (edition not in ('se', 'vr') or not isinstance(run_id, str)
+    variant = scenario_variant(edition, plan.get('scenario'))
+    expected_hash = plan.get('scenarioSha256')
+    if (variant is None or not isinstance(expected_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_hash)
+            or not isinstance(run_id, str)
             or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{6}', run_id)
             or not executor.is_absolute() or not run_directory.is_absolute()):
         return dict(review, reason='Invalid full-cycle archive verifier inputs')
@@ -90,8 +109,14 @@ def review_archive(plan, run_directory, run_id):
     scenario_hash = output.get('scenarioSha256')
     if not isinstance(scenario_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', scenario_hash):
         return dict(review, reason='Archive verifier did not bind the executed scenario')
-    if child.returncode == 0 and verified(output, edition, run_id, scenario_hash):
-        return dict(review, qualification='verified', checks=checks, scenarioSha256=scenario_hash)
+    if scenario_hash != expected_hash or not _matches_variant(output, variant):
+        return dict(review, reason='Archive verifier scenario bytes or variant differ from the frozen plan')
+    bound = dict(review, checks=checks, scenarioSha256=scenario_hash)
+    if variant == TIMED_VARIANT:
+        bound['variant'] = variant
+    if child.returncode == 0 and verified(output, edition, run_id, expected_hash, variant=variant,
+                                          prelaunch_vfs=bool(configuration.get('vfs_pins'))):
+        return dict(bound, qualification='verified')
     if child.returncode == 2 and qualification == 'not-qualified' and any(check['status'] == 'unverified' for check in checks):
-        return dict(review, checks=checks, scenarioSha256=scenario_hash)
+        return bound
     return dict(review, reason='Archive verifier exit status contradicts its proof checks')

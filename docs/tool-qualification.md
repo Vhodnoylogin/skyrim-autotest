@@ -59,11 +59,20 @@ changed or contradictory old evidence after registration still blocks dispatch.
 ### Skyrim Autotest full-cycle qualification
 
 Set `scenarioContract` to `skyrim-autotest-full-cycle/1` on the operator request to
-select this route. It accepts the reviewed SE scenario and the two reviewed VR
-scenarios (stock controls and direct Vive). Each scenario is admitted by its
+select this route. It accepts the reviewed SE and VR scenarios, including
+stock controls and direct Vive for VR. Each scenario is admitted by its
 edition and semantic SHA-256. The executor receives the original scenario bytes.
 The dedicated order declares the `phase` event `start-skse` and the exact check
 list. The optional controller jump remains a diagnostic.
+
+Autotest `a8907ce70804e1b8165473e5b8269d6c821fbabb` also supplies reviewed
+timed variants of all three scenarios. Generate them with the frozen executor's
+`prepare_owned_snapshot_example.py --timing --full-cycle` recipe. Those variants
+exercise the native extension after the owned checkpoint load and before quit.
+The operator configuration pins both extension manifests, the staged DLL and
+Papyrus PEX, and the PEX's physical VFS winner. The Dashboard pins the exact
+configuration bytes and verifies that both its original and frozen copies yield
+the same normalized configuration, scenario and executor fingerprints.
 
 The order pins `modlist.txt`, `plugins.txt` and `loadorder.txt` from the selected
 source profile and that MO2 instance's `ModOrganizer.ini`. For a profile other
@@ -79,9 +88,13 @@ its response as `qualification-inputs.json` before native admission. Collection
 pins the complete native evidence archive, runs the frozen candidate's
 `qualify-run` verifier and retains `full-cycle-verification.json`. A successful
 tool qualification requires all matching native proofs, including the exact
-edition, run ID and source scenario SHA-256. The existing check projection is
+edition, run ID and source scenario SHA-256. A timed result also requires
+`dispatch-inputs` tied to the retained input receipt, `prelaunch-vfs` and
+`native-timed-example`. A base configuration with explicit VFS pins requires its
+`prelaunch-vfs` proof. The existing check projection is
 still retained for diagnostics. An unqualified result retains the lease and its
-archive for review. The one-start cap, deadline and independent accounting apply
+archive for review. The worker rechecks the live queue reservation and holds
+immediately before recording its SKSE launch intent. The one-start cap, deadline and independent accounting apply
 in both routes. The contract is unavailable to ordinary mod orders.
 
 ### A new qualification after an unresolved historical count

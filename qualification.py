@@ -33,6 +33,11 @@ def inventory(root):
 
 
 def check_full_cycle_inputs(plan, config_path, scenario_path, timeout=30):
+    edition = plan['configuration']['game_edition']
+    timed = full_cycle.scenario_variant(edition, plan.get('scenario')) == full_cycle.TIMED_VARIANT
+    if timed and (api().digest(config_path) != plan.get('configBytesSha256')
+                  or api().digest(scenario_path) != plan.get('scenarioSha256')):
+        raise ValueError('Timed qualification configuration or scenario bytes differ from the frozen plan')
     executor = Path(plan['executor'])
     child = subprocess.run(
         [sys.executable, '-E', '-s', '-B', '-X', 'utf8', str(executor / 'run.py'),
@@ -45,13 +50,14 @@ def check_full_cycle_inputs(plan, config_path, scenario_path, timeout=30):
     proof = json.loads(child.stdout)
     file_proof = proof.get('qualificationInputs') if isinstance(proof, dict) else None
     profile_proof = proof.get('qualificationProfile') if isinstance(proof, dict) else None
-    edition = plan['configuration']['game_edition']
     if (not isinstance(file_proof, dict) or not isinstance(profile_proof, dict)
             or file_proof.get('edition') != edition or profile_proof.get('edition') != edition
             or profile_proof.get('profile') != plan['orderData']['profile']
             or proof.get('configurationValid') is not True or proof.get('scenarioValid') is not True
             or type(proof.get('reservedRestarts')) is not int or proof['reservedRestarts'] != 0):
         raise ValueError('Full-cycle validation requires proofs for the selected edition and profile and zero restarts')
+    if timed:
+        full_cycle.timed_input_receipt(plan, proof)
     return proof
 
 
@@ -135,11 +141,15 @@ class Qualifications:
         self.validate_testing(order['testing'])
         config_path = (Path(request['order']).parent / order['config']).resolve()
         scenario_path = (Path(request['order']).parent / order['scenario']).resolve()
-        scenario_bytes = scenario_path.read_bytes()
-        config, scenario = m.read(config_path), json.loads(scenario_bytes.decode('utf-8-sig'))
+        config_bytes, scenario_bytes = config_path.read_bytes(), scenario_path.read_bytes()
+        config, scenario = (json.loads(raw.decode('utf-8-sig')) for raw in (config_bytes, scenario_bytes))
+        timed = False
         if scoped:
             full_cycle.validate(order, config, scenario, request['order'])
             request['scenarioSha256'] = hashlib.sha256(scenario_bytes).hexdigest()
+            timed = full_cycle.scenario_variant(config['game_edition'], scenario) == full_cycle.TIMED_VARIANT
+            if timed:
+                request['configBytesSha256'] = hashlib.sha256(config_bytes).hexdigest()
         else:
             if scenario.get('kind') or scenario.get('postSteps') or not scenario.get('steps'):
                 raise ValueError('Qualification requires generic steps without probes/postSteps')
@@ -149,14 +159,29 @@ class Qualifications:
                         'restart' in json.dumps(args).lower()):
                     raise ValueError('Qualification forbids restarts and arbitrary game/console commands')
         pins = []
-        def pin(file):
+        def pin(file, expected=None):
             file = Path(file).resolve()
-            pins.append({'path': str(file), 'sha256': m.digest(file)})
+            sha = m.digest(file)
+            if expected is not None and sha != expected:
+                raise ValueError('Qualification input changed or differs from its pin: ' + str(file))
+            pins.append({'path': str(file), 'sha256': sha})
         for file in (path, request['order'], config_path, scenario_path,
                      self.local / 'config.json', request['ownerAuthorization']['path']):
             pin(file)
         if scoped and next(p['sha256'] for p in pins if p['path'] == str(scenario_path)) != request['scenarioSha256']:
             raise ValueError('Qualification scenario changed during registration')
+        if timed:
+            if next(p['sha256'] for p in pins if p['path'] == str(config_path)) != request['configBytesSha256']:
+                raise ValueError('Timed qualification configuration changed during registration')
+            extensions = config.get('test_extensions', ())
+            if not isinstance(extensions, list) or not extensions:
+                raise ValueError('Timed qualification requires pinned extension manifests')
+            for item in extensions:
+                if (not isinstance(item, dict) or not isinstance(item.get('path'), str)
+                        or not Path(item['path']).is_absolute() or not isinstance(item.get('sha256'), str)
+                        or not m.SHA.fullmatch(item['sha256'])):
+                    raise ValueError('Timed qualification requires absolute, pinned extension manifests')
+                pin(item['path'], item['sha256'])
         accounting = request.get('launchAccounting')
         if not isinstance(accounting, dict):
             raise ValueError('Pinned independently reviewed launch accounting required')
@@ -266,11 +291,15 @@ class Qualifications:
         m = api()
         row = self.qualification_show(identity)
         plan = self.qualification_verify(row)
-        scenario_bytes = None
+        config_bytes = scenario_bytes = None
         if plan.get('scenarioContract') == full_cycle.CONTRACT:
             scenario_bytes = Path(plan['scenarioPath']).read_bytes()
             if hashlib.sha256(scenario_bytes).hexdigest() != plan['scenarioSha256']:
                 raise ValueError('Qualification scenario bytes changed before dispatch')
+            if full_cycle.scenario_variant(plan['configuration']['game_edition'], plan['scenario']) == full_cycle.TIMED_VARIANT:
+                config_bytes = Path(plan['configPath']).read_bytes()
+                if hashlib.sha256(config_bytes).hexdigest() != plan['configBytesSha256']:
+                    raise ValueError('Timed qualification configuration bytes changed before dispatch')
         with self.connect() as con:
             con.execute('BEGIN IMMEDIATE')
             if con.execute('SELECT status FROM qualifications WHERE id=?', (identity,)).fetchone()[0] != 'prepared':
@@ -280,7 +309,10 @@ class Qualifications:
             con.execute("UPDATE qualifications SET status='running',expires=? WHERE id=?", (expires, identity))
         folder = self.local / 'qualifications' / identity
         m.write(folder / 'plan.json', plan)
-        m.write(folder / 'config.json', plan['configuration'])
+        if config_bytes is None:
+            m.write(folder / 'config.json', plan['configuration'])
+        else:
+            (folder / 'config.json').write_bytes(config_bytes)
         if scenario_bytes is None:
             m.write(folder / 'scenario.json', plan['scenario'])
         else:
@@ -335,11 +367,18 @@ class Qualifications:
                 m.read(folder / 'plan.json') != plan or m.read(folder / 'config.json') != plan['configuration'] or
                 m.read(folder / 'scenario.json') != plan['scenario']):
             raise ValueError('Qualification ownership, deadline or frozen plan changed')
+        run_options = {}
         if plan.get('scenarioContract') == full_cycle.CONTRACT:
             if m.digest(folder / 'scenario.json') != plan['scenarioSha256']:
                 raise ValueError('Frozen full-cycle qualification scenario bytes changed')
             proof = check_full_cycle_inputs(plan, folder / 'config.json', folder / 'scenario.json',
                                             min(30, max(.01, row['expires'] - time.time())))
+            if full_cycle.scenario_variant(plan['configuration']['game_edition'], plan['scenario']) == full_cycle.TIMED_VARIANT:
+                original = check_full_cycle_inputs(plan, plan['configPath'], plan['scenarioPath'],
+                                                   min(30, max(.01, row['expires'] - time.time())))
+                if original['runInputPins'] != proof['runInputPins']:
+                    raise ValueError('Timed qualification effective inputs changed when frozen')
+                run_options['input_pins'] = proof['runInputPins']
             m.write(folder / 'qualification-inputs.json', proof)
         sys.path.insert(0, plan['executor'])
         from skyrim_autotest import runner
@@ -362,8 +401,15 @@ class Qualifications:
             if route == 'run':
                 if starts or time.time() >= row['expires']:
                     raise ValueError('Qualification launch budget exhausted')
-                starts += 1
-                m.write(folder / 'launch-intent.json', {'at': time.time(), 'maximumActualGameStarts': 1})
+                with self.connect() as con:
+                    con.execute('BEGIN IMMEDIATE')
+                    self.qualification_guard(con, identity)
+                    claim = con.execute('SELECT status,expires FROM qualifications WHERE id=?', (identity,)).fetchone()
+                    if (claim is None or claim['status'] != 'running' or claim['expires'] != row['expires']
+                            or time.time() >= row['expires']):
+                        raise ValueError('Qualification claim changed or deadline elapsed before the SKSE request')
+                    m.write(folder / 'launch-intent.json', {'at': time.time(), 'maximumActualGameStarts': 1})
+                    starts += 1
             return original_request(port, route, *args, **kwargs)
         runner.request = guarded_request
         with self.connect() as con:
@@ -375,7 +421,8 @@ class Qualifications:
                 raise ValueError('Qualification claim changed or deadline elapsed before native admission')
             con.execute('INSERT INTO attempts VALUES(?,?)', ('qualification-' + identity, time.time()))
         return runner.run(profile, folder / 'scenario.json', restart_idle_mo2=True,
-                          order={'id': 'qualification-' + identity, 'owner': plan['orderData']['sourceChat']})
+                          order={'id': 'qualification-' + identity, 'owner': plan['orderData']['sourceChat']},
+                          **run_options)
 
     def qualification_recover(self, identity):
         """Restore only this candidate runtime; never launch or refresh its allowance."""
@@ -494,6 +541,18 @@ class Qualifications:
                     or review.get('scenarioSha256') != plan['scenarioSha256']):
                 review = {**review, 'qualification': 'not-qualified',
                           'reason': 'Archive run identity or executed scenario bytes differ from the frozen plan'}
+            if full_cycle.scenario_variant(plan['configuration']['game_edition'], plan['scenario']) == full_cycle.TIMED_VARIANT:
+                dispatch_path = folder / 'qualification-inputs.json'
+                if dispatch_path.is_file():
+                    packet['fullCycleInputs'] = {'path': str(dispatch_path), 'sha256': m.digest(dispatch_path)}
+                if review.get('qualification') == 'verified':
+                    try:
+                        pins = full_cycle.timed_dispatch_pins(plan, m.read(dispatch_path))
+                        if not full_cycle.dispatch_matches(review, pins):
+                            raise ValueError('Archive dispatch inputs differ from the planned pins')
+                    except (OSError, TypeError, ValueError) as error:
+                        review = {**review, 'qualification': 'not-qualified',
+                                  'reason': 'Timed qualification input receipt could not be joined: ' + str(error)}
             if archive_inventory(state_path.parent) != (all_pins, directories):
                 raise ValueError('Native evidence archive changed during full-cycle verification')
             review_path = folder / 'full-cycle-verification.json'
@@ -555,8 +614,23 @@ class Qualifications:
                 return False
             if m.digest(pin['path']) != pin['sha256']:
                 return False
-            return verified(m.read(pin['path']), plan['configuration']['game_edition'],
-                            Path(packet['runDirectory']).name, plan['scenarioSha256'])
+            edition = plan['configuration']['game_edition']
+            variant = full_cycle.scenario_variant(edition, plan.get('scenario'))
+            review = m.read(pin['path'])
+            if not verified(review, edition, Path(packet['runDirectory']).name, plan['scenarioSha256'],
+                            variant=variant, prelaunch_vfs=bool(plan['configuration'].get('vfs_pins'))):
+                return False
+            if variant != full_cycle.TIMED_VARIANT:
+                return True
+            inputs = packet.get('fullCycleInputs')
+            if not isinstance(inputs, dict) or inputs not in packet.get('files', ()):
+                return False
+            try:
+                if m.digest(inputs['path']) != inputs['sha256']:
+                    return False
+                return full_cycle.dispatch_matches(review, full_cycle.timed_dispatch_pins(plan, m.read(inputs['path'])))
+            except (KeyError, OSError, TypeError, ValueError):
+                return False
         if (projection.get('testingStarted') is not True or projection.get('interruptionObserved')
                 or projection.get('subjectMismatchObserved') or packet.get('executionOutcome') != 'passed'
                 or any(c['status'] != 'passed' for c in projection.get('auxiliaryCoverage', {}).get('checks', []))):

@@ -32,6 +32,10 @@ def request(*args,**kwargs): return {}
 def recover(): pass
 def run(profile,scenario_file,**kwargs):
  scenario=json.loads(Path(scenario_file).read_text())
+ if scenario.get('offlineLateHold'):
+  import sqlite3
+  with sqlite3.connect(scenario['offlineLateHold']) as con:
+   con.execute("INSERT INTO pipeline_holds VALUES('foreign-hold','Offline late hold')")
  request(1,'run')
  if scenario.get('secondLaunch'): request(1,'run')
  run=Path(C['runtime'])/'runs'/'offline'
@@ -111,6 +115,19 @@ class QualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'only once'):
             self.p.qualification_run('candidate-one')
 
+    def test_hold_added_during_setup_refuses_first_skse_request(self):
+        self.scenario['offlineLateHold'] = str(self.p.db)
+        m.write(self.root / 'scenario.json', self.scenario)
+        self.register()
+        packet = self.p.qualification_run('candidate-one')
+        folder = self.p.local / 'qualifications/candidate-one'
+        self.assertEqual(packet['status'], 'running')
+        self.assertFalse((folder / 'launch-intent.json').exists())
+        self.assertIn('requires its own exclusive lease and no other holds',
+                      (folder / 'executor.log').read_text(encoding='utf-8'))
+        self.assertEqual({row['id'] for row in self.p.pipeline_status()['holds']},
+                         {'foreign-hold', 'qualification-candidate-one'})
+
     def test_full_cycle_checks_named_profile_and_collects_exact_bytes(self):
         self.request['scenarioContract'] = CONTRACT
         self.config.update(game_edition='se', profiles=str(self.root / 'profiles'),
@@ -176,11 +193,48 @@ print(json.dumps({'configurationValid': True, 'scenarioValid': True, 'reservedRe
                   'executionOutcome': 'passed', 'actualGameStarts': 1, 'restored': True,
                   'testResult': {'testingStarted': True, 'coverage': {'checks': [
                       {'name': 'controller jump changes height', 'role': 'unknown', 'status': 'unavailable'}]}}}
-        self.assertTrue(self.p.qualification_successful_result(plan, packet))
-        self.assertFalse(self.p.qualification_successful_result(dict(plan, scenarioSha256='b' * 64), packet))
-        self.assertFalse(self.p.qualification_successful_result(plan, dict(packet, runDirectory=str(run) + 'e')))
-        m.write(review, dict(proof, runId='20261122-145454-000000'))
-        self.assertFalse(self.p.qualification_successful_result(plan, packet))
+        with patch('qualification_full_cycle.scenario_variant', return_value='base'):
+            self.assertTrue(self.p.qualification_successful_result(plan, packet))
+            self.assertFalse(self.p.qualification_successful_result(dict(plan, scenarioSha256='b' * 64), packet))
+            self.assertFalse(self.p.qualification_successful_result(plan, dict(packet, runDirectory=str(run) + 'e')))
+            m.write(review, dict(proof, runId='20261122-145454-000000'))
+            self.assertFalse(self.p.qualification_successful_result(plan, packet))
+
+    def test_timed_full_cycle_release_joins_original_dispatch_pins(self):
+        from qualification_full_cycle import _scenario_digest, TIMED_VARIANT
+
+        run = self.root / '20261122-145454-00f234'
+        original = 'a' * 64
+        plan = {'scenarioContract': CONTRACT, 'configuration': {'game_edition': 'se'},
+                'scenario': self.scenario, 'scenarioSha256': original}
+        review_path = self.root / 'full-cycle-verification.json'
+        inputs_path = self.root / 'qualification-inputs.json'
+        fields = {'configurationSha256': 'b' * 64, 'scenarioPlanSha256': _scenario_digest(self.scenario),
+                  'scenarioBytesSha256': original, 'executorSourceSha256': 'c' * 64}
+        inputs = {'schemaVersion': 1, **fields}
+        m.write(inputs_path, {'runInputPins': inputs})
+        inputs_pin = {'path': str(inputs_path), 'sha256': m.digest(inputs_path)}
+        names = ('executor-build', 'run-lifecycle', 'owned-launch', 'playable-world',
+                 'loaded-modules', 'declared-gameplay', 'inventory-movie-admission',
+                 'owned-and-original-saves', 'shutdown-and-restoration', 'prelaunch-vfs', 'native-timed-example')
+        review = {'schemaVersion': 1, 'edition': 'se', 'qualification': 'verified', 'runId': run.name,
+                  'scenarioSha256': original, 'variant': TIMED_VARIANT,
+                  'checks': [{'name': name, 'status': 'verified'} for name in names]}
+        for configuration, fields_verified, accepted in (
+                (fields['configurationSha256'], list(fields), True),
+                ('e' * 64, list(fields), False),
+                (fields['configurationSha256'], ['scenarioBytesSha256'], False)):
+            with self.subTest(configuration=configuration, fields_verified=fields_verified):
+                m.write(review_path, {**review, 'checks': [*review['checks'], {
+                    'name': 'dispatch-inputs', 'status': 'verified', 'evidence': {
+                        **inputs, 'configurationSha256': configuration, 'verifiedFields': fields_verified}}]})
+                review_pin = {'path': str(review_path), 'sha256': m.digest(review_path)}
+                packet = {'runDirectory': str(run), 'fullCycleVerification': review_pin, 'fullCycleInputs': inputs_pin,
+                          'files': [review_pin, inputs_pin], 'executionOutcome': 'passed', 'actualGameStarts': 1,
+                          'restored': True, 'testResult': {'testingStarted': True}}
+                with patch.dict('qualification_full_cycle._TIMED_SCENARIOS', se={_scenario_digest(self.scenario)}):
+                    self.assertEqual(self.p.qualification_successful_result(plan, packet), accepted)
+                    self.assertFalse(self.p.qualification_successful_result(plan, dict(packet, files=[review_pin])))
 
     def unknown_accounting_fixture(self):
         prior = self.root / 'prior-packet.json'
