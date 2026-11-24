@@ -169,6 +169,34 @@ against the two verified worlds on either side of the owned save load.
 Archive verification checks consistency of the recorded evidence. It cannot
 authenticate a deliberately rewritten archive or replace a live run.
 
+## Recheck the release candidate across editions
+
+Run this command from the candidate checkout or its portable distribution
+after Polygon has retained the final timed full-cycle packets for SE and VR.
+Keep `packet.json`, its original qualification receipts and the complete run
+archive at their pinned paths. Obtain their SHA-256 values and the distribution
+manifest hash from the independently retained records.
+
+```powershell
+python -I -B -X utf8 tools/qualify_release.py --distribution 'D:\candidate' `
+  --manifest-sha256 '<manifest sha256>' `
+  --se-packet 'D:\polygon\se\packet.json' --se-packet-sha256 '<SE packet sha256>' `
+  --vr-packet 'D:\polygon\vr\packet.json' --vr-packet-sha256 '<VR packet sha256>'
+```
+
+The command verifies the three distributable archives, then replays both
+native verifiers with the exact executor source catalogue. Each edition must
+have its own Polygon attempt, one game start, complete restoration, and all
+timed full-cycle proofs. The original input receipt links source profile order,
+loaded module hashes, the staged DLL and PEX, and the dispatch fingerprints to
+the archive. Retain the report with the candidate manifest.
+
+Omit an edition's two packet arguments to see the pending gate. Exit 0 reports
+`qualified` for this scoped evidence pair. Exit 2 reports missing or unverified
+evidence. A qualified result covers the tested configurations and ABI example.
+Other mods still need their own verification. Publication and any subsequent
+game launch remain separate owner decisions.
+
 For a regular SE scenario with `move-hold` steps, use the read-only motion verifier:
 
 ```powershell
