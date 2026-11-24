@@ -168,5 +168,25 @@ neither a save nor a load. Use a disposable profile and keep saves outside
 the pulse interval. The provider attempts cleanup on lifecycle changes and
 only emits completion after an observed reset. The native harness exercises
 the scheduler without Skyrim.
+
+To qualify the pulse within one full SE or VR run, add `--full-cycle` to the
+generation command and use `timing-full-cycle.scenario.json`. Merge the same
+fragment into the edition's full-cycle operator configuration. Keep the
+independent snapshot example, the edition's platform observers, and its
+save/load settings. The full scenario creates a fresh, nonpersistent fixture
+after save/load checks have finished in QASmoke. VR keeps its normal
+RealmLorkhan start and physical pickup sequence. For the optional direct Vive
+Activate variant, also pass `--direct-vive-primary` and stage its separately
+pinned [control map](vr-pickup.md).
+
+```powershell
+python "$autotest/run.py" --config '<merged-full-cycle-operator.json>' config-check `
+  --qualification --scenario '<packet>/timing-full-cycle.scenario.json' --profile '<test source profile>'
+```
+
+Generate into a new external directory for each edition and variant. Use the
+operator's exact overwrite path for the PEX, and leave the timed DLL and PEX
+in external storage for the executor's reversible staging. Follow the
+[full-cycle evidence and dispatch requirements](executor-qualification.md#evidence-and-result).
 Registration, actual game-thread alpha and teardown still need qualification
 in each edition. See the [timed receipt contract](test-extension-abi.md#measure-a-timed-operation-at-its-source).

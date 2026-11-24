@@ -35,6 +35,10 @@ def plan(configuration, scenario, extension_plan):
         raise ValueError('Full-cycle qualification requires the automatic executor without an interactive_session')
     require_plan(scenario, extension_plan)
     proof = {'edition': edition, 'moduleSha256': declared_pins(configuration, edition, extension_plan)}
+    from . import qualification_timing
+
+    if qualification_timing.span(scenario) is not None:
+        proof['timedExample'] = qualification_timing.require_plan(configuration, scenario, extension_plan)
     if edition == 'se':
         from .inventory_movie import policy
         proof['inventoryMovieSha256'] = policy(configuration['inventory_movie'])['sha256']

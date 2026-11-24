@@ -176,6 +176,14 @@ def _step_row(slot, attempt, row, line_number):
     kind, tool = row.get('kind'), row.get('tool')
     expected = slot['proof']['tool']
     extension = slot.get('extension')
+    if 'timed' in slot:
+        if kind == 'test-extension-returned':
+            _store_row(slot['returned'], attempt, row, line_number)
+        elif kind == 'test-extension-intent':
+            _store_row(slot['intents'], attempt, row, line_number)
+        elif 'fixtureRows' in slot and kind == 'interactive-fixture-created':
+            _store_row(slot['fixtureRows'], attempt, row, line_number)
+        return
     if extension is None:
         if kind == 'tool' and tool == expected:
             _store_row(slot['returned'], attempt, row, line_number)
@@ -200,7 +208,8 @@ def _store_row(target, attempt, row, line_number):
     target[attempt] = (line_number, row)
 
 
-def _read_journal(path, slots, *, example_provider=None, se_admissions=None, motion_lifecycle=None):
+def _read_journal(path, slots, *, example_provider=None, se_admissions=None, motion_lifecycle=None,
+                  timed_exit=None):
     from . import qualification_se_look as se_look
     from . import qualification_se_motion as se_motion
 
@@ -221,6 +230,12 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None, mot
             row = _decode(line)
             if type(row) is not dict:
                 raise ValueError('Malformed qualification journal row')
+            if timed_exit is not None and row.get('kind') == 'graceful-game-exit-request':
+                if ('line' in timed_exit or 'scenarioStep' in row or row.get('status') != 'request-intent'
+                        or row.get('requestAttempted') is not False
+                        or any(digest(row.get(key)) != digest(value) for key, value in timed_exit.items())):
+                    raise ValueError('Timed qualification has an ambiguous or different owned quit request')
+                timed_exit['line'] = line_number
             if motion_lifecycle is not None and row.get('kind') in (
                     'initial-world-completed', inventory_events.ENVELOPE, inventory_events.VALIDATED):
                 retained_se_bytes += len(line)
@@ -251,6 +266,8 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None, mot
             slot = by_id.get(scope['receiptId'])
             if slot is None:
                 raise ValueError('Qualification journal references an unknown receipt')
+            if 'timed' in slot and 'line' in timed_exit:
+                raise ValueError('Timed qualification journal continues after the owned quit request')
             attempt, identity = scope.get('requestAttempt'), slot['proof']['step']
             index = identity['index']
             expected_scope = {'receiptId': slot['proof']['receiptId'], 'section': identity['section'],
@@ -347,6 +364,61 @@ def _verify_journal_result(slot, example_context=None):
     _verify_extension_endpoint(slot, native_line, native_row, returned, example_context)
 
 
+def _verify_timed_step(slot, context, run_id, scenario_sha256):
+    proof, raw, record = slot['proof'], slot['raw'], slot['timed']
+    identity = {key: record[key] for key in ('extension', 'version', 'operation', 'abiVersion')}
+    if (proof['requestAttempts'] != 1 or slot['seenAttempts'] != {1}
+            or set(slot['intents']) != {1} or set(slot['returned']) != {1}):
+        raise ValueError('Timed qualification lacks one scoped extension attempt, intent and return')
+    intent_line, intent = slot['intents'][1]
+    return_line, returned = slot['returned'][1]
+    evidence = raw['evidence']
+    expected = {'runId': run_id, 'scenarioSha256': scenario_sha256, 'manifestSha256': record['manifestSha256'],
+                'step': proof['step'], 'gameEdition': context['edition'], 'game': context['game'],
+                'worldGeneration': context['generations'][1], 'port': context['port']}
+    phase = evidence.get('phase')
+    if (set(raw) != {'extension', 'evidence', 'result'} or not isinstance(phase, str) or not phase
+            or intent_line >= return_line or not context['endpointEvidence']
+            or any(digest(row.get('extension')) != digest(identity) for row in (raw, intent, returned))
+            or digest(returned.get('evidence')) != digest(evidence)
+            or any(digest(row.get(key)) != digest(value) for row in (evidence, intent['evidence'])
+                   for key, value in {**expected, 'phase': phase}.items())):
+        raise ValueError('Timed qualification response and journal do not bind the exact post-load world')
+    proof['journal'] = {'intentLine': intent_line, 'returnedLine': return_line, 'port': context['port']}
+
+
+def _verify_timed_fixture(slot):
+    from . import actor_domain
+
+    raw, proof = slot['raw'], slot['proof']
+    result, evidence = raw['result'], raw['evidence']
+    request = slot['declared']['args']['request']
+    actor = result['actor']
+    reference, base = actor['reference'], actor['base']
+    fixture, incarnation = result['fixture'], result['incarnation']
+    identity = {'tag': request['tag'], 'reference': reference, 'base': base,
+                'creationId': fixture.get('creationId'), 'incarnation': incarnation}
+    if (digest(fixture) != digest({'tag': request['tag'], 'status': 'created', 'creationId': identity['creationId']})
+            or type(identity['creationId']) is not str or not _NONCE.fullmatch(identity['creationId'])
+            or actor_domain.form(reference) != reference or not reference.startswith('0xFF')
+            or base != request['base'] or actor.get('loaded3D') is not True
+            or type(incarnation) is not dict or not incarnation.get('sessionId')
+            or type(incarnation.get('loadGeneration')) is not int or incarnation['loadGeneration'] < 0
+            or type(incarnation.get('runtimeHandle')) is not int or incarnation['runtimeHandle'] <= 0
+            or set(slot['fixtureRows']) != {1}):
+        raise ValueError('Timed qualification requires an original created disposable NPC with a native incarnation')
+    line, created = slot['fixtureRows'][1]
+    journal = proof['journal']
+    if (not journal['intentLine'] < line < journal['returnedLine']
+            or any(digest(created.get(key)) != digest(value) for key, value in identity.items())
+            or created.get('atomicSnapshot') is not False
+            or digest(created.get('position')) != digest(result['placement']['position'])):
+        raise ValueError('Timed qualification NPC receipt differs from the original scoped creation row')
+    return {**{key: evidence[key] for key in ('manifestSha256', 'game', 'worldGeneration', 'port')},
+            'actor': identity, 'section': proof['step']['section'], 'index': proof['step']['index'],
+            'receiptId': proof['receiptId'], 'creationLine': line, 'returnedLine': journal['returnedLine']}
+
+
 def _example_context(directory, scenario, state, modules, saves):
     from . import qualification_example as example
     from .test_extension import MAX_MANIFEST, archive_endpoint_evidence
@@ -388,6 +460,8 @@ def _example_context(directory, scenario, state, modules, saves):
 def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie=None,
            qualification_state=None, modules=None, saves=None):
     """Return compact, hash-pinned step evidence after checking the original journal."""
+    from .qualification_timing import span
+
     if type(run_id) is not str or not run_id or (scenario_sha256 is not None and not _is_digest(scenario_sha256)):
         raise ValueError('Invalid qualification run identity or scenario hash')
     validate(scenario)
@@ -400,9 +474,19 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
         raise ValueError('Qualification evidence root must be a regular directory')
     slots = _read_receipts(directory, section, steps, run_id)
+    timing = span(scenario)
+    timed_slots = []
+    if timing is not None:
+        if qualification_state is None or scenario_sha256 is None:
+            raise ValueError('Timed qualification requires the original run state and scenario hash')
+        timed_section, first_index, last_index = timing
+        timed_slots = slots[first_index:last_index + 1]
+        for index, slot in enumerate(timed_slots, start=first_index):
+            slot.update(timed=qualification_state['testExtensionPlan'][f'{timed_section}:{index}'], intents={})
+        timed_slots[0]['fixtureRows'] = {}
     from . import inventory_movie as inventory
     for slot in slots:
-        if slot['proof']['tool'] == 'test-extension':
+        if slot['proof']['tool'] == 'test-extension' and 'timed' not in slot:
             slot['extension'] = _extension_details(slot, run_id, scenario_sha256)
             slot['intents'] = {}
         action = inventory.input_action(slot['declared']) if inventory_movie is not None else None
@@ -418,10 +502,19 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     se_admissions = None
     inventory_cell = None
     inventory_world = None
+    timed_exit = None
     if qualification_state is not None:
         from . import qualification_example as example
         context = _example_context(directory, scenario, qualification_state, modules, saves)
         example_provider = example.PROVIDER
+        if timed_slots:
+            context['timedExports'] = [slot['timed']['export'] for slot in timed_slots]
+            quit_request = qualification_state['gracefulGameExit']
+            timed_exit = {key: quit_request[key] for key in ('game', 'startedMonotonic', 'command')}
+            quit_start = timed_exit['startedMonotonic']
+            if (digest(timed_exit['game']) != digest(context['game']) or type(quit_start) not in (int, float)
+                    or not timed_slots[-1]['finished'] / 1e9 <= quit_start < 2**53):
+                raise ValueError('Timed qualification did not complete before the owned quit request')
         if context['edition'] == 'se':
             from . import qualification_se_look as se_look
             from . import qualification_se_motion as se_motion
@@ -437,10 +530,16 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
                     if se_motion.tracks_step(slot):
                         slot['motionRows'] = []
     journal = directory / 'steps.jsonl'
-    journal_hash = _read_journal(journal, slots, example_provider=example_provider, se_admissions=se_admissions)
+    journal_hash = _read_journal(journal, slots, example_provider=example_provider, se_admissions=se_admissions,
+                                 timed_exit=timed_exit)
+    if timed_exit is not None and 'line' not in timed_exit:
+        raise ValueError('Timed qualification lacks the original owned quit request')
     inventory_sample = (inventory_movie or {}).get('sampleId', 0)
     for slot in slots:
-        _verify_journal_result(slot, context)
+        if 'timed' in slot:
+            _verify_timed_step(slot, context, run_id, scenario_sha256)
+        else:
+            _verify_journal_result(slot, context)
         if 'inventoryAction' in slot:
             from .qualification_inventory import verify_pulses
             action, pin = slot['inventoryAction'], inventory_movie['sha256']
@@ -462,6 +561,10 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     if se_admissions is not None:
         se_motion.verify(slots, qualification_state, modules, se_admissions)
         se_look.verify(slots, qualification_state, modules, se_admissions)
-    return {'schemaVersion': 1, 'section': section, 'count': len(slots),
-            'journal': {'file': journal.name, 'sha256': journal_hash},
-            'steps': [slot['proof'] for slot in slots]}
+    result = {'schemaVersion': 1, 'section': section, 'count': len(slots),
+              'journal': {'file': journal.name, 'sha256': journal_hash},
+              'steps': [slot['proof'] for slot in slots]}
+    if timed_slots:
+        result['timedFixture'] = _verify_timed_fixture(timed_slots[0])
+        result['timedFixture']['quitRequestLine'] = timed_exit['line']
+    return result

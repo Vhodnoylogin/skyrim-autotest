@@ -4,17 +4,20 @@ import hashlib
 import json
 from pathlib import Path, PureWindowsPath
 import re
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+
+from skyrim_autotest.qualification_timing import TIMED_DLL, TIMED_EXTENSION, TIMED_SCRIPT, inputs as timing_inputs
+
+
 DLL = 'AutotestExampleObserver.dll'
 EXTENSION = 'example.owned-snapshot'
 LOCOMOTION_DLL = 'AutotestSELocomotionObserver.dll'
 LOCOMOTION_EXTENSION = 'autotest.se-locomotion'
-TIMED_DLL = 'AutotestTimedActionExample.dll'
-TIMED_EXTENSION = 'example.owned-timed-action'
-TIMED_SCRIPT = 'AutotestTimedExample'
-TIMED_BASE = '0x00013475'
 VERSION = '1.0.0'
 
 
@@ -49,52 +52,6 @@ def locomotion_inputs():
     return types, steps
 
 
-def timing_inputs(schema, dll_hash):
-    binding = {'id': 'example.start-timed-alpha', 'script': TIMED_SCRIPT, 'function': 'StartPulse',
-               'scope': 'global', 'params': ['actor', 'string'], 'returnType': 'bool', 'effect': 'mutate',
-               'actorSelf': False, 'actorArgs': [0], 'raceArgs': [], 'completion': 'native-return'}
-    exports = {
-        'spawn': {'kind': 'fixture-npc'},
-        'measure': {'kind': 'devbench-inspect', 'provider': schema['properties']['kind']['const'],
-                    'providerVersion': VERSION, 'providerModule': {'basename': TIMED_DLL, 'sha256': dll_hash},
-                    'inputSchema': schema, 'inputs': ['targetFormId', 'operationNonce'],
-                    'responseContract': 'owned-snapshot-v2', 'resultTypes': {
-                        'actor.reference': 'string', 'actor.base': 'string', 'actor.runtimeHandle': 'integer',
-                        'actor.alpha': 'number', 'timing': 'object', 'timing.status': 'string'}},
-        'start': {'kind': 'native-binding', 'binding': binding,
-                  'requiredModules': [{'basename': TIMED_DLL.lower(), 'sha256': dll_hash}]},
-    }
-
-    def step(name, operation, request, timeout=20, **outcome):
-        return {'name': name, 'tool': 'test-extension', 'timeout': timeout, 'args': {
-            'extension': TIMED_EXTENSION, 'version': VERSION, 'operation': operation, 'request': request}, **outcome}
-
-    tag = 'TimedAlphaNpc'
-    steps = [
-        step('Create one disposable QASmoke NPC', 'spawn', {
-            'tag': tag, 'base': TIMED_BASE, 'forwardGameUnits': 80, 'rightGameUnits': 0}, observe=True),
-        step('Read the original actor alpha', 'measure', {},
-             **{'assert': [{'path': 'result.actor.alpha', 'equals': 1.0}]}),
-        step('Start the provider-owned alpha pulse once', 'start', {'args': [{'fixtureTag': tag}, None]}, observe=True),
-        step('Verify the native apply and reset edges and restored actor alpha', 'measure', {}, timeout=14),
-    ]
-    steps[3]['args'].update(effectWitness={
-        'fixtureTag': tag, 'referenceInput': 'targetFormId',
-        'paths': {'reference': 'actor.reference', 'base': 'actor.base', 'runtimeHandle': 'actor.runtimeHandle',
-                  'value': 'actor.alpha'},
-        'producerTiming': {'schemaVersion': 1, 'nonceArgument': 1, 'nonceInput': 'operationNonce', 'resultPath': 'timing'},
-    }, sampling={'samples': 4, 'intervalSeconds': .2, 'until': {
-        'identityPaths': ['actor.runtimeHandle'], 'consecutiveSamples': 1,
-        'assert': [{'path': 'timing.status', 'equals': 'completed'}],
-    }})
-    steps[3]['assert'] = [{'path': 'result.convergence.status', 'equals': 'matched'},
-                          {'path': 'evidence.effectWitness.afterValue', 'equals': 1.0},
-                          {'path': 'evidence.effectWitness.producerTiming.durationNs', 'min': 120_000_000}]
-    policy = {'nativeBindings': {'schemaVersion': 1, 'fixtureActorBases': [TIMED_BASE],
-                                 'allowedRaceForms': [], 'bindings': [binding]}}
-    return exports, steps, policy
-
-
 def _pinned_binary(path, basename, magic, label):
     path = path.resolve(strict=True)
     if path.name.casefold() != basename.casefold() or not path.is_file():
@@ -106,7 +63,12 @@ def _pinned_binary(path, basename, magic, label):
         return path, hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def prepare(dll, output, edition, *, locomotion=False, cell='QASmoke', timing=False, pex=None, overwrite=None):
+def prepare(dll, output, edition, *, locomotion=False, cell='QASmoke', timing=False, pex=None, overwrite=None,
+            full_cycle=False, direct_vive=False):
+    if full_cycle and not timing:
+        raise ValueError('Full-cycle packet requires --timing')
+    if direct_vive and (not full_cycle or edition != 'vr'):
+        raise ValueError('Direct Vive Activate requires --timing --full-cycle --edition vr')
     if locomotion and edition != 'se':
         raise ValueError('The locomotion provider requires Skyrim SE 1.7.104.0')
     if not re.fullmatch(r'[A-Za-z0-9_]+', cell) or cell.casefold() == 'vrplayroom01':
@@ -160,6 +122,10 @@ def prepare(dll, output, edition, *, locomotion=False, cell='QASmoke', timing=Fa
                               'resultTypes': result_types}}
     manifest = {'abiVersion': 1, 'id': identifier, 'version': VERSION, 'editions': [edition], 'exports': exports}
     scenario = {'schemaVersion': 1, 'name': name, 'cell': cell, 'startMode': 'new-game', 'steps': steps}
+    if full_cycle:
+        from skyrim_autotest.qualification_run import packaged_scenario
+
+        scenario = packaged_scenario(edition, direct_vive=direct_vive, timed=True)
     fragment = {'game_edition': edition, 'test_extensions': [], 'staged_plugins': [
         {'source': str(dll), 'destination': 'SKSE/Plugins/' + basename, 'sha256': dll_hash}]}
     if edition == 'se':
@@ -173,7 +139,8 @@ def prepare(dll, output, edition, *, locomotion=False, cell='QASmoke', timing=Fa
     manifest_path = output / (stem + '.manifest.json')
     manifest_hash = write_json(manifest_path, manifest)
     fragment['test_extensions'].append({'path': str(manifest_path), 'sha256': manifest_hash})
-    write_json(output / (stem + '.scenario.json'), scenario)
+    scenario_stem = stem + '-full-cycle' if full_cycle else stem
+    write_json(output / (scenario_stem + '.scenario.json'), scenario)
     write_json(output / (stem + '.config-fragment.json'), fragment)
 
 
@@ -185,13 +152,16 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--locomotion', action='store_true', help='Prepare the exact SE locomotion read and sample window')
     modes.add_argument('--timing', action='store_true', help='Prepare the bounded disposable actor alpha pulse')
+    parser.add_argument('--full-cycle', action='store_true', help='Prepare the packaged full cycle with the timed pulse after save/load')
+    parser.add_argument('--direct-vive-primary', action='store_true', help='Use the direct Vive Activate full-cycle scenario')
     parser.add_argument('--pex', type=Path, help='Compiled timed example Papyrus script')
     parser.add_argument('--overwrite', help='Exact Windows overwrite directory for the timed PEX VFS pin')
     parser.add_argument('--cell', default='QASmoke', help='Gameplay cell editor ID for the self-test')
     args = parser.parse_args()
     try:
         prepare(args.dll, args.output, args.edition, locomotion=args.locomotion, cell=args.cell,
-                timing=args.timing, pex=args.pex, overwrite=args.overwrite)
+                timing=args.timing, pex=args.pex, overwrite=args.overwrite,
+                full_cycle=args.full_cycle, direct_vive=args.direct_vive_primary)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

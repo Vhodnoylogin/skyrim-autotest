@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from skyrim_autotest import cli, config
+from skyrim_autotest.qualification_run import canonical_scenario, packaged_scenario
 
 
 @unittest.skipUnless(os.name == 'nt', 'The timed example pins Windows MO2 VFS paths')
@@ -61,3 +62,30 @@ class TimedExampleInputsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Skyrim PEX'):
                 prepare(dll, workspace / 'packet', 'se', timing=True, pex=pex, overwrite=workspace / 'overwrite')
             self.assertFalse((workspace / 'packet').exists())
+
+    def test_full_cycle_packet_appends_timing_to_each_edition_variant(self):
+        root = Path(__file__).resolve().parents[1]
+        prepare = runpy.run_path(str(root / 'tools/prepare_owned_snapshot_example.py'))['prepare']
+        with TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            dll = workspace / 'AutotestTimedActionExample.dll'
+            pex = workspace / 'AutotestTimedExample.pex'
+            dll.write_bytes(b'MZ package recipe input only')
+            pex.write_bytes(bytes.fromhex('FA57C0DE') + b' package recipe input only')
+            for edition, direct in (('se', False), ('vr', False), ('vr', True)):
+                with self.subTest(edition=edition, direct=direct):
+                    output = workspace / f'{edition}-{direct}'
+                    prepare(dll, output, edition, timing=True, pex=pex, overwrite=workspace / 'overwrite',
+                            full_cycle=True, direct_vive=direct)
+                    scenario = json.loads((output / 'timing-full-cycle.scenario.json').read_bytes())
+                    self.assertTrue(canonical_scenario(edition, scenario))
+                    section = 'steps' if edition == 'se' else 'postSteps'
+                    operations = [step['args']['operation'] for step in scenario[section][-4:]]
+                    self.assertEqual(operations, ['spawn', 'measure', 'start', 'measure'])
+                    scenario[section] = scenario[section][:-4]
+                    self.assertEqual(scenario, packaged_scenario(edition, direct_vive=direct))
+
+            with self.assertRaisesRegex(ValueError, 'requires --timing'):
+                prepare(dll, workspace / 'plain', 'se', full_cycle=True)
+            with self.assertRaisesRegex(ValueError, 'requires --timing --full-cycle --edition vr'):
+                prepare(dll, workspace / 'wrong-edition', 'se', timing=True, full_cycle=True, direct_vive=True)

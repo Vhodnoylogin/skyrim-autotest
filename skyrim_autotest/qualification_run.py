@@ -8,7 +8,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import stat
 
-from . import executor_sources
+from . import executor_sources, qualification_timing
 from .restart_budget import digest
 from .scenarios import json_equal
 
@@ -20,23 +20,27 @@ _STAGES = ['initialization', 'setup', 'launch', 'readiness', 'qualification', 's
 _PROOF_ERRORS = (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError)
 
 
-def packaged_scenario(edition, *, direct_vive=False):
+def packaged_scenario(edition, *, direct_vive=False, timed=False):
     value = json.loads(files('skyrim_autotest').joinpath('examples', _FULL[edition]).read_bytes())
     if direct_vive:
         if edition != 'vr':
             raise ValueError('Direct Vive Activate requires the VR full-cycle scenario')
         value.update(pickupBindingMode='direct-vive-primary', recordPickupInput=True)
+    if timed:
+        section = 'postSteps' if edition == 'vr' else 'steps'
+        value[section].extend(qualification_timing.steps())
     return value
 
 
 def canonical_scenario(edition, scenario):
     if edition not in _FULL:
         return False
-    expected = packaged_scenario(edition)
+    timed = qualification_timing.span(scenario) is not None
+    expected = packaged_scenario(edition, timed=timed)
     if digest(scenario) == digest(expected):
         return True
     if edition == 'vr':
-        return digest(scenario) == digest(packaged_scenario(edition, direct_vive=True))
+        return digest(scenario) == digest(packaged_scenario(edition, direct_vive=True, timed=timed))
     return False
 
 
@@ -303,6 +307,40 @@ def _inventory_movie_admission(state, result):
     return checked
 
 
+def _timed_example(directory, state, scenario, timing, gameplay, saves, vfs):
+    from . import effect_archive, qualification_modules
+
+    _require(gameplay is not None and saves is not None and vfs is not None,
+             'Timed example requires original gameplay, owned load and prelaunch VFS evidence')
+    pins = qualification_timing.require_plan(state['configuration'], scenario, state['testExtensionPlan'])
+    section, first, last = timing
+    effect = effect_archive.verify(directory, section, last)
+    _require(effect['status'] == 'verified', effect.get('reason', 'Timed example effect proof is incomplete'))
+    witness = effect['effectWitness']
+    native = witness['producerTiming']
+    fixture = gameplay['timedFixture']
+    checkpoint = saves['ownedCheckpoint']
+    _require(effect['runId'] == vfs['runId'] == state['id']
+             and effect['scenarioSha256'] == state['scenarioHash']
+             and effect['journalSha256'] == gameplay['journal']['sha256'] == vfs['journalSha256']
+             and json_equal(fixture['actor'], witness['actor'])
+             and json_equal(fixture['game'], state['game'])
+             and json_equal(fixture['worldGeneration'], checkpoint['afterGeneration'])
+             and fixture['port'] == effect['devbenchEndpoint']['port'] == state['port']
+             and fixture['manifestSha256'] == pins['manifestSha256']
+             and fixture['section'] == section and fixture['index'] == first
+             and fixture['returnedLine'] < effect['baselineNativeLine']
+             and effect['lifecycle']['transitionKey'] == 'ownedLoadTransition'
+             and json_equal(effect['readbackReceipt'], {key: gameplay['steps'][last][key] for key in
+                                                       ('step', 'receiptId', 'receipt', 'response')})
+             and type(native['durationNs']) is int and native['durationNs'] >= qualification_timing.DURATION_NS,
+             'Timed example does not bind the same created actor, loaded world and original effect receipts')
+    name = qualification_timing.TIMED_DLL.casefold()
+    qualification_modules.require_image(name, pins['dllSha256'], effect['requiredModuleImages'][name], mapped_only=True)
+    return {'section': section, 'creationIndex': first, 'readbackIndex': last,
+            'artifactPins': pins, 'fixture': fixture, 'effect': effect}
+
+
 def verify(directory, edition):
     directory = Path(directory).absolute()
     output = {'schemaVersion': 1, 'edition': edition, 'qualification': 'not-qualified', 'checks': []}
@@ -339,12 +377,16 @@ def verify(directory, edition):
         output['checks'].append({'name': 'archive', 'status': 'unverified', 'reason': str(error)})
         return output
     output.update(runId=state['id'], scenarioSha256=scenario_hash)
+    timing = qualification_timing.span(scenario)
+    if timing is not None:
+        output['variant'] = 'native-timed-example'
     from . import qualification_modules, qualification_saves, qualification_steps, run_inputs
     check('executor-build', lambda: _source_proof(directory, state))
     if 'dispatchInputs' in state or 'dispatchInputs' in result:
         check('dispatch-inputs', lambda: run_inputs.verify_record(state, result))
     check('run-lifecycle', lambda: _lifecycle(state, result, review, edition))
     check('owned-launch', lambda: _launch(state, edition))
+    vfs = None
     if state['configuration'].get('vfs_pins'):
         from .vfs_compare import verify_sample
 
@@ -354,15 +396,16 @@ def verify(directory, edition):
                      'Original VFS proof does not match the qualified launch state and lineage')
             return sample
 
-        check('prelaunch-vfs', check_vfs)
+        vfs = check('prelaunch-vfs', check_vfs)
     playable = check('playable-world', lambda: _world(state, scenario, edition))
     modules = check('loaded-modules', lambda: qualification_modules.verify(directory, state, edition))
     inventory = check('inventory-movie-admission', lambda: _inventory_movie_admission(state, result)) if edition == 'se' else None
     saves = check('owned-and-original-saves', lambda: qualification_saves.verify(directory, state, result))
-    check('declared-gameplay', lambda: qualification_steps.verify(directory, scenario, state['id'],
-                                                               scenario_sha256=scenario_hash, inventory_movie=inventory,
-                                                               qualification_state=state, modules=modules,
-                                                               saves=saves if playable is not None else None))
+    gameplay = check('declared-gameplay', lambda: qualification_steps.verify(
+        directory, scenario, state['id'], scenario_sha256=scenario_hash, inventory_movie=inventory,
+        qualification_state=state, modules=modules, saves=saves if playable is not None else None))
+    if timing is not None:
+        check('native-timed-example', lambda: _timed_example(directory, state, scenario, timing, gameplay, saves, vfs))
     if edition == 'vr':
         from .qualification_vr import verify as verify_physical
         check('vr-physical-gameplay', lambda: verify_physical(directory, state, scenario, modules=modules))

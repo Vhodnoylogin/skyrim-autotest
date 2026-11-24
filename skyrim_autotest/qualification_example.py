@@ -18,10 +18,15 @@ _RESULT_TYPES = {'player.formId': 'string', 'player.loaded3D': 'boolean',
 
 
 def require_plan(scenario, plan):
+    from .qualification_timing import span
+
     section = 'postSteps' if scenario.get('kind') in VR_PROBE_KINDS else 'steps'
+    timed = span(scenario)
+    boundary = timed[1] if timed is not None else len(scenario[section])
     expected = {f'{section}:{index}': step_identity(section, index, step)
-                for index, step in enumerate(scenario[section]) if step['tool'] == 'test-extension'}
-    if len(expected) != 2 or type(plan) is not dict or set(plan) != set(expected):
+                for index, step in enumerate(scenario[section][:boundary]) if step['tool'] == 'test-extension'}
+    timed_slots = {f'{section}:{index}' for index in range(boundary, len(scenario[section]))}
+    if len(expected) != 2 or type(plan) is not dict or plan.keys() != expected.keys() | timed_slots:
         raise ValueError('Full-cycle qualification requires both prepared standalone ABI example steps')
     first = None
     for name, step in expected.items():
@@ -76,8 +81,29 @@ def verify_sample(slot, context, generation, previous):
                           'observations': {PROVIDER: admitted}, 'planSha256': context['planSha256']}
     if context['endpointEvidence']:
         expected_admission['port'] = proof['journal']['port']
-    if not json_equal({key: value for key, value in admission[1].items() if key not in ('at', 'kind', 'scenarioStep')},
-                      expected_admission):
+    actual_admission = {key: value for key, value in admission[1].items() if key not in ('at', 'kind', 'scenarioStep')}
+    if timed_exports := context.get('timedExports'):
+        from .qualification_modules import require_image
+
+        providers = {item['provider']: item for item in timed_exports if item['kind'] == inspect_extension.KIND}
+        binding_ids = {item['binding']['id'] for item in timed_exports if item['kind'] == 'native-binding'}
+        pins = {pin['basename']: pin['sha256'] for item in timed_exports for pin in item.get('requiredModules', ())}
+        observations, bindings = actual_admission['observations'], actual_admission['bindings']
+        images = actual_admission.pop('requiredModuleImages', {})
+        if (observations.keys() != {PROVIDER, *providers} or bindings.keys() != binding_ids
+                or images.keys() != pins.keys()):
+            raise ValueError('Timed qualification changed the declared extension admission participants')
+        for name, sha256 in pins.items():
+            require_image(name, sha256, images[name])
+        for provider, declared in providers.items():
+            pin = declared['providerModule']
+            observed = observations[provider]
+            require_image(pin['basename'].casefold(), pin['sha256'], observed['module'])
+            if observed.get('inputSchemaSha256') != digest(declared['inputSchema']):
+                raise ValueError('Timed qualification changed the declared observation schema')
+        # The independent timed-effect verifier checks the timed admission and invocation in full.
+        actual_admission.update(bindings={}, observations={PROVIDER: observations[PROVIDER]})
+    if not json_equal(actual_admission, expected_admission):
         raise ValueError('Standalone ABI example admission differs from the proven module, process or world')
     raw = slot['raw']
     evidence = raw['evidence']

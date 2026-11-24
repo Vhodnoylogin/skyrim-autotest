@@ -89,6 +89,12 @@ attachment require their own observations.
 
 ## Evidence and result
 
+Use the [timed native fixture preparation](owned-snapshot-example.md#build-the-timed-actor-example)
+to add source-timestamped action evidence to the full qualification. Its
+`--timing --full-cycle` mode preserves the edition's gameplay and save/load
+checks and adds four steps in the resulting QASmoke world. The timed DLL and
+Papyrus script are separately pinned inputs to the operator's configuration.
+
 Before submitting through Polygon, validate the exact extracted package and
 the local operator inputs with:
 
@@ -151,8 +157,8 @@ python run.py qualify-run --edition se --run-directory 'D:\path\to\runs\20261122
 Select `--edition vr` for the separate VR run. The verifier reports each gate in
 JSON and exits with code 0 for `verified` or 2 for `not-qualified`. It requires
 the exact packaged scenario (including the documented direct-binding variant
-for VR), the run's executor source hashes, and the original artifacts. A full
-scenario also records the exact loaded module paths and their pinned image
+for VR and the timed variants), the run's executor source hashes, and the
+original artifacts. A full scenario also records the exact loaded module paths and their pinned image
 hashes in `qualification-modules.json` after world readiness. Preserve this
 receipt with `state.json`, `result.json`, `steps.jsonl`, `run-review.json`, the
 step receipts and raw replies, the collected logs, the owned profile archive,

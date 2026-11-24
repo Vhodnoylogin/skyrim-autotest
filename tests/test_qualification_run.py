@@ -85,6 +85,28 @@ class ArchiveTests(unittest.TestCase):
         scenario['recordPickupInput'] = False
         self.assertFalse(qualification.canonical_scenario('vr', scenario))
 
+    def test_timed_variants_preserve_each_existing_full_cycle(self):
+        for edition, direct in [('se', False), ('vr', False), ('vr', True)]:
+            with self.subTest(edition=edition, direct=direct):
+                original = qualification.packaged_scenario(edition, direct_vive=direct)
+                timed = qualification.packaged_scenario(edition, direct_vive=direct, timed=True)
+                self.assertTrue(qualification.canonical_scenario(edition, timed))
+                section, first, last = qualification.qualification_timing.span(timed)
+                self.assertEqual(first, len(original[section]))
+                self.assertEqual(last, first + 3)
+                self.assertEqual({**timed, section: timed[section][:first]}, original)
+                timed[section][last]['assert'][-1]['min'] -= 1
+                self.assertFalse(qualification.canonical_scenario(edition, timed))
+
+    def test_timed_variant_requires_its_own_archive_proof(self):
+        self.archive(qualification.packaged_scenario('se', timed=True))
+        report = qualification.verify(self.directory, 'se')
+        self.assertEqual(report['variant'], 'native-timed-example')
+        timed = next(row for row in report['checks'] if row['name'] == 'native-timed-example')
+        self.assertEqual(timed['status'], 'unverified')
+        self.assertIn('prelaunch VFS', timed['reason'])
+        self.assertEqual(report['qualification'], 'not-qualified')
+
     def test_executor_source_snapshot_preserves_the_bytes_it_hashes(self):
         package = self.directory / 'installed'
         package.mkdir()
