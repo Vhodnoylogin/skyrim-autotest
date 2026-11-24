@@ -7,7 +7,7 @@ import stat
 import time
 
 from . import actor_domain, fixture_actors, interactive_bindings as bindings, native
-from . import effect_witness, inspect_extension, inspect_series, mapped_images
+from . import effect_witness, inspect_extension, inspect_series, mapped_images, producer_timing
 from .native_session import settings
 from .platform import Backend
 from .restart_budget import digest, step_identity
@@ -154,14 +154,17 @@ def _fixture_tag(value):
     return value['fixtureTag']
 
 
-def _binding_request(entry, request, policy, actor):
+def _binding_request(entry, request, policy, actor, *, timing=None, operation_nonce=None):
     fields = {'args', 'self'} if entry['actorSelf'] else {'args'}
     if set(request) != fields or type(request['args']) is not list or len(request['args']) != len(entry['params']):
         raise ValueError('Extension request does not match the frozen native signature')
     result = {'bindingId': entry['id'], 'args': []}
+    values = request['args']
+    if timing is not None:
+        values = producer_timing.bind_arguments(entry, values, timing, operation_nonce)
     if entry['actorSelf']:
         result['self'] = actor(_fixture_tag(request['self']))
-    for index, (value, kind) in enumerate(zip(request['args'], entry['params'])):
+    for index, (value, kind) in enumerate(zip(values, entry['params'])):
         if index in entry['actorArgs']:
             value = actor(_fixture_tag(value))
         elif index in entry['raceArgs']:
@@ -254,7 +257,8 @@ def prepare(configuration, scenario):
             request, _ = inspect_extension.bind_observer_targets(export, args['request'], offline_fixture)
             if effect is not None and effect['role'] != 'mutation':
                 prior_actor(effect['spec']['fixtureTag'])
-                request = effect_witness.wire(export, request, effect['spec'], '0xFF000001')
+                operation_nonce = '0' * 32 if effect['role'] == 'readback' and producer_timing.FIELD in effect['spec'] else None
+                request = effect_witness.wire(export, request, effect['spec'], '0xFF000001', operation_nonce=operation_nonce)
             inspect_extension.validate_request(export, request, edition, step.get('timeout', 20))
             contract = inspect_extension.provider_contract(export)
             if not json_equal(providers.setdefault(export['provider'], contract), contract):
@@ -268,7 +272,9 @@ def prepare(configuration, scenario):
             admitted = authorized.get(binding_id) if type(binding_id) is str else None
             if admitted is None or not json_equal(admitted, export['binding']):
                 raise ValueError(f'Extension {key} differs from the operator-approved binding')
-            _binding_request(admitted, args['request'], policy, prior_actor)
+            timing = effect['spec'].get(producer_timing.FIELD) if effect is not None and effect['role'] == 'mutation' else None
+            _binding_request(admitted, args['request'], policy, prior_actor, timing=timing,
+                             operation_nonce='0' * 32 if timing is not None else None)
             if admitted['effect'] == 'mutate' and (step.get('observe') is not True or step.get('assert')
                                                    or ordinal >= last_assertion):
                 raise ValueError('Native mutation receipt requires observe:true and a later asserted observation')
@@ -392,7 +398,9 @@ def _qualify(session, deadline, plan, port):
         requests = [record['request'] for record in plan.values()
                     if record['export']['kind'] == inspect_extension.KIND and record['export']['provider'] == provider]
         try:
-            observations[provider] = inspect_extension.admit(backend, export, game, registry, requests)
+            observations[provider] = inspect_extension.admit(
+                backend, export, game, registry, requests,
+                required_capabilities=producer_timing.required_capabilities(plan, provider))
         except ValueError as error:
             raise ValueError(f'Cannot admit inspect provider {provider}: {error}') from error
     if any(export['kind'] == 'fixture-npc' for export in exports):
@@ -490,6 +498,7 @@ def _execute(session, step, deadline, port):
     child_deadline = bindings.child_deadline(deadline)
     effect = record.get(effect_witness.FIELD)
     proof, baseline_provider = effect_witness.bind(session, effect, evidence) if effect else (None, None)
+    timing = effect['spec'].get(producer_timing.FIELD) if effect is not None else None
     if proof is not None:
         evidence[effect_witness.FIELD] = proof
     attempts[attempt] = {'status': 'intent', 'extension': identity, 'evidence': evidence}
@@ -512,7 +521,8 @@ def _execute(session, step, deadline, port):
         check_sample = None
         if proof is not None:
             spec = effect['spec']
-            request = effect_witness.wire(export, request, spec, proof['actor']['reference'])
+            request = effect_witness.wire(export, request, spec, proof['actor']['reference'],
+                                          operation_nonce=proof.get('operationNonce'))
             if baseline_provider is not None and any(not json_equal(v, baseline_provider.get(k))
                                                     for k, v in evidence['provider'].items()):
                 raise ValueError('Effect witness provider changed after the baseline')
@@ -531,6 +541,7 @@ def _execute(session, step, deadline, port):
             if check_sample is not None:
                 last = result['samples'][-1]
                 effect_witness.after_value(proof, check_sample(last['result'], last['sample']))
+                sample_raw, sample_cursor = last['result'], last['sample']
         else:
             result, cursor = inspect_extension.snapshot(Backend(session, child_deadline), export, request, game,
                                                         generation, admitted, witnesses)
@@ -541,6 +552,10 @@ def _execute(session, step, deadline, port):
                     proof['value'] = value
                 else:
                     effect_witness.after_value(proof, value)
+                sample_raw, sample_cursor = result, cursor
+        if timing is not None and effect['role'] == 'readback':
+            proof[producer_timing.FIELD] = producer_timing.verify(
+                timing, sample_raw, proof['actor'], proof['operationNonce'], baseline_provider['sample'], sample_cursor)
     elif export['kind'] == 'fixture-npc':
         policy = settings(state['configuration'])['nativeBindings']
         result = fixture_actors.create(session, args, child_deadline, policy)
@@ -549,12 +564,15 @@ def _execute(session, step, deadline, port):
         def actor(tag):
             fixture = fixture_actors.require_fixture_tag(session, tag)
             return {'reference': fixture['reference'], 'base': fixture['base']}
-        request = _binding_request(export['binding'], args, policy, actor)
+        request = _binding_request(export['binding'], args, policy, actor, timing=timing,
+                                   operation_nonce=proof.get('operationNonce') if proof is not None else None)
         if proof is None:
             result = bindings.guarded_call(session, request, child_deadline, policy)
         else:
             result = bindings.guarded_call(session, request, child_deadline, policy, record_invocation=True)
             effect_witness.mutation_actor(result, proof['actor'])
+            if timing is not None:
+                producer_timing.require_acceptance(result)
     if required:
         after = _required_module_images(backend, game, required, 'after-dispatch', expected=before)
         evidence['requiredModuleImages'] = {'before': before, 'after': after}

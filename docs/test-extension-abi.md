@@ -234,6 +234,81 @@ original tool rows and readback receipt. The joined evidence establishes an
 ordered measurement on one actor. Item consumption, an effect's cause, and
 uninterrupted state between samples require their own observations.
 
+### Measure a timed operation at its source
+
+An extension can opt into `owned-producer-edges-v1` when its native provider
+records actual apply and reset events. It uses the same baseline, mutation and
+readback steps. The provider schedules and verifies the reset in its own engine
+code, including rechecking the owned target before each write. The executor
+sends one call and leaves scheduling to the provider. Keep the operation and
+the native provider in the subject's repository.
+
+Add the following object to `args.effectWitness` on the readback step:
+
+```json
+{
+  "producerTiming": {
+    "schemaVersion": 1,
+    "nonceArgument": 1,
+    "nonceInput": "operationNonce",
+    "resultPath": "timing"
+  }
+}
+```
+
+The operator-approved `native-return` mutation must return Papyrus `Bool` and
+pin the observation provider's exact DLL in `requiredModules`. Put `null` at
+the declared zero-based `String` argument position in the scenario. Autotest
+fills it with the durable mutation step receipt ID. `true` acknowledges the
+request and leaves native completion to readback. A refusal or lost reply
+ends the step without replay.
+
+The `owned-snapshot-v2` provider must advertise
+`producerTimingContract: "owned-producer-edges-v1"`. Give it the optional
+`operationNonce` input with `^[0-9a-f]{32}$` as its string pattern and declare the
+selected timing path as an `object` in `resultTypes`. Omit the timing input in
+both scenario requests. Autotest injects the mutation ID into the readback
+request. The normal inspect `requestNonce` still identifies each separate query.
+The baseline can return an empty timing object. For bounded convergence,
+declare the timing status path as a `string` and include an exact
+`{"path":"timing.status","equals":"completed"}` rule in `sampling.until.assert`.
+In this case the baseline should expose an idle status at that path.
+
+The readback's completed `timing` object has this shape:
+
+```json
+{
+  "schemaVersion": 1,
+  "status": "completed",
+  "operationNonce": "c468ebe1c2a841ddbd5a211f0d5b47c8",
+  "actor": {"reference":"0xFF000D08","base":"0x000A2C91","runtimeHandle":124},
+  "sessionId": "example-provider-session",
+  "lifecycleEpoch": 1,
+  "clock": "example-provider-monotonic-ns",
+  "edges": [
+    {"kind":"applied","sequence":41,"producerMonotonicNs":1000000000},
+    {"kind":"reset","sequence":42,"producerMonotonicNs":1120000000}
+  ]
+}
+```
+
+Publish this receipt only after both writes complete and the provider records
+their original timestamps. Use the same monotonic nanosecond clock, session
+and epoch as the enclosing provider snapshots. The event sequence must be
+strictly ordered. It is independent of the snapshot's sequence counter.
+Autotest requires the baseline timestamp before apply and the final snapshot
+at or after reset in the same admitted world and clock. It reports
+`effectWitness.producerTiming.durationNs` in step evidence. Use a scenario
+assertion on that value if the mechanic requires a particular range. The
+original before/after value assertion remains required.
+
+`verify-effect` recomputes duration from the original source events and binds
+the receipt to the typed mutation, provider admission and actor incarnation.
+Two snapshots alone cannot establish the exact write times or uninterrupted
+actuation. Use separate evidence for the physical response, contacts or the
+solver. Provider scheduling and window behavior need live qualification in
+each supported edition.
+
 Verify a finalized archive with the zero-based index of the readback step:
 
 ```powershell

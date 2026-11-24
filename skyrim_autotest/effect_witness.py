@@ -2,7 +2,7 @@
 
 import re
 
-from . import actor_domain, fixture_actors, inspect_extension
+from . import actor_domain, fixture_actors, inspect_extension, producer_timing
 from .qualification_steps import read_step_receipt
 from .restart_budget import digest
 from .scenario_evidence import journal_context
@@ -17,13 +17,18 @@ _COMPARISONS = {'equals', 'min', 'max'}
 
 def declare(step):
     spec = step['args'][FIELD]
-    if (type(spec) is not dict or set(spec) != {'fixtureTag', 'referenceInput', 'paths'}
+    if (type(spec) is not dict or set(spec) - {producer_timing.FIELD} != {'fixtureTag', 'referenceInput', 'paths'}
             or type(spec['fixtureTag']) is not str or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', spec['fixtureTag'])
             or type(spec['referenceInput']) is not str or not spec['referenceInput']
             or type(spec['paths']) is not dict or set(spec['paths']) != _PATHS
             or any(not inspect_extension._name(path, inspect_extension._PATH, 256) for path in spec['paths'].values())
             or len(set(spec['paths'].values())) != len(_PATHS)):
         raise ValueError('Effect witness requires an owned actor tag, a reference input and distinct typed result paths')
+    if producer_timing.FIELD in spec:
+        timing = spec[producer_timing.FIELD]
+        producer_timing.validate_spec(timing)
+        if timing['nonceInput'] == spec['referenceInput'] or timing['resultPath'] in spec['paths'].values():
+            raise ValueError('Producer timing needs separate nonce and receipt fields')
     if not any(rule.get('path') in ('evidence.effectWitness.afterValue', 'evidence.effectWitness.delta')
                and _COMPARISONS & rule.keys() for rule in step.get('assert', ())):
         raise ValueError('Effect witness requires a readback assertion on afterValue or delta')
@@ -46,13 +51,15 @@ def plan(ordered):
     return parts
 
 
-def wire(export, request, spec, reference):
+def wire(export, request, spec, reference, *, operation_nonce=None):
     name = spec['referenceInput']
     if export['responseContract'] != 'owned-snapshot-v2':
         raise ValueError('Effect witness actor inputs require owned-snapshot-v2')
     if name in request or name not in export['inputs']:
         raise ValueError('Effect witness must supply an executor-owned declared reference input')
     schema = export['inputSchema']['properties'][name]
+    if producer_timing.FIELD in spec:
+        request = producer_timing.wire_readback(request, spec[producer_timing.FIELD], operation_nonce)
     for value in (reference, int(reference, 16)):
         if inspect_extension._matches(schema, value):
             return {**request, name: value}
@@ -92,6 +99,9 @@ def check_plan(parts, records, scenario):
         if (action['export']['kind'] != 'native-binding' or binding.get('effect') != 'mutate'
                 or binding.get('completion') != 'native-return' or targets != [{'fixtureTag': part['spec']['fixtureTag']}]):
             raise ValueError('Effect witness requires a native-return mutation of exactly its declared actor fixture')
+        if producer_timing.FIELD in part['spec']:
+            producer_timing.check_plan(part['spec'][producer_timing.FIELD], export, action['export'],
+                                       scenario[section][index])
 
 
 def _actor(session, spec):
@@ -162,6 +172,7 @@ def bind(session, part, evidence):
     if scope is None or scope['requestAttempt'] != 1:
         raise ValueError('Effect witness requires one active scenario step receipt')
     ar['receiptId'] = scope['receiptId']
+    timed = producer_timing.FIELD in part['spec']
     if part['role'] == 'baseline':
         return ar, None
     section, end = evidence['step']['section'], part['readbackIndex']
@@ -173,6 +184,8 @@ def bind(session, part, evidence):
             or not json_equal(marker['actor'], actor) or not json_equal(marker['value'], value)):
         raise ValueError('Effect witness baseline differs from the original actor measurement')
     ar.update(baseline=_link(before), beforeValue=value)
+    if timed and part['role'] == 'mutation':
+        ar['operationNonce'] = ar['receiptId']
     if part['role'] == 'readback':
         mutation = _prior(session, section, end - 1, evidence)
         mutation_actor(mutation['raw']['result'], actor)
@@ -184,6 +197,11 @@ def bind(session, part, evidence):
                 or not json_equal(marker['beforeValue'], value) or before['finished'] > mutation['started']):
             raise ValueError('Effect witness mutation receipt does not follow the original baseline')
         ar['mutation'] = _link(mutation)
+        if timed:
+            ar['operationNonce'] = ar['mutation']['receiptId']
+            if marker.get('operationNonce') != ar['operationNonce']:
+                raise ValueError('Producer timing mutation receipt has a different operation nonce')
+            producer_timing.require_acceptance(mutation['raw']['result'])
     return ar, raw['evidence']['provider']
 
 

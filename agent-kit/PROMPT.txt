@@ -35,6 +35,8 @@ with `sampling.until`. Keep action receipt, observed quantity or state change,
 and the independently observed effect in separate checks.
 For an owned NPC and an approved native binding, use `effectWitness` to bind
 the adjacent baseline, action and readback to the same actor and original receipts.
+For a timed action use the extension's producerTiming receipt when supported.
+Elapsed host time and the gap between two samples do not establish apply/reset timing.
 
 Common executor work must establish application start, startup confirmation,
 world loading and verified playable-world/menu readiness BEFORE subject actions.

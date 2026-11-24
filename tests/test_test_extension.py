@@ -366,7 +366,7 @@ class TestExtensionTests(unittest.TestCase):
         self.assertEqual(session.state['checks'][1]['observation']['result']['domainCompletion'], 'unverified')
         self.assertEqual(session.state['checks'][2]['result'], 'passed')
 
-    def effect_fixture(self):
+    def effect_fixture(self, *, producer_timing=False):
         mutation = dict(BINDING, id='example.mutate', script='SyntheticQuestNative', function='ChangeQuantity',
                         params=['actor'], returnType='none', effect='mutate', actorArgs=[0])
         export = owned_export()
@@ -392,9 +392,25 @@ class TestExtensionTests(unittest.TestCase):
         after['assert'] = [{'path': 'result.convergence.status', 'equals': 'matched'},
                            {'path': 'evidence.effectWitness.delta', 'equals': -1}]
         self.scenario['steps'] = [fixture, before, action, after]
+        if producer_timing:
+            mutation.update(params=['actor', 'string'], returnType='bool')
+            action['args']['request']['args'].append(None)
+            pin = export['providerModule']
+            self.manifest['exports']['change']['requiredModules'] = [
+                {**pin, 'basename': pin['basename'].casefold()}]
+            export['inputs'].append('operationNonce')
+            export['inputSchema']['properties']['operationNonce'] = {
+                'type': 'string', 'pattern': '^[0-9a-f]{32}$'}
+            export['resultTypes'].update({'timing': 'object', 'timing.status': 'string'})
+            after['args']['effectWitness']['producerTiming'] = {
+                'schemaVersion': 1, 'nonceArgument': 1, 'nonceInput': 'operationNonce', 'resultPath': 'timing'}
+            after['args']['sampling']['until']['assert'].append({'path': 'timing.status', 'equals': 'completed'})
+            self.write_manifest()
         return export
 
-    def run_effect_fixture(self, session, export, *, replace_at=None, damage_baseline=False, archive=False, live_probe=False):
+    def run_effect_fixture(self, session, export, *, replace_at=None, damage_baseline=False, archive=False,
+                           live_probe=False, timing_capability=True, timing_override=None, mutation_return=True,
+                           mutation_timeout=False):
         actor = {'reference': '0xFF000D08', 'base': '0x000A2C91', 'loaded3D': True, 'sex': 'female'}
         incarnation = {'sessionId': 'synthetic-observer', 'loadGeneration': 2, 'runtimeHandle': 124}
         registry = {'extensions': [
@@ -403,8 +419,14 @@ class TestExtensionTests(unittest.TestCase):
             {'kind': export['provider'], 'descriptor': {'readOnly': True, 'inputSchema': export['inputSchema']}},
         ]}
         capability = {**owned_capabilities(), 'schemaVersion': 2, 'contract': 'owned-snapshot-v2'}
+        producer_timing = 'operationNonce' in export['inputs']
+        if producer_timing and timing_capability:
+            capability['producerTimingContract'] = 'owned-producer-edges-v1'
         description = {'name': 'SyntheticQuestNative', 'globalFunctions': [
             {'name': 'ChangeQuantity', 'params': [{'type': 'Actor'}], 'returnType': 'None', 'native': True}]}
+        if producer_timing:
+            method = description['globalFunctions'][0]
+            method.update(params=[{'type': 'Actor'}, {'type': 'String'}], returnType='Bool')
         sequence, observer_sequence, probe_created = 0, 0, False
         self.native_calls, self.observation_requests, self.rows = [], [], []
         game = session.state['game']
@@ -418,6 +440,9 @@ class TestExtensionTests(unittest.TestCase):
             image = {'path': r'C:\Synthetic\ExampleState.dll', 'sha256': IMAGE['sha256'],
                      'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'},
                      'basis': 'unique loaded module path and stable disk image'}
+        if producer_timing:
+            pin = export['providerModule']
+            image = mapped_image('C:\\Synthetic\\' + pin['basename'].casefold(), pin['sha256'])
 
         def log(kind, **data):
             self.rows.append((kind, copy.deepcopy(data), scenario_evidence.journal_context(session)))
@@ -440,6 +465,21 @@ class TestExtensionTests(unittest.TestCase):
                             'contract': 'owned-snapshot-v2', 'actor': {**actor, 'handle': 125 if sequence == replace_at else 124},
                             'quantity': int(sequence < 3)}
                 response['sample']['requestNonce'] = request['requestNonce']
+                if producer_timing:
+                    response['timing'] = {'status': 'idle'}
+                    if sequence == 2:
+                        response['timing'] = {'status': 'pending'}
+                    if sequence >= 3:
+                        timing = {'schemaVersion': 1, 'status': 'completed',
+                                  'operationNonce': self.native_calls[0]['args'][1],
+                                  'actor': {'reference': actor['reference'], 'base': actor['base'], 'runtimeHandle': 124},
+                                  'sessionId': f'{game["pid"]}:{game["birth"]}',
+                                  'lifecycleEpoch': response['sample']['lifecycleEpoch'], 'clock': response['sample']['clock'],
+                                  'edges': [{'kind': 'applied', 'sequence': 1, 'producerMonotonicNs': 1500},
+                                            {'kind': 'reset', 'sequence': 2, 'producerMonotonicNs': 2500}]}
+                        if timing_override is not None:
+                            timing_override(timing)
+                        response['timing'] = timing
             elif request['action'] == 'describe':
                 response = description
             elif request.get('script') in ('Actor', 'ActorBase'):
@@ -449,7 +489,10 @@ class TestExtensionTests(unittest.TestCase):
                 response = {'called': True, 'returnedType': 'form', 'returned': {'formId': '0xFF001234'}}
             else:
                 self.native_calls.append(request)
-                response = {'called': True, 'returnedType': 'none', 'returned': None}
+                if mutation_timeout:
+                    raise TimeoutError('Synthetic producer dispatch response lost')
+                response = {'called': True, 'returnedType': 'bool' if producer_timing else 'none',
+                            'returned': mutation_return if producer_timing else None}
             port, fenced = runner.devbench_endpoint(session)
             session.log('tool', tool=name, args=request, result=response, **({'port': port} if fenced else {}))
             return response
@@ -511,12 +554,21 @@ class TestExtensionTests(unittest.TestCase):
               patch.object(test_extension.fixture_actors, '_qualify'),
               patch.object(test_extension.fixture_actors, 'create', side_effect=spawn),
               patch('skyrim_autotest.boundary_collection.after_step', side_effect=boundary)):
-            scenarios.execute(session, self.scenario)
+            if mutation_timeout:
+                with self.assertRaisesRegex(TimeoutError, 'producer dispatch response lost'):
+                    scenarios.execute(session, self.scenario)
+                with self.assertRaisesRegex(ValueError, 'never replay'):
+                    test_extension.execute(session, self.scenario['steps'][2], time.monotonic() + 10)
+            else:
+                scenarios.execute(session, self.scenario)
         if archive:
             source = self.directory / 'executor-source'
             source.mkdir()
             catalogue = {}
-            for name in ('runner.py', 'se_motion.py', 'scenario_evidence.py', 'test_extension.py', 'effect_witness.py'):
+            files = ['runner.py', 'se_motion.py', 'scenario_evidence.py', 'test_extension.py', 'effect_witness.py']
+            if producer_timing:
+                files.extend(('producer_timing.py', 'inspect_extension.py', 'interactive_bindings.py', 'effect_archive.py'))
+            for name in files:
                 raw = (Path(scenarios.__file__).parent / name).read_bytes()
                 (source / name).write_bytes(raw)
                 catalogue[name] = hashlib.sha256(raw).hexdigest()
@@ -625,6 +677,116 @@ class TestExtensionTests(unittest.TestCase):
         self.assertEqual(len(checked['mutation']['actorGuardLines']), 3)
         self.assertEqual([m['data']['opening'] for m in checked['lifecycle']['transitions']], [False, True])
         self.assertFalse(checked['lifecycle']['continuousPauseProven'])
+
+    def test_producer_timing_joins_original_mutation_nonce_and_ordered_edges(self):
+        export = self.effect_fixture(producer_timing=True)
+        session = self.session(*self.prepare())
+        self.run_effect_fixture(session, export, archive=True)
+        mutation = json.loads((self.directory / 'step-002.json').read_bytes())
+        saved = json.loads((self.directory / 'step-003.json').read_bytes())
+        witness = saved['evidence']['effectWitness']
+        nonce = witness['mutation']['receiptId']
+        self.assertEqual(witness['operationNonce'], nonce)
+        self.assertEqual(mutation['evidence']['effectWitness']['operationNonce'], nonce)
+        self.assertEqual(mutation['result']['domainCompletion'], 'unverified')
+        self.assertEqual(witness['producerTiming']['durationNs'], 1000)
+        self.assertEqual(witness['delta'], -1)
+        native_call, = self.native_calls
+        self.assertEqual(native_call['args'], [{'form': witness['actor']['reference']}, nonce])
+        baseline, pending, readback = self.observation_requests
+        self.assertNotIn('operationNonce', baseline)
+        self.assertEqual([pending['operationNonce'], readback['operationNonce']], [nonce, nonce])
+        self.assertNotIn(nonce, {req['requestNonce'] for req in self.observation_requests})
+        self.assertEqual([row['result']['timing']['status'] for row in saved['result']['samples']],
+                         ['pending', 'completed'])
+        verified = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(verified['status'], 'verified', verified)
+        self.assertEqual(verified['effectWitness'], witness)
+
+        state_path = self.directory / 'state.json'
+        original_state = state_path.read_bytes()
+        state = json.loads(original_state)
+        del state['executorHashes']['producer_timing.py']
+        state_path.write_text(json.dumps(state), encoding='utf-8')
+        missing = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(missing['status'], 'unverified', missing)
+        self.assertRegex(missing['reason'], r'(?i)producer.timing|source')
+        state_path.write_bytes(original_state)
+
+        # A changed edge in the original transport must be detected even if the
+        # archived scenario response still claims the expected duration.
+        rows = copy.deepcopy(self.rows)
+        original = next(row for kind, row, _ in rows if kind == 'tool'
+                        and row.get('result', {}).get('timing', {}).get('status') == 'completed')
+        original['result']['timing']['edges'][1]['producerMonotonicNs'] = 1500
+        self.write_effect_journal(rows)
+        rejected = effect_archive.verify(self.directory, 'steps', 3)
+        self.assertEqual(rejected['status'], 'unverified', rejected)
+
+    def test_producer_timing_requires_capability_before_fixture_or_mutation(self):
+        export = self.effect_fixture(producer_timing=True)
+        session = self.session(*self.prepare())
+        with self.assertRaisesRegex(ValueError, r'(?i)capabilit|producer timing'):
+            self.run_effect_fixture(session, export, timing_capability=False)
+        self.assertEqual(self.native_calls, [])
+        self.assertEqual(self.observation_requests, [])
+        self.assertNotIn('interactiveActorFixtures', session.state)
+
+    def test_producer_timing_lost_mutation_reply_is_not_replayed(self):
+        export = self.effect_fixture(producer_timing=True)
+        session = self.session(*self.prepare())
+        self.run_effect_fixture(session, export, mutation_timeout=True)
+        self.assertEqual(len(self.native_calls), 1)
+        self.assertEqual(len(self.observation_requests), 1)
+        original, = self.directory.glob('scenario-step-steps-002-*.receipt.json')
+        receipt = json.loads(original.read_bytes())
+        self.assertEqual(receipt['status'], 'failed')
+        self.assertEqual(self.native_calls[0]['args'][1], receipt['receiptId'])
+
+    def test_producer_timing_dispatch_must_be_explicitly_accepted(self):
+        export = self.effect_fixture(producer_timing=True)
+        with self.assertRaisesRegex(ValueError, r'(?i)accept|admit|producer|timed'):
+            self.run_effect_fixture(self.session(*self.prepare()), export, mutation_return=False)
+        self.assertEqual(len(self.native_calls), 1)
+        self.assertEqual(len(self.observation_requests), 1)
+
+    def test_producer_timing_refuses_wrong_nonces_identities_and_edges(self):
+        export = self.effect_fixture(producer_timing=True)
+        plan = self.prepare()
+        cases = (
+            ('foreign-nonce', lambda data: data.update(operationNonce='b' * 32)),
+            ('wrong-actor', lambda data: data['actor'].update(runtimeHandle=125)),
+            ('wrong-epoch', lambda data: data.update(lifecycleEpoch=3)),
+            ('wrong-clock', lambda data: data.update(clock='other clock')),
+            ('duplicate-sequence', lambda data: data['edges'][1].update(sequence=1)),
+            ('wrong-edge-kind', lambda data: data['edges'][1].update(kind='applied')),
+            ('apply-at-baseline', lambda data: data['edges'][0].update(producerMonotonicNs=1000)),
+            ('reset-in-future', lambda data: data['edges'][1].update(producerMonotonicNs=3001)),
+            ('reset-before-apply', lambda data: data['edges'][1].update(producerMonotonicNs=1400)),
+        )
+        original_directory = self.directory
+        for name, change in cases:
+            with self.subTest(case=name):
+                self.directory = original_directory / name
+                self.directory.mkdir()
+                session = self.session(*plan)
+                with self.assertRaisesRegex(ValueError, r'(?i)producer|nonce|edge|epoch|clock|timing'):
+                    self.run_effect_fixture(session, export, timing_override=change)
+                self.assertEqual(len(self.native_calls), 1)
+                self.assertFalse((self.directory / 'step-003.json').exists())
+        self.directory = original_directory
+
+    def test_producer_timing_rejects_caller_nonce_and_missing_provider_pin(self):
+        self.effect_fixture(producer_timing=True)
+        action = self.scenario['steps'][2]['args']['request']['args']
+        action[1] = 'b' * 32
+        with self.assertRaisesRegex(ValueError, r'(?i)nonce|null|producer timing'):
+            self.prepare()
+        action[1] = None
+        self.manifest['exports']['change'].pop('requiredModules')
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, r'(?i)pin|producer timing'):
+            self.prepare()
 
     def test_effect_archive_checks_required_module_image_against_admission(self):
         export = self.effect_fixture()

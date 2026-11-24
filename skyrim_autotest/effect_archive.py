@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from . import actor_domain, effect_witness, inspect_extension, inspect_series, interactive_bindings
-from . import inventory_events, qualification_modules, test_extension
+from . import inventory_events, producer_timing, qualification_modules, test_extension
 from .native_session import settings
 from .owned_saves import lifecycle
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
@@ -159,7 +159,10 @@ def _wrapper(slot, rows, record, world, role):
     returned_line, returned = _one(rows, _kind('test-extension-returned'), 'effect step return')
     markers = ('test-extension-intent', 'test-extension-returned', 'test-extension-series-sample',
                'interactive-binding-qualified', 'interactive-binding-invocation', 'platform-actor-observation')
-    intent_proof = {key: value for key, value in proof.items() if key not in ('value', 'afterValue', 'delta')}
+    measured = {'value', 'afterValue', 'delta'}
+    if role == 'readback' and producer_timing.FIELD in record[effect_witness.FIELD]['spec']:
+        measured.add(producer_timing.FIELD)
+    intent_proof = {key: value for key, value in proof.items() if key not in measured}
     _require(intent_line < returned_line and json_equal(returned.get('evidence'), evidence)
              and json_equal(returned.get('extension'), identity) and json_equal(intent.get('extension'), identity)
              and all(json_equal(intent['evidence'].get(key), evidence[key]) for key in _BASE_CONTEXT)
@@ -191,7 +194,7 @@ def _require_endpoint(rows, world, description):
                  description + ' contains endpoint evidence from an undeclared format')
 
 
-def _admit(admission_rows, export, state, world, before_line):
+def _admit(admission_rows, export, state, world, before_line, required_capabilities):
     _require(admission_rows is not None and all(admission_rows),
              'Effect archive lacks original registry, capabilities or provider admission')
     registry, caps, recorded = admission_rows
@@ -203,13 +206,19 @@ def _admit(admission_rows, export, state, world, before_line):
              'Effect provider admission is outside the scoped world or plan')
     _require_endpoint((registry[1], caps[1], row), world, 'Effect provider admission')
     inspect_extension.require_registration(registry[1]['result'], provider, export['inputSchema'])
-    session, epoch = inspect_extension.require_capabilities(export, caps[1]['result'], game, [{}])
+    capabilities = caps[1]['result']
+    session, epoch = inspect_extension.require_capabilities(export, capabilities, game, [{}])
     image_pin = export['providerModule']
     original = row['observations'][provider]
     image = original['module']
     qualification_modules.require_image(image_pin['basename'].casefold(), image_pin['sha256'], image)
-    _require(json_equal(original, {'module': image, 'session': session, 'epoch': epoch,
-                                   'inputSchemaSha256': digest(export['inputSchema'])}),
+    expected = {'module': image, 'session': session, 'epoch': epoch,
+                'inputSchemaSha256': digest(export['inputSchema'])}
+    if required_capabilities:
+        _require(all(json_equal(capabilities.get(key), value) for key, value in required_capabilities.items()),
+                 'Original effect provider lacks the required timing capability')
+        expected['capabilities'] = required_capabilities
+    _require(json_equal(original, expected),
              'Archived effect provider admission differs from the original registry and capabilities')
     return original, line, row
 
@@ -247,10 +256,12 @@ def _snapshot(row, export, wired, world, admitted, previous):
     return raw, cursor, nonce
 
 
-def _reads(slot, rows, extent, export, admitted, world, spec, actor, previous=None, nonces=None):
+def _reads(slot, rows, extent, export, admitted, world, spec, actor, previous=None, nonces=None,
+           *, operation_nonce=None):
     _, intent, returned = extent
     sampling = slot['declared']['args'].get('sampling')
-    wired = effect_witness.wire(export, slot['declared']['args']['request'], spec, actor['reference'])
+    wired = effect_witness.wire(export, slot['declared']['args']['request'], spec, actor['reference'],
+                                operation_nonce=operation_nonce)
     provider = export['provider']
     native = [(line, row) for line, row in rows if _tool(row, 'inspect', kind=provider, action='snapshot')]
     native_lines = {line for line, _ in native}
@@ -306,7 +317,7 @@ def _reads(slot, rows, extent, export, admitted, world, spec, actor, previous=No
                  and json_equal(derived, result), 'Archived effect series differs from the original observations')
     _require(json_equal(envelope, slot['raw']['evidence']['provider']),
              'Effect receipt does not preserve its original provider scope')
-    return value, previous, [line for line, _ in native], nonces
+    return value, previous, [line for line, _ in native], nonces, raw
 
 
 def _guard_read(row, actor):
@@ -320,7 +331,8 @@ def _guard_read(row, actor):
     return False
 
 
-def _mutation(slot, rows, extent, configuration, binding, actor, invocations, admitted_binding):
+def _mutation(slot, rows, extent, configuration, binding, actor, invocations, admitted_binding,
+              *, timing=None, operation_nonce=None):
     _, intent, returned = extent
     result = slot['raw']['result']
     effect_witness.mutation_actor(result, actor)
@@ -340,7 +352,8 @@ def _mutation(slot, rows, extent, configuration, binding, actor, invocations, ad
              'Native mutation is outside its admitted metadata, role or journal order')
     policy = settings(configuration)['nativeBindings']
     target = {key: actor[key] for key in ('reference', 'base')}
-    request = test_extension._binding_request(binding, slot['declared']['args']['request'], policy, lambda _: target)
+    request = test_extension._binding_request(binding, slot['declared']['args']['request'], policy, lambda _: target,
+                                              timing=timing, operation_nonce=operation_nonce)
     args = []
     for index, value in enumerate(request['args']):
         if index in binding['actorArgs']:
@@ -363,6 +376,8 @@ def _mutation(slot, rows, extent, configuration, binding, actor, invocations, ad
              and json_equal(invocation, result['invocation'])
              and all(marker.get(k) == value for k, value in invocation.items()),
              'Native callback differs from the frozen typed mutation, target or original hashes')
+    if timing is not None:
+        producer_timing.require_acceptance(result)
     allowed = {describe_line, native_line}
     _require(all(row['kind'] != 'tool' or not intent < line < returned or line in allowed or _guard_read(row, actor)
                  for line, row in rows), 'Effect mutation contains an unrelated tool call')
@@ -544,19 +559,35 @@ def verify(directory, section, index):
                  and actor_domain.form(actor['base']) == actor['base']
                  and all(json_equal(proof['actor'], actor) for proof in proofs),
                  'Effect witness actor changed across the three receipts')
-        admitted, admission_line, admitted_plan = _admit(admission, export, state, world, extents[0][1])
+        timing = spec.get(producer_timing.FIELD)
+        operation_nonce = slots[1]['proof']['receiptId'] if timing is not None else None
+        if timing is not None:
+            _require(endpoint_required, 'Producer timing archive lacks the exact DevBench endpoint')
+            _require({'producer_timing.py', 'effect_witness.py', 'test_extension.py', 'inspect_extension.py',
+                      'interactive_bindings.py', 'effect_archive.py'} <= state['executorHashes'].keys(),
+                     'Producer timing archive lacks the original executor source pins')
+        capabilities = producer_timing.required_capabilities(plan, export['provider'])
+        admitted, admission_line, admitted_plan = _admit(admission, export, state, world, extents[0][1], capabilities)
         required_images = _required_modules(records, slots, admitted_plan)
-        before, cursor, native_before, nonces = _reads(slots[0], groups[0], extents[0], export, admitted, world, spec, actor)
+        before, cursor, native_before, nonces, _ = _reads(slots[0], groups[0], extents[0], export, admitted, world, spec, actor)
         mutation = _mutation(slots[1], groups[1], extents[1], state['configuration'], binding, actor,
-                             invocations, admitted_plan['bindings'][binding['id']])
-        after, _, native_after, _ = _reads(slots[2], groups[2], extents[2], export, admitted, world, spec, actor, cursor, nonces)
+                             invocations, admitted_plan['bindings'][binding['id']],
+                             timing=timing, operation_nonce=operation_nonce)
+        after, final_cursor, native_after, _, final_raw = _reads(slots[2], groups[2], extents[2], export, admitted,
+                                                                world, spec, actor, cursor, nonces,
+                                                                operation_nonce=operation_nonce)
         before_link, mutation_link = (effect_witness._link(slot) for slot in slots[:2])
         expected = {'schemaVersion': 1, 'actor': actor, 'receiptId': slots[0]['proof']['receiptId'], 'role': 'baseline', 'value': before}
         middle = {**expected, 'receiptId': slots[1]['proof']['receiptId'], 'role': 'mutation'}
         del middle['value']
         middle.update(baseline=before_link, beforeValue=before)
+        if operation_nonce is not None:
+            middle['operationNonce'] = operation_nonce
         final = {**middle, 'receiptId': slots[2]['proof']['receiptId'], 'role': 'readback', 'mutation': mutation_link}
         effect_witness.after_value(final, after)
+        if timing is not None:
+            final[producer_timing.FIELD] = producer_timing.verify(timing, final_raw, actor, operation_nonce,
+                                                                cursor, final_cursor)
         _require(all(json_equal(a, b) for a, b in zip(proofs, (expected, middle, final), strict=True)),
                  'Effect witness values or receipt pins differ from original observations')
         output.update(journalSha256=sha, observations='verified', admissionLine=admission_line, mutation=mutation,
