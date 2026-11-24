@@ -410,7 +410,7 @@ class TestExtensionTests(unittest.TestCase):
 
     def run_effect_fixture(self, session, export, *, replace_at=None, damage_baseline=False, archive=False,
                            live_probe=False, timing_capability=True, timing_override=None, mutation_return=True,
-                           mutation_timeout=False):
+                           mutation_timeout=False, replace_provider_after_baseline=False):
         actor = {'reference': '0xFF000D08', 'base': '0x000A2C91', 'loaded3D': True, 'sex': 'female'}
         incarnation = {'sessionId': 'synthetic-observer', 'loadGeneration': 2, 'runtimeHandle': 124}
         registry = {'extensions': [
@@ -440,8 +440,9 @@ class TestExtensionTests(unittest.TestCase):
             image = {'path': r'C:\Synthetic\ExampleState.dll', 'sha256': IMAGE['sha256'],
                      'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'},
                      'basis': 'unique loaded module path and stable disk image'}
-        if producer_timing:
-            pin = export['providerModule']
+        pin = export['providerModule']
+        required_modules = self.manifest['exports']['change'].get('requiredModules', ())
+        if any(required['basename'].casefold() == pin['basename'].casefold() for required in required_modules):
             image = mapped_image('C:\\Synthetic\\' + pin['basename'].casefold(), pin['sha256'])
 
         def log(kind, **data):
@@ -547,9 +548,15 @@ class TestExtensionTests(unittest.TestCase):
             return {name: mapped_image('C:\\Synthetic\\' + name, sha, ordinal=slot)
                     for slot, (name, sha) in enumerate(pins.items(), 1)}
 
+        def provider_image(*_):
+            index = session.state.get('activeScenarioStep', {}).get('index', 0)
+            if replace_provider_after_baseline and index >= 2:
+                return {**image, 'path': r'C:\Replacement\ExampleState.dll'}
+            return image
+
         with (guarded, observation, physical_fixture, patch('skyrim_autotest.runner.request', side_effect=events),
               patch.object(test_extension.native, 'alive', return_value=True),
-              patch.object(inspect_extension, '_module', return_value=image),
+              patch.object(inspect_extension, '_module', side_effect=provider_image),
               patch.object(mapped_images, 'collect', side_effect=required_images),
               patch.object(test_extension.fixture_actors, '_qualify'),
               patch.object(test_extension.fixture_actors, 'create', side_effect=spawn),
@@ -644,6 +651,15 @@ class TestExtensionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'response byte hash differs'):
             self.run_effect_fixture(self.session(*self.prepare()), export, damage_baseline=True)
         self.assertEqual(self.native_calls, [])
+
+    def test_untimed_effect_refuses_changed_observation_image_before_mutation(self):
+        export = self.effect_fixture()
+        session = self.session(*self.prepare())
+        with self.assertRaisesRegex(ValueError, 'observation provider changed after the baseline'):
+            self.run_effect_fixture(session, export, replace_provider_after_baseline=True)
+        self.assertEqual(self.native_calls, [])
+        self.assertNotIn('steps:2', session.state['testExtensionAttempts'])
+        self.assertEqual(len(self.observation_requests), 1)
 
     def test_effect_plan_refuses_mutating_a_different_declared_fixture(self):
         self.effect_fixture()

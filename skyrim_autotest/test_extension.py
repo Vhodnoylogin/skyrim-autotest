@@ -501,6 +501,16 @@ def _execute(session, step, deadline, port):
     timing = effect['spec'].get(producer_timing.FIELD) if effect is not None else None
     if proof is not None:
         evidence[effect_witness.FIELD] = proof
+        if effect['role'] == 'mutation':
+            observation = plan[f'{step_id["section"]}:{effect["readbackIndex"]}']['export']
+            pin = observation['providerModule']
+            admitted_image = current['observations'][observation['provider']]['module']
+            verified_images = evidence.get('requiredModuleImages', {}).get('before', {})
+            observed_image = verified_images.get(pin['basename'].casefold())
+            if observed_image is None:
+                observed_image = inspect_extension._module(backend, game, pin)
+            if observed_image != admitted_image or observed_image != baseline_provider['module']:
+                raise ValueError('Effect witness observation provider changed after the baseline; mutation was not dispatched')
     attempts[attempt] = {'status': 'intent', 'extension': identity, 'evidence': evidence}
     session.save()
     session.log('test-extension-intent', extension=identity, evidence=evidence)

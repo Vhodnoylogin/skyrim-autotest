@@ -216,7 +216,9 @@ The provider returns observed native reference and base forms (strings or
 integers), the integer runtime handle, and a scalar value. Game identity and
 world generation stay fixed throughout these three steps. A different reference,
 base, handle, or a changed source artifact stops verification. Invalid baseline
-evidence stops execution before the mutation.
+evidence stops execution before the mutation. The executor also rechecks the
+mapped observation provider against the baseline and the original admission
+before dispatching the mutation.
 
 Assert `evidence.effectWitness.afterValue` for an expected final state or
 `evidence.effectWitness.delta` for a numeric change. For example, an item count
