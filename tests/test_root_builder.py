@@ -79,7 +79,7 @@ class RootBuilderTests(unittest.TestCase):
         journal = self.root / 'external-runtime/run-1'
         journal.mkdir(parents=True)
         self.session = SimpleNamespace(dir=journal, state={'id': 'run-1', 'snapshots': [], 'owned': [],
-                                       'configuration': copy.deepcopy(self.config)}, saves=0)
+                                       'configuration': copy.deepcopy(self.config)}, saves=0, log=mock.Mock())
         def save():
             self.session.saves += 1
         self.session.save = save
@@ -278,7 +278,8 @@ class RootBuilderTests(unittest.TestCase):
             rb.verify_prelaunch_profile(self.session)
         proof = self.session.state['rootBuilder']['postBootProfileProof']
         self.assertEqual(proof['verification'], 'refused')
-        self.assertEqual(Path(proof['modlist']['path']).read_bytes(), (profile / 'modlist.txt').read_bytes())
+        from skyrim_autotest.managed_profile_archive import read_documents
+        self.assertEqual(read_documents(self.session.dir, 'post-boot', proof)['modlist.txt'], (profile / 'modlist.txt').read_bytes())
 
     def test_full_restore_recreates_original_empty_data_dirs_and_removes_only_owned_new_members(self):
         contract = self.prepare()

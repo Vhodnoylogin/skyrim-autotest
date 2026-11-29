@@ -41,11 +41,11 @@
     },
     {
       "id": "mo2-api-bridge",
-      "testedInstalledVersion": "2.1.0",
-      "source": "https://github.com/Vhodnoylogin/MO2-ApI-Bridge",
-      "note": "SE installation verified offline, no live Bridge qualification; retain independent per-target port/token.",
-      "seInstalledVersion": "2.3.2",
-      "seSourceCommit": "a0c76c1fd15adf0c6e2ea8a40b7630223823fed5"
+      "testedInstalledVersion": "2.3.7",
+      "source": "https://github.com/Vhodnoylogin/MO2-ApI-Bridge/releases/tag/v2.3.7",
+      "sourceCommit": "10e52bcd50c1b112465ed66f8058319c53ac59fc",
+      "testPackageSha256": "f514bb6cdf08f4f9723fc67d65ecda7da61c1f10f68fed7ab0681b0e56278a8c",
+      "note": "SE and VR service smoke verified. Use separate per-target ports and tokens. New sessions check guarded targets and retained launch evidence; staged VFS checks require the Bridge batch verification capability."
     },
     {
       "id": "steamvr",
@@ -55,15 +55,22 @@
     },
     {
       "id": "devbench",
-      "observedVersion": "1.32.0",
-      "source": "https://github.com/alandtse/devbench/releases/tag/v1.32.0",
-      "observedDllSha256": "7b105e20ac82bccce8732aef05edfe7ffeeb36a0f13fbeda3d036a9d48666188",
+      "versionMinimum": "1.39.0",
+      "observedVersion": "1.39.0",
+      "source": "https://github.com/alandtse/devbench/releases/tag/v1.39.0",
+      "sourceCommit": "294f40e5b24ff5e75cd77ebb74da0fc4e7d35262",
+      "archiveSha256": "06b1fce4103ef7cc652f2ab7ee2b92a49c34f07a4fa8dbcd315f9539a665758b",
+      "rebuild": "docs/devbench-139.md",
+      "historical132": {
+        "version": "1.32.0",
+        "observedDllSha256": "7b105e20ac82bccce8732aef05edfe7ffeeb36a0f13fbeda3d036a9d48666188",
+        "archiveSha256": "3eb37e9e6b3c5065f0f498fc0f5e1747b6cae459512b70f67aec6e42eefa9309"
+      },
       "historicalPhysicalQualification": {
         "version": "1.22.0",
         "dllSha256": "45b741aca0ce5fcb8c6459958f8c41dbbb51d364c38806bf12132217eec407cb"
       },
-      "note": "Stock1.32 observed on disk, not live-qualified. Native menu flags, metadata decoder and UTF8 compatibility candidate remains required; see docs/toolchain-refresh.md.",
-      "archiveSha256": "3eb37e9e6b3c5065f0f498fc0f5e1747b6cae459512b70f67aec6e42eefa9309"
+      "note": "Prepare the provider composition for the actual SE or VR runtime and record its own SHA-256 and capabilities. Current full-cycle native qualification is pending."
     }
   ],
   "devbenchModernSECandidate": {

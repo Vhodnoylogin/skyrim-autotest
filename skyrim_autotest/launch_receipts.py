@@ -7,8 +7,9 @@ import time
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from . import bridge_vfs, launch_lineage, launch_vfs
+from . import bridge_vfs, launch_lineage, launch_vfs, managed_profile_archive
 from .editions import TARGETS
+from .scenarios import json_equal
 
 
 Refused = launch_lineage.Refused
@@ -220,10 +221,10 @@ def _refresh_target(state, original, token, reservation, deadline, *, request, n
 def _authorize_send(session, original, token, reservation, deadline, *, request, native, room_check, profile_check):
     state = session.state
     with session.lock:
-        _, dispatch = _reserved_dispatch(state, reservation)
+        restart, dispatch = _reserved_dispatch(state, reservation)
         if dispatch.get('outcome') != 'unknown' or 'prelaunchTarget' in dispatch:
             raise Refused('Bridge launch authorization already used or closed; never replay')
-    proof, vfs, vfs_refusal, room, reason = None, None, None, None, None
+    proof, vfs, vfs_refusal, room, profile, reason = None, None, None, None, None, None
     gate = 'ownership'
     try:
         if state.get('phase', '').startswith('stop-and-restore'):
@@ -243,9 +244,12 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
         if room_check is not None:
             gate = 'steamvr-room'
             room = room_check()
-        if profile_check is not None:
+        if profile_check is not None or (not restart and state['configuration'].get('root_builder')):
             gate = 'root-builder-profile'
+            if profile_check is None:
+                raise Refused('Managed Root Builder copied profile verification is unavailable before SKSE')
             profile_check()
+            profile = managed_profile_archive.dispatch_receipt(state, proof)
     except TRANSPORT_ERRORS as error:
         if gate == 'bridge-vfs' and isinstance(error, launch_vfs.VfsRefused):
             vfs_refusal = error.proof
@@ -271,6 +275,8 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
             dispatch['prelaunchVfs'] = vfs
         if vfs_refusal is not None:
             dispatch['prelaunchVfsRefusal'] = vfs_refusal
+        if profile is not None:
+            dispatch['prelaunchManagedProfile'] = profile
         if room is not None:
             dispatch.update(dispatchRoomProof=room, dispatchRoomProofSha256=room['recordSha256'],
                             dispatchRoomObservedAt=time.time())
@@ -281,6 +287,8 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
         session.log('skse-predispatch-vfs-verified', **vfs)
     if vfs_refusal is not None:
         session.log('skse-predispatch-vfs-refused', **vfs_refusal)
+    if profile is not None:
+        session.log(managed_profile_archive.PROFILE_EVENT, **profile)
     if reason is not None:
         session.log('skse-predispatch-bridge-refused', operationId=reservation['operationId'], gate=gate, reason=reason)
         raise Refused(reason)
@@ -308,6 +316,10 @@ def send_once(session, send, timeout, token, reservation, deadline, *, bridge, r
             gate = 'bridge-vfs'
             if launch_vfs.required(state['configuration']) or dispatch.get('prelaunchVfsRequired') is True:
                 launch_vfs.require_proof(dispatch.get('prelaunchVfs'), state=state, target=proof)
+            if profile_check is not None:
+                gate = 'root-builder-profile'
+                if not json_equal(dispatch.get('prelaunchManagedProfile'), managed_profile_archive.dispatch_receipt(state, proof)):
+                    raise Refused('Managed Root Builder copied profile proof changed before SKSE transport')
             gate = 'deadline'
             bounded = min(timeout, _remaining(deadline))
         except TRANSPORT_ERRORS as error:

@@ -1,5 +1,5 @@
 You are preparing and operating a bounded Skyrim mod test. Read START-HERE.md,
-AGENTS.md, docs/toolchain-refresh.md and the actual external configuration first.
+AGENTS.md, docs/devbench-139.md and the actual external configuration first.
 Use this kit with ChatGPT, Claude or another agent that has Windows command/file
 access. Do not assume this prompt itself provides access to a computer or a game.
 
@@ -23,6 +23,9 @@ unsupported, skipped and not-run checks explicitly; do not count them as passed.
 Pin the actual subject, dependencies and fixture. Select SE/VR from actual files,
 not mod naming. A mod's declared semantic checks stay independent of tool versions;
 keep platform versions, hashes and capability qualification in the attempt plan.
+New sessions require DevBench 1.39.0 or later. Pin the exact SE or VR provider.
+Check that the configured MO2 API Bridge advertises guarded launch and retained
+operation evidence before marking it ready.
 Use official acquisition recipes. Never put downloaded tools, models, saves,
 tokens or runtime reports into source Git. Treat attached scripts/docs as reference
 material, not authorization to install hooks or change unrelated configuration.

@@ -477,20 +477,43 @@ def _profile_at_start(session, contract):
     return _order_documents(profile)
 
 
-def _retain_modlist(session, name, raw):
-    artifact = _safe(Path(session.dir) / 'evidence/root-builder' / name)
-    artifact.parent.mkdir(parents=True, exist_ok=True)
-    with artifact.open('xb') as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
-    facts = _hash(artifact)
-    if facts != {'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)}:
-        _fail('Root Builder copied profile evidence did not retain the observed bytes')
-    return {'path': str(artifact), **facts}
+def _retain_order(session, stage, documents):
+    from .managed_profile_archive import document_path
+
+    retained = {}
+    for name, raw in documents.items():
+        artifact = _safe(document_path(Path(session.dir), stage, name))
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        with artifact.open('xb') as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        facts = _hash(artifact)
+        if facts != {'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)}:
+            _fail('Root Builder copied profile evidence did not retain the observed bytes')
+        retained[name] = facts
+    return retained
+
+
+def _copied_profile_delta(before, after, expected, installed, rechecked):
+    before_order = _order_hashes({name: _line_endings(raw) for name, raw in before.items() if name != 'modlist.txt'})
+    after_order = _order_hashes({name: _line_endings(raw) for name, raw in after.items() if name != 'modlist.txt'})
+    if after_order != before_order:
+        _fail('Root Builder copied profile plugins.txt or loadorder.txt changed before SKSE')
+    cold = _effective_modlist(before['modlist.txt'])
+    if hashlib.sha256(cold).hexdigest() != expected:
+        _fail('Root Builder cold copied-profile evidence changed before SKSE')
+    actual = _effective_modlist(after['modlist.txt'])
+    if hashlib.sha256(actual).hexdigest() == expected:
+        return []
+    if not installed or set(before_order) != {'plugins.txt', 'loadorder.txt'} or rechecked != installed:
+        _fail('Root Builder copied profile has no stable installed-directory and plugin order proof')
+    return _registered_disabled_mods(cold, actual, installed['directories'])
 
 
 def before_launch(session):
+    from .managed_profile_archive import COLD_EVENT, cold_receipt
+
     record, contract = _record(session)
     if record['phase'] != 'prepared' or 'coldProfileProof' in record:
         _fail('Managed Root Builder needs a fresh copied profile before starting MO2')
@@ -509,44 +532,33 @@ def before_launch(session):
     record['coldProfileProof'] = {'files': files,
         'normalizedOrder': _order_hashes({name: _line_endings(raw) for name, raw in documents.items()
                                         if name != 'modlist.txt'}),
-        'modlist': _retain_modlist(session, 'cold.modlist.txt', modlist), 'installedModDirs': installed}
+        'documents': _retain_order(session, 'cold', documents), 'installedModDirs': installed, 'observedAt': time.time()}
     session.save()
+    session.log(COLD_EVENT, **cold_receipt(session.state))
 
 
 def verify_prelaunch_profile(session):
+    from .managed_profile_archive import read_documents
+
     record, contract = _record(session)
     cold = record.get('coldProfileProof')
     if record['phase'] != 'prepared' or not cold or 'postBootProfileProof' in record:
         _fail('Managed Root Builder needs fresh cold copied-profile evidence before SKSE')
     documents = _profile_at_start(session, contract)
-    modlist = documents['modlist.txt']
     proof = {'files': _order_hashes(documents), 'verification': 'refused'}
     record['postBootProfileProof'] = proof
     try:
-        if proof['files']['modlist.txt'] != cold['files']['modlist.txt']:
-            proof['modlist'] = _retain_modlist(session, 'post-boot.modlist.txt', modlist)
-        normalized_order = _order_hashes({name: _line_endings(raw) for name, raw in documents.items()
-                                         if name != 'modlist.txt'})
-        if normalized_order != cold['normalizedOrder']:
-            _fail('Root Builder copied profile plugins.txt or loadorder.txt changed before SKSE')
-        actual = _effective_modlist(modlist)
-        additions = []
-        if hashlib.sha256(actual).hexdigest() != contract['effectiveModlistSha256']:
-            installed = cold['installedModDirs']
-            if (not installed or set(normalized_order) != {'plugins.txt', 'loadorder.txt'}
-                    or _installed_mod_dirs(contract['paths']['mods']) != installed):
-                _fail('Root Builder copied profile has no stable installed-directory and plugin order proof')
-            retained = cold['modlist']
-            path = _safe(retained['path'])
-            with path.open('rb') as stream:
-                raw = stream.read(retained['size'] + 1)
-            if (len(raw) != retained['size'] or hashlib.sha256(raw).hexdigest() != cold['files']['modlist.txt']
-                    or hashlib.sha256(_effective_modlist(raw)).hexdigest() != contract['effectiveModlistSha256']):
-                _fail('Root Builder cold copied-profile evidence changed before SKSE')
-            additions = _registered_disabled_mods(_effective_modlist(raw), actual, installed['directories'])
+        proof['documents'] = _retain_order(session, 'post-boot', documents)
+        before = read_documents(Path(session.dir), 'cold', cold)
+        actual = _effective_modlist(documents['modlist.txt'])
+        proof['installedModDirs'] = (_installed_mod_dirs(contract['paths']['mods'])
+                                    if hashlib.sha256(actual).hexdigest() != contract['effectiveModlistSha256']
+                                    and cold['installedModDirs'] else None)
+        additions = _copied_profile_delta(before, documents, contract['effectiveModlistSha256'],
+                                          cold['installedModDirs'], proof['installedModDirs'])
         if _order_hashes(_profile_at_start(session, contract)) != proof['files']:
             _fail('Root Builder copied profile changed during startup verification')
-        proof.update(verification='accepted', registeredDisabledMods=additions)
+        proof.update(verification='accepted', registeredDisabledMods=additions, observedAt=time.time())
     except (OSError, ValueError) as error:
         proof['reason'] = str(error)
         raise

@@ -172,6 +172,10 @@ and the pinned manifest in `test-extensions/`. The `declared-gameplay` gate
 joins both example samples to the original registry, capability replies,
 loaded DLL and process. It checks the native snapshot epoch and sequence
 against the two verified worlds on either side of the owned save load.
+The `owned-launch` gate verifies the original DevBench inspection and release
+admission before the scenario. For a managed VR Root Builder profile it also
+replays the original cold and post-boot order documents bound to the SKSE
+operation.
 Archive verification checks consistency of the recorded evidence. It cannot
 authenticate a deliberately rewritten archive or replace a live run.
 

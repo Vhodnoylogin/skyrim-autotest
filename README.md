@@ -7,8 +7,9 @@ before selecting its provider/startup contracts. It is not a newly qualified VR
 platform. Earlier version entries below describe their historical scoped builds.
 The [combined DevBench SE recipe](docs/devbench-136-se-combined.md) prepares the
 common native provider for inventory, persistent NPC fixtures and hit evidence.
-Use the [DevBench 1.39 candidate recipe](docs/devbench-139.md) for new SE and VR
-host preparations based on the pinned 1.39.0 release.
+New SE and VR sessions require DevBench 1.39.0 or later. Use the
+[DevBench 1.39 candidate recipe](docs/devbench-139.md) to prepare the matching
+provider. Pin the actual DLL and verify the capabilities in your scenario.
 The [cold VR startup recipe](docs/vr-startup.md) describes the owned SteamVR
 Room Setup admission, runtime pins and recovery evidence.
 The [per-run review](docs/run-review.md) records executor behavior and highlights
@@ -129,16 +130,16 @@ For NIF/TRI geometry and morph evidence, use the separately installed
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.3.7-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.4.0.dev0-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
 For the flat game use `init --edition se --directory C:/TestBench/se`; the
 default is `--edition vr`. Separate game targets need separate MO2/config/runtime
 directories and Bridge ports. SE skips OpenVR acquisition/configuration and the
-emulator. Follow [qualified SE setup](docs/se-qualified.md) before running SE:
-the21-step smoke applies to the exact documented installation and provider.
-Borrowed-profile, Root Builder and New Game UI paths remain explicitly unsupported.
+emulator. Follow [executor qualification](docs/executor-qualification.md)
+to prepare a current SE or VR configuration. For the frozen 0.3.7 build and
+its 21-step smoke, see the [historical SE setup](docs/se-qualified.md).
 
 Alternatively extract the portable ZIP and run its `run.py` by absolute path,
 from any working directory. A Python interpreter must be installed; third-party
@@ -157,7 +158,7 @@ SHA-256 of each `.ess` and `.skse` using your file tools, put their common stem 
 hashes in the scenario, and point `fixture_dir` to their external directory.
 
 The following physical-input installation applies to **VR**; SE uses the separate
-path and boundaries described above and in docs/toolchain-refresh.md.
+path in [executor qualification](docs/executor-qualification.md).
 
 Install licensed Skyrim VR 1.4.15, SKSEVR 2.0.12, MO2, Root Builder and DevBench.
 Install MO2 API Bridge and register the SKSE loader in MO2 with the executable

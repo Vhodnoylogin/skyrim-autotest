@@ -8,7 +8,7 @@ import zipfile
 import unittest
 from unittest import mock
 
-from skyrim_autotest import config, native, root_builder as rb, runner
+from skyrim_autotest import config, managed_profile_archive as managed, native, root_builder as rb, runner
 if __package__:
     from . import test_root_builder as fixtures
 else:
@@ -270,22 +270,31 @@ class RootBuilderRunnerTests(unittest.TestCase):
             session.state['owned'].append({'role': 'game', 'identity': game})
             session.state['game'] = game
             return game
+        def record_launch(current, reply, bridge, manager, *, native):
+            target = current.state['vrSkseDispatch']['prelaunchTarget']
+            loader = {'pid': reply['pid'], 'birth': reply['process']['creationTime'], 'path': reply['process']['path']}
+            current.state['launchLineage'] = {'key': reply['key'], 'loader': loader,
+                'operation': {key: reply[key] for key in ('callerRunId', 'operationId', 'operationRecordId')}}
+            current.log('launch-lineage-recorded', key=reply['key'], loader=loader, context=target['context'])
         def request(port, route, body=None, **kwargs):
             calls.append((port, route, copy.deepcopy(body)))
             if route == 'ping': return copy.deepcopy(ping)
             if route == 'session': return copy.deepcopy(identity)
             if route == 'run':
                 runtime_file.write_text(json.dumps({'port': 17777}))
-                fresh = session.state['launchIntents']['game']['at'] + .5
+                fresh = runner.time.time()
                 os.utime(runtime_file, (fresh, fresh))
-                return copy.deepcopy(receipt)
+                result = {**receipt, 'op': 'run', 'binary': 'SKSE', 'callerRunId': body['callerRunId'],
+                          'operationId': body['operationId'], 'operationRecordId': 'boot-1:' + 'a' * 32}
+                result['process']['evidence'] = 'startApplicationHandle'
+                return copy.deepcopy(result)
             if route == 'api/health':
                 return {'ok': True, 'pid': 13, 'port': 17777, 'exe': 'SkyrimVR.exe', 'vr': True,
                         'frame': next(frames)}
             raise AssertionError('Unexpected transport route: ' + route)
         def dispatch(send, game_directory, *, correlation, verify_payload):
             verify_payload()
-            at = runner.time.time() - 1
+            at = runner.time.time()
             state = session.state
             state['launchIntents']['game'] = {'at': at, 'directory': str(game_directory)}
             state['vrSkseDispatch'] = {'at': at, 'outcome': 'unknown', 'correlation': correlation,
@@ -303,7 +312,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
                    mock.patch.object(runner, 'request', side_effect=request),
                    mock.patch('skyrim_autotest.vr_startup.require_configuration'),
                    mock.patch('skyrim_autotest.vr_startup.Admission', return_value=admission),
-                   mock.patch('skyrim_autotest.launch_lineage.record'),
+                   mock.patch('skyrim_autotest.launch_lineage.record', side_effect=record_launch),
                    mock.patch('skyrim_autotest.launch_lineage.observe', side_effect=observe),
                    mock.patch('skyrim_autotest.editions.runtime_candidates', return_value=[runtime_file]),
                    mock.patch.object(runner.time, 'sleep')]
@@ -339,10 +348,38 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.assertEqual(proof['verification'], 'accepted')
         self.assertEqual(proof['registeredDisabledMods'], [selected])
         self.assertNotEqual(proof['files'], session.state['rootBuilder']['coldProfileProof']['files'])
+        archived = managed.verify_archive(session.dir, session.state)
+        self.assertEqual(archived['operationId'], launch['operationId'])
+        self.assertEqual(archived['registeredDisabledMods'], [selected])
+        self.assertEqual(archived['postBootFiles'], proof['files'])
         self.assertEqual(receipt['identity'], {'pid': 12, 'birth': 101, 'path': str(config.P.game / 'sksevr_loader.exe')})
         self.assertIsNone(native.identity(12))
         self.assertEqual(session.state['game']['pid'], 13)
         session.wait_task_queue.assert_called_once_with()
+
+        archive_document = managed.document_path(session.dir, 'post-boot', 'plugins.txt')
+        original = archive_document.read_bytes()
+        archive_document.write_bytes(b'X' * len(original))
+        with self.assertRaisesRegex(ValueError, 'document changed'):
+            managed.verify_archive(session.dir, session.state)
+        archive_document.write_bytes(original)
+
+        journal = session.dir / 'steps.jsonl'
+        original = journal.read_bytes()
+        lines = original.splitlines(keepends=True)
+        extra = next(row for row in lines if managed.PROFILE_EVENT.encode() in row)
+        journal.write_bytes(original + extra)
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            managed.verify_archive(session.dir, session.state)
+        journal.write_bytes(original.replace(extra, b''))
+        with self.assertRaisesRegex(ValueError, 'missing or out of order'):
+            managed.verify_archive(session.dir, session.state)
+        journal.write_bytes(original)
+
+        dispatch = session.state['vrSkseDispatch']
+        dispatch['prelaunchManagedProfile']['operationId'] = 'autotest-' + 'b' * 32
+        with self.assertRaisesRegex(ValueError, 'differs from its dispatch'):
+            managed.verify_archive(session.dir, session.state)
 
     def test_foreign_or_missing_bridge_session_identity_refuses_launch_before_run(self):
         changes = [{'mo2Pid': 999}, {'profilesPath': str(self.root / 'foreign-profiles')},

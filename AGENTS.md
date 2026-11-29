@@ -6,7 +6,7 @@ for ordinary reversible launches within that scope. New fixture setup and mod
 installation must remain within the owner's requested scope.
 
 Choose `game_edition` explicitly for new configurations; absent means legacy VR.
-Read docs/toolchain-refresh.md and agent-kit/PROMPT.txt. Use review-plan to challenge
+Read docs/devbench-139.md and agent-kit/PROMPT.txt. Use review-plan to challenge
 the case inventory, relevance weights, core behavior, severe data-loss risks and
 actual-result oracles. Report planned declared-case coverage separately from
 executed coverage; never infer whole-mod coverage from a test or assertion count.
@@ -21,8 +21,9 @@ Never create another root or directly invoke run to bypass Polygon admission.
 SE uses no VR adapter and does not support unqualified Root Builder/borrowed-profile
 paths. The explicit0.3.9 se_new_game_ui candidate requires the separately reviewed
 qualification described in docs/se-session-lifecycle.md; it is not the tested
-default baseline. A stock1.32 version string does not prove native menu flags,
-safe Papyrus metadata, physics/contact data or a capture provider are available.
+default baseline. New sessions require DevBench 1.39.0 or later, a pinned build
+for the exact game and the native capabilities declared by the scenario.
+Check the Bridge's guarded launch and retained operation capabilities.
 For the exact0.3.7 SE smoke configuration read docs/se-qualified.md. The generated
 SE template alone does not stage the winning DevBench configuration. Preserve
 its other settings, stage the pinned alwaysActive:true copy through the ordinary

@@ -18,17 +18,15 @@ not Skyrim, MO2, SKSE, DevBench, drivers, models or private saves.
    profiles, tokens, Bridge ports and runtime directories for different games.
    SE never builds/installs a VR driver. Both targets use the same exclusive
    session barrier and refuse existing games/VR sessions.
-3. Read `docs/toolchain-refresh.md`. Stock DevBench1.32 is not a drop-in readiness
-   provider: the narrow compatibility candidate must be built/qualified separately.
-   Acquisition recipes and known hashes are in `dependencies.json`.
-   SkyrimSE1.7.104 requires the separate modern SDK/provider candidate described
-   in `docs/devbench-modern-se.md`. An old VR SDK DLL or the upstream version
-   string alone does not establish this target. Build/qualify the exact provider;
-   do not substitute an incompatible prebuilt library.
-   For the tested0.3.7 SE configuration, also read `docs/se-qualified.md`: the
-   generated template does not supply the pinned DevBench `alwaysActive:true`
-   file required by that successful smoke. Stage a copy of the effective provider
-   configuration and preserve all other settings; verify actual native readback.
+3. Use DevBench 1.39.0 or later and consult `docs/devbench-139.md` for the
+   pinned compositions. Choose the DLL that matches the actual Skyrim
+   executable and the requested native capabilities. Bind its actual SHA-256.
+   MO2 API Bridge must advertise guarded launch targets and retained operation
+   evidence. See `dependencies.json` for the separate acquisition references
+   and `docs/executor-qualification.md` for the native acceptance status.
+   Where the configuration requires DevBench `alwaysActive:true`, stage a copy
+   of the effective settings with the other settings preserved and verify
+   actual native readback.
    If VR uses Root Builder, read `docs/root-builder.md`: opt into the audited
    cold-owned lifecycle with exact source bundle/cache pins. A loader missing
    before autobuild is different from a missing source bundle. Never deploy it

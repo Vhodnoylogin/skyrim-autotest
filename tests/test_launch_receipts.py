@@ -138,6 +138,18 @@ class BridgeReceiptTests(unittest.TestCase):
             self.send_once(send)
         send.assert_called_once()
 
+    def test_managed_cold_vr_dispatch_refuses_without_the_profile_verifier(self):
+        state = self.session.state
+        state['configuration'].update(game_edition='vr', root_builder={'mode': 'copy-5.1.1'})
+        state['vrSkseDispatch'] = state.pop('seSkseDispatch')
+        self.bridge['ping']['game'] = 'SkyrimVR'
+        send = Mock()
+        with self.assertRaisesRegex(receipts.Refused, 'copied profile verification is unavailable'):
+            self.send_once(send)
+        send.assert_not_called()
+        self.assertEqual(state['vrSkseDispatch']['outcome'], 'not-sent')
+        self.assertEqual(state['vrSkseDispatch']['predispatchRefusal'], 'root-builder-profile')
+
     def test_fresh_context_drift_is_not_sent(self):
         read = self.get
 

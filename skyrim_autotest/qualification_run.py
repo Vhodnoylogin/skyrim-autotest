@@ -385,7 +385,18 @@ def verify(directory, edition):
     if any(key in state or key in result for key in ('dispatchInputs', 'qualificationProfileInputs')):
         check('dispatch-inputs', lambda: run_inputs.verify_record(state, result))
     check('run-lifecycle', lambda: _lifecycle(state, result, review, edition))
-    check('owned-launch', lambda: _launch(state, edition))
+    def check_launch():
+        from .qualification_devbench import verify as verify_devbench_release
+
+        evidence = _launch(state, edition)
+        evidence['devbenchRelease'] = verify_devbench_release(directory, state, edition)
+        if edition == 'vr' and state['configuration'].get('root_builder'):
+            from .managed_profile_archive import verify_archive
+
+            evidence['managedRootBuilderProfile'] = verify_archive(directory, state)
+        return evidence
+
+    launch = check('owned-launch', check_launch)
     vfs = None
     if state['configuration'].get('vfs_pins') or 'plugin_order_pins' in state['configuration']:
         from .vfs_compare import verify_sample
@@ -394,6 +405,11 @@ def verify(directory, edition):
             sample, _ = verify_sample(directory, 0)
             _require(sample['stateSha256'] == state_hash and 'lineage' in sample['sourceLines'],
                      'Original VFS proof does not match the qualified launch state and lineage')
+            if launch is not None:
+                for key in ('devbenchRelease', 'managedRootBuilderProfile'):
+                    if key in launch:
+                        _require(launch[key]['journalSha256'] == sample['journalSha256'],
+                                 'Owned launch and prelaunch VFS evidence use different journal bytes')
             return sample
 
         vfs = check('prelaunch-vfs', check_vfs)

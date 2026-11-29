@@ -1,5 +1,10 @@
 # SE and VR toolchain review (2026-10-25)
 
+Current Autotest sessions require DevBench 1.39.0 or later. Use the
+[current provider recipe](devbench-139.md) for SE or VR and the
+[executor qualification procedure](executor-qualification.md) for the exact
+new configuration. The review below records the historical 0.3.7 setup.
+
 SE update2026-10-26: the exact0.3.7 configuration completed a21-step native
 smoke including world loading, selected typed calls, actual movement, stock
 inventory open/close and verified restoration. Read [qualified SE setup](se-qualified.md)

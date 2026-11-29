@@ -25,14 +25,15 @@ Review the combined `vfsPlan` in config-check. Use `compare-vfs` on two retained
 run directories to review sampled physical winners and hashes. Keep gameplay
 assertions about activated records or rendered geometry separate from that proof.
 
-For either Skyrim SE or VR, read docs/toolchain-refresh.md and the distributed
+For either Skyrim SE or VR, read docs/devbench-139.md and the distributed
 agent-kit/PROMPT.txt. Select the target explicitly (`init --edition se|vr`), keep
 independent configurations and never install VR runtime resources for SE. Use
 review-plan to critique relevant behavior and weighted planned coverage; technical
 startup assertions and unavailable checks do not count as exercised mod behavior.
-Stock DevBench1.32 needs the narrow native compatibility candidate for this
-executor's menu-readiness contract. New target/provider combinations need actual
-live qualification; offline tests alone do not prove them ready.
+New sessions require DevBench 1.39.0 or later, the exact target DLL and the
+capabilities declared by the scenario. MO2 API Bridge must advertise guarded
+launch targets and retained operation evidence. New target/provider combinations
+need their own native qualification.
 
 For headset-assisted voice delivery read docs/assisted-voice.md. Use the host's
 supported heartbeat plus skyrim_autotest.voice_inbox, an exact operator thread and
