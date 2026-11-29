@@ -1,9 +1,11 @@
 """Operator-only, single-start candidate qualification under the shared barrier."""
 from __future__ import annotations
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import time
@@ -385,6 +387,14 @@ class Qualifications:
         from skyrim_autotest.scenarios import validate
         if Path(runner.__file__).resolve() != Path(plan['executor']) / 'skyrim_autotest/runner.py':
             raise ValueError('Wrong candidate module imported')
+        try:
+            launch_receipts = importlib.import_module('skyrim_autotest.launch_receipts')
+        except ModuleNotFoundError as error:
+            if error.name != 'skyrim_autotest.launch_receipts':
+                raise
+            dispatch_not_sent = ValueError
+        else:
+            dispatch_not_sent = getattr(launch_receipts, 'DispatchNotSent', ValueError)
         validate(plan['scenario'])
         runner.configure(load(folder / 'config.json'))
         m.write(folder / 'worker.json', {'identity': runner.native.identity(os.getpid())})
@@ -398,17 +408,22 @@ class Qualifications:
         def guarded_request(port, route, *args, **kwargs):
             nonlocal starts
             if route == 'run':
-                if starts or time.time() >= row['expires']:
-                    raise ValueError('Qualification launch budget exhausted')
-                with self.connect() as con:
-                    con.execute('BEGIN IMMEDIATE')
-                    self.qualification_guard(con, identity)
-                    claim = con.execute('SELECT status,expires FROM qualifications WHERE id=?', (identity,)).fetchone()
-                    if (claim is None or claim['status'] != 'running' or claim['expires'] != row['expires']
-                            or time.time() >= row['expires']):
-                        raise ValueError('Qualification claim changed or deadline elapsed before the SKSE request')
-                    m.write(folder / 'launch-intent.json', {'at': time.time(), 'maximumActualGameStarts': 1})
-                    starts += 1
+                try:
+                    if starts or time.time() >= row['expires']:
+                        raise ValueError('Qualification launch budget exhausted')
+                    with self.connect() as con:
+                        con.execute('BEGIN IMMEDIATE')
+                        self.qualification_guard(con, identity)
+                        claim = con.execute('SELECT status,expires FROM qualifications WHERE id=?', (identity,)).fetchone()
+                        if (claim is None or claim['status'] != 'running' or claim['expires'] != row['expires']
+                                or time.time() >= row['expires']):
+                            raise ValueError('Qualification claim changed or deadline elapsed before the SKSE request')
+                        m.write(folder / 'launch-intent.json', {'at': time.time(), 'maximumActualGameStarts': 1})
+                except (ValueError, OSError, sqlite3.Error) as error:
+                    if dispatch_not_sent is ValueError:
+                        raise
+                    raise dispatch_not_sent(str(error)) from error
+                starts += 1
             return original_request(port, route, *args, **kwargs)
         runner.request = guarded_request
         with self.connect() as con:

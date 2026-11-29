@@ -28,7 +28,11 @@ def configure(config):
  global C
  C=config
  P.mo2_ini=Path(config['ini'])
-def request(*args,**kwargs): return {}
+def request(port,route,*args,**kwargs):
+ if route=='run' and C.get('offlineWireMarker'):
+  Path(C['offlineWireMarker']).write_text('transport entered')
+  if C.get('offlineWireError'): raise ValueError('Offline failure after transport entry')
+ return {}
 def recover(): pass
 def run(profile,scenario_file,**kwargs):
  scenario=json.loads(Path(scenario_file).read_text())
@@ -36,7 +40,16 @@ def run(profile,scenario_file,**kwargs):
   import sqlite3
   with sqlite3.connect(scenario['offlineLateHold']) as con:
    con.execute("INSERT INTO pipeline_holds VALUES('foreign-hold','Offline late hold')")
- request(1,'run')
+ if scenario.get('offlineExpireBeforeRequest'):
+  import qualification
+  qualification.time=SimpleNamespace(time=lambda:1e12)
+ try:
+  request(1,'run')
+ except Exception as error:
+  if C.get('offlineDispatchError'):
+   exception_type=type(error)
+   Path(C['offlineDispatchError']).write_text(exception_type.__module__+'.'+exception_type.__name__)
+  raise
  if scenario.get('secondLaunch'): request(1,'run')
  run=Path(C['runtime'])/'runs'/'offline'
  run.mkdir(parents=True)
@@ -127,6 +140,38 @@ class QualificationTests(unittest.TestCase):
                       (folder / 'executor.log').read_text(encoding='utf-8'))
         self.assertEqual({row['id'] for row in self.p.pipeline_status()['holds']},
                          {'foreign-hold', 'qualification-candidate-one'})
+
+    def typed_dispatch_fixture(self, *, transport_error=False):
+        path = self.candidate / 'skyrim_autotest/launch_receipts.py'
+        path.write_text('class DispatchNotSent(RuntimeError): pass\n', encoding='utf-8')
+        marker = self.root / 'wire-post.txt'
+        observed = self.root / 'request-error.txt'
+        self.config.update(offlineWireMarker=str(marker), offlineWireError=transport_error,
+                           offlineDispatchError=str(observed))
+        m.write(self.root / 'config.json', self.config)
+        return marker, observed
+
+    def test_expired_lease_is_typed_before_transport_entry(self):
+        marker, observed = self.typed_dispatch_fixture()
+        self.scenario['offlineExpireBeforeRequest'] = True
+        m.write(self.root / 'scenario.json', self.scenario)
+        self.register()
+        self.p.qualification_run('candidate-one')
+        folder = self.p.local / 'qualifications/candidate-one'
+        self.assertFalse(marker.exists())
+        self.assertFalse((folder / 'launch-intent.json').exists())
+        self.assertEqual(observed.read_text(encoding='utf-8'), 'skyrim_autotest.launch_receipts.DispatchNotSent')
+        self.assertIn('Qualification launch budget exhausted', (folder / 'executor.log').read_text(encoding='utf-8'))
+
+    def test_error_from_original_transport_is_not_typed_as_unsent(self):
+        marker, observed = self.typed_dispatch_fixture(transport_error=True)
+        self.register()
+        self.p.qualification_run('candidate-one')
+        folder = self.p.local / 'qualifications/candidate-one'
+        self.assertEqual(marker.read_text(encoding='utf-8'), 'transport entered')
+        self.assertTrue((folder / 'launch-intent.json').exists())
+        self.assertEqual(observed.read_text(encoding='utf-8'), 'builtins.ValueError')
+        self.assertIn('Offline failure after transport entry', (folder / 'executor.log').read_text(encoding='utf-8'))
 
     def test_registration_binds_the_exact_order_bytes_it_parsed(self):
         original_digest = m.digest
