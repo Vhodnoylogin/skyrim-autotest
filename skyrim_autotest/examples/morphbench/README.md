@@ -4,7 +4,9 @@ Use `morphbench.offline/1` to attach file-based NIF/TRI observations to an Autot
 
 ## Set up the external tool
 
-Use Python 3.11+ for the companion and a separate clean Windows x64 copy of Morphbench. The verified combination is [Application 0.8.9](https://github.com/Vhodnoylogin/morphbench/releases/tag/v0.8.9) and [Launcher v3](https://github.com/Vhodnoylogin/morphbench/releases/tag/launcher-v3). Follow [Morphbench installation](https://github.com/Vhodnoylogin/morphbench/blob/v0.8.9/src/main/docs/install-layout.md) and initialize its default settings in that copy. Leave `pynifly` and `addonDirectory` empty in `app/morphbench.json`. The companion requires the structured deployment with its original app and runtime manifests, bundled Python and PyNifly, and no local add-ons or unlisted files. The runtime is obtained separately.
+Use Python 3.11+ for the companion and a separate clean Windows x64 copy of Morphbench. The verified public combination is [Application 0.8.8](https://github.com/Vhodnoylogin/morphbench/releases/tag/v0.8.8) and [Launcher v3](https://github.com/Vhodnoylogin/morphbench/releases/tag/launcher-v3). A locally staged Application 0.8.9 also passed the same checks. Use the public 0.8.8 archive for new installations.
+
+Follow [Morphbench installation](https://github.com/Vhodnoylogin/morphbench/blob/v0.8.8/src/main/docs/install-layout.md) and initialize its default settings in that copy. Leave `pynifly` and `addonDirectory` empty in `app/morphbench.json`. The companion requires the structured deployment with its original app and runtime manifests, bundled Python and PyNifly, and no local add-ons or unlisted files. The runtime is obtained separately.
 
 From an unpacked Autotest release, save a pin for the approved installation. Reapprove the manifests and settings when upgrading Morphbench.
 
