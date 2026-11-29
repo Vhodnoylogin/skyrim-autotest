@@ -114,7 +114,9 @@ def check_files(configuration, proof):
         except (OSError, RuntimeError, ValueError) as error:
             raise ValueError('SteamVR preflight: ' + str(error)) from error
         driver = runner.verified_driver_build(configuration['runtime'])
-        receipt.update(steamVrImages=len(custody['imageSha256']), fileAdapterSha256=driver['dllSha256'])
+        runner.stock_driver_archive(configuration['runtime'])
+        receipt.update(steamVrImages=len(custody['imageSha256']), fileAdapterSha256=driver['dllSha256'],
+                       stockDriverArchiveSha256=runner.DRIVER_ZIP_HASH)
     return receipt
 
 

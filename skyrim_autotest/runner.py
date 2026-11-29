@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import copy
 import hashlib
+import io
 import json
 import math
 import os
@@ -38,6 +39,7 @@ from . import native
 DRIVER_URL = 'https://raw.githubusercontent.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/dedb8ab33fc46b25ecee191f882951c064422505/null%20driver.zip'
 DRIVER_ZIP_HASH = '4a4015b710e0b764f4d61ad642e3e3dbba59e5100749e43e7853e1f4e6fe41bd'
 DRIVER_DLL_HASH = '798a148e3579bb790070d1800b0c753d814acdf46c010984f6c81969fd71b939'
+DRIVER_ARCHIVE_LIMIT = 64 * 1024 * 1024
 VR_NAMES = {'vrserver.exe', 'vrmonitor.exe', 'vrcompositor.exe', 'vrstartup.exe',
             'vrdashboard.exe', 'vrwebhelper.exe', 'vrprismhost.exe'}
 VR_ACTIVE_NAMES = VR_NAMES | {'steamvr_room_setup.exe'}
@@ -154,6 +156,32 @@ def verified_driver_build(runtime=None):
     if manifest.get('protocolVersion') != 2 or sha(here / 'driver_protocol_v2.h') != manifest.get('protocolV2Sha256'):
         raise Blocked('External driver adapter protocol mismatch; run build-driver')
     return manifest
+
+
+def stock_driver_archive(runtime=None, *, download=False):
+    """Read the exact upstream VR driver resources, with optional cache fill."""
+    path = (ROOT if runtime is None else Path(runtime)) / 'dependencies/driver-dedb8ab.zip'
+    acquire = download and not path.exists()
+    if acquire:
+        with urllib.request.urlopen(DRIVER_URL, timeout=30) as stream:
+            raw = stream.read(DRIVER_ARCHIVE_LIMIT + 1)
+    else:
+        try:
+            with path.open('rb') as stream:
+                raw = stream.read(DRIVER_ARCHIVE_LIMIT + 1)
+        except FileNotFoundError as error:
+            raise Blocked('Pinned stock VR driver archive is not prepared: ' + str(path)) from error
+    if len(raw) > DRIVER_ARCHIVE_LIMIT or hashlib.sha256(raw).hexdigest() != DRIVER_ZIP_HASH:
+        raise Blocked('Pinned driver archive hash mismatch or archive exceeds its size bound: ' + str(path))
+    if acquire:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+        try:
+            temporary.write_bytes(raw)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return raw
 
 
 def request(port, route, body=None, token=None, timeout=12):
@@ -927,6 +955,7 @@ class Session:
         from .editions import target
         vr = target(P.snapshot())['edition'] == 'vr'
         manifest = verified_driver_build() if vr and self.state['driverBackend'] == 'file' else None
+        driver_archive = stock_driver_archive(download='qualificationDriverArchiveSha256' not in self.state) if vr else None
         self.phase('snapshot', 180)
         info = self.state['preflight']
         source_profile = P.profiles / info['profile']
@@ -969,16 +998,6 @@ class Session:
         if info.get('rootBuilderPassive'):
             from . import root_builder_passive
             root_builder_passive.before_setup_writes(self, info['rootBuilderPassive'])
-        dep = ROOT / 'dependencies/driver-dedb8ab.zip'
-        if vr and not dep.exists():
-            dep.parent.mkdir(parents=True, exist_ok=True)
-            with urllib.request.urlopen(DRIVER_URL, timeout=30) as response:
-                data = response.read(64 * 1024 * 1024 + 1)
-            if len(data) > 64 * 1024 * 1024:
-                raise Blocked('Driver archive exceeds the bounded download size')
-            dep.write_bytes(data)
-        if vr and sha(dep) != DRIVER_ZIP_HASH:
-            raise Blocked('Pinned driver archive hash mismatch')
         # Snapshot any Root Builder target including targets from disabled OCU.
         targets = {P.game / 'openvr_api.dll'} if vr and not info.get('rootBuilder') else set()
         for mod in ([] if info.get('rootBuilder') or info.get('rootBuilderPassive') else P.mods.iterdir()):
@@ -1130,7 +1149,7 @@ class Session:
         # Disable autobuild's redirect case: registered SKSE is already game-root based.
         self.write(P.game / 'openvr_api.dll',
                    checked_payload(info['stockOpenVR'], info['stockOpenVRHash'], 'Stock OpenVR hash mismatch'))
-        with zipfile.ZipFile(dep) as archive:
+        with zipfile.ZipFile(io.BytesIO(driver_archive)) as archive:
             binary = archive.read('null/bin/win64/driver_null.dll')
             if hashlib.sha256(binary).hexdigest() != DRIVER_DLL_HASH:
                 raise Blocked('Pinned driver DLL hash mismatch')
@@ -1171,7 +1190,8 @@ class Session:
         for name, xyz in [('headset', '0 1.65 0'), ('controller1', '-0.3 1.2 -0.35'), ('controller2', '0.3 1.2 -0.35')]:
             self.write(actions / f'{name}_position_changes.txt', xyz)
             self.write(actions / f'{name}_rotation_changes.txt', '0 0 0')
-        self.log('configured', driverHash=DRIVER_DLL_HASH, stockOpenVRHash=info['stockOpenVRHash'], profile=profile_name)
+        self.log('configured', driverHash=DRIVER_DLL_HASH, stockDriverArchiveSha256=DRIVER_ZIP_HASH,
+                 stockOpenVRHash=info['stockOpenVRHash'], profile=profile_name)
 
     def verify_prepared_inputs(self):
         configuration = self.state['configuration']
@@ -2286,6 +2306,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         qualification_plan(P.snapshot(), scenario, extension_plan)
         if selected['edition'] == 'vr':
             verified_driver_build()
+            stock_driver_archive()
     admission.stage = 'startup_policy'
     if selected['edition'] == 'vr':
         from .vr_startup import require_configuration
@@ -2336,6 +2357,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             state['dispatchInputs'] = run_inputs.recorded(observed, expected)
         if expected_profile:
             state['qualificationProfileInputs'] = approved_profile
+        if qualifying and selected['edition'] == 'vr':
+            state['qualificationDriverArchiveSha256'] = DRIVER_ZIP_HASH
         state['driverBackend'] = driver_backend
         state['inputBackend'] = input_backend
         if order:

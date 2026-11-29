@@ -390,6 +390,12 @@ def verify(directory, edition):
 
         evidence = _launch(state, edition)
         evidence['devbenchRelease'] = verify_devbench_release(directory, state, edition)
+        if edition == 'vr':
+            from .runner import DRIVER_ZIP_HASH
+
+            _require(state.get('qualificationDriverArchiveSha256') == DRIVER_ZIP_HASH,
+                     'VR qualification lacks the verified stock driver archive pin')
+            evidence['stockDriverArchiveSha256'] = DRIVER_ZIP_HASH
         if edition == 'vr' and state['configuration'].get('root_builder'):
             from .managed_profile_archive import verify_archive
 

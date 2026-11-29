@@ -90,6 +90,11 @@ def _scope(paths, state):
         raise ValueError('Original save inventory is outside the declared MO2 profile scope')
     if original is not None:
         save_protection._profile_name(original.parent.name)
+    persisted = info.get('originalSelectedProfile')
+    if persisted is not None:
+        selected = profiles / save_protection._profile_name(persisted) / 'saves'
+        if original != (None if selected == source else selected):
+            raise ValueError('Original save inventory does not match the persisted MO2 profile at preflight')
     if info.get('originalBridgeProfile') is not None:
         bridge = profiles / save_protection._profile_name(info['originalBridgeProfile']) / 'saves'
         if (source if original is None else original) != bridge:

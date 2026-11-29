@@ -10,6 +10,7 @@ from unittest.mock import patch
 from tools import qualify_release as release
 from skyrim_autotest import run_inputs
 from skyrim_autotest.qualification_inputs import profile_input_sha256
+from skyrim_autotest.runner import DRIVER_ZIP_HASH
 
 
 CATALOGUE = '1' * 64
@@ -36,6 +37,9 @@ class ReleaseQualificationTests(unittest.TestCase):
                        'sourceHashes': hashes, 'moduleSha256': module_hashes}
             state = {'order': {'id': attempt}, 'preflight': {'profile': edition},
                      'profileOrderInputs': {'sourceProfile': str(source), 'files': hashes}}
+            driver = {'stockDriverArchiveSha256': DRIVER_ZIP_HASH} if edition == 'vr' else {}
+            if driver:
+                state['qualificationDriverArchiveSha256'] = DRIVER_ZIP_HASH
             (run / 'state.json').write_text(json.dumps(state), encoding='utf-8')
             pins = {'schemaVersion': 1, 'configurationSha256': '9' * 64, 'scenarioPlanSha256': 'a' * 64,
                     'scenarioBytesSha256': 'b' * 64, 'executorSourceSha256': CATALOGUE,
@@ -44,6 +48,7 @@ class ReleaseQualificationTests(unittest.TestCase):
             evidence = {'executor-build': {'catalogueSha256': CATALOGUE},
                         'dispatch-inputs': run_inputs.recorded(pins, pins),
                         'run-lifecycle': {'game': {'pid': 17, 'birth': number}},
+                        'owned-launch': driver,
                         'loaded-modules': {'modules': module_hashes}, 'native-timed-example': {'artifactPins': timed}}
             review = {'edition': edition, 'runId': run.name, 'variant': 'native-timed-example',
                       'qualification': 'verified', 'scenarioSha256': pins['scenarioBytesSha256'],
@@ -52,7 +57,8 @@ class ReleaseQualificationTests(unittest.TestCase):
             self.reviews[edition] = review
             self.raw_packets[edition] = {
                 'runDirectory': run, 'recordedReview': deepcopy(review), 'inputProof': {
-                    'runInputPins': pins, 'qualificationProfile': profile, 'qualificationInputs': {'timedExample': timed}},
+                    'runInputPins': pins, 'qualificationProfile': profile,
+                    'qualificationInputs': {'timedExample': timed, **driver}},
                 'packetSha256': self.paths[edition][1], 'attemptId': attempt, 'packetId': edition, 'runArchiveFiles': 1}
 
     def qualify(self, packets=('se', 'vr'), *, bundle=None):
@@ -104,6 +110,13 @@ class ReleaseQualificationTests(unittest.TestCase):
         result = self.qualify()['editions']['vr']
         self.assertEqual(result['status'], 'unverified')
         self.assertEqual(result['refusedChecks'], [refusal])
+
+    def test_rejects_missing_stock_vr_driver_receipt(self):
+        del self.raw_packets['vr']['inputProof']['qualificationInputs']['stockDriverArchiveSha256']
+        report = self.qualify()
+        self.assertEqual(report['editions']['se']['status'], 'verified')
+        self.assertEqual(report['editions']['vr']['status'], 'unverified')
+        self.assertIn('stock driver archive differs', report['editions']['vr']['reason'])
 
     def test_rejects_reuse_of_one_game_identity_across_editions(self):
         for review in (self.reviews['vr'], self.raw_packets['vr']['recordedReview']):

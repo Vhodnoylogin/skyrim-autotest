@@ -104,8 +104,9 @@ python run.py --config <operator.json> config-check --qualification --scenario <
 
 This verifies the required launch and shutdown policies, declared module pins,
 the standalone example provider's exact ABI contract, and staged source files.
-For VR it also verifies the registered SteamVR images
-and prepared file adapter. Add `--profile "<source profile name>"` to verify the
+For VR it also verifies the registered SteamVR images, the pinned stock
+driver archive and the prepared file adapter. See [VR startup](vr-startup.md)
+for the local archive path. Add `--profile "<source profile name>"` to verify the
 named local profile, exact SKSE registration, Root Builder inputs, original
 profile for save custody, and installed VR fixture pins. With
 `copied_profile_mods` it also computes the disposable copy's exact mod and

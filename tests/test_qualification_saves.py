@@ -119,11 +119,35 @@ class QualificationSaveTests(unittest.TestCase):
     def test_vr_may_dedupe_the_same_original_and_source_profile(self):
         self.state['configuration']['game_edition'] = 'vr'
         self.state['preflight']['originalBridgeProfile'] = 'Source'
+        self.state['preflight']['originalSelectedProfile'] = 'Source'
         self.before = self.prepare_inventory('Skyrim VR', Path(self.state['configuration']['profiles']), False)
         self.final['snapshot'] = copy.deepcopy(self.before['snapshot'])
         self.sync_receipts()
         self.prepare_checkpoint('SkyrimVR.exe')
         self.assertNotIn('original-profile', self.verify()['originalSaves']['roots'])
+
+    def test_cold_vr_protects_the_persisted_profile_as_well_as_the_exclusive_source(self):
+        self.state['configuration']['game_edition'] = 'vr'
+        self.state['preflight'].update(originalBridgeProfile=None, originalSelectedProfile='Original')
+        profiles = Path(self.state['configuration']['profiles'])
+        original = self.before['snapshot']['roots']['original-profile']
+        self.before = self.prepare_inventory('Skyrim VR', profiles, separate_original=False)
+        self.before['snapshot']['roots']['original-profile'] = original
+        self.final['snapshot'] = copy.deepcopy(self.before['snapshot'])
+        self.sync_receipts()
+        self.prepare_checkpoint('SkyrimVR.exe')
+        self.assertIn('original-profile', self.verify()['originalSaves']['roots'])
+        for substitute in (None, profiles / 'Unrelated' / 'saves'):
+            with self.subTest(substitute=substitute):
+                roots = self.before['snapshot']['roots']
+                if substitute is None:
+                    del roots['original-profile']
+                else:
+                    roots['original-profile'] = {**original, 'path': str(substitute)}
+                self.final['snapshot'] = copy.deepcopy(self.before['snapshot'])
+                self.sync_receipts()
+                with self.assertRaisesRegex(ValueError, 'persisted MO2 profile at preflight'):
+                    self.verify()
 
     def test_state_result_and_raw_bytes_must_link_to_exact_receipts(self):
         self.result['saveCustody']['after']['sha256'] = 'a' * 64

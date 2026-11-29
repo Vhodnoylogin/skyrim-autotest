@@ -70,8 +70,16 @@ def verify_edition(edition, selection, bundle):
              and json_equal(profile['moduleSha256'], modules),
              'Loaded modules or source profile order differ from the original Polygon preflight')
     timed = checks['native-timed-example']['evidence']['artifactPins']
-    _require(json_equal(timed, packet['inputProof']['qualificationInputs']['timedExample']),
+    qualification_inputs = packet['inputProof']['qualificationInputs']
+    _require(json_equal(timed, qualification_inputs['timedExample']),
              'Recorded timed provider or Papyrus script differs from Polygon preflight')
+    if edition == 'vr':
+        from skyrim_autotest.runner import DRIVER_ZIP_HASH
+
+        _require(qualification_inputs.get('stockDriverArchiveSha256') == DRIVER_ZIP_HASH
+                 and checks['owned-launch']['evidence'].get('stockDriverArchiveSha256') == DRIVER_ZIP_HASH
+                 and state.get('qualificationDriverArchiveSha256') == DRIVER_ZIP_HASH,
+                 'Original VR stock driver archive differs from Polygon preflight or the run')
     _require(read_packet(path, sha256) == packet, 'Polygon packet or run archive changed during replay')
     return {**result, 'status': 'verified', 'runId': review['runId'], 'scenarioSha256': review['scenarioSha256'],
             'packetId': packet['packetId'], 'attemptId': packet['attemptId'], 'archiveFiles': packet['runArchiveFiles'],

@@ -36,6 +36,15 @@ other operator pins. `config-check` validates its structure and source pin.
 Offline templates can be prepared before runtime selection. A VR launch
 requires the populated configuration and the verified preflight paths.
 
+For full-cycle qualification, put the pinned upstream null-driver ZIP in
+`<autotest-runtime>/dependencies/driver-dedb8ab.zip` alongside the
+`driver-build` directory. The ZIP supplies SteamVR's stock driver
+resources. Use the `driver.archive` URL and `driver.archiveSha256` from
+[`dependencies.json`](../dependencies.json), or an existing matching copy.
+Include the archive as a pinned input in the qualification order.
+`config-check --qualification` verifies the ZIP and the external adapter
+separately. A qualification with a missing or changed ZIP stops before setup.
+
 ## Interpret the evidence
 
 The startup checks use the original phase deadline and fresh complete log
