@@ -1160,7 +1160,7 @@ class Session:
                 if relative.parts[0] != 'null' or '..' in relative.parts:
                     raise Blocked('Unsafe pinned driver archive member')
                 self.write(driver / Path(*relative.parts[1:]), archive.read(name))
-        if self.state['driverBackend'] == 'file':
+        if manifest is not None:
             build = ROOT / 'dependencies/driver-build'
             if verified_driver_build() != manifest:
                 raise Blocked('External driver adapter changed during setup')
@@ -1173,6 +1173,7 @@ class Session:
             from . import hardware
             with self.lock:
                 self.snapshot(hardware.PATH)
+                self.snapshot(hardware.PATH.with_suffix('.tmp'))
                 self.snapshot(hardware.PATH.with_name('ack.txt'))
                 self.snapshot(hardware.PATH.with_name('ack.tmp'))
                 self.state['hardwareFrame'] = hardware.neutral()
@@ -1184,13 +1185,17 @@ class Session:
         settings.setdefault('steamvr', {}).update(forcedDriver='null', requireHmd=True,
             activateMultipleDrivers=False, enableHomeApp=False, startDashboardFromAppLaunch=False)
         self.write(info['settings'], settings)
-        # The driver starts every device at the floor. Seed a standing HMD and
-        # separated hands before Skyrim initializes height/calibration or its VR room.
-        actions = Path(os.environ['PROGRAMDATA']) / 'SkyrimVR Devkit/Actions'
-        for name, xyz in [('headset', '0 1.65 0'), ('controller1', '-0.3 1.2 -0.35'), ('controller2', '0.3 1.2 -0.35')]:
-            self.write(actions / f'{name}_position_changes.txt', xyz)
-            self.write(actions / f'{name}_rotation_changes.txt', '0 0 0')
+        if manifest is None:
+            # The stock driver starts at the floor. The file adapter already
+            # publishes the standing pose through its own protocol.
+            actions = Path(os.environ['PROGRAMDATA']) / 'SkyrimVR Devkit/Actions'
+            for name, xyz in [('headset', '0 1.65 0'), ('controller1', '-0.3 1.2 -0.35'), ('controller2', '0.3 1.2 -0.35')]:
+                self.write(actions / f'{name}_position_changes.txt', xyz)
+                self.write(actions / f'{name}_rotation_changes.txt', '0 0 0')
         self.log('configured', driverHash=DRIVER_DLL_HASH, stockDriverArchiveSha256=DRIVER_ZIP_HASH,
+                 driverBackend=self.state['driverBackend'],
+                 installedDriverSha256=manifest['dllSha256'] if manifest is not None else DRIVER_DLL_HASH,
+                 initialPoseSource='owned-neutral-frame' if manifest is not None else 'stock-devkit-actions',
                  stockOpenVRHash=info['stockOpenVRHash'], profile=profile_name)
 
     def verify_prepared_inputs(self):

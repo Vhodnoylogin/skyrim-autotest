@@ -45,6 +45,12 @@ Include the archive as a pinned input in the qualification order.
 `config-check --qualification` verifies the ZIP and the external adapter
 separately. A qualification with a missing or changed ZIP stops before setup.
 
+The file adapter seeds a standing pose through the owned frame protocol.
+Setup snapshots the frame, acknowledgement and both publication temporary
+files for restoration. The stock `devkit` backend seeds poses through the
+legacy Devkit `Actions` folder. The `configured` event records the selected
+backend, installed driver hash and initial pose source.
+
 ## Interpret the evidence
 
 The startup checks use the original phase deadline and fresh complete log

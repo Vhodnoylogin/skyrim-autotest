@@ -19,6 +19,10 @@ POLL_DELAY = .5
 ACTIVE_READBACK_SECONDS = 8.
 
 
+class DispatchNotSent(Refused):
+    """An operator transport wrapper refused before invoking the POST transport."""
+
+
 def _reserved_text(value, maximum):
     return type(value) is str and 0 < len(value) <= maximum and '\0' not in value
 
@@ -329,6 +333,18 @@ def send_once(session, send, timeout, token, reservation, deadline, *, bridge, r
             raise
     try:
         reply = send(bounded)
+    except DispatchNotSent as error:
+        # A trusted local authorization gate stopped before any request. Keep
+        # network exceptions on the separate ambiguous-delivery path below.
+        gate = 'transport-admission'
+        with session.lock:
+            restart, current = _reserved_dispatch(state, reservation)
+            if current is not dispatch or dispatch['outcome'] != 'unknown':
+                raise Refused('Durable SKSE dispatch changed before recording the operator refusal') from error
+            dispatch.update(outcome='not-sent', reason=str(error), predispatchRefusal=gate)
+            _save_dispatch(session, restart, dispatch)
+        session.log('skse-predispatch-bridge-refused', operationId=reservation['operationId'], gate=gate, reason=str(error))
+        raise
     except TRANSPORT_ERRORS as original:
         active_deadline = min(deadline, time.monotonic() + ACTIVE_READBACK_SECONDS)
         try:

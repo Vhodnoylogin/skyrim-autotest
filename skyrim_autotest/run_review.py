@@ -798,7 +798,7 @@ def _predispatch_fields(state, dispatch, vfs_refusals=None):
                             fields['bridgePluginOrderVerified'] = True
         cause = dispatch.get('predispatchRefusal')
         if dispatch.get('outcome') == 'not-sent' and cause in (
-                'ownership', 'bridge-target', 'bridge-vfs', 'steamvr-room', 'deadline'):
+                'ownership', 'bridge-target', 'bridge-vfs', 'steamvr-room', 'deadline', 'transport-admission'):
             fields['skseDispatchRefusal'] = cause
     return fields
 

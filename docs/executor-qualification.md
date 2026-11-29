@@ -7,6 +7,13 @@ recipe](owned-snapshot-example.md) builds a standalone `AutotestExampleObserver`
 and prepares its edition-specific ABI 1 manifest and staging entries. These
 scenarios expect `example.owned-snapshot` version `1.0.0`.
 
+If the Polygon lease or claim fails its final local check, the integration
+records the reserved SKSE dispatch as `not-sent` at `transport-admission`.
+This outcome permits ordinary recovery under the remaining process and file
+custody checks. A missing response after calling the POST transport still
+requires Bridge operation readback and leaves the launch unresolved without
+an exact receipt.
+
 ## Skyrim SE
 
 Use [the full SE scenario](../skyrim_autotest/examples/se-full-cycle.scenario.json)

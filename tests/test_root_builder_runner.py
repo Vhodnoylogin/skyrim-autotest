@@ -8,7 +8,7 @@ import zipfile
 import unittest
 from unittest import mock
 
-from skyrim_autotest import config, managed_profile_archive as managed, native, root_builder as rb, runner
+from skyrim_autotest import config, hardware, managed_profile_archive as managed, native, root_builder as rb, runner
 if __package__:
     from . import test_root_builder as fixtures
 else:
@@ -137,6 +137,60 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.assertEqual(len(paths), len(set(paths)))
         self.assertEqual((Path(session.state['testProfile']) / 'modlist.txt').read_text(),
                          '+SKSEVR fixture\n-' + self.fixture.ocu + '\n-disabled source\n')
+
+    def test_file_backend_prepares_neutral_pose_without_touching_legacy_devkit_actions(self):
+        session = self.session()
+        session.state.update(driverBackend='file', inputBackend='driver')
+        actions = self.root / 'program-data/SkyrimVR Devkit/Actions'
+        actions.mkdir(parents=True)
+        legacy = actions / 'headset_position_changes.txt'
+        legacy.write_bytes(b'operator pose\r\n')
+        frame = self.root / 'program-data/SkyrimVR Autotest/frame.txt'
+        temporary_frame = frame.with_suffix('.tmp')
+        frame.parent.mkdir(parents=True)
+        temporary_frame.write_bytes(b'original temporary frame')
+        adapter = runner.ROOT / 'dependencies/driver-build/driver_null.dll'
+        adapter.parent.mkdir()
+        adapter.write_bytes(b'synthetic file adapter')
+        manifest = {'dllSha256': runner.sha(adapter)}
+
+        with (mock.patch.object(runner, 'verified_driver_build', return_value=manifest),
+              mock.patch.object(hardware, 'PATH', frame)):
+            session.setup()
+
+        self.assertEqual(list(actions.iterdir()), [legacy])
+        self.assertEqual(legacy.read_bytes(), b'operator pose\r\n')
+        self.assertFalse(any(Path(row['path']).parent == actions for row in session.state['snapshots']))
+        self.assertFalse(temporary_frame.exists())
+        snapshot, = [row for row in session.state['snapshots'] if Path(row['path']) == temporary_frame]
+        session.restore_file(snapshot)
+        self.assertEqual(temporary_frame.read_bytes(), b'original temporary frame')
+        parts = frame.read_text(encoding='ascii').split()
+        self.assertEqual(parts[:2], ['SKYRIM_AUTOTEST', '2'])
+        for start, position in ((7, [0, 1.65, 0]), (14, [-.3, 1.2, -.35]), (33, [.3, 1.2, -.35])):
+            self.assertEqual([float(value) for value in parts[start:start+3]], position)
+        event = json.loads((session.dir / 'steps.jsonl').read_text().splitlines()[-1])
+        self.assertEqual(event['kind'], 'configured')
+        self.assertEqual(event['initialPoseSource'], 'owned-neutral-frame')
+        self.assertEqual(event['installedDriverSha256'], manifest['dllSha256'])
+
+    def test_stock_backend_preserves_legacy_pose_seed_and_its_snapshot(self):
+        session = self.session()
+        actions = self.root / 'program-data/SkyrimVR Devkit/Actions'
+        actions.mkdir(parents=True)
+        legacy = actions / 'headset_position_changes.txt'
+        original = b'operator pose\r\n'
+        legacy.write_bytes(original)
+
+        session.setup()
+
+        self.assertEqual(legacy.read_bytes(), b'0 1.65 0')
+        self.assertEqual(len(list(actions.iterdir())), 6)
+        snapshot, = [row for row in session.state['snapshots'] if Path(row['path']) == legacy]
+        self.assertEqual(Path(snapshot['backup']).read_bytes(), original)
+        self.assertNotIn('hardwareFrame', session.state)
+        event = json.loads((session.dir / 'steps.jsonl').read_text().splitlines()[-1])
+        self.assertEqual(event['initialPoseSource'], 'stock-devkit-actions')
 
     def test_setup_revalidates_closed_profile_settings_package_and_metadata_before_writes(self):
         staged = self.stage()

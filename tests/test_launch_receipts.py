@@ -91,6 +91,28 @@ class BridgeReceiptTests(unittest.TestCase):
         self.assertEqual(self.send_once(send), (self.result, 'operation-readback'))
         send.assert_called_once_with(3.)
 
+    def test_operator_denial_before_post_is_durable_without_operation_readback(self):
+        state = self.session.state
+        state['configuration']['game_edition'] = 'vr'
+        state['vrSkseDispatch'] = state.pop('seSkseDispatch')
+        self.bridge['ping']['game'] = 'SkyrimVR'
+        error = receipts.DispatchNotSent('Qualification launch budget exhausted')
+        send = Mock(side_effect=error)
+
+        with self.assertRaises(receipts.DispatchNotSent) as caught:
+            self.send_once(send)
+        self.assertIs(caught.exception, error)
+        self.assertEqual(self.queries, ['session', 'ping', 'session'])
+        self.assertEqual(self.session.save.call_count, 2)
+        dispatch = state['vrSkseDispatch']
+        self.assertEqual(dispatch['outcome'], 'not-sent')
+        self.assertEqual(dispatch['predispatchRefusal'], 'transport-admission')
+        self.assertEqual(dispatch['reason'], str(error))
+        self.assertIsNone(receipts.launch_lineage.recovery_uncertainty(state))
+        with self.assertRaisesRegex(receipts.Refused, 'never replay'):
+            self.send_once(send)
+        send.assert_called_once_with(3.)
+
     def test_truncated_response_does_not_resend_launch(self):
         send = Mock(side_effect=IncompleteRead(b'{'))
         self.assertEqual(self.send_once(send), (self.result, 'operation-readback'))
@@ -207,6 +229,8 @@ class BridgeReceiptTests(unittest.TestCase):
         self.assertFalse(any(route.startswith('operations?') for route in self.queries))
         self.assertEqual(self.now, 103.)
         send.assert_called_once()
+        self.assertEqual(self.session.state['seSkseDispatch']['outcome'], 'unknown')
+        self.assertTrue(receipts.launch_lineage.recovery_uncertainty(self.session.state)['restorationDeferred'])
 
     def test_active_readback_never_consumes_more_than_eight_extra_seconds(self):
         self.registry['procs'] = []
