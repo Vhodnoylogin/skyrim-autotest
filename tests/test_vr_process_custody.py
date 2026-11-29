@@ -259,6 +259,75 @@ class CustodyTests(unittest.TestCase):
                 self.assertEqual(len(session.state['owned']), 1)
 
 
+    def test_disappearing_uncommitted_helper_is_discarded_without_custody_or_exit_claim(self):
+        ident = self.native.ids[2724]
+        lookup = self.native.identity
+        helper_reads = 0
+
+        def during_commit(pid):
+            nonlocal helper_reads
+            if pid == ident['pid']:
+                helper_reads += 1
+                if helper_reads == 2:
+                    self.native._remove(ident)
+            return lookup(pid)
+
+        with patch.object(self.native, 'identity', side_effect=during_commit):
+            rows = self.admit()
+
+        self.assertNotIn(ident['pid'], custody.inventory(rows))
+        state = self.session.state['vrProcessCustody']
+        self.assertEqual({row['identity']['pid'] for row in state['members']},
+                         set(self.ids) - {40432, ident['pid']})
+        self.assertEqual(state.get('retired', []), [])
+        self.assertEqual(self.native.actions, [])
+        events = [event for kind, event in self.session.logs if kind == 'vr-uncommitted-helper-discarded']
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]['identity'], ident)
+        self.assertTrue(events[0]['pidAbsentFromInventory'] and events[0]['noProcessAction'])
+
+    def test_uncommitted_helper_with_stale_or_reused_pid_still_refuses_custody(self):
+        for replacement in (False, True):
+            with self.subTest(replacement=replacement):
+                native = Native(self.rows, self.ids)
+                session = Session(self.policy, self.clock, native)
+                custody.seed(session, 1340, native)
+                lookup = native.identity
+                helper_reads = 0
+
+                def during_commit(pid):
+                    nonlocal helper_reads
+                    if pid == 2724:
+                        helper_reads += 1
+                        if helper_reads == 2:
+                            native.ids.pop(pid)
+                            if replacement:
+                                native.ids[pid] = dict(self.ids[pid], birth=self.ids[pid]['birth'] + 1)
+                                native.rows = [row for row in native.rows if row['pid'] != pid]
+                            return None
+                    return lookup(pid)
+
+                with patch.object(native, 'identity', side_effect=during_commit):
+                    with self.assertRaisesRegex(custody.Refused, 'Candidate identity changed before custody commit'):
+                        session.discover()
+
+                self.assertEqual(len(session.state['owned']), 1)
+                self.assertEqual(native.actions, [])
+                self.assertFalse(any(kind == 'vr-uncommitted-helper-discarded' for kind, _ in session.logs))
+
+    def test_missing_owned_helper_without_exact_exit_remains_unresolved(self):
+        self.admit()
+        ident = self.native.ids[2724]
+        self.session._vr_exit_captures.pop(custody._key(ident)).close()
+        self.native._remove(ident)
+
+        with self.assertRaisesRegex(custody.Refused, 'Exact owned exit is UNKNOWN; no retirement'):
+            self.admit()
+
+        self.assertEqual(self.session.state['vrProcessCustody'].get('retired', []), [])
+        self.assertEqual(self.native.actions, [])
+
+
     def test_room_then_monitor_normal_quitall_does_not_kill_supervised_leaves(self):
         self.admit();custody.shutdown(self.session,self.native,self.clock)
         self.assertEqual(self.native.actions,[('close',40336),('close',47832)])
@@ -337,7 +406,7 @@ class CustodyTests(unittest.TestCase):
     def test_exact_source_pin_and_complete_runtime_policy_are_required(self):
         canonical = Path(custody.__file__).read_bytes().replace(b'\r\n', b'\n')
         self.assertEqual(hashlib.sha256(canonical).hexdigest(),
-                         '712f3f458cb8022ed90db322127556afbb2a15171d65a6c764d90c4b02f9eac2')
+                         '523cb008499dacf06c18ba517da82bada23b593539532452124fd63581bae75f')
         self.assertEqual(custody.configuration(self.policy)['moduleSha256'], custody.digest(custody.__file__))
         wrong = dict(self.policy, moduleSha256='0' * 64)
         with self.assertRaisesRegex(ValueError, 'persisted source pin'):

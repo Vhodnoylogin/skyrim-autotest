@@ -15,6 +15,7 @@ import time
 
 from . import native, root_builder as rb, se_official_profile
 from .copied_profile import FILES, _rows
+from .root_builder import _installed_mod_dirs, _registered_disabled_mods
 
 MODE = 'se-passive-5.1.1'
 PROOF = 'cold-portable-native-ini/1'
@@ -120,55 +121,6 @@ def _ini_evidence(session, stage):
     session.state['rootBuilderPassive'].setdefault('iniEvidence', {})[stage] = evidence
     session.save()
     return evidence
-
-
-def _installed_mod_dirs(root):
-    """Identify ordinary direct mod directories without reading their contents."""
-    anchor = rb._safe(Path(root))
-    before = anchor.stat()
-    if not stat.S_ISDIR(before.st_mode) or not before.st_ino:
-        raise ValueError('Passive copied profile requires an ordinary physical mods directory')
-    dirs, folded = {}, set()
-    for index, path in enumerate(anchor.iterdir()):
-        if index >= 20000:
-            raise ValueError('Passive installed mod inventory exceeds its bound')
-        info = path.lstat()
-        if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
-            continue
-        key = path.name.casefold()
-        if key in folded or not info.st_ino:
-            raise ValueError('Ambiguous passive installed mod directory')
-        folded.add(key)
-        dirs[path.name] = [info.st_dev, info.st_ino]
-    after = rb._safe(anchor).stat()
-    if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
-        raise ValueError('Passive installed mods directory changed during inspection')
-    return {'path': str(anchor), 'identity': [before.st_dev, before.st_ino], 'directories': dirs}
-
-
-def _registered_disabled_mods(before, after, installed, *, official=()):
-    """Find disabled registrations while requiring all original raw lines in order."""
-    if before == after:
-        return []
-    if before.startswith(b'\xef\xbb\xbf') != after.startswith(b'\xef\xbb\xbf'):
-        raise ValueError('Copied profile changed its encoding marker during MO2 startup')
-    old, new = (_rows(data, mods=True) for data in (before, after))
-    old_names = {name.casefold() for _, _, name in old if name is not None}
-    retained, additions = [], []
-    for line, marker, name in new:
-        if name is None or name.casefold() in old_names:
-            retained.append(line)
-        elif marker == '-' and name in installed and not name.casefold().endswith('_separator'):
-            additions.append(name)
-        elif marker == '*' and name in official:
-            continue
-        elif marker == '*':
-            raise ValueError('Copied profile contains an unproved unmanaged registration after MO2 startup')
-        else:
-            raise ValueError('Copied profile contains an unproved disabled registration after MO2 startup')
-    if retained != [line for line, _, _ in old] or not (additions or official):
-        raise ValueError('Copied profile changed an original modlist row after MO2 startup')
-    return additions
 
 
 def _copied_order_pins(profile):

@@ -53,6 +53,8 @@ class RootBuilderTests(unittest.TestCase):
         ocu_root.mkdir(parents=True)
         (ocu_root / 'openvr_api.dll').write_bytes(b'disabled by the declared SteamVR fixture')
         (self.profile / 'modlist.txt').write_text(f'+{self.loader_mod}\n+{self.ocu}\n-disabled source\n')
+        (self.profile / 'plugins.txt').write_bytes(b'*synthetic.esm\n')
+        (self.profile / 'loadorder.txt').write_bytes(b'synthetic.esm\n')
         safe = str(self.game).replace(' ', '_').replace('.', '_')
         for character in '<>:|*\\/?"':
             safe = safe.replace(character, '')
@@ -119,9 +121,12 @@ class RootBuilderTests(unittest.TestCase):
         return contract
 
     def launch(self, *, live_loader=False):
+        self.prepare_profile(self.session)
+        rb.before_launch(self.session)
         mo2 = {'pid': 11, 'birth': 100, 'path': str(self.mo2 / 'ModOrganizer.exe')}
         self.identities[11] = mo2
         self.session.state['owned'].append({'role': 'mo2', 'identity': mo2})
+        rb.verify_prelaunch_profile(self.session)
         process = {'pid': 12, 'creationTime': 101, 'exitTime': None,
                    'path': str(self.game / 'sksevr_loader.exe'), 'role': 'loader'}
         if live_loader:
@@ -132,6 +137,18 @@ class RootBuilderTests(unittest.TestCase):
         rb.record_launch(self.session, launch, ping)
         return launch, ping
 
+    def prepare_profile(self, session):
+        test = self.profiles / ('Autotest-' + session.state['id'])
+        test.mkdir(exist_ok=True)
+        text = (self.profile / 'modlist.txt').read_text()
+        text = '\n'.join('-' + line[1:] if line.startswith('+') and line[1:] in rb._DISABLED else line
+                         for line in text.splitlines()) + '\n'
+        (test / 'modlist.txt').write_text(text)
+        for name in ('plugins.txt', 'loadorder.txt'):
+            shutil.copy2(self.profile / name, test / name)
+        session.state.update(testProfile=str(test), testProfileName=test.name)
+        return test
+
     def deploy(self, contract):
         copied = {}
         for key, winner in contract['winners'].items():
@@ -140,13 +157,6 @@ class RootBuilderTests(unittest.TestCase):
             shutil.copy2(winner['source'], target)
             copied[key] = {'Source': winner['source'], 'Relative': winner['relative'], 'Hash': '0' * 32}
         (self.data / 'BuildData.json').write_text(json.dumps({'Copy': copied, 'Link': {}, 'USVFS': {}}))
-        test = self.profiles / 'Autotest-run-1'
-        test.mkdir(exist_ok=True)
-        text = (self.profile / 'modlist.txt').read_text()
-        text = '\n'.join('-' + line[1:] if line.startswith('+') and line[1:] in rb._DISABLED else line
-                         for line in text.splitlines()) + '\n'
-        (test / 'modlist.txt').write_text(text)
-        self.session.state['testProfile'] = str(test)
         game = {'pid': 13, 'birth': 102, 'path': str(self.game / 'SkyrimVR.exe')}
         self.identities[13] = game
         self.session.state['game'] = game
@@ -256,6 +266,19 @@ class RootBuilderTests(unittest.TestCase):
         (Path(self.session.state['testProfile']) / 'modlist.txt').write_text((self.profile / 'modlist.txt').read_text())
         with self.assertRaisesRegex(ValueError, 'copied profile'):
             rb.verify_started(self.session)
+
+    def test_managed_profile_refuses_a_newly_installed_directory_after_cold_capture(self):
+        self.prepare()
+        profile = self.prepare_profile(self.session)
+        rb.before_launch(self.session)
+        (self.mods / 'Late catalog entry').mkdir()
+        with (profile / 'modlist.txt').open('ab') as stream:
+            stream.write(b'-Late catalog entry\n')
+        with self.assertRaisesRegex(ValueError, 'stable installed-directory'):
+            rb.verify_prelaunch_profile(self.session)
+        proof = self.session.state['rootBuilder']['postBootProfileProof']
+        self.assertEqual(proof['verification'], 'refused')
+        self.assertEqual(Path(proof['modlist']['path']).read_bytes(), (profile / 'modlist.txt').read_bytes())
 
     def test_full_restore_recreates_original_empty_data_dirs_and_removes_only_owned_new_members(self):
         contract = self.prepare()

@@ -21,6 +21,10 @@ editions, rather than qualifying the installed provider or a game flow.
 
 To register a separate SKSE component through the published DevBench API, see
 the [native player observation example](owned-snapshot-example.md).
+For external file evidence, the
+[Morphbench companion](../skyrim_autotest/examples/morphbench/README.md)
+has its own request and receipt format. The operator runs it separately
+and attaches the result to the test report.
 
 ## Load-order example
 

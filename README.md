@@ -121,6 +121,8 @@ This is an external developer tool, not an SKSE mod. Skyrim World Observer is an
 optional in-game data provider; install/stage it separately when a scenario uses
 its `inspect` kind. DevBench provides the in-game tool transport. Devkit's AHK
 frontend is optional and is not a serial prerequisite for this executor.
+For NIF/TRI geometry and morph evidence, use the separately installed
+[Morphbench companion](skyrim_autotest/examples/morphbench/README.md).
 
 ## Install and first configuration
 

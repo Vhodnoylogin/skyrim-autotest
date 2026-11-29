@@ -1213,7 +1213,7 @@ class Session:
             self.log('prepared-inputs-verified', **proof)
 
     def launch(self):
-        from . import bridge_vfs, devbench_startup, launch_lineage, launch_receipts, launch_vfs
+        from . import bridge_vfs, devbench_startup, launch_lineage, launch_receipts, launch_vfs, root_builder
         from .editions import target, runtime_candidates
         selected = target(P.snapshot())
         startup = None
@@ -1234,6 +1234,8 @@ class Session:
         if self.state.get('borrowedMO2'):
             self.bridge_profile(self.state['testProfileName'])
         else:
+            if self.state.get('rootBuilder'):
+                root_builder.before_launch(self)
             if self.state.get('rootBuilderPassive'):
                 from . import root_builder_passive
                 root_builder_passive.before_launch(self)
@@ -1297,6 +1299,7 @@ class Session:
             'expectedProfile': self.state['testProfileName']}
         correlation = launch_receipts.reserve(self.state['id'], bridge_identity, manager, self.state['testProfileName'])
         launch_body.update(launch_receipts.fields(correlation))
+        profile_check = (lambda: root_builder.verify_prelaunch_profile(self)) if self.state.get('rootBuilder') else None
         def send_launch(timeout):
             deadline = time.monotonic() + max(0, self.state['deadline'] - time.time())
             if startup:
@@ -1306,7 +1309,8 @@ class Session:
             try:
                 return launch_receipts.send_once(self, send, timeout, token, correlation, deadline,
                                                  bridge=bridge, request=request, native=native,
-                                                 room_check=startup.confirm_dispatch_room if startup else None)
+                                                 room_check=startup.confirm_dispatch_room if startup else None,
+                                                 profile_check=profile_check)
             except launch_lineage.Refused as error:
                 raise Blocked('Skyrim SKSE dispatch: ' + str(error)) from error
 
@@ -1338,7 +1342,6 @@ class Session:
         except launch_lineage.Refused as error:
             raise Blocked('Skyrim loader receipt: ' + str(error)) from error
         if self.state.get('rootBuilder'):
-            from . import root_builder
             root_builder.record_launch(self, launch, bridge_identity)
         self.phase('wait-devbench', 180)
         end = time.monotonic() + 150
@@ -1398,11 +1401,22 @@ class Session:
         self.wait_task_queue()
 
     def wait_task_queue(self):
+        from .api_contract import CapabilityError, MINIMUM_DEVBENCH, qualify_readiness, require_devbench_release
+
         self.phase('wait-task-queue', 90)
         ready_end = time.monotonic() + 75
         while time.monotonic() < ready_end:
             try:
                 state = self.tool('inspect', {'kind': 'state'}, timeout=8)
+                try:
+                    version = require_devbench_release(
+                        state, pid=self.state['game']['pid'], port=self.state['port'],
+                        edition=self.state['configuration'].get('game_edition', 'vr'))
+                except CapabilityError as error:
+                    self.log('devbench-release-refused', minimumVersion=MINIMUM_DEVBENCH, reason=str(error))
+                    raise Blocked(str(error)) from error
+                self.state['devbenchVersion'] = version
+                self.log('devbench-release-admitted', minimumVersion=MINIMUM_DEVBENCH, version=version)
                 self.log('task-queue-ready', state=state)
                 break
             except HTTPResponseError as error:
@@ -1412,7 +1426,6 @@ class Session:
                 time.sleep(1)
         else:
             raise Blocked('Game renders but SKSE task queue did not become ready')
-        from .api_contract import qualify_readiness
         qualify_readiness(self)
 
     def collect(self, segment=None):

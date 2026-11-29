@@ -5,6 +5,12 @@ CommonLib TypeInfo repair with the official DevBench tools. SE adds the common
 inventory, native input, hit witness, persistent NPC and localized Papyrus
 reading from the [combined SE recipe](devbench-136-se-combined.md). The same
 public DevBench API and CommonLib SDK are present in DevBench 1.36 and 1.39.
+New runs require at least DevBench 1.39.0. After the engine task queue
+answers, Autotest checks the release from the owned endpoint's
+`inspect kind=state` response before admitting the gameplay and provider
+checks. The response must identify the same PID, port and edition. The
+minimum version is separate from exact module pins and capability discovery.
+Existing run archives remain available for offline replay.
 
 ## Prepare source
 

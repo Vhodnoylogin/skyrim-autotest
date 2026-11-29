@@ -30,6 +30,10 @@ class Refused(RuntimeError):
         super().__init__('SteamVR custody refused: ' + json.dumps(self.details, sort_keys=True))
 
 
+class _UncommittedHelperMissing(Refused):
+    pass
+
+
 def digest(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -411,8 +415,14 @@ def _persist(session, additions, lookup, remaining=None, *, process_inventory=No
         reviewed, retained_proofs = [], []
         for entry in additions:
             item = copy.deepcopy(entry)
-            if lookup(item['identity']['pid']) != item['identity']:
-                raise Refused('commit', 'Candidate identity changed before custody commit', current=item['identity'])
+            ident = item['identity']
+            current = lookup(ident['pid'])
+            if current != ident:
+                error_type = Refused
+                if (current is None and item['kind'] == 'helper'
+                        and not any(row['identity']['pid'] == ident['pid'] for row in active_owned(session))):
+                    error_type = _UncommittedHelperMissing
+                raise error_type('commit', 'Candidate identity changed before custody commit', current=ident)
             if item['parent'] and (item['origin'] == RETAINED_PARENT or
                                    lookup(item['parent']['pid']) != item['parent']):
                 proof = _retained_parent_proof(item, session, process_inventory, lookup)
@@ -547,8 +557,13 @@ def _discover_locked(session, native, clock, remaining):
     rows = native.processes()
     remaining()
     settle_end = clock.monotonic() + min(2, remaining())
+    discarded_helpers = {}
     while True:
         try:
+            for row in rows:
+                if row['pid'] in discarded_helpers:
+                    raise Refused('commit', 'Discarded helper PID reappeared during custody discovery',
+                                  row, discarded_helpers[row['pid']])
             needed = {pid for row in rows if row['name'].casefold() in IMAGES
                       for pid in (row['pid'], row['parent']) if pid > 0}
             needed.update(item['identity']['pid'] for item in active_owned(session) if item['role'] == 'vr')
@@ -567,6 +582,30 @@ def _discover_locked(session, native, clock, remaining):
             _persist(session, additions, native.identity, remaining, process_inventory=native.processes)
             remaining()
             return rows
+        except _UncommittedHelperMissing as error:
+            # Discard a plan only if a new observation still sees no process at that PID.
+            # This is neither custody nor proof of an exact exit.
+            ident = error.details['identity']
+            remaining()
+            fresh = native.processes()
+            by_pid = inventory(fresh)
+            current = native.identity(ident['pid'])
+            remaining()
+            if ident['pid'] in by_pid or current is not None or clock.monotonic() >= settle_end:
+                session.log('vr-custody-refused', **error.details)
+                raise
+            discarded_helpers[ident['pid']] = ident
+            captures = getattr(session, '_vr_exit_captures', {})
+            owned = {_key(row['identity']) for row in active_owned(session)}
+            for item in additions:
+                key = _key(item['identity'])
+                if key not in owned:
+                    capture = captures.pop(key, None)
+                    if capture is not None:
+                        capture.close()
+            session.log('vr-uncommitted-helper-discarded', **error.details,
+                        pidAbsentFromInventory=True, noProcessAction=True)
+            rows = fresh
         except _WaitExpired:
             raise  # Outer heartbeat transition cancellation is not a custody failure.
         except Refused as error:

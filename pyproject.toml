@@ -19,4 +19,5 @@ skyrim-autotest = "skyrim_autotest.cli:main"
 packages = ["skyrim_autotest"]
 
 [tool.setuptools.package-data]
-skyrim_autotest = ["*.h", "*.json", "AI_AGENTS.md", "examples/*.json"]
+skyrim_autotest = ["*.h", "*.json", "AI_AGENTS.md", "examples/*.json",
+                  "examples/morphbench/*.py", "examples/morphbench/*.json", "examples/morphbench/*.md"]

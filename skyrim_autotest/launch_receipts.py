@@ -217,7 +217,7 @@ def _refresh_target(state, original, token, reservation, deadline, *, request, n
     return proof, (before.get('capabilities'), after.get('capabilities'))
 
 
-def _authorize_send(session, original, token, reservation, deadline, *, request, native, room_check):
+def _authorize_send(session, original, token, reservation, deadline, *, request, native, room_check, profile_check):
     state = session.state
     with session.lock:
         _, dispatch = _reserved_dispatch(state, reservation)
@@ -243,6 +243,9 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
         if room_check is not None:
             gate = 'steamvr-room'
             room = room_check()
+        if profile_check is not None:
+            gate = 'root-builder-profile'
+            profile_check()
     except TRANSPORT_ERRORS as error:
         if gate == 'bridge-vfs' and isinstance(error, launch_vfs.VfsRefused):
             vfs_refusal = error.proof
@@ -284,10 +287,11 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
     return dispatch
 
 
-def send_once(session, send, timeout, token, reservation, deadline, *, bridge, request, native, room_check=None):
+def send_once(session, send, timeout, token, reservation, deadline, *, bridge, request, native,
+              room_check=None, profile_check=None):
     """Call the launch transport once and reconcile uncertain replies with GET only."""
     dispatch = _authorize_send(session, bridge, token, reservation, deadline, request=request, native=native,
-                               room_check=room_check)
+                               room_check=room_check, profile_check=profile_check)
     state = session.state
     with session.lock:
         restart, current = _reserved_dispatch(state, reservation)

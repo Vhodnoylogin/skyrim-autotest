@@ -88,3 +88,10 @@ runtime custody, the controlled room and monitor close sequence, and verified
 quiescence before restoring tracked files. Ambiguous close outcomes preserve
 the recovery boundary. Recover private historical attempts through their
 frozen executor and configuration.
+
+If a verified helper vanishes before its planned ownership is recorded, the
+executor checks a fresh process inventory and repeats the identity lookup
+under the original deadline. Confirmed absence discards the pending plan and
+starts custody discovery again. The journal records the absence separately
+from exit evidence. A reused PID or a process already under custody still
+requires its original identity and exit proof.

@@ -14,6 +14,8 @@ import re
 import stat
 import time
 
+from .copied_profile import _rows
+
 
 SUPPORTED_PLUGIN_SHA256 = 'b1c2ae18837b625016a125d7e8897d6f7b73016bef6d64ddd398c7643b898e9f'
 _EXCLUDED = {'data', 'data files', 'saves', 'morrowind.ini'}
@@ -90,6 +92,55 @@ def _hash(path, *, readonly_hardlink=False):
     if stamp(before) != stamp(after) or stamp(before) != stamp(path.stat()):
         _fail('Root Builder input changed while hashing')
     return {'sha256': digest.hexdigest(), 'size': before.st_size}
+
+
+def _installed_mod_dirs(root):
+    """Identify ordinary direct mod directories without reading their contents."""
+    anchor = _safe(root)
+    before = anchor.stat()
+    if not stat.S_ISDIR(before.st_mode) or not before.st_ino:
+        _fail('Copied profile requires an ordinary physical mods directory')
+    dirs, folded = {}, set()
+    for index, path in enumerate(anchor.iterdir()):
+        if index >= 20000:
+            _fail('Installed mod inventory exceeds its bound')
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+            continue
+        key = path.name.casefold()
+        if key in folded or not info.st_ino:
+            _fail('Ambiguous installed mod directory')
+        folded.add(key)
+        dirs[path.name] = [info.st_dev, info.st_ino]
+    after = _safe(anchor).stat()
+    if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+        _fail('Installed mods directory changed during inspection')
+    return {'path': str(anchor), 'identity': [before.st_dev, before.st_ino], 'directories': dirs}
+
+
+def _registered_disabled_mods(before, after, installed, *, official=()):
+    """Find disabled registrations while requiring all original raw lines in order."""
+    if before == after:
+        return []
+    if before.startswith(b'\xef\xbb\xbf') != after.startswith(b'\xef\xbb\xbf'):
+        _fail('Copied profile changed its encoding marker during MO2 startup')
+    old, new = (_rows(data, mods=True) for data in (before, after))
+    old_names = {name.casefold() for _, _, name in old if name is not None}
+    retained, additions = [], []
+    for line, marker, name in new:
+        if name is None or name.casefold() in old_names:
+            retained.append(line)
+        elif marker == '-' and name in installed and not name.casefold().endswith('_separator'):
+            additions.append(name)
+        elif marker == '*' and name in official:
+            continue
+        elif marker == '*':
+            _fail('Copied profile contains an unproved unmanaged registration after MO2 startup')
+        else:
+            _fail('Copied profile contains an unproved disabled registration after MO2 startup: ' + name)
+    if retained != [line for line, _, _ in old] or not (additions or official):
+        _fail('Copied profile changed an original modlist row after MO2 startup')
+    return additions
 
 
 def _directories(anchor, *, reject_hardlinks=False):
@@ -225,6 +276,24 @@ def _cache(path):
     return data
 
 
+def _order_documents(profile):
+    from .profile_inputs import order_documents
+
+    return order_documents(_safe(profile))
+
+
+def _order_hashes(documents):
+    return {name: hashlib.sha256(raw).hexdigest() for name, raw in documents.items()}
+
+
+def _line_endings(raw):
+    return raw.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+
+
+def _effective_modlist(raw):
+    return _line_endings(raw).decode('utf-8-sig').encode('utf-8')
+
+
 def preflight(value, profile_dir):
     """Read-only complete plan before any setup mutation or owned MO2 launch."""
     policy = configuration(value.get('root_builder'))
@@ -272,7 +341,8 @@ def preflight(value, profile_dir):
     if (expected_data / 'BuildData.json').exists() or not (expected_data / 'Backup').is_dir():
         _fail('Root Builder must have a clean inactive build and its existing Backup directory')
     cache = _cache(expected_data / 'GameData.json')
-    source_text = (profile / 'modlist.txt').read_text(encoding='utf-8-sig')
+    source_order = _order_documents(profile)
+    source_text = _effective_modlist(source_order['modlist.txt']).decode('utf-8')
     enabled = [line[1:] for line in source_text.splitlines() if line.startswith('+')]
     if len(enabled) != len(set(enabled)) or policy['loaderMod'] not in enabled:
         _fail('The named SKSEVR source mod must be enabled exactly once')
@@ -333,7 +403,8 @@ def preflight(value, profile_dir):
         _fail('Root Builder restore anchors overlap')
     return {'schemaVersion': 1, 'mode': policy['mode'], 'policy': policy,
             'paths': {key: str(path) for key, path in paths.items()}, 'plugin': str(plugin),
-            'profile': str(profile), 'effectiveModlistSha256': hashlib.sha256(effective_text.encode()).hexdigest(),
+            'profile': str(profile), 'sourceProfileSha256': _order_hashes(source_order),
+            'effectiveModlistSha256': hashlib.sha256(effective_text.encode()).hexdigest(),
             'disabledMods': sorted(set(enabled).intersection(_DISABLED)), 'winners': winners, 'trees': trees,
             'cachePaths': [_relative(record['Relative']) for record in cache.values()],
             'gameDirectories': _directories(paths['game']),
@@ -395,6 +466,94 @@ def prepare(session, contract):
     session.save()
 
 
+def _profile_at_start(session, contract):
+    profile = _safe(session.state['testProfile'])
+    if (profile.parent != Path(contract['paths']['profiles']) or profile == Path(contract['profile'])
+            or profile.name != 'Autotest-' + session.state['id']):
+        _fail('Managed Root Builder requires this run\'s disposable copied profile')
+    source = _order_documents(contract['profile'])
+    if _order_hashes(source) != contract['sourceProfileSha256']:
+        _fail('Root Builder source profile order changed after preflight')
+    return _order_documents(profile)
+
+
+def _retain_modlist(session, name, raw):
+    artifact = _safe(Path(session.dir) / 'evidence/root-builder' / name)
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    with artifact.open('xb') as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    facts = _hash(artifact)
+    if facts != {'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)}:
+        _fail('Root Builder copied profile evidence did not retain the observed bytes')
+    return {'path': str(artifact), **facts}
+
+
+def before_launch(session):
+    record, contract = _record(session)
+    if record['phase'] != 'prepared' or 'coldProfileProof' in record:
+        _fail('Managed Root Builder needs a fresh copied profile before starting MO2')
+    documents = _profile_at_start(session, contract)
+    files = _order_hashes(documents)
+    if ({name: pin for name, pin in files.items() if name != 'modlist.txt'} !=
+            {name: pin for name, pin in contract['sourceProfileSha256'].items() if name != 'modlist.txt'}):
+        _fail('Root Builder cold copied profile plugin order differs from preflight')
+    modlist = documents['modlist.txt']
+    if hashlib.sha256(_effective_modlist(modlist)).hexdigest() != contract['effectiveModlistSha256']:
+        _fail('Actual copied profile differs from the declared OpenComposite-disabled plan')
+    try:
+        installed = _installed_mod_dirs(contract['paths']['mods'])
+    except (OSError, ValueError):
+        installed = None  # An unchanged modlist needs no disabled registration proof.
+    record['coldProfileProof'] = {'files': files,
+        'normalizedOrder': _order_hashes({name: _line_endings(raw) for name, raw in documents.items()
+                                        if name != 'modlist.txt'}),
+        'modlist': _retain_modlist(session, 'cold.modlist.txt', modlist), 'installedModDirs': installed}
+    session.save()
+
+
+def verify_prelaunch_profile(session):
+    record, contract = _record(session)
+    cold = record.get('coldProfileProof')
+    if record['phase'] != 'prepared' or not cold or 'postBootProfileProof' in record:
+        _fail('Managed Root Builder needs fresh cold copied-profile evidence before SKSE')
+    documents = _profile_at_start(session, contract)
+    modlist = documents['modlist.txt']
+    proof = {'files': _order_hashes(documents), 'verification': 'refused'}
+    record['postBootProfileProof'] = proof
+    try:
+        if proof['files']['modlist.txt'] != cold['files']['modlist.txt']:
+            proof['modlist'] = _retain_modlist(session, 'post-boot.modlist.txt', modlist)
+        normalized_order = _order_hashes({name: _line_endings(raw) for name, raw in documents.items()
+                                         if name != 'modlist.txt'})
+        if normalized_order != cold['normalizedOrder']:
+            _fail('Root Builder copied profile plugins.txt or loadorder.txt changed before SKSE')
+        actual = _effective_modlist(modlist)
+        additions = []
+        if hashlib.sha256(actual).hexdigest() != contract['effectiveModlistSha256']:
+            installed = cold['installedModDirs']
+            if (not installed or set(normalized_order) != {'plugins.txt', 'loadorder.txt'}
+                    or _installed_mod_dirs(contract['paths']['mods']) != installed):
+                _fail('Root Builder copied profile has no stable installed-directory and plugin order proof')
+            retained = cold['modlist']
+            path = _safe(retained['path'])
+            with path.open('rb') as stream:
+                raw = stream.read(retained['size'] + 1)
+            if (len(raw) != retained['size'] or hashlib.sha256(raw).hexdigest() != cold['files']['modlist.txt']
+                    or hashlib.sha256(_effective_modlist(raw)).hexdigest() != contract['effectiveModlistSha256']):
+                _fail('Root Builder cold copied-profile evidence changed before SKSE')
+            additions = _registered_disabled_mods(_effective_modlist(raw), actual, installed['directories'])
+        if _order_hashes(_profile_at_start(session, contract)) != proof['files']:
+            _fail('Root Builder copied profile changed during startup verification')
+        proof.update(verification='accepted', registeredDisabledMods=additions)
+    except (OSError, ValueError) as error:
+        proof['reason'] = str(error)
+        raise
+    finally:
+        session.save()
+
+
 def record_launch(session, launch, ping):
     from . import native
     record, contract = _record(session)
@@ -436,10 +595,9 @@ def verify_started(session):
     if plugin_fingerprint(contract['plugin']) != contract['policy']['pluginTreeSha256']:
         _fail('Root Builder package changed during launch')
     _immutable_check(contract)
-    profile = _safe(session.state['testProfile'])
-    effective_text = (profile / 'modlist.txt').read_text(encoding='utf-8-sig')
-    if hashlib.sha256(effective_text.encode()).hexdigest() != contract['effectiveModlistSha256']:
-        _fail('Actual copied profile differs from the declared OpenComposite-disabled plan')
+    profile = record.get('postBootProfileProof', {})
+    if profile.get('verification') != 'accepted' or _order_hashes(_profile_at_start(session, contract)) != profile['files']:
+        _fail('Root Builder copied profile differs from its verified predispatch profile')
     manifest = _json(Path(contract['paths']['root_builder_data']) / 'BuildData.json')
     if type(manifest) is not dict or set(manifest) != {'Copy', 'Link', 'USVFS'} or manifest['Link'] or manifest['USVFS']:
         _fail('Root Builder did not produce the supported copy-only build manifest')

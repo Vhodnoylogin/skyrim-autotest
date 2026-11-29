@@ -1,7 +1,12 @@
 """Read live provider contracts before test fixture/input mutations."""
 import copy
+import re
 import time
 
+
+MINIMUM_DEVBENCH = '1.39.0'
+_MINIMUM_DEVBENCH_PARTS = (1, 39, 0)
+_RELEASE_VERSION = re.compile(r'(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(?:\+[A-Za-z0-9.-]{1,80})?')
 
 NPC_IDENTITY_FIELDS = {'action': 'string', 'reference': 'string', 'base': 'string', 'timeoutMs': 'integer'}
 NPC_IDENTITY_OUTCOMES = frozenset({
@@ -12,6 +17,21 @@ NPC_IDENTITY_OUTCOMES = frozenset({
 
 class CapabilityError(ValueError):
     pass
+
+
+def require_devbench_release(observation, *, pid, port, edition):
+    """Bind the advertised release to the owned inspect/state response."""
+    executable = {'se': 'SkyrimSE.exe', 'vr': 'SkyrimVR.exe'}.get(edition)
+    if (executable is None or not isinstance(observation, dict) or observation.get('plugin') != 'devbench'
+            or type(observation.get('pid')) is not int or observation['pid'] != pid
+            or type(observation.get('port')) is not int or observation['port'] != port
+            or observation.get('exe') != executable or observation.get('vr') is not (edition == 'vr')):
+        raise CapabilityError('DevBench version observation does not identify the owned game endpoint')
+    version = observation.get('version')
+    match = _RELEASE_VERSION.fullmatch(version) if isinstance(version, str) else None
+    if not match or tuple(map(int, match.groups())) < _MINIMUM_DEVBENCH_PARTS:
+        raise CapabilityError(f'DevBench {MINIMUM_DEVBENCH} or later is required; received {str(version)[:128]}')
+    return version
 
 
 def npc_identity_schema(descriptor):

@@ -239,8 +239,9 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.assertEqual(alias.read_bytes(), b'synthetic game')
         self.assertTrue(alias.samefile(self.fixture.game / 'SkyrimVR.exe'))
 
-    def launch_transport(self, session, *, changed_session=None, changed_ping=None, changed_receipt=None):
-        session.state.update(testProfileName='Autotest-' + session.state['id'])
+    def launch_transport(self, session, *, changed_session=None, changed_ping=None, changed_receipt=None,
+                         boot_change=None):
+        profile = self.fixture.prepare_profile(session)
         runtime_file = self.root / 'devbench-runtime.json'
         mo2 = {'pid': 11, 'birth': 100, 'path': str(config.P.mo2_exe)}
         game = {'pid': 13, 'birth': 102, 'path': str(config.P.game / 'SkyrimVR.exe')}
@@ -262,6 +263,8 @@ class RootBuilderRunnerTests(unittest.TestCase):
             if role == 'mo2':
                 self.fixture.identities[11] = mo2
                 session.state['owned'].append({'role': 'mo2', 'identity': mo2})
+                if boot_change is not None:
+                    boot_change(profile)
         def observe(*args, **kwargs):
             self.fixture.identities[13] = game
             session.state['owned'].append({'role': 'game', 'identity': game})
@@ -309,7 +312,17 @@ class RootBuilderRunnerTests(unittest.TestCase):
     def test_launch_uses_session_identity_and_expected_guards_with_handle_backed_exited_loader(self):
         session = self.session()
         rb.prepare(session, session.state['preflight']['rootBuilder'])
-        calls, patches = self.launch_transport(session)
+        selected = 'Catalog mod existing before MO2'
+        (self.fixture.mods / selected).mkdir()
+
+        def register(profile):
+            for path in (profile / 'modlist.txt', profile / 'plugins.txt', profile / 'loadorder.txt'):
+                raw = rb._line_endings(path.read_bytes())
+                if path.name == 'modlist.txt':
+                    raw = ('-' + selected + '\n').encode() + raw
+                path.write_bytes(raw.replace(b'\n', b'\r\n'))
+
+        calls, patches = self.launch_transport(session, boot_change=register)
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -322,6 +335,10 @@ class RootBuilderRunnerTests(unittest.TestCase):
                           'expectedProfile': session.state['testProfileName']})
         self.assertEqual(session.state['vrSkseDispatch']['prelaunchTarget']['operationId'], launch['operationId'])
         receipt = session.state['rootBuilder']['loaderReceipt']
+        proof = session.state['rootBuilder']['postBootProfileProof']
+        self.assertEqual(proof['verification'], 'accepted')
+        self.assertEqual(proof['registeredDisabledMods'], [selected])
+        self.assertNotEqual(proof['files'], session.state['rootBuilder']['coldProfileProof']['files'])
         self.assertEqual(receipt['identity'], {'pid': 12, 'birth': 101, 'path': str(config.P.game / 'sksevr_loader.exe')})
         self.assertIsNone(native.identity(12))
         self.assertEqual(session.state['game']['pid'], 13)
@@ -333,7 +350,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
         for change in changes:
             with self.subTest(change=change):
                 session = self.session()
-                session.state['rootBuilder'] = {'phase': 'prepared'}
+                rb.prepare(session, session.state['preflight']['rootBuilder'])
                 calls, patches = self.launch_transport(session, changed_session=change)
                 try:
                     for patch in patches: patch.start()
@@ -343,6 +360,25 @@ class RootBuilderRunnerTests(unittest.TestCase):
                 finally:
                     for patch in reversed(patches): patch.stop()
                     self.fixture.identities.pop(11, None)
+
+    def test_launch_refuses_changed_plugin_order_even_with_grounded_disabled_registration(self):
+        session = self.session()
+        rb.prepare(session, session.state['preflight']['rootBuilder'])
+        (self.fixture.mods / 'Grounded').mkdir()
+
+        def change(profile):
+            (profile / 'modlist.txt').write_bytes(b'-Grounded\n' + (profile / 'modlist.txt').read_bytes())
+            (profile / 'plugins.txt').write_bytes(b'synthetic.esm\n')
+
+        calls, patches = self.launch_transport(session, boot_change=change)
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        with self.assertRaisesRegex(runner.Blocked, 'plugins.txt or loadorder.txt changed before SKSE'):
+            session.launch()
+        self.assertNotIn('run', [route for _, route, _ in calls])
+        self.assertEqual(session.state['vrSkseDispatch']['outcome'], 'not-sent')
+        self.assertEqual(session.state['vrSkseDispatch']['predispatchRefusal'], 'root-builder-profile')
 
     def deployed_session(self, *, existing_stage=False):
         if existing_stage:

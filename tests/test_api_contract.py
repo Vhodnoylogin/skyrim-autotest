@@ -3,6 +3,36 @@ from skyrim_autotest import api_contract
 
 
 class ApiContractTests(unittest.TestCase):
+    def test_devbench_release_gate_uses_owned_inspect_state_and_precedes_menu_checks(self):
+        from unittest.mock import Mock, patch
+        from skyrim_autotest.runner import Blocked, Session
+
+        for edition, exe in (('se', 'SkyrimSE.exe'), ('vr', 'SkyrimVR.exe')):
+            base = {'plugin': 'devbench', 'pid': 123, 'port': 8765, 'exe': exe, 'vr': edition == 'vr'}
+            for change, error in (
+                ({'version': '1.39.0'}, None),
+                ({'version': '1.40.1+local'}, None),
+                ({'version': '1.38.99'}, '1.39.0 or later'),
+                ({'version': '1.39.0-rc1'}, '1.39.0 or later'),
+                ({'version': None}, '1.39.0 or later'),
+                ({'version': '1.39.0', 'port': 8766}, 'owned game endpoint'),
+                ({'version': '1.39.0', 'vr': not base['vr']}, 'owned game endpoint'),
+            ):
+                with self.subTest(edition=edition, change=change), patch.object(api_contract, 'qualify_readiness') as ready:
+                    session = Mock()
+                    session.state = {'game': {'pid': 123}, 'port': 8765, 'configuration': {'game_edition': edition}}
+                    session.tool.return_value = {**base, **change}
+                    if error:
+                        with self.assertRaisesRegex(Blocked, error):
+                            Session.wait_task_queue(session)
+                        ready.assert_not_called()
+                        self.assertNotIn('devbenchVersion', session.state)
+                    else:
+                        Session.wait_task_queue(session)
+                        self.assertEqual(session.state['devbenchVersion'], change['version'])
+                        ready.assert_called_once_with(session)
+                    session.tool.assert_called_once_with('inspect', {'kind': 'state'}, timeout=8)
+
     def test_stock_menu_descriptor_is_rejected_before_world_or_metadata_mutations(self):
         from unittest.mock import patch, Mock
         from skyrim_autotest.runner import Blocked

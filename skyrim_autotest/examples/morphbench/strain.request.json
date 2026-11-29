@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "extension": "morphbench.offline",
+  "operation": "strain",
+  "inputs": {
+    "nif": {
+      "path": "mesh.nif",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "tri": {
+      "path": "mesh.tri",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "morph": "ExampleMorph",
+  "amount": 1.0,
+  "threshold": 0.25
+}

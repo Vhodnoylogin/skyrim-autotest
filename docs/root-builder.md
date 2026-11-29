@@ -53,6 +53,14 @@ The two known OpenComposite mods are disabled in the copied SteamVR profile;
 their sources remain snapshotted. Staged overwrite/Root winners are planned
 before deployment. A mismatched or ambiguous SKSEVR winner is refused.
 
+Before MO2 starts, the executor records the disposable copy's order files
+and identities of installed mod directories. Before sending SKSE through
+MO2 API Bridge, it compares the copied profile again. This check accepts
+line-ending normalization and disabled rows added by MO2 for existing,
+unchanged directories. Enabled rows, original order and plugin activation
+must still match. The original profile stays bound to its preflight hashes.
+The run retains the observed digests and names of any accepted additions.
+
 After launch, before common world readiness or subject actions, the actual
 BuildData source map, copied profile and deployed three-file bundle are checked.
 DevBench queue availability remains distinct from gameplay readiness.
