@@ -368,8 +368,9 @@ class _RestartBindingFixture:
         self.assertNotIn('game', self.state)
         self.assertNotIn({'role': 'game', 'identity': self.new_game}, self.state['owned'])
         self.assertNotIn('api/health', (route for route, _ in self.calls))
-        with self.assertRaisesRegex(RuntimeError, 'shared runtime preserved'):
+        with self.assertRaisesRegex(RuntimeError, 'lacks an exact live or closed child proof'):
             runner.Session._cleanup(self.session)
+        self.assertTrue(self.state['startupRecoveryUncertainty']['processBindingPending'])
         self.close.assert_not_called()
         self.terminate.assert_not_called()
         self.session.restore_file.assert_not_called()

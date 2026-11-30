@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from skyrim_autotest import config, hardware, managed_profile_archive as managed, native, root_builder as rb, runner
+from skyrim_autotest import launch_lineage, vr_startup
 if __package__:
     from . import test_root_builder as fixtures
 else:
@@ -294,7 +295,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.assertTrue(alias.samefile(self.fixture.game / 'SkyrimVR.exe'))
 
     def launch_transport(self, session, *, changed_session=None, changed_ping=None, changed_receipt=None,
-                         boot_change=None):
+                         boot_change=None, admission=None):
         profile = self.fixture.prepare_profile(session)
         runtime_file = self.root / 'devbench-runtime.json'
         mo2 = {'pid': 11, 'birth': 100, 'path': str(config.P.mo2_exe)}
@@ -357,7 +358,8 @@ class RootBuilderRunnerTests(unittest.TestCase):
             state['vrSkseDispatch']['outcome'] = outcome
             return response
 
-        admission = mock.Mock(dispatch=dispatch, remaining=lambda: 60)
+        if admission is None:
+            admission = mock.Mock(dispatch=dispatch, remaining=lambda: 60)
         admission.confirm_dispatch_room.return_value = {'recordSha256': 'a' * 64}
         patches = [mock.patch.object(session, 'spawn', side_effect=spawn),
                    mock.patch.object(session, 'discover'),
@@ -371,6 +373,32 @@ class RootBuilderRunnerTests(unittest.TestCase):
                    mock.patch('skyrim_autotest.editions.runtime_candidates', return_value=[runtime_file]),
                    mock.patch.object(runner.time, 'sleep')]
         return calls, patches
+
+    def test_room_deadline_expiry_in_launch_callback_records_no_post(self):
+        session = self.session()
+        rb.prepare(session, session.state['preflight']['rootBuilder'])
+        expired = 'SteamVR startup deadline expired before registered SKSE dispatch'
+        admission = mock.Mock(session=session, clock=runner.time)
+        admission.wait.return_value = {'recordSha256': 'a' * 64}
+        admission.remaining.side_effect = [0.01, vr_startup.Refused(expired)]
+        admission.dispatch.side_effect = vr_startup.Admission.dispatch.__get__(admission)
+        calls, patches = self.launch_transport(session, admission=admission)
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        with self.assertRaisesRegex(runner.Blocked, expired):
+            session.launch()
+
+        self.assertEqual(admission.remaining.call_count, 2)
+        self.assertEqual([route for _, route, _ in calls], ['ping', 'session'])
+        admission.confirm_dispatch_room.assert_not_called()
+        persisted = json.loads((session.dir / 'state.json').read_text(encoding='utf-8'))
+        dispatch = persisted['vrSkseDispatch']
+        self.assertEqual(dispatch['outcome'], 'not-sent')
+        self.assertEqual(dispatch['predispatchRefusal'], 'steamvr-room')
+        self.assertEqual(dispatch['reason'], expired)
+        self.assertIsNone(launch_lineage.recovery_uncertainty(persisted))
 
     def test_launch_uses_session_identity_and_expected_guards_with_handle_backed_exited_loader(self):
         session = self.session()

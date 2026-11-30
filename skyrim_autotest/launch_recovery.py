@@ -1,4 +1,4 @@
-"""Reconcile a lost registered launch while its original run is being cleaned up."""
+"""Settle a correlated launch while its original run is being cleaned up."""
 import copy
 from http.client import HTTPException
 from pathlib import Path
@@ -20,9 +20,6 @@ def _pending_scope(state):
     dispatch = scope.get(key)
     if (not isinstance(dispatch, dict) or not isinstance(dispatch.get('correlation'), dict) or
             dispatch.get('outcome') not in ('unknown', 'response-observed', 'operation-readback')):
-        return None
-    lineage = scope.get('launchLineage')
-    if lineage is not None and dispatch['outcome'] != 'operation-readback':
         return None
     return scope, key, dispatch, warm
 
@@ -89,11 +86,13 @@ def recover_pending(session, *, request, native):
                 else:
                     scope[key] = observed
                 session.save()
+                dispatch = observed
             launch_lineage.record(session, receipt, bridge, reservation['manager'], native=native,
                                   restart=warm, cleanup=True)
             lineage = scope['launchLineage']
         if (not isinstance(lineage, dict) or lineage.get('status') != 'recorded' or
-                lineage.get('receiptSource') != 'bridge-operation-status'):
+                dispatch['outcome'] not in ('response-observed', 'operation-readback') or
+                not launch_lineage.matches_dispatch_operation(dispatch, lineage)):
             raise launch_lineage.Refused('Recorded launch recovery receipt was unavailable')
         try:
             game = launch_lineage.observe(session, token, deadline, request=read, native=native,
@@ -116,8 +115,7 @@ def recover_pending(session, *, request, native):
         inspect_context()
         if time.monotonic() >= deadline:
             raise TimeoutError('Launch recovery read budget exhausted')
-        if not launch_lineage.close_reconciled_processes(session, procs, restart=warm):
-            raise launch_lineage.Refused('Exact launched game was neither live nor proven closed')
+        launch_lineage.record_closed_processes(session, procs, restart=warm)
         keep_outcome('closed-processes-bound')
         return True
     except (OSError, RuntimeError, ValueError, KeyError, HTTPException) as error:

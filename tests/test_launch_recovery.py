@@ -1,5 +1,6 @@
-"""Offline end-to-end checks for read-only cleanup of a lost Bridge response."""
+"""Offline checks of the correlated launch recovery contract."""
 import copy
+from itertools import product
 import json
 from pathlib import Path
 import tempfile
@@ -120,6 +121,57 @@ class LaunchRecoveryTests(unittest.TestCase):
         self.assertTrue(launch_lineage.recovery_uncertainty(self.session.state)['processBindingPending'])
         self.assertEqual(self.session.state['launchReadbackRecovery']['outcome'], 'deferred')
 
+    def record_direct_reply(self, edition):
+        state = self.session.state
+        if edition == 'vr':
+            self.ping['game'] = 'SkyrimVR'
+            self.loader['path'] = self.directory + r'\sksevr_loader.exe'
+            self.game['path'] = self.directory + r'\SkyrimVR.exe'
+            state['configuration']['game_edition'] = 'vr'
+            state['vrSkseDispatch'] = state.pop('seSkseDispatch')
+        dispatch = state[edition + 'SkseDispatch']
+        dispatch['outcome'] = 'response-observed'
+        state['phase'] = 'start-skse'
+        launch = self.request(18882, 'operations?id=fixture', token=self.token, timeout=1.)['result']
+        self.routes.clear()
+        launch_lineage.record(self.session, launch, {'session': self.session_reply, 'ping': self.ping},
+                              self.manager, native=self.native)
+        state['phase'] = 'stop-and-restore'
+
+    def test_direct_vr_receipt_requires_exact_child_evidence(self):
+        self.record_direct_reply('vr')
+        self.closed, self.child_retained = True, False
+        state = self.session.state
+        self.assertTrue(launch_lineage.recovery_uncertainty(state)['processBindingPending'])
+        self.assertFalse(self.recover())
+        self.assertTrue(launch_lineage.recovery_uncertainty(state)['processBindingPending'])
+        self.child_retained = True
+        self.assertTrue(self.recover())
+        self.assertIsNone(launch_lineage.recovery_uncertainty(state))
+        self.assertIn('closedProcessProof', state['launchLineage'])
+        self.assertNotIn('game', state)
+        self.assertEqual(state['vrSkseDispatch']['outcome'], 'response-observed')
+        self.assertTrue(self.routes)
+        self.assertTrue(all(route in ('session', 'ping', 'procs') for route in self.routes))
+
+    def test_direct_se_receipt_can_bind_a_live_child_during_shutdown(self):
+        self.record_direct_reply('se')
+        self.assertTrue(self.recover())
+        state = self.session.state
+        self.assertEqual(state['game'], self.game)
+        self.assertEqual(state['seSkseDispatch']['outcome'], 'response-observed')
+        self.assertNotIn('startupRecoveryUncertainty', state)
+        self.assertTrue(all(route in ('session', 'ping', 'procs') for route in self.routes))
+
+    def test_direct_receipt_cannot_close_with_another_operations_child(self):
+        self.record_direct_reply('vr')
+        self.closed = True
+        self.tags['operationId'] = 'other-operation'
+        self.assertFalse(self.recover())
+        state = self.session.state
+        self.assertNotIn('closedProcessProof', state['launchLineage'])
+        self.assertTrue(launch_lineage.recovery_uncertainty(state)['processBindingPending'])
+
     def test_abandoned_warm_record_retains_ordinal_and_updates_persisted_history(self):
         state = self.session.state
         original_dispatch = state['seSkseDispatch']
@@ -174,6 +226,39 @@ class LaunchRecoveryTests(unittest.TestCase):
         self.session.state['phase'] = 'se-native-startup-events'
         self.assertFalse(self.recover())
         self.assertEqual(self.routes, [])
+
+
+class RecoveryAxiomTests(unittest.TestCase):
+    def test_correlated_dispatch_recovery_against_exhaustive_boolean_projection(self):
+        # Exercise the real predicate for every combination of this projection.
+        for edition, outcome, child, owned, time_match, operation_match in product(
+                ('se', 'vr', 'restart'), (None, 'not-sent', 'unknown', 'response-observed', 'operation-readback'),
+                ('absent', 'unbound', 'closed', 'admitted'), (False, True), (False, True), (False, True)):
+            case = (edition, outcome, child, owned, time_match, operation_match)
+            with self.subTest(case=case):
+                state = {'id': 'A', 'owned': [{'role': 'loader', 'identity': {'pid': 21}}] if owned else []}
+                scope, key = state, edition + 'SkseDispatch'
+                if edition == 'restart':
+                    scope, key = {'ordinal': 2, 'previousLaunchKey': 'boot:p1'}, 'skseDispatch'
+                    state.update(ownedGameRestartCount=2, gameRestartTransition=scope)
+                if outcome is not None:
+                    scope[key] = {'outcome': outcome, 'at': 1, 'ordinal': 2,
+                                  'correlation': {'callerRunId': 'A', 'operationId': 'op', 'serverBootId': 'boot'}}
+                if child != 'absent':
+                    lineage = {'schemaVersion': 1, 'runId': 'A', 'loader': {'pid': 21},
+                               'status': 'admitted' if child == 'admitted' else 'recorded',
+                               'intent': {'at': 1 if time_match else 2}, 'context': {'serverBootId': 'boot'},
+                               'restartOrdinal': 2, 'previousLaunchKey': 'boot:p1',
+                               'operation': {'callerRunId': 'A', 'operationId': 'op' if operation_match else 'other',
+                                             'operationRecordId': 'boot:' + 'a' * 32}}
+                    if child == 'closed':
+                        lineage['closedProcessProof'] = {'boot': 'boot', 'entry': {}}
+                    scope['launchLineage'] = lineage
+                # Permission predicate from the specification, independent of receipt source.
+                expect_clear = outcome in (None, 'not-sent') or (
+                    outcome in ('response-observed', 'operation-readback') and
+                    child in ('closed', 'admitted') and all((owned, time_match, operation_match)))
+                self.assertEqual(launch_lineage.recovery_uncertainty(state) is None, expect_clear)
 
 
 if __name__ == '__main__':

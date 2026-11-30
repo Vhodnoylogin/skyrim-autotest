@@ -1328,7 +1328,12 @@ class Session:
         def send_launch(timeout):
             deadline = time.monotonic() + max(0, self.state['deadline'] - time.time())
             if startup:
-                deadline = min(deadline, time.monotonic() + startup.remaining())
+                try:
+                    deadline = min(deadline, time.monotonic() + startup.remaining())
+                except vr_startup.Refused as error:
+                    # The room deadline can expire after the durable VR
+                    # reservation, before the registered transport is entered.
+                    raise launch_receipts.DispatchNotSent(str(error)) from error
             def send(limit):
                 return request(P.bridge_port, 'run', launch_body, token=token, timeout=limit)
             try:
@@ -1484,7 +1489,7 @@ class Session:
             self.save()
             self.log('startup-recovery-refused', **uncertainty)
             if uncertainty.get('processBindingPending'):
-                raise RuntimeError('Reconciled Skyrim launch lacks an exact live or closed child proof; restoration deferred')
+                raise RuntimeError('Correlated Skyrim launch lacks an exact live or closed child proof; restoration deferred')
             raise RuntimeError('Registered Skyrim launch lacks an exact loader receipt; shutdown and restoration deferred')
         owned = [row['identity'] for row in self.state.get('owned', [])
                  if row.get('role') in ('game', 'loader')]

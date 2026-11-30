@@ -155,7 +155,7 @@ def _scope(state, restart, cleanup=False):
 
 
 def recovery_uncertainty(state):
-    """Require the exact cold/warm receipt before shutting down shared state."""
+    """Fence cleanup until each correlated launch has exact child evidence."""
     restart = state.get('gameRestartTransition') or {}
     scopes = [(state.get('vrSkseDispatch'), state.get('launchLineage'), False, False),
               (state.get('seSkseDispatch'), state.get('launchLineage'), False, True),
@@ -169,16 +169,19 @@ def recovery_uncertainty(state):
                            any(row.get('role') == 'loader' and row.get('identity') == lineage['loader']
                                for row in state.get('owned', [])))
         ordinal = restart.get('ordinal')
-        if strict:
+        correlated = 'correlation' in dispatch
+        if strict or correlated:
             recorded_loader = (recorded_loader and dispatch.get('outcome') in ('response-observed', 'operation-readback') and
                                dispatch.get('at') is not None and dispatch['at'] == lineage.get('intent', {}).get('at'))
+        if correlated:
+            recorded_loader = recorded_loader and matches_dispatch_operation(dispatch, lineage)
         if warm:
             recorded_loader = (recorded_loader and
                                type(ordinal) is int and ordinal > 0 and ordinal == state.get('ownedGameRestartCount') and
                                ordinal == dispatch.get('ordinal') == lineage.get('restartOrdinal') and
                                lineage.get('previousLaunchKey') and
                                lineage['previousLaunchKey'] == restart.get('previousLaunchKey'))
-        pending_child = (recorded_loader and lineage.get('receiptSource') == 'bridge-operation-status' and
+        pending_child = (recorded_loader and (correlated or lineage.get('receiptSource') == 'bridge-operation-status') and
                          lineage['status'] == 'recorded' and not lineage.get('closedProcessProof'))
         if not recorded_loader or pending_child:
             uncertainty = {'outcome': dispatch.get('outcome'), 'restorationDeferred': True}
@@ -364,6 +367,19 @@ def _matches_operation(record, row):
     return all(row.get(field) == value for field, value in record.get('operation', {}).items())
 
 
+def matches_dispatch_operation(dispatch, lineage):
+    """Tie the loader record to the exact reserved Bridge operation."""
+    correlation, operation = dispatch.get('correlation'), lineage.get('operation')
+    if not isinstance(correlation, dict) or not isinstance(operation, dict):
+        return False
+    caller, identifier = correlation.get('callerRunId'), correlation.get('operationId')
+    record_id, boot = operation.get('operationRecordId'), correlation.get('serverBootId')
+    return (isinstance(caller, str) and bool(caller) and isinstance(identifier, str) and bool(identifier) and
+            operation.get('callerRunId') == caller == lineage.get('runId') and operation.get('operationId') == identifier and
+            isinstance(boot, str) and bool(boot) and lineage.get('context', {}).get('serverBootId') == boot and
+            _operation_record_id(record_id, boot) and dispatch.get('operationRecordId', record_id) == record_id)
+
+
 def _candidate(record, reply):
     rows, row = _registry(reply, record['context']['serverBootId'], record['key'])
     if 'previousLaunchKey' in record:
@@ -411,13 +427,16 @@ def _candidate(record, reply):
             'parentPid': loader['pid'], 'key': record['key'], 'boot': reply['serverBootId']}
 
 
-def close_reconciled_processes(session, reply, *, restart=False):
+def record_closed_processes(session, reply, *, restart=False):
     """Record a correlated loader and its already exited child for shutdown only."""
     with session.lock:
         scope = _scope(session.state, restart, cleanup=True)
         record = scope.get('launchLineage') or {}
-        _require(record.get('status') == 'recorded' and record.get('receiptSource') == 'bridge-operation-status',
-                 'No reconciled launch to settle during shutdown')
+        _require(record.get('status') == 'recorded', 'No recorded launch to settle during shutdown')
+        config = record['configuration']
+        dispatch = scope.get('skseDispatch' if restart else config['edition'] + 'SkseDispatch') or {}
+        _require(matches_dispatch_operation(dispatch, record),
+                 'No correlated launch to settle during shutdown')
         boot = record['context']['serverBootId']
         rows, row = _registry(reply, boot, record['key'])
         for item in rows:
@@ -425,16 +444,16 @@ def close_reconciled_processes(session, reply, *, restart=False):
         loader = _process(row['process'])
         children = row['gameChildren']
         _require(_matches_operation(record, row) and row.get('what') == 'SKSE' and
-                 _same(loader, record['loader']) and row['process'].get('evidence') == 'startApplicationHandle' and
+                 _same(loader, record['loader']) and row['process'].get('role') == 'loader' and
+                 row['process'].get('evidence') == 'startApplicationHandle' and
                  len(children) == 1, 'Closed correlated loader and its sole game child are unavailable')
         child = children[0]
         game = _process(child)
-        configuration = record['configuration']
         _require(child.get('role') == 'game' and child.get('evidence') == 'parentChain' and
                  child.get('parentPid') == loader['pid'] and game['pid'] != loader['pid'] and
                  loader['birth'] <= game['birth'] <= row['process']['exitTime'] and
-                 _path(game['path']) == _path(str(PureWindowsPath(configuration['game']) /
-                     TARGETS[configuration['edition']]['executable'])), 'Closed Skyrim child lineage differs')
+                 _path(game['path']) == _path(str(PureWindowsPath(config['game']) /
+                      TARGETS[config['edition']]['executable'])), 'Closed Skyrim child lineage differs')
         record['closedProcessProof'] = {'boot': boot, 'entry': copy.deepcopy(row)}
         if restart:
             from .restart_budget import update

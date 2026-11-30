@@ -163,7 +163,7 @@ class Admission:
         return proof
 
     def dispatch(self, send, game_directory, *, correlation=None, verify_payload=None):
-        from . import launch_vfs
+        from . import launch_receipts, launch_vfs
 
         state = self.session.state
         if 'vrSkseDispatch' in state or 'game' in state['launchIntents']:
@@ -191,7 +191,13 @@ class Admission:
             intent.update(outcome='not-sent', reason=str(error))
             self.session.save()
             raise
-        response = send(timeout)  # The durable unknown intent survives a lost response.
+        try:
+            response = send(timeout)
+        except launch_receipts.DispatchNotSent as error:
+            intent.update(outcome='not-sent', reason=str(error), predispatchRefusal='steamvr-room')
+            self.session.save()
+            raise Refused(str(error)) from error
+        # Ambiguous transport errors leave the durable intent unknown.
         if correlation is not None:
             response, outcome = response
         else:
