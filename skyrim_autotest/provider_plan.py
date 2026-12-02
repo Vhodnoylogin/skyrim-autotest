@@ -61,6 +61,12 @@ def validate(configuration, scenario, extension_plan):
     if len(required_modules) > MAX_PINNED_MODULES:
         raise ValueError(f'Selected extension operations require more than {MAX_PINNED_MODULES} distinct DLLs')
 
+    scene = configuration.get('interactive_session', {}).get('ownerScene')
+    if scene is not None:
+        from .owner_scene import module_pins
+
+        add('Owner original PNG capture', module_pins(scene))
+
     edition = configuration.get('game_edition', 'vr')
     if edition == 'se':
         if engine_hit_witness.planned(scenario, configuration):

@@ -128,6 +128,9 @@ def collect(session, segment=None):
         from .interactive_artifacts import collect as collect_interactive
         try:collect_interactive(session,copy)
         except (OSError,ValueError,KeyError,TypeError) as exception:error('interactive results',exception)
+        from .owner_scene import collect as collect_owner_captures
+        try:collect_owner_captures(session,copy)
+        except (OSError,ValueError,KeyError,TypeError) as exception:error('owner original captures',exception)
         from .actor_scene import collect as collect_actor_captures
         try:collect_actor_captures(session,copy)
         except (OSError,ValueError,KeyError,TypeError) as exception:error('actor contact captures',exception)

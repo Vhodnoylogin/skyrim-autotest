@@ -97,6 +97,22 @@ class RoutedCommandsTests(unittest.TestCase):
             self.route(source, {**movement, 'args': {**movement['args'], 'request': dict(motion, actionId='forged')}})
         self.assertFalse(self.route(source)['duplicate'])
 
+    def test_handoff_and_capture_are_explicit_permissions_and_mcp_actions(self):
+        self.submit('text.owner')
+        source = self.claim_input()
+        takeover = {**self.scene, 'tool': 'platform', 'args': {'operation': 'control.handoff'}}
+        screenshot = {**self.scene, 'tool': 'capture', 'args': {'kind': 'original-png'}}
+        for action in takeover, screenshot:
+            with self.assertRaisesRegex(BusError, 'not admitted'):
+                self.route(source, action)
+        self.assertFalse(self.route(source)['duplicate'])
+        from skyrim_autotest.command_bus_mcp import tools_list
+
+        command = next(tool for tool in tools_list() if tool['name'] == 'command_route_action')
+        possibilities = command['inputSchema']['properties']['action']['oneOf']
+        for args in (takeover['args'], screenshot['args']):
+            self.assertTrue(any(item['properties']['args'].get('const') == args for item in possibilities))
+
     def test_new_bus_reads_the_old_se_permission_without_granting_vr(self):
         with closing(sqlite3.connect(self.database)) as con, con:
             con.execute('INSERT INTO interactive_se_move_routes VALUES(?)', (self.actions,))

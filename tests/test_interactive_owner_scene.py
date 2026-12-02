@@ -1,0 +1,293 @@
+"""Exercise owner handoff and original capture through the durable input route."""
+
+import copy
+import hashlib
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from skyrim_autotest import inspect_extension, interactive, owner_scene, runner
+from skyrim_autotest.command_bus import BusError
+from skyrim_autotest.restart_budget import digest
+from skyrim_autotest.se_gameplay import INPUT_CONTRACT
+from test_assisted_capture import png
+from test_capture_events import event
+import test_interactive_finish as finish_fixture
+import test_interactive_vr_motion as vr_fixture
+from test_qualification_se_motion import CONFIG, MOVEMENT
+
+
+CELL = '0x00032AE7'
+DESCRIPTOR = {'description': 'Synthetic Open Shaders original screenshot provider'}
+HANDOFF = {'schemaVersion': 1, 'operation': 'tool', 'tool': 'platform',
+           'args': {'operation': 'control.handoff'}, 'timeoutSeconds': 15}
+SCREENSHOT = {'schemaVersion': 1, 'operation': 'tool', 'tool': 'capture',
+              'args': {'kind': 'original-png'}, 'timeoutSeconds': 20}
+INSPECT = {'schemaVersion': 1, 'operation': 'tool', 'tool': 'inspect',
+           'args': {'kind': 'scene'}, 'timeoutSeconds': 5}
+
+
+class InteractiveOwnerSceneTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = finish_fixture.InteractiveFinishTests()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.session = self.fixture.routed_fixture(self.on_event)
+        self.bus = self.fixture.bus
+        self.game = self.fixture.game
+        self.state = self.fixture.state
+        self.settings = self.fixture.settings
+        self.settings.update(allowedTools=['inspect', 'platform', 'capture'], seMoveHold=True,
+                             ownerScene={'capture': {'provider': 'openshaders',
+                                 'devbenchSha256': 'a' * 64, 'module': {
+                                     'basename': 'CommunityShaders.dll', 'sha256': 'b' * 64,
+                                     'descriptorSha256': digest(DESCRIPTOR)}}})
+        self.scene = {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': CELL}}
+        self.state.update(testProfile='owned-se', initialWorldTransition={
+            'completed': True, 'afterGame': self.game, 'worldGeneration': 1, 'cursor': 2, 'scene': self.scene})
+        self.state['configuration']['se_motion'] = copy.deepcopy(CONFIG['se_motion'])
+        self.movement = {'schemaVersion': 1, 'operation': 'tool', 'tool': 'platform',
+                         'args': copy.deepcopy(MOVEMENT['args']), 'timeoutSeconds': 25}
+        del self.movement['args']['request']['actionId']
+        self.sources, self.links, self.observations = {}, {}, {}
+        self.native_events, self.capture_requests = [], []
+        self.file_present, self.cross_cell, self.attempt_movement = True, False, True
+        self.image = png()
+        self.created_image = None
+
+    def submit(self, identifier):
+        self.bus.submit(self.fixture.input_session, 'player.text', identifier, 'text',
+                        'Owner scene command ' + identifier)
+
+    def route(self, identifier, action):
+        source = self.bus.next(self.fixture.input_session, self.fixture.agent)['command']
+        self.assertEqual(source['sourceEventId'], identifier)
+        self.bus.delivered(self.fixture.input_session, source['id'], source['claimId'], self.fixture.agent)
+        self.sources[identifier] = source
+        self.links[identifier] = self.bus.route_action(self.fixture.input_session, source['id'],
+            source['claimId'], self.fixture.agent, action)
+
+    def issue(self, identifier, action):
+        self.submit(identifier)
+        self.route(identifier, action)
+
+    def complete(self, identifier):
+        source = self.sources[identifier]
+        self.bus.complete(self.fixture.input_session, source['id'], source['claimId'], self.fixture.agent)
+
+    def on_event(self, kind, detail):
+        if kind == 'interactive-ready':
+            self.issue('handoff', HANDOFF)
+        if kind == 'interactive-action-rejected':
+            self.assertEqual(detail['commandId'], self.links['move']['actionId'])
+            self.complete('move')
+            self.issue('screenshot', SCREENSHOT)
+        if kind == 'interactive-manual-action-uncertain':
+            self.assertEqual(detail['commandId'], self.links['screenshot']['actionId'])
+            self.assertTrue(detail['gameRetained'])
+            interactive.request_owner_finish(self.fixture.directory)
+        if kind == 'interactive-observation-completed':
+            identifier = detail['source']['sourceEventId']
+            self.observations[identifier] = detail
+            self.complete(identifier)
+            if identifier == 'handoff':
+                self.assertTrue(self.state['interactiveSession']['ready'])
+                if self.attempt_movement:
+                    self.issue('move', self.movement)
+                else:
+                    self.issue('screenshot', SCREENSHOT)
+            elif identifier == 'screenshot':
+                self.route('while-capturing', INSPECT)
+            elif identifier == 'while-capturing':
+                interactive.request_owner_finish(self.fixture.directory)
+
+    def render(self, args):
+        self.capture_requests.append(args)
+        checkpoint = 'owner-' + self.links['screenshot']['actionId']
+        capture_root = self.fixture.directory / 'interactive-captures'
+        self.assertEqual(args['checkpointId'], checkpoint)
+        self.assertEqual(Path(args['outDir']), capture_root)
+        self.assertEqual((args['kind'], args['recording'], args['variant']), ('openshaders', 'owner', 'original'))
+        for field in ('requireProviderEvent', 'excludeUi'):
+            self.assertIs(args[field], True)
+        for field in ('allowNative', 'allowTimeScale'):
+            self.assertIs(args[field], False)
+        self.assertEqual(len(self.capture_requests), 1)
+        self.created_image = capture_root / 'owner' / 'original' / (checkpoint + '.png')
+        if self.file_present:
+            self.created_image.parent.mkdir(parents=True, exist_ok=True)
+            with self.created_image.open('xb') as output:
+                output.write(self.image)
+        self.submit('while-capturing')
+        self.assertEqual(self.bus.status(self.fixture.input_session)['commands'].get('received'), 1)
+        request_id = f"{checkpoint}#{args['runId']}#1"
+        receipt = {'kind': 'screenshot', 'requestId': request_id, 'readyBy': 'event', 'runId': args['runId'],
+                   'cellFormID': int(CELL, 16), 'checkpointId': checkpoint, 'ok': True, 'provider': 'openshaders',
+                   'uiExcluded': True, 'inconclusive': False, 'degraded': [], 'sceneMismatch': False,
+                   'file': self.created_image.name, 'path': str(self.created_image), 'bytes': len(self.image),
+                   'width': 1, 'height': 1}
+        self.native_events = [event(3, 'capture.ready', {'requestId': request_id, 'renderFrame': 14,
+                              'ok': True, 'uiExcluded': True, 'width': 1, 'height': 1}),
+                              event(4, 'capture.saved', copy.deepcopy(receipt))]
+        if self.cross_cell:
+            self.native_events.append(event(5, 'scene.cellLoaded', {'cell': 'DifferentCell'}))
+        return receipt
+
+    def endpoint(self, port, route, args=None, timeout=None):
+        self.assertEqual(port, self.state['port'])
+        if route == 'api/health':
+            return {'pid': self.game['pid']}
+        if route.startswith('api/events?since='):
+            cursor = int(route.split('=')[1])
+            rows = [row for row in self.native_events if row['seq'] > cursor]
+            return {'headSeq': self.native_events[-1]['seq'] if self.native_events else 2, 'events': rows}
+        if route == 'api/tool/inspect':
+            if args == {'kind': 'scene'}:
+                return self.scene
+            if args.get('kind') == 'world_observer':
+                return {'ok': True, 'refs': []}
+        if route == 'api/tool/menu':
+            return {'messageBoxOpen': False, 'openMenus': [], 'menuStates': []}
+        if route == 'api/tool/input':
+            self.assertEqual(args, {'device': 'keyboard', 'action': 'status'})
+            return {'contract': INPUT_CONTRACT, 'device': 'keyboard', 'ready': True, 'held': []}
+        if route == 'api/tools':
+            return {'tools': [{'name': 'capture', 'inputSchema': {
+                'properties': {'requireProviderEvent': {'type': 'boolean'}}}}]}
+        if route == 'api/tool/capture':
+            if args == {'kind': 'extensions'}:
+                return {'extensions': [{'kind': 'openshaders', 'descriptor': DESCRIPTOR}]}
+            return self.render(args)
+        if route == 'api/tool/openshaders.feature':
+            if args == {'action': 'list'}:
+                return [{'shortName': name, 'version': 'fixture', 'loaded': True}
+                        for name in ('Screenshot', 'HDRDisplay')]
+            if args == {'action': 'get', 'shortName': 'HDRDisplay'}:
+                return {'enableHDR': False, 'hdrAutoDetected': True}
+        raise AssertionError((route, args))
+
+    def execute(self):
+        def mapped_module(_backend, game, pin):
+            self.assertEqual(game, self.game)
+            name = pin['basename']
+            self.assertEqual(pin['sha256'], {'devbench.dll': 'a' * 64,
+                                            'communityshaders.dll': 'b' * 64}[name.casefold()])
+            return {'path': str(self.fixture.root / name), 'sha256': pin['sha256'],
+                    'fileIdentity': {'device': '1', 'inode': '2', 'size': '3', 'mtimeNs': '4'},
+                    'basis': 'unique loaded module path and stable disk image'}
+
+        with (patch.object(interactive.native, 'alive', side_effect=self.fixture.alive),
+              patch.object(interactive.native, 'focus_owned', return_value={'focused': True, 'requested': False,
+                           'foreground': {'pid': self.game['pid']}}),
+              patch.object(inspect_extension, '_module', side_effect=mapped_module),
+              patch.object(runner, 'request', side_effect=self.endpoint)):
+            return interactive.run(self.session, self.settings)
+
+    def status(self, identifier):
+        return self.bus.action_status(self.fixture.input_session, self.sources[identifier]['id'], self.fixture.agent)
+
+    def journal(self):
+        return [json.loads(row) for row in (self.fixture.directory / 'steps.jsonl').read_text(encoding='utf-8').splitlines()]
+
+    def test_handoff_blocks_automation_but_keeps_original_capture_inspect_and_finish(self):
+        self.assertEqual(self.execute()['reason'], 'owner-finished')
+        handoff = self.status('handoff')
+        self.assertTrue(handoff['observed'])
+        self.assertEqual(handoff['result']['outcome'], 'owner-controls-ready')
+        self.assertIs(handoff['result']['automationInputPaused'], True)
+        self.assertEqual(handoff['result']['controlScope'], 'se-player')
+        self.assertEqual(handoff['result']['receiptSha256'], digest(self.state['ownerSceneHandoff']))
+        blocked = self.status('move')
+        self.assertFalse(blocked['observed'])
+        self.assertEqual(blocked['result']['outcome'], 'rejected')
+        self.assertIs(blocked['result']['executed'], False)
+        screenshot = self.status('screenshot')
+        self.assertTrue(screenshot['observed'])
+        self.assertEqual(screenshot['result']['outcome'], 'original-png-verified')
+        self.assertEqual(self.created_image.read_bytes(), self.image)
+        self.assertIs(screenshot['result']['visualContentVerified'], False)
+        record = self.state['ownerSceneCaptures'][self.links['screenshot']['actionId']]
+        self.assertEqual(record['status'], 'verified')
+        self.assertEqual(record['rendererEvidence']['renderFrame'], 14)
+        self.assertEqual(record['handoffActionId'], self.links['handoff']['actionId'])
+        self.assert_collected_capture(screenshot['result'])
+        self.assertTrue(self.status('while-capturing')['observed'])
+        rows = self.journal()
+        original, = [row for row in rows if row.get('kind') == 'tool' and row.get('tool') == 'capture'
+                     and row['args'] == self.capture_requests[0]]
+        self.assertEqual(original['interactiveActionId'], self.links['screenshot']['actionId'])
+        self.assertEqual(original['result']['requestId'], self.native_events[0]['data']['requestId'])
+        self.assertEqual(screenshot['result']['sha256'], hashlib.sha256(self.image).hexdigest())
+        source = self.observations['screenshot']['source']
+        self.assertEqual(source['digest'], self.sources['screenshot']['digest'])
+        self.assertFalse(any(row.get('kind') == 'driver' for row in rows))
+
+    def assert_collected_capture(self, result):
+        artifacts = {}
+
+        def copy_file(source, name, kind, *, required):
+            self.assertTrue(required)
+            data = source.read_bytes()
+            artifacts[kind] = source
+            return {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+
+        owner_scene.collect(self.session, copy_file)
+        self.assertEqual(artifacts, {'owner-capture-receipt': Path(result['captureReceipt']),
+                                     'owner-capture-original': self.created_image})
+        self.created_image.write_bytes(self.image[:-1] + bytes([self.image[-1] ^ 1]))
+        with self.assertRaisesRegex(ValueError, 'Original owner PNG changed before collection'):
+            owner_scene.collect(self.session, copy_file)
+
+    def test_capture_with_perfect_events_and_a_missing_file_never_sends_success(self):
+        self.attempt_movement = False
+        self.file_present = False
+        self.check_failed_capture('Provider image missing')
+
+    def test_capture_with_original_file_but_a_cell_transition_never_sends_success(self):
+        self.attempt_movement = False
+        self.cross_cell = True
+        self.check_failed_capture('cell or world transition')
+        self.assertEqual(self.created_image.read_bytes(), self.image)
+
+    def check_failed_capture(self, reason):
+        result = self.execute()
+        self.assertEqual(result['reason'], 'owner-finished')
+        self.assertEqual(result['uncertainCommandIds'], [self.links['screenshot']['actionId']])
+        uncertain, = [row for row in self.journal() if row['kind'] == 'interactive-manual-action-uncertain']
+        self.assertIn(reason, uncertain['error'])
+        self.assertIs(uncertain['replayed'], False)
+        self.assertEqual(len(self.capture_requests), 1)
+        screenshot = self.status('screenshot')
+        self.assertFalse(screenshot['observed'])
+        self.assertEqual(screenshot['state'], 'uncertain')
+        source = self.sources['screenshot']
+        with self.assertRaises(BusError):
+            self.bus.reply_action(self.fixture.input_session, source['id'], source['claimId'],
+                                  self.fixture.agent, 'response', 'I captured your screenshot')
+
+
+class InteractiveVROwnerHandoffTests(unittest.TestCase):
+    def test_handoff_certifies_virtual_control_neutrality_without_claiming_physical_takeover(self):
+        fixture = vr_fixture.InteractiveVRMotionTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        del fixture.settings['vrMoveHold']
+        fixture.settings['ownerScene'] = {}
+        fixture.action = copy.deepcopy(HANDOFF)
+        self.assertEqual(fixture.execute()['reason'], 'owner-finished')
+        receipt = fixture.receipt()
+        self.assertTrue(receipt['observed'])
+        result = receipt['result']
+        self.assertEqual(result['outcome'], 'owner-controls-ready')
+        self.assertEqual(result['controlScope'], 'vr-virtual-input-neutral')
+        self.assertTrue(result['automationInputPaused'])
+        self.assertEqual(result['edition'], 'vr')
+        retained = fixture.state['ownerSceneHandoff']
+        self.assertEqual(result['receiptSha256'], digest(retained))
+        witness = retained['neutralInput']
+        self.assertTrue(witness['driver']['driverReceipt']['controlsNeutral'])
+        self.assertFalse(witness['driver']['driverReceipt']['gameConsumptionProven'])
+        self.assertEqual(witness['gameInput']['source'], 'physical_openvr')
+        rows = (json.loads(line) for line in (fixture.directory / 'steps.jsonl').read_text(encoding='utf-8').splitlines())
+        self.assertFalse(any(row['kind'] == 'driver' and row['action'] in ('publish', 'release') for row in rows))

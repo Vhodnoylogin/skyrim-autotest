@@ -5,6 +5,7 @@ import re
 import time
 
 from . import inspect_extension, photography_region
+from .capture_events import require_capture_registration, validate_capture_receipt
 from .restart_budget import digest
 
 
@@ -99,17 +100,6 @@ def export(sha256, *, regional=False):
 def _context(state, policy):
     return {'game': copy.deepcopy(state.get('game')), 'worldGeneration': state.get('ownedWorldGeneration'),
             'port': state.get('port'), 'policySha256': digest(policy)}
-
-
-def require_capture_registration(registry, provider, pin):
-    rows = registry.get('extensions') if type(registry) is dict else None
-    if type(rows) is not list or len(rows) > 512:
-        raise ValueError('SE photography capture registry is unavailable')
-    selected = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
-                and row['kind'].casefold() == provider.casefold()]
-    descriptor = selected[0].get('descriptor') if len(selected) == 1 and selected[0]['kind'] == provider else None
-    if type(descriptor) is not dict or digest(descriptor) != pin['descriptorSha256']:
-        raise ValueError('SE photography capture provider is absent or has a different descriptor')
 
 
 def _capture(backend, game, provider, pin):
@@ -395,16 +385,6 @@ def validate_owned_camera(backend, policy, prior_context):
     pin = {'basename': _DEVBENCH_DLL, 'sha256': policy['devbenchSha256']}
     if inspect_extension._module(backend, admitted['context']['game'], pin) != admitted['devbench']:
         raise ValueError('Owned SE camera operation requires the original DevBench image')
-
-
-def validate_capture_receipt(receipt, photo_id, size, info):
-    request_id = receipt.get('requestId')
-    if (receipt.get('kind') != 'screenshot' or receipt.get('checkpointId') != photo_id
-            or type(request_id) is not str or not request_id.startswith(photo_id + '#')
-            or type(receipt.get('bytes')) is not int or receipt['bytes'] != size
-            or any(key in receipt and (type(receipt[key]) is not int or receipt[key] != info[key])
-                   for key in ('width', 'height'))):
-        raise ValueError('SE original PNG does not match the provider capture receipt')
 
 
 def capture_binding(backend, policy, provider):

@@ -19,7 +19,7 @@ MAX_LINE_BYTES = 131072
 
 def _property(name):
     if name == 'action':
-        from . import vr_motion
+        from . import owner_scene, vr_motion
         from .se_gameplay import CONTROLS, DOMAIN
         from .se_motion import ACTION, MAX_SECONDS, MIN_SECONDS, MODES, STEP_OVERHEAD
 
@@ -44,12 +44,16 @@ def _property(name):
                                    'timeoutSeconds': {'minimum': minimum, 'maximum': maximum}}}
 
         return {'type': 'object', 'properties': {'schemaVersion': {'const': 1}, 'operation': {'const': 'tool'},
-                'tool': {'enum': ['inspect', 'platform']}, 'args': {'type': 'object'},
+                'tool': {'enum': ['inspect', 'platform', 'capture']}, 'args': {'type': 'object'},
                 'timeoutSeconds': {'type': 'number', 'exclusiveMinimum': 0}},
                 'required': ['schemaVersion', 'operation', 'tool', 'args', 'timeoutSeconds'],
                 'additionalProperties': False, 'oneOf': [
                     {'properties': {'tool': {'const': 'inspect'}, 'args': {'const': {'kind': 'scene'}},
                                     'timeoutSeconds': {'maximum': 30}}},
+                    {'properties': {'tool': {'const': 'platform'}, 'args': {'const': owner_scene.HANDOFF_ARGS},
+                                    'timeoutSeconds': {'maximum': owner_scene.TIMEOUT}}},
+                    {'properties': {'tool': {'const': 'capture'}, 'args': {'const': owner_scene.CAPTURE_ARGS},
+                                    'timeoutSeconds': {'maximum': owner_scene.TIMEOUT}}},
                     movement(motion, MIN_SECONDS + STEP_OVERHEAD, MAX_SECONDS + STEP_OVERHEAD,
                              ('minimumSampledMovementSeconds',)),
                     movement(vr, vr_motion.MIN_SECONDS + vr_motion.STEP_OVERHEAD, vr_motion.MAX_TIMEOUT)]}
@@ -76,7 +80,7 @@ def tools_list():
         "next": "Exclusively claim the next command for the exact bound agent. Active or uncertain delivery blocks the queue.",
         "delivered": "Record that the bound host accepted the command BEFORE interpreting or executing any authorized action.",
         "complete": "Record completion and actual result. This is distinct from receipt, delivery and a first response.",
-        'route-action': 'Queue one explicit scene observation or admitted SE/VR move-hold for the active paired input claim.',
+        'route-action': 'Queue one scene observation, admitted movement, owner handoff or original PNG for the active paired input claim.',
         'action-status': 'Read the paired executor result and separate output-provider receipt state.',
         'reply-action': 'Queue a reply on the original input session after a completed owned observation.',
         "respond": "Durably publish a text response in the response outbox; this alone does not display it in a host chat.",

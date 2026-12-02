@@ -1,9 +1,10 @@
 # Agent input for an owned interactive session
 
 Use this optional route with an already prepared, owned SE or VR session.
-Each input can produce one structured scene read or one explicitly enabled
-SE or VR movement hold. The agent interprets human input and can
-queue a linked text or speech reply after the executor observes the result.
+Each input can produce one explicit action. Scene observations are available
+by default. Movement, owner takeover and original capture are opt-in. The agent
+interprets human input and can queue a linked text or speech reply after the
+executor observes the result.
 
 Add these fields to the external game configuration. Use the real agent
 binding and distinct source IDs for the chosen text and voice inputs.
@@ -147,6 +148,56 @@ This path measures sampled horizontal displacement with generated virtual
 devices. Actual heading, between-sample continuity and real headset and
 controller operation still need dedicated observations. The receipt names the
 virtual backend separately from the DevBench transport's OpenVR source label.
+
+## Owner control and original PNG
+
+Add `"ownerScene": {}` to the paired interactive session and add `platform`
+to `allowedTools` to admit takeover. Prepare the desired scene with normal
+scenario steps before the hold. When the owner asks to take over, route
+
+```json
+{"schemaVersion": 1, "operation": "tool", "tool": "platform", "args": {"operation": "control.handoff"}, "timeoutSeconds": 15}
+```
+
+The executor verifies ready gameplay, foreground ownership and neutral input,
+then records the handoff before replying. It keeps the session available for scene
+reads, the optional screenshot and `finish-interactive`. Automated movement is
+refused after handoff for the rest of this hold. The owner's ordinary game input
+is independent from the automation queue. In virtual VR the handoff covers only
+the executor's synthetic axes/buttons. Physical headset and controller takeover
+requires separate device qualification.
+
+For capture, add `capture` to `allowedTools` and set `ownerScene.capture` to an
+exact provider policy.
+
+```json
+{
+  "provider": "openshaders",
+  "devbenchSha256": "<actual strict host SHA-256>",
+  "module": {
+    "basename": "CommunityShaders.dll",
+    "sha256": "<actual renderer DLL SHA-256>",
+    "descriptorSha256": "<actual capture registry descriptor SHA-256>"
+  }
+}
+```
+
+Use the matching [strict capture DevBench contract](photography-se-capture.md)
+and an admitted provider for the chosen edition. After takeover, let the
+player arrange the view and request
+
+```json
+{"schemaVersion": 1, "operation": "tool", "tool": "capture", "args": {"kind": "original-png"}, "timeoutSeconds": 20}
+```
+
+The action preserves the camera and time scale and requires a fresh, verified
+PNG from the registered provider with its original `capture.ready` and
+`capture.saved` events. The result identifies the owned path, dimensions,
+digest and prior handoff. The final evidence manifest includes the original
+PNG and receipt. The player can inspect the image for content and composition.
+A failed or uncertain capture retains a diagnostic receipt and keeps the
+owner's session available for observation or finish within the original
+window. Review an uncertain result before requesting further captures.
 
 The run journal links `interactive-source-bound`, the original `inspect` record
 with `interactiveActionId` and `clientRequestId`, and

@@ -95,3 +95,26 @@ def verify(intent, window, receipt, image):
         raise ValueError('Renderer frame, HUD state, dimensions or saved event do not match the original capture')
     return {'renderFrame': ready['renderFrame'], 'readySequence': rows[0]['seq'], 'savedSequence': rows[1]['seq'],
             'source': 'registered provider readiness event and owned DevBench capture receipt'}
+
+
+def require_capture_registration(registry, provider, pin):
+    from .restart_budget import digest
+
+    rows = registry.get('extensions') if type(registry) is dict else None
+    if type(rows) is not list or len(rows) > 512:
+        raise ValueError('Original capture registry is unavailable')
+    selected = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
+                and row['kind'].casefold() == provider.casefold()]
+    descriptor = selected[0].get('descriptor') if len(selected) == 1 and selected[0]['kind'] == provider else None
+    if type(descriptor) is not dict or digest(descriptor) != pin['descriptorSha256']:
+        raise ValueError('Original capture provider is absent or has a different descriptor')
+
+
+def validate_capture_receipt(receipt, photo_id, size, info):
+    request_id = receipt.get('requestId')
+    if (receipt.get('kind') != 'screenshot' or receipt.get('checkpointId') != photo_id
+            or type(request_id) is not str or not request_id.startswith(photo_id + '#')
+            or type(receipt.get('bytes')) is not int or receipt['bytes'] != size
+            or any(key in receipt and (type(receipt[key]) is not int or receipt[key] != info[key])
+                   for key in ('width', 'height'))):
+        raise ValueError('Original PNG does not match the provider capture receipt')

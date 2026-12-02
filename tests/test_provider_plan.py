@@ -50,6 +50,17 @@ class ProviderPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Conflicting DLL SHA-256 pins for devbench.dll'):
             provider_plan.validate(cfg, {}, {})
 
+    def test_owner_capture_pins_participate_without_scenario_steps(self):
+        cfg = {'game_edition': 'se',
+               'interactive_session': {'ownerScene': {'capture': {'provider': 'openshaders',
+                   'devbenchSha256': 'a' * 64, 'module': {'basename': 'CommunityShaders.dll',
+                   'sha256': 'b' * 64, 'descriptorSha256': 'c' * 64}}}},
+               'vfs_pins': [{'path': 'SKSE/Plugins/CommunityShaders.dll', 'absent': True}]}
+        with self.assertRaisesRegex(ValueError, 'communityshaders.dll.*Owner original PNG capture requires it'):
+            provider_plan.validate(cfg, {}, {})
+        cfg['vfs_pins'].clear()
+        provider_plan.validate(cfg, {}, {})
+
     def test_vr_interactive_provider_pins_participate_before_any_scenario_motion(self):
         cfg = {'game_edition': 'vr', 'interactive_session': {'vrMoveHold': {
             'role': 'left', 'devbenchSha256': 'a' * 64, 'observerSha256': 'b' * 64}},

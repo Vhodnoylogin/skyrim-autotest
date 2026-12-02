@@ -39,6 +39,13 @@ def routed_action_kind(action):
     args, timeout = action['args'], action['timeoutSeconds']
     if action['tool'] == 'inspect' and args == {'kind': 'scene'} and timeout <= 30:
         return 'inspect-scene'
+    from . import owner_scene
+
+    if timeout <= owner_scene.TIMEOUT:
+        if action['tool'] == 'platform' and args == owner_scene.HANDOFF_ARGS:
+            return 'owner-handoff'
+        if action['tool'] == 'capture' and args == owner_scene.CAPTURE_ARGS:
+            return 'capture-original-png'
     if (action['tool'] == 'platform' and set(args) == {'operation', 'request'}
             and args['operation'] == 'input.perform' and type(args['request']) is dict):
         from . import se_motion, vr_motion
@@ -62,7 +69,7 @@ def routed_action_kind(action):
             if request['durationSeconds'] + se_motion.STEP_OVERHEAD <= timeout <= se_motion.MAX_SECONDS + se_motion.STEP_OVERHEAD:
                 return 'se-move-hold'
             raise BusError('Routed SE movement timeout must reserve 18 seconds beyond the hold and be at most 68 seconds')
-    raise BusError('A routed action must be one bounded inspect scene or edition-specific move-hold request')
+    raise BusError('A routed action must be one bounded scene, move-hold, owner handoff or original PNG request')
 
 
 class _ExpiredClaim(BusError):
@@ -451,13 +458,16 @@ class CommandBus:
         return con.execute('SELECT * FROM commands WHERE id=?', (item_id,)).fetchone()
 
     def open_interactive_route(self, input_session, action_session, action_binding, admission, maximum_seconds,
-                               *, allow_se_move_hold=False, allow_vr_move_hold=False):
+                               *, allow_se_move_hold=False, allow_vr_move_hold=False,
+                               owner_actions=()):
         """Create both bindings together. Existing pairs are never reopened or rebound."""
         policy = action_ingress(admission)
         target = binding_value(action_binding)
         if (type(allow_se_move_hold) is not bool or type(allow_vr_move_hold) is not bool
                 or (allow_se_move_hold and allow_vr_move_hold)):
             raise BusError('Interactive movement admission must select at most one edition')
+        if owner_actions not in ((), ('owner-handoff',), ('owner-handoff', 'capture-original-png')):
+            raise BusError('Original PNG permission requires an admitted owner handoff')
         if (_identifier(input_session, 'input session') == _identifier(action_session, 'action session')
                 or policy['binding'] == target or type(maximum_seconds) is not int or not 1 <= maximum_seconds <= 14400):
             raise BusError('Distinct interactive input and executor sessions require a bounded lifetime')
@@ -474,6 +484,8 @@ class CommandBus:
             if allow_se_move_hold or allow_vr_move_hold:
                 movement = 'se-move-hold' if allow_se_move_hold else 'vr-move-hold'
                 con.execute('INSERT INTO interactive_action_permissions VALUES(?,?)', (action_session, movement))
+            con.executemany('INSERT INTO interactive_action_permissions VALUES(?,?)',
+                            ((action_session, kind) for kind in owner_actions))
 
     def close_interactive_route(self, action_session, action_binding, channel):
         with self._transaction() as con:
@@ -505,7 +517,7 @@ class CommandBus:
             if kind != 'inspect-scene' and con.execute(
                     'SELECT 1 FROM interactive_action_permissions WHERE action_session=? AND action_kind=?',
                     (route['action_session'], kind)).fetchone() is None:
-                raise _conflict('This edition-specific movement is not admitted for this interactive route')
+                raise _conflict('This action is not admitted for this interactive route')
             link = self._linked(con, commandId)
             if link is not None:
                 if link['input_claim'] != claimId or link['text'] != encoded:

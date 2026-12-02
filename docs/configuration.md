@@ -358,3 +358,5 @@ Use [`interactive_session.agentInput`](interactive-agent.md) to connect a text o
 final-ASR source to an agent and link a scene read or an opted-in movement
 action to the owned game session and a separate reply receipt. The SE and
 virtual OpenVR movement providers have separate admission policies.
+Use the same [interactive agent route](interactive-agent.md) for optional owner
+takeover and original DevBench PNG capture within the owned run.

@@ -16,7 +16,7 @@ import uuid
 from . import native
 from .command_bus import BusError, CommandBus, _json, _validate_json, action_ingress, load_config, routed_action_kind, strict_json
 
-TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'native14', 'driver'}
+TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'native14', 'driver', 'capture'}
 KEYS = {'W', 'A', 'S', 'D', 'SPACE'}
 INPUT_CONTRACT = {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}}
 INLINE_RESULT_BYTES = 16 * 1024
@@ -32,7 +32,7 @@ class InteractiveError(ValueError):
 
 def validate(settings):
     required = {'channelConfig', 'maximumSeconds', 'allowedTools', 'sourceId'}
-    if (type(settings) is not dict or not required <= set(settings) or set(settings) - required - {'nativeBindings','npcPersistence','morphSession','matrixLifecycle','npcPersistenceRoster','manageCommandEndpoint','timeoutPolicy','agentInput','seMoveHold','vrMoveHold'} or
+    if (type(settings) is not dict or not required <= set(settings) or set(settings) - required - {'nativeBindings','npcPersistence','morphSession','matrixLifecycle','npcPersistenceRoster','manageCommandEndpoint','timeoutPolicy','agentInput','seMoveHold','vrMoveHold','ownerScene'} or
             not isinstance(settings['channelConfig'], str) or not Path(settings['channelConfig']).is_absolute()):
         raise InteractiveError('interactive_session requires explicit channelConfig, maximumSeconds, allowedTools and sourceId')
     maximum, allowed = settings['maximumSeconds'], settings['allowedTools']
@@ -59,6 +59,14 @@ def validate(settings):
         if 'agentInput' not in settings or 'platform' not in allowed or settings.get('seMoveHold'):
             raise InteractiveError('vrMoveHold requires agentInput and platform in a VR-only route')
         result['vrMoveHold'] = policy(settings['vrMoveHold'])
+    if 'ownerScene' in settings:
+        from .owner_scene import policy
+
+        if 'agentInput' not in settings or 'platform' not in allowed:
+            raise InteractiveError('ownerScene requires agentInput and the explicit platform allowlist')
+        result['ownerScene'] = policy(settings['ownerScene'])
+    if ('capture' in allowed) != ('capture' in result.get('ownerScene', {})):
+        raise InteractiveError('Original PNG requires both the capture allowlist and the pinned ownerScene capture policy')
     if settings.get('timeoutPolicy', 'stop') not in ('stop', 'preserve-manual'):
         raise InteractiveError('timeoutPolicy must be stop or preserve-manual')
     if 'manageCommandEndpoint' in settings and type(settings['manageCommandEndpoint']) is not bool:
@@ -93,8 +101,17 @@ def _request(text, settings, session):
     if settings.get('agentInput') is not None:
         kind = routed_action_kind(value)
         policy = {'se-move-hold': 'seMoveHold', 'vr-move-hold': 'vrMoveHold'}.get(kind)
-        if policy is not None and not settings.get(policy):
-            raise InteractiveError('This edition-specific movement is not admitted for this interactive route')
+        if policy is not None:
+            if not settings.get(policy):
+                raise InteractiveError('This edition-specific movement is not admitted for this interactive route')
+            if session.state.get('ownerSceneHandoff'):
+                raise InteractiveError('Player has control in this hold; automated movement is paused')
+        if kind == 'owner-handoff':
+            if 'ownerScene' not in settings or session.state.get('ownerSceneHandoff'):
+                raise InteractiveError('Owner handoff is unavailable or was already committed')
+        if kind == 'capture-original-png':
+            if 'capture' not in settings.get('ownerScene', {}) or not session.state.get('ownerSceneHandoff'):
+                raise InteractiveError('Original PNG requires owner takeover and a pinned capture provider')
         return value
     if value.get('operation') == 'fixture-create':
         if set(value) != {'schemaVersion', 'operation', 'request', 'timeoutSeconds'} or type(value['request']) is not dict:
@@ -343,7 +360,19 @@ def _perform_routed(session, action_id, request, deadline, settings, verify_sour
     from .restart_budget import digest
     from .runner import devbench_endpoint, fence_devbench, trace_interactive_action
 
-    from . import vr_motion
+    from . import owner_scene, vr_motion
+
+    if request['tool'] == 'capture' or request['args'] == owner_scene.HANDOFF_ARGS:
+        from .platform import Backend
+
+        with fence_devbench(session), trace_interactive_action(session, action_id):
+            backend = Backend(session, deadline)
+            if request['tool'] == 'capture':
+                result = owner_scene.capture(backend, action_id, settings['ownerScene'], verify_source)
+            else:
+                result = owner_scene.handoff(backend, action_id, verify_source)
+            devbench_endpoint(session)
+        return result
 
     movement_id = 'routed-' + action_id
     motion = request['args']['request']
@@ -487,8 +516,18 @@ def run(session, settings):
             from .vr_motion import require_file_backend
 
             require_file_backend(session.state)
+        owner_actions = ()
+        if 'ownerScene' in settings:
+            if session.state.get('configuration', {}).get('game_edition', 'vr') == 'vr':
+                from .vr_motion import require_file_backend
+
+                require_file_backend(session.state)
+            owner_actions = ('owner-handoff',)
+            if 'capture' in settings['ownerScene']:
+                owner_actions += ('capture-original-png',)
         bus.open_interactive_route(input_session, session_id, binding, agent, settings['maximumSeconds'],
-                                   allow_se_move_hold=allow_move, allow_vr_move_hold=allow_vr_move)
+                                   allow_se_move_hold=allow_move, allow_vr_move_hold=allow_vr_move,
+                                   owner_actions=owner_actions)
     else:
         if any(item['sessionId'] == session_id for item in bus.status()['sessions']):
             raise InteractiveError('This machine-action session already exists; no reconnect or old-command replay is allowed')
@@ -504,7 +543,7 @@ def run(session, settings):
             actions.append('se-move-hold')
         if allow_vr_move:
             actions.append('vr-move-hold')
-        metadata['agentInput'] = {**agent, 'sessionId': input_session, 'actions': actions}
+        metadata['agentInput'] = {**agent, 'sessionId': input_session, 'actions': actions + list(owner_actions)}
     if endpoint_metadata is not None:
         metadata['commandEndpoint'] = endpoint_metadata
     session.state['interactiveSession'] = metadata
@@ -556,7 +595,8 @@ def run(session, settings):
                 if deadline <= now:
                     raise InteractiveError('Action deadline/claim expired before delivery')
                 motion = (request['args']['request']
-                          if provenance is not None and request['tool'] == 'platform' else None)
+                          if provenance is not None and request['tool'] == 'platform'
+                          and request['args'].get('operation') == 'input.perform' else None)
                 if motion is not None:
                     from . import se_motion, vr_motion
 
@@ -638,7 +678,7 @@ def run(session, settings):
                     session.log('interactive-observation-completed', actionId=command['id'], runId=run_id,
                                 source=provenance, result=result)
             except Exception as action_error:
-                if settings.get('timeoutPolicy') != 'preserve-manual':
+                if settings.get('timeoutPolicy') != 'preserve-manual' and not session.state.get('ownerSceneHandoff'):
                     raise
                 _manual_hold(session, bus, session_id, binding, metadata, command, request, action_error, end)
                 command = None
