@@ -41,10 +41,18 @@ def routed_action_kind(action):
         return 'inspect-scene'
     if (action['tool'] == 'platform' and set(args) == {'operation', 'request'}
             and args['operation'] == 'input.perform' and type(args['request']) is dict):
-        from . import se_motion
+        from . import se_motion, vr_motion
         from .se_gameplay import validate
 
         request = args['request']
+        if request.get('domain') == vr_motion.DOMAIN:
+            try:
+                vr_motion.validate_request(request)
+            except ValueError as error:
+                raise BusError(str(error)) from error
+            if request['durationSeconds'] + vr_motion.STEP_OVERHEAD <= timeout <= vr_motion.MAX_TIMEOUT:
+                return 'vr-move-hold'
+            raise BusError('Routed VR movement timeout must reserve 16 seconds beyond sampling and be at most 32 seconds')
         if (request.get('domain') == se_motion.DOMAIN and request.get('action') == se_motion.ACTION
                 and 'actionId' not in request):
             try:
@@ -54,7 +62,7 @@ def routed_action_kind(action):
             if request['durationSeconds'] + se_motion.STEP_OVERHEAD <= timeout <= se_motion.MAX_SECONDS + se_motion.STEP_OVERHEAD:
                 return 'se-move-hold'
             raise BusError('Routed SE movement timeout must reserve 18 seconds beyond the hold and be at most 68 seconds')
-    raise BusError('A routed action must be one bounded inspect scene or SE move-hold request')
+    raise BusError('A routed action must be one bounded inspect scene or edition-specific move-hold request')
 
 
 class _ExpiredClaim(BusError):
@@ -279,6 +287,12 @@ class CommandBus:
                 CREATE TABLE IF NOT EXISTS interactive_se_move_routes (
                     action_session TEXT PRIMARY KEY REFERENCES interactive_routes(action_session)
                 );
+                CREATE TABLE IF NOT EXISTS interactive_action_permissions (
+                    action_session TEXT NOT NULL REFERENCES interactive_routes(action_session),
+                    action_kind TEXT NOT NULL, PRIMARY KEY (action_session, action_kind)
+                );
+                INSERT OR IGNORE INTO interactive_action_permissions(action_session,action_kind)
+                    SELECT action_session,'se-move-hold' FROM interactive_se_move_routes;
                 CREATE TABLE IF NOT EXISTS interactive_links (
                     input_id TEXT PRIMARY KEY REFERENCES commands(id),
                     action_id TEXT UNIQUE NOT NULL REFERENCES commands(id),
@@ -437,12 +451,13 @@ class CommandBus:
         return con.execute('SELECT * FROM commands WHERE id=?', (item_id,)).fetchone()
 
     def open_interactive_route(self, input_session, action_session, action_binding, admission, maximum_seconds,
-                               *, allow_se_move_hold=False):
+                               *, allow_se_move_hold=False, allow_vr_move_hold=False):
         """Create both bindings together. Existing pairs are never reopened or rebound."""
         policy = action_ingress(admission)
         target = binding_value(action_binding)
-        if type(allow_se_move_hold) is not bool:
-            raise BusError('Interactive SE movement admission must be a boolean')
+        if (type(allow_se_move_hold) is not bool or type(allow_vr_move_hold) is not bool
+                or (allow_se_move_hold and allow_vr_move_hold)):
+            raise BusError('Interactive movement admission must select at most one edition')
         if (_identifier(input_session, 'input session') == _identifier(action_session, 'action session')
                 or policy['binding'] == target or type(maximum_seconds) is not int or not 1 <= maximum_seconds <= 14400):
             raise BusError('Distinct interactive input and executor sessions require a bounded lifetime')
@@ -456,8 +471,9 @@ class CommandBus:
                 self._event(con, session_id, 'session.bound', {'binding': bound})
             con.execute('INSERT INTO interactive_routes VALUES(?,?,?,?,?)',
                         (input_session, action_session, policy['textSourceId'], policy['voiceSourceId'], now + maximum_seconds))
-            if allow_se_move_hold:
-                con.execute('INSERT INTO interactive_se_move_routes VALUES(?)', (action_session,))
+            if allow_se_move_hold or allow_vr_move_hold:
+                movement = 'se-move-hold' if allow_se_move_hold else 'vr-move-hold'
+                con.execute('INSERT INTO interactive_action_permissions VALUES(?,?)', (action_session, movement))
 
     def close_interactive_route(self, action_session, action_binding, channel):
         with self._transaction() as con:
@@ -486,10 +502,10 @@ class CommandBus:
             route = con.execute('SELECT * FROM interactive_routes WHERE input_session=?', (sessionId,)).fetchone()
             if route is None or not _recorded_input(origin):
                 raise _conflict('This input has no owned route or its immutable record changed')
-            if kind == 'se-move-hold' and con.execute(
-                    'SELECT 1 FROM interactive_se_move_routes WHERE action_session=?',
-                    (route['action_session'],)).fetchone() is None:
-                raise _conflict('SE movement is not admitted for this interactive route')
+            if kind != 'inspect-scene' and con.execute(
+                    'SELECT 1 FROM interactive_action_permissions WHERE action_session=? AND action_kind=?',
+                    (route['action_session'], kind)).fetchone() is None:
+                raise _conflict('This edition-specific movement is not admitted for this interactive route')
             link = self._linked(con, commandId)
             if link is not None:
                 if link['input_claim'] != claimId or link['text'] != encoded:

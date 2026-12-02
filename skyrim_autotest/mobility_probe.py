@@ -26,13 +26,14 @@ class PlayerMotion:
         self.previous = None
         self.world = None
 
-    def read(self):
+    def read(self, deadline=None):
         from .fixture_actors import owned_world
         from .platform import Backend
         from .runner import Blocked
         from .scenarios import result_type
 
-        b = Backend(self.session, time.monotonic() + 3)
+        end = time.monotonic() + 3
+        b = Backend(self.session, min(end, deadline) if deadline is not None else end)
         world = owned_world(b)
         value = b.call('inspect', {'kind': 'world_observer', 'refs': ['0x00000014']})
         b.remaining()

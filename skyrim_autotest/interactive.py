@@ -32,7 +32,7 @@ class InteractiveError(ValueError):
 
 def validate(settings):
     required = {'channelConfig', 'maximumSeconds', 'allowedTools', 'sourceId'}
-    if (type(settings) is not dict or not required <= set(settings) or set(settings) - required - {'nativeBindings','npcPersistence','morphSession','matrixLifecycle','npcPersistenceRoster','manageCommandEndpoint','timeoutPolicy','agentInput','seMoveHold'} or
+    if (type(settings) is not dict or not required <= set(settings) or set(settings) - required - {'nativeBindings','npcPersistence','morphSession','matrixLifecycle','npcPersistenceRoster','manageCommandEndpoint','timeoutPolicy','agentInput','seMoveHold','vrMoveHold'} or
             not isinstance(settings['channelConfig'], str) or not Path(settings['channelConfig']).is_absolute()):
         raise InteractiveError('interactive_session requires explicit channelConfig, maximumSeconds, allowedTools and sourceId')
     maximum, allowed = settings['maximumSeconds'], settings['allowedTools']
@@ -53,6 +53,12 @@ def validate(settings):
             raise InteractiveError('seMoveHold requires an explicit boolean')
         if settings['seMoveHold'] and ('agentInput' not in settings or 'platform' not in allowed):
             raise InteractiveError('seMoveHold requires agentInput and the explicit platform allowlist')
+    if 'vrMoveHold' in settings:
+        from .vr_motion import policy
+
+        if 'agentInput' not in settings or 'platform' not in allowed or settings.get('seMoveHold'):
+            raise InteractiveError('vrMoveHold requires agentInput and platform in a VR-only route')
+        result['vrMoveHold'] = policy(settings['vrMoveHold'])
     if settings.get('timeoutPolicy', 'stop') not in ('stop', 'preserve-manual'):
         raise InteractiveError('timeoutPolicy must be stop or preserve-manual')
     if 'manageCommandEndpoint' in settings and type(settings['manageCommandEndpoint']) is not bool:
@@ -85,8 +91,10 @@ def _request(text, settings, session):
     if value.get('operation') == 'finish' and set(value) == {'schemaVersion', 'operation'}:
         return value
     if settings.get('agentInput') is not None:
-        if routed_action_kind(value) == 'se-move-hold' and not settings.get('seMoveHold'):
-            raise InteractiveError('SE movement is not admitted for this interactive route')
+        kind = routed_action_kind(value)
+        policy = {'se-move-hold': 'seMoveHold', 'vr-move-hold': 'vrMoveHold'}.get(kind)
+        if policy is not None and not settings.get(policy):
+            raise InteractiveError('This edition-specific movement is not admitted for this interactive route')
         return value
     if value.get('operation') == 'fixture-create':
         if set(value) != {'schemaVersion', 'operation', 'request', 'timeoutSeconds'} or type(value['request']) is not dict:
@@ -329,14 +337,29 @@ def _observe_scene(session, action_id, deadline):
             'worldGeneration': generation, 'sceneSha256': digest(scene), 'scene': scene}
 
 
-def _perform_routed(session, action_id, request, deadline):
+def _perform_routed(session, action_id, request, deadline, settings, verify_source):
     if request['tool'] == 'inspect':
         return _observe_scene(session, action_id, deadline)
     from .restart_budget import digest
     from .runner import devbench_endpoint, fence_devbench, trace_interactive_action
 
+    from . import vr_motion
+
     movement_id = 'routed-' + action_id
-    motion = dict(request['args']['request'], actionId=movement_id)
+    motion = request['args']['request']
+    if motion['domain'] == vr_motion.DOMAIN:
+        with fence_devbench(session), trace_interactive_action(session, action_id):
+            receipt = vr_motion.perform(session, motion, action_id, deadline, settings['vrMoveHold'], verify_source)
+            devbench_endpoint(session)
+        retained = session.state.get('vrMotionAttempts', {}).get(movement_id)
+        if (receipt != retained or receipt.get('status') != 'completed'
+                or receipt.get('actionId') != movement_id or receipt.get('commandId') != action_id):
+            raise InteractiveError('Routed VR movement lacks its exact completed original receipt')
+        return {'outcome': 'movement-observed', **receipt['world'], 'actionId': action_id,
+                'movementActionId': movement_id, 'inputBackend': vr_motion.DEVICE, 'role': receipt['role'],
+                'horizontalDistanceGameUnits': receipt['horizontalDistanceGameUnits'], 'neutralObserved': True,
+                'receiptSha256': digest(receipt)}
+    motion = dict(motion, actionId=movement_id)
     before = {'runId': session.state['id'], 'game': dict(session.state['game']),
               'port': session.state['port'], 'worldGeneration': session.state['ownedWorldGeneration']}
     if 'activeSemanticCommandId' in session.state:
@@ -362,10 +385,12 @@ def _perform_routed(session, action_id, request, deadline):
 def request_owner_finish(directory):
     """Queue one structured finish for an exact, already-owned interactive hold."""
     from .qualification_run import _bytes
+    from .qualification_steps import _decode
     from .process_exit import _identity
 
     directory = Path(directory).absolute()
-    state = strict_json(_bytes(directory / 'state.json').decode('utf-8'))
+    state = _decode(_bytes(directory / 'state.json'))
+    _validate_json(state, depth_limit=None)
     if not isinstance(state, dict) or not isinstance(state.get('configuration'), dict):
         raise InteractiveError('The selected run state is unavailable')
     run_id, configuration = state.get('id'), state['configuration']
@@ -457,8 +482,13 @@ def run(session, settings):
             if configuration.get('game_edition') != 'se':
                 raise InteractiveError('seMoveHold requires an owned SE session')
             policy(configuration.get('se_motion'))
+        allow_vr_move = 'vrMoveHold' in settings
+        if allow_vr_move:
+            from .vr_motion import require_file_backend
+
+            require_file_backend(session.state)
         bus.open_interactive_route(input_session, session_id, binding, agent, settings['maximumSeconds'],
-                                   allow_se_move_hold=allow_move)
+                                   allow_se_move_hold=allow_move, allow_vr_move_hold=allow_vr_move)
     else:
         if any(item['sessionId'] == session_id for item in bus.status()['sessions']):
             raise InteractiveError('This machine-action session already exists; no reconnect or old-command replay is allowed')
@@ -469,7 +499,11 @@ def run(session, settings):
         'channelConfig': settings['channelConfig'], 'channelIdentity': bus.identity(), 'maximumSeconds': settings['maximumSeconds'],
         'ready': True, 'liveQualified': False, 'timeoutPolicy': settings.get('timeoutPolicy', 'stop')}
     if agent is not None:
-        actions = ['inspect-scene', 'se-move-hold'] if allow_move else ['inspect-scene']
+        actions = ['inspect-scene']
+        if allow_move:
+            actions.append('se-move-hold')
+        if allow_vr_move:
+            actions.append('vr-move-hold')
         metadata['agentInput'] = {**agent, 'sessionId': input_session, 'actions': actions}
     if endpoint_metadata is not None:
         metadata['commandEndpoint'] = endpoint_metadata
@@ -524,10 +558,13 @@ def run(session, settings):
                 motion = (request['args']['request']
                           if provenance is not None and request['tool'] == 'platform' else None)
                 if motion is not None:
-                    from .se_motion import STEP_OVERHEAD
+                    from . import se_motion, vr_motion
 
-                    if deadline < now + (motion['durationSeconds'] + STEP_OVERHEAD):
-                        _reject(bus, session, session_id, binding, command, 'Active claim and session cannot contain the SE movement hold and its reserve')
+                    reserve = vr_motion.STEP_OVERHEAD if motion['domain'] == vr_motion.DOMAIN else se_motion.STEP_OVERHEAD
+                    if deadline < now + (motion['durationSeconds'] + reserve):
+                        label = 'VR' if motion['domain'] == vr_motion.DOMAIN else 'SE'
+                        _reject(bus, session, session_id, binding, command,
+                                f'Active claim and session cannot contain the {label} movement hold and its reserve')
                         command = None
                         continue
                 if _mutation(request, settings):
@@ -560,14 +597,17 @@ def run(session, settings):
                     if not native.alive(session.state.get('game')):
                         raise InteractiveError('Owned game identity changed before action invocation')
                     if provenance is not None:
-                        if motion is not None:
-                            current_source, source_until = bus.routed_source(
+                        def verify_source():
+                            current, expires = bus.routed_source(
                                 session_id, command['id'], command['claimId'], binding, metadata['channelIdentity'])
-                            if current_source != provenance:
-                                raise InteractiveError('SE movement lost its frozen input source before dispatch')
-                            deadline = min(deadline, time.monotonic() + source_until - time.time() - .25)
+                            if current != provenance:
+                                raise InteractiveError('Action lost its frozen input source before dispatch')
+                            return expires
+
+                        if motion is not None:
+                            deadline = min(deadline, time.monotonic() + verify_source() - time.time() - .25)
                         session.log('interactive-source-bound', actionId=command['id'], runId=run_id, source=provenance)
-                        result = _perform_routed(session, command['id'], request, deadline)
+                        result = _perform_routed(session, command['id'], request, deadline, settings, verify_source)
                     elif request['operation'] == 'binding':
                         from .interactive_bindings import guarded_call
                         arguments = {key: request[key] for key in ('bindingId', 'args', 'self') if key in request}

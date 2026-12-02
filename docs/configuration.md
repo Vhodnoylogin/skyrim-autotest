@@ -355,5 +355,6 @@ channel. Closing the game window outside the executor can leave the exit cause
 unknown. It can also prevent active collection from finishing.
 
 Use [`interactive_session.agentInput`](interactive-agent.md) to connect a text or
-final-ASR source to an agent and link its read to the owned game session and a
-separate reply receipt.
+final-ASR source to an agent and link a scene read or an opted-in movement
+action to the owned game session and a separate reply receipt. The SE and
+virtual OpenVR movement providers have separate admission policies.

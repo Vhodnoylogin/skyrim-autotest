@@ -19,6 +19,7 @@ MAX_LINE_BYTES = 131072
 
 def _property(name):
     if name == 'action':
+        from . import vr_motion
         from .se_gameplay import CONTROLS, DOMAIN
         from .se_motion import ACTION, MAX_SECONDS, MIN_SECONDS, MODES, STEP_OVERHEAD
 
@@ -28,11 +29,20 @@ def _property(name):
                   'locomotion': {'enum': list(MODES)},
                   'minimumTravelGameUnits': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 1_000_000},
                   'minimumSampledMovementSeconds': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': MAX_SECONDS}}
-        movement_args = {'type': 'object', 'required': ['operation', 'request'], 'additionalProperties': False,
-                         'properties': {'operation': {'const': 'input.perform'},
-                                        'request': {'type': 'object', 'properties': motion,
-                                                    'required': [key for key in motion if key != 'minimumSampledMovementSeconds'],
-                                                    'additionalProperties': False}}}
+        vr = {'domain': {'const': vr_motion.DOMAIN}, 'action': {'const': vr_motion.ACTION},
+              'direction': {'const': 'forward'},
+              'durationSeconds': {'type': 'number', 'minimum': vr_motion.MIN_SECONDS, 'maximum': vr_motion.MAX_SECONDS},
+              'minimumTravelGameUnits': {'type': 'number', 'minimum': 10, 'maximum': 1_000_000}}
+
+        def movement(schema, minimum, maximum, optional=()):
+            args = {'type': 'object', 'required': ['operation', 'request'], 'additionalProperties': False,
+                    'properties': {'operation': {'const': 'input.perform'},
+                                   'request': {'type': 'object', 'properties': schema,
+                                               'required': [key for key in schema if key not in optional],
+                                               'additionalProperties': False}}}
+            return {'properties': {'tool': {'const': 'platform'}, 'args': args,
+                                   'timeoutSeconds': {'minimum': minimum, 'maximum': maximum}}}
+
         return {'type': 'object', 'properties': {'schemaVersion': {'const': 1}, 'operation': {'const': 'tool'},
                 'tool': {'enum': ['inspect', 'platform']}, 'args': {'type': 'object'},
                 'timeoutSeconds': {'type': 'number', 'exclusiveMinimum': 0}},
@@ -40,9 +50,9 @@ def _property(name):
                 'additionalProperties': False, 'oneOf': [
                     {'properties': {'tool': {'const': 'inspect'}, 'args': {'const': {'kind': 'scene'}},
                                     'timeoutSeconds': {'maximum': 30}}},
-                    {'properties': {'tool': {'const': 'platform'}, 'args': movement_args,
-                                    'timeoutSeconds': {'minimum': MIN_SECONDS + STEP_OVERHEAD,
-                                                       'maximum': MAX_SECONDS + STEP_OVERHEAD}}}]}
+                    movement(motion, MIN_SECONDS + STEP_OVERHEAD, MAX_SECONDS + STEP_OVERHEAD,
+                             ('minimumSampledMovementSeconds',)),
+                    movement(vr, vr_motion.MIN_SECONDS + vr_motion.STEP_OVERHEAD, vr_motion.MAX_TIMEOUT)]}
     if name in ("binding", "expectedBinding"):
         return {"type": "object", "properties": {key: {"type": "string", "minLength": 1, "maxLength": 200}
                 for key in ("provider", "conversationId", "agentId")},
@@ -66,7 +76,7 @@ def tools_list():
         "next": "Exclusively claim the next command for the exact bound agent. Active or uncertain delivery blocks the queue.",
         "delivered": "Record that the bound host accepted the command BEFORE interpreting or executing any authorized action.",
         "complete": "Record completion and actual result. This is distinct from receipt, delivery and a first response.",
-        'route-action': 'Queue one explicit scene observation or admitted SE move-hold for the active paired input claim.',
+        'route-action': 'Queue one explicit scene observation or admitted SE/VR move-hold for the active paired input claim.',
         'action-status': 'Read the paired executor result and separate output-provider receipt state.',
         'reply-action': 'Queue a reply on the original input session after a completed owned observation.',
         "respond": "Durably publish a text response in the response outbox; this alone does not display it in a host chat.",

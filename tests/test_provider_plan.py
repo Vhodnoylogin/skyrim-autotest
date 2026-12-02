@@ -50,6 +50,20 @@ class ProviderPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Conflicting DLL SHA-256 pins for devbench.dll'):
             provider_plan.validate(cfg, {}, {})
 
+    def test_vr_interactive_provider_pins_participate_before_any_scenario_motion(self):
+        cfg = {'game_edition': 'vr', 'interactive_session': {'vrMoveHold': {
+            'role': 'left', 'devbenchSha256': 'a' * 64, 'observerSha256': 'b' * 64}},
+            'vfs_pins': [{'path': 'SKSE/Plugins/SkyrimWorldObserver.dll', 'absent': True}]}
+        with self.assertRaisesRegex(ValueError, 'skyrimworldobserver.dll.*VR movement hold requires it'):
+            provider_plan.validate(cfg, {}, {})
+        cfg['vfs_pins'].clear()
+        provider_plan.validate(cfg, {}, {})
+        from skyrim_autotest.editions import validate_scenario
+
+        with self.assertRaisesRegex(ValueError, 'virtual OpenVR file adapter'):
+            validate_scenario(cfg, {}, 'stock', 'devbench')
+        validate_scenario(cfg, {}, 'file', 'driver')
+
     def test_native14_and_save_mapping_are_compared_only_when_they_will_run(self):
         inspect = {'tool': 'native14', 'args': {'select': {'enabled': 'frame.holstersEnabled'}}}
         save = platform_step('input.perform', action='save_game', scope='owned-disposable-profile', saveTag='a')

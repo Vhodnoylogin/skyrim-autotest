@@ -86,6 +86,20 @@ class InteractiveFinishTests(unittest.TestCase):
             self.assertEqual(interactive.request_owner_finish(self.directory),
                              {**first, 'status': 'owner-acknowledged', 'duplicate': True})
 
+    def test_finish_reads_large_local_state_and_refuses_duplicate_keys(self):
+        self.ready()
+        evidence = {'blob': 'a' * 140_000}
+        for _ in range(10):
+            evidence = {'nested': [evidence]}
+        state_file = self.directory / 'state.json'
+        self.save(dict(self.state, archive=evidence))
+        with patch.object(interactive.native, 'alive', side_effect=self.alive):
+            self.assertEqual(interactive.request_owner_finish(self.directory)['status'], 'queued')
+            state_file.write_text('{"id":"duplicate",' + state_file.read_text(encoding='utf-8')[1:],
+                                  encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'duplicate JSON key'):
+                interactive.request_owner_finish(self.directory)
+
     def test_refuses_expired_nonowned_or_changed_channel(self):
         self.ready()
         for change, error in (

@@ -78,6 +78,11 @@ def validate(configuration, scenario, extension_plan):
     else:
         from .native_session import settings
 
+        vr_move = configuration.get('interactive_session', {}).get('vrMoveHold')
+        if vr_move is not None:
+            from .vr_motion import module_pins
+
+            add('VR movement hold', module_pins(vr_move))
         if ('vr_save_mapping' in configuration and not scenario.get('fixture')
                 and (uses_owned_saves(scenario) or settings(configuration).get('npcPersistence') is True)):
             from .vr_save_mapping import staged_pins

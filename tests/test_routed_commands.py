@@ -97,6 +97,21 @@ class RoutedCommandsTests(unittest.TestCase):
             self.route(source, {**movement, 'args': {**movement['args'], 'request': dict(motion, actionId='forged')}})
         self.assertFalse(self.route(source)['duplicate'])
 
+    def test_new_bus_reads_the_old_se_permission_without_granting_vr(self):
+        with closing(sqlite3.connect(self.database)) as con, con:
+            con.execute('INSERT INTO interactive_se_move_routes VALUES(?)', (self.actions,))
+        self.bus = CommandBus(self.database, claim_timeout=30, clock=lambda: self.now)
+        self.submit('text.legacy-movement')
+        source = self.claim_input()
+        motion = {'domain': 'vr-gameplay', 'action': 'move-hold', 'direction': 'forward',
+                  'durationSeconds': 1, 'minimumTravelGameUnits': 10}
+        action = {**self.scene, 'tool': 'platform', 'timeoutSeconds': 25,
+                  'args': {'operation': 'input.perform', 'request': motion}}
+        with self.assertRaisesRegex(BusError, 'not admitted'):
+            self.route(source, action)
+        motion.update(domain='se-gameplay', durationSeconds=2, locomotion='not-swimming')
+        self.assertFalse(self.route(source, action)['duplicate'])
+
     def test_exact_replay_is_idempotent_and_changed_input_or_action_is_refused(self):
         issued = self.submit('text.one')
         self.assertEqual(self.submit('text.one'), {**issued, 'duplicate': True})

@@ -82,6 +82,17 @@ class VRWireLeaseTests(unittest.TestCase):
         self.assertEqual(10_125, result['publication']['expiresTickMs'])
         self.assertEqual(10_125, session.state['hardwareHoldUntilTickMs'])
 
+    def test_routed_driver_checks_deadline_at_dispatch_and_caps_the_native_lease(self):
+        session = self.session()
+        request = {'action': 'publish', 'frame': self.active_frame(), 'holdSeconds': 3}
+        with patch.object(runner.time, 'monotonic', return_value=10):
+            self.assertEqual(10_125, session.tool('driver', request, deadline=10.125)['publication']['expiresTickMs'])
+            previous = self.path.read_bytes()
+            with self.assertRaisesRegex(TimeoutError, 'expired under the input lock'):
+                session.tool('driver', request, deadline=10)
+            self.assertEqual(previous, self.path.read_bytes())
+        self.assertEqual(125, self.read_wire()['lease'])
+
     def test_session_heartbeat_renews_only_to_deadline_then_publishes_neutral(self):
         session = self.session()
         receipt = session.driver_tool({'action': 'publish', 'frame': self.active_frame(), 'holdSeconds': 10})

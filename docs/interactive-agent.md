@@ -1,8 +1,8 @@
 # Agent input for an owned interactive session
 
 Use this optional route with an already prepared, owned SE or VR session.
-Each input can produce one structured scene read or, when explicitly enabled
-for SE, one bounded movement hold. The agent interprets human input and can
+Each input can produce one structured scene read or one explicitly enabled
+SE or VR movement hold. The agent interprets human input and can
 queue a linked text or speech reply after the executor observes the result.
 
 Add these fields to the external game configuration. Use the real agent
@@ -102,6 +102,52 @@ coordinates or continuous movement between samples. An uncertain result must
 be reviewed before another mutation. Live movement and voice delivery for this
 route require separate qualification.
 
+## Optional VR forward input
+
+Configure `interactive_session.vrMoveHold` with `role` (the left or right
+wand that controls direct movement in this test profile), `devbenchSha256`,
+and `observerSha256` (the loaded `SkyrimWorldObserver.dll`). Add `platform`
+to `allowedTools`. Use this scope only with the owned virtual OpenVR file
+adapter and the exact direct-wand profile. The executor reads the current
+game settings for direct movement and quick teleport. It does not set either
+option or bring the application to the foreground. The ready event advertises
+`vr-move-hold` on a VR profile configured for this route.
+
+```json
+{
+  "schemaVersion": 1,
+  "operation": "tool",
+  "tool": "platform",
+  "args": {
+    "operation": "input.perform",
+    "request": {
+      "domain": "vr-gameplay",
+      "action": "move-hold",
+      "direction": "forward",
+      "durationSeconds": 1.5,
+      "minimumTravelGameUnits": 10
+    }
+  },
+  "timeoutSeconds": 25
+}
+```
+
+This requests a Vive north-trackpad pulse on the configured role while leaving
+the original HMD and controller poses in place. The sampling interval is
+1–2 seconds, with a driver lease of at most 4 seconds. The action timeout
+must cover the selected interval plus 16 seconds and is capped at 32 seconds.
+The last five seconds of the capped operation are reserved from active input
+for cleanup and final observations. The adapter requires the original
+driver and game-context OpenVR readings, increasing World Observer samples
+for the same player and cell while input is active, and a confirmed neutral
+release and settled player afterward. It refuses a failed or uncertain
+observation without replaying the pulse.
+
+This path measures sampled horizontal displacement with generated virtual
+devices. Actual heading, between-sample continuity and real headset and
+controller operation still need dedicated observations. The receipt names the
+virtual backend separately from the DevBench transport's OpenVR source label.
+
 The run journal links `interactive-source-bound`, the original `inspect` record
 with `interactiveActionId` and `clientRequestId`, and
 `interactive-observation-completed`. The close record retains up to 256 linked
@@ -110,5 +156,6 @@ explicit completeness flag. Let the output adapter record its receipt before
 finishing if that receipt is required in the run archive. Private human input
 and reply text remain in the command channel. A movement result also links the
 original platform and native records under the same interaction ID, and
-identifies the complete motion receipt in `seMotionAttempts` by ID and SHA-256.
+identifies the complete motion receipt in `seMotionAttempts` or `vrMotionAttempts`
+by ID and SHA-256.
 See [offline and native acceptance](validation.md) for evidence scope.

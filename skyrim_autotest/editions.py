@@ -51,6 +51,9 @@ def validate_mo2_loader(text, configuration):
 
 def validate_scenario(configuration, scenario, driver_backend, input_backend):
     edition = target(configuration)['edition']
+    if ('vrMoveHold' in configuration.get('interactive_session', {})
+            and (edition, driver_backend, input_backend) != ('vr', 'file', 'driver')):
+        raise ValueError('vrMoveHold requires the Skyrim VR virtual OpenVR file adapter')
     from .game_wait import planned_hours as validate_game_waits
     validate_game_waits(scenario)
     from .engine_hit_witness import planned as validate_hit_witness

@@ -37,7 +37,11 @@ def _accepted(receipt, publication):
             and isinstance(receipt.get('driverInstance'), str))
 
 
-def _wait(session, current, deadline, initial_driver, *, first=None):
+def _tool(session, args, deadline):
+    return session.tool('driver', args, **({'deadline': deadline} if deadline is not None else {}))
+
+
+def _wait(session, current, deadline, initial_driver, *, first=None, bounded=False):
     if first is None:
         first = _publication(current)
     while True:
@@ -58,14 +62,16 @@ def _wait(session, current, deadline, initial_driver, *, first=None):
             raise Blocked('Owned VR frame expired before its driver acknowledgement')
         time.sleep(min(.03, max(0, deadline - time.monotonic())))
         if time.monotonic() < deadline:
-            current = session.tool('driver', {'action': 'status'})
+            current = _tool(session, {'action': 'status'}, deadline if bounded else None)
 
 
 class Control:
     """Manage the diagnostic's own frame publications and exact neutral release."""
 
-    def __init__(self, session):
+    def __init__(self, session, *, deadline=None, release_deadline=None):
         self.session = session
+        self.deadline = deadline
+        self.release_deadline = deadline if release_deadline is None else release_deadline
         state = session.state
         qualified = state.get('vrDriverQualification', {}) if type(state) is dict else {}
         self.driver = qualified.get('driverReceipt', {}).get('driverInstance')
@@ -74,9 +80,29 @@ class Control:
         self.command = None
         self.release_receipt = None
 
-    def _transition(self, request):
+    @staticmethod
+    def _end(deadline):
         end = time.monotonic() + ACK_SECONDS
-        result = self.session.tool('driver', request)
+        return end if deadline is None else min(end, deadline)
+
+    def observe_neutral(self, owner, command):
+        end = self._end(self.deadline)
+        current = _tool(self.session, {'action': 'status'}, end)
+        receipt = _wait(self.session, current, end, self.driver, bounded=True)
+        publication = receipt['acknowledgedPublication']
+        if (publication['owner'] != owner or publication['command'] != command
+                or receipt['driverReceipt'].get('controlsNeutral') is not True):
+            raise Blocked('Current VR driver command is not the same owned neutral frame')
+        self.latest = publication
+        self.driver = receipt['driverReceipt']['driverInstance']
+        self.session.log('vr-controller-neutral-anchor', **receipt)
+        return receipt
+
+    def _transition(self, request):
+        releasing = request['action'] == 'release'
+        deadline = self.release_deadline if releasing else self.deadline
+        end = self._end(deadline)
+        result = _tool(self.session, request, (end if releasing else deadline) if deadline is not None else None)
         published = _publication(result)
         neutral = request['action'] == 'release' or not hardware.active(request['frame'])
         if (result.get('published') is not True or result.get('controlsNeutral') is not neutral
@@ -87,7 +113,7 @@ class Control:
                                         or published['command'] == self.latest['command']):
             raise Blocked('Next VR transition does not follow the owned publication lineage')
         self.latest = published
-        receipt = _wait(self.session, result, end, self.driver)
+        receipt = _wait(self.session, result, end, self.driver, bounded=deadline is not None)
         if receipt['driverReceipt'].get('controlsNeutral') is not neutral:
             raise Blocked('Acknowledged VR publication has a different control state')
         self.latest = receipt['acknowledgedPublication']
@@ -102,11 +128,13 @@ class Control:
         self.command = receipt
         return receipt
 
-    def confirm_current(self):
-        end = time.monotonic() + ACK_SECONDS
-        current = self.session.tool('driver', {'action': 'status'})
+    def confirm_current(self, deadline=None):
+        cutoff = self.deadline if deadline is None else min(deadline, self.deadline or deadline)
+        end = self._end(cutoff)
+        current = _tool(self.session, {'action': 'status'}, end if cutoff is not None else None)
         # Check the status against the original command even after heartbeat renewal.
-        receipt = _wait(self.session, current, end, self.driver, first=self.command['initialPublication'])
+        receipt = _wait(self.session, current, end, self.driver, first=self.command['initialPublication'],
+                        bounded=cutoff is not None)
         if receipt['acknowledgedPublication']['sequence'] < self.latest['sequence']:
             raise Blocked('Owned VR driver returned an earlier current publication')
         if receipt['driverReceipt'].get('controlsNeutral') is not self.command['driverReceipt']['controlsNeutral']:

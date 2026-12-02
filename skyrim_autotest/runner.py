@@ -660,7 +660,7 @@ class Session:
             self.save()
             self.log('focus-input-resumed', replayedInput=False)
 
-    def driver_tool(self, args):
+    def driver_tool(self, args, *, deadline=None):
         if self.state.get('inputBackend') != 'driver' or self.state.get('driverBackend') != 'file':
             raise Blocked('Local driver tools require the qualified file-adapter backend')
         from . import hardware
@@ -668,6 +668,9 @@ class Session:
         validate_driver(args)
         action = args.get('action')
         with self.lock:
+            time_left = None if deadline is None else deadline - time.monotonic()
+            if time_left is not None and time_left <= 0:
+                raise TimeoutError('VR driver action deadline expired under the input lock')
             if action == 'status':
                 result = {'backend': 'physical-driver', 'published': bool(self.state.get('hardwareFrame')), 'holdUntil': self.state.get('hardwareHoldUntil')}
             elif action == 'release':
@@ -683,8 +686,14 @@ class Session:
                     raise Blocked('Input publication paused while waiting for owned game focus')
                 frame = copy.deepcopy(args['frame'])
                 duration = args['holdSeconds']
-                until = hardware.tick_ms() + math.ceil(duration * 1000)
-                wall_until = time.time() + duration
+                tick = hardware.tick_ms()
+                lease = math.ceil(duration * 1000)
+                if time_left is not None:
+                    lease = min(lease, math.floor(time_left * 1000))
+                    if lease <= 0:
+                        raise TimeoutError('VR driver publication has no remaining boot-clock lease')
+                until = tick + lease
+                wall_until = time.time() + lease / 1000
                 self.publish_hardware(frame, new_command=True,
                                       hold_until_tick_ms=until if hardware.active(frame) else None)
                 self.state['hardwareFrame'] = frame
@@ -842,7 +851,7 @@ class Session:
         if name == 'driver':
             if self.state.get('configuration', {}).get('game_edition', 'vr') == 'se':
                 raise Blocked('VR driver commands are unavailable in a Skyrim SE attempt')
-            return self.driver_tool(args)
+            return self.driver_tool(args, deadline=deadline)
         if name == 'platform':
             from .platform import execute
             started = time.monotonic()
@@ -1887,7 +1896,7 @@ class Session:
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
-            'seInventoryActions', 'vrDriverQualification', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
+            'seInventoryActions', 'vrDriverQualification', 'vrMotionAttempts', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
             'admissionId', 'dispatchInputs', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody',
             'preparedInputsAtDispatch', 'profileOrderInputs', 'qualificationProfileInputs')
             if key in self.state)
