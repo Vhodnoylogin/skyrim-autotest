@@ -82,6 +82,21 @@ class RoutedCommandsTests(unittest.TestCase):
         self.assertEqual((final['id'], final['kind'], final['text']), (voiced['id'], 'asr.final', 'Где игрок?'))
         self.assertFalse(self.route(final)['duplicate'])
 
+    def test_unadmitted_or_invalid_movement_cannot_consume_the_source_link(self):
+        self.submit('text.move')
+        source = self.claim_input()
+        motion = {'domain': 'se-gameplay', 'action': 'move-hold', 'direction': 'forward',
+                  'durationSeconds': 2, 'locomotion': 'not-swimming', 'minimumTravelGameUnits': 10}
+        movement = {**self.scene, 'tool': 'platform', 'timeoutSeconds': 20,
+                    'args': {'operation': 'input.perform', 'request': motion}}
+        with self.assertRaisesRegex(BusError, 'not admitted'):
+            self.route(source, movement)
+        with self.assertRaisesRegex(BusError, 'reserve 18 seconds'):
+            self.route(source, {**movement, 'timeoutSeconds': 19})
+        with self.assertRaisesRegex(BusError, 'one bounded'):
+            self.route(source, {**movement, 'args': {**movement['args'], 'request': dict(motion, actionId='forged')}})
+        self.assertFalse(self.route(source)['duplicate'])
+
     def test_exact_replay_is_idempotent_and_changed_input_or_action_is_refused(self):
         issued = self.submit('text.one')
         self.assertEqual(self.submit('text.one'), {**issued, 'duplicate': True})

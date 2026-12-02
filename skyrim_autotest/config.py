@@ -176,6 +176,8 @@ def configure(value, base=None):
         from .interactive import validate as validate_interactive
         try:
             result['interactive_session'] = validate_interactive(result['interactive_session'])
+            if result['interactive_session'].get('seMoveHold') and not motion_pins:
+                raise ValueError('seMoveHold requires the pinned SE movement policy')
         except (ValueError, TypeError, KeyError) as error:
             raise ConfigurationError('Invalid interactive-session policy: ' + str(error)) from error
     if any('npcPersistenceRoster' in result.get(key, {}) for key in ('native_session', 'interactive_session')) and selected['edition'] != 'se':

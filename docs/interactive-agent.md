@@ -1,9 +1,9 @@
 # Agent input for an owned interactive session
 
-Use this optional route to observe the current scene in an already prepared,
-owned SE or VR session. Each input can produce one agent-authored `inspect
-scene` action and a linked text or speech reply. The agent interprets the
-request. The runner accepts explicit structured actions.
+Use this optional route with an already prepared, owned SE or VR session.
+Each input can produce one structured scene read or, when explicitly enabled
+for SE, one bounded movement hold. The agent interprets human input and can
+queue a linked text or speech reply after the executor observes the result.
 
 Add these fields to the external game configuration. Use the real agent
 binding and distinct source IDs for the chosen text and voice inputs.
@@ -49,8 +49,7 @@ The runner creates the pair once and closes routing when its hold ends.
    is accepted after the run-owned DevBench process, endpoint and sampled
    world identify a loaded scene within the action and input deadlines. A
    late native reply can remain in the journal while the action is uncertain.
-   `state=completed` with `observed=true` and the returned observation allows
-   the agent to report the observed scene.
+   A completed, observed result allows the agent to report the returned evidence.
 4. Use `reply-action` with the original claim, `channel` set to `response`
    or `speech`, and the interpreted `text` reply. An external adapter claims
    the matching outbox item, sends or plays the result, and records delivery.
@@ -64,13 +63,52 @@ OPERATION --json-file ARGUMENTS.json`. The authenticated loopback and stdio MCP
 transports expose the same operations. `action-status` lists queued replies and
 their provider receipt references separately from the native observation.
 
+## Optional SE movement
+
+For an SE profile with the [fenced movement provider](platform.md), add
+`"seMoveHold": true` to `interactive_session`, add `platform` to `allowedTools`
+and configure the exact `se_motion` DLL pins. The ready event advertises
+`agentInput.actions`; only use this action when it contains `se-move-hold`.
+Submit it through the same `route-action` operation.
+
+```json
+{
+  "schemaVersion": 1,
+  "operation": "tool",
+  "tool": "platform",
+  "args": {
+    "operation": "input.perform",
+    "request": {
+      "domain": "se-gameplay",
+      "action": "move-hold",
+      "direction": "forward",
+      "durationSeconds": 2,
+      "locomotion": "not-swimming",
+      "minimumTravelGameUnits": 10
+    }
+  },
+  "timeoutSeconds": 25
+}
+```
+
+The executor assigns the movement ID from the original linked command. The
+declared timeout must cover the hold plus at least 18 seconds, and the current
+session and claims must afford that budget. The executor requires the admitted
+native keyboard and locomotion provider, the same ready player and world,
+sampled horizontal movement, a generation-bound release, and neutral input.
+The result distinguishes the requested mapped control from observed
+displacement. Sampled motion does not establish direction in world
+coordinates or continuous movement between samples. An uncertain result must
+be reviewed before another mutation. Live movement and voice delivery for this
+route require separate qualification.
+
 The run journal links `interactive-source-bound`, the original `inspect` record
 with `interactiveActionId` and `clientRequestId`, and
 `interactive-observation-completed`. The close record retains up to 256 linked
 actions with output status and any receipt references already recorded, with an
 explicit completeness flag. Let the output adapter record its receipt before
 finishing if that receipt is required in the run archive. Private human input
-and reply text remain in the command channel. The linked path currently covers
-scene readback. Extend the action and independent effect contract before using
-this path for world changes. See [offline and native acceptance](validation.md)
-for evidence scope.
+and reply text remain in the command channel. A movement result also links the
+original platform and native records under the same interaction ID, and
+identifies the complete motion receipt in `seMotionAttempts` by ID and SHA-256.
+See [offline and native acceptance](validation.md) for evidence scope.

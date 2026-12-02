@@ -19,11 +19,30 @@ MAX_LINE_BYTES = 131072
 
 def _property(name):
     if name == 'action':
+        from .se_gameplay import CONTROLS, DOMAIN
+        from .se_motion import ACTION, MAX_SECONDS, MIN_SECONDS, MODES, STEP_OVERHEAD
+
+        motion = {'domain': {'const': DOMAIN}, 'action': {'const': ACTION},
+                  'direction': {'enum': list(CONTROLS)},
+                  'durationSeconds': {'type': 'number', 'minimum': MIN_SECONDS, 'maximum': MAX_SECONDS},
+                  'locomotion': {'enum': list(MODES)},
+                  'minimumTravelGameUnits': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 1_000_000},
+                  'minimumSampledMovementSeconds': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': MAX_SECONDS}}
+        movement_args = {'type': 'object', 'required': ['operation', 'request'], 'additionalProperties': False,
+                         'properties': {'operation': {'const': 'input.perform'},
+                                        'request': {'type': 'object', 'properties': motion,
+                                                    'required': [key for key in motion if key != 'minimumSampledMovementSeconds'],
+                                                    'additionalProperties': False}}}
         return {'type': 'object', 'properties': {'schemaVersion': {'const': 1}, 'operation': {'const': 'tool'},
-                'tool': {'const': 'inspect'}, 'args': {'const': {'kind': 'scene'}},
-                'timeoutSeconds': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 30}},
+                'tool': {'enum': ['inspect', 'platform']}, 'args': {'type': 'object'},
+                'timeoutSeconds': {'type': 'number', 'exclusiveMinimum': 0}},
                 'required': ['schemaVersion', 'operation', 'tool', 'args', 'timeoutSeconds'],
-                'additionalProperties': False}
+                'additionalProperties': False, 'oneOf': [
+                    {'properties': {'tool': {'const': 'inspect'}, 'args': {'const': {'kind': 'scene'}},
+                                    'timeoutSeconds': {'maximum': 30}}},
+                    {'properties': {'tool': {'const': 'platform'}, 'args': movement_args,
+                                    'timeoutSeconds': {'minimum': MIN_SECONDS + STEP_OVERHEAD,
+                                                       'maximum': MAX_SECONDS + STEP_OVERHEAD}}}]}
     if name in ("binding", "expectedBinding"):
         return {"type": "object", "properties": {key: {"type": "string", "minLength": 1, "maxLength": 200}
                 for key in ("provider", "conversationId", "agentId")},
@@ -47,9 +66,9 @@ def tools_list():
         "next": "Exclusively claim the next command for the exact bound agent. Active or uncertain delivery blocks the queue.",
         "delivered": "Record that the bound host accepted the command BEFORE interpreting or executing any authorized action.",
         "complete": "Record completion and actual result. This is distinct from receipt, delivery and a first response.",
-        'route-action': 'Queue one explicit scene observation for the active paired input claim.',
+        'route-action': 'Queue one explicit scene observation or admitted SE move-hold for the active paired input claim.',
         'action-status': 'Read the paired executor result and separate output-provider receipt state.',
-        'reply-action': 'Queue a reply on the original input session after a completed scene observation.',
+        'reply-action': 'Queue a reply on the original input session after a completed owned observation.',
         "respond": "Durably publish a text response in the response outbox; this alone does not display it in a host chat.",
         "speech": "Publish speech.requested for a separately connected sound adapter. Never synthesizes or plays sound.",
         "reconcile": "Explicitly resolve an uncertain delivery from evidence. not_delivered permits retry; never guess it.",

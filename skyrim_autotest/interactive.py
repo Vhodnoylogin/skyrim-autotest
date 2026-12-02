@@ -14,7 +14,7 @@ import time
 import uuid
 
 from . import native
-from .command_bus import BusError, CommandBus, _json, _validate_json, action_ingress, load_config, strict_json
+from .command_bus import BusError, CommandBus, _json, _validate_json, action_ingress, load_config, routed_action_kind, strict_json
 
 TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'native14', 'driver'}
 KEYS = {'W', 'A', 'S', 'D', 'SPACE'}
@@ -32,7 +32,7 @@ class InteractiveError(ValueError):
 
 def validate(settings):
     required = {'channelConfig', 'maximumSeconds', 'allowedTools', 'sourceId'}
-    if (type(settings) is not dict or not required <= set(settings) or set(settings) - required - {'nativeBindings','npcPersistence','morphSession','matrixLifecycle','npcPersistenceRoster','manageCommandEndpoint','timeoutPolicy','agentInput'} or
+    if (type(settings) is not dict or not required <= set(settings) or set(settings) - required - {'nativeBindings','npcPersistence','morphSession','matrixLifecycle','npcPersistenceRoster','manageCommandEndpoint','timeoutPolicy','agentInput','seMoveHold'} or
             not isinstance(settings['channelConfig'], str) or not Path(settings['channelConfig']).is_absolute()):
         raise InteractiveError('interactive_session requires explicit channelConfig, maximumSeconds, allowedTools and sourceId')
     maximum, allowed = settings['maximumSeconds'], settings['allowedTools']
@@ -48,6 +48,11 @@ def validate(settings):
         if 'inspect' not in allowed:
             raise InteractiveError('agentInput requires the explicit inspect allowlist')
         result['agentInput'] = action_ingress(settings['agentInput'])
+    if 'seMoveHold' in settings:
+        if type(settings['seMoveHold']) is not bool:
+            raise InteractiveError('seMoveHold requires an explicit boolean')
+        if settings['seMoveHold'] and ('agentInput' not in settings or 'platform' not in allowed):
+            raise InteractiveError('seMoveHold requires agentInput and the explicit platform allowlist')
     if settings.get('timeoutPolicy', 'stop') not in ('stop', 'preserve-manual'):
         raise InteractiveError('timeoutPolicy must be stop or preserve-manual')
     if 'manageCommandEndpoint' in settings and type(settings['manageCommandEndpoint']) is not bool:
@@ -78,6 +83,10 @@ def _request(text, settings, session):
     if type(value) is not dict or type(value.get('schemaVersion')) is not int or value['schemaVersion'] != 1:
         raise InteractiveError('Action text must be a schemaVersion 1 machine JSON object')
     if value.get('operation') == 'finish' and set(value) == {'schemaVersion', 'operation'}:
+        return value
+    if settings.get('agentInput') is not None:
+        if routed_action_kind(value) == 'se-move-hold' and not settings.get('seMoveHold'):
+            raise InteractiveError('SE movement is not admitted for this interactive route')
         return value
     if value.get('operation') == 'fixture-create':
         if set(value) != {'schemaVersion', 'operation', 'request', 'timeoutSeconds'} or type(value['request']) is not dict:
@@ -320,6 +329,36 @@ def _observe_scene(session, action_id, deadline):
             'worldGeneration': generation, 'sceneSha256': digest(scene), 'scene': scene}
 
 
+def _perform_routed(session, action_id, request, deadline):
+    if request['tool'] == 'inspect':
+        return _observe_scene(session, action_id, deadline)
+    from .restart_budget import digest
+    from .runner import devbench_endpoint, fence_devbench, trace_interactive_action
+
+    movement_id = 'routed-' + action_id
+    motion = dict(request['args']['request'], actionId=movement_id)
+    before = {'runId': session.state['id'], 'game': dict(session.state['game']),
+              'port': session.state['port'], 'worldGeneration': session.state['ownedWorldGeneration']}
+    if 'activeSemanticCommandId' in session.state:
+        raise InteractiveError('Another semantic action is active in this owned session')
+    with fence_devbench(session), trace_interactive_action(session, action_id):
+        session.state['activeSemanticCommandId'] = action_id
+        try:
+            receipt = session.tool('platform', {'operation': 'input.perform', 'request': motion},
+                                   timeout=deadline - time.monotonic(), deadline=deadline)
+            devbench_endpoint(session)
+        finally:
+            session.state.pop('activeSemanticCommandId')
+    retained = session.state.get('seMotionAttempts', {}).get(movement_id)
+    if (not isinstance(receipt, dict) or receipt != retained or receipt.get('status') != 'completed'
+            or receipt.get('actionId') != movement_id or receipt.get('commandId') != action_id
+            or receipt.get('world') != before or receipt.get('keyboardNeutral') is not True):
+        raise InteractiveError('Routed movement lacks its original completed same-world motion and release receipt')
+    return {'outcome': 'movement-observed', **before, 'actionId': action_id, 'movementActionId': movement_id,
+            'control': receipt['control'], 'movement': receipt['movement'], 'sampledMovement': receipt['sampledMovement'],
+            'keyboardNeutral': True, 'receiptSha256': digest(receipt)}
+
+
 def request_owner_finish(directory):
     """Queue one structured finish for an exact, already-owned interactive hold."""
     from .qualification_run import _bytes
@@ -410,7 +449,16 @@ def run(session, settings):
     agent = settings.get('agentInput')
     if agent is not None:
         input_session = 'player-' + run_id
-        bus.open_interactive_route(input_session, session_id, binding, agent, settings['maximumSeconds'])
+        allow_move = settings.get('seMoveHold', False)
+        if allow_move:
+            from .se_motion import policy
+
+            configuration = session.state.get('configuration', {})
+            if configuration.get('game_edition') != 'se':
+                raise InteractiveError('seMoveHold requires an owned SE session')
+            policy(configuration.get('se_motion'))
+        bus.open_interactive_route(input_session, session_id, binding, agent, settings['maximumSeconds'],
+                                   allow_se_move_hold=allow_move)
     else:
         if any(item['sessionId'] == session_id for item in bus.status()['sessions']):
             raise InteractiveError('This machine-action session already exists; no reconnect or old-command replay is allowed')
@@ -421,7 +469,8 @@ def run(session, settings):
         'channelConfig': settings['channelConfig'], 'channelIdentity': bus.identity(), 'maximumSeconds': settings['maximumSeconds'],
         'ready': True, 'liveQualified': False, 'timeoutPolicy': settings.get('timeoutPolicy', 'stop')}
     if agent is not None:
-        metadata['agentInput'] = {**agent, 'sessionId': input_session}
+        actions = ['inspect-scene', 'se-move-hold'] if allow_move else ['inspect-scene']
+        metadata['agentInput'] = {**agent, 'sessionId': input_session, 'actions': actions}
     if endpoint_metadata is not None:
         metadata['commandEndpoint'] = endpoint_metadata
     session.state['interactiveSession'] = metadata
@@ -472,6 +521,15 @@ def run(session, settings):
                     deadline = min(deadline, now + source_until - time.time() - .25)
                 if deadline <= now:
                     raise InteractiveError('Action deadline/claim expired before delivery')
+                motion = (request['args']['request']
+                          if provenance is not None and request['tool'] == 'platform' else None)
+                if motion is not None:
+                    from .se_motion import STEP_OVERHEAD
+
+                    if deadline < now + (motion['durationSeconds'] + STEP_OVERHEAD):
+                        _reject(bus, session, session_id, binding, command, 'Active claim and session cannot contain the SE movement hold and its reserve')
+                        command = None
+                        continue
                 if _mutation(request, settings):
                     from .readiness_state import gameplay_ready
                     scene = session.tool('inspect', {'kind': 'scene'}, timeout=min(3, deadline - time.monotonic()), deadline=deadline)
@@ -502,8 +560,14 @@ def run(session, settings):
                     if not native.alive(session.state.get('game')):
                         raise InteractiveError('Owned game identity changed before action invocation')
                     if provenance is not None:
+                        if motion is not None:
+                            current_source, source_until = bus.routed_source(
+                                session_id, command['id'], command['claimId'], binding, metadata['channelIdentity'])
+                            if current_source != provenance:
+                                raise InteractiveError('SE movement lost its frozen input source before dispatch')
+                            deadline = min(deadline, time.monotonic() + source_until - time.time() - .25)
                         session.log('interactive-source-bound', actionId=command['id'], runId=run_id, source=provenance)
-                        result = _observe_scene(session, command['id'], deadline)
+                        result = _perform_routed(session, command['id'], request, deadline)
                     elif request['operation'] == 'binding':
                         from .interactive_bindings import guarded_call
                         arguments = {key: request[key] for key in ('bindingId', 'args', 'self') if key in request}

@@ -65,7 +65,7 @@ def validate(configuration, scenario, extension_plan):
     if edition == 'se':
         if engine_hit_witness.planned(scenario, configuration):
             add('SE engine hit witness', {'DevBench.dll': configuration['engine_hit_witness']['devbenchSha256']})
-        if se_motion.planned(scenario, configuration):
+        if se_motion.planned(scenario, configuration) or configuration.get('interactive_session', {}).get('seMoveHold'):
             add('SE movement hold', se_motion.staged_pins(configuration['se_motion']))
         if se_look.planned(scenario, configuration):
             add('SE gameplay aim', se_look.staged_pins(configuration['se_look']))

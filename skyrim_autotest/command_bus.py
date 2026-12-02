@@ -28,6 +28,35 @@ class BusError(ValueError):
         self.code, self.status = code, status
 
 
+def routed_action_kind(action):
+    """Validate the structured action before it can occupy the source link."""
+    required = {'schemaVersion', 'operation', 'tool', 'args', 'timeoutSeconds'}
+    if (type(action) is not dict or set(action) != required or type(action['schemaVersion']) is not int
+            or action['schemaVersion'] != 1 or action['operation'] != 'tool'
+            or type(action['args']) is not dict or type(action['timeoutSeconds']) not in (int, float)
+            or action['timeoutSeconds'] <= 0):
+        raise BusError('A routed action requires an explicit bounded schemaVersion 1 tool request')
+    args, timeout = action['args'], action['timeoutSeconds']
+    if action['tool'] == 'inspect' and args == {'kind': 'scene'} and timeout <= 30:
+        return 'inspect-scene'
+    if (action['tool'] == 'platform' and set(args) == {'operation', 'request'}
+            and args['operation'] == 'input.perform' and type(args['request']) is dict):
+        from . import se_motion
+        from .se_gameplay import validate
+
+        request = args['request']
+        if (request.get('domain') == se_motion.DOMAIN and request.get('action') == se_motion.ACTION
+                and 'actionId' not in request):
+            try:
+                validate('input.perform', dict(request, actionId='routed-validation'))
+            except (TypeError, ValueError) as error:
+                raise BusError(str(error)) from error
+            if request['durationSeconds'] + se_motion.STEP_OVERHEAD <= timeout <= se_motion.MAX_SECONDS + se_motion.STEP_OVERHEAD:
+                return 'se-move-hold'
+            raise BusError('Routed SE movement timeout must reserve 18 seconds beyond the hold and be at most 68 seconds')
+    raise BusError('A routed action must be one bounded inspect scene or SE move-hold request')
+
+
 class _ExpiredClaim(BusError):
     """Commit only the fail-closed uncertainty transition before returning 409."""
 
@@ -247,6 +276,9 @@ class CommandBus:
                     action_session TEXT UNIQUE NOT NULL REFERENCES sessions(id),
                     text_source TEXT NOT NULL, voice_source TEXT NOT NULL, expires REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS interactive_se_move_routes (
+                    action_session TEXT PRIMARY KEY REFERENCES interactive_routes(action_session)
+                );
                 CREATE TABLE IF NOT EXISTS interactive_links (
                     input_id TEXT PRIMARY KEY REFERENCES commands(id),
                     action_id TEXT UNIQUE NOT NULL REFERENCES commands(id),
@@ -404,10 +436,13 @@ class CommandBus:
                     'sourceEventId': event, 'digest': digest, 'priority': priority})
         return con.execute('SELECT * FROM commands WHERE id=?', (item_id,)).fetchone()
 
-    def open_interactive_route(self, input_session, action_session, action_binding, admission, maximum_seconds):
+    def open_interactive_route(self, input_session, action_session, action_binding, admission, maximum_seconds,
+                               *, allow_se_move_hold=False):
         """Create both bindings together. Existing pairs are never reopened or rebound."""
         policy = action_ingress(admission)
         target = binding_value(action_binding)
+        if type(allow_se_move_hold) is not bool:
+            raise BusError('Interactive SE movement admission must be a boolean')
         if (_identifier(input_session, 'input session') == _identifier(action_session, 'action session')
                 or policy['binding'] == target or type(maximum_seconds) is not int or not 1 <= maximum_seconds <= 14400):
             raise BusError('Distinct interactive input and executor sessions require a bounded lifetime')
@@ -421,6 +456,8 @@ class CommandBus:
                 self._event(con, session_id, 'session.bound', {'binding': bound})
             con.execute('INSERT INTO interactive_routes VALUES(?,?,?,?,?)',
                         (input_session, action_session, policy['textSourceId'], policy['voiceSourceId'], now + maximum_seconds))
+            if allow_se_move_hold:
+                con.execute('INSERT INTO interactive_se_move_routes VALUES(?)', (action_session,))
 
     def close_interactive_route(self, action_session, action_binding, channel):
         with self._transaction() as con:
@@ -442,17 +479,17 @@ class CommandBus:
                                 for row in rows[:256]]}
 
     def route_action(self, sessionId, commandId, claimId, binding, action):
-        if (type(action) is not dict or set(action) != {'schemaVersion', 'operation', 'tool', 'args', 'timeoutSeconds'}
-                or type(action['schemaVersion']) is not int or action['schemaVersion'] != 1
-                or action['operation'] != 'tool' or action['tool'] != 'inspect' or action['args'] != {'kind': 'scene'}
-                or type(action['timeoutSeconds']) not in (int, float) or not 0 < action['timeoutSeconds'] <= 30):
-            raise BusError('A routed action must be one explicit bounded inspect scene request')
+        kind = routed_action_kind(action)
         encoded = _json(action)
         with self._transaction() as con:
             origin = self._claimed(con, sessionId, commandId, claimId, binding)
             route = con.execute('SELECT * FROM interactive_routes WHERE input_session=?', (sessionId,)).fetchone()
             if route is None or not _recorded_input(origin):
                 raise _conflict('This input has no owned route or its immutable record changed')
+            if kind == 'se-move-hold' and con.execute(
+                    'SELECT 1 FROM interactive_se_move_routes WHERE action_session=?',
+                    (route['action_session'],)).fetchone() is None:
+                raise _conflict('SE movement is not admitted for this interactive route')
             link = self._linked(con, commandId)
             if link is not None:
                 if link['input_claim'] != claimId or link['text'] != encoded:

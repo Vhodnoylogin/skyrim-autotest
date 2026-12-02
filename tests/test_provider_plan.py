@@ -37,6 +37,19 @@ class ProviderPlanTests(unittest.TestCase):
         cfg['se_motion']['devbenchSha256'] = cfg['engine_hit_witness']['devbenchSha256']
         provider_plan.validate(cfg, {'steps': [move, hit]}, {})
 
+    def test_interactive_movement_compares_pins_without_a_scripted_hold(self):
+        cfg = {'game_edition': 'se', 'interactive_session': {'seMoveHold': True},
+               'se_motion': {'devbenchSha256': 'a' * 64, 'locomotionSha256': 'b' * 64},
+               'vfs_pins': [{'path': 'SKSE/Plugins/AutotestSELocomotionObserver.dll', 'absent': True}]}
+        with self.assertRaisesRegex(ValueError, 'VFS requires autotestselo.* to be absent, but SE movement hold requires it'):
+            provider_plan.validate(cfg, {}, {})
+        cfg['interactive_session']['seMoveHold'] = False
+        provider_plan.validate(cfg, {}, {})
+        cfg['interactive_session']['seMoveHold'] = True
+        cfg['vfs_pins'] = [{'path': 'SKSE/Plugins/DevBench.dll', 'sha256': 'c' * 64}]
+        with self.assertRaisesRegex(ValueError, 'Conflicting DLL SHA-256 pins for devbench.dll'):
+            provider_plan.validate(cfg, {}, {})
+
     def test_native14_and_save_mapping_are_compared_only_when_they_will_run(self):
         inspect = {'tool': 'native14', 'args': {'select': {'enabled': 'frame.holstersEnabled'}}}
         save = platform_step('input.perform', action='save_game', scope='owned-disposable-profile', saveTag='a')
