@@ -2,11 +2,14 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from tools.release_packet import read_packet
+from tools.release_packet import _verified_file, read_packet
 
 
 class ReleasePacketTests(unittest.TestCase):
@@ -50,6 +53,31 @@ class ReleasePacketTests(unittest.TestCase):
             'inputProof': {'configurationValid': True}, 'packetSha256': sha256,
             'runArchiveFiles': 3, 'packetId': 'release-se', 'orderId': 'release-se-order',
             'attemptId': 'qualification-release-se'})
+
+    def test_complete_inventory_accepts_a_stable_batch_member(self):
+        wrapper = self.write_file(self.run / 'retained-wrapper.cmd', b'@exit /b 0\r\n')
+        self.packet['files'].append(wrapper)
+        self.assertEqual(read_packet(self.path, self.packet_sha256())['runArchiveFiles'], 4)
+        wrapper['sha256'] = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'SHA-256 does not match'):
+            read_packet(self.path, self.packet_sha256())
+
+    def test_permission_projection_may_differ_across_views_but_not_change_within_one(self):
+        path = Path(self.result['path'])
+        actual_fstat = os.fstat
+        fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_nlink', 'st_ctime_ns')
+
+        def read(modes):
+            def patched(file):
+                info = actual_fstat(file)
+                return SimpleNamespace(st_mode=next(modes) ^ path.lstat().st_mode,
+                                       **{name: getattr(info, name) for name in fields})
+            with patch('tools.release_packet.os.fstat', side_effect=patched):
+                _verified_file(path, self.result['sha256'])
+
+        read(iter((0o111, 0o111)))
+        with self.assertRaisesRegex(ValueError, 'changed while reading'):
+            read(iter((0o111, 0o000)))
 
     def test_refuses_nonindependent_checksum_and_nonpassing_packet(self):
         before = self.packet_sha256()

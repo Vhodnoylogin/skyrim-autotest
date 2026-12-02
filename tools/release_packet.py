@@ -40,7 +40,7 @@ def _entry(path, *, directory=False):
 
 
 def _identity(info):
-    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_nlink
+    return info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode), info.st_size, info.st_mtime_ns, info.st_nlink
 
 
 def _verified_file(path, expected, *, retain=False):
@@ -66,11 +66,13 @@ def _verified_file(path, expected, *, retain=False):
             remaining -= len(block)
         ended = os.fstat(stream.fileno())
         if (remaining or stream.read(1) or _identity(ended) != signature
-                or ended.st_ctime_ns != opened.st_ctime_ns):
+                or ended.st_ctime_ns != opened.st_ctime_ns or ended.st_mode != opened.st_mode):
             raise ValueError(f'Qualification evidence changed while reading: {path}')
-    # On Windows the path and handle report ctime differently. Compare it within each view.
+    # Windows synthesizes different permission bits and ctime for paths and handles.
+    # Compare those fields within each view while matching the same file between views.
     after = _entry(path)
     if (_identity(after) != signature or after.st_ctime_ns != before.st_ctime_ns
+            or after.st_mode != before.st_mode
             or digest.hexdigest() != expected):
         raise ValueError(f'Qualification evidence SHA-256 does not match: {path}')
     return data
