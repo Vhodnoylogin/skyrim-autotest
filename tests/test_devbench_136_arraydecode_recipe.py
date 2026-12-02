@@ -1,15 +1,12 @@
 """Offline preparation boundaries; synthetic source is not SDK/game qualification."""
-import importlib.util
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('decoder_recipe', ROOT / 'tools/apply_devbench_136_arraydecode.py')
-recipe = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(recipe)
+from tools import apply_devbench_136_arraydecode as recipe
+
 VERIFY_CHECKOUT = recipe.verify_checkout
 
 
@@ -94,6 +91,30 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(receipt.name, 'devbench-139-arraydecode.json')
             self.assertFalse(receipt.exists())
 
+    def test_vr_139_composes_only_the_narrow_papyrus_text_overlay(self):
+        commit, _ = recipe.RELEASES['1.39.0']
+        papyrus = self.source / 'src/Papyrus.cpp'
+        papyrus.parent.mkdir()
+        papyrus.write_bytes(b'pinned scalar-source fixture')
+        with (mock.patch.dict(recipe.RELEASES, {'1.39.0': (commit, recipe.digest(self.xmake))}),
+              mock.patch.object(recipe.papyrus_text, 'transform', return_value=b'approved scalar postimage') as transform):
+            _, inputs, outputs, receipt = recipe.prepare(self.source, '1.39.0', vr_papyrus=True)
+        self.assertEqual(receipt.name, 'devbench-139-vr-papyrus.json')
+        self.assertEqual(inputs[papyrus], b'pinned scalar-source fixture')
+        self.assertEqual(outputs[papyrus], b'approved scalar postimage')
+        self.assertEqual(outputs[self.source / 'src/PapyrusText.h'], recipe.papyrus_text.header_bytes())
+        self.assertEqual({p.name for p in outputs if p.parent == papyrus.parent}, {'Papyrus.cpp', 'PapyrusText.h'})
+        transform.assert_called_once_with(inputs[papyrus])
+        self.assertEqual(papyrus.read_bytes(), inputs[papyrus])
+        self.assertFalse(receipt.exists())
+        self.untouched()
+
+    def test_vr_papyrus_rejects_another_version_before_staging(self):
+        with self.assertRaisesRegex(ValueError, 'requires DevBench 1.39.0'):
+            recipe.apply(self.source, '1.36.0', vr_papyrus=True)
+        self.checkout.assert_not_called()
+        self.untouched()
+
     def test_checkout_identity_failure_precedes_writes(self):
         self.checkout.side_effect = ValueError('Official checkout/submodule changed')
         with self.assertRaisesRegex(ValueError, 'checkout'):
@@ -145,7 +166,7 @@ class RecipeTests(unittest.TestCase):
             target.unlink()
 
     def test_repository_nested_and_live_destinations_are_refused(self):
-        for path in (ROOT, ROOT / 'source', self.base / 'mods/source', self.base / 'Data/source'):
+        for path in (recipe.ROOT, recipe.ROOT / 'source', self.base / 'mods/source', self.base / 'Data/source'):
             with self.assertRaisesRegex(ValueError, 'external'):
                 recipe.external_source(path)
         (self.base / '.git').mkdir()
@@ -154,8 +175,8 @@ class RecipeTests(unittest.TestCase):
 
     def test_changed_bytes_between_prepare_and_write_are_not_applied(self):
         real = recipe.prepare
-        def changed(path, version):
-            plan = real(path, version)
+        def changed(path, version, **kwargs):
+            plan = real(path, version, **kwargs)
             self.decoder.write_bytes(b'new concurrent source')
             return plan
         with mock.patch.object(recipe, 'prepare', side_effect=changed):

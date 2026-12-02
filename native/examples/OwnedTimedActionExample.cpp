@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <memory>
+#include <mutex>
 #include <optional>
 
 SKSEPluginInfo(
@@ -45,11 +46,12 @@ std::optional<ActorIdentity> Identify(RE::Actor& actor, const RE::TESObjectCELL*
     return ActorIdentity{actor.GetFormID(), base->GetFormID(), handle};
 }
 
-std::optional<ActorIdentity> IdentifyForAction(RE::Actor* actor)
+std::optional<ActorIdentity> IdentifyForAction(std::uint32_t reference, bool requireAlive)
 {
+    auto* actor = RE::TESForm::LookupByID<RE::Actor>(reference);
     const auto* player = RE::PlayerCharacter::GetSingleton();
     const auto* cell = player ? player->GetParentCell() : nullptr;
-    return actor && cell ? Identify(*actor, cell) : std::nullopt;
+    return actor && cell && (!requireAlive || !actor->IsDead()) ? Identify(*actor, cell) : std::nullopt;
 }
 
 RE::Actor* Reacquire(const ActorIdentity& expected)
@@ -93,25 +95,33 @@ std::int64_t Nanoseconds(Clock::time_point time)
 
 class GamePulse {
 public:
+    struct ActorAccess {
+        std::optional<ActorIdentity> (*identify)(std::uint32_t, bool);
+        std::optional<float> (*read)(const ActorIdentity&);
+        bool (*write)(const ActorIdentity&, float);
+    };
+
+    GamePulse(bool (*onTaskThread)() noexcept, bool (*hasActiveWorld)(std::uint64_t) noexcept,
+              ActorAccess access = {IdentifyForAction, Read, Write}) :
+        onTaskThread_(onTaskThread), hasActiveWorld_(hasActiveWorld), access_(access) {}
+
     void Initialize(const SKSE::TaskInterface* tasks) { tasks_ = tasks; }
-    void RecordGameThread() { gameThread_.store(GetCurrentThreadId()); }
 
     // The VM may invoke the native on a different thread. The immutable reference
     // ID is copied from the VM argument; all target resolution and writes run in SKSE tasks.
     bool Accept(std::uint32_t reference, std::string_view nonce)
     {
-        const auto epoch = activeEpoch_.load();
-        if (!epoch || cancelledEpoch_.load() == epoch || !DynamicReference(reference) || !ValidNonce(nonce)) {
+        if (!tasks_ || !DynamicReference(reference) || !ValidNonce(nonce)) {
             return false;
         }
-        std::uint64_t idle = 0;
-        if (!claimedEpoch_.compare_exchange_strong(idle, epoch)) {
-            return false;
-        }
-        if (activeEpoch_.load() != epoch) {
-            auto stale = epoch;
-            claimedEpoch_.compare_exchange_strong(stale, 0);
-            return false;
+        std::uint64_t epoch;
+        {
+            std::scoped_lock lock(mutex_);
+            if (cancelled_ || claimed_ || !CurrentPulseEpoch(worldEpoch_)) {
+                return false;
+            }
+            epoch = worldEpoch_;
+            claimed_ = true;
         }
         try {
             tasks_->AddTask([this, epoch, reference, nonce = std::string(nonce)] { Apply(epoch, reference, nonce); });
@@ -125,69 +135,89 @@ public:
 
     void Transition(std::uint64_t epoch, bool loaded, std::uint32_t event)
     {
-        activeEpoch_.store(0);
-        if (!OnGameThread()) {
-            return;
+        std::scoped_lock lock(mutex_);
+        const bool preLoad = event == SKSE::MessagingInterface::kPreLoadGame;
+        const bool canRestore = preLoad && onTaskThread_() && worldActive_ && pulseEpoch_ == worldEpoch_;
+        // A messaging callback need not own the queue thread. No old-world I/O
+        // is deferred across this boundary. The first new snapshot rebinds Pulse.
+        worldEpoch_ = epoch;
+        worldActive_ = loaded;
+        claimed_ = false;
+        cancelled_ = false;
+        // Restore only when this callback owns the queue thread and still names
+        // the previous pulse world. A later task may already see a different actor.
+        if (canRestore) {
+            pulse_.Cancel(access_.read, access_.write);
         }
-        if (event == SKSE::MessagingInterface::kPreLoadGame) {
-            pulse_.Transition(epoch, false, Read, Write);
-        } else {
-            // A new or loaded world must never inherit cleanup for an old actor.
-            pulse_.Transition(epoch, loaded, [](const auto&) { return std::optional<float>{}; },
-                              [](const auto&, float) { return false; });
-        }
-        claimedEpoch_.store(0);
-        if (loaded) {
-            activeEpoch_.store(epoch);
+        if (pulse_.HasUnrestoredValue()) {
+            OutputDebugStringA("Autotest timed action: world changed without verified alpha restoration.\n");
         }
     }
 
     void OnSave()
     {
-        if (const auto epoch = activeEpoch_.load()) {
-            CancelEpoch(epoch);
-            if (OnGameThread()) {
-                pulse_.Cancel(Read, Write);
-            } else {
-                try {
-                    tasks_->AddTask([this, epoch] {
-                        if (OnGameThread() && activeEpoch_.load() == epoch) {
-                            pulse_.Cancel(Read, Write);
-                        }
-                    });
-                } catch (...) {
-                    OutputDebugStringA("Autotest timed action: could not queue save cleanup.\n");
-                }
+        std::uint64_t epoch;
+        {
+            std::scoped_lock lock(mutex_);
+            if (!worldActive_) {
+                return;
             }
+            epoch = worldEpoch_;
+            cancelled_ = true;
+            if (!CurrentPulseEpoch(epoch)) {
+                return;
+            }
+            if (onTaskThread_()) {
+                pulse_.Cancel(access_.read, access_.write);
+                return;
+            }
+        }
+        try {
+            tasks_->AddTask([this, epoch] {
+                std::scoped_lock lock(mutex_);
+                if (onTaskThread_() && CurrentPulseEpoch(epoch)) {
+                    pulse_.Cancel(access_.read, access_.write);
+                }
+            });
+        } catch (...) {
+            OutputDebugStringA("Autotest timed action: could not queue save cleanup.\n");
         }
     }
 
     const char* Sample(Json& reply, std::uint32_t reference, std::string_view nonce)
     {
         const auto epoch = reply.at("lifecycleEpoch").get<std::uint64_t>();
-        if (!OnGameThread() || !epoch || epoch != activeEpoch_.load()) {
+        std::scoped_lock lock(mutex_);
+        if (!onTaskThread_() || !worldActive_ || worldEpoch_ != epoch || !hasActiveWorld_(epoch)) {
             return "timed_action_world_unavailable";
         }
-        auto* actor = RE::TESForm::LookupByID<RE::Actor>(reference);
-        const auto identity = IdentifyForAction(actor);
+        if (pulseEpoch_ != epoch) {
+            pulse_.EnterWorld(epoch);
+            pulseEpoch_ = epoch;
+        }
+        const auto identity = access_.identify(reference, false);
         if (!identity) {
             return "timed_action_actor_unavailable";
         }
-        const auto alpha = Read(*identity);
+        const auto alpha = access_.read(*identity);
         if (!alpha) {
             return "timed_action_alpha_unavailable";
         }
         reply["actor"] = Identity(*identity);
         reply["actor"]["alpha"] = *alpha;
+        if (cancelled_) {
+            reply["timing"] = {{"status", "refused"}};
+            return nullptr;
+        }
         if (nonce.empty()) {
-            if (claimedEpoch_.load() != epoch) {
+            if (!claimed_) {
                 pulse_.Baseline(*identity, *alpha, Clock::now());
             }
             reply["timing"] = {{"status", "idle"}};
             return nullptr;
         }
         const auto& receipt = pulse_.receipt();
-        if (pulse_.phase() == Phase::refused || cancelledEpoch_.load() == epoch) {
+        if (pulse_.phase() == Phase::refused) {
             reply["timing"] = {{"status", "refused"}};
         } else if (receipt.actor != *identity || receipt.nonce != nonce || receipt.epoch != epoch) {
             reply["timing"] = {{"status", "unavailable"}};
@@ -216,31 +246,37 @@ private:
         bool allowRearm;
     };
 
-    bool OnGameThread() const { return gameThread_.load() == GetCurrentThreadId(); }
+    bool CurrentPulseEpoch(std::uint64_t epoch) const
+    {
+        // The observation provider can fence the epoch before the notification
+        // thread enters this mutex. Queued mutations share that fence.
+        return worldActive_ && worldEpoch_ == epoch && pulseEpoch_ == epoch && hasActiveWorld_(epoch);
+    }
 
     void CancelEpoch(std::uint64_t epoch)
     {
-        auto prior = cancelledEpoch_.load();
-        while (prior < epoch && !cancelledEpoch_.compare_exchange_weak(prior, epoch)) {
+        std::scoped_lock lock(mutex_);
+        if (CurrentPulseEpoch(epoch)) {
+            cancelled_ = true;
         }
     }
 
     void Apply(std::uint64_t epoch, std::uint32_t reference, std::string_view nonce)
     {
-        if (!OnGameThread() || activeEpoch_.load() != epoch || cancelledEpoch_.load() == epoch) {
+        std::scoped_lock lock(mutex_);
+        if (!onTaskThread_() || !CurrentPulseEpoch(epoch) || cancelled_) {
             return;
         }
-        auto* actor = RE::TESForm::LookupByID<RE::Actor>(reference);
-        if (const auto identity = actor && !actor->IsDead() ? IdentifyForAction(actor) : std::nullopt) {
+        if (const auto identity = access_.identify(reference, true)) {
             try {
-                pulse_.Start(*identity, nonce, Read, Write, [this](auto owner, auto due) { return Arm(owner, due, true); },
-                             Clock::now);
+                pulse_.Start(*identity, nonce, access_.read, access_.write,
+                             [this](auto owner, auto due) { return Arm(owner, due, true); }, Clock::now);
                 return;
             } catch (...) {
                 // A failed native transition must not emit a completed receipt.
             }
         }
-        pulse_.Cancel(Read, Write);
+        pulse_.Cancel(access_.read, access_.write);
     }
 
     bool Arm(std::uint64_t epoch, Clock::time_point due, bool allowRearm)
@@ -268,8 +304,11 @@ private:
         CloseThreadpoolTimer(timer);
         auto* owner = context->owner;
         auto epoch = context->epoch;
-        if (owner->activeEpoch_.load() != epoch || owner->cancelledEpoch_.load() == epoch) {
-            return;
+        {
+            std::scoped_lock lock(owner->mutex_);
+            if (!owner->CurrentPulseEpoch(epoch) || owner->cancelled_) {
+                return;
+            }
         }
         try {
             owner->tasks_->AddTask([owner, epoch, allow = context->allowRearm] { owner->Finish(epoch, allow); });
@@ -281,31 +320,39 @@ private:
 
     void Finish(std::uint64_t epoch, bool allowRearm)
     {
-        if (!OnGameThread() || activeEpoch_.load() != epoch || cancelledEpoch_.load() == epoch) {
+        std::scoped_lock lock(mutex_);
+        if (!onTaskThread_() || !CurrentPulseEpoch(epoch) || cancelled_) {
             return;
         }
         try {
             if (pulse_.phase() == Phase::pending && Clock::now() < pulse_.Due()) {
                 if (!allowRearm || !Arm(epoch, pulse_.Due(), false)) {
-                    pulse_.Cancel(Read, Write);
+                    pulse_.Cancel(access_.read, access_.write);
                 }
             } else {
-                pulse_.Finish(epoch, Read, Write, Clock::now);
+                pulse_.Finish(epoch, access_.read, access_.write, Clock::now);
             }
         } catch (...) {
-            pulse_.Cancel(Read, Write);
+            pulse_.Cancel(access_.read, access_.write);
         }
     }
 
     const SKSE::TaskInterface* tasks_ = nullptr;
-    std::atomic<DWORD> gameThread_{0};
-    std::atomic<std::uint64_t> activeEpoch_{0};
-    std::atomic<std::uint64_t> claimedEpoch_{0};
-    std::atomic<std::uint64_t> cancelledEpoch_{0};
+    bool (*onTaskThread_)() noexcept;
+    bool (*hasActiveWorld_)(std::uint64_t) noexcept;
+    ActorAccess access_;
+    std::mutex mutex_;
+    std::uint64_t worldEpoch_ = 0;
+    std::uint64_t pulseEpoch_ = 0;
+    bool worldActive_ = false;
+    bool claimed_ = false;
+    bool cancelled_ = false;
     Pulse pulse_;
 };
 
-GamePulse timedAction;
+bool IsTimedTaskThread() noexcept;
+bool HasTimedActiveWorld(std::uint64_t epoch) noexcept;
+GamePulse timedAction(IsTimedTaskThread, HasTimedActiveWorld);
 
 struct ExampleTiming {
     static constexpr auto kind = "autotest_example_timing";
@@ -353,6 +400,9 @@ struct ExampleTiming {
 
 autotest::observation::Provider<ExampleTiming> provider;
 
+bool IsTimedTaskThread() noexcept { return provider.IsTaskThread(); }
+bool HasTimedActiveWorld(std::uint64_t epoch) noexcept { return provider.HasActiveWorld(epoch); }
+
 bool StartPulse(RE::StaticFunctionTag*, RE::Actor* actor, RE::BSFixedString nonce)
 {
     return actor && timedAction.Accept(actor->GetFormID(), nonce.c_str());
@@ -370,9 +420,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* vm)
 void OnMessage(SKSE::MessagingInterface::Message* message)
 {
     if (message) {
-        if (message->type == SKSE::MessagingInterface::kDataLoaded) {
-            timedAction.RecordGameThread();
-        } else if (message->type == SKSE::MessagingInterface::kSaveGame) {
+        if (message->type == SKSE::MessagingInterface::kSaveGame) {
             timedAction.OnSave();
         }
         provider.OnMessage(message);

@@ -1,9 +1,10 @@
 # DevBench 1.39.0 candidates for SE and VR
 
-Build the base host compositions from the same official release. VR uses the
-CommonLib TypeInfo repair with the official DevBench tools. SE adds the common
-inventory, native input, hit witness, persistent NPC and localized Papyrus
-reading from the [combined SE recipe](devbench-136-se-combined.md). The same
+Build the base host compositions from the same official release. Both use the
+CommonLib TypeInfo repair and the narrow UTF-8 repair for scalar Papyrus
+`Game.GetGameSettingString` returns. VR keeps the official DevBench tool set.
+SE also uses the inventory, native input, hit witness and persistent NPC
+additions from the [combined SE recipe](devbench-136-se-combined.md). The same
 public DevBench API and CommonLib SDK are present in DevBench 1.36 and 1.39.
 New runs require at least DevBench 1.39.0. After the engine task queue
 answers, Autotest checks the release from the owned endpoint's
@@ -21,6 +22,18 @@ outside the Autotest repository.
 ```powershell
 git clone --depth 1 --branch v1.39.0 https://github.com/alandtse/devbench.git '<build>/source'
 git -C '<build>/source' submodule update --init --recursive --depth 1
+```
+
+For VR, review and apply the two repairs as one composition:
+
+```powershell
+python tools/apply_devbench_136_arraydecode.py --source '<build>/source' --devbench-version 1.39.0 --vr-papyrus
+python tools/apply_devbench_136_arraydecode.py --source '<build>/source' --devbench-version 1.39.0 --vr-papyrus --apply
+```
+
+For SE, first stage the decoder inputs:
+
+```powershell
 python tools/apply_devbench_136_arraydecode.py --source '<build>/source' --devbench-version 1.39.0
 python tools/apply_devbench_136_arraydecode.py --source '<build>/source' --devbench-version 1.39.0 --apply
 ```
@@ -55,6 +68,11 @@ If Xmake 3.1.1 requires the previously observed key migration on Windows x64,
 review the exact change to the suffixes `31fecfc4 → f56260b5` and
 `9c36f0a9 → 09c8c173`. Keep the official lock and record the before/after
 digests. The dependency versions and repository commits must remain the same.
+
+The VR character-creation guard compares the native modal body, button order
+and cancel index to the exact Papyrus settings. The decoder-only build returned
+mojibake for Russian settings in run `20261202-213220-4cc3a1`. The VR composition
+above fixes the encoding in the producer and preserves the modal checks.
 
 ## Optional SE capture composition
 

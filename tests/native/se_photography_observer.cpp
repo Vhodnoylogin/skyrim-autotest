@@ -146,6 +146,18 @@ void CheckRequestsAndLifecycle()
     Handle(nullptr, capabilities, &output, Capture);
     Require(output.writes == 1 && output.result["error"] == "world_unavailable", "inactive capabilities");
     OnEvent(Message::kNewGame);
+    static const SKSE::Impl::SKSETaskInterface proxy{SKSE::TaskInterface::kVersion, Queue, nullptr};
+    tasks = reinterpret_cast<const SKSE::TaskInterface*>(&proxy);
+    auto queued = queuedTask.get_future();
+    auto registrar = std::async(std::launch::async, [] { OnEvent(Message::kDataLoaded); });
+    registrar.get();
+    Require(queued.wait_for(2s) == std::future_status::ready, "registration queues a separate affinity witness");
+    Require(HandleRequest(capabilities)["error"] == "task_thread_unavailable", "capabilities wait for witnessed task thread");
+    Require(HandleRequest(snapshot)["error"] == "task_thread_unavailable", "snapshot does not wait before task witness");
+    auto* witness = queued.get();
+    witness->Run();
+    witness->Dispose();
+    queuedTask = std::promise<Delegate*>{};
     const auto active = HandleRequest(capabilities);
     Require(active["ok"] == true && active["readOnly"] == true && active["lifecycleEpoch"] == 1 &&
             active["schemaVersion"] == 2 && active["contract"] == contract && active["protocol"] == protocol &&
@@ -189,7 +201,6 @@ void CheckRegionRequests()
             "registered schema declares the exact bounded two-anchor request");
 
     // Correct requests reach the existing thread gate. None may invoke the engine.
-    gameThread = GetCurrentThreadId();
     auto request = Json::parse(snapshot);
     request["region"] = BoneSegmentRequest();
     Require(HandleRequest(snapshot)["error"] == "listener_on_game_thread", "legacy whole-body snapshot remains valid");
@@ -223,9 +234,6 @@ void CheckRegionRequests()
 
 void CheckTaskQueue()
 {
-    gameThread = GetCurrentThreadId();
-    const SKSE::Impl::SKSETaskInterface proxy{SKSE::TaskInterface::kVersion, Queue, nullptr};
-    tasks = reinterpret_cast<const SKSE::TaskInterface*>(&proxy);
     Require(HandleRequest(snapshot)["error"] == "listener_on_game_thread", "reject game-thread block");
     auto queued = queuedTask.get_future();
     auto worker = std::async(std::launch::async, [] { return HandleRequest(snapshot); });
@@ -243,6 +251,8 @@ void CheckTaskQueue()
     const SnapshotRequest oldRequest{{}, previousWorld, Clock::now() + 2s, playerFormId,
                                      "0123456789abcdef0123456789abcdef", std::nullopt};
     Require(Observe(oldRequest)["error"] == "world_changed_before_snapshot", "old task rejects new epoch");
+    auto wrongThread = std::async(std::launch::async, [&] { return Observe(oldRequest); });
+    Require(wrongThread.get()["error"] == "wrong_task_thread", "queue drift refuses before camera access");
 }
 }
 

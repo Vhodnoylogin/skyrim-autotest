@@ -1,5 +1,6 @@
 // A read-only DevBench inspect provider in a separate, flat Skyrim SKSE DLL.
 #include "DevBenchAPI.h"
+#include "../observation/SKSETaskThread.h"
 
 #include <Windows.h>
 #include <nlohmann/json.hpp>
@@ -84,7 +85,7 @@ struct SnapshotRequest {
 };
 
 const SKSE::TaskInterface* tasks = nullptr;
-DWORD gameThread = 0;
+autotest::observation::SKSETaskThread taskThread;
 bool registered = false;
 std::atomic<std::uint64_t> worldState{0};
 std::uint64_t sequence = 0; // Game thread only.
@@ -374,7 +375,7 @@ Json CameraProjection(const RE::NiCamera& camera, const RE::NiBound& bound, RE::
 Json Observe(const SnapshotRequest& request)
 {
     const auto world = worldState.load();
-    if (GetCurrentThreadId() != gameThread) {
+    if (!taskThread.IsCurrent()) {
         return Failure(world, "wrong_task_thread");
     }
     if (Clock::now() >= request.deadline) {
@@ -461,11 +462,14 @@ Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::uint3
     if ((world & worldActive) == 0) {
         return Failure(world, "world_unavailable");
     }
-    if (GetCurrentThreadId() == gameThread) {
-        return Failure(world, "listener_on_game_thread");
-    }
     if (!tasks) {
         return Failure(world, "skse_tasks_unavailable");
+    }
+    if (!taskThread.Ready()) {
+        return Failure(world, "task_thread_unavailable");
+    }
+    if (taskThread.IsCurrent()) {
+        return Failure(world, "listener_on_game_thread");
     }
 
     auto request = std::make_shared<SnapshotRequest>(SnapshotRequest{
@@ -532,6 +536,9 @@ Json HandleRequest(const char* args)
         if ((world & worldActive) == 0) {
             return Failure(world, "world_unavailable");
         }
+        if (!taskThread.Ready()) {
+            return Failure(world, "task_thread_unavailable");
+        }
         auto reply = Envelope(world);
         reply["actions"] = Json::array({"capabilities", "snapshot"});
         reply["projectionSource"] = projectionSource;
@@ -572,7 +579,7 @@ void Handle(void*, const char* args, void* sink, DevBenchAPI::WriteFn write)
 
 void TransitionWorld(bool active)
 {
-    // SKSE serializes these events on the game thread.
+    // Lifecycle notifications carry the epoch; they do not identify the task thread.
     const auto epoch = (worldState.load() >> 1) + 1;
     worldState.store((epoch << 1) | (active ? worldActive : 0));
 }
@@ -586,7 +593,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
     case SKSE::MessagingInterface::kDataLoaded:
         if (!registered) {
             try {
-                gameThread = GetCurrentThreadId();
+                taskThread.Begin(tasks);
                 auto* host = DevBenchAPI::GetDevBenchInterface001();
                 if (host && host->GetBuildNumber() >= 10500) {
                     registered = true;

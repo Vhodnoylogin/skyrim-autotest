@@ -1,12 +1,16 @@
-// Exercise the production pulse state with a fake engine clock, actor and wakeup.
-#include "OwnedTimedActionState.h"
+// Exercise the pulse state and the production adapter without loading Skyrim.
+#include "OwnedTimedActionExample.cpp"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <future>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -256,6 +260,193 @@ void CheckUnverifiedNativeWrite()
                 resetFailure.writes == std::vector{pulsed, original, original},
         "lifecycle still cleans up the exact unreset pulse without claiming completion");
 }
+
+// SKSE's test proxy owns each delegate exactly once. Dispatch happens outside
+// both the listener and lifecycle callback thread.
+class TaskPipe {
+public:
+    TaskPipe() : proxy_{SKSE::TaskInterface::kVersion, Enqueue, nullptr}
+    {
+        selected_ = this;
+        thread_ = std::thread([this] { Dispatch(); });
+    }
+
+    ~TaskPipe()
+    {
+        {
+            std::scoped_lock lock(mutex_);
+            closed_ = true;
+        }
+        ready_.notify_one();
+        thread_.join();
+        selected_ = nullptr;
+    }
+
+    const SKSE::TaskInterface* Interface() const
+    {
+        return reinterpret_cast<const SKSE::TaskInterface*>(&proxy_);
+    }
+
+    template <class Callback>
+    auto Call(Callback callback)
+    {
+        auto task = std::make_shared<std::packaged_task<std::invoke_result_t<Callback>()>>(std::move(callback));
+        auto result = task->get_future();
+        Interface()->AddTask([task] { (*task)(); });
+        Require(result.wait_for(3s) == std::future_status::ready, "native adapter queue stopped responding");
+        return result.get();
+    }
+
+    std::promise<void> Hold()
+    {
+        std::promise<void> completion;
+        auto tail = std::make_shared<std::future<void>>(completion.get_future());
+        Interface()->AddTask([tail] { tail->wait(); });
+        return completion;
+    }
+
+private:
+    using Delegate = SKSE::Impl::TaskDelegate;
+
+    static void Enqueue(void* delegate)
+    {
+        auto& pipe = *selected_;
+        {
+            std::scoped_lock lock(pipe.mutex_);
+            pipe.pending_.push_back(static_cast<Delegate*>(delegate));
+        }
+        pipe.ready_.notify_one();
+    }
+
+    void Dispatch()
+    {
+        for (;;) {
+            Delegate* task;
+            {
+                std::unique_lock lock(mutex_);
+                ready_.wait(lock, [this] { return closed_ || !pending_.empty(); });
+                if (pending_.empty()) {
+                    return;
+                }
+                task = pending_.front();
+                pending_.pop_front();
+            }
+            task->Run();
+            task->Dispose();
+        }
+    }
+
+    inline static TaskPipe* selected_ = nullptr;
+    SKSE::Impl::SKSETaskInterface proxy_;
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::deque<Delegate*> pending_;
+    bool closed_ = false;
+    std::thread thread_;
+};
+
+autotest::observation::SKSETaskThread testThread;
+float nativeAlpha = original;
+std::vector<float> nativeWrites;
+
+bool TestTaskThread() noexcept { return testThread.IsCurrent(); }
+
+std::optional<ActorIdentity> TestIdentify(std::uint32_t target, bool)
+{
+    Require(TestTaskThread(), "identification escaped the SKSE task thread");
+    return target == exampleActor.reference ? std::optional{exampleActor} : std::nullopt;
+}
+
+std::optional<float> TestRead(const ActorIdentity& target)
+{
+    Require(TestTaskThread() && target == exampleActor, "alpha read escaped the owned task or actor");
+    return nativeAlpha;
+}
+
+bool TestWrite(const ActorIdentity& target, float alpha)
+{
+    Require(TestTaskThread() && target == exampleActor, "alpha write escaped the owned task or actor");
+    nativeAlpha = alpha;
+    nativeWrites.push_back(alpha);
+    return true;
+}
+
+void CheckNativeAdapterQueue()
+{
+    using Message = SKSE::MessagingInterface;
+    TaskPipe pipe;
+    GamePulse action(TestTaskThread, {TestIdentify, TestRead, TestWrite});
+    action.Initialize(pipe.Interface());
+    action.Transition(1, true, Message::kNewGame);
+
+    const auto envelope = [](std::uint64_t generation) -> Json {
+        return {{"lifecycleEpoch", generation},
+                {"process", {{"pid", 100}, {"createdFileTime100ns", 12345}}}};
+    };
+    auto offThreadReply = envelope(1);
+    const auto* offThreadError = action.Sample(offThreadReply, exampleActor.reference, "");
+    Require(offThreadError && std::string_view(offThreadError) == "timed_action_world_unavailable" &&
+                !action.Accept(exampleActor.reference, nonce),
+            "foreign callback cannot read or acquire the uninitialized world");
+
+    testThread.Begin(pipe.Interface());
+    Require(pipe.Call([] { return TestTaskThread(); }) && !TestTaskThread(),
+            "dispatch independently establishes the task thread, distinct from event and VM callers");
+    const auto sample = [&](std::uint64_t generation, std::string_view requestedNonce = "") {
+        return pipe.Call([&] {
+            auto reply = envelope(generation);
+            if (const auto* error = action.Sample(reply, exampleActor.reference, requestedNonce)) {
+                reply["error"] = error;
+            }
+            return reply;
+        });
+    };
+    Require(sample(1)["timing"]["status"] == "idle", "first true task synchronizes foreign New Game event");
+    Require(action.Accept(exampleActor.reference, nonce) && !action.Accept(exampleActor.reference, nonce),
+            "VM claims the pulse once without executing any actor access itself");
+
+    Json done;
+    const auto deadline = Clock::now() + 3s;
+    do {
+        done = sample(1, nonce);
+        if (done["timing"]["status"] == "completed") {
+            break;
+        }
+        std::this_thread::sleep_for(5ms);
+    } while (Clock::now() < deadline);
+    Require(done["timing"]["status"] == "completed", "Win32 timer only enqueues reset; the task publishes it");
+    const auto& edges = done["timing"]["edges"];
+    const auto held = edges[1]["producerMonotonicNs"].get<std::int64_t>() -
+                      edges[0]["producerMonotonicNs"].get<std::int64_t>();
+    Require(held >= std::chrono::duration_cast<std::chrono::nanoseconds>(Pulse::hold).count() &&
+                pipe.Call([] { return nativeWrites; }) == std::vector{pulsed, original},
+            "the modeled TaskInterface records one real bounded apply and reset");
+
+    action.Transition(2, true, Message::kPostLoadGame);
+    Require(sample(2)["timing"]["status"] == "idle", "foreign PostLoad authorizes a new exact baseline");
+    {
+        auto gate = pipe.Hold();
+        Require(action.Accept(exampleActor.reference, nextNonce), "VM queues apply before save event");
+        action.OnSave();
+    }
+    Require(sample(2, nextNonce)["timing"]["status"] == "refused" &&
+                pipe.Call([] { return nativeWrites; }) == std::vector{pulsed, original},
+            "foreign Save invalidates queued apply before any actor write or completion");
+
+    action.Transition(3, true, Message::kPostLoadGame);
+    Require(sample(3)["timing"]["status"] == "idle", "prepare next world for pre-load race");
+    {
+        auto gate = pipe.Hold();
+        Require(action.Accept(exampleActor.reference, nextNonce), "VM queues apply before pre-load event");
+        action.Transition(4, false, Message::kPreLoadGame);
+        Require(!action.Accept(exampleActor.reference, nonce), "pre-load immediately fences pending work");
+        action.Transition(5, true, Message::kPostLoadGame);
+    }
+    Require(sample(3, nextNonce)["error"] == "timed_action_world_unavailable" &&
+                sample(5)["timing"]["status"] == "idle" &&
+                pipe.Call([] { return nativeWrites; }) == std::vector{pulsed, original},
+            "stale work cannot be rebound to the new world even with the same fake native actor identity");
+}
 }
 
 int main()
@@ -266,7 +457,8 @@ int main()
         CheckActorReplacementAndExternalWrite();
         CheckWorldTransition();
         CheckUnverifiedNativeWrite();
-        std::cout << "Passed five native pulse-state groups with simulated engine time and actor writes.\n";
+        CheckNativeAdapterQueue();
+        std::cout << "Passed six native pulse groups, including the threaded SKSE task adapter.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

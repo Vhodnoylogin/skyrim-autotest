@@ -11,6 +11,11 @@ import os
 from pathlib import Path
 import subprocess
 
+if __package__:
+    from . import devbench_136_papyrus_text as papyrus_text
+else:
+    import devbench_136_papyrus_text as papyrus_text
+
 ROOT = Path(__file__).resolve().parents[1]
 DEV_BENCH = 'cb0c0a9898f656e6df9697570026e7ef2705c44f'
 SUBMODULES = {
@@ -100,13 +105,16 @@ def verify_checkout(source, devbench_commit=DEV_BENCH):
             raise ValueError('Official checkout/submodule changed: ' + path)
 
 
-def prepare(path, version='1.36.0'):
+def prepare(path, version='1.36.0', *, vr_papyrus=False):
     """Read and validate every source/output precondition before any file write."""
+    if vr_papyrus and version != '1.39.0':
+        raise ValueError('The VR Papyrus composition requires DevBench 1.39.0')
     commit, xmake_before = RELEASES[version]
     source = external_source(path)
     verify_checkout(source, commit)
     inputs = {}
-    for relative in (TYPEINFO, 'xmake.lua'):
+    source_files = (TYPEINFO, 'xmake.lua') + (('src/Papyrus.cpp',) if vr_papyrus else ())
+    for relative in source_files:
         target = source / relative
         if target.is_symlink() or not target.resolve().is_relative_to(source):
             raise ValueError('Source file escapes checkout')
@@ -120,9 +128,14 @@ def prepare(path, version='1.36.0'):
     outputs[source / 'xmake.lua'] = original_eol(xmake + b'\n' + snippet, inputs[source / 'xmake.lua'])
     for relative, owned in OWNED.items():
         outputs[source / relative] = canonical((ROOT / 'tools/native' / owned).read_bytes())
+    if vr_papyrus:
+        papyrus = source / 'src/Papyrus.cpp'
+        outputs[papyrus] = papyrus_text.transform(inputs[papyrus])
+        outputs[source / 'src/PapyrusText.h'] = papyrus_text.header_bytes()
     backup = source.parent / 'TypeInfo-before.cpp'
     release_family = version.rsplit('.', 1)[0].replace('.', '')
-    receipt = source.parent / f'devbench-{release_family}-arraydecode.json'
+    composition = 'vr-papyrus' if vr_papyrus else 'arraydecode'
+    receipt = source.parent / f'devbench-{release_family}-{composition}.json'
     outputs[backup] = before
     for target in [*outputs, receipt]:
         allowed = target in inputs or target in (backup, receipt)
@@ -186,8 +199,8 @@ def checkpoint(receipt, state, *, initial=False):
         temporary.replace(receipt)
 
 
-def apply(path, version='1.36.0'):
-    source, inputs, outputs, receipt = prepare(path, version)
+def apply(path, version='1.36.0', *, vr_papyrus=False):
+    source, inputs, outputs, receipt = prepare(path, version, vr_papyrus=vr_papyrus)
     # Recheck immediately before the first write, including both captured files.
     if any(target.read_bytes() != before for target, before in inputs.items()):
         raise ValueError('Source changed after preparation; nothing written')
@@ -196,6 +209,8 @@ def apply(path, version='1.36.0'):
               'gameValidated': False, 'installedFilesChanged': False, 'buildPerformed': False,
               'changes': [{'path': str(target), 'beforeSha256': digest(inputs[target]) if target in inputs else None,
                            'afterSha256': digest(data)} for target, data in outputs.items()]}
+    if vr_papyrus:
+        result['composition'] = 'devbench-139-vr-papyrus'
     state = {**result, 'completed': False, 'operations': [], 'rollback': [], 'stagedFilesRetained': True}
     checkpoint(receipt, state, initial=True)
     attempted = []
@@ -255,12 +270,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--devbench-version', choices=RELEASES, default='1.36.0')
+    parser.add_argument('--vr-papyrus', action='store_true',
+                        help='also repair the scalar Game.GetGameSettingString producer for VR 1.39.0')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     if args.apply:
-        result = apply(args.source, args.devbench_version)
+        result = apply(args.source, args.devbench_version, vr_papyrus=args.vr_papyrus)
     else:
-        source, _, outputs, receipt = prepare(args.source, args.devbench_version)
+        source, _, outputs, receipt = prepare(args.source, args.devbench_version, vr_papyrus=args.vr_papyrus)
         result = {'source': str(source), 'reviewOnly': True, 'writesPerformed': False,
                   'plannedFiles': [str(path) for path in outputs], 'receipt': str(receipt)}
     print(json.dumps(result, indent=2))

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DevBenchAPI.h"
+#include "SKSETaskThread.h"
 
 #include <Windows.h>
 #include <nlohmann/json.hpp>
@@ -33,8 +34,10 @@ class Provider {
     };
 
 public:
-    explicit Provider(const SKSE::TaskInterface* tasks = nullptr, DWORD gameThread = 0) :
-        tasks_(tasks), gameThread_(gameThread) {}
+    explicit Provider(const SKSE::TaskInterface* tasks = nullptr) : tasks_(tasks) {}
+
+    bool TaskThreadReady() const noexcept { return taskThread_.Ready(); }
+    bool IsTaskThread() const noexcept { return taskThread_.IsCurrent(); }
 
     bool Initialize(const SKSE::LoadInterface* load)
     {
@@ -104,6 +107,9 @@ public:
             !input.contains("operationNonce")) {
             if ((world & active) == 0) {
                 return Failure(world, "world_unavailable");
+            }
+            if (!TaskThreadReady()) {
+                return Failure(world, "task_thread_unavailable");
             }
             auto reply = Envelope(world);
             reply["actions"] = Json::array({"capabilities", "snapshot"});
@@ -178,7 +184,7 @@ private:
     Json Observe(const Request& request)
     {
         const auto world = world_.load();
-        if (GetCurrentThreadId() != gameThread_) {
+        if (!IsTaskThread()) {
             return Failure(world, "wrong_task_thread");
         }
         if (Clock::now() >= request.deadline) {
@@ -221,11 +227,14 @@ private:
         if ((world & active) == 0) {
             return Failure(world, "world_unavailable");
         }
-        if (GetCurrentThreadId() == gameThread_) {
-            return Failure(world, "listener_on_game_thread");
-        }
         if (!tasks_) {
             return Failure(world, "skse_tasks_unavailable");
+        }
+        if (!TaskThreadReady()) {
+            return Failure(world, "task_thread_unavailable");
+        }
+        if (IsTaskThread()) {
+            return Failure(world, "listener_on_game_thread");
         }
         auto request = std::make_shared<Request>(Request{{}, world, Clock::now() + timeout, std::move(nonce), target,
                                                         std::move(operationNonce)});
@@ -269,7 +278,7 @@ private:
             return;
         }
         registered_ = true;
-        gameThread_ = GetCurrentThreadId();
+        taskThread_.Begin(tasks_);
         try {
             auto* host = DevBenchAPI::GetDevBenchInterface001();
             if (host && host->GetBuildNumber() >= 10500 &&
@@ -282,7 +291,7 @@ private:
     }
 
     const SKSE::TaskInterface* tasks_;
-    DWORD gameThread_;
+    SKSETaskThread taskThread_;
     bool registered_ = false;
     std::atomic<std::uint64_t> world_{0};
     std::uint64_t sequence_ = 0;

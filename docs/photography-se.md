@@ -14,7 +14,8 @@ Use the [pinned DevBench 1.36 SDK receipt](devbench-136-arraydecode.md) and the
 [standalone observer build pattern](owned-snapshot-example.md#acquire-the-sdk-and-build)
 from a disposable external SDK checkout. Use `AutotestSEPhotographyObserver`
 as the target and `native/photography/SEPhotographyObserver.cpp` as the owned
-source. Build the native test with `tests/native/se_photography_observer.cpp`
+source. Keep `native/observation/SKSETaskThread.h` at its relative path next to
+the `native/photography` directory. Build the native test with `tests/native/se_photography_observer.cpp`
 and the same SDK companion and include directories. Keep the downloaded SDK,
 runtime libraries, binaries and generated configuration outside Git.
 

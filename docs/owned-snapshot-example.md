@@ -40,7 +40,7 @@ if (Test-Path "$sdk/lib/commonlibsse-ng/lib/commonlibsse-ng.lib") { throw 'Use t
 foreach ($dir in @('native/examples', 'native/observation', 'tests/native')) {
     New-Item -ItemType Directory -Path "$build/$dir" | Out-Null
 }
-foreach ($file in @('native/examples/OwnedSnapshotExample.cpp', 'native/observation/OwnedSnapshotProvider.h', 'tests/native/owned_snapshot_example.cpp')) {
+foreach ($file in @('native/examples/OwnedSnapshotExample.cpp', 'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h', 'tests/native/owned_snapshot_example.cpp')) {
     Copy-Item -LiteralPath "$autotest/$file" -Destination "$build/$file"
 }
 Copy-Item -LiteralPath "$autotest/tools/native/owned_snapshot_example.xmake.lua" -Destination "$build/xmake.lua"

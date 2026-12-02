@@ -42,18 +42,16 @@ public:
     [[nodiscard]] Phase phase() const { return phase_; }
     [[nodiscard]] const Receipt& receipt() const { return receipt_; }
     [[nodiscard]] Clock::time_point Due() const { return receipt_.applied + hold; }
+    [[nodiscard]] bool HasUnrestoredValue() const { return outstanding_; }
 
     void Transition(std::uint64_t epoch, bool active, auto&& read, auto&& write)
     {
         Cancel(read, write);
-        epoch_ = epoch;
-        active_ = active;
-        phase_ = Phase::idle;
-        baseline_ = {};
-        baselineAt_ = {};
-        receipt_ = {};
-        outstanding_ = false;
+        ResetWorld(epoch, active);
     }
+
+    // A new lifecycle epoch cannot read or restore a previous world's actor.
+    void EnterWorld(std::uint64_t epoch) { ResetWorld(epoch, true); }
 
     void Baseline(ActorIdentity actor, float alpha, Clock::time_point now)
     {
@@ -113,6 +111,17 @@ public:
     }
 
 private:
+    void ResetWorld(std::uint64_t epoch, bool active)
+    {
+        epoch_ = epoch;
+        active_ = active;
+        phase_ = Phase::idle;
+        baseline_ = {};
+        baselineAt_ = {};
+        receipt_ = {};
+        outstanding_ = false;
+    }
+
     bool Restore(auto&& read, auto&& write)
     {
         const auto current = read(receipt_.actor);

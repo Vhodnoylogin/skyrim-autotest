@@ -173,10 +173,13 @@ def main():
            [sys.executable, str(portable/'tools/apply_devbench_136_hit_witness.py'), '--help'])
     verify('portable-combined-se-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_se_combined.py'), '--help'])
+    verify('portable-vr-devbench-recipe-unrelated-cwd',
+           [sys.executable, str(portable/'tools/apply_devbench_136_arraydecode.py'), '--help'])
     verify('portable-capture-event-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_capture_events.py'), '--help'])
     for source in ('native/examples/OwnedSnapshotExample.cpp', 'native/photography/SEPhotographyObserver.cpp',
-                   'native/observation/OwnedSnapshotProvider.h', 'native/observation/SELocomotionObserver.cpp',
+                   'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h',
+                   'native/observation/SELocomotionObserver.cpp',
                    'native/observation/VRSaveMappingObserver.cpp', 'tests/native/owned_snapshot_example.cpp',
                    'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock'):
         if hashlib.sha256((portable/source).read_bytes()).hexdigest() != manifest['sourceFiles'][source]:

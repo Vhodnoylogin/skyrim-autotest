@@ -89,7 +89,13 @@ void TestTarget()
 {
     using Reader = autotest::observation::Provider<SyntheticLook>;
     const SKSE::Impl::SKSETaskInterface proxy{SKSE::TaskInterface::kVersion, Queue, nullptr};
-    Reader reader(reinterpret_cast<const SKSE::TaskInterface*>(&proxy), GetCurrentThreadId());
+    Reader reader(reinterpret_cast<const SKSE::TaskInterface*>(&proxy));
+    auto probe = nextTask.get_future();
+    Event(reader, Message::kDataLoaded);
+    Require(probe.wait_for(2s) == std::future_status::ready, "dispatcher probe queued");
+    auto* affinityTask = probe.get();
+    affinityTask->Run();
+    affinityTask->Dispose();
     Event(reader, Message::kNewGame);
     Require(reader.HandleRequest(capabilities)["protocol"] == "se-gameplay-aim/1", "argument-free capabilities");
     Require(reader.HandleRequest(R"({"kind":"autotest_se_look","action":"capabilities","targetFormId":"0x14"})")
