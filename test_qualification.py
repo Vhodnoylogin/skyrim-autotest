@@ -63,8 +63,10 @@ def run(profile,scenario_file,**kwargs):
  (run/'state.json').write_text(json.dumps(state))
  checks=[{'name':'tool-check','result':'failed' if scenario.get('failCheck') else 'passed'}]
  checks.extend({'name':step['name'],'result':'observed'} for step in scenario['steps'] if step.get('observe'))
- (run/'result.json').write_text(json.dumps({'id':'offline','restored':True,'restoreErrors':[],'result':'passed','checks':checks}))
- return 0
+ outcome='failed' if scenario.get('failExecution') else 'passed'
+ (run/'result.json').write_text(json.dumps({'id':'offline','restored':True,'restoreErrors':[],'result':outcome,'checks':checks,
+  'collectionComplete':not scenario.get('incompleteCollection')}))
+ return scenario.get('returncode',int(outcome=='failed'))
 '''
 
 
@@ -602,15 +604,37 @@ print(json.dumps({'configurationValid': True, 'scenarioValid': True, 'reservedRe
         with self.assertRaisesRegex(ValueError, 'only once'):
             self.p.qualification_run('candidate-one')
 
-    def test_release_refuses_previously_released_ordinary_work_and_preserves_it(self):
+    def test_release_preserves_waiting_ordinary_work_and_its_existing_authorization(self):
         self.release_fixture()
         with self.p.connect() as con:
             con.execute("INSERT INTO jobs(id,mode,subject,origin,status,submitted,request) VALUES('old','automatic','old','other','queued',1,'{}')")
             con.execute("INSERT INTO released_orders VALUES('old','old-release')")
-        with self.assertRaisesRegex(ValueError, 'Previously released ordinary work'):
+        self.assertIsNone(self.p.claim())
+        self.assertEqual(self.release()['status'], 'released')
+        self.assertEqual(self.p.get('old')['status'], 'queued')
+        with self.p.connect() as con:
+            self.assertEqual(con.execute("SELECT release_id FROM released_orders WHERE id='old'").fetchone()[0],
+                             'old-release')
+        self.assertEqual(self.p.claim()['id'], 'old')
+
+    def test_release_refuses_another_active_owner(self):
+        self.release_fixture()
+        with self.p.connect() as con:
+            con.execute("INSERT INTO jobs(id,mode,subject,origin,status,submitted,request) VALUES('old','automatic','old','other','running',1,'{}')")
+        with self.assertRaisesRegex(ValueError, 'Another shared owner'):
+            self.release()
+        self.assertEqual(self.p.get('old')['status'], 'running')
+        self.assertEqual(self.p.qualification_show('candidate-one')['status'], 'recorded')
+
+    def test_release_preserves_the_lease_for_exact_operator_bound_admission(self):
+        self.release_fixture()
+        with self.p.connect() as con:
+            con.execute("INSERT INTO jobs(id,mode,subject,origin,status,submitted,request) VALUES('bound','automatic','bound','other','queued',1,'{}')")
+            con.execute("INSERT INTO operator_platform_bindings VALUES('bound','bound',?,'binding.json','hash')",
+                        (json.dumps({'qualificationId': 'candidate-one'}),))
+        with self.assertRaisesRegex(ValueError, 'exact operator-bound order still requires'):
             self.release()
         self.assertEqual(self.p.qualification_show('candidate-one')['status'], 'recorded')
-        self.assertIsNone(self.p.claim())
 
     def test_release_refuses_other_holds_without_removing_either(self):
         self.release_fixture()
@@ -656,6 +680,58 @@ print(json.dumps({'configurationValid': True, 'scenarioValid': True, 'reservedRe
         m.write(self.review_path, self.review)
         with self.assertRaisesRegex(ValueError, 'technical completion review'):
             self.release()
+
+    def set_reviewed_outcome(self, outcome):
+        self.review.pop('successfulResultReviewed', None)
+        self.review['reviewedExecutionOutcome'] = outcome
+        self.review['summary'] = 'Reviewed the terminal native result and restoration'
+        m.write(self.review_path, self.review)
+
+    def test_restored_failed_run_releases_without_reclassifying_or_rerunning(self):
+        self.scenario.update(failExecution=True, failCheck=True)
+        m.write(self.root/'scenario.json', self.scenario)
+        packet = self.release_fixture()
+        self.assertEqual(packet['executionOutcome'], 'failed')
+        self.set_reviewed_outcome('failed')
+        self.assertEqual(self.release()['status'], 'released')
+        self.assertTrue(self.release()['duplicate'])
+        self.assertFalse(self.p.pipeline_status()['holds'])
+        self.assertEqual(self.p.qualification_collect('candidate-one'), packet)
+        with self.assertRaisesRegex(ValueError, 'only once'):
+            self.p.qualification_run('candidate-one')
+
+    def test_reviewed_native_pass_can_release_with_a_failed_assertion(self):
+        self.scenario['failCheck'] = True
+        m.write(self.root/'scenario.json', self.scenario)
+        packet = self.release_fixture()
+        row = self.p.qualification_show('candidate-one')
+        self.assertFalse(self.p.qualification_successful_result(json.loads(row['request']), packet))
+        self.set_reviewed_outcome('passed')
+        self.assertEqual(self.release()['status'], 'released')
+        self.assertEqual(self.p.qualification_collect('candidate-one'), packet)
+
+    def test_failed_run_with_wrong_review_or_unexpected_child_exit_keeps_lease(self):
+        self.scenario.update(failExecution=True, returncode=2)
+        m.write(self.root/'scenario.json', self.scenario)
+        self.release_fixture()
+        self.set_reviewed_outcome('passed')
+        with self.assertRaisesRegex(ValueError, 'recorded execution outcome'):
+            self.release()
+        self.set_reviewed_outcome('failed')
+        with self.assertRaisesRegex(ValueError, 'Exact child exit'):
+            self.release()
+        self.assertEqual(self.p.qualification_show('candidate-one')['status'], 'recorded')
+        self.assertEqual(len(self.p.pipeline_status()['holds']), 1)
+
+    def test_failed_run_with_incomplete_collection_keeps_lease(self):
+        self.scenario.update(failExecution=True, incompleteCollection=True)
+        m.write(self.root/'scenario.json', self.scenario)
+        packet = self.release_fixture()
+        self.assertTrue(packet['collectionFindings'])
+        self.set_reviewed_outcome('failed')
+        with self.assertRaisesRegex(ValueError, 'fully collected/restored'):
+            self.release()
+        self.assertEqual(len(self.p.pipeline_status()['holds']), 1)
 
     def test_release_refuses_other_unfinished_native_state(self):
         self.release_fixture()

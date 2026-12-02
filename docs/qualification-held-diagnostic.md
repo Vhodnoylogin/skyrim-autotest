@@ -19,7 +19,7 @@ count. An observed lower bound of two is not rewritten to zero or one.
 `unownedWriteDomains="unresolved"` remains. Factual testing start and performed
 checks are projected from the original boundary and retained evidence: a startup
 phase may start a tool test with zero requested gameplay checks performed. This
-diagnostic cannot satisfy successful qualification release or mod acceptance.
+diagnostic cannot satisfy ordinary qualification release or mod acceptance.
 
 The external review must include:
 

@@ -45,9 +45,9 @@ matching the native qualification, and no previous attempt/platform/group. Norma
 
 ## Reviewed atomic admission
 
-Ordinary `qualification-release` deliberately refuses to expose already released
-queued work. Its guard remains unchanged. Do not clear the hold separately or
-withdraw/recreate the subject to bypass it. After independent review use:
+The queued subject bound to this exact qualification keeps the reservation for
+atomic admission. Unbound waiting work uses the usual scheduler after release.
+After independent review use:
 
 `python polygon.py --root HOST execute-bound REVIEW.json`
 

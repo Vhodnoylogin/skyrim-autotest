@@ -599,7 +599,7 @@ class Qualifications:
         return packet
 
     def qualification_release(self, identity, review_path):
-        """Explicitly finish a successful planned reservation, never a recovery hold."""
+        """Explicitly finish a fully evidenced planned reservation."""
         m = api()
         review_path = Path(review_path).resolve()
         child = subprocess.run([sys.executable, str(m.HERE / 'polygon.py'), '--root', str(self.root),
@@ -670,10 +670,15 @@ class Qualifications:
         m = api()
         review_path = Path(review_path).resolve()
         review = m.read(review_path)
+        legacy_success_review = 'reviewedExecutionOutcome' not in review
+        reviewed_outcome = 'passed' if legacy_success_review else review['reviewedExecutionOutcome']
         if (review.get('schemaVersion') != 1 or review.get('kind') != 'tool-qualification-release'
                 or review.get('qualificationId') != identity or
-                any(review.get(key) is not True for key in ('successfulResultReviewed', 'collectionReviewed',
-                    'nativeCompletionReviewed', 'restorationReviewed', 'archiveReviewed'))):
+                reviewed_outcome not in ('passed', 'failed') or
+                (legacy_success_review and review.get('successfulResultReviewed') is not True) or
+                (not legacy_success_review and 'successfulResultReviewed' in review) or
+                any(review.get(key) is not True for key in ('collectionReviewed', 'nativeCompletionReviewed',
+                                                            'restorationReviewed', 'archiveReviewed'))):
             raise ValueError('Exact qualification and explicit technical completion review required')
         for key in ('verifiedBy', 'summary'):
             m.required_string(review, key)
@@ -689,26 +694,39 @@ class Qualifications:
                 raise ValueError('Completed reservation review is immutable')
             return {'id': identity, 'status': 'released', 'duplicate': True}
         plan = self.qualification_verify(row, authority=False)  # completion need not extend expired launch authority
-        if (row['status'] != 'recorded' or not self.qualification_successful_result(plan, packet)
-                or packet.get('actualGameStarts') != 1 or packet.get('restored') is not True
+        if (row['status'] != 'recorded' or packet.get('kind') != 'tool-qualification-result'
+                or packet.get('id') != identity or type(packet.get('actualGameStarts')) is not int
+                or packet['actualGameStarts'] != 1 or packet.get('restored') is not True
                 or packet.get('collectionFinished') is not True or packet.get('collectionFindings')):
-            raise ValueError('Only factually successful fully collected/restored qualification can finish normally')
+            raise ValueError('Only a recorded, fully collected/restored single-start qualification can finish')
+        if legacy_success_review and not self.qualification_successful_result(plan, packet):
+            raise ValueError('Legacy successful-result review requires factually successful qualification')
+        if packet.get('executionOutcome') != reviewed_outcome:
+            raise ValueError('Technical review does not match the recorded execution outcome')
         folder = self.local / 'qualifications' / identity
-        exit_record = m.read(folder / 'child-exit.json')
-        if type(exit_record.get('returncode')) is not int or exit_record['returncode'] != 0 or exit_record.get('timeout'):
-            raise ValueError('Exact successful child exit required; timeout/recovery remains held')
-        worker = m.read(folder / 'worker.json').get('identity')
+        exit_file, worker_file = folder / 'child-exit.json', folder / 'worker.json'
+        run = Path(packet['runDirectory'])
+        state_file, result_file = run / 'state.json', run / 'result.json'
+        pinned_paths = {Path(pin['path']).resolve() for pin in packet['files']}
+        if not {path.resolve() for path in (exit_file, worker_file, state_file, result_file)} <= pinned_paths:
+            raise ValueError('Final packet lacks pinned child, worker or native run evidence')
+        exit_record = m.read(exit_file)
+        expected_exit = 0 if reviewed_outcome == 'passed' else 1  # runner.run terminal return codes
+        if (type(exit_record.get('returncode')) is not int or exit_record['returncode'] != expected_exit
+                or exit_record.get('timeout')):
+            raise ValueError('Exact child exit must match the recorded outcome; timeout/recovery remains held')
+        worker = m.read(worker_file).get('identity')
         def checked_identity(value):
             if (not isinstance(value, dict) or type(value.get('pid')) is not int or value['pid'] <= 0
                     or type(value.get('birth')) is not int or value['birth'] <= 0 or not value.get('path')):
                 raise ValueError('Exact native identity required')
             return value
         checked_identity(worker)
-        run = Path(packet['runDirectory'])
-        state, result = m.read(run / 'state.json'), m.read(run / 'result.json')
+        state, result = m.read(state_file), m.read(result_file)
         if (state.get('runner') != worker or state.get('order', {}).get('id') != 'qualification-' + identity
                 or state.get('done') is not True or state.get('restored') is not True or state.get('restoreErrors')
-                or result.get('restored') is not True or result.get('restoreErrors') or result.get('result') != 'passed'
+                or result.get('restored') is not True or result.get('restoreErrors') or result.get('result') != reviewed_outcome
+                or self.collection_findings(run, pinned_paths)
                 or self.native_game_starts(state) != 1):
             raise ValueError('Native worker/run/result ownership or restoration differs')
         archive = (run / 'test-profile').resolve()
@@ -726,16 +744,17 @@ class Qualifications:
         # and removing only this reservation. No launch, recovery or next call.
         with runner.native.SessionMutex(), self.connect() as con:
             con.execute('BEGIN IMMEDIATE')
-            if con.execute('SELECT status FROM qualifications WHERE id=?', (identity,)).fetchone()[0] != 'recorded':
+            current = con.execute('SELECT status,request,packet FROM qualifications WHERE id=?', (identity,)).fetchone()
+            if current is None or tuple(current) != ('recorded', row['request'], row['packet']):
                 raise ValueError('Qualification ownership changed')
             self.qualification_guard(con, identity)
             if con.execute("SELECT id FROM qualifications WHERE id != ? AND status IN ('prepared','running')", (identity,)).fetchone():
                 raise ValueError('Another qualification reservation exists')
-            if (con.execute("SELECT j.id FROM jobs j JOIN released_orders r ON r.id=j.id WHERE j.status IN ('queued','running','waiting_player','session_waiting')").fetchone()
-                    or con.execute("SELECT id FROM jobs WHERE status IN ('queued','session_waiting') AND json_extract(request,'$.cycle') IS NOT NULL").fetchone()
-                    or con.execute("SELECT id FROM retry_attempts WHERE status='queued'").fetchone()
-                    or con.execute("SELECT id FROM game_sessions WHERE status='queued'").fetchone()):
-                raise ValueError('Previously released ordinary work would become runnable; retain reservation')
+            if con.execute("""SELECT j.id FROM jobs j
+                              JOIN operator_platform_bindings b ON b.order_id=j.id
+                              WHERE j.status='queued' AND json_extract(b.request,'$.qualificationId')=?""",
+                           (identity,)).fetchone():
+                raise ValueError('An exact operator-bound order still requires this reservation for atomic admission')
             identities = [worker] + [checked_identity(p['identity']) for p in state.get('owned', [])]
             if any(runner.native.alive(ident) for ident in identities):
                 raise ValueError('Exact worker/owned native process is still alive')

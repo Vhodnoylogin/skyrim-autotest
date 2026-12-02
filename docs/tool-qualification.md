@@ -201,11 +201,10 @@ retains uncertainty; this is not a general failed-qualification release.
 while a qualification is running. No generic timeout takeover is provided for an
 unknown worker or unproven admission with no native state; those require review.
 
-The qualification lease persists after recorded completion until the operator
-explicitly finishes this planned reservation. It cannot be cleared while
-prepared/running. A successful test needs no second human authorization solely
-to finish its own ordinary reservation: use
-`qualification-release <id> <technical-review.json>`, never automatic cleanup.
+The qualification lease persists until the operator reviews recorded completion.
+Use `qualification-release <id> <technical-review.json>` to close a finished
+single-start run after verifying the collection and restoration. A failed test
+with that evidence can finish without a second human authorization.
 
 ```json
 {
@@ -214,8 +213,8 @@ to finish its own ordinary reservation: use
   "qualificationId": "vr-candidate-qualification-1",
   "packetSha256": "ACTUAL-REGISTERED-FINAL-PACKET-SHA256",
   "verifiedBy": "Actual operator identity",
-  "summary": "Technical review of the exact successful packet and collection",
-  "successfulResultReviewed": true,
+  "summary": "Technical review of the exact failed packet and completed restoration",
+  "reviewedExecutionOutcome": "failed",
   "collectionReviewed": true,
   "nativeCompletionReviewed": true,
   "restorationReviewed": true,
@@ -223,36 +222,34 @@ to finish its own ordinary reservation: use
 }
 ```
 
-The review is operator technical evidence, not fabricated human approval. The
-release command requires recorded status, successful factual testing and all
-required assertions, exactly one actual game start, no collection findings, normal
-successful child exit, exact dead worker/owned identities, no current game/loader,
-verified restoration, unchanged collected profile archive/removal, and final
-packet/evidence hashes. Older packets without pinned archive inventory remain
-held for review; no retrospective evidence is fabricated. Native mutex and SQLite
-write transaction serialize the final checks and removal of ONLY this reservation.
+The review records the runner outcome as `passed` or `failed`, independently of
+the qualification verdict and assertion coverage. The release command requires
+recorded status, exactly one actual game start, complete collection, final packet
+and evidence hashes, exact dead worker and owned process identities, no current
+game or loader, and verified restoration with the original profile archive intact.
+The pinned child exit must be 0 for a passed execution or 1 for a failed execution,
+and the native result must match the reviewed outcome. A timeout, unproven
+restoration, unknown start count, or missing pinned archive evidence keeps the
+reservation held. The native mutex and SQLite write transaction serialize the
+final check and the removal of this reservation.
 
-A declared non-asserting `observe:true` step with a required `tooling` role may
-be reviewed as its actual native `observed` result for reservation completion.
-For example, capture-provider discovery does not assert visual capture quality.
-Such observations never satisfy subject/fixture assertions or missing/unknown
-checks. Their original incomplete/unavailable coverage projection stays unchanged
-in the packet; normal completion does not turn them into passed tests.
+Previously prepared reviews with `successfulResultReviewed: true` remain valid
+under the original success requirements. A declared non-asserting
+`observe:true` step with the `tooling` role may satisfy its observation
+requirement in that review. The original incomplete or unavailable coverage
+stays in the packet. Ordinary reservation completion neither grants platform
+qualification nor authorizes another start.
 
-It refuses any other hold or active owner/installation, another pending
-qualification, previously released ordinary waiting jobs, cycle-bound waiting
-jobs, queued retries/shared sessions, and unfinished native sessions in either
-candidate or configured host runtime. It calls no next/run/recovery, releases no
-batch, modifies no foreign hold and activates no provider. Unreleased ordinary
-orders stay unreleased. Exact repeat reviews are idempotent; altered reviews are
-refused. Successful release marks this reservation released and retains the
-packet, accounting and immutable review. It never refreshes the start allowance.
+Any other hold, active owner or installation, pending qualification, queued order
+bound to this exact lease for atomic admission, or unfinished native session
+blocks completion. Ordinary jobs, retries and shared sessions may remain queued.
+Their existing authorizations and statuses stay intact so normal dispatch can
+consider them after the slot is free. Repeating the same review is idempotent.
+Release preserves the packet, accounting, and review.
 
-This normal finish path does NOT apply to the old stale hold or any genuine or
-uncertain recovery hold: those retain their existing independent owner-reviewed
-clearance protocol. Failed, incomplete, timed-out or ambiguous qualifications
-also stay held. Do not clear the qualification reservation together with the old
-hold. `qualification-run` on the same id remains refused after completion/release.
+Old stale holds and genuine or uncertain recovery holds retain their existing
+independent owner-reviewed clearance protocol. `qualification-run` refuses
+redispatch of the same qualification after release.
 
 Artifacts: `local/skyrim-polygon/qualifications/<id>/`; plan is also immutable in
 the qualifications SQLite table. `qualification-show` and `pipeline-status` expose
