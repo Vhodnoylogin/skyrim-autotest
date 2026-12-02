@@ -61,10 +61,10 @@ class Session:
 
 
 class ReadinessTests(unittest.TestCase):
-    def run_ready(self, session, clock, deadline=12):
+    def run_ready(self, session, clock, deadline=12, cell='QASmoke'):
         with patch.object(bootstrap.time, 'monotonic', clock.monotonic), \
              patch.object(bootstrap.time, 'sleep', clock.sleep):
-            return bootstrap.wait_gameplay_ready(session, 'QASmoke', False, deadline=deadline)
+            return bootstrap.wait_gameplay_ready(session, cell, False, deadline=deadline)
 
     def test_native_nonblocking_overlay_allows_eight_second_stable_world(self):
         session, clock = Session(), Clock()
@@ -99,6 +99,25 @@ class ReadinessTests(unittest.TestCase):
         session.tool = tool
         self.run_ready(session, clock, deadline=15)
         self.assertEqual(clock.now, 12)
+
+    def test_untargeted_readiness_restarts_when_observed_cell_changes(self):
+        for first in ({'editorId': 'Helgen', 'formId': '0x00000001'},
+                      {'editorId': 'RealmLorkhan', 'formId': '0x00000001'}):
+            with self.subTest(first=first):
+                session, clock = Session(), Clock()
+                original = session.tool
+                last = {'editorId': 'RealmLorkhan', 'formId': '0x01000800'}
+
+                def tool(name, args, **kwargs):
+                    result = original(name, args, **kwargs)
+                    if name == 'inspect':
+                        result['cell'] = first if clock.now < 3 else last
+                    return result
+
+                session.tool = tool
+                scene, _ = self.run_ready(session, clock, cell=None)
+                self.assertEqual(clock.now, 11)
+                self.assertEqual(scene['cell'], last)
 
     def navigation(self, name='InventoryMenu'):
         session = Session()

@@ -13,8 +13,14 @@ class NewGameTransitionTests(unittest.TestCase):
         scene={'playerLoaded':True,'cell':{'editorId':'RealmLorkhan'}}
         args=([{'seq':10}],[{'seq':11}],[{'seq':37,'data':{'cell':'RealmLorkhan'}}])
         for bad in ({'playerLoaded':False,'cell':scene['cell']}, {'playerLoaded':1,'cell':scene['cell']},
-                    {'playerLoaded':True,'cell':{'editorId':'Other'}}, {'playerLoaded':True,'cell':{'editorId':'VRPlayroom01'}}):
+                    {'playerLoaded':True,'cell':{'editorId':'Other'}},
+                    {'playerLoaded':True,'cell':{'editorId':'VRPlayroom01'}},
+                    {'playerLoaded':True,'cell':{'editorId':'vrplayroom01'}},
+                    {'playerLoaded':True,'cell':None}):
             self.assertFalse(bootstrap.new_game_transition(*args,bad))
+        playroom = {'playerLoaded':True,'cell':{'editorId':'vrplayroom01'}}
+        playroom_events = [{'seq':37,'data':{'cell':'vrplayroom01'}}]
+        self.assertFalse(bootstrap.new_game_transition(*args[:2], playroom_events, playroom))
         self.assertFalse(bootstrap.new_game_transition([{'seq':12}],args[1],args[2],scene))
         self.assertFalse(bootstrap.new_game_transition([],args[1],args[2],scene))
 

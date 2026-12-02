@@ -94,6 +94,19 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(result['admission']['receipt'], str(self.receipts()[0]))
         self.assertEqual(runner.read_json(self.receipts()[0])['command'], 'preflight')
 
+    def test_missing_world_keeps_typed_admission_refusal_before_recovery(self):
+        scenario = runner.read_json(self.scenario)
+        del scenario['cell']
+        self.scenario.write_text(json.dumps(scenario), encoding='utf-8')
+        with patch.object(runner, 'recover') as recover:
+            with self.assertRaisesRegex(ValueError, 'explicit New Game'):
+                runner.run('Source', self.scenario)
+            recover.assert_not_called()
+        receipt, = self.receipts()
+        failure = runner.read_json(receipt)['failure']
+        self.assertEqual(failure['code'], 'missing_initial_world')
+        self.assertIn('explicit New Game', failure['reason'])
+
     def test_http_error_does_not_persist_peer_content_in_receipt_or_queue(self):
         token = 'synthetic-reflected-credential'
         error = runner.HTTPResponseError(401, 'procs', token, {'exceptionWhat':token})

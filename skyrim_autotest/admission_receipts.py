@@ -6,6 +6,8 @@ import re
 import time
 import uuid
 
+from .editions import INITIAL_WORLD_REQUIREMENT
+
 
 STAGES = {
     'scenario_read': 'The scenario file could not be read',
@@ -44,13 +46,14 @@ REASONS = {
     'root_builder': 'The configured Root Builder policy could not be verified',
     'steamvr': 'The configured SteamVR runtime or input profile could not be verified',
     'runner_alive': 'A prior runner is still alive and keeps ownership',
-    'missing_initial_world': 'An initial gameplay cell or pinned save is required',
+    'missing_initial_world': 'Declare a gameplay cell, pinned save or explicit New Game',
     'startup_screen_as_world': 'VRPlayroom01 is a startup screen',
     'owned_save_not_authorized': 'The scenario requires allow_owned_save_load:true',
     'skyrim_se_required': 'The se-gameplay domain requires Skyrim SE',
 }
 STATIC_VALIDATION = {
     'Gameplay scenario requires an initial cell or pinned save': 'missing_initial_world',
+    INITIAL_WORLD_REQUIREMENT: 'missing_initial_world',
     'VRPlayroom01 is a startup screen, not a gameplay cell': 'startup_screen_as_world',
     'Scenario owned-save operations require allow_owned_save_load:true': 'owned_save_not_authorized',
     'The se-gameplay domain requires the Skyrim SE target': 'skyrim_se_required',

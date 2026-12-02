@@ -46,15 +46,17 @@ assert actual values/effects independently. Typed transport is not mutation or
 render evidence. Supported types: null, boolean, integer, number, string, array,
 object and primitive boolean[]/integer[]/number[]/string[].
 
-`startMode:"new-game"` selects the identified NEW item in the actual Skyrim VR
-main menu, verifies its confirmation state, and requires fresh ordered main-menu
-close, loading-start and target-cell-loaded events before world readiness.
-The separate SKSE `newGame` lifecycle is recorded if available; DevBench1.25 did
-not emit it in the observed actual VR new-game flow. A cell event alone is not
-enough, and save-load lifecycle events reject this path.
-It is mutually exclusive with `fixture`;
-the declared `cell` must be reached by the new-game/alternate-start flow itself.
-The executor does not load a save or use `coc` to establish this initial world.
+`startMode:"new-game"` selects the identified NEW item in the game main menu
+and verifies the confirmation. Fresh, ordered events establish main-menu closure,
+loading start and arrival in the first playable cell. SE also requires
+`se_new_game_ui:true` and the actual native `newGame` lifecycle event.
+
+Omit `cell` to begin the scenario where New Game or the installed alternate start
+places the player. Sampled readiness must identify the same playable cell during
+the final settling interval. Set `cell` to request a destination after initial
+readiness. The executor skips the transfer if the player already arrived there.
+New Game and a pinned save `fixture` are mutually exclusive. Built-in VR hand and
+mobility probes still require a cell.
 Known startup notifications are classified and unknown dialogs retain their
 exact text/buttons before stopping. Character creation remains a readiness gate.
 The common executor records `startup-waiting-for-input` for a blocking message
@@ -249,8 +251,9 @@ creates its own reference. Minimal mode makes no HIGGS hold claim.
 OpenVR tracking reads do not prove rendered hand animation. World probes use
 engine units; tracking matrices use metres. Boolean scope options and safe cell
 IDs are validated before launch. A fixture remains optional and pinned when used.
-Common executor bootstrap runs before scenario dispatch. A scenario declares
-its initial `cell` and/or pinned `fixture`; it does not implement startup UI.
+Common executor bootstrap runs before scenario dispatch. A scenario declares a
+destination `cell`, a pinned save `fixture` or explicit `startMode:"new-game"`.
+The executor implements startup UI.
 After postLoadGame, a pinned fixture must reach stable gameplay before any
 additional cell transition. If its observed loaded cell already matches the
 declared target, skip `coc` and retain the normal target-cell/readiness checks.
@@ -261,7 +264,7 @@ declared cell once, and requires loaded scene data outside the playroom with no
 calibration/main/loading/race menu or message box. Unknown UI receives no guessed
 input. Readiness failures never replay load/input/coc mutations. The platform
 logs `gameplay-ready` separately from subject assertions. `config-check --scenario`
-and `run` both require an initial gameplay cell or pinned save. Semantic owned-save
+and `run` both validate the declared startup source. Semantic owned-save
 actions and observations require `allow_owned_save_load:true` in the operator
 configuration. This common path still
 needs live qualification; API responsiveness alone cannot establish readiness.

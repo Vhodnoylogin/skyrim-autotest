@@ -1,6 +1,8 @@
 """Explicit game targets; VR runtime resources never belong to a flat-game run."""
 from pathlib import Path
 
+INITIAL_WORLD_REQUIREMENT = 'Gameplay scenario requires an initial cell, pinned save or explicit New Game'
+
 TARGETS = {
     'vr': {'executable': 'SkyrimVR.exe', 'loader': 'sksevr_loader.exe',
            'bridgeGame': 'SkyrimVR', 'runtimeDirectory': 'vr'},
@@ -113,8 +115,9 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
            for s in scenario.get('steps', [])):
         raise ValueError('Physical VR controller operations cannot run against Skyrim SE')
     if configuration.get('se_new_game_ui'):
-        if not scenario.get('cell') or scenario.get('fixture'):
-            raise ValueError('SE UI New Game requires a cell and cannot substitute for a pinned save fixture')
+        if scenario.get('fixture') is not None:
+            raise ValueError('SE UI New Game cannot substitute for a pinned save fixture')
+        validate_initial_world(scenario)
     elif scenario.get('startMode') == 'new-game':
         raise ValueError('SE New Game UI is not qualified; use a declared cell or pinned save fixture')
     from .se_fixture_plan import plan as plan_se_fixtures
@@ -123,7 +126,7 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
 
 def validate_initial_world(scenario):
     cell = scenario.get('cell')
-    if not cell and not scenario.get('fixture'):
-        raise ValueError('Gameplay scenario requires an initial cell or pinned save')
+    if not cell and not scenario.get('fixture') and scenario.get('startMode') != 'new-game':
+        raise ValueError(INITIAL_WORLD_REQUIREMENT)
     if cell and cell.casefold() == 'vrplayroom01':
         raise ValueError('VRPlayroom01 is a startup screen, not a gameplay cell')

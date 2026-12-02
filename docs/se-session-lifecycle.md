@@ -42,9 +42,10 @@ return false for every call despite healthy transport and loaded geometry. A
 native Bool result is factual admission data; its type alone does not prove readiness.
 
 Optional platform-config `se_new_game_ui:true` selects the existing identified
-stock main-menu NEW/confirmation path for SE cell fixtures. It requires an explicit
-SE target and a cell, and refuses a pinned-save fixture. The subject's semantic
-order is unchanged. Configuration/attempt pins own this startup choice; no mod name
+stock main-menu NEW/confirmation path for SE. It requires an explicit SE target
+and refuses a pinned-save fixture. With explicit scenario `startMode:"new-game"`,
+omit `cell` to keep the natural starting scene. A cell-based subject can declare
+its destination as before. Configuration/attempt pins own this startup choice; no mod name
 chooses behavior. Default SE and VR configurations retain their original behavior.
 
 The actual installed1.7.104 stock startmenu movie was inspected offline: its root
@@ -54,9 +55,10 @@ unique enabled NEW entry, selected-entry identity and confirmation before invoki
 the UI. No desktop coordinates, guessed key sequence, raw engine call or synthetic
 SKSE message is used. After character creation/startup menus settle, SE additionally
 requires the unique actual contiguous native newGame event. Menu/cell transitions
-alone cannot pass this gate. Only then may the executor enter the declared cell,
-complete common readiness and start subject checks. State records startMode and
-startupSelection separately from the original scenario.
+alone cannot pass this gate. The executor then verifies settled gameplay in the
+observed starting cell or in the declared destination after a transfer. State
+records `startMode`, `startupSelection`, the requested destination and the actual
+scene separately.
 
 ## Confirmed process and owned save mapping
 

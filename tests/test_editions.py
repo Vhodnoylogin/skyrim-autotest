@@ -79,7 +79,7 @@ class EditionTests(unittest.TestCase):
         save_step = {'name':'save', 'tool':'platform', 'args':{'operation':'object.perform', 'request':{
             'action':'save_game', 'saveTag':'sample', 'scope':'owned-disposable-profile'}}, 'assert':[{'exists':True}]}
         for scenario, reason in (
-                (base, 'initial cell or pinned save'),
+                (base, 'initial cell, pinned save or explicit New Game'),
                 (dict(base, cell='VRPlayroom01'), 'startup screen'),
                 (dict(base, cell='QASmoke', postSteps=[inspection]), 'postSteps'),
                 (dict(base, cell='QASmoke', kind='vr-mobility-probe'), 'cannot execute declarative steps'),

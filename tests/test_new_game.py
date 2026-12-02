@@ -77,11 +77,19 @@ class NewGameTests(unittest.TestCase):
         self.assertEqual(modal['result']['buttons'], ['Yes', 'No'])
         self.assertEqual(session.logs[-1][0], 'startup-waiting-for-input')
 
-    def test_new_game_rejects_any_pinned_save_or_undeclared_world(self):
-        for value in ({'fixture': {'saveStem': 'anything'}, 'cell': 'RealmLorkhan'}, {}):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'New Game'):
-                scenarios.validate({'schemaVersion': 1, 'startMode': 'new-game',
-                                    'kind': 'vr-mobility-probe', **value})
+    def test_new_game_rejects_a_save_fixture(self):
+        with self.assertRaisesRegex(ValueError, 'New Game cannot load a save fixture'):
+            scenarios.validate({'schemaVersion': 1, 'startMode': 'new-game',
+                                'cell': 'RealmLorkhan', 'fixture': {'saveStem': 'anything'}})
+
+    def test_explicit_cellless_new_game_is_valid_but_probes_need_a_cell(self):
+        scenario = {'schemaVersion': 1, 'startMode': 'new-game',
+                    'steps': [{'name': 'ready frame', 'tool': 'inspect', 'args': {'kind': 'scene'},
+                               'assert': [{'path': 'playerLoaded', 'equals': True}]}]}
+        scenarios.validate(scenario)
+        for kind in scenarios.VR_PROBE_KINDS:
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'probe needs a safe cell'):
+                scenarios.validate(dict(scenario, kind=kind, steps=[]))
 
     def test_wrong_selection_never_confirms_or_starts_new_world(self):
         session = Session(selected=7)

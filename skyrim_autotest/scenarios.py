@@ -28,8 +28,8 @@ def validate(scenario):
     fixture = scenario.get('fixture')
     if 'startMode' in scenario and scenario['startMode'] != 'new-game':
         raise ValueError('Unsupported initial startMode')
-    if scenario.get('startMode') == 'new-game' and (fixture or not scenario.get('cell')):
-        raise ValueError('New Game requires a declared cell and cannot load a save fixture')
+    if scenario.get('startMode') == 'new-game' and fixture is not None:
+        raise ValueError('New Game cannot load a save fixture')
     if fixture is not None:
         if (not isinstance(fixture, dict) or not isinstance(fixture.get('saveStem'), str)
                 or not re.fullmatch(r'[A-Za-z0-9_-]+', fixture['saveStem'])

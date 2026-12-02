@@ -11,7 +11,7 @@ def world_loaded(scene, expected_cell=None):
     cell = scene['cell'].get('editorId')
     return (scene.get('playerLoaded') is True and isinstance(cell, str)
             and re.fullmatch(r'[A-Za-z0-9_]+', cell) is not None
-            and cell != 'VRPlayroom01' and (expected_cell is None or cell == expected_cell))
+            and cell.casefold() != 'vrplayroom01' and (expected_cell is None or cell == expected_cell))
 
 
 def menus_block_gameplay(observation):

@@ -242,7 +242,7 @@ class MobilityProbeTests(unittest.TestCase):
         self.assertNotIn('gameplayBootstrap',session.state)
 
     def test_common_bootstrap_requires_explicit_initial_state(self):
-        with self.assertRaisesRegex(AssertionError,'initial cell or pinned save'):
+        with self.assertRaisesRegex(AssertionError,'initial cell, pinned save or explicit New Game'):
             bootstrap.prepare_gameplay(object(),{})
 
     def test_unknown_startup_screen_does_not_receive_input(self):

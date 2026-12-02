@@ -4,6 +4,7 @@ from pathlib import Path
 import time
 
 from . import hardware, vr_probe
+from .editions import INITIAL_WORLD_REQUIREMENT
 
 
 def advance_calibration(session):
@@ -223,9 +224,10 @@ def wait_new_game_transition(session, cell, selection, before, last_seq):
 
 def new_game_transition(closed, loading, loaded, scene):
     """Alternate starts choose the initial cell; the fixture cell comes afterward."""
-    if not closed or not loading or scene.get('playerLoaded') is not True: return False
-    current = scene.get('cell', {}).get('editorId')
-    if not isinstance(current, str) or not current or current == 'VRPlayroom01': return False
+    from .readiness_state import world_loaded
+    if not closed or not loading or not world_loaded(scene):
+        return False
+    current = scene['cell']['editorId']
     return any(closed[0]['seq'] <= loading[0]['seq'] < event['seq']
                and event.get('data', {}).get('cell') == current for event in loaded)
 
@@ -401,6 +403,7 @@ def wait_gameplay_ready(session, cell, new_game, deadline=None, lifecycle_poll=N
     from .readiness_reads import ReadinessSession
     session = ReadinessSession(session, deadline)
     stable_since = None
+    stable_cell = None
     character_seen = False
     navigation_attempts = set()
     while time.monotonic() < deadline:
@@ -420,7 +423,6 @@ def wait_gameplay_ready(session, cell, new_game, deadline=None, lifecycle_poll=N
             stable_since = None
             continue
         scene = session.tool('inspect', {'kind': 'scene'})
-        current_cell = scene.get('cell', {}).get('editorId')
         loaded = world_loaded(scene, cell)
         blocked = menus_block_gameplay(menus)
         if loaded and blocked and dismiss_navigation_gate(session, menus, navigation_attempts, deadline):
@@ -429,8 +431,10 @@ def wait_gameplay_ready(session, cell, new_game, deadline=None, lifecycle_poll=N
         ready = gameplay_ready(scene, menus, cell)
         session.log('gameplay-readiness-observation', scene=scene, menus=menus, ready=bool(ready))
         if ready:
-            if stable_since is None:
+            current_cell = (scene['cell']['editorId'], scene['cell'].get('formId'))
+            if stable_since is None or (cell is None and current_cell != stable_cell):
                 stable_since = time.monotonic()
+                stable_cell = current_cell
             if time.monotonic() - stable_since >= 8:
                 return scene, menus
         else:
@@ -556,15 +560,15 @@ def prepare_gameplay(session, scenario):
     """Resolve the declared initial state once, without knowing a subject mod."""
     cell = scenario.get('cell')
     fixture = scenario.get('fixture')
-    if not cell and not fixture:
-        raise AssertionError('Gameplay scenario requires an initial cell or pinned save')
     new_game = scenario.get('startMode') == 'new-game'
+    if not cell and not fixture and not new_game:
+        raise AssertionError(INITIAL_WORLD_REQUIREMENT)
     platform_new_game = session.state.get('configuration', {}).get('se_new_game_ui') is True
     if platform_new_game:
-        if session.state['configuration'].get('game_edition') != 'se' or not cell or fixture:
-            raise AssertionError('SE UI New Game requires an owned cell fixture without a save')
+        if session.state['configuration'].get('game_edition') != 'se' or fixture is not None:
+            raise AssertionError('SE UI New Game requires the SE target without a save fixture')
         new_game = True
-    if new_game and fixture:
+    if new_game and fixture is not None:
         raise AssertionError('New Game cannot load a save fixture')
     # The explicit SE route has listener-side Main Menu admission and its own
     # fenced UI-queue contract. Ordinary inspect/scene tasks may be paused there.
