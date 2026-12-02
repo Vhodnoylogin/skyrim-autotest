@@ -895,7 +895,7 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             return False
         return status == "passed" or (status == "observed" and check.get("observation") is not None)
 
-    def test_projection(self, order, packet):
+    def _test_check_evidence(self, order, packet):
         run = packet.get("runDirectory")
         pinned_paths = {Path(e["path"]).resolve() for e in packet["files"]}
         result_path = Path(run) / "result.json" if run else None
@@ -919,22 +919,37 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
         collisions = {c.get("name") for c in actual if c.get("provenance") and c.get("name") in required_names}
         auxiliary = [c for c in auxiliary if c.get("name") not in required_names]
         actual = [c for c in actual if c not in auxiliary]
+        return pinned_paths, actual, auxiliary, collisions
+
+    def factual_test_started(self, order, packet, *, evidence=None):
+        """Recheck the declared factual boundary without projecting a report verdict."""
+        pinned_paths, actual, _, collisions = evidence if evidence is not None else self._test_check_evidence(order, packet)
         testing = order.get("testing")
-        started = False
-        if testing:
-            start = testing["start"]
-            if start["kind"] == "check":
-                matching = [c for c in actual if c.get("name") == start["name"]]
-                started = (start["name"] not in collisions and len(matching) == 1
-                           and self.check_records_observed_outcome(matching[0]))
-            else:
-                path = Path(run) / "steps.jsonl" if run else self.evidence_dir(order["id"]) / "observations.jsonl"
-                events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.resolve() in pinned_paths else []
-                if start["kind"] == "event" and run:
-                    started = any(e.get("kind") != "executor-check" and e.get("kind") == start["event"] and e.get("name") == start["name"] for e in events)
-                elif start["kind"] == "observation" and not run:
-                    started = any(s.get("query") == start["query"] and s.get("response") is not None
-                                  for e in events for s in e.get("observations", []))
+        if not testing:
+            return False
+        start = testing['start']
+        if start['kind'] == 'check':
+            matching = [row for row in actual if row.get('name') == start['name']]
+            return (start['name'] not in collisions and len(matching) == 1
+                    and self.check_records_observed_outcome(matching[0]))
+        run = packet.get('runDirectory')
+        path = Path(run) / 'steps.jsonl' if run else self.evidence_dir(order['id']) / 'observations.jsonl'
+        events = ([json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+                  if path.resolve() in pinned_paths else [])
+        if start['kind'] == 'event' and run:
+            return any(row.get('kind') != 'executor-check' and row.get('kind') == start['event']
+                       and row.get('name') == start['name'] for row in events)
+        if start['kind'] == 'observation' and not run:
+            return any(sample.get('query') == start['query'] and sample.get('response') is not None
+                       for row in events for sample in row.get('observations', []))
+        return False
+
+    def test_projection(self, order, packet):
+        evidence = self._test_check_evidence(order, packet)
+        pinned_paths, actual, auxiliary, collisions = evidence
+        started = self.factual_test_started(order, packet, evidence=evidence)
+        run = packet.get('runDirectory')
+        testing = order.get('testing')
         plan = (testing or {}).get("checks", [])
         coverage = []
         for check in plan:
@@ -1135,7 +1150,7 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                 or entries[0].get('eligibility') != 'eligible'
                 or entries[0].get('testResult', {}).get('testingStarted') is not True):
             raise DeliveryReviewRequired('Retained final report does not establish the exact eligible origin')
-        if self.test_projection(order, packet)['testingStarted'] is not True:
+        if not self.factual_test_started(order, packet):
             raise DeliveryReviewRequired('Retained report lacks a verifiable factual test-start checkpoint')
         return order, packet, entries[0]
 

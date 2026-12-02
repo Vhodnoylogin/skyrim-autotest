@@ -495,7 +495,7 @@ class ToolingRetries:
                 or not isinstance(result, dict) or result.get('testingStarted') is not True):
             raise RetryDeliveryUnavailable('Retry final report lacks eligible completion evidence')
         self.require_retry_completion(row['id'], packet)
-        if not self.test_projection(self.retry_order(row), packet)['testingStarted']:
+        if not self.factual_test_started(self.retry_order(row), packet):
             raise RetryDeliveryUnavailable('Retry factual test start is unverified under the current evidence rules')
 
     def retry_message(self, row):
