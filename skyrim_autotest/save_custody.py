@@ -158,7 +158,7 @@ def _scan_root(root, deadline, budget):
 
 
 def snapshot(roots, *, deadline):
-    """Hash a quiet file tree without following links or persisting file contents."""
+    """Compare two bounded reads without following links or persisting file contents."""
     if not isinstance(roots, dict) or not 1 <= len(roots) <= MAX_ROOTS:
         raise ValueError('Choose between one and eight explicit original save custody roots')
     if type(deadline) not in (int, float) or not math.isfinite(deadline):
@@ -172,10 +172,15 @@ def snapshot(roots, *, deadline):
         if not root.is_absolute() or '..' in root.parts:
             raise ValueError('Original save custody requires explicit absolute paths without traversal')
         results[label], signatures = _scan_root(root, deadline, budget)
-        observed.append((root, signatures))
-    # Recheck the complete set after the reads. An earlier file can change
-    # while later files or another root are being hashed.
-    for root, signatures in observed:
+        observed.append((label, root, signatures))
+    confirmation_budget = {'entries': 0, 'bytes': 0}
+    for label, root, signatures in observed:
+        confirmed, confirmed_signatures = _scan_root(root, deadline, confirmation_budget)
+        if confirmed != results[label] or confirmed_signatures != signatures:
+            raise ValueError('Original save custody entry changed during snapshot: ' + str(root))
+    # Recheck metadata after the confirmation reads to catch later changes to
+    # an already confirmed root within the same bounded observation.
+    for _, root, signatures in observed:
         if _signature(_root_info(root, deadline)) != signatures[root]:
             raise ValueError('Original save custody root changed during snapshot: ' + str(root))
         for path, signature in signatures.items():

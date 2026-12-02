@@ -63,9 +63,12 @@ change this scope. Duplicate profile paths are checked once.
 The executor retains paths, file sizes, modification times and SHA-256 in
 `original-saves-before.json` and `original-saves-final.json`. A missing directory
 differs from an empty one. Open writers, reparse points and incomplete scans
-leave custody unavailable. The receipts contain no save bytes. The comparison
-observes the directories at two points in time. It cannot attribute a change
-to the game or detect every transient write between the inventories.
+leave custody unavailable. Each inventory verifies matching content across two
+reads under the original deadline and rechecks metadata after those reads.
+This catches different bytes even when the observed file size and timestamps
+agree. The receipts contain hashes and metadata. Their scope is a bounded
+observation of the read intervals, with change attribution left to independent
+evidence.
 
 `outcomes.originalSaves` and `result.json`'s `saveCustody` preserve the verdict
 separately from the subject result and known-file restoration. A changed or

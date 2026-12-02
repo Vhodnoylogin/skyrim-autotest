@@ -89,6 +89,7 @@ class SaveCustodyTests(unittest.TestCase):
         trigger = self.profile / 'second.ess'
         trigger.write_bytes(b'trigger')
         read = save_custody._open_regular
+        signature = save_custody._signature
 
         @contextmanager
         def read_and_change(path):
@@ -97,7 +98,12 @@ class SaveCustodyTests(unittest.TestCase):
             if path == trigger:
                 file.write_bytes(b'new')
 
+        def coarse_signature(info):
+            value = signature(info)
+            return value[:-2] + (0, 0) if value is not None else None
+
         with (patch.object(save_custody, '_open_regular', read_and_change),
+              patch.object(save_custody, '_signature', coarse_signature),
               self.assertRaisesRegex(ValueError, 'changed during snapshot')):
             self.snapshot()
 
