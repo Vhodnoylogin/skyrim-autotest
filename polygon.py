@@ -26,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 # The journal compatibility entrypoint uses runpy rather than a package import.
 sys.path.insert(0, str(HERE))
 import subject_contract
+import exit_evidence
 from shared_sessions import SharedSessions
 from tooling_retries import ToolingRetries
 from autotest_workflow import AutotestWorkflow
@@ -34,6 +35,7 @@ from qualification import Qualifications
 SAFE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 SHA = re.compile(r"[0-9a-f]{64}")
 READ_KINDS = {"state", "player", "refs", "scene", "vm", "world_observer"}
+CHECK_INTERRUPTION_KINDS = ("tool_execution_failed", "deadline_exceeded", "evidence_unavailable")
 
 
 def session_root(explicit=None):
@@ -802,7 +804,13 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
     def execution_summary(order, run, outcome, reason, pinned_paths=None):
         """Technical evidence projection; never a test-order result or mod diagnosis."""
         reason = "" if reason is None else reason
-        state = read(Path(run) / "state.json") if run and (Path(run) / "state.json").exists() else {}
+        def original(name):
+            path = Path(run) / name if run else None
+            return read(path) if path and path.is_file() and (pinned_paths is None or path.resolve() in pinned_paths) else {}
+
+        state = original("state.json")
+        process = exit_evidence.project(Path(run).name if run else None, state, original("result.json"))
+        process_status = process["status"]
         collection = Polygon.collection_findings(run, pinned_paths)
         if not run:
             cause = "pre_session_refusal"
@@ -810,19 +818,22 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             cause = "evidence_collection_failure"
         elif reason.startswith("Assertion failed:"):
             cause = "assertion_stop"
-        elif "exited unexpectedly" in reason:
+        elif process_status == "forced_stop":
+            cause = "forced_process_stop"
+        elif process_status == "abnormal_exit" or "exited unexpectedly" in reason:
             cause = "unexpected_process_exit"  # Evidence cannot distinguish CTD from external kill.
-        elif outcome == "passed" and state.get("done") is True and state.get("restored") is True:
-            cause = "normal_close"
         elif any(text in reason for text in ("foreground", "connection lost", "stalled", "guardian", "abandoned")):
             cause = "operational_interruption"
+        elif process_status == "normal_close" or (process_status == "unobserved" and outcome == "passed"
+                and state.get("done") is True and state.get("restored") is True):
+            cause = "normal_close"
         else:
             cause = "unknown"
         return {"schemaVersion": 1, "orderId": order["id"], "runId": state.get("id"),
                 "phase": state.get("phase"), "done": state.get("done"),
                 "terminationCause": cause, "rawOutcome": outcome, "reason": reason,
                 "restored": state.get("restored"), "restoreErrors": state.get("restoreErrors"),
-                "collectionFindings": collection,
+                "collectionFindings": collection, "processExit": process,
                 "evidence": str(Path(run) / "steps.jsonl") if run else None}
 
     @staticmethod
@@ -865,6 +876,20 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                 accepted.append(check)
         return accepted
 
+    @staticmethod
+    def check_records_observed_outcome(check):
+        status = check.get("result")
+        if status == "failed":
+            # Legacy check rows have no typed failure metadata. Modern executor
+            # rows distinguish a returned-state assertion from a request failure.
+            if "failureKind" not in check:
+                return True
+            return (check["failureKind"] in ("assertion_failed", "assertion_timeout")
+                    and check.get("observation") is not None)
+        if "failureKind" in check:
+            return False
+        return status == "passed" or (status == "observed" and check.get("observation") is not None)
+
     def test_projection(self, order, packet):
         run = packet.get("runDirectory")
         pinned_paths = {Path(e["path"]).resolve() for e in packet["files"]}
@@ -894,7 +919,9 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
         if testing:
             start = testing["start"]
             if start["kind"] == "check":
-                started = start["name"] not in collisions and any(c.get("name") == start["name"] for c in actual)
+                matching = [c for c in actual if c.get("name") == start["name"]]
+                started = (start["name"] not in collisions and len(matching) == 1
+                           and self.check_records_observed_outcome(matching[0]))
             else:
                 path = Path(run) / "steps.jsonl" if run else self.evidence_dir(order["id"]) / "observations.jsonl"
                 events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.resolve() in pinned_paths else []
@@ -907,18 +934,28 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
         coverage = []
         for check in plan:
             matches = [c for c in actual if c.get("name") == check["name"]]
+            entry = {"name": check["name"], "role": check["role"]}
             status = matches[0].get("result") if len(matches) == 1 else "not_run" if not matches else "unavailable"
             if check["name"] in collisions or status not in ("passed", "failed", "not_run"):
                 status = "unavailable"
-            coverage.append({"name": check["name"], "role": check["role"], "status": status})
+            elif status in ("passed", "failed"):
+                recorded = matches[0]
+                if status == "failed" and isinstance(recorded.get("failureKind"), str):
+                    entry["failureKind"] = recorded["failureKind"]
+                if not self.check_records_observed_outcome(recorded):
+                    status = "unavailable"
+            coverage.append({**entry, "status": status})
         names = {c["name"] for c in plan}
         coverage.extend({"name": c.get("name"), "role": "unknown", "status": c.get("result", "unavailable")}
                         for c in actual if c.get("name") not in names)
         counts = {s: sum(c["status"] == s for c in coverage) for s in ("passed", "failed", "not_run", "unavailable")}
         cause = self.execution_summary(order, run, packet["executionOutcome"], packet["reason"], pinned_paths)
-        external = cause["terminationCause"] in ("pre_session_refusal", "unexpected_process_exit", "operational_interruption", "evidence_collection_failure")
+        external = (cause["terminationCause"] in ("pre_session_refusal", "unexpected_process_exit",
+                    "forced_process_stop", "operational_interruption", "evidence_collection_failure")
+                    or cause["processExit"]["status"] in ("abnormal_exit", "forced_stop"))
         failed_subject = any(c["role"] == "subject" and c["status"] == "failed" for c in coverage)
-        failed_tool = (any(c["role"] in ("fixture", "tooling") and c["status"] == "failed" for c in coverage)
+        failed_tool = (any(c.get("failureKind") in CHECK_INTERRUPTION_KINDS for c in coverage)
+                       or any(c["role"] in ("fixture", "tooling") and c["status"] == "failed" for c in coverage)
                        or any(c["result"] == "failed" for c in auxiliary))
         if not started:
             outcome = "not_started"
@@ -1037,7 +1074,7 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                 entries.append({"orderId": job, "packet": row["packet"], "packetSha256": digest(row["packet"]),
                                 "testResult": projection,
                                 "eligibility": "eligible" if projection["testingStarted"] else "suppressed",
-                                "reason": "Testing finished and collection finalized" if projection["testingStarted"] else "No declared factual test-start checkpoint; no origin notification"})
+                                "reason": "Testing finished and collection finalized" if projection["testingStarted"] else "Factual test-start checkpoint not verified; no origin notification"})
             # Never wake an origin while a released successor/repeat or same-origin run is pending.
             for row in con.execute("SELECT * FROM jobs WHERE status IN ('running','queued')"):
                 order = json.loads(row["request"])
@@ -1786,7 +1823,7 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                 item["notificationEligibility"] = decision["eligibility"] if decision else "awaiting_final_report"
                 item["testOutcome"] = None
                 item["coverage"] = None
-                item["testingLifecycle"] = "in_progress" if row["status"] == "running" else "awaiting_final_report" if row["packet"] else "not_started"
+                item["testingLifecycle"] = "awaiting_factual_start" if row["status"] == "running" else "awaiting_final_report" if row["packet"] else "not_started"
                 if decision:
                     registered = con.execute("SELECT * FROM final_reports WHERE id=?", (decision["report_id"],)).fetchone()
                     report = self.verify_final_report(con, registered)

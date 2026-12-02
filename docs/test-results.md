@@ -34,9 +34,14 @@ Automatic boundaries use raw result.checks or steps.jsonl events (`kind`, `name`
 Assisted boundaries use `start={kind:"observation",query:{tool:"inspect",args:...}}`
 and require that exact query with a non-null response in observations.jsonl.
 All checkpoint evidence must already be included in the verified raw packet.
-Late/unpinned observations cannot retroactively establish start. Required check
-names are unique and have explicit subject/fixture/tooling roles. Unknown roles,
-duplicates and missing coverage never prove subject acceptance.
+A named check boundary requires a unique matching row that records a passed
+assertion, a returned observation, or an assertion failure on returned data.
+Legacy failed checks without typed failure metadata retain their original meaning.
+Unrun, unavailable, duplicate, and typed request failures do not establish
+test start by themselves. Late/unpinned observations cannot retroactively
+establish start. Required check names are unique and have explicit
+subject/fixture/tooling roles. Unknown roles, duplicates and missing coverage
+never prove subject acceptance.
 
 Older immutable orders remain readable/executable under their prior launch
 authorization. They have no declared test-start contract: their reports are
@@ -60,12 +65,16 @@ otherwise authorized work. This does not bypass factual-start, evidence, recover
 or same-origin successor/repeat gates; those are not unrelated batch barriers.
 
 `finish` retains the raw schemaVersion1 packet and legacy executionOutcome.
-New completions also log execution-summary.json, separating assertion_stop,
-unexpected_process_exit, operational_interruption, normal_close and unknown.
-Unexpected exit cannot distinguish a crash from external termination. These are
-evidence projections from executor reasons/state, not new executor capabilities.
-Original runner steps/state/result remain the source. Raw packets are immutable;
-later notes use separate followups files instead of regenerating packets.
+New completions also log `execution-summary.json`, including both the technical
+summary and the independent `processExit` observation. A code requires matching
+original `state.json` and `result.json` records and an identity-verified retained
+handle for the run-owned Skyrim process. A matching code of zero establishes an
+observed exit. An owned normal close also needs the matching executor shutdown
+classification. A nonzero code establishes abnormal termination and leaves its
+cause undetermined. Process evidence remains visible after an assertion stop or
+incomplete collection. Legacy summaries can retain their older labels alongside
+an unobserved exit. Original runner steps, state and result remain the source.
+Raw packets are immutable, and later notes use separate followup files.
 
 After the same-origin testing work finishes, the operator prepares an external
 final-report request and runs `report-ready`. This creates a separate immutable
@@ -140,9 +149,15 @@ remain incomplete rather than blaming the subject. Coverage separately lists
 required/performed/passed/failed/not_run/unavailable, per-check roles and requested
 data statuses. Earlier subject mismatches and later interruptions are both
 retained as subjectMismatchObserved/interruptionObserved flags.
+For a uniquely recorded check, a typed request failure, request deadline or
+missing-evidence failure contributes unavailable coverage and retains its
+failureKind. These interruptions do not count as performed assertions. A
+returned-data assertion failure counts against the check's declared role.
 
-Before report finalization, board testOutcome is null; queue/game activity cannot
-display 'tested'. A suppressed final decision retains testingLifecycle=not_started.
+Before report finalization, board testOutcome is null. An executing order shows
+testingLifecycle=awaiting_factual_start until a packet or final report is
+available, and the separate queue status remains running. A suppressed final
+decision retains testingLifecycle=not_started, which means start was unproven.
 Only proven started-and-ended attempts receive testingLifecycle=completed and a
 final testing outcome. This does not certify mod acceptance or authorize repeats.
 

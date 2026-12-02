@@ -127,9 +127,9 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unsafe'):
             mod.raw_evidence_pins(run)
 
-    def final_fixture(self, checks, reason="", outcome="failed", restored=True, native_proof=None):
+    def final_fixture(self, checks, reason="", outcome="failed", restored=True, native_proof=None, later_role="subject"):
         self.automatic_submit()
-        self.order["testing"]["checks"].append({"name": "later-check", "role": "subject"})
+        self.order["testing"]["checks"].append({"name": "later-check", "role": later_role})
         # Author this plan before submission under a new immutable fixture ID.
         self.order["id"] = "final-fixture"
         self.automatic_submit(testing=self.order["testing"])
@@ -159,6 +159,40 @@ class Tests(unittest.TestCase):
             self.p.delivered("final-fixture", "Must not create receipt")
         self.assertIsNone(self.p.get("final-fixture")["delivery"])
 
+    def test_boundary_needs_one_performed_check_or_observation(self):
+        boundary = {"name": "subject-check"}
+        cases = [
+            ([{**boundary, "result": "not_run"}], False),
+            ([{**boundary, "result": "unavailable"}], False),
+            ([{**boundary, "result": "unknown"}], False),
+            ([{**boundary, "result": "passed"}, {**boundary, "result": "failed"}], False),
+            ([{**boundary, "result": "passed", "failureKind": "tool_execution_failed"}], False),
+            ([{**boundary, "result": "observed", "observation": None}], False),
+            ([{**boundary, "result": "failed", "failureKind": "assertion_failed", "observation": None}], False),
+            ([{**boundary, "result": "failed", "failureKind": "tool_execution_failed"}], False),
+            ([{**boundary, "result": "failed", "failureKind": "deadline_exceeded"}], False),
+            ([{**boundary, "result": "failed", "failureKind": "evidence_unavailable"}], False),
+            ([{**boundary, "result": "failed", "failureKind": "assertion_failed", "observation": {"value": 0}}], True),
+            ([{**boundary, "result": "failed", "failureKind": "assertion_timeout", "observation": {"value": 0}}], True),
+            ([{**boundary, "result": "observed", "observation": {"value": 0}}], True),
+        ]
+        for checks, started in cases:
+            with self.subTest(checks=checks):
+                fixture = Tests()
+                fixture.setUp()
+                try:
+                    fixture.final_fixture(checks)
+                    fixture.ready("final-fixture")
+                    item = next(row for row in fixture.p.board() if row["id"] == "final-fixture")
+                    self.assertEqual(item["testingLifecycle"], "completed" if started else "not_started")
+                    self.assertEqual(bool(fixture.p.pending()), started)
+                    if not started:
+                        with self.assertRaisesRegex(ValueError, "notification prohibited"):
+                            fixture.p.delivered("final-fixture", "Premature receipt")
+                        self.assertIsNone(fixture.p.get("final-fixture")["delivery"])
+                finally:
+                    fixture.doCleanups()
+
     def test_subject_mismatch_partial_coverage_is_separate_from_assertion_stop(self):
         self.final_fixture([{"name": "subject-check", "result": "failed"}], "Assertion failed: subject-check")
         self.ready("final-fixture")
@@ -168,6 +202,45 @@ class Tests(unittest.TestCase):
         self.assertEqual(report["coverage"]["failed"], 1)
         self.assertEqual(report["coverage"]["not_run"], 1)
         self.assertIsNone(report["analysis"])
+
+    def test_typed_step_failures_separate_unavailable_evidence_from_assertions(self):
+        failed = {"name": "later-check", "result": "failed"}
+        assertion = {**failed, "failureKind": "assertion_failed", "observation": {"value": 0}}
+        unavailable = {**failed, "failureKind": "evidence_unavailable", "observation": {"other": 0}}
+        cases = [
+            ([unavailable], "subject", "interrupted_external", "unavailable", True),
+            ([{**failed, "failureKind": "tool_execution_failed"}], "subject", "interrupted_external", "unavailable", True),
+            ([{**failed, "failureKind": "deadline_exceeded"}], "subject", "interrupted_external", "unavailable", True),
+            ([unavailable], "fixture", "interrupted_external", "unavailable", True),
+            ([assertion], "fixture", "interrupted_external", "failed", True),
+            ([assertion], "tooling", "interrupted_external", "failed", True),
+            ([assertion], "subject", "tested_with_errors", "failed", False),
+            ([{**assertion, "observation": None}], "subject", "incomplete", "unavailable", False),
+            ([{**failed, "failureKind": "unknown_kind"}], "subject", "incomplete", "unavailable", False),
+            ([unavailable, unavailable], "subject", "incomplete", "unavailable", False),
+        ]
+        for checks, role, outcome, status, interrupted in cases:
+            with self.subTest(checks=checks, role=role):
+                fixture = Tests()
+                fixture.setUp()
+                try:
+                    fixture.final_fixture([{"name": "subject-check", "result": "passed"}, *checks], later_role=role)
+                    fixture.ready("final-fixture")
+                    message, = fixture.p.pending()
+                    report = mod.read(message["report"])["orders"][0]["testResult"]
+                    self.assertTrue(report["testingStarted"])
+                    self.assertEqual(report["outcome"], outcome)
+                    self.assertEqual(report["interruptionObserved"], interrupted)
+                    self.assertEqual(report["subjectMismatchObserved"], outcome == "tested_with_errors")
+                    counts = report["coverage"]
+                    self.assertEqual(counts["passed"], 1)
+                    self.assertEqual(counts["performed"], 2 if status == "failed" else 1)
+                    self.assertEqual(counts[status], 1)
+                    self.assertEqual(counts["checks"][1]["role"], role)
+                    self.assertEqual(counts["checks"][1]["status"], status)
+                    self.assertEqual(counts["checks"][1].get("failureKind"), checks[0]["failureKind"] if len(checks) == 1 else None)
+                finally:
+                    fixture.doCleanups()
 
     def test_mismatch_and_external_interruption_are_both_preserved(self):
         self.final_fixture([{"name": "subject-check", "result": "failed"}], "Owned process exited unexpectedly")
@@ -205,13 +278,24 @@ class Tests(unittest.TestCase):
         self.submit()
         self.p.assisted_start("test-1")
         self.assertIsNone(self.p.board()[0]["testOutcome"])
-        self.assertEqual(self.p.board()[0]["testingLifecycle"], "in_progress")
+        self.assertEqual(self.p.board()[0]["testingLifecycle"], "awaiting_factual_start")
         self.observed()
         self.p.finish("test-1", "collected", "Done")
         self.assertIsNone(self.p.board()[0]["testOutcome"])
         self.assertFalse(self.p.pending())
         with self.assertRaisesRegex(ValueError, "notification prohibited"):
             self.p.delivered("test-1", "Premature receipt")
+
+    def test_automatic_claim_is_separate_from_factual_test_start(self):
+        self.automatic_submit()
+        self.p.release_batch(self.approval(False))
+        self.assertEqual(self.p.claim()["id"], "test-1")
+        with self.p.connect() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM attempts").fetchone()[0], 0)
+        item, = self.p.board()
+        self.assertEqual(item["status"], "running")
+        self.assertEqual(item["testingLifecycle"], "awaiting_factual_start")
+        self.assertIsNone(item["testOutcome"])
 
     def test_legacy_boundary_and_late_unpinned_checkpoint_stay_suppressed(self):
         self.order.pop("testing")
