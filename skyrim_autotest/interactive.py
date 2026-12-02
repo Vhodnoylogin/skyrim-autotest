@@ -14,7 +14,7 @@ import time
 import uuid
 
 from . import native
-from .command_bus import BusError, CommandBus, _json, _validate_json, load_config, strict_json
+from .command_bus import BusError, CommandBus, _json, _validate_json, action_ingress, load_config, strict_json
 
 TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'native14', 'driver'}
 KEYS = {'W', 'A', 'S', 'D', 'SPACE'}
@@ -32,7 +32,7 @@ class InteractiveError(ValueError):
 
 def validate(settings):
     required = {'channelConfig', 'maximumSeconds', 'allowedTools', 'sourceId'}
-    if (type(settings) is not dict or not required <= set(settings) or set(settings) - required - {'nativeBindings','npcPersistence','morphSession','matrixLifecycle','npcPersistenceRoster','manageCommandEndpoint','timeoutPolicy'} or
+    if (type(settings) is not dict or not required <= set(settings) or set(settings) - required - {'nativeBindings','npcPersistence','morphSession','matrixLifecycle','npcPersistenceRoster','manageCommandEndpoint','timeoutPolicy','agentInput'} or
             not isinstance(settings['channelConfig'], str) or not Path(settings['channelConfig']).is_absolute()):
         raise InteractiveError('interactive_session requires explicit channelConfig, maximumSeconds, allowedTools and sourceId')
     maximum, allowed = settings['maximumSeconds'], settings['allowedTools']
@@ -44,6 +44,10 @@ def validate(settings):
     if settings['sourceId'] != 'operator.actions':
         raise InteractiveError('interactive_session sourceId must be operator.actions')
     result = dict(settings, channelConfig=str(Path(settings['channelConfig']).resolve()), allowedTools=list(allowed))
+    if 'agentInput' in settings:
+        if 'inspect' not in allowed:
+            raise InteractiveError('agentInput requires the explicit inspect allowlist')
+        result['agentInput'] = action_ingress(settings['agentInput'])
     if settings.get('timeoutPolicy', 'stop') not in ('stop', 'preserve-manual'):
         raise InteractiveError('timeoutPolicy must be stop or preserve-manual')
     if 'manageCommandEndpoint' in settings and type(settings['manageCommandEndpoint']) is not bool:
@@ -298,6 +302,24 @@ def _command_target(run_id):
                               'agentId': 'owned-game-executor'}
 
 
+def _observe_scene(session, action_id, deadline):
+    from .readiness_state import world_loaded
+    from .restart_budget import digest
+    from .runner import fence_devbench, trace_interactive_action
+
+    generation = session.state.get('ownedWorldGeneration')
+    if type(generation) is not int or generation < 1:
+        raise InteractiveError('Routed observation requires an owned world generation')
+    game = dict(session.state['game'])
+    with fence_devbench(session) as port, trace_interactive_action(session, action_id):
+        scene = session.tool('inspect', {'kind': 'scene'}, timeout=deadline - time.monotonic(), deadline=deadline)
+    if (not world_loaded(scene) or not isinstance(scene['cell'].get('formId'), str)
+            or not re.fullmatch(r'0x[0-9a-fA-F]{8}', scene['cell']['formId'])):
+        raise InteractiveError('Routed observation did not identify a loaded game scene')
+    return {'outcome': 'scene-observed', 'runId': session.state['id'], 'game': game, 'port': port,
+            'worldGeneration': generation, 'sceneSha256': digest(scene), 'scene': scene}
+
+
 def request_owner_finish(directory):
     """Queue one structured finish for an exact, already-owned interactive hold."""
     from .qualification_run import _bytes
@@ -385,14 +407,21 @@ def run(session, settings):
         session.log('command-endpoint-ready', phase='interactive-ready', **endpoint_metadata)
     run_id = session.state['id']
     session_id, binding = _command_target(run_id)
-    if any(item['sessionId'] == session_id for item in bus.status()['sessions']):
-        raise InteractiveError('This machine-action session already exists; no reconnect or old-command replay is allowed')
-    bus.create_session(session_id)
-    bus.bind(session_id, binding)
+    agent = settings.get('agentInput')
+    if agent is not None:
+        input_session = 'player-' + run_id
+        bus.open_interactive_route(input_session, session_id, binding, agent, settings['maximumSeconds'])
+    else:
+        if any(item['sessionId'] == session_id for item in bus.status()['sessions']):
+            raise InteractiveError('This machine-action session already exists; no reconnect or old-command replay is allowed')
+        bus.create_session(session_id)
+        bus.bind(session_id, binding)
     end = time.monotonic() + settings['maximumSeconds']
     metadata = {'sessionId': session_id, 'binding': binding, 'sourceId': settings['sourceId'],
         'channelConfig': settings['channelConfig'], 'channelIdentity': bus.identity(), 'maximumSeconds': settings['maximumSeconds'],
         'ready': True, 'liveQualified': False, 'timeoutPolicy': settings.get('timeoutPolicy', 'stop')}
+    if agent is not None:
+        metadata['agentInput'] = {**agent, 'sessionId': input_session}
     if endpoint_metadata is not None:
         metadata['commandEndpoint'] = endpoint_metadata
     session.state['interactiveSession'] = metadata
@@ -420,10 +449,14 @@ def run(session, settings):
             if command is None:
                 time.sleep(min(.1, max(0, end - time.monotonic())))
                 continue
+            provenance = None
             try:
                 if command['sourceId'] != settings['sourceId'] or command['kind'] != 'text':
                     raise InteractiveError('Only explicit operator.actions machine text is accepted; raw ASR is never interpreted')
                 request = _request(command['text'], settings, session)
+                if agent is not None and request['operation'] != 'finish':
+                    provenance, source_until = bus.routed_source(session_id, command['id'], command['claimId'], binding,
+                                                                metadata['channelIdentity'])
                 if metadata.get('mutationsPaused'):
                     from .manual_timeout import read_only
                     if not read_only(request):
@@ -435,6 +468,8 @@ def run(session, settings):
             try:
                 now = time.monotonic()
                 deadline = min(end, now + request.get('timeoutSeconds', 1), now + command['claimUntil'] - time.time() - .25)
+                if provenance is not None:
+                    deadline = min(deadline, now + source_until - time.time() - .25)
                 if deadline <= now:
                     raise InteractiveError('Action deadline/claim expired before delivery')
                 if _mutation(request, settings):
@@ -466,7 +501,10 @@ def run(session, settings):
                         continue
                     if not native.alive(session.state.get('game')):
                         raise InteractiveError('Owned game identity changed before action invocation')
-                    if request['operation'] == 'binding':
+                    if provenance is not None:
+                        session.log('interactive-source-bound', actionId=command['id'], runId=run_id, source=provenance)
+                        result = _observe_scene(session, command['id'], deadline)
+                    elif request['operation'] == 'binding':
                         from .interactive_bindings import guarded_call
                         arguments = {key: request[key] for key in ('bindingId', 'args', 'self') if key in request}
                         result = guarded_call(session, arguments, deadline, settings['nativeBindings'])
@@ -488,7 +526,13 @@ def run(session, settings):
                     session.log('interactive-action-result', commandId=command['id'], result=result)
                     if time.monotonic() > deadline:
                         raise InteractiveError('Action returned after its deadline; outcome requires review and is never replayed')
-                bus.complete(session_id, command['id'], command['claimId'], binding, result)
+                if provenance is None:
+                    bus.complete(session_id, command['id'], command['claimId'], binding, result)
+                else:
+                    bus.complete(session_id, command['id'], command['claimId'], binding, result,
+                                 observed_channel=metadata['channelIdentity'])
+                    session.log('interactive-observation-completed', actionId=command['id'], runId=run_id,
+                                source=provenance, result=result)
             except Exception as action_error:
                 if settings.get('timeoutPolicy') != 'preserve-manual':
                     raise
@@ -515,6 +559,12 @@ def run(session, settings):
         session.log('interactive-stopped', reason=str(error), commandId=command['id'] if command else None, replayed=False)
         raise InteractiveError('Interactive session ended: ' + str(error)) from error
     finally:
+        if agent is not None:
+            try:
+                closed = bus.close_interactive_route(session_id, binding, metadata['channelIdentity'])
+                session.log('interactive-route-closed', runId=run_id, **closed)
+            except (OSError, sqlite3.Error, BusError) as error:
+                session.log('interactive-route-close-unavailable', runId=run_id, error=str(error))
         if keyboard_owned:
             owner, cleanup_end = 'autotest-' + run_id, time.monotonic() + 3
             try:

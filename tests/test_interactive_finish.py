@@ -8,8 +8,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import interactive
-from skyrim_autotest.command_bus import BusError, CommandBus
+from skyrim_autotest import asr_bridge, interactive, runner
+from skyrim_autotest.command_bus import BusError, CommandBus, dispatch
+from test_asr_bridge import produce_listener_final
 
 
 class InteractiveFinishTests(unittest.TestCase):
@@ -138,3 +139,131 @@ class InteractiveFinishTests(unittest.TestCase):
         self.assertEqual(saved['interactiveSession']['ownerFinish'], finish)
         observe.assert_called_once_with('interactive-ready')
         tool.assert_not_called()
+
+    def routed_fixture(self, log_event):
+        self.settings['agentInput'] = {'binding': {'provider': 'codex', 'conversationId': 'owner-chat',
+                                                   'agentId': 'agent'},
+                                       'textSourceId': 'player.text', 'voiceSourceId': 'player.voice'}
+        self.state.update(ownedWorldGeneration=1, port=9888)
+        session = runner.Session.__new__(runner.Session)
+        session.state, session.dir, session.lock = self.state, self.directory, threading.RLock()
+        session.heartbeat_failed, session.observe_game_exit = threading.Event(), Mock()
+        session.save = self.save
+
+        def phase(name, seconds):
+            self.state.update(phase=name, deadline=time.time() + seconds)
+            self.save()
+
+        def log(kind, **details):
+            runner.Session.log(session, kind, **details)
+            log_event(kind, details)
+
+        session.phase, session.log = phase, log
+        self.input_session = 'player-' + self.run_id
+        self.agent = self.settings['agentInput']['binding']
+        self.action = {'schemaVersion': 1, 'operation': 'tool', 'tool': 'inspect',
+                       'args': {'kind': 'scene'}, 'timeoutSeconds': 2}
+        return session
+
+    def route_next(self):
+        command = self.bus.next(self.input_session, self.agent)['command']
+        self.bus.delivered(self.input_session, command['id'], command['claimId'], self.agent)
+        self.bus.route_action(self.input_session, command['id'], command['claimId'], self.agent, self.action)
+        return command
+
+    def test_durable_text_and_final_voice_join_raw_native_observations_and_reply_receipts(self):
+        sources, reads, results = [], [], []
+        scene = {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}
+
+        def event(kind, detail):
+            if kind == 'interactive-ready':
+                self.assertEqual(detail['agentInput']['sessionId'], self.input_session)
+                self.bus.submit(self.input_session, 'player.text', 'first', 'text', 'private typed request')
+                sources.append(self.route_next())
+            if kind == 'interactive-observation-completed':
+                source = sources[-1]
+                state = self.bus.action_status(self.input_session, source['id'], self.agent)
+                self.assertEqual(state['result']['scene'], scene)
+                self.assertEqual(state['state'], 'completed')
+                self.assertTrue(state['observed'])
+                channel = 'response' if source['kind'] == 'text' else 'speech'
+                self.bus.reply_action(self.input_session, source['id'], source['claimId'], self.agent,
+                                      channel, 'private reply content')
+                outbox = self.bus.outbox_next(self.input_session, channel, 'fixture-output')['item']
+                self.assertIsNone(self.bus.action_status(self.input_session, source['id'], self.agent)['replies'][0]['receipt'])
+                self.bus.outbox_delivered(self.input_session, outbox['id'], outbox['claimId'], 'fixture-output')
+                self.bus.outbox_complete(self.input_session, outbox['id'], outbox['claimId'], 'fixture-output',
+                                         {'outboxId': outbox['id'], 'commandId': source['id'], 'binding': self.agent,
+                                          'receiptRef': 'fixture-output-' + source['kind']})
+                self.bus.complete(self.input_session, source['id'], source['claimId'], self.agent)
+                results.append(copy.deepcopy(detail))
+                if len(results) == 1:
+                    sources.append(self.route_next())
+                else:
+                    interactive.request_owner_finish(self.directory)
+
+        session = self.routed_fixture(event)
+        self.action['timeoutSeconds'] = 10
+        heard = produce_listener_final(self.root, 'private final ASR')
+        original_voice = json.loads(heard.read_bytes())
+        client = SimpleNamespace(call=lambda operation, args: dispatch(self.bus, operation, args),
+                                 submit=lambda args: dispatch(self.bus, 'submit', args))
+        bridge = asr_bridge.ASRBridge(self.channel, heard, self.root / 'cursor.json', self.input_session,
+                                      'player.voice', after=0, client=client)
+
+        def endpoint(port, route, args=None, timeout=None):
+            self.assertEqual(port, self.state['port'])
+            if route == 'api/health':
+                return {'pid': self.game['pid']}
+            self.assertEqual((route, args), ('api/tool/inspect', {'kind': 'scene'}))
+            reads.append(route)
+            if len(reads) == 1:
+                self.assertEqual(bridge.once()['forwarded'], 1)
+                self.assertEqual(self.bus.status(self.input_session)['commands'], {'delivered': 1, 'received': 1})
+            return scene
+
+        with patch.object(interactive.native, 'alive', side_effect=self.alive), patch.object(runner, 'request', side_effect=endpoint):
+            result = interactive.run(session, self.settings)
+        self.assertEqual(result['reason'], 'owner-finished')
+        self.assertEqual(len(reads), 2)
+        journal = (self.directory / 'steps.jsonl').read_text(encoding='utf-8')
+        rows = [json.loads(line) for line in journal.splitlines()]
+        observations = [row for row in rows if row['kind'] == 'tool']
+        self.assertEqual([row['interactiveActionId'] for row in observations], [row['actionId'] for row in results])
+        self.assertEqual(len({row['clientRequestId'] for row in observations}), 2)
+        self.assertEqual([row['port'] for row in observations], [9888, 9888])
+        self.assertEqual([row['source']['digest'] for row in results], [source['digest'] for source in sources])
+        self.assertEqual(sources[1]['metadata']['audioSha256'], original_voice['audioSha256'])
+        end, = [row for row in rows if row['kind'] == 'interactive-route-closed']
+        self.assertTrue(end['complete'])
+        self.assertEqual([row['replies'][0]['receipt']['receiptRef'] for row in end['actions']],
+                         ['fixture-output-text', 'fixture-output-asr.final'])
+        self.assertNotIn('private', journal)
+
+    def test_late_native_response_never_commits_an_observation(self):
+        source = []
+        ticks = [100.0]
+
+        def event(kind, _):
+            if kind == 'interactive-ready':
+                self.bus.submit(self.input_session, 'player.text', 'slow', 'text', 'Where am I')
+                source.append(self.route_next())
+
+        session = self.routed_fixture(event)
+
+        def endpoint(port, route, args=None, timeout=None):
+            if route == 'api/health':
+                return {'pid': self.game['pid']}
+            ticks[0] += 3
+            return {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}
+
+        with patch.object(interactive.native, 'alive', side_effect=self.alive), patch.object(runner, 'request', side_effect=endpoint), \
+                patch.object(interactive.time, 'monotonic', side_effect=lambda: ticks[0]):
+            with self.assertRaisesRegex(interactive.InteractiveError, 'returned after its deadline'):
+                interactive.run(session, self.settings)
+        status = self.bus.action_status(self.input_session, source[0]['id'], self.agent)
+        self.assertFalse(status['observed'])
+        self.assertEqual(status['state'], 'uncertain')
+        journal = (self.directory / 'steps.jsonl').read_text(encoding='utf-8')
+        self.assertIn('clientRequestId', journal)
+        self.assertNotIn('interactive-observation-completed', journal)

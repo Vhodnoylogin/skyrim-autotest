@@ -18,6 +18,12 @@ MAX_LINE_BYTES = 131072
 
 
 def _property(name):
+    if name == 'action':
+        return {'type': 'object', 'properties': {'schemaVersion': {'const': 1}, 'operation': {'const': 'tool'},
+                'tool': {'const': 'inspect'}, 'args': {'const': {'kind': 'scene'}},
+                'timeoutSeconds': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 30}},
+                'required': ['schemaVersion', 'operation', 'tool', 'args', 'timeoutSeconds'],
+                'additionalProperties': False}
     if name in ("binding", "expectedBinding"):
         return {"type": "object", "properties": {key: {"type": "string", "minLength": 1, "maxLength": 200}
                 for key in ("provider", "conversationId", "agentId")},
@@ -41,6 +47,9 @@ def tools_list():
         "next": "Exclusively claim the next command for the exact bound agent. Active or uncertain delivery blocks the queue.",
         "delivered": "Record that the bound host accepted the command BEFORE interpreting or executing any authorized action.",
         "complete": "Record completion and actual result. This is distinct from receipt, delivery and a first response.",
+        'route-action': 'Queue one explicit scene observation for the active paired input claim.',
+        'action-status': 'Read the paired executor result and separate output-provider receipt state.',
+        'reply-action': 'Queue a reply on the original input session after a completed scene observation.',
         "respond": "Durably publish a text response in the response outbox; this alone does not display it in a host chat.",
         "speech": "Publish speech.requested for a separately connected sound adapter. Never synthesizes or plays sound.",
         "reconcile": "Explicitly resolve an uncertain delivery from evidence. not_delivered permits retry; never guess it.",

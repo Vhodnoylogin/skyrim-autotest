@@ -14,7 +14,9 @@ from .command_bus import BusError, binding_value, external_path, load_config, st
 from .command_bus_http import CommandHTTPClient
 
 LIMIT = 32 * 1024 * 1024
-FIELDS = set('seq event revision text accepted executable utteranceId audioSha256 final audioComplete endpointReason startSample speechStartSample sampleRate wav captureStartedAt endSample speechEndSample captureEndedAt segments asrStartedAt asrEndedAt note at receivedAt'.split())
+FIELDS = set(('seq event revision text accepted executable utteranceId audioSha256 final audioComplete '
+              'endpointReason startSample speechStartSample sampleRate wav captureStartedAt endSample '
+              'speechEndSample captureEndedAt segments asrStartedAt asrEndedAt admissionError note at receivedAt').split())
 
 
 class BridgeError(ValueError): pass
@@ -55,6 +57,7 @@ def _row(value, sequence):
     if (type(value) is not dict or set(value) - FIELDS or type(value.get('seq')) is not int or value['seq'] != sequence or
             value.get('event') != 'speech.final' or type(value.get('revision')) is not int or value['revision'] != 2 or
             any(value.get(key) is not True for key in ('accepted', 'executable', 'final', 'audioComplete')) or
+            value.get('admissionError') is not None or
             value.get('endpointReason') != 'pause' or not isinstance(value.get('text'), str) or not value['text'].strip() or
             len(value['text'].encode('utf-8')) > 32768 or any(ord(c) < 32 and c not in '\n\r\t' for c in value['text']) or
             not isinstance(value.get('utteranceId'), str) or not re.fullmatch('[0-9a-f]{32}', value['utteranceId']) or

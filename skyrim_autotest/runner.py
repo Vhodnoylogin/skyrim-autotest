@@ -62,6 +62,16 @@ class Blocked(RuntimeError):
 
 
 _devbench_fence = ContextVar('devbench_fence', default=None)
+_interactive_action = ContextVar('interactive_action', default=None)
+
+
+@contextmanager
+def trace_interactive_action(session, action_id):
+    token = _interactive_action.set((session, action_id))
+    try:
+        yield
+    finally:
+        _interactive_action.reset(token)
 
 
 def devbench_endpoint(session):
@@ -400,6 +410,9 @@ class Session:
         step = journal_context(self)
         if step is not None:
             details['scenarioStep'] = step
+        interactive = _interactive_action.get()
+        if interactive is not None and interactive[0] is self:
+            details['interactiveActionId'] = interactive[1]
         with self.lock:
             with (self.dir / 'steps.jsonl').open('a', encoding='utf-8') as f:
                 f.write(json.dumps({'at': time.time(), 'kind': kind, **details}, ensure_ascii=False) + '\n')

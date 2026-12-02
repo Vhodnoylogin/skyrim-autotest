@@ -97,6 +97,12 @@ explicit faults, never successful empty data or executable partial commands.
 Source WAVs, segment JSON and combined backend diagnostics remain external.
 Restart does not replay them automatically.
 
+The optional `skyrim_autotest.asr_bridge` forwards this exact accepted queue to
+an explicitly bound agent command session. Use a session separate from the
+per-run game action queue. Its durable source cursor only advances after an
+exact receiver acknowledgment. It passes the final text, sequence, utterance
+identity and audio hash. Keep the waveform, segment data and cursor files local.
+
 Use existing external `asr.json` with absolute `cli`, `model`, `language` fields.
 It need not be changed. Speech Broker's model resources are reusable; neither
 Speech Broker nor the running game is required for this out-of-process channel.

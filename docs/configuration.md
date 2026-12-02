@@ -353,3 +353,7 @@ interactive hold. They can use the ordinary interactive channel for reads while
 the owner inspects the game. A custom loop outside that hold has no such command
 channel. Closing the game window outside the executor can leave the exit cause
 unknown. It can also prevent active collection from finishing.
+
+Use [`interactive_session.agentInput`](interactive-agent.md) to connect a text or
+final-ASR source to an agent and link its read to the owned game session and a
+separate reply receipt.

@@ -144,6 +144,38 @@ def binding_value(binding):
     return {key: _identifier(binding[key], key) for key in sorted(binding)}
 
 
+def action_ingress(value):
+    if type(value) is not dict or set(value) != {'binding', 'textSourceId', 'voiceSourceId'}:
+        raise BusError('agentInput requires binding and distinct text/voice source IDs')
+    binding = binding_value(value['binding'])
+    text = _identifier(value['textSourceId'], 'textSourceId')
+    voice = _identifier(value['voiceSourceId'], 'voiceSourceId')
+    if len({text, voice, 'operator.actions'}) != 3:
+        raise BusError('Agent input source IDs must be distinct from each other and the executor')
+    return {'binding': binding, 'textSourceId': text, 'voiceSourceId': voice}
+
+
+def _recorded_input(row):
+    content = {'sessionId': row['session_id'], 'sourceId': row['source_id'], 'sourceEventId': row['source_event_id'],
+               'kind': row['kind'], 'text': row['text'], 'priority': row['priority'], 'metadata': json.loads(row['metadata'])}
+    pinned = {**content, 'expectedBinding': json.loads(row['binding'])}
+    return any(hashlib.sha256(_json(item, 65536).encode('utf-8')).hexdigest() == row['digest']
+               for item in (content, pinned))
+
+
+def _action_reply_receipt(row, result=None):
+    value = result if result is not None else json.loads(row['result']) if row['result'] else None
+    if (type(value) is dict and set(value) == {'outboxId', 'commandId', 'binding', 'receiptRef'}
+            and value['outboxId'] == row['id'] and value['commandId'] == row['command_id']
+            and value['binding'] == json.loads(row['binding'])):
+        try:
+            _identifier(value['receiptRef'], 'output provider receipt reference')
+        except BusError:
+            return None
+        return value
+    return None
+
+
 def strict_json(data):
     def pairs(items):
         result = {}
@@ -209,6 +241,16 @@ class CommandBus:
                 CREATE INDEX IF NOT EXISTS event_session_order ON events(session_id, id);
                 CREATE TABLE IF NOT EXISTS channel_metadata (
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS interactive_routes (
+                    input_session TEXT PRIMARY KEY REFERENCES sessions(id),
+                    action_session TEXT UNIQUE NOT NULL REFERENCES sessions(id),
+                    text_source TEXT NOT NULL, voice_source TEXT NOT NULL, expires REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS interactive_links (
+                    input_id TEXT PRIMARY KEY REFERENCES commands(id),
+                    action_id TEXT UNIQUE NOT NULL REFERENCES commands(id),
+                    input_claim TEXT NOT NULL, observed INTEGER NOT NULL DEFAULT 0
                 );
                 PRAGMA user_version=1;
             """
@@ -302,6 +344,9 @@ class CommandBus:
             row = self._session(con, sessionId)
             if row["binding"] == value:
                 return {"sessionId": sessionId, "binding": json.loads(value), "duplicate": True}
+            if con.execute("SELECT 1 FROM interactive_routes WHERE input_session=? OR action_session=?",
+                           (sessionId, sessionId)).fetchone():
+                raise _conflict('Cannot change the binding of an owned interactive route')
             if con.execute("SELECT id FROM commands WHERE session_id=? AND state!='completed' LIMIT 1", (sessionId,)).fetchone():
                 raise _conflict("Cannot change binding while commands are unfinished")
             if con.execute("SELECT id FROM outbox WHERE session_id=? AND state!='completed' LIMIT 1", (sessionId,)).fetchone():
@@ -345,16 +390,149 @@ class CommandBus:
                 raise _conflict("Bind a specific agent before accepting commands")
             if expected_json is not None and session["binding"] != expected_json:
                 raise _conflict("Session binding changed before ingress; expectedBinding does not match")
-            item_id = uuid.uuid4().hex
-            con.execute("""INSERT INTO commands(id,session_id,binding,source_id,source_event_id,digest,
-                           kind,text,priority,metadata,state,created) VALUES(?,?,?,?,?,?,?,?,?,?,'received',?)""",
-                        (item_id, sessionId, session["binding"], sourceId, sourceEventId, digest,
-                         kind, text, priority, metadata_json, self.clock()))
-            self._event(con, sessionId, "command.received", {"commandId": item_id, "sourceId": sourceId,
-                        "sourceEventId": sourceEventId, "digest": digest, "priority": priority})
-            row = con.execute("SELECT * FROM commands WHERE id=?", (item_id,)).fetchone()
+            row = self._insert_command(con, session, sourceId, sourceEventId, digest, kind, text, priority, metadata_json)
             result = {"command": self._command(row), "duplicate": False, "acknowledged": True}
         return result
+
+    def _insert_command(self, con, session, source, event, digest, kind, text, priority, metadata):
+        item_id = uuid.uuid4().hex
+        con.execute("""INSERT INTO commands(id,session_id,binding,source_id,source_event_id,digest,
+                       kind,text,priority,metadata,state,created) VALUES(?,?,?,?,?,?,?,?,?,?,'received',?)""",
+                    (item_id, session['id'], session['binding'], source, event, digest,
+                     kind, text, priority, metadata, self.clock()))
+        self._event(con, session['id'], 'command.received', {'commandId': item_id, 'sourceId': source,
+                    'sourceEventId': event, 'digest': digest, 'priority': priority})
+        return con.execute('SELECT * FROM commands WHERE id=?', (item_id,)).fetchone()
+
+    def open_interactive_route(self, input_session, action_session, action_binding, admission, maximum_seconds):
+        """Create both bindings together. Existing pairs are never reopened or rebound."""
+        policy = action_ingress(admission)
+        target = binding_value(action_binding)
+        if (_identifier(input_session, 'input session') == _identifier(action_session, 'action session')
+                or policy['binding'] == target or type(maximum_seconds) is not int or not 1 <= maximum_seconds <= 14400):
+            raise BusError('Distinct interactive input and executor sessions require a bounded lifetime')
+        with self._transaction() as con:
+            if con.execute('SELECT 1 FROM sessions WHERE id IN (?,?)', (input_session, action_session)).fetchone():
+                raise _conflict('An interactive command session already exists')
+            now = self.clock()
+            for session_id, bound in ((input_session, policy['binding']), (action_session, target)):
+                con.execute('INSERT INTO sessions VALUES(?,?,?)', (session_id, _json(bound), now))
+                self._event(con, session_id, 'session.created', {})
+                self._event(con, session_id, 'session.bound', {'binding': bound})
+            con.execute('INSERT INTO interactive_routes VALUES(?,?,?,?,?)',
+                        (input_session, action_session, policy['textSourceId'], policy['voiceSourceId'], now + maximum_seconds))
+
+    def close_interactive_route(self, action_session, action_binding, channel):
+        with self._transaction() as con:
+            if self._identity(con) != channel:
+                raise _conflict('Interactive channel changed')
+            self._session(con, action_session, action_binding)
+            route = con.execute('SELECT * FROM interactive_routes WHERE action_session=?', (action_session,)).fetchone()
+            if route is None:
+                raise _conflict('Interactive route is unavailable')
+            con.execute('UPDATE interactive_routes SET expires=0 WHERE action_session=?', (action_session,))
+            rows = con.execute('''SELECT l.input_id,l.action_id,l.observed,a.state FROM interactive_links l
+                                 JOIN commands a ON a.id=l.action_id WHERE a.session_id=?
+                                 ORDER BY a.seq LIMIT 257''', (action_session,)).fetchall()
+            return {'inputSessionId': route['input_session'], 'actionSessionId': action_session,
+                    'complete': len(rows) <= 256,
+                    'actions': [{'commandId': row['input_id'], 'actionId': row['action_id'], 'state': row['state'],
+                                 'observed': bool(row['observed']), 'replies': self._action_replies(
+                                     con, route['input_session'], row['input_id'], row['action_id'])}
+                                for row in rows[:256]]}
+
+    def route_action(self, sessionId, commandId, claimId, binding, action):
+        if (type(action) is not dict or set(action) != {'schemaVersion', 'operation', 'tool', 'args', 'timeoutSeconds'}
+                or type(action['schemaVersion']) is not int or action['schemaVersion'] != 1
+                or action['operation'] != 'tool' or action['tool'] != 'inspect' or action['args'] != {'kind': 'scene'}
+                or type(action['timeoutSeconds']) not in (int, float) or not 0 < action['timeoutSeconds'] <= 30):
+            raise BusError('A routed action must be one explicit bounded inspect scene request')
+        encoded = _json(action)
+        with self._transaction() as con:
+            origin = self._claimed(con, sessionId, commandId, claimId, binding)
+            route = con.execute('SELECT * FROM interactive_routes WHERE input_session=?', (sessionId,)).fetchone()
+            if route is None or not _recorded_input(origin):
+                raise _conflict('This input has no owned route or its immutable record changed')
+            link = self._linked(con, commandId)
+            if link is not None:
+                if link['input_claim'] != claimId or link['text'] != encoded:
+                    raise _conflict('This input already has a different routed action or claim')
+                return {'actionId': link['action_id'], 'sessionId': route['action_session'], 'duplicate': True}
+            source = route['text_source'] if origin['kind'] == 'text' else route['voice_source']
+            if (origin['state'] != 'delivered' or route['expires'] <= self.clock()
+                    or origin['kind'] not in ('text', 'asr.final') or origin['source_id'] != source):
+                raise _conflict('An active delivered text or final ASR claim from the admitted source is required')
+            target = self._session(con, route['action_session'])
+            event = 'agent-action.' + commandId
+            if con.execute('SELECT 1 FROM commands WHERE source_id=? AND source_event_id=?',
+                           ('operator.actions', event)).fetchone():
+                raise _conflict('The action event is already reserved without a source link')
+            digest = hashlib.sha256(_json({'inputDigest': origin['digest'], 'sessionId': target['id'],
+                                          'action': action}).encode('utf-8')).hexdigest()
+            row = self._insert_command(con, target, 'operator.actions', event, digest, 'text', encoded, 'normal', '{}')
+            con.execute('INSERT INTO interactive_links(input_id,action_id,input_claim) VALUES(?,?,?)',
+                        (commandId, row['id'], claimId))
+            self._event(con, sessionId, 'interaction.action-queued', {'commandId': commandId, 'actionId': row['id']})
+            return {'actionId': row['id'], 'sessionId': target['id'], 'duplicate': False}
+
+    @staticmethod
+    def _linked(con, command_id):
+        return con.execute('''SELECT l.*, a.session_id,a.text,a.state,a.result FROM interactive_links l
+                             JOIN commands a ON a.id=l.action_id WHERE l.input_id=?''', (command_id,)).fetchone()
+
+    def _routed_source(self, con, command, channel):
+        if self._identity(con) != channel:
+            raise _conflict('Interactive channel changed')
+        link = con.execute('SELECT * FROM interactive_links WHERE action_id=?', (command['id'],)).fetchone()
+        route = con.execute('SELECT * FROM interactive_routes WHERE action_session=?', (command['session_id'],)).fetchone()
+        if link is None or route is None or route['expires'] <= self.clock():
+            raise _conflict('The action has no active owned input route')
+        session = self._session(con, route['input_session'])
+        source = self._claimed(con, session['id'], link['input_id'], link['input_claim'], json.loads(session['binding']))
+        expected = hashlib.sha256(_json({'inputDigest': source['digest'], 'sessionId': command['session_id'],
+                                         'action': strict_json(command['text'])}).encode('utf-8')).hexdigest()
+        if source['state'] != 'delivered' or not _recorded_input(source) or command['digest'] != expected:
+            raise _conflict('The routed action lost its original input, action bytes or active claim')
+        provenance = {'sessionId': session['id'], 'commandId': source['id'], 'sourceId': source['source_id'],
+                      'sourceEventId': source['source_event_id'], 'kind': source['kind'], 'digest': source['digest']}
+        return provenance, min(route['expires'], source['claim_until'])
+
+    def routed_source(self, session_id, action_id, claim_id, binding, channel):
+        with self._transaction() as con:
+            command = self._claimed(con, session_id, action_id, claim_id, binding)
+            return self._routed_source(con, command, channel)
+
+    def action_status(self, sessionId, commandId, binding):
+        with closing(self._connect()) as con:
+            self._session(con, sessionId, binding)
+            source = con.execute('SELECT id FROM commands WHERE id=? AND session_id=? AND binding=?',
+                                 (commandId, sessionId, _json(binding_value(binding)))).fetchone()
+            link = self._linked(con, commandId) if source else None
+            if link is None:
+                raise BusError('No routed action for this exact input command', 'not_found', 404)
+            return {'actionId': link['action_id'], 'sessionId': link['session_id'], 'state': link['state'],
+                    'observed': bool(link['observed']), 'result': json.loads(link['result']) if link['result'] else None,
+                    'replies': self._action_replies(con, sessionId, commandId, link['action_id'])}
+
+    @staticmethod
+    def _action_replies(con, session, command_id, action_id):
+        rows = con.execute('''SELECT * FROM outbox WHERE session_id=? AND command_id=? AND source_event_id=?
+                              ORDER BY seq''', (session, command_id, 'action-reply.' + action_id)).fetchall()
+        return [{'outboxId': row['id'], 'channel': row['channel'], 'state': row['state'],
+                 'receipt': _action_reply_receipt(row) if row['state'] == 'completed' else None} for row in rows]
+
+    def reply_action(self, sessionId, commandId, claimId, binding, channel, text):
+        if channel not in ('response', 'speech'):
+            raise BusError('Linked reply channel must be response or speech')
+        with self._transaction() as con:
+            source = self._claimed(con, sessionId, commandId, claimId, binding)
+            link = self._linked(con, commandId)
+            if (source['state'] not in ('delivered', 'completed') or not _recorded_input(source)
+                    or link is None or link['input_claim'] != claimId
+                    or link['state'] != 'completed' or not link['observed']):
+                raise _conflict('A linked reply requires a completed owned observation for this input claim')
+            return self._enqueue_outbox(con, sessionId, channel, 'action-reply.' + link['action_id'], text, commandId,
+                                        linked=True)
 
     def _expire(self, con, table, sessionId, channel=None):
         clause = "session_id=? AND state IN ('claimed','delivered') AND claim_until<=?"
@@ -446,7 +624,7 @@ class CommandBus:
             raise _conflict("Expired claim is uncertain and requires explicit reconciliation")
         return {"commandId": commandId, "claimUntil": until}
 
-    def complete(self, sessionId, commandId, claimId, binding, result=None):
+    def complete(self, sessionId, commandId, claimId, binding, result=None, *, observed_channel=None):
         value = _json({} if result is None else result)
         with self._transaction() as con:
             row = self._claimed(con, sessionId, commandId, claimId, binding)
@@ -456,6 +634,9 @@ class CommandBus:
                 return {"command": self._command(row), "duplicate": True}
             if row["state"] != "delivered":
                 raise _conflict("Record delivery before completion; reconcile uncertain delivery explicitly")
+            if observed_channel is not None:
+                self._routed_source(con, row, observed_channel)
+                con.execute('UPDATE interactive_links SET observed=1 WHERE action_id=?', (commandId,))
             con.execute("UPDATE commands SET state='completed',result=? WHERE id=?", (value, commandId))
             self._event(con, sessionId, "command.completed", {"commandId": commandId, "result": json.loads(value)})
             return {"command": self._command(con.execute("SELECT * FROM commands WHERE id=?", (commandId,)).fetchone()), "duplicate": False}
@@ -487,8 +668,10 @@ class CommandBus:
             self._event(con, sessionId, "command.reconciled", {"commandId": commandId, "disposition": disposition, "note": note})
             return {"command": self._command(con.execute("SELECT * FROM commands WHERE id=?", (commandId,)).fetchone())}
 
-    def _enqueue_outbox(self, con, sessionId, channel, sourceEventId, text, commandId):
+    def _enqueue_outbox(self, con, sessionId, channel, sourceEventId, text, commandId, *, linked=False):
         _identifier(sourceEventId, "sourceEventId")
+        if sourceEventId.startswith('action-reply.') and not linked:
+            raise BusError('Use reply-action for reserved linked replies')
         _text(text)
         digest = hashlib.sha256(_json({"sessionId": sessionId, "channel": channel, "sourceEventId": sourceEventId,
                                       "text": text, "commandId": commandId}, 65536).encode("utf-8")).hexdigest()
@@ -548,6 +731,8 @@ class CommandBus:
                 return {"item": self._outgoing(row), "duplicate": True}
             if row["state"] != "delivered":
                 raise _conflict("Record outbound delivery before completion; reconcile uncertainty explicitly")
+            if row['source_event_id'].startswith('action-reply.') and _action_reply_receipt(row, json.loads(value)) is None:
+                raise BusError('Linked reply completion needs the exact output provider receipt and original binding')
             con.execute("UPDATE outbox SET state='completed',result=? WHERE id=?", (value, outboxId))
             self._event(con, sessionId, "outbox.completed", {"outboxId": outboxId, "consumerId": consumerId, "result": json.loads(value)})
             return {"item": self._outgoing(con.execute("SELECT * FROM outbox WHERE id=?", (outboxId,)).fetchone()), "duplicate": False}
@@ -656,6 +841,9 @@ OPERATIONS = {
     "sessions": ("create_session", ("sessionId",), ()),
     "bind": ("bind", ("sessionId", "binding"), ()),
     "submit": ("submit", ("sessionId", "sourceId", "sourceEventId", "kind", "text"), ("priority", "metadata", "expectedBinding")),
+    "route-action": ("route_action", ("sessionId", "commandId", "claimId", "binding", "action"), ()),
+    "action-status": ("action_status", ("sessionId", "commandId", "binding"), ()),
+    "reply-action": ("reply_action", ("sessionId", "commandId", "claimId", "binding", "channel", "text"), ()),
     "next": ("next", ("sessionId", "binding"), ()),
     "delivered": ("delivered", ("sessionId", "commandId", "claimId", "binding"), ()),
     "renew": ("renew", ("sessionId", "commandId", "claimId", "binding"), ()),
