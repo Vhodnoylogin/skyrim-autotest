@@ -105,15 +105,25 @@ item with status and pinned evidence (same semantics as ordinary final reports):
 }
 ```
 
-No data assessment means unassessed/incomplete, never successful testing. outbox
-returns eligible retry reports with both orderId and attemptId and the original
-exact sourceThreadId. Send that completed report once, then delivered <attemptId>
---note <verified-exact-target-app-receipt>. Repeated receipts preserve the first.
-The usual factual-start/end, restored environment, evidence hashes, unavailable
-coverage and same-origin successor gates apply. A second pre-subject tooling abort
-is suppressed, not sent as a mod-test result. Detailed subject results go only to
-the original mod chat; tool status/faults may use the owner's separately authorized
-technical coordination channel.
+No data assessment leaves the outcome unassessed or incomplete. `outbox` returns
+eligible retry reports with `orderId`, `attemptId`, `notificationId` and the exact
+original `threadId`. The notification identifier is `retry:<attempt-id>:origin`.
+After the authorized app send succeeds, acknowledge that identifier using the
+structured receipt. The receipt copies `notificationId`, `threadId` and
+`reportSha256` from the outbox and records the actual app `messageId`. The
+original attempt ID still resolves the same receipt. An identical receipt can
+be submitted again. Historical receipts remain unchanged.
+
+```text
+python <repository>/polygon.py --root <ROOT> delivered retry:mod-tool-retry-1:origin --receipt-file <app-receipt.json>
+```
+
+Delivery rechecks the original packet, factual start, completed restoration,
+collection record and same-origin successor gate. An older undelivered report
+whose eligible classification lacks current evidence appears as `review_required`
+on the board. A second pre-subject tooling abort is suppressed. Detailed subject
+results go only to the original mod chat. Tool status and faults may use the
+owner's separately authorized technical coordination channel.
 
 ## Supported boundary
 

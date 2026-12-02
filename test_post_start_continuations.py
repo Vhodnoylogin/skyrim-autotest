@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import polygon as mod
 import test_tooling_retries as fixtures
+from test_polygon import app_receipt
 
 
 class PostStartTests(unittest.TestCase):
@@ -40,7 +41,8 @@ class PostStartTests(unittest.TestCase):
         mod.write(report_request, {'schemaVersion': 1, 'id': 'predecessor-final', 'orderIds': [order['id']],
                                   'summary': 'Ended, restored, evidence reviewed', 'collectionFinished': True})
         report = self.p.report_ready(report_request)
-        self.p.delivered(order['id'], 'Actual exact-origin fixture receipt')
+        message, = self.p.pending()
+        self.p.delivered(message['notificationId'], app_receipt(message))
         self.old_report = Path(report['report'])
         self.old_report_sha = mod.digest(self.old_report)
         order, ticket, path = fixtures.ToolingRetryTests.ticket_for(self, order, run)
@@ -125,6 +127,10 @@ class PostStartTests(unittest.TestCase):
         message, = self.p.pending_retries()
         self.assertEqual(message['threadId'], order['sourceThreadId'])
         self.assertEqual(message['testOutcome'], 'tested_successfully')
+        self.assertEqual(message['notificationId'], f"retry:{ticket['id']}:origin")
+        receipt = fixtures.ToolingRetryTests.receipt(message)
+        self.assertTrue(self.p.delivered(message['notificationId'], receipt)['delivered'])
+        self.assertFalse(self.p.pending_retries())
         self.assertEqual(self.original, {p: mod.digest(p) for p in self.original})
         self.assertEqual(mod.digest(self.old_report), self.old_report_sha)
 

@@ -111,15 +111,28 @@ present. Missing assessment is unassessed and cannot yield successful testing.
 ```text
 python <repository>/polygon.py --root <ROOT> report-ready <final-report-request.json>
 python <repository>/polygon.py --root <ROOT> outbox
-python <repository>/polygon.py --root <ROOT> delivered <order-id> --note "Verified exact-origin app receipt"
+python <repository>/polygon.py --root <ROOT> delivered <notification-id> --receipt-file <app-receipt.json>
 ```
 
-Only eligible final reports are in the outbox. The delivery command rechecks the
-same gate and all hashes, so bypassing outbox cannot mark a premature notification
-delivered. A duplicate delivery preserves the first receipt. Already historical
-deliveries remain historical; they are not retroactively revoked or resent.
-An origin notification contains ID, testing outcome and final-report path, with
-raw-packet refs/hashes in the report. Detailed reports stay in files. The origin prepares checks, studies the completed report, fixes in-scope findings,
+Copy `notificationId`, `threadId` and `reportSha256` from one verified outbox
+entry. For an ordinary order, the notification ID is `order:<order-id>:origin`.
+Record `messageId` only from the actual app receipt or verified record of the
+sent message in that exact thread. A successful tool call needs evidence of the
+specific message before the operator records delivery. Store these four fields
+as JSON. Use `--note` for inline JSON when a file is inconvenient.
+
+Both outbox and receipt submission check the verified final report and its raw
+packet. An old eligible report whose factual start no longer verifies is
+withheld for review and does not block eligible reports of unrelated orders.
+Identical acknowledgment is idempotent. A different acknowledgment for the same
+notification is refused. Existing opaque delivered notes remain historical
+without receiving a structured receipt retroactively. SQLite checks the receipt's
+association with the verified target and report. The operator verifies the app
+send or reads back the actual message.
+
+The notification includes the order, testing outcome, final-report path,
+notification ID and report digest. Recipients deduplicate on notification ID
+and report digest. The origin prepares checks, studies the completed report, fixes in-scope findings,
 builds/installs when needed and prepares a new immutable order. These duties are
 the same for manual and full-cycle testing; run count alone never requires renewed
 repair approval. Honor explicit owner limits and existing task scope. Polygon and

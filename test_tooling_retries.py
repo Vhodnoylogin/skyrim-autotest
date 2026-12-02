@@ -103,6 +103,11 @@ class ToolingRetryTests(unittest.TestCase):
         mod.write(path, request)
         return self.p.report_ready(path)
 
+    @staticmethod
+    def receipt(message, **changes):
+        return json.dumps({**{key: message[key] for key in ('notificationId', 'threadId', 'reportSha256')},
+                           'messageId': 'retry-app-message-1', **changes})
+
     def test_register_dedup_preserves_subject_and_all_old_evidence(self):
         order, ticket, path = self.ticket()
         before = self.p.get(order['id'])['request']
@@ -221,10 +226,83 @@ class ToolingRetryTests(unittest.TestCase):
         self.assertEqual(len(pending), 1)
         self.assertEqual((pending[0]['orderId'], pending[0]['attemptId'], pending[0]['threadId']), (order['id'], ticket['id'], order['sourceThreadId']))
         self.assertEqual(pending[0]['testOutcome'], 'tested_successfully')
-        self.p.delivered(ticket['id'], 'verified exact-origin app receipt')
+        message = pending[0]
+        self.assertEqual(message['notificationId'], f"retry:{ticket['id']}:origin")
+        for refused in ('verified exact-origin app receipt', self.receipt(message, threadId='other-origin'),
+                        self.receipt(message, reportSha256='0' * 64),
+                        self.receipt(message, notificationId='retry:other-attempt:origin')):
+            with self.assertRaises(ValueError):
+                self.p.delivered(message['notificationId'], refused)
+            self.assertIsNone(self.p.retry_show(ticket['id'])['receipt'])
+        receipt = self.receipt(message)
+        self.p.delivered(message['notificationId'], receipt)
         self.assertFalse(self.p.pending())
-        self.assertTrue(self.p.delivered(ticket['id'], 'second receipt')['duplicate'])
+        self.assertTrue(self.p.delivered(ticket['id'], receipt)['duplicate'])
+        with self.assertRaises(ValueError):
+            self.p.delivered(message['notificationId'], self.receipt(message, messageId='changed-app-message'))
+        self.assertEqual(json.loads(self.p.retry_show(ticket['id'])['receipt']), json.loads(receipt))
         self.assertEqual(self.original, {p: mod.digest(p) for p in self.original})
+
+    def test_retry_legacy_receipt_remains_delivered_and_unchanged(self):
+        _, ticket, _ = self.claimed()
+        self.native(ticket)
+        self.p.reconcile()
+        report = self.final(ticket)
+        before = Path(report['report']).read_bytes()
+        message, = self.p.pending()
+        legacy = 'historical app receipt kept as an opaque note'
+        with self.p.connect() as con:
+            con.execute('UPDATE retry_attempts SET receipt=? WHERE id=?', (legacy, ticket['id']))
+        self.assertEqual(self.p.pending(), [])
+        self.assertTrue(self.p.delivered(message['notificationId'], self.receipt(message))['legacyReceipt'])
+        self.assertEqual(self.p.retry_show(ticket['id'])['receipt'], legacy)
+        self.assertEqual(Path(report['report']).read_bytes(), before)
+
+    def rewrite_final_fixture(self, attempt_id, transform):
+        path = Path(self.p.retry_show(attempt_id)['report'])
+        value = mod.read(path)
+        transform(value)
+        mod.write(path, value)
+        with self.p.connect() as con:
+            con.execute('UPDATE retry_attempts SET report_sha=? WHERE id=?', (mod.digest(path), attempt_id))
+        return path
+
+    def test_retry_stale_eligibility_requires_review_and_cannot_be_acknowledged(self):
+        order, ticket, _ = self.claimed()
+        self.native(ticket, checks=[{'name': 'subject-response', 'result': 'not_run'}])
+        self.p.reconcile()
+        self.assertEqual(self.final(ticket)['eligibility'], 'suppressed')
+
+        def old_projection(report):
+            report['eligibility'] = 'eligible'
+            report['testResult']['testingStarted'] = True
+
+        path = self.rewrite_final_fixture(ticket['id'], old_projection)
+        message = {'notificationId': f"retry:{ticket['id']}:origin", 'threadId': order['sourceThreadId'],
+                   'reportSha256': mod.digest(path)}
+        self.assertEqual(self.p.pending(), [])
+        board, = self.p.retry_board()
+        self.assertEqual(board['notificationEligibility'], 'review_required')
+        self.assertIsNone(board['testOutcome'])
+        self.assertIn('factual test start', board['note'])
+        with self.assertRaisesRegex(ValueError, 'factual test start'):
+            self.p.delivered(message['notificationId'], self.receipt(message))
+        self.assertIsNone(self.p.retry_show(ticket['id'])['receipt'])
+        self.assertEqual(mod.read(path)['eligibility'], 'eligible')
+
+    def test_retry_rehashed_wrong_report_origin_is_an_integrity_error(self):
+        _, ticket, _ = self.claimed()
+        self.native(ticket)
+        self.p.reconcile()
+        self.final(ticket)
+        message, = self.p.pending()
+        path = self.rewrite_final_fixture(ticket['id'], lambda report: report.update(sourceThreadId='other-origin'))
+        wrong_target = {**message, 'threadId': 'other-origin', 'reportSha256': mod.digest(path)}
+        with self.assertRaisesRegex(ValueError, 'origin mismatch'):
+            self.p.pending()
+        with self.assertRaisesRegex(ValueError, 'origin mismatch'):
+            self.p.delivered(message['notificationId'], self.receipt(wrong_target))
+        self.assertIsNone(self.p.retry_show(ticket['id'])['receipt'])
 
     def test_retry_pretest_abort_suppresses_origin_and_cannot_be_delivered(self):
         order, ticket, plan = self.claimed()

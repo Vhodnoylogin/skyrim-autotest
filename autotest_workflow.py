@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+import delivery_receipt
+
 
 def api():
     import polygon
@@ -34,13 +36,15 @@ class AutotestWorkflow:
             return []
         registered = con.execute('SELECT * FROM final_reports WHERE id=?', (decision['report_id'],)).fetchone()
         report = self.verify_final_report(con, registered)
-        entry = next(e for e in report['orders'] if e['orderId'] == row['id'])
-        order, packet = self.verify_packet(row)
-        result = entry['testResult']
         if report.get('collectionFinished') is not True or row['status'] not in ('recorded', 'blocked', 'delivered'):
             raise ValueError('Autotest must finish collection and final report first')
-        if result.get('testingStarted') is not True:
+        if decision['eligibility'] != 'eligible':
             return []
+        try:
+            order, packet, entry = self.verified_delivery_entry(row, registered, report)
+        except m.DeliveryReviewRequired:
+            return []
+        result = entry['testResult']
         # Hashes prove bytes, not semantic classification. Only pinned technical facts route repair.
         path = self.evidence_dir(row['id']) / 'self-checks.json'
         findings = m.read(path).get('findings', []) if any(
@@ -103,29 +107,21 @@ class AutotestWorkflow:
         if len(parts) != 3 or parts[0] != 'autotest' or parts[2] not in ('origin', 'tooling'):
             raise ValueError('Invalid autotest notification id')
         job, recipient = parts[1:]
-        if not isinstance(receipt, str) or not receipt.strip():
-            raise ValueError('Structured exact-target app receipt required')
-        try:
-            evidence = json.loads(receipt)
-        except ValueError as error:
-            raise ValueError('Structured exact-target app receipt required') from error
         with self.connect() as con:
             con.execute('BEGIN IMMEDIATE')
             row = con.execute('SELECT * FROM jobs WHERE id=?', (job,)).fetchone()
             message = next((e for e in self.autotest_messages(con, row) if e['recipient'] == recipient), None) if row else None
             if not message:
                 raise ValueError('No finalized autotest notification for this target')
-            if (not isinstance(evidence, dict) or not isinstance(evidence.get('messageId'), str) or not evidence['messageId'].strip()
-                    or any(evidence.get(k) != message[k] for k in ('notificationId', 'threadId', 'reportSha256'))):
-                raise ValueError('Autotest receipt must match notification, exact target and report hash')
+            accepted = delivery_receipt.require(receipt, message)
             existing = con.execute('SELECT * FROM autotest_receipts WHERE order_id=? AND recipient=?', (job, recipient)).fetchone()
             if existing:
                 if (existing['thread_id'], existing['report_sha']) != (message['threadId'], message['reportSha256']):
                     raise ValueError('Autotest receipt target/report mismatch')
-                return {'id': notification_id, 'duplicate': True}
+                return {'id': notification_id, **delivery_receipt.repeated(existing['receipt'], accepted)}
             con.execute('INSERT INTO autotest_receipts VALUES(?,?,?,?,?)',
-                        (job, recipient, message['threadId'], message['reportSha256'], receipt))
+                        (job, recipient, message['threadId'], message['reportSha256'], accepted))
             if recipient == 'origin':
-                con.execute("UPDATE jobs SET status='delivered',delivery=? WHERE id=?", (receipt, job))
-            self.event(con, job, 'autotest_' + recipient + '_delivered', receipt)
+                con.execute("UPDATE jobs SET status='delivered',delivery=? WHERE id=?", (accepted, job))
+            self.event(con, job, 'autotest_' + recipient + '_delivered', accepted)
         return {'id': notification_id, 'delivered': True}

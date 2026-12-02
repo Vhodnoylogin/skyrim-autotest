@@ -122,6 +122,8 @@ class AutotestWorkflowTests(unittest.TestCase):
         self.assertEqual(f.p.get('test-1')['status'], 'delivered')
         self.assertEqual(f.p.pending()[0]['notificationId'], tooling['notificationId'])
         self.assertTrue(f.p.delivered(origin['notificationId'], self.receipt(origin))['duplicate'])
+        with self.assertRaisesRegex(ValueError, 'different retained receipt'):
+            f.p.delivered(origin['notificationId'], self.receipt(origin, messageId='another-message'))
         f.p.delivered(tooling['notificationId'], self.receipt(tooling))
         self.assertFalse(f.p.pending())
 

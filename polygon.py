@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import subject_contract
 import exit_evidence
+import delivery_receipt
 from shared_sessions import SharedSessions
 from tooling_retries import ToolingRetries
 from autotest_workflow import AutotestWorkflow
@@ -36,6 +37,10 @@ SAFE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 SHA = re.compile(r"[0-9a-f]{64}")
 READ_KINDS = {"state", "player", "refs", "scene", "vm", "world_observer"}
 CHECK_INTERRUPTION_KINDS = ("tool_execution_failed", "deadline_exceeded", "evidence_unavailable")
+
+
+class DeliveryReviewRequired(ValueError):
+    pass
 
 
 def session_root(explicit=None):
@@ -1114,12 +1119,36 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             raise ValueError("No eligible completed testing report; notification prohibited")
         registered = con.execute("SELECT * FROM final_reports WHERE id=?", (result["report_id"],)).fetchone()
         report = self.verify_final_report(con, registered)
-        order = json.loads(row["request"])
+        order, _, entry = self.verified_delivery_entry(row, registered, report)
         for other in con.execute("SELECT * FROM jobs WHERE status IN ('running','queued')"):
             request = json.loads(other["request"])
             if request["sourceChat"] == order["sourceChat"] and request["sourceThreadId"] == order["sourceThreadId"] and (other["status"] == "running" or request.get("cycle") or con.execute("SELECT id FROM released_orders WHERE id=?", (other["id"],)).fetchone()):
                 raise ValueError("Origin testing work is still pending; notification prohibited")
-        return registered, next(e for e in report["orders"] if e["orderId"] == row["id"])
+        return registered, order, entry
+
+    def verified_delivery_entry(self, row, registered, report):
+        order, packet = self.verify_packet(row)
+        entries = [entry for entry in report['orders'] if entry.get('orderId') == row['id']]
+        if (report.get('id') != registered['id'] or report.get('collectionFinished') is not True
+                or any(report.get(key) != order[key] for key in ('sourceChat', 'sourceThreadId'))
+                or len(entries) != 1 or entries[0].get('packet') != row['packet']
+                or entries[0].get('eligibility') != 'eligible'
+                or entries[0].get('testResult', {}).get('testingStarted') is not True):
+            raise DeliveryReviewRequired('Retained final report does not establish the exact eligible origin')
+        if self.test_projection(order, packet)['testingStarted'] is not True:
+            raise DeliveryReviewRequired('Retained report lacks a verifiable factual test-start checkpoint')
+        return order, packet, entries[0]
+
+    def ordinary_message(self, con, row):
+        registered, order, entry = self.delivery_report(con, row)
+        notification = f"order:{row['id']}:origin"
+        outcome = entry['testResult']['outcome']
+        return {'notificationId': notification, 'orderId': row['id'], 'threadId': order['sourceThreadId'],
+                'sourceChat': order['sourceChat'], 'packet': row['packet'], 'packetSha256': entry['packetSha256'],
+                'report': registered['path'], 'reportSha256': registered['sha256'], 'testOutcome': outcome,
+                'text': f"Skyrim-Polygon order {row['id']}: {outcome}. Completed testing report: {registered['path']}. "
+                        f"Process {notification} with report hash {registered['sha256']} once. "
+                        "Repairs and further testing require the applicable owner authorization."}
 
     def runtime_pins(self, order):
         if order.get("schemaVersion") == 2:
@@ -1765,40 +1794,44 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                     continue
                 # Pending same-origin work suppresses discovery until its completion.
                 try:
-                    registered, entry = self.delivery_report(con, row)
+                    message = self.ordinary_message(con, row)
+                except DeliveryReviewRequired:
+                    continue
                 except ValueError as error:
                     if "still pending" in str(error):
                         continue
                     raise
-                order = json.loads(row["request"])
-                out.append({"orderId": row["id"], "threadId": order["sourceThreadId"],
-                            "sourceChat": order["sourceChat"], "packet": row["packet"], "packetSha256": digest(row["packet"]),
-                            "report": registered["path"], "reportSha256": registered["sha256"],
-                            "testOutcome": entry["testResult"]["outcome"],
-                            "text": f"Skyrim-Polygon order {row['id']}: {entry['testResult']['outcome']}. Completed testing report: {registered['path']}. Read and analyze once. Repairs require the owner's task scope; further testing requires a separate launch authorization or an active bounded full cycle."})
+                out.append(message)
         return out + self.pending_retries() + self.pending_autotests()
 
     def delivered(self, job, receipt):
         if job.startswith("autotest:"):
             return self.autotest_delivered(job, receipt)
-        with self.connect() as con:
-            retry = con.execute("SELECT id FROM retry_attempts WHERE id=?", (job,)).fetchone()
-        if retry:
-            return self.retry_delivered(job, receipt)
-        if not isinstance(receipt, str) or not receipt.strip():
-            raise ValueError("Verified delivery receipt required")
+        if ':' in job:
+            kind, key, *recipient = job.split(':')
+            if kind not in ('order', 'retry') or not SAFE_ID.fullmatch(key) or recipient != ['origin']:
+                raise ValueError('Invalid origin notification ID')
+            if kind == 'retry':
+                return self.retry_delivered(key, receipt)
+            job = key
+        else:
+            with self.connect() as con:
+                retry = con.execute("SELECT id FROM retry_attempts WHERE id=?", (job,)).fetchone()
+            if retry:
+                return self.retry_delivered(job, receipt)
         with self.connect() as con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
             if not row or row["status"] not in ("recorded", "blocked", "delivered"):
                 raise ValueError("No result to deliver")
-            if row["status"] == "delivered":
-                return {"id": job, "duplicate": True}
             if self.autotest_approval(con, job):
                 raise ValueError("Use the autotest notificationId and structured exact-target receipt")
-            self.delivery_report(con, row)
-            con.execute("UPDATE jobs SET status='delivered',delivery=? WHERE id=?", (receipt, job))
-            self.event(con, job, "delivered", receipt)
+            if row['status'] == 'delivered':
+                return {'id': job, **delivery_receipt.repeated(row['delivery'], receipt)}
+            message = self.ordinary_message(con, row)
+            accepted = delivery_receipt.require(receipt, message)
+            con.execute("UPDATE jobs SET status='delivered',delivery=? WHERE id=?", (accepted, job))
+            self.event(con, job, "delivered", accepted)
         return {"id": job, "status": "delivered"}
 
     def board(self):
@@ -1827,6 +1860,14 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                 if decision:
                     registered = con.execute("SELECT * FROM final_reports WHERE id=?", (decision["report_id"],)).fetchone()
                     report = self.verify_final_report(con, registered)
+                    if item['notificationEligibility'] == 'eligible' and row['status'] != 'delivered':
+                        try:
+                            self.verified_delivery_entry(row, registered, report)
+                        except DeliveryReviewRequired as error:
+                            item.update(notificationEligibility='review_required', note=str(error),
+                                        testingLifecycle='awaiting_final_report', finalReport=registered['path'])
+                            result.append(item)
+                            continue
                     entry = next(e for e in report["orders"] if e["orderId"] == row["id"])
                     item["testOutcome"] = entry["testResult"]["outcome"]
                     item["testingLifecycle"] = "completed" if entry["testResult"]["testingStarted"] else "not_started"
@@ -1911,7 +1952,11 @@ def main(argv=None):
     for name in ("show", "assisted-start", "assisted-poll", "assisted-finish", "_execute", "delivered"):
         item = sub.add_parser(name)
         item.add_argument("id")
-        if name in ("assisted-finish", "delivered"):
+        if name == 'delivered':
+            source = item.add_mutually_exclusive_group(required=True)
+            source.add_argument('--receipt-file', type=Path, help='JSON exact-target app receipt')
+            source.add_argument('--note', help='JSON exact-target app receipt passed inline')
+        elif name == 'assisted-finish':
             item.add_argument("--note", required=True)
     server = sub.add_parser("serve")
     server.add_argument("--port", type=int, default=8934)
@@ -1986,7 +2031,9 @@ def main(argv=None):
         elif args.command == "reconcile": result = polygon.reconcile()
         elif args.command == "recover-active": result = polygon.recover_active()
         elif args.command == "outbox": result = polygon.pending()
-        elif args.command == "delivered": result = polygon.delivered(args.id, args.note)
+        elif args.command == "delivered":
+            receipt = args.note if args.receipt_file is None else args.receipt_file.read_text(encoding='utf-8-sig')
+            result = polygon.delivered(args.id, receipt)
         elif args.command == "assisted-start": result = polygon.assisted_start(args.id)
         elif args.command == "assisted-poll": result = polygon.assisted_poll(args.id)
         elif args.command == "assisted-finish":

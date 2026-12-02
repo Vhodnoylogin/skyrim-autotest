@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import polygon as mod
 import test_subject_contract as fixtures
+from test_polygon import app_receipt
 
 
 class SharedSessionTests(unittest.TestCase):
@@ -98,7 +99,7 @@ class SharedSessionTests(unittest.TestCase):
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0]['threadId'], 'thread-0')
         self.assertEqual(pending[0]['testOutcome'], 'tested_successfully')
-        self.p.delivered(orders[0]['id'], 'verified app receipt thread-0')
+        self.p.delivered(pending[0]['notificationId'], app_receipt(pending[0]))
         self.assertEqual(self.p.get(orders[1]['id'])['status'], 'recorded')
         self.finalize(orders[1])
         self.assertEqual(self.p.pending()[0]['threadId'], 'thread-1')

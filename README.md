@@ -93,7 +93,7 @@ python <repository>/polygon.py --root <SESSION-ROOT> reconcile
 python <repository>/polygon.py --root <SESSION-ROOT> recover-active
 python <repository>/polygon.py --root <SESSION-ROOT> report-ready <final-report-request.json>
 python <repository>/polygon.py --root <SESSION-ROOT> outbox
-python <repository>/polygon.py --root <SESSION-ROOT> delivered <order-id> --note "verified app delivery receipt"
+python <repository>/polygon.py --root <SESSION-ROOT> delivered <notification-id> --receipt-file <app-receipt.json>
 python <repository>/polygon.py --root <SESSION-ROOT> serve --port 8934
 ```
 
@@ -333,8 +333,10 @@ the owner control launch authorization and the shared installation/game slot.
 A scenario-only correction retains the actual mod version/build and installed pins.
 A new manual order waits for owner release; automated launch continuation requires
 the separately owner-started active bounded full-cycle contract.
-Mark `delivered` only after a successful app tool receipt identifying the exact
-target/order; retain that receipt in the note. The same eligibility gate applies to any ledger result/error; no preparatory or
+Use the exact `notificationId` from `outbox` and record the four-field receipt
+after verifying the app delivered that message to the specified thread. See
+[the delivery contract](docs/test-results.md#complete-restore-collect-finalize-then-send).
+The same eligibility gate applies to any ledger result/error; no preparatory or
 suppressed-result ledger message may wake an origin. Retain only eligible final
 report references for durable delivery.
 An offline app leaves the outbox pending; never invent a delivery receipt. Delivery
@@ -346,12 +348,13 @@ packet for any other terminal row, or invalid existing evidence even without an
 eligible report, stops `outbox` with its order id and a review/reconciliation diagnostic.
 Use the same `polygon.py --root <SESSION-ROOT> outbox` command; never delete historical
 rows or mark them delivered to unblock discovery. Delivery
-is at least once: if a crash occurs after send but before receipt marking, the
-same order id lets the receiver deduplicate. The outbox includes packetSha256;
-consumers record order id/hash before analysis or changes. A duplicate must not
+can be attempted more than once if the worker stops after the app send and before
+recording the receipt. Consumers deduplicate by `notificationId` and
+`reportSha256` before analysis or changes. The outbox also includes the packet hash. A duplicate must not
 trigger another iteration. A changed hash for a processed id requires provenance
-review. Routing verifies the packet origin against the immutable order, and a
-mismatch refuses delivery. Repeated delivered commands preserve the first receipt.
+review. Routing checks the packet, final report and immutable order against the
+exact origin. An identical receipt can be submitted again. A conflicting
+receipt is refused and the first retained receipt remains authoritative.
 Chat consumers analyze only their own returned packet, not other chats' journals.
 
 ## Verification

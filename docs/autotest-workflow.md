@@ -79,11 +79,12 @@ Deduplicate notification ID/report hash and common native failures before repair
 
 Each item carries notificationId `autotest:<order-id>:origin` or
 `autotest:<order-id>:tooling`, exact threadId, action and report hash. Send its
-generated text once to that target, then call `delivered` with notificationId
-and a JSON receipt string containing notificationId, threadId, reportSha256 and
-messageId from the actual successful app response. Do not invent receipts.
+generated text once to that target, then call `delivered <notificationId>
+--receipt-file <app-receipt.json>` with the four-field receipt from the
+[common delivery contract](test-results.md#complete-restore-collect-finalize-then-send).
 One recipient's acknowledgment cannot suppress the other's. Discovery and receipt
-commands reverify raw/final evidence; replay preserves the original receipt.
+commands reverify raw and final evidence. An identical replay preserves the
+original receipt and a conflicting message ID is refused.
 No app messages are sent merely to deploy these instructions.
 
 On success the mod chat checks required assertions, complete requested evidence

@@ -1,4 +1,5 @@
 """Queue ownership, immutable inputs, delivery and assisted boundaries."""
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import io
 import json
@@ -13,6 +14,11 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("polygon", Path(__file__).with_name("polygon.py"))
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
+
+
+def app_receipt(message, **changes):
+    return json.dumps({'messageId': 'fixture-app-message', **{key: message[key] for key in
+                      ('notificationId', 'threadId', 'reportSha256')}, **changes})
 
 
 class Tests(unittest.TestCase):
@@ -525,7 +531,8 @@ class Tests(unittest.TestCase):
         self.assertIsNotNone(self.p.claim())
         self.finish_cycle_fixture("test-1", "run-1")
         self.ready("test-1")
-        self.p.delivered("test-1", "App receipt for thread-1/test-1")
+        message, = self.p.pending()
+        self.p.delivered(message['notificationId'], app_receipt(message))
         packet_path = Path(self.p.get("test-1")["packet"])
         decision = self.root / "analysis.json"
         mod.write(decision, {"cycleId": "cycle-1", "previousOrderId": "test-1", "previousPacketSha256": mod.digest(packet_path),
@@ -558,8 +565,8 @@ class Tests(unittest.TestCase):
                          "grantSha256": grant["grantSha256"]})
         return self.p.acknowledge_slot(slot, path)
 
-    def observed(self):
-        path = self.p.evidence_dir("test-1") / "observations.jsonl"
+    def observed(self, job='test-1'):
+        path = self.p.evidence_dir(job) / 'observations.jsonl'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"observations": [{"query": self.order["observations"][0], "response": {"state": "fixture"}}]}) + "\n")
 
@@ -884,11 +891,96 @@ class Tests(unittest.TestCase):
         packet["sourceThreadId"] = "thread-1"
         mod.write(path, packet)
         self.ready("test-1")
-        self.assertEqual(self.p.pending()[0]["packetSha256"], mod.digest(path))
-        with self.assertRaises(ValueError): self.p.delivered("test-1", " ")
-        self.p.delivered("test-1", "First verified receipt")
-        self.assertTrue(self.p.delivered("test-1", "Repeated receipt")["duplicate"])
-        self.assertEqual(self.p.get("test-1")["delivery"], "First verified receipt")
+        message, = self.p.pending()
+        self.assertEqual(message['packetSha256'], mod.digest(path))
+        self.assertEqual(message['notificationId'], 'order:test-1:origin')
+        self.assertIn(message['reportSha256'], message['text'])
+        for bad in ('free text', app_receipt(message, threadId='another-thread'),
+                    app_receipt(message, reportSha256='0' * 64), app_receipt(message, notificationId='retry:test-1:origin'),
+                    app_receipt(message, messageId=''), app_receipt(message)[:-1] + ',"messageId":"duplicate"}'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, '(Structured|Receipt must match)'):
+                self.p.delivered(message['notificationId'], bad)
+            self.assertIsNone(self.p.get('test-1')['delivery'])
+
+        original = app_receipt(message)
+        self.p.delivered(message['notificationId'], original)
+        self.assertTrue(self.p.delivered('test-1', '   ' + original)['duplicate'])
+        with self.assertRaisesRegex(ValueError, 'different retained receipt'):
+            self.p.delivered(message['notificationId'], app_receipt(message, messageId='another-message'))
+        self.assertEqual(json.loads(self.p.get('test-1')['delivery']), json.loads(original))
+
+    def test_history_with_opaque_delivery_is_preserved(self):
+        self.submit()
+        with self.p.connect() as con:
+            con.execute("UPDATE jobs SET status='delivered',delivery='Historical app note' WHERE id='test-1'")
+        self.assertEqual(self.p.pending(), [])
+        self.assertEqual(self.p.delivered('order:test-1:origin', 'legacy caller'),
+                         {'id': 'test-1', 'duplicate': True, 'legacyReceipt': True})
+        self.assertEqual(self.p.get('test-1')['delivery'], 'Historical app note')
+
+    def test_final_report_cannot_redirect_verified_order(self):
+        self.submit()
+        self.p.assisted_start('test-1')
+        self.observed()
+        self.p.finish('test-1', 'collected', 'Offline collection')
+        report_info = self.ready('test-1')
+        message, = self.p.pending()
+        report = mod.read(report_info['report'])
+        report['sourceThreadId'] = 'foreign-thread'
+        mod.write(report_info['report'], report)
+        with self.p.connect() as con:
+            con.execute('UPDATE final_reports SET sha256=? WHERE id=?',
+                        (mod.digest(report_info['report']), report_info['id']))
+        self.assertFalse(self.p.pending())
+        with self.assertRaisesRegex(ValueError, 'does not establish the exact eligible origin'):
+            self.p.delivered(message['notificationId'], app_receipt(message))
+        self.assertIsNone(self.p.get('test-1')['delivery'])
+
+    def test_distinct_concurrent_receipts_preserve_one_app_message(self):
+        self.submit()
+        self.p.assisted_start('test-1')
+        self.observed()
+        self.p.finish('test-1', 'collected', 'Offline collection')
+        self.ready('test-1')
+        message, = self.p.pending()
+
+        def acknowledge(message_id):
+            try:
+                self.p.delivered(message['notificationId'], app_receipt(message, messageId=message_id))
+            except ValueError as error:
+                self.assertIn('different retained receipt', str(error))
+                return None
+            return message_id
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            active = list(workers.map(acknowledge, ['first-app-message', 'second-app-message']))
+        retained, = [message_id for message_id in active if message_id is not None]
+        self.assertEqual(json.loads(self.p.get('test-1')['delivery'])['messageId'], retained)
+
+    def test_stale_eligibility_does_not_block_an_unrelated_ready_report(self):
+        assisted_order = dict(self.order)
+        self.final_fixture([{'name': 'subject-check', 'result': 'not_run'}])
+        projection = self.p.test_projection
+        with patch.object(self.p, 'test_projection', side_effect=lambda *args: {**projection(*args), 'testingStarted': True}):
+            self.ready('final-fixture')
+        retained = next(row for row in self.p.board() if row['id'] == 'final-fixture')
+        self.assertEqual(retained['notificationEligibility'], 'review_required')
+        self.assertIsNone(retained['testOutcome'])
+        retained_file = Path(retained['finalReport'])
+        old_bytes = retained_file.read_bytes()
+
+        self.order = dict(assisted_order, id='other-order', sourceChat='other-chat', sourceThreadId='other-thread')
+        self.submit()
+        self.p.assisted_start('other-order')
+        self.observed('other-order')
+        self.p.finish('other-order', 'collected', 'Offline collection')
+        self.ready('other-order')
+        message, = self.p.pending()
+        self.assertEqual(message['notificationId'], 'order:other-order:origin')
+        with self.assertRaisesRegex(ValueError, 'factual test-start checkpoint'):
+            self.p.delivered('order:final-fixture:origin', app_receipt(message))
+        self.assertIsNone(self.p.get('final-fixture')['delivery'])
+        self.assertEqual(retained_file.read_bytes(), old_bytes)
 
     def test_duplicate_is_idempotent_changed_order_rejected(self):
         self.submit()
@@ -943,8 +1035,14 @@ class Tests(unittest.TestCase):
         self.assertIsNone(packet["restored"])
         self.assertEqual(self.p.pending(), [])
         self.ready("test-1")
-        self.assertEqual(self.p.pending()[0]["threadId"], "thread-1")
-        self.p.delivered("test-1", "App tool returned success")
+        message, = self.p.pending()
+        self.assertEqual(message['threadId'], 'thread-1')
+        receipt = self.root / 'app-receipt.json'
+        receipt.write_text(app_receipt(message), encoding='utf-8')
+        with patch('sys.stdout', new_callable=io.StringIO) as out:
+            self.assertEqual(mod.main(['--root', str(self.root), 'delivered', message['notificationId'],
+                                       '--receipt-file', str(receipt)]), 0)
+            self.assertEqual(json.loads(out.getvalue())['status'], 'delivered')
         self.assertFalse(self.p.pending())
 
     def test_unfinished_run_retains_active_barrier(self):

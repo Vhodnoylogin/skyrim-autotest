@@ -1,5 +1,6 @@
 """Tooling-only continuation tickets, separate from immutable subject orders."""
 from __future__ import annotations
+from contextlib import nullcontext
 import copy
 import json
 from pathlib import Path
@@ -7,10 +8,16 @@ import subprocess
 import sys
 import time
 
+from delivery_receipt import repeated, require
+
 
 def api():
     import polygon
     return polygon
+
+
+class RetryDeliveryUnavailable(ValueError):
+    """A retained retry report lacks the evidence required for current delivery."""
 
 
 class ToolingRetries:
@@ -389,14 +396,28 @@ class ToolingRetries:
             self.finish_retry(row['id'], reason='Interrupted before a recorded retry game session')
         return {'reconciled': recovered}
 
-    def retry_notification_ready(self, order):
-        with self.connect() as con:
+    def retry_notification_ready(self, order, *, connection=None):
+        with (self.connect() if connection is None else nullcontext(connection)) as con:
             for row in con.execute("SELECT * FROM jobs WHERE status IN ('running','queued','session_waiting')"):
                 other = json.loads(row['request'])
                 if ((other['sourceChat'], other['sourceThreadId']) == (order['sourceChat'], order['sourceThreadId'])
                     and (row['status'] in ('running','session_waiting') or other.get('cycle') or
                          con.execute('SELECT id FROM released_orders WHERE id=?', (row['id'],)).fetchone())):
                     raise ValueError('Origin testing work is still pending; retry notification deferred')
+
+    @staticmethod
+    def require_retry_completion(attempt_id, packet):
+        m = api()
+        run = packet.get('runDirectory')
+        if not run or packet.get('restored') is not True:
+            raise RetryDeliveryUnavailable('Retry completion and restoration required')
+        state_path = Path(run) / 'state.json'
+        if state_path.resolve() not in {Path(entry['path']).resolve() for entry in packet['files']}:
+            raise ValueError('Retry completion requires the pinned original state')
+        state = m.read(state_path)
+        if (state.get('order', {}).get('id') != attempt_id or state.get('done') is not True
+                or state.get('restored') is not True or state.get('restoreErrors')):
+            raise RetryDeliveryUnavailable('Retry completion and restoration required')
 
     def retry_report_ready(self, path):
         m = api()
@@ -416,11 +437,8 @@ class ToolingRetries:
         order = self.retry_order(row)
         self.retry_notification_ready(order)
         packet = self.verify_retry_packet(row)
-        run = packet.get('runDirectory')
-        if run:
-            state = m.read(Path(run) / 'state.json')
-            if state.get('order', {}).get('id') != row['id'] or state.get('done') is not True or state.get('restored') is not True or state.get('restoreErrors'):
-                raise ValueError('Retry completion and restoration required')
+        if packet.get('runDirectory'):
+            self.require_retry_completion(row['id'], packet)
         projection = self.test_projection(order, packet)
         self_checks = self.local / 'retry-attempts' / row['id'] / 'self-checks.json'
         if self_checks.is_file() and m.read(self_checks).get('findings') and projection['testingStarted']:
@@ -457,48 +475,77 @@ class ToolingRetries:
             con.execute('UPDATE retry_attempts SET report=?,report_request=?,report_sha=? WHERE id=?', (str(target), canonical, m.digest(target), row['id']))
         return {'id': request['id'], 'report': str(target), 'eligibility': report['eligibility']}
 
-    def verify_retry_report(self, row):
+    def verify_retry_report(self, row, *, packet=None):
         m = api()
         if not row['report'] or m.digest(row['report']) != row['report_sha']:
             raise ValueError('Retry final report hash mismatch')
         report = m.read(row['report'])
-        self.verify_retry_packet(row)
-        if report['packetSha256'] != m.digest(row['packet']):
+        if packet is None:
+            packet = self.verify_retry_packet(row)
+        if not isinstance(report, dict) or report.get('packetSha256') != m.digest(row['packet']):
             raise ValueError('Retry final packet hash mismatch')
+        if (report.get('packet') != row['packet'] or any(report.get(key) != packet[key] for key in
+                ('attemptId', 'orderId', 'sourceChat', 'sourceThreadId'))):
+            raise ValueError('Retry final report attempt, packet or origin mismatch')
         return report
 
+    def require_retry_delivery(self, row, report, packet):
+        result = report.get('testResult')
+        if (row['status'] not in ('recorded', 'blocked') or report.get('collectionFinished') is not True
+                or not isinstance(result, dict) or result.get('testingStarted') is not True):
+            raise RetryDeliveryUnavailable('Retry final report lacks eligible completion evidence')
+        self.require_retry_completion(row['id'], packet)
+        if not self.test_projection(self.retry_order(row), packet)['testingStarted']:
+            raise RetryDeliveryUnavailable('Retry factual test start is unverified under the current evidence rules')
+
+    def retry_message(self, row):
+        packet = self.verify_retry_packet(row)
+        report = self.verify_retry_report(row, packet=packet)
+        if report.get('eligibility') != 'eligible':
+            return None
+        self.require_retry_delivery(row, report, packet)
+        result = report['testResult']
+        notification_id = f"retry:{row['id']}:origin"
+        return {'notificationId': notification_id, 'orderId': row['order_id'], 'attemptId': row['id'],
+                'threadId': packet['sourceThreadId'], 'sourceChat': packet['sourceChat'],
+                'packet': row['packet'], 'packetSha256': report['packetSha256'], 'report': row['report'],
+                'reportSha256': row['report_sha'], 'testOutcome': result['outcome'],
+                'text': (f"Skyrim-Polygon order {row['order_id']}, attempt {row['id']}: {result['outcome']}. "
+                         f"Completed report: {row['report']}. Process {notification_id} and its report hash once. "
+                         'Original order and prior evidence remain unchanged.')}
+
     def pending_retries(self):
-        m = api()
         with self.connect() as con:
             rows = con.execute("SELECT * FROM retry_attempts WHERE report IS NOT NULL AND receipt IS NULL ORDER BY created,id").fetchall()
         result = []
         for row in rows:
-            report = self.verify_retry_report(row)
-            if report['eligibility'] != 'eligible':
+            try:
+                message = self.retry_message(row)
+            except RetryDeliveryUnavailable:
+                continue
+            if message is None:
                 continue
             try:
                 self.retry_notification_ready(self.retry_order(row))
             except ValueError:
                 continue
-            result.append({'orderId': row['order_id'], 'attemptId': row['id'], 'threadId': report['sourceThreadId'],
-                           'sourceChat': report['sourceChat'], 'packet': row['packet'], 'packetSha256': report['packetSha256'],
-                           'report': row['report'], 'reportSha256': row['report_sha'], 'testOutcome': report['testResult']['outcome'],
-                           'text': f"Skyrim-Polygon order {row['order_id']}, attempt {row['id']}: {report['testResult']['outcome']}. Completed report: {row['report']}. Analyze this attempt once; original order and prior evidence remain unchanged."})
+            result.append(message)
         return result
 
     def retry_delivered(self, attempt_id, receipt):
-        if not isinstance(receipt, str) or not receipt.strip():
-            raise ValueError('Exact-origin verified app receipt required')
         with self.connect() as con:
             con.execute('BEGIN IMMEDIATE')
             row = con.execute('SELECT * FROM retry_attempts WHERE id=?', (attempt_id,)).fetchone()
+            if not row:
+                raise ValueError('Unknown tooling retry attempt')
             if row['receipt']:
-                return {'id': attempt_id, 'duplicate': True}
-            report = self.verify_retry_report(row)
-            self.retry_notification_ready(self.retry_order(row))
-            if report['eligibility'] != 'eligible':
+                return {'id': attempt_id, **repeated(row['receipt'], receipt)}
+            message = self.retry_message(row)
+            if message is None:
                 raise ValueError('Pre-subject retry abort cannot notify an origin')
-            con.execute('UPDATE retry_attempts SET receipt=? WHERE id=?', (receipt, attempt_id))
+            self.retry_notification_ready(self.retry_order(row), connection=con)
+            canonical = require(receipt, message)
+            con.execute('UPDATE retry_attempts SET receipt=? WHERE id=?', (canonical, attempt_id))
         return {'id': attempt_id, 'delivered': True}
 
     def retry_board(self):
@@ -507,19 +554,30 @@ class ToolingRetries:
         result = []
         for row in rows:
             order = self.retry_order(row)
-            report = self.verify_retry_report(row) if row['report'] else None
-            projection = report['testResult'] if report else None
             ticket = json.loads(row['request'])
-            accounting = self.verify_retry_packet(row).get('launchAccounting') if row['packet'] and ticket.get('kind') == 'post-start-tooling' else None
+            has_accounting = row['packet'] and ticket.get('kind') == 'post-start-tooling'
+            packet = self.verify_retry_packet(row) if row['report'] or has_accounting else None
+            report = self.verify_retry_report(row, packet=packet) if row['report'] else None
+            projection = report['testResult'] if report else None
+            accounting = packet.get('launchAccounting') if packet else None
+            eligibility = report.get('eligibility') if report else None
+            note = 'Tooling-only continuation; original evidence retained'
+            lifecycle = 'completed' if projection and projection['testingStarted'] else 'not_started'
+            if eligibility == 'eligible' and row['receipt'] is None:
+                try:
+                    self.require_retry_delivery(row, report, packet)
+                except RetryDeliveryUnavailable as error:
+                    eligibility, note = 'review_required', str(error)
+                    lifecycle, projection = 'awaiting_final_report', None
             result.append({'id': row['id'], 'subjectOrderId': order['id'], 'attemptKind': 'post_start_tooling' if ticket.get('kind') == 'post-start-tooling' else 'tooling_retry',
                            'restartMode': ticket.get('restartMode'), 'launchAccounting': accounting,
                            'subject': order['subject'], 'mode': 'automatic', 'workflow': 'standard',
                            'origin': order['sourceChat'], 'status': 'delivered' if row['receipt'] else row['status'],
-                           'submitted': row['created'], 'note': 'Tooling-only continuation; original evidence retained',
+                           'submitted': row['created'], 'note': note,
                            'packet': row['packet'], 'delivery': row['receipt'], 'awaitingOwnerStart': False,
-                           'testingLifecycle': 'completed' if projection and projection['testingStarted'] else 'not_started',
+                           'testingLifecycle': lifecycle,
                            'testOutcome': projection['outcome'] if projection else None,
                            'coverage': projection['coverage'] if projection else None,
                            'auxiliaryCoverage': projection.get('auxiliaryCoverage') if projection else None,
-                           'notificationEligibility': report['eligibility'] if report else None})
+                           'notificationEligibility': eligibility})
         return result
