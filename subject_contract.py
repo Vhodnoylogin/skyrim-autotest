@@ -42,17 +42,16 @@ def validate(plan):
         raise ValueError("Subject plan needs polygon-actions/1, fixture and steps only")
     fixture = plan["fixture"]
     if not isinstance(fixture, dict) or not fixture or set(fixture) - {"cell", "save", "startMode"}:
-        raise ValueError("Declare subject fixture cell or pinned save")
-    if "cell" in fixture and not re.fullmatch(r"[A-Za-z0-9_]+", fixture["cell"]):
+        raise ValueError("Declare a subject fixture cell, pinned save, or explicit New Game")
+    if "cell" in fixture and (not isinstance(fixture["cell"], str)
+                              or not re.fullmatch(r"[A-Za-z0-9_]+", fixture["cell"])):
         raise ValueError("Fixture cell needs a safe editor id")
     if "save" in fixture:
         save = fixture["save"]
         if not isinstance(save, dict) or set(save) != {"saveStem", "essSha256", "skseSha256"} or not re.fullmatch(r"[A-Za-z0-9_-]+", save.get("saveStem", "")) or any(not re.fullmatch(r"[0-9a-f]{64}", save.get(k, "")) for k in ("essSha256", "skseSha256")):
             raise ValueError("Save fixture needs its identity and ESS/SKSE pins")
-    if not (fixture.get("cell") or fixture.get("save")):
-        raise ValueError("Fixture requires cell or save")
-    if "startMode" in fixture and (fixture["startMode"] != "new-game" or "save" in fixture or not fixture.get("cell")):
-        raise ValueError("New-game fixture requires cell and no save")
+    if "startMode" in fixture and (fixture["startMode"] != "new-game" or "save" in fixture):
+        raise ValueError('Explicit New Game requires startMode:"new-game" without a pinned save')
     steps = plan["steps"]
     if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_SUBJECT_STEPS:
         raise ValueError(f"Subject plan needs 1..{MAX_SUBJECT_STEPS} bounded steps")

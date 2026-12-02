@@ -76,8 +76,11 @@ Steps need unique names, finite timeouts up to180seconds and assertions, or expl
 non-polling `observe:true`. At least one assertion is required. Only read operations
 may poll. Assertions use `field` and exactly one of equals/contains/min/max/exists.
 The origin's semantic field becomes a backend response path through the adapter.
-Check names remain identical in executor evidence. Fixture is a safe `cell` and/or
-`save:{saveStem,essSha256,skseSha256}`; `startMode:"new-game"` requires cell/no save.
+Check names remain identical in executor evidence. The fixture can declare a
+safe `cell`, a pinned `save:{saveStem,essSha256,skseSha256}`, or both.
+`{"startMode":"new-game"}` selects the game's own starting world. An explicit
+New Game can also have a destination `cell` and cannot use a pinned save.
+The selected executor must support the requested startup mode.
 The executor's common startup/gameplay-readiness gate precedes subject actions.
 
 ## Polygon-owned platform qualification

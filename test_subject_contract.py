@@ -76,6 +76,28 @@ class SeparationTests(unittest.TestCase):
             con.execute("UPDATE jobs SET status='running' WHERE id=?", (order["id"],))
         return order
 
+    def test_new_game_fixture_without_a_cell_is_retained_without_a_transfer_target(self):
+        fixture = {"startMode": "new-game"}
+        self.order["subjectPlan"]["fixture"] = fixture
+        order = self.claimed()
+        plan = self.p.prepare_platform(order)
+        self.assertEqual(order["subjectPlan"]["fixture"], fixture)
+        self.assertEqual(plan["scenario"]["startMode"], "new-game")
+        self.assertNotIn("cell", plan["scenario"])
+        self.assertNotIn("fixture", plan["scenario"])
+        self.assertEqual(plan["scenario"]["steps"][0]["assert"], [{"path": "playerLoaded", "equals": True}])
+
+    def test_initial_world_declaration_rejects_empty_invalid_and_conflicting_fixtures(self):
+        pinned = {"saveStem": "Test", "essSha256": "a" * 64, "skseSha256": "b" * 64}
+        plan = self.order["subjectPlan"]
+        for fixture in ({}, {"startMode": "resume"}, {"startMode": "new-game", "save": pinned},
+                        {"startMode": "new-game", "cell": None}):
+            with self.subTest(fixture=fixture), self.assertRaises(ValueError):
+                contract.validate({**plan, "fixture": fixture})
+        for fixture in ({"save": pinned}, {"startMode": "new-game", "cell": "QASmoke"}):
+            with self.subTest(fixture=fixture):
+                contract.validate({**plan, "fixture": fixture})
+
     def test_untouched_withdrawal_does_not_require_a_platform_or_create_a_hold(self):
         self.submit()
         self.p.hold_pipeline('retained-hold', 'Requires separate review')
