@@ -56,6 +56,11 @@ struct ExamplePlayer : autotest::observation::VRInitialWorld {
     }
 };
 
+bool ExactSEThreadRuntime(REL::Version loader, bool editor, bool vr, REL::Version executable) noexcept
+{
+    return !editor && !vr && loader == SKSE::RUNTIME_SSE_1_7_104 && executable == SKSE::RUNTIME_SSE_1_7_104;
+}
+
 autotest::observation::Provider<ExamplePlayer> provider;
 
 void OnMessage(SKSE::MessagingInterface::Message* message)
@@ -66,7 +71,13 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
 
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
-    if (!provider.Initialize(load)) {
+    if (!load) {
+        return false;
+    }
+    const auto loader = load->RuntimeVersion();
+    const bool anchorSE = loader == SKSE::RUNTIME_SSE_1_7_104 && !load->IsEditor() &&
+        ExactSEThreadRuntime(loader, false, REL::Module::IsVR(), REL::Module::get().version());
+    if (!provider.Initialize(load, anchorSE)) {
         return false;
     }
     const auto* messaging = SKSE::GetMessagingInterface();

@@ -1,0 +1,71 @@
+{
+  "base": "3997e17387639be4bcdfca6fe18e1cb1d2db500e",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-example-thread-lease-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-example-thread-lease-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-example-thread-lease-interface",
+        "target_id": "autotest-se-example-thread-lease-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-se-example-thread-lease-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-example-thread-lease-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-example-thread-lease-20261204",
+  "implementationPaths": [
+    "docs/owned-snapshot-example.md",
+    "docs/photography-se.md",
+    "native/examples/OwnedSnapshotExample.cpp",
+    "native/observation/OwnedSnapshotProvider.h",
+    "native/observation/SEGameWindow.h",
+    "native/observation/SKSETaskThread.h",
+    "tests/native/owned_snapshot_example.cpp",
+    "tools/check_distribution.py"
+  ],
+  "obligations": [
+    "autotest-se-example-thread-lease-admission"
+  ],
+  "planSha256": "c4f1c59511c4fe6e729f4d0b6bc04b86de0971b77331ff60b18ad0fd1c58efae",
+  "product": "skyrim-autotest",
+  "proofSha256": "08d8892d2acec03928274e742b4d3658d806d9997e7b558563e907c3c575c6f5",
+  "requirements": [
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}

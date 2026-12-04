@@ -15,6 +15,14 @@ loaded player, attached parent cell and unblocked interface. The read-only
 initial epoch carries its cell and observation basis. It cannot authorize
 timed writes or re-arm after a real load notification. Keep your own provider
 kind distinct from existing registrations.
+
+For the matching desktop SE 1.7.104.0 runtime the example retains its
+original SKSE load thread and independently verifies the unique game
+window of that process. The deferred SKSE probe shows delivery. Each
+sample checks the original live thread, the window lease and the native
+world before reading the player. VR continues checking its deferred
+probe thread. A refusal carries the startup, probe and current thread
+identities and the original handle's wait result when applicable.
 The [reused header](../native/observation/OwnedSnapshotProvider.h) keeps the
 bounded task, nonce and native lifecycle checks with the provider. The small
 example supplies just the readout policy used by those checks.
@@ -46,7 +54,7 @@ if (Test-Path "$sdk/lib/commonlibsse-ng/lib/commonlibsse-ng.lib") { throw 'Use t
 foreach ($dir in @('native/examples', 'native/observation', 'tests/native')) {
     New-Item -ItemType Directory -Path "$build/$dir" | Out-Null
 }
-foreach ($file in @('native/examples/OwnedSnapshotExample.cpp', 'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h', 'native/observation/VRInitialWorld.h', 'tests/native/owned_snapshot_example.cpp')) {
+foreach ($file in @('native/examples/OwnedSnapshotExample.cpp', 'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h', 'native/observation/SEGameWindow.h', 'native/observation/VRInitialWorld.h', 'tests/native/owned_snapshot_example.cpp')) {
     Copy-Item -LiteralPath "$autotest/$file" -Destination "$build/$file"
 }
 Copy-Item -LiteralPath "$autotest/tools/native/owned_snapshot_example.xmake.lua" -Destination "$build/xmake.lua"

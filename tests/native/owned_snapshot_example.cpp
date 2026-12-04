@@ -152,6 +152,95 @@ void CheckInitialVR(const SKSE::TaskInterface* queue)
             "ordinary SE or legacy dispatch cannot opt in");
 }
 
+autotest::observation::SEWindowCensus syntheticWindows;
+unsigned windowChecks = 0;
+DWORD windowOwnerProcess = 0;
+
+autotest::observation::SEWindowCensus FakeSEWindows(DWORD process) noexcept
+{
+    ++windowChecks;
+    windowOwnerProcess = process;
+    return syntheticWindows;
+}
+
+void CheckAnchoredSE(const SKSE::TaskInterface* queue)
+{
+    const auto sse = SKSE::RUNTIME_SSE_1_7_104;
+    const auto vr = SKSE::RUNTIME_VR_1_4_15;
+    Require(ExactSEThreadRuntime(sse, false, false, sse) &&
+            !ExactSEThreadRuntime(vr, false, true, vr) && !ExactSEThreadRuntime(sse, true, false, sse) &&
+            !ExactSEThreadRuntime(sse, false, true, sse) && !ExactSEThreadRuntime(sse, false, false, vr),
+            "only the exact matching desktop runtime uses startup authority");
+
+    using Reader = autotest::observation::Provider<SyntheticPlayer>;
+    Reader reader(queue);
+    reader.CaptureStartupThread(true, FakeSEWindows);
+    const auto startup = GetCurrentThreadId();
+    const auto hwnd = reinterpret_cast<HWND>(1);
+    syntheticWindows = {true, 1, hwnd, startup};
+    auto next = NextTask();
+    OnEvent(reader, Message::kDataLoaded);
+    Require(next.wait_for(2s) == std::future_status::ready, "SE deferred probe is queued");
+
+    const auto probe = std::async(std::launch::async, [task = next.get()] {
+        Run(task);
+        return GetCurrentThreadId();
+    }).get();
+    Require(probe != startup, "startup and deferred probe are independently observed");
+    OnEvent(reader, Message::kNewGame);
+    const auto ready = reader.HandleRequest(capabilities);
+    Require(ready["ok"] == true && ready["taskAuthority"]["startupTid"] == startup &&
+            ready["taskAuthority"]["probeTid"] == probe && ready["taskAuthority"]["authorityTid"] == startup &&
+            windowOwnerProcess == GetCurrentProcessId(), "worker queue probe cannot replace the live startup authority");
+
+    const auto request = [&](auto consume) {
+        auto sent = NextTask();
+        auto worker = std::async(std::launch::async, [&] { return reader.HandleRequest(longerSnapshot); });
+        Require(sent.wait_for(2s) == std::future_status::ready, "proved SE listener queued the sample");
+        consume(sent.get());
+        return worker.get();
+    };
+
+    const auto good = request(Run);
+    Require(good["available"] == true && good["taskAuthority"]["currentTid"] == startup &&
+            good["sample"]["requestNonce"] == "0123456789abcdef0123456789abcdef" &&
+            SyntheticPlayer::sampleCount == 1, "real startup thread samples once through the same HWND");
+    const auto wrong = request([](Delegate* task) { std::async(std::launch::async, Run, task).get(); });
+    Require(wrong["error"] == "wrong_task_thread" && wrong["taskAuthority"]["currentTid"] != startup &&
+            wrong["taskAuthority"]["handleWait"] == WAIT_TIMEOUT && SyntheticPlayer::sampleCount == 1,
+            "worker callback is diagnosable and has not accessed the actor");
+
+    const auto changed = request([](Delegate* task) {
+        syntheticWindows.window = reinterpret_cast<HWND>(2);
+        Run(task);
+    });
+    Require(changed["error"] == "game_window_lease_changed" && SyntheticPlayer::sampleCount == 1,
+            "new eligible HWND cannot replace the queued request lease");
+    syntheticWindows = {true, 2, hwnd, startup};
+    Require(reader.HandleRequest(capabilities)["error"] == "task_thread_unavailable",
+            "more than one eligible HWND blocks authority");
+    syntheticWindows = {false, 1, hwnd, startup};
+    Require(reader.HandleRequest(capabilities)["error"] == "task_thread_unavailable",
+            "incomplete census cannot authorize a sample");
+    Require(reader.HandleRequest(longerSnapshot)["error"] == "listener_on_game_thread",
+            "the original thread cannot wait even when its lease is absent");
+    syntheticWindows = {true, 1, hwnd, probe};
+    Require(reader.HandleRequest(capabilities)["error"] == "task_thread_unavailable",
+            "window owner must agree with the original startup thread");
+
+    const auto before = windowChecks;
+    Reader legacy(queue);
+    legacy.CaptureStartupThread(false, FakeSEWindows);
+    next = NextTask();
+    OnEvent(legacy, Message::kDataLoaded);
+    Require(next.wait_for(2s) == std::future_status::ready, "legacy probe queued");
+    Run(next.get());
+    OnEvent(legacy, Message::kNewGame);
+    Require(legacy.HandleRequest(capabilities)["ok"] == true && windowChecks == before,
+            "legacy authorization never reads the SE window census");
+    SyntheticPlayer::sampleCount = 0;
+}
+
 void TestDispatchBoundaries()
 {
     const SKSE::Impl::SKSETaskInterface inlineProxy{SKSE::TaskInterface::kVersion, QueueInline, nullptr};
@@ -210,6 +299,7 @@ int main()
         auto* queue = reinterpret_cast<const SKSE::TaskInterface*>(&proxy);
         TestDispatchBoundaries();
         CheckInitialVR(queue);
+        CheckAnchoredSE(queue);
         ExampleProvider reader(queue);
         auto queued = NextTask();
         OnEvent(reader, Message::kDataLoaded);
@@ -289,8 +379,13 @@ int main()
         Require(queued.wait_for(2s) == std::future_status::ready, "second snapshot queued");
         auto drifted = std::async(std::launch::async, Run, queued.get());
         drifted.get();
-        Require(worker.get()["error"] == "wrong_task_thread" && SyntheticPlayer::sampleCount == 1,
-                "a dispatch on another thread is denied without sampling or rebinding");
+        const auto refused = worker.get();
+        Require(refused["error"] == "wrong_task_thread" && SyntheticPlayer::sampleCount == 1 &&
+                refused["taskAuthority"]["mode"] == "deferred_probe" &&
+                refused["taskAuthority"]["probeTid"] == GetCurrentThreadId() &&
+                refused["taskAuthority"]["currentTid"] != GetCurrentThreadId() &&
+                refused["taskAuthority"]["handleWait"] == WAIT_TIMEOUT,
+                "legacy dispatch mismatch is diagnosed without sampling or rebinding");
         std::cout << "Passed native parser, identity, lifecycle and task-queue checks with synthetic snapshots.\n";
         return 0;
     } catch (const std::exception& error) {

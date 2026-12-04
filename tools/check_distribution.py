@@ -179,6 +179,7 @@ def main():
            [sys.executable, str(portable/'tools/apply_devbench_136_capture_events.py'), '--help'])
     for source in ('native/examples/OwnedSnapshotExample.cpp', 'native/photography/SEPhotographyObserver.cpp',
                    'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h',
+                   'native/observation/SEGameWindow.h',
                    'native/observation/VRInitialWorld.h',
                    'native/observation/SELocomotionObserver.cpp',
                    'native/observation/VRSaveMappingObserver.cpp', 'tests/native/owned_snapshot_example.cpp',

@@ -50,8 +50,14 @@ public:
         return (world & active) != 0 && (world >> 1) == epoch;
     }
 
-    bool Initialize(const SKSE::LoadInterface* load)
+    void CaptureStartupThread(bool anchoredSE, SKSETaskThread::ReadWindows readWindows = ReadSEGameWindows)
     {
+        taskThread_.CaptureStartup(anchoredSE, readWindows);
+    }
+
+    bool Initialize(const SKSE::LoadInterface* load, bool anchoredSE = false)
+    {
+        CaptureStartupThread(anchoredSE);
         if constexpr (hasVRInitialObservation) {
             const REL::Version vrLoader{1, 4, 15, 1};
             allowInitialVR_ = load && !load->IsEditor() && load->RuntimeVersion() == vrLoader &&
@@ -165,6 +171,7 @@ private:
         std::string operationNonce;
         bool initial;
         std::uint64_t observedWorld;
+        SKSETaskThread::Lease lease;
     };
 
     static bool ValidNonce(std::string_view value)
@@ -201,15 +208,43 @@ private:
         return reply;
     }
 
+    Json TaskEvidence(const SKSETaskThread::Lease& lease) const
+    {
+        const auto observed = taskThread_.Diagnose();
+        Json result = {
+            {"mode", observed.anchoredSE ? "se_startup_and_window" : "deferred_probe"},
+            {"startupTid", observed.startup}, {"submitterTid", observed.submitter},
+            {"probeTid", observed.probe}, {"authorityTid", observed.authority},
+            {"currentTid", observed.current}, {"handleWait", observed.wait}, {"deferred", observed.deferred}
+        };
+        if (observed.anchoredSE) {
+            result["windows"] = {{"complete", lease.windows.complete}, {"candidates", lease.windows.candidates},
+                                 {"hwnd", reinterpret_cast<std::uintptr_t>(lease.windows.window)},
+                                 {"ownerTid", lease.windows.thread}};
+        }
+        return result;
+    }
+
+    Json TaskFailure(std::uint64_t world, const char* error, const SKSETaskThread::Lease& lease = {}) const
+    {
+        auto reply = Failure(world, error);
+        reply["taskAuthority"] = TaskEvidence(lease);
+        return reply;
+    }
+
     Json Capabilities(std::uint64_t world) const
     {
         if ((world & active) == 0) {
             return Failure(world, "world_unavailable");
         }
-        if (!TaskThreadReady()) {
-            return Failure(world, "task_thread_unavailable");
+        const auto lease = taskThread_.Acquire();
+        if (!lease.ready) {
+            return TaskFailure(world, "task_thread_unavailable", lease);
         }
         auto reply = Envelope(world);
+        if (lease.windows.window) {
+            reply["taskAuthority"] = TaskEvidence(lease);
+        }
         reply["actions"] = Json::array({"capabilities", "snapshot"});
         if (const auto latest = world_.load(); latest != world) {
             return Failure(latest, "world_unavailable");
@@ -251,7 +286,13 @@ private:
     {
         const auto world = world_.load();
         if (!IsTaskThread()) {
-            return Failure(world, "wrong_task_thread");
+            return TaskFailure(world, "wrong_task_thread", request.lease);
+        }
+        if (request.lease.windows.window) {
+            const auto current = taskThread_.Acquire();
+            if (!current.ready || current.windows.window != request.lease.windows.window) {
+                return TaskFailure(world, "game_window_lease_changed", current);
+            }
         }
         if (Clock::now() >= request.deadline) {
             return Failure(world, "snapshot_deadline_elapsed");
@@ -285,6 +326,9 @@ private:
             return Failure(world, "snapshot_deadline_elapsed");
         }
         reply["available"] = true;
+        if (request.lease.windows.window) {
+            reply["taskAuthority"] = TaskEvidence(request.lease);
+        }
         reply["sample"] = {
             {"lifecycleEpoch", world >> 1}, {"sequence", ++sequence_},
             {"producerMonotonicNs", std::chrono::duration_cast<std::chrono::nanoseconds>(observed.time_since_epoch()).count()},
@@ -302,14 +346,16 @@ private:
         if (!tasks_) {
             return Failure(world, "skse_tasks_unavailable");
         }
-        if (!TaskThreadReady()) {
-            return Failure(world, "task_thread_unavailable");
+        const auto deadline = Clock::now() + timeout;
+        const auto lease = taskThread_.Acquire();
+        if (taskThread_.BlocksCurrentListener()) {
+            return TaskFailure(world, "listener_on_game_thread", lease);
         }
-        if (IsTaskThread()) {
-            return Failure(world, "listener_on_game_thread");
+        if (!lease.ready) {
+            return TaskFailure(world, "task_thread_unavailable", lease);
         }
-        auto request = std::make_shared<Request>(Request{{}, world, Clock::now() + timeout, std::move(nonce), target,
-                                                        std::move(operationNonce), initial, world});
+        auto request = std::make_shared<Request>(Request{{}, world, deadline, std::move(nonce), target,
+                                                        std::move(operationNonce), initial, world, lease});
         auto future = request->response.get_future();
         {
             std::scoped_lock lock(pendingMutex_);
@@ -332,7 +378,20 @@ private:
         if (latest != request->observedWorld) {
             return Failure(latest, "world_changed_after_snapshot");
         }
-        return future.get();
+        auto reply = future.get();
+        if (request->lease.windows.window && reply.value("ok", false)) {
+            const auto current = taskThread_.Acquire();
+            if (!current.ready || current.windows.window != request->lease.windows.window) {
+                return TaskFailure(latest, "game_window_lease_changed", current);
+            }
+            if (Clock::now() >= deadline) {
+                return Failure(world_.load(), "snapshot_deadline_elapsed");
+            }
+            if (world_.load() != latest) {
+                return Failure(world_.load(), "world_changed_after_snapshot");
+            }
+        }
+        return reply;
     }
 
     void Transition(bool loaded, std::uint32_t event)
