@@ -20,6 +20,7 @@ local function snapshot_target(name, kind, source, direct_pump)
         add_includedirs(path.join(sdk, "include"), "native/examples")
         add_files(path.join(sdk, "include/DevBenchAPI.cpp"), source)
         if direct_pump then
+            add_includedirs("native/observation")
             add_headerfiles("native/observation/SEDirectPump.h", "native/observation/SEDirectPumpImage.h",
                 "native/observation/SEPumpPermit.h")
             add_syslinks("advapi32", "user32")
@@ -30,6 +31,8 @@ end
 snapshot_target("AutotestExampleObserver", "shared", "native/examples/OwnedSnapshotExample.cpp", true)
 snapshot_target("AutotestSELocomotionObserver", "shared", "native/observation/SELocomotionObserver.cpp", true)
 snapshot_target("AutotestSELookObserver", "shared", "native/observation/SELookObserver.cpp", true)
+snapshot_target("AutotestSECameraObserver", "shared", "native/observation/SECameraObserver.cpp", true)
+snapshot_target("se-camera-check", "binary", "tests/native/se_camera_observer.cpp", true)
 snapshot_target("owned-snapshot-check", "binary", "tests/native/owned_snapshot_example.cpp", true)
 snapshot_target("AutotestTimedActionExample", "shared", "native/examples/OwnedTimedActionExample.cpp")
 snapshot_target("owned-timed-action-check", "binary", "tests/native/owned_timed_action_example.cpp")

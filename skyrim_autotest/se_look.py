@@ -30,15 +30,20 @@ _SHA256 = re.compile(r'[a-f0-9]{64}\Z')
 
 
 def policy(value):
-    if (type(value) is not dict or set(value) != {'devbenchSha256', 'observerSha256'}
+    required = {'devbenchSha256', 'observerSha256'}
+    if (type(value) is not dict or not required <= set(value) <= required | {'cameraObserverSha256'}
             or any(type(pin) is not str or not _SHA256.fullmatch(pin) for pin in value.values())):
-        raise ValueError('se_look requires exact DevBench and SE look observer DLL SHA-256 pins')
+        raise ValueError('se_look requires exact DevBench and SE look DLL SHA-256 pins and accepts a camera DLL pin')
     return value
 
 
 def staged_pins(value):
     pins = policy(value)
-    return {'devbench.dll': pins['devbenchSha256'], MODULE.casefold(): pins['observerSha256']}
+    result = {'devbench.dll': pins['devbenchSha256'], MODULE.casefold(): pins['observerSha256']}
+    if 'cameraObserverSha256' in pins:
+        from .se_camera import MODULE as camera_module
+        result[camera_module.casefold()] = pins['cameraObserverSha256']
+    return result
 
 
 def planned(scenario, configuration):

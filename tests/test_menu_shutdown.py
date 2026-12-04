@@ -1,6 +1,7 @@
 """SE menu teardown waits for measured camera motion and the exact cached-reference barrier."""
 from copy import deepcopy
 import math
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -11,11 +12,13 @@ GAME = {'pid': 34136, 'birth': 134408700737306503, 'path': 'SkyrimSE.exe'}
 CELL = '0x00032AE7'
 OTHER_CELL = '0x00032AE8'
 TARGET = '0xFF000857'
-PINS = {'devbenchSha256': 'a' * 64, 'observerSha256': 'b' * 64}
+PINS = {'devbenchSha256': 'a' * 64, 'observerSha256': 'b' * 64, 'cameraObserverSha256': 'c' * 64}
 EMPTY = {'called': True, 'returned': None, 'returnedType': 'ObjectReference'}
 OCCUPIED = {**EMPTY, 'returned': {'formId': TARGET}}
 QUIT = {'text': '$QUIT', 'index': 9, 'disabled': False}
 DONE = {'called': True, 'returned': None, 'returnedType': 'none'}
+# Original 20261204-182943-f3d2af camera lines 1258, 1266 and 1292.
+ARCHIVE_EULER_DEGREES = ((114.285785, 14.601876), (114.924681, 14.970233), (118.230520, 16.855117))
 
 
 def describe(script):
@@ -72,6 +75,11 @@ class MenuExitSession:
         self.load_started = False
         self.yaw = math.pi - .01
         self.motion_per_count = .0028
+        self.projected_pitch = -.1
+        self.projection_reads = 0
+        self.euler_by_pulse = ()
+        self.host_pov = 'first'
+        self.clear_after_pulses = 1
         self.pulse_error = None
         self.native_schema = registry()
         self.pulses = []
@@ -140,7 +148,7 @@ class MenuExitSession:
     def crosshair(self):
         if not self.occupied or self.legacy_pitch_applied:
             return dict(self.empty_reply)
-        if self.pulses and not self.keep_cache_occupied:
+        if len(self.pulses) >= self.clear_after_pulses and not self.keep_cache_occupied:
             self.after_pulse_reads += 1
             if self.rebound_after_one_empty and self.after_pulse_reads % 2 == 0:
                 return deepcopy(OCCUPIED)
@@ -148,6 +156,15 @@ class MenuExitSession:
                 self.cell = OTHER_CELL
             return dict(self.empty_reply)
         return deepcopy(OCCUPIED)
+
+    def projected_camera(self, _backend=None):
+        self.projection_reads += 1
+        self.timeline.append(('projection', len(self.pulses)))
+        return {'pov': 'first', 'stateId': 0, 'yaw': self.yaw, 'pitch': self.projected_pitch,
+                'position': [-2200., 1500., 7095.], 'playerHandle': 1048576,
+                'playerPosition': [-2200., 1500., 6976.],
+                'projectionSample': {'sequence': self.projection_reads,
+                                     'requestNonce': f'{self.projection_reads:032x}'}}
 
     def tool(self, name, args, *, timeout, deadline):
         if timeout <= 0 or self.clock >= deadline:
@@ -162,10 +179,14 @@ class MenuExitSession:
             return {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': self.cell},
                     'position': [-2200., 1500., 6976.]}
         if name == 'camera' and action == 'get':
-            return {'camAngles': 'worldEuler', 'camYaw': self.yaw, 'camPitch': -.1,
+            yaw, pitch = self.yaw, -.1
+            if self.euler_by_pulse:
+                point = min(len(self.pulses), len(self.euler_by_pulse) - 1)
+                yaw, pitch = map(math.radians, self.euler_by_pulse[point])
+            return {'camAngles': 'worldEuler', 'camYaw': yaw, 'camPitch': pitch,
                     'camX': -2200., 'camY': 1500., 'camZ': 7095.,
                     'freeCam': False, 'freeCamBackend': 'engine', 'freeCamOwned': False,
-                    'orbit': {'on': False, 'applied': False}, 'pov': 'first', 'stateId': 0}
+                    'orbit': {'on': False, 'applied': False}, 'pov': self.host_pov, 'stateId': 0}
         if name == 'input' and action == 'status':
             return {'contract': {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}},
                     'device': 'keyboard', 'held': [], 'ready': True}
@@ -231,6 +252,16 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
 
         if simulate_scope:
             self.enterContext(patch.object(menu_crosshair, 'owned_world', side_effect=self.session.read_world))
+        def observer(backend, world, cell, pin):
+            self.assertIs(backend.s, self.session)
+            self.assertEqual(world, self.session.read_world(backend))
+            self.assertEqual(cell, int(self.session.cell, 16))
+            self.assertEqual(pin, PINS['cameraObserverSha256'])
+            admission = {'module': {'basename': 'autotestsecameraobserver.dll',
+                                    'sha256': pin}, 'session': 'modeled-camera', 'epoch': 1}
+            return SimpleNamespace(admission=admission, read=self.session.projected_camera)
+
+        self.enterContext(patch.object(menu_crosshair, 'Observer', side_effect=observer))
         self.module = self.enterContext(patch.object(menu_crosshair, '_module', return_value={
             'basename': 'devbench.dll', 'sha256': PINS['devbenchSha256'],
         }))
@@ -256,12 +287,41 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
                             for entry in self.session.timeline[:start]))
         after = self.session.timeline[start + 1:quit_at]
         first_sample = next(i for i, entry in enumerate(after) if entry[0] == 'cache')
-        self.assertGreaterEqual(sum(entry[:2] == ('tool', 'camera') for entry in after[:first_sample]), 2)
+        self.assertGreaterEqual(sum(entry[0] == 'projection' for entry in after[:first_sample]), 2)
         self.assertEqual([entry[1] for entry in after if entry[0] == 'cache'], [EMPTY, EMPTY, EMPTY])
         self.assertEqual(self.papyrus_calls().count('QuitToMainMenu'), 1)
         self.assertNotIn('SetAngle', self.papyrus_calls())
         self.assertTrue(self.record()['crosshairRelease']['released'])
         self.assertTrue(self.record()['observedGone'])
+
+    def test_projected_horizontal_motion_is_accepted_with_coupled_euler_telemetry(self):
+        self.native_admission()
+        self.session.yaw = math.radians(109.621966)
+        self.session.motion_per_count = math.radians(.044)
+        # The original trace has no projection sample. This is a modeled fixed elevation.
+        self.session.projected_pitch = math.radians(-37.804)
+        self.session.euler_by_pulse = ARCHIVE_EULER_DEGREES
+        self.session.clear_after_pulses = 2
+        self.assertTrue(menu_shutdown.request_and_wait(self.session))
+        self.assertEqual([(pulse['dx'], pulse['dy']) for pulse in self.session.pulses], [(12, 0), (64, 0)])
+        receipt = self.record()['crosshairRelease']
+        self.assertEqual([pulse['status'] for pulse in receipt['pulses']], ['observed', 'observed'])
+        self.assertAlmostEqual(receipt['pulses'][1]['yawDeltaRadians'], math.radians(2.816))
+        before = receipt['pulses'][1]['before']
+        after = receipt['pulses'][1]['after']
+        self.assertEqual((before['pitch'], after['pitch']), (self.session.projected_pitch,) * 2)
+        self.assertLess(before['projectionSample']['sequence'], after['projectionSample']['sequence'])
+        self.assertEqual([sample['value'] for sample in receipt['samples']], [OCCUPIED, EMPTY, EMPTY, EMPTY])
+        self.assertEqual(self.papyrus_calls().count('QuitToMainMenu'), 1)
+
+    def test_euler_difference_cannot_substitute_for_stationary_projected_direction(self):
+        self.native_admission()
+        self.session.motion_per_count = 0.
+        self.session.euler_by_pulse = ((0., 0.), (2., 0.))
+        self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        self.assertEqual(len(self.session.pulses), 1)
+        self.assertFalse(self.record()['crosshairRelease']['released'])
+        self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
 
     def test_queued_input_without_camera_motion_keeps_teardown_unattempted(self):
         self.native_admission()
@@ -342,6 +402,21 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
         self.assertEqual(len({pulse['requestNonce'] for pulse in self.session.pulses}), 6)
         self.assertTrue(all(pulse['dy'] == 0 and 0 < pulse['dx'] <= 64 for pulse in self.session.pulses))
         self.assertTrue(all(pulse['status'] == 'observed' for pulse in self.record()['crosshairRelease']['pulses']))
+        self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
+
+    def test_native_route_requires_its_own_camera_observer_pin(self):
+        self.native_admission()
+        del self.session.state['configuration']['se_look']['cameraObserverSha256']
+        self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        self.assertEqual(self.session.pulses, [])
+        self.assertNotIn('SetAngle', self.papyrus_calls())
+        self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
+
+    def test_third_person_host_context_refuses_native_menu_input(self):
+        self.native_admission()
+        self.session.host_pov = 'third'
+        self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        self.assertEqual(self.session.pulses, [])
         self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
 
     def test_missing_pinned_route_never_substitutes_the_actor_angle(self):

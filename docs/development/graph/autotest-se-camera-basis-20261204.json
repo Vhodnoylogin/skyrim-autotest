@@ -1,0 +1,77 @@
+{
+  "base": "836a0392ca8b2ea16e2b8befc938342a94b0d754",
+  "features": [
+    "autotest-typed-owned-world-observation",
+    "skyrim-autotest-retained-process-exit"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-camera-basis-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-camera-basis-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-camera-basis-interface",
+        "target_id": "autotest-se-camera-basis-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-se-camera-basis-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-camera-basis-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-retained-process-exit",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-camera-basis-20261204",
+  "implementationPaths": [
+    "docs/configuration.md",
+    "docs/owned-snapshot-example.md",
+    "native/observation/SECameraBasis.h",
+    "native/observation/SECameraObserver.cpp",
+    "native/observation/SELookObserver.cpp",
+    "skyrim_autotest/config.py",
+    "skyrim_autotest/menu_crosshair.py",
+    "skyrim_autotest/se_camera.py",
+    "skyrim_autotest/se_look.py",
+    "tests/native/se_camera_observer.cpp",
+    "tests/test_menu_shutdown.py",
+    "tests/test_se_camera.py",
+    "tools/check_distribution.py",
+    "tools/native/owned_snapshot_example.xmake.lua"
+  ],
+  "obligations": [
+    "autotest-se-camera-basis-admission"
+  ],
+  "planSha256": "a553565ae32a233fe81a3375a5d221eb1710b5a5a59293e464c513439d86a8db",
+  "product": "skyrim-autotest",
+  "proofSha256": "55ab6aeb9749777e759520b64531ed3f6a76d303427f3260b6de910686d2583d",
+  "requirements": [
+    "autotest-attributable-run-results",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

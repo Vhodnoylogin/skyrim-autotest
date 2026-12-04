@@ -86,8 +86,11 @@ $files = @(
     'native/observation/SELocomotionObserver.cpp'
     'native/observation/SELookObserver.cpp'
     'native/observation/SELookGeometry.h'
+    'native/observation/SECameraBasis.h'
+    'native/observation/SECameraObserver.cpp'
     'native/observation/VRInitialWorld.h'
     'tests/native/owned_snapshot_example.cpp'
+    'tests/native/se_camera_observer.cpp'
 )
 foreach ($file in $files) {
     Copy-Item -LiteralPath "$autotest/$file" -Destination "$build/$file"
@@ -102,8 +105,11 @@ xmake f -c -y -m releasedbg -a x64 --skyrim_se=y --skyrim_ae=y --skyrim_vr=y --s
 xmake build -y -j 6 AutotestExampleObserver
 xmake build -y -j 6 AutotestSELocomotionObserver
 xmake build -y -j 6 AutotestSELookObserver
+xmake build -y -j 6 AutotestSECameraObserver
 xmake build -y -j 6 owned-snapshot-check
+xmake build -y -j 6 se-camera-check
 & './build/windows/x64/releasedbg/owned-snapshot-check.exe'
+& './build/windows/x64/releasedbg/se-camera-check.exe'
 ```
 
 Use a temporary shell for these environment settings. The [standalone Xmake

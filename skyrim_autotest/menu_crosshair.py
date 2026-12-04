@@ -9,6 +9,7 @@ from .fixture_actors import owned_world
 from .inspect_extension import _module
 from .platform import Backend
 from .readiness_state import gameplay_ready
+from .se_camera import Observer
 from .se_gameplay import _require_neutral_keyboard
 
 
@@ -18,19 +19,14 @@ SETTLE_SECONDS = 2.4
 MIN_YAW = math.radians(.15)
 
 
-def _camera(value):
+def _engine_camera(value):
     orbit = value.get('orbit') if isinstance(value, dict) else None
     if (not isinstance(orbit, dict) or orbit.get('on') is not False or orbit.get('applied') is not False
-            or value.get('pov') not in ('first', 'third') or type(value.get('stateId')) is not int
-            or value['stateId'] < 0 or value.get('camAngles') != 'worldEuler'
+            or value.get('pov') != 'first' or type(value.get('stateId')) is not int
+            or value['stateId'] != 0
             or value.get('freeCamBackend') != 'engine' or value.get('freeCam') is not False
             or value.get('freeCamOwned') is not False):
-        raise ValueError('Ordinary owned camera is unavailable for SE menu exit')
-    yaw, pitch, *position = [value.get(key) for key in ('camYaw', 'camPitch', 'camX', 'camY', 'camZ')]
-    if (any(type(n) not in (float, int) or not -1e7 <= n <= 1e7 for n in (yaw, pitch, *position))
-            or abs(yaw) > math.tau or abs(pitch) > math.pi):
-        raise ValueError('Finite native SE camera orientation or position unavailable')
-    return {'pov': value['pov'], 'stateId': value['stateId'], 'yaw': yaw, 'pitch': pitch, 'position': position}
+        raise ValueError('Ordinary first-person camera is unavailable for SE menu exit')
 
 
 def _yaw(before, after):
@@ -40,7 +36,8 @@ def _yaw(before, after):
 def _stable(first, second):
     return (abs(_yaw(first, second)) <= se_look._SETTLED_ANGLE
             and abs(first['pitch'] - second['pitch']) <= se_look._SETTLED_ANGLE
-            and math.dist(first['position'], second['position']) <= 2)
+            and math.dist(first['position'], second['position']) <= 2
+            and math.dist(first['playerPosition'], second['playerPosition']) <= 2)
 
 
 class NativeRelease:
@@ -51,12 +48,17 @@ class NativeRelease:
         self.crosshair = crosshair
         self.mutate = mutate
         pins = se_look.policy(session.state['configuration']['se_look'])
+        if 'cameraObserverSha256' not in pins:
+            raise ValueError('SE menu exit requires a pinned camera observer')
         self.image = {'basename': 'devbench.dll', 'sha256': pins['devbenchSha256']}
         self.world = owned_world(self.backend)
         self.cell = self._cell()
         self.context = None
         self.cleared_view = None
-        receipt.update(route='native-camera-yaw', world=self.world, cellId=self.cell,
+        _engine_camera(self.backend.call('camera', {'action': 'get'}))
+        self.camera = Observer(self.backend, self.world, self.cell, pins['cameraObserverSha256'])
+        receipt.update(route='native-projected-camera-yaw', world=self.world, cellId=self.cell,
+                       cameraAdmission=self.camera.admission,
                        deadlineMonotonic=self.backend.end, pulses=[])
         session.save()
 
@@ -78,11 +80,11 @@ class NativeRelease:
         self._game()
         if self._cell() != self.cell:
             raise ValueError('Gameplay cell changed during SE crosshair release')
+        _engine_camera(self.backend.call('camera', {'action': 'get'}))
 
     def _view(self, backend=None):
-        source = self.backend if backend is None else backend
-        sample = _camera(source.call('camera', {'action': 'get'}))
-        context = (sample['pov'], sample['stateId'])
+        sample = self.camera.read(backend)
+        context = (sample['pov'], sample['stateId'], sample['playerHandle'])
         if self.context is None:
             self.context = context
         elif self.context != context:
@@ -109,6 +111,7 @@ class NativeRelease:
             after = self._view(backend)
             yaw = _yaw(before, after)
             if (abs(yaw) > math.radians(30) or math.dist(before['position'], after['position']) > 8
+                    or math.dist(before['playerPosition'], after['playerPosition']) > 8
                     or abs(after['pitch'] - before['pitch']) > max(.007, .25 * abs(yaw))
                     or (gain is not None and abs(yaw) > MIN_YAW and yaw * gain * counts < 0)):
                 raise ValueError('Camera response exceeds the bounded SE shutdown yaw')

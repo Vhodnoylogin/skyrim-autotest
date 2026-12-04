@@ -347,12 +347,15 @@ restoration are separate observations. Use the final result and original
 process observations to confirm exit, then check collection and restoration.
 The executor uses the configured shutdown route after it releases owned input.
 For SE the explicit `window-close-v1` policy uses the exact owned game window.
-With `se_shutdown: "main-menu-v1"` and pinned `se_look`, SE uses bounded
-relative mouse input when an actor remains in the SKSE crosshair cache.
-Returning to the menu requires measured camera rotation and two fresh empty
-cache reads in the same world. An initially empty cache only needs the
-fresh reads. The runner checks the cache again just before sending the menu
-request and records the menu attempt and any fallback separately.
+With `se_shutdown: "main-menu-v1"` and pinned `se_look`, stage
+`AutotestSECameraObserver.dll` under `SKSE/Plugins/` and pin its SHA-256 in
+`se_look.cameraObserverSha256`. This route requires ordinary first-person
+play. SE turns through bounded relative mouse input while the SKSE crosshair
+cache retains a reference. The read-only camera observer measures rotation
+from the native projection, independently of the selected reference.
+Returning to the menu requires two fresh empty cache reads and a final
+recheck in the same world. An already empty cache needs no mouse input.
+The runner records the menu attempt and any fallback separately.
 Full-cycle qualification still selects `window-close-v1`.
 
 Preview providers can perform finite setup and return to the executor's built-in

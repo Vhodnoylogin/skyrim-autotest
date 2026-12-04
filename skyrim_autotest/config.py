@@ -195,6 +195,13 @@ def configure(value, base=None):
     if 'se_shutdown' in result:
         if selected['edition'] != 'se' or result['se_shutdown'] not in ('window-close-v1', 'main-menu-v1', 'console-qqq'):
             raise ConfigurationError('se_shutdown requires explicit SE window-close-v1, main-menu-v1 or console-qqq')
+        if result['se_shutdown'] == 'main-menu-v1' and look_pins:
+            from .se_camera import MODULE as camera_module
+            camera_pin = look_pins.get(camera_module.casefold())
+            camera_destination = PureWindowsPath('SKSE/Plugins') / camera_module
+            if not camera_pin or not any(PureWindowsPath(plugin['destination']) == camera_destination
+                                         and plugin['sha256'] == camera_pin for plugin in plugins):
+                raise ConfigurationError('SE menu exit with se_look requires a pinned staged camera observer DLL')
     if 'vr_shutdown' in result and (selected['edition'] != 'vr' or result['vr_shutdown'] != 'console-qqq-grace-v1'):
         raise ConfigurationError('vr_shutdown requires VR console-qqq-grace-v1')
     if 'se_new_game_ui' in result:
