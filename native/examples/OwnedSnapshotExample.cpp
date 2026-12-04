@@ -1,5 +1,6 @@
 // A separate SKSE consumer of the public DevBench extension interface.
 #include "../observation/OwnedSnapshotProvider.h"
+#include "../observation/SEDirectPump.h"
 #include "../observation/VRInitialWorld.h"
 
 #include <cmath>
@@ -19,8 +20,9 @@ using autotest::observation::Json;
 struct ExamplePlayer : autotest::observation::VRInitialWorld {
     static constexpr auto kind = "autotest_example_player";
     static constexpr auto version = "1.0.0";
+    static constexpr auto RunPump = &autotest::observation::SEDirectPump::Run;
     static constexpr auto descriptor = R"json({
-        "description": "Read the player reference and position from a fresh SKSE main-thread task.",
+        "description": "Read the player reference and position on the verified game thread.",
         "readOnly": true,
         "inputSchema": {
             "type": "object",

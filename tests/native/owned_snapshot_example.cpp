@@ -1,7 +1,8 @@
 // Link with the pinned SDK and API companion. The harness never invokes the
-// SKSE load export or calls an engine function. Only the task queue is stubbed.
+// SKSE load export or calls an engine function. Task and pump delivery are stubbed.
 #include "OwnedSnapshotExample.cpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <iostream>
@@ -11,19 +12,35 @@
 namespace {
 using Message = SKSE::MessagingInterface;
 using Delegate = SKSE::Impl::TaskDelegate;
-using UIDelegate = SKSE::Impl::UIDelegate_v1;
 using ExampleProvider = autotest::observation::Provider<ExamplePlayer>;
 using namespace std::chrono_literals;
 std::promise<Delegate*> queuedTask;
-std::promise<UIDelegate*> queuedUITask;
 std::function<void(Delegate*)> earlyDispatch;
+
+using PumpClock = std::chrono::steady_clock;
+using PumpSample = std::function<void(std::uintptr_t)>;
+constexpr std::uintptr_t firstPumpReturn = 0x65139D;
+constexpr std::uintptr_t secondPumpReturn = 0x6513D2;
+
+struct PumpDelivery {
+    autotest::observation::SEWindowCensus window;
+    PumpClock::time_point deadline;
+    PumpSample sample;
+};
+
+std::promise<PumpDelivery> queuedPump;
+
+std::future<PumpDelivery> NextPump()
+{
+    queuedPump = std::promise<PumpDelivery>();
+    return queuedPump.get_future();
+}
 
 constexpr auto capabilities = R"({"kind":"autotest_example_player","action":"capabilities"})";
 constexpr auto snapshot = R"({"kind":"autotest_example_player","action":"snapshot","requestNonce":"0123456789abcdef0123456789abcdef","timeoutMs":100})";
 constexpr auto longerSnapshot = R"({"kind":"autotest_example_player","action":"snapshot","requestNonce":"0123456789abcdef0123456789abcdef","timeoutMs":2000})";
 
 void Queue(void* task) { queuedTask.set_value(static_cast<Delegate*>(task)); }
-void QueueUI(void* task) { queuedUITask.set_value(static_cast<UIDelegate*>(task)); }
 void QueueEarly(void* task) { earlyDispatch(static_cast<Delegate*>(task)); }
 
 void Run(Delegate* task)
@@ -32,19 +49,7 @@ void Run(Delegate* task)
     task->Dispose();
 }
 
-void RunUI(UIDelegate* task)
-{
-    task->Run();
-    task->Dispose();
-}
-
 void QueueInline(void* task) { Run(static_cast<Delegate*>(task)); }
-
-std::future<UIDelegate*> NextUITask()
-{
-    queuedUITask = std::promise<UIDelegate*>();
-    return queuedUITask.get_future();
-}
 
 std::future<Delegate*> NextTask()
 {
@@ -68,6 +73,17 @@ void OnEvent(auto& reader, std::uint32_t event, bool success = false)
 struct SyntheticPlayer : ExamplePlayer {
     static inline unsigned sampleCount = 0;
     static inline std::function<void()> beforeDescribe;
+    static inline std::atomic<const char*> pumpFailure{nullptr};
+    static inline unsigned pumpCalls = 0;
+
+    static const char* RunPump(const autotest::observation::SEWindowCensus& window,
+                               PumpClock::time_point deadline, PumpSample sample, std::function<void()> wait)
+    {
+        ++pumpCalls;
+        queuedPump.set_value({window, deadline, std::move(sample)});
+        wait();
+        return pumpFailure.exchange(nullptr);
+    }
 
     static void Describe(Json&)
     {
@@ -83,6 +99,10 @@ struct SyntheticPlayer : ExamplePlayer {
         reply["threadId"] = GetCurrentThreadId();
         return nullptr;
     }
+};
+
+struct SyntheticWithoutPump : SyntheticPlayer {
+    static void RunPump() = delete;
 };
 
 struct SyntheticInitialVR : SyntheticPlayer {
@@ -214,61 +234,91 @@ void CheckAnchoredSE(const SKSE::TaskInterface* queue)
     const auto ready = reader.HandleRequest(capabilities);
     Require(ready["ok"] == true && ready["taskAuthority"]["startupTid"] == startup &&
             ready["taskAuthority"]["probeTid"] == probe && ready["taskAuthority"]["authorityTid"] == startup &&
-            ready["taskAuthority"]["snapshotQueue"] == "skse_ui_task" &&
+            ready["taskAuthority"]["snapshotTransport"] == "se_peek_message_import" &&
             ready["taskAuthority"]["evidenceStage"] == "listener" &&
             windowOwnerProcess == GetCurrentProcessId(), "worker queue probe cannot replace the live startup authority");
 
     const auto request = [&](auto consume) {
-        auto sent = NextUITask();
+        auto sent = NextPump();
         auto worker = std::async(std::launch::async, [&] { return reader.HandleRequest(longerSnapshot); });
-        Require(sent.wait_for(2s) == std::future_status::ready, "the SE sample uses the separate UI queue");
-        consume(sent.get());
+        Require(sent.wait_for(2s) == std::future_status::ready, "the exact SE snapshot arms one pump request");
+        const auto delivery = sent.get();
+        Require(delivery.window.window == hwnd && delivery.window.thread == startup &&
+                delivery.deadline > PumpClock::now(), "the pump receives the live HWND and bounded request");
+        consume(delivery.sample);
         return worker.get();
     };
+    const auto deliverFirst = [](const PumpSample& sample) { sample(firstPumpReturn); };
 
-    const auto good = request(RunUI);
+    const auto good = request(deliverFirst);
     Require(good["available"] == true && good["taskAuthority"]["currentTid"] == startup &&
-            good["taskAuthority"]["snapshotQueue"] == "skse_ui_task" &&
+            good["taskAuthority"]["snapshotTransport"] == "se_peek_message_import" &&
+            good["taskAuthority"]["callerRva"] == firstPumpReturn &&
+            good["taskAuthority"]["importRestored"] == true &&
             good["taskAuthority"]["evidenceStage"] == "callback" &&
+            good["sample"]["phase"] == "skse_main_thread_task" &&
             good["sample"]["requestNonce"] == "0123456789abcdef0123456789abcdef" &&
-            SyntheticPlayer::sampleCount == 1, "real startup thread samples once through the same HWND");
-    const auto wrong = request([](UIDelegate* task) { std::async(std::launch::async, RunUI, task).get(); });
+            SyntheticPlayer::sampleCount == 1, "the original thread samples once through the same HWND");
+
+    const auto wrong = request([](const PumpSample& sample) {
+        std::async(std::launch::async, sample, firstPumpReturn).get();
+    });
     Require(wrong["error"] == "wrong_task_thread" && wrong["taskAuthority"]["currentTid"] != startup &&
             wrong["taskAuthority"]["evidenceStage"] == "callback" &&
             wrong["taskAuthority"]["handleWait"] == WAIT_TIMEOUT && SyntheticPlayer::sampleCount == 1,
-            "worker UI callback is diagnosable and has not accessed the actor");
+            "a worker callback is diagnosable and has not accessed the actor");
 
-    const auto changed = request([](UIDelegate* task) {
+    constexpr auto unapprovedReturn = firstPumpReturn + 1;
+    const auto wrongCaller = request([](const PumpSample& sample) { sample(unapprovedReturn); });
+    Require(wrongCaller["error"] == "se_pump_caller_unverified" &&
+            wrongCaller["taskAuthority"]["callerRva"] == unapprovedReturn &&
+            wrongCaller["taskAuthority"]["evidenceStage"] == "callback" &&
+            !wrongCaller.contains("sample") && SyntheticPlayer::sampleCount == 1,
+            "a nearby return address cannot authorize an actor read");
+
+    const auto changed = request([](const PumpSample& sample) {
         syntheticWindows.window = reinterpret_cast<HWND>(2);
-        RunUI(task);
+        sample(firstPumpReturn);
     });
     Require(changed["error"] == "game_window_lease_changed" && SyntheticPlayer::sampleCount == 1,
-            "new eligible HWND cannot replace the queued request lease");
+            "a new eligible HWND cannot replace the armed request lease");
 
     syntheticWindows = {true, 1, hwnd, startup};
-    const auto stale = request([&](UIDelegate* task) {
+    const auto stale = request([&](const PumpSample& sample) {
         OnEvent(reader, Message::kPreLoadGame);
-        RunUI(task);
+        sample(firstPumpReturn);
     });
     Require(stale["error"] == "world_changed_after_snapshot" && SyntheticPlayer::sampleCount == 1,
-            "an admitted UI request cannot read after its captured world ends");
+            "an armed request cannot read after its captured world ends");
     OnEvent(reader, Message::kPostLoadGame, true);
 
-    auto held = NextUITask();
-    auto waits = std::async(std::launch::async, [&] { return reader.HandleRequest(snapshot); });
-    Require(held.wait_for(2s) == std::future_status::ready, "the UI task can be retained without delivery");
-    auto* const late = held.get();
+    constexpr auto timedSnapshot = R"({"kind":"autotest_example_player","action":"snapshot","requestNonce":"0123456789abcdef0123456789abcdef","timeoutMs":500})";
+    auto held = NextPump();
+    auto waits = std::async(std::launch::async, [&] { return reader.HandleRequest(timedSnapshot); });
+    Require(held.wait_for(2s) == std::future_status::ready, "the pump can be armed without delivery");
+    auto late = held.get();
+    const auto armed = SyntheticPlayer::pumpCalls;
+    auto retry = std::async(std::launch::async, [&] { return reader.HandleRequest(longerSnapshot); });
+    Require(retry.get()["error"] == "snapshot_already_pending" && SyntheticPlayer::pumpCalls == armed,
+            "pending work cannot arm a second pump request");
     const auto timeout = waits.get();
     Require(timeout["error"] == "snapshot_deadline_elapsed" &&
-            timeout["taskAuthority"]["evidenceStage"] == "listener", "an undelivered UI task times out");
-    auto noSecond = NextUITask();
-    auto retry = std::async(std::launch::async, [&] { return reader.HandleRequest(longerSnapshot); });
-    Require(retry.get()["error"] == "snapshot_ui_task_unresolved" &&
-            noSecond.wait_for(0ms) == std::future_status::timeout, "unresolved UI work cannot accumulate");
-    RunUI(late);
-    Require(SyntheticPlayer::sampleCount == 1, "late UI task cannot read after the listener has returned");
-    Require(request(RunUI)["available"] == true && SyntheticPlayer::sampleCount == 2,
-            "real callback retirement permits a fresh request");
+            timeout["taskAuthority"]["evidenceStage"] == "listener", "an undelivered pump request times out");
+    late.sample(firstPumpReturn);
+    Require(SyntheticPlayer::sampleCount == 1, "a late pump callback cannot read after the listener has returned");
+
+    const auto second = request([](const PumpSample& sample) { sample(secondPumpReturn); });
+    Require(second["available"] == true && second["taskAuthority"]["callerRva"] == secondPumpReturn &&
+            second["taskAuthority"]["importRestored"] == true && SyntheticPlayer::sampleCount == 2, "retiring a request permits a new read at the other exact site");
+
+    const auto failedRestore = request([&](const PumpSample& sample) {
+        SyntheticPlayer::pumpFailure.store("se_pump_import_restore_unverified");
+        sample(firstPumpReturn);
+    });
+    Require(failedRestore["error"] == "se_pump_import_restore_unverified" && failedRestore["ok"] == false &&
+            !failedRestore.value("available", false) && !failedRestore.contains("sample") &&
+            !failedRestore["taskAuthority"].contains("importRestored") &&
+            SyntheticPlayer::sampleCount == 3, "unverified restoration withholds a sample already read by the callback");
 
     bool preparing = true;
     SyntheticPlayer::beforeDescribe = [startup, &preparing] {
@@ -276,27 +326,27 @@ void CheckAnchoredSE(const SKSE::TaskInterface* queue)
             std::this_thread::sleep_for(550ms);
         }
     };
-    auto slow = NextUITask();
-    constexpr auto preparation = R"({"kind":"autotest_example_player","action":"snapshot","requestNonce":"0123456789abcdef0123456789abcdef","timeoutMs":500})";
-    auto duringPreparation = std::async(std::launch::async, [&] { return reader.HandleRequest(preparation); });
-    Require(slow.wait_for(2s) == std::future_status::ready, "the UI read reaches its callback before preparation");
-    RunUI(slow.get());
+    auto slow = NextPump();
+    auto duringPreparation = std::async(std::launch::async, [&] { return reader.HandleRequest(timedSnapshot); });
+    Require(slow.wait_for(2s) == std::future_status::ready, "the pump read reaches its callback before preparation");
+    slow.get().sample(firstPumpReturn);
     const auto elapsed = duringPreparation.get();
     SyntheticPlayer::beforeDescribe = {};
-    Require(!preparing && elapsed["error"] == "snapshot_deadline_elapsed" && SyntheticPlayer::sampleCount == 2,
+    Require(!preparing && elapsed["error"] == "snapshot_deadline_elapsed" && SyntheticPlayer::sampleCount == 3,
             "response preparation can exhaust the deadline before the first actor read");
 
-    const SKSE::Impl::SKSETaskInterface oldProxy{1, Queue, nullptr};
-    Reader oldABI(reinterpret_cast<const SKSE::TaskInterface*>(&oldProxy));
-    oldABI.CaptureStartupThread(true, FakeSEWindows);
+    autotest::observation::Provider<SyntheticWithoutPump> noPump(queue);
+    noPump.CaptureStartupThread(true, FakeSEWindows);
     next = NextTask();
-    OnEvent(oldABI, Message::kDataLoaded);
-    Require(next.wait_for(2s) == std::future_status::ready, "ordinary probe is still usable with the old ABI");
+    OnEvent(noPump, Message::kDataLoaded);
+    Require(next.wait_for(2s) == std::future_status::ready, "the ordinary probe is independent from the pump");
     Run(next.get());
-    OnEvent(oldABI, Message::kNewGame);
-    auto unsupported = std::async(std::launch::async, [&] { return oldABI.HandleRequest(longerSnapshot); });
-    Require(unsupported.get()["error"] == "skse_ui_tasks_unavailable",
-            "the old ABI cannot submit a UI task or fall back to ordinary dispatch");
+    OnEvent(noPump, Message::kNewGame);
+    next = NextTask();
+    auto unsupported = std::async(std::launch::async, [&] { return noPump.HandleRequest(longerSnapshot); });
+    Require(unsupported.get()["error"] == "se_pump_transport_unavailable" &&
+            next.wait_for(0ms) == std::future_status::timeout && SyntheticPlayer::sampleCount == 3,
+            "a provider without pump transport cannot fall back to ordinary dispatch");
 
     syntheticWindows = {true, 2, hwnd, startup};
     Require(reader.HandleRequest(capabilities)["error"] == "task_thread_unavailable",
@@ -311,6 +361,7 @@ void CheckAnchoredSE(const SKSE::TaskInterface* queue)
             "window owner must agree with the original startup thread");
 
     const auto before = windowChecks;
+    const auto pumpsBeforeLegacy = SyntheticPlayer::pumpCalls;
     Reader legacy(queue);
     legacy.CaptureStartupThread(false, FakeSEWindows);
     next = NextTask();
@@ -324,8 +375,8 @@ void CheckAnchoredSE(const SKSE::TaskInterface* queue)
     auto legacyRead = std::async(std::launch::async, [&] { return legacy.HandleRequest(longerSnapshot); });
     Require(next.wait_for(2s) == std::future_status::ready, "legacy snapshots still use the ordinary queue");
     Run(next.get());
-    Require(legacyRead.get()["available"] == true && windowChecks == before,
-            "the scoped UI route leaves legacy dispatch and reads intact");
+    Require(legacyRead.get()["available"] == true && windowChecks == before && SyntheticPlayer::pumpCalls == pumpsBeforeLegacy,
+            "the scoped pump route leaves legacy dispatch and reads intact");
     SyntheticPlayer::sampleCount = 0;
 }
 
@@ -383,7 +434,7 @@ void Capture(void* sink, const char* json)
 int main()
 {
     try {
-        const SKSE::Impl::SKSETaskInterface proxy{SKSE::TaskInterface::kVersion, Queue, QueueUI};
+        const SKSE::Impl::SKSETaskInterface proxy{SKSE::TaskInterface::kVersion, Queue, nullptr};
         auto* queue = reinterpret_cast<const SKSE::TaskInterface*>(&proxy);
         TestDispatchBoundaries();
         CheckInitialVR(queue);

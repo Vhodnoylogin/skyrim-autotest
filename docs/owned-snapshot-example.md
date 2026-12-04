@@ -16,23 +16,30 @@ initial epoch carries its cell and observation basis. It cannot authorize
 timed writes or re-arm after a real load notification. Keep your own provider
 kind distinct from existing registrations.
 
-For the matching desktop SE 1.7.104.0 runtime the example retains its
-original SKSE load thread and independently verifies the unique game
-window of that process. The deferred SKSE probe shows delivery. Each
-sample checks the original live thread, the window lease and the native
-world before reading the player. Only this exact SE example sends its
-read-only snapshot through SKSE `AddUITask`. The registration probe and
-legacy snapshot routes still use `AddTask`. The UI callback reads the player
-directly while SKSE holds the queue lock. It performs no nested dispatch,
-game mutation or blocking wait. VR continues checking its deferred
-probe thread. A refusal carries the startup, probe and current thread
-identities and the original handle's wait result when applicable. SE reports
-the selected snapshot queue and identifies whether the thread census is from
-the listener or the actual callback. Selection alone proves no delivery.
-If delivery is missing by the deadline, the request expires and the provider
-holds one unresolved UI submission until a callback arrives. A late callback
-cannot sample the expired request. The deadline bounds eligibility to read
-and publish, while SKSE controls its own queue lock.
+For the exact desktop SE 1.7.104.0 build, the example retains the original
+SKSE load thread and independently checks that it still owns the unique
+game window. The deferred SKSE probe confirms task delivery. The player
+snapshot uses a separate read-only path tied to the original window thread.
+
+The [SE transport](../native/observation/SEDirectPump.h) verifies the expected
+Skyrim executable on disk, the mapped main image and its two known direct calls
+to the imported `USER32!PeekMessageA`. It temporarily wraps that single import
+in the current process for one bounded request. The wrapper forwards the
+original call, message buffer, return value and last error. It allows a single
+snapshot during an outermost, unfiltered `PM_REMOVE` call at one of the
+verified sites when the original call reports no message. The callback checks
+the thread and window ownership, the active native world and the request
+deadline before reading. The path performs no nested dispatch, Papyrus call,
+UI action or world mutation.
+
+The provider refuses an unexpected executable, import, page state or window
+owner. A window with no eligible call before the deadline yields no snapshot.
+Cleanup clears the pending request and attempts to restore the original import
+only while the wrapper still owns the slot. The executable on disk stays
+untouched. Successful delivery and restoration require runtime evidence.
+The VR example continues to use the deferred SKSE probe thread and its
+existing native lifecycle checks.
+
 The [reused header](../native/observation/OwnedSnapshotProvider.h) keeps the
 bounded task, nonce and native lifecycle checks with the provider. The small
 example supplies just the readout policy used by those checks.
@@ -64,7 +71,17 @@ if (Test-Path "$sdk/lib/commonlibsse-ng/lib/commonlibsse-ng.lib") { throw 'Use t
 foreach ($dir in @('native/examples', 'native/observation', 'tests/native')) {
     New-Item -ItemType Directory -Path "$build/$dir" | Out-Null
 }
-foreach ($file in @('native/examples/OwnedSnapshotExample.cpp', 'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h', 'native/observation/SEGameWindow.h', 'native/observation/VRInitialWorld.h', 'tests/native/owned_snapshot_example.cpp')) {
+$files = @(
+    'native/examples/OwnedSnapshotExample.cpp'
+    'native/observation/OwnedSnapshotProvider.h'
+    'native/observation/SKSETaskThread.h'
+    'native/observation/SEGameWindow.h'
+    'native/observation/SEDirectPump.h'
+    'native/observation/SEDirectPumpImage.h'
+    'native/observation/VRInitialWorld.h'
+    'tests/native/owned_snapshot_example.cpp'
+)
+foreach ($file in $files) {
     Copy-Item -LiteralPath "$autotest/$file" -Destination "$build/$file"
 }
 Copy-Item -LiteralPath "$autotest/tools/native/owned_snapshot_example.xmake.lua" -Destination "$build/xmake.lua"
@@ -86,9 +103,10 @@ lock](../tools/native/owned_snapshot_example.lock) pins the package versions
 and the Xmake repository commit used by this consumer. Verify the copied lock
 after configuration and retain the exact compiler, SDK, package and DLL hashes.
 The DLL is `build/windows/x64/releasedbg/AutotestExampleObserver.dll` under
-`$build`. The harness checks the parser, lifecycle and timeout with a synthetic
-task queue. Actual player observations require a game session with compatible
-DevBench and SKSE builds.
+`$build`. The harness checks the parser, lifecycle and timeout with synthetic
+transport inputs. A host-side message pump fixture can test forwarding and
+admission rules. Qualify actual SE delivery, world observations and cleanup on
+the pinned Skyrim, DevBench and SKSE builds in a live Polygon run.
 
 ## Generate and validate an example order
 

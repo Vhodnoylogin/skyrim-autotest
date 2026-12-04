@@ -19,6 +19,10 @@ local function snapshot_target(name, kind, source)
         add_defines("_WINSOCKAPI_")
         add_includedirs(path.join(sdk, "include"), "native/examples")
         add_files(path.join(sdk, "include/DevBenchAPI.cpp"), source)
+        if name == "AutotestExampleObserver" or name == "owned-snapshot-check" then
+            add_headerfiles("native/observation/SEDirectPump.h", "native/observation/SEDirectPumpImage.h")
+            add_syslinks("advapi32", "user32")
+        end
     target_end()
 end
 

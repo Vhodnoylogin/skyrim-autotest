@@ -1,0 +1,71 @@
+{
+  "base": "ae684fcdc220dd90a4a76799603b392f32721da9",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-direct-pump-snapshot-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-direct-pump-snapshot-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-direct-pump-snapshot-interface",
+        "target_id": "autotest-se-direct-pump-snapshot-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-se-direct-pump-snapshot-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-direct-pump-snapshot-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-direct-pump-snapshot-20261204",
+  "implementationPaths": [
+    "docs/owned-snapshot-example.md",
+    "native/examples/OwnedSnapshotExample.cpp",
+    "native/observation/OwnedSnapshotProvider.h",
+    "native/observation/SEDirectPump.h",
+    "native/observation/SEDirectPumpImage.h",
+    "tests/native/owned_snapshot_example.cpp",
+    "tools/check_distribution.py",
+    "tools/native/owned_snapshot_example.xmake.lua"
+  ],
+  "obligations": [
+    "autotest-se-direct-pump-snapshot-admission"
+  ],
+  "planSha256": "87c35a737809dc50dfcc0e10065590d1e1b566c6c0d280fd2d3d7db9c822a6b3",
+  "product": "skyrim-autotest",
+  "proofSha256": "4f0fda00a7bfb5cdecd59a89e1b1a1b25508c6274cde0199c4f34426e41664ad",
+  "requirements": [
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}

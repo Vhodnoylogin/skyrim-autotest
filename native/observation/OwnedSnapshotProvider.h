@@ -11,6 +11,7 @@
 #include <concepts>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -35,6 +36,10 @@ class Provider {
 
     static constexpr bool hasVRInitialObservation = requires {
         { Policy::ObserveVRInitialCell() } -> std::same_as<std::uint32_t>;
+    };
+    static constexpr bool hasSEPump = requires(const SEWindowCensus& windows, Clock::time_point deadline,
+                                               std::function<void(std::uintptr_t)> sample, std::function<void()> wait) {
+        { Policy::RunPump(windows, deadline, std::move(sample), std::move(wait)) } -> std::same_as<const char*>;
     };
 
 public:
@@ -172,6 +177,7 @@ private:
         bool initial;
         std::uint64_t observedWorld;
         SKSETaskThread::Lease lease;
+        std::uintptr_t pumpReturnRva = 0;
     };
 
     static bool ValidNonce(std::string_view value)
@@ -208,7 +214,8 @@ private:
         return reply;
     }
 
-    Json TaskEvidence(const SKSETaskThread::Lease& lease, bool callback = false) const
+    Json TaskEvidence(const SKSETaskThread::Lease& lease, bool callback = false,
+                      std::uintptr_t pumpReturnRva = 0) const
     {
         const auto observed = taskThread_.Diagnose();
         Json result = {
@@ -218,8 +225,13 @@ private:
             {"currentTid", observed.current}, {"handleWait", observed.wait}, {"deferred", observed.deferred}
         };
         if (observed.anchoredSE) {
-            result["snapshotQueue"] = "skse_ui_task";
+            if constexpr (hasSEPump) {
+                result["snapshotTransport"] = "se_peek_message_import";
+            }
             result["evidenceStage"] = callback ? "callback" : "listener";
+            if (pumpReturnRva) {
+                result["callerRva"] = pumpReturnRva;
+            }
             result["windows"] = {{"complete", lease.windows.complete}, {"candidates", lease.windows.candidates},
                                  {"hwnd", reinterpret_cast<std::uintptr_t>(lease.windows.window)},
                                  {"ownerTid", lease.windows.thread}};
@@ -228,10 +240,10 @@ private:
     }
 
     Json TaskFailure(std::uint64_t world, const char* error, const SKSETaskThread::Lease& lease = {},
-                     bool callback = false) const
+                     bool callback = false, std::uintptr_t pumpReturnRva = 0) const
     {
         auto reply = Failure(world, error);
-        reply["taskAuthority"] = TaskEvidence(lease, callback);
+        reply["taskAuthority"] = TaskEvidence(lease, callback, pumpReturnRva);
         return reply;
     }
 
@@ -289,12 +301,15 @@ private:
     {
         const auto world = world_.load();
         if (!IsTaskThread()) {
-            return TaskFailure(world, "wrong_task_thread", request.lease, true);
+            return TaskFailure(world, "wrong_task_thread", request.lease, true, request.pumpReturnRva);
         }
         if (request.lease.windows.window) {
+            if (request.pumpReturnRva != 0x65139D && request.pumpReturnRva != 0x6513D2) {
+                return TaskFailure(world, "se_pump_caller_unverified", request.lease, true, request.pumpReturnRva);
+            }
             const auto current = taskThread_.Acquire();
             if (!current.ready || current.windows.window != request.lease.windows.window) {
-                return TaskFailure(world, "game_window_lease_changed", current, true);
+                return TaskFailure(world, "game_window_lease_changed", current, true, request.pumpReturnRva);
             }
         }
         if (Clock::now() >= request.deadline) {
@@ -314,7 +329,7 @@ private:
             return Failure(latest, "world_changed_before_snapshot");
         }
         if (request.lease.windows.window && Clock::now() >= request.deadline) {
-            return TaskFailure(world, "snapshot_deadline_elapsed", request.lease, true);
+            return TaskFailure(world, "snapshot_deadline_elapsed", request.lease, true, request.pumpReturnRva);
         }
         const char* error = nullptr;
         if constexpr (withOperationNonce) {
@@ -333,7 +348,7 @@ private:
         }
         reply["available"] = true;
         if (request.lease.windows.window) {
-            reply["taskAuthority"] = TaskEvidence(request.lease, true);
+            reply["taskAuthority"] = TaskEvidence(request.lease, true, request.pumpReturnRva);
         }
         reply["sample"] = {
             {"lifecycleEpoch", world >> 1}, {"sequence", ++sequence_},
@@ -369,53 +384,49 @@ private:
         if (!lease.ready) {
             return TaskFailure(world, "task_thread_unavailable", lease);
         }
-        // A successful exact SE lease carries the HWND. Legacy providers have no window lease.
-        const bool useUIQueue = lease.windows.window != nullptr;
-        if (useUIQueue && tasks_->Version() < SKSE::TaskInterface::kVersion) {
-            return TaskFailure(world, "skse_ui_tasks_unavailable", lease);
-        }
+        // The exact SE example has an independent window anchor. Other policies retain SKSE tasks.
+        const bool usePump = lease.windows.window != nullptr;
         auto request = std::make_shared<Request>(Request{{}, world, deadline, std::move(nonce), target,
                                                         std::move(operationNonce), initial, world, lease});
         auto future = request->response.get_future();
         {
             std::scoped_lock lock(pendingMutex_);
-            if (useUIQueue && uiOutstanding_.load()) {
-                return TaskFailure(world, "snapshot_ui_task_unresolved", lease);
-            }
             if (!pending_.expired()) {
                 return Failure(world, "snapshot_already_pending");
             }
             pending_ = request;
-            if (useUIQueue) {
-                uiOutstanding_.store(true);
-            }
         }
-        if (useUIQueue) {
-            // SKSE can silently drop a UI task. Retain at most one unresolved submission
-            // and let the listener release its request at the deadline. A delivered task
-            // takes the live request before clearing the latch, keeping its slot fenced.
-            const std::weak_ptr<Request> pending = request;
-            tasks_->AddUITask([this, pending] {
-                const auto delivered = pending.lock();
-                uiOutstanding_.store(false);
-                if (delivered) {
-                    Complete(*delivered);
+        bool ready = false;
+        const auto wait = [&] { ready = future.wait_until(deadline) == std::future_status::ready; };
+        if (usePump) {
+            if constexpr (hasSEPump) {
+                const auto sample = [this, pending = std::weak_ptr<Request>(request)](std::uintptr_t callerRva) {
+                    if (const auto delivered = pending.lock()) {
+                        delivered->pumpReturnRva = callerRva;
+                        Complete(*delivered);
+                    }
+                };
+                if (const auto* error = Policy::RunPump(lease.windows, deadline, sample, wait)) {
+                    return TaskFailure(world_.load(), error, lease);
                 }
-            });
+            } else {
+                return TaskFailure(world_.load(), "se_pump_transport_unavailable", lease);
+            }
         } else {
             tasks_->AddTask([this, request] { Complete(*request); });
+            wait();
         }
-        if (future.wait_until(request->deadline) != std::future_status::ready || Clock::now() >= request->deadline) {
+        if (!ready || Clock::now() >= request->deadline) {
             const auto latest = world_.load();
-            return useUIQueue ? TaskFailure(latest, "snapshot_deadline_elapsed", lease)
-                              : Failure(latest, "snapshot_deadline_elapsed");
+            return usePump ? TaskFailure(latest, "snapshot_deadline_elapsed", lease)
+                           : Failure(latest, "snapshot_deadline_elapsed");
         }
         const auto latest = world_.load();
         if (latest != request->observedWorld) {
             return Failure(latest, "world_changed_after_snapshot");
         }
         auto reply = future.get();
-        if (request->lease.windows.window && reply.value("ok", false)) {
+        if (usePump && reply.value("ok", false)) {
             const auto current = taskThread_.Acquire();
             if (!current.ready || current.windows.window != request->lease.windows.window) {
                 return TaskFailure(latest, "game_window_lease_changed", current);
@@ -426,6 +437,7 @@ private:
             if (world_.load() != latest) {
                 return Failure(world_.load(), "world_changed_after_snapshot");
             }
+            reply["taskAuthority"]["importRestored"] = true;
         }
         return reply;
     }
@@ -480,6 +492,5 @@ private:
     std::uint64_t sequence_ = 0;
     std::mutex pendingMutex_;
     std::weak_ptr<Request> pending_;
-    std::atomic_bool uiOutstanding_{false};
 };
 }

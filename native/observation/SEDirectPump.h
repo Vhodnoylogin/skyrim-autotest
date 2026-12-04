@@ -1,0 +1,260 @@
+#pragma once
+
+#include "SEDirectPumpImage.h"
+#include "SEGameWindow.h"
+
+#include <intrin.h>
+
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <utility>
+
+namespace autotest::observation {
+
+// Only the exact desktop SE example uses this transport. Arm one import
+// around one request and keep the forwarding target valid after disarming.
+class SEDirectPump {
+public:
+    using Clock = std::chrono::steady_clock;
+    using Sample = std::function<void(std::uintptr_t)>;
+    using Wait = std::function<void()>;
+
+    static const char* Run(const SEWindowCensus& window, Clock::time_point deadline, Sample sample, Wait wait)
+    {
+        std::unique_lock lock(armMutex_, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            return "se_pump_already_armed";
+        }
+        std::unique_lock idle(sampleMutex_, std::try_to_lock);
+        if (!idle.owns_lock()) {
+            return "se_pump_previous_read_in_progress";
+        }
+        const auto& image = SEDirectPumpImage::Get();
+        if (!image.Ready()) {
+            return "se_pump_image_unverified";
+        }
+        if (!OwnsWindow(window) || window.thread == GetCurrentThreadId()) {
+            return "se_pump_window_owner_changed";
+        }
+        if (Clock::now() >= deadline) {
+            return "snapshot_deadline_elapsed";
+        }
+
+        const auto original = reinterpret_cast<PVOID>(image.original);
+        if (!Matches(image, original)) {
+            return "se_pump_import_conflict";
+        }
+        if (!PinWrapper()) {
+            return "se_pump_wrapper_lifetime_unverified";
+        }
+        auto request = std::make_shared<Pending>(image, window.thread, deadline, std::move(sample));
+        if (!OwnsWindow(window)) {
+            return "se_pump_window_owner_changed";
+        }
+        if (Clock::now() >= deadline) {
+            return "snapshot_deadline_elapsed";
+        }
+        downstream_.store(image.original);
+        pending_.store(request);
+        const auto armed = Exchange(image, original, Wrapper());
+        if (armed != Change::done) {
+            Retire(*request);
+            if (armed == Change::readback && Disarm(image)) {
+                return "se_pump_import_restore_unverified";
+            }
+            if (armed == Change::unrestored) {
+                return "se_pump_import_restore_unverified";
+            }
+            return armed == Change::conflict ? "se_pump_import_conflict" : "se_pump_import_protection_unverified";
+        }
+        idle.unlock();
+
+        try {
+            if (Clock::now() < deadline) {
+                wait();
+            }
+        } catch (...) {
+            Retire(*request);
+            const char* restoration = Disarm(image);
+            return restoration ? restoration : "se_pump_wait_failed";
+        }
+        Retire(*request);
+        return Disarm(image);
+    }
+
+private:
+    enum class Stage { pending, reading, retired };
+
+    struct Pending {
+        Pending(const SEDirectPumpImage& selected, DWORD owner, Clock::time_point expires, Sample read) :
+            image(selected), thread(owner), deadline(expires), sample(std::move(read)) {}
+
+        const SEDirectPumpImage& image;
+        const DWORD thread;
+        const Clock::time_point deadline;
+        const Sample sample;
+        std::atomic<Stage> stage{Stage::pending};
+    };
+
+    enum class Change { done, conflict, protection, readback, unrestored };
+
+    static PVOID Wrapper() noexcept { return reinterpret_cast<PVOID>(&Intercept); }
+
+    static bool OwnsWindow(const SEWindowCensus& window) noexcept
+    {
+        if (!window.complete || window.candidates != 1 || !window.window || !window.thread) {
+            return false;
+        }
+        DWORD process = 0;
+        return GetWindowThreadProcessId(window.window, &process) == window.thread && process == GetCurrentProcessId();
+    }
+
+    static bool PinWrapper() noexcept
+    {
+        static const bool pinned = [] {
+            HMODULE handle = nullptr;
+            return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                                      reinterpret_cast<LPCWSTR>(Wrapper()), &handle) != FALSE;
+        }();
+        return pinned;
+    }
+
+    static bool Matches(const SEDirectPumpImage& image, PVOID expected) noexcept
+    {
+        PVOID observed = nullptr;
+        SIZE_T read = 0;
+        return ReadProcessMemory(GetCurrentProcess(), const_cast<PVOID*>(image.slot), &observed,
+                                 sizeof(observed), &read) && read == sizeof(observed) && observed == expected;
+    }
+
+    static bool HasProtection(const SEDirectPumpImage& image, DWORD protection) noexcept
+    {
+        MEMORY_BASIC_INFORMATION page{};
+        return GetModuleHandleW(nullptr) == image.module &&
+            VirtualQuery(const_cast<PVOID*>(image.slot), &page, sizeof(page)) == sizeof(page) &&
+            page.AllocationBase == image.module && page.State == MEM_COMMIT && page.Type == MEM_IMAGE &&
+            page.Protect == protection;
+    }
+
+    static bool CompareSlot(PVOID volatile* slot, PVOID expected, PVOID replacement) noexcept
+    {
+        __try {
+            return InterlockedCompareExchangePointer(slot, replacement, expected) == expected;
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
+                        ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+            return false;
+        }
+    }
+
+    static bool RestoreProtection(const SEDirectPumpImage& image, DWORD protection) noexcept
+    {
+        DWORD previous = 0;
+        return HasProtection(image, PAGE_READWRITE) &&
+            VirtualProtect(const_cast<PVOID*>(image.slot), sizeof(PVOID), protection, &previous) &&
+            previous == PAGE_READWRITE && HasProtection(image, protection);
+    }
+
+    static Change Exchange(const SEDirectPumpImage& image, PVOID expected, PVOID replacement) noexcept
+    {
+        // The caller verified the import before arming. For restoration, a
+        // change at a read callsite must not prevent releasing our own slot.
+        auto* const address = const_cast<PVOID*>(image.slot);
+        if (!HasProtection(image, PAGE_READONLY)) {
+            return Change::protection;
+        }
+        DWORD previous = 0;
+        if (!VirtualProtect(address, sizeof(PVOID), PAGE_READWRITE, &previous)) {
+            return Change::protection;
+        }
+        const bool ownsPageChange = previous == PAGE_READONLY;
+        const bool swapped = ownsPageChange && HasProtection(image, PAGE_READWRITE) &&
+            CompareSlot(image.slot, expected, replacement);
+        if (!RestoreProtection(image, previous)) {
+            if (swapped && replacement == Wrapper() && HasProtection(image, PAGE_READWRITE)) {
+                // Installation is unverified. Only undo our own pointer.
+                CompareSlot(image.slot, replacement, expected);
+            }
+            if (HasProtection(image, PAGE_READWRITE)) {
+                RestoreProtection(image, previous);
+            }
+            return Change::unrestored;
+        }
+        if (!ownsPageChange) {
+            return Change::protection;
+        }
+        if (!swapped) {
+            return Change::conflict;
+        }
+        return HasProtection(image, PAGE_READONLY) && Matches(image, replacement) ? Change::done : Change::readback;
+    }
+
+    static void Retire(Pending& request) noexcept
+    {
+        request.stage.store(Stage::retired);
+        pending_.store({});
+    }
+
+    static const char* Disarm(const SEDirectPumpImage& image) noexcept
+    {
+        const auto original = reinterpret_cast<PVOID>(image.original);
+        return Exchange(image, Wrapper(), original) == Change::done ? nullptr : "se_pump_import_restore_unverified";
+    }
+
+    static void TrySample(Pending& request, std::uintptr_t rva)
+    {
+        std::unique_lock reader(sampleMutex_, std::try_to_lock);
+        if (!reader.owns_lock() || !request.image.Ready() || !Matches(request.image, Wrapper()) ||
+            Clock::now() >= request.deadline) {
+            return;
+        }
+        auto expected = Stage::pending;
+        if (request.stage.compare_exchange_strong(expected, Stage::reading) &&
+            request.stage.load() == Stage::reading && Clock::now() < request.deadline) {
+            request.sample(rva);
+        }
+    }
+
+    static __declspec(noinline) BOOL WINAPI Intercept(LPMSG message, HWND window, UINT minimum, UINT maximum,
+                                                      UINT remove) noexcept
+    {
+        const DWORD entryError = GetLastError();
+        const void* const caller = _ReturnAddress();
+        const auto original = downstream_.load();
+        ++depth_;
+        BOOL result;
+        DWORD originalError;
+        {
+            const auto request = depth_ == 1 && !window && minimum == 0 && maximum == 0 && remove == PM_REMOVE
+                ? pending_.load() : nullptr;
+            const auto rva = request ? request->image.CallerRva(caller) : 0;
+
+            SetLastError(entryError);
+            result = original(message, window, minimum, maximum, remove);
+            originalError = GetLastError();
+
+            if (!result && request && (rva == 0x65139D || rva == 0x6513D2) &&
+                request->thread == GetCurrentThreadId() && request->stage.load() == Stage::pending &&
+                Clock::now() < request->deadline) {
+                try {
+                    TrySample(*request, rva);
+                } catch (...) {
+                    // Let the owner time out and retire the import rather than unwind into the game.
+                }
+            }
+        }
+        --depth_;
+        SetLastError(originalError);
+        return result;
+    }
+
+    static inline std::mutex armMutex_;
+    static inline std::mutex sampleMutex_;
+    static inline std::atomic<std::shared_ptr<Pending>> pending_;
+    static inline std::atomic<SEDirectPumpImage::Peek> downstream_{nullptr};
+    static inline thread_local unsigned depth_ = 0;
+};
+
+}
