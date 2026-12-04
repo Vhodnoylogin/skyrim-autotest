@@ -15,6 +15,7 @@ TARGET = '0xFF000857'
 PINS = {'devbenchSha256': 'a' * 64, 'observerSha256': 'b' * 64, 'cameraObserverSha256': 'c' * 64}
 EMPTY = {'called': True, 'returned': None, 'returnedType': 'ObjectReference'}
 OCCUPIED = {**EMPTY, 'returned': {'formId': TARGET}}
+OTHER_REFERENCE = {**EMPTY, 'returned': {'formId': '0x0402A1C2'}}
 QUIT = {'text': '$QUIT', 'index': 9, 'disabled': False}
 DONE = {'called': True, 'returned': None, 'returnedType': 'none'}
 # Original 20261204-182943-f3d2af camera lines 1258, 1266 and 1292.
@@ -76,6 +77,10 @@ class MenuExitSession:
         self.yaw = math.pi - .01
         self.motion_per_count = .0028
         self.projected_pitch = -.1
+        self.pitch_per_count = math.radians(-.06088)
+        self.vertical_yaw_per_count = 0.
+        self.reverse_pitch_after_calibration = False
+        self.use_other_reference = False
         self.projection_reads = 0
         self.euler_by_pulse = ()
         self.host_pov = 'first'
@@ -155,7 +160,7 @@ class MenuExitSession:
             if self.change_cell_when_empty:
                 self.cell = OTHER_CELL
             return dict(self.empty_reply)
-        return deepcopy(OCCUPIED)
+        return deepcopy(OTHER_REFERENCE if self.use_other_reference and self.pulses else OCCUPIED)
 
     def projected_camera(self, _backend=None):
         self.projection_reads += 1
@@ -198,7 +203,12 @@ class MenuExitSession:
             self.pulses.append(deepcopy(args))
             if self.pulse_error is not None:
                 raise TimeoutError(self.pulse_error)
-            self.yaw = math.remainder(self.yaw + self.motion_per_count * args['dx'], math.tau)
+            yaw_delta = self.motion_per_count * args['dx'] + self.vertical_yaw_per_count * args['dy']
+            self.yaw = math.remainder(self.yaw + yaw_delta, math.tau)
+            pitch_delta = self.pitch_per_count * args['dy']
+            if self.reverse_pitch_after_calibration and len(self.pulses) > 1:
+                pitch_delta = -pitch_delta
+            self.projected_pitch += pitch_delta
             return {'contract': se_look.DRIVER_CONTRACT, 'action': action, 'queued': True,
                     'requestNonce': args['requestNonce'], 'frame': 100 + len(self.pulses),
                     'dx': args['dx'], 'dy': args['dy'], 'cellId': int(self.cell, 16)}
@@ -298,8 +308,8 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
         self.native_admission()
         self.session.yaw = math.radians(109.621966)
         self.session.motion_per_count = math.radians(.044)
-        # The original trace has no projection sample. This is a modeled fixed elevation.
-        self.session.projected_pitch = math.radians(-37.804)
+        # Model the horizontal route at fixed moderate elevation, preserving the archived Euler disagreement.
+        self.session.projected_pitch = math.radians(-15)
         self.session.euler_by_pulse = ARCHIVE_EULER_DEGREES
         self.session.clear_after_pulses = 2
         self.assertTrue(menu_shutdown.request_and_wait(self.session))
@@ -402,6 +412,85 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
         self.assertEqual(len({pulse['requestNonce'] for pulse in self.session.pulses}), 6)
         self.assertTrue(all(pulse['dy'] == 0 and 0 < pulse['dx'] <= 64 for pulse in self.session.pulses))
         self.assertTrue(all(pulse['status'] == 'observed' for pulse in self.record()['crosshairRelease']['pulses']))
+        self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
+
+    def test_steep_view_uses_projected_pitch_and_target_handover_cannot_release(self):
+        self.native_admission()
+        self.session.projected_pitch = math.radians(-34.21)
+        self.session.clear_after_pulses = 2
+        self.session.use_other_reference = True
+        self.assertTrue(menu_shutdown.request_and_wait(self.session))
+        self.assertEqual([(pulse['dx'], pulse['dy']) for pulse in self.session.pulses], [(0, -12), (0, -64)])
+        receipt = self.record()['crosshairRelease']
+        self.assertEqual(receipt['route'], 'native-projected-camera-axis')
+        self.assertEqual([sample['value'] for sample in receipt['samples']], [OTHER_REFERENCE, EMPTY, EMPTY, EMPTY])
+        for pulse in receipt['pulses']:
+            self.assertEqual((pulse['axis'], pulse['status']), ('pitch', 'observed'))
+            self.assertAlmostEqual(pulse['yawDeltaRadians'], 0.)
+            self.assertGreater(pulse['pitchDeltaRadians'], 0.)
+            before = pulse['before']['projectionSample']['sequence']
+            settled = pulse['firstSettled']['projectionSample']['sequence']
+            after = pulse['after']['projectionSample']['sequence']
+            self.assertLess(before, settled)
+            self.assertLess(settled, after)
+        self.assertEqual(self.papyrus_calls()[-4:], ['GetCurrentCrosshairRef'] * 3 + ['QuitToMainMenu'])
+        self.assertEqual(self.papyrus_calls().count('QuitToMainMenu'), 1)
+
+    def test_inverted_vertical_input_calibrates_direction_before_correcting(self):
+        self.native_admission()
+        self.session.projected_pitch = math.radians(-34.21)
+        self.session.pitch_per_count *= -1
+        self.session.clear_after_pulses = 2
+        self.assertTrue(menu_shutdown.request_and_wait(self.session))
+        self.assertEqual([pulse['dy'] for pulse in self.session.pulses], [-12, 64])
+        first, second = self.record()['crosshairRelease']['pulses']
+        self.assertLess(first['pitchDeltaRadians'], 0.)
+        self.assertGreater(second['pitchDeltaRadians'], 0.)
+        self.assertLess(abs(second['after']['pitch']), abs(first['before']['pitch']))
+
+    def test_changed_vertical_response_after_calibration_refuses_without_third_input(self):
+        self.native_admission()
+        self.session.projected_pitch = math.radians(-34.21)
+        self.session.keep_cache_occupied = True
+        self.session.reverse_pitch_after_calibration = True
+        self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        self.assertEqual([pulse['dy'] for pulse in self.session.pulses], [-12, -64])
+        receipt = self.record()['crosshairRelease']
+        self.assertEqual([pulse['status'] for pulse in receipt['pulses']], ['observed', 'intent'])
+        self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
+
+    def test_vertical_camera_drift_or_stationarity_refuses_without_more_input(self):
+        from skyrim_autotest import menu_crosshair
+
+        for pitch_gain, yaw_drift in ((0., 0.), (math.radians(-.06088), .01), (.03, 0.)):
+            with self.subTest(pitch_gain=pitch_gain, yaw_drift=yaw_drift):
+                session = MenuExitSession()
+                session.projected_pitch = math.radians(-34.21)
+                session.pitch_per_count = pitch_gain
+                session.vertical_yaw_per_count = yaw_drift
+                admission = {'module': {'sha256': PINS['cameraObserverSha256']}}
+                self.session = session
+                with (patch.object(menu_crosshair, 'owned_world', side_effect=session.read_world),
+                      patch.object(menu_crosshair, 'Observer',
+                                   return_value=SimpleNamespace(read=session.projected_camera, admission=admission)),
+                      patch.object(menu_crosshair, '_module', return_value={'sha256': PINS['devbenchSha256']})):
+                    self.assertFalse(menu_shutdown.request_and_wait(session))
+                self.assertEqual(len(session.pulses), 1)
+                self.assertEqual(self.papyrus_calls(), ['GetCurrentCrosshairRef'])
+                self.assertFalse(self.record()['crosshairRelease']['released'])
+
+    def test_level_transition_shares_same_six_inputs_and_keeps_occupied_cache_guard(self):
+        self.native_admission()
+        self.session.projected_pitch = math.radians(20.5)
+        self.session.pitch_per_count = -.005
+        self.session.keep_cache_occupied = True
+        self.session.use_other_reference = True
+        self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        receipt = self.record()['crosshairRelease']
+        axes = [pulse['axis'] for pulse in receipt['pulses']]
+        self.assertEqual(axes, ['pitch'] * 3 + ['yaw'] * 3)
+        self.assertEqual(len({pulse['requestNonce'] for pulse in self.session.pulses}), 6)
+        self.assertTrue(all(sample['value'] == OTHER_REFERENCE for sample in receipt['samples']))
         self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
 
     def test_native_route_requires_its_own_camera_observer_pin(self):

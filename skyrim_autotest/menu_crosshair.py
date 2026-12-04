@@ -16,7 +16,11 @@ from .se_gameplay import _require_neutral_keyboard
 MAX_PULSES = 6
 RELEASE_SECONDS = 14
 SETTLE_SECONDS = 2.4
-MIN_YAW = math.radians(.15)
+MIN_MOTION = math.radians(.15)
+STEEP_ELEVATION = math.radians(20)
+LEVEL_ELEVATION = math.radians(3)
+MAX_PITCH_PULSE = math.radians(12)
+MAX_PITCH_EXCURSION = math.radians(30)
 
 
 def _engine_camera(value):
@@ -40,6 +44,19 @@ def _stable(first, second):
             and math.dist(first['playerPosition'], second['playerPosition']) <= 2)
 
 
+def _counts(axis, pitch, gain):
+    if gain is None:
+        # Start toward level on ordinary mouse settings. The measured response
+        # supplies the actual sign for subsequent pulses, including inversion.
+        direction = pitch if axis == 'pitch' else 1
+        return int(math.copysign(se_look._CALIBRATION_COUNTS, direction))
+    if axis == 'yaw':
+        return min(se_look.MAX_COUNTS, max(1, int(se_look._ANGLE_PER_PULSE / abs(gain))))
+    angle = min(abs(pitch), se_look._ANGLE_PER_PULSE)
+    limit = min(se_look.MAX_COUNTS, max(1, int(angle / abs(gain))))
+    return int(math.copysign(limit, -pitch / gain))
+
+
 class NativeRelease:
     def __init__(self, session, record, receipt, crosshair, mutate):
         self.session = session
@@ -57,7 +74,7 @@ class NativeRelease:
         self.cleared_view = None
         _engine_camera(self.backend.call('camera', {'action': 'get'}))
         self.camera = Observer(self.backend, self.world, self.cell, pins['cameraObserverSha256'])
-        receipt.update(route='native-projected-camera-yaw', world=self.world, cellId=self.cell,
+        receipt.update(route='native-projected-camera-axis', world=self.world, cellId=self.cell,
                        cameraAdmission=self.camera.admission,
                        deadlineMonotonic=self.backend.end, pulses=[])
         session.save()
@@ -102,7 +119,7 @@ class NativeRelease:
         self.session.save()
         return module
 
-    def _settle(self, before, counts, gain):
+    def _settle(self, before, axis, counts, gain, start_pitch):
         end = min(self.backend.end, time.monotonic() + SETTLE_SECONDS)
         backend = Backend(self.session, end)
         prior = None
@@ -110,16 +127,28 @@ class NativeRelease:
             self._game(backend)
             after = self._view(backend)
             yaw = _yaw(before, after)
-            if (abs(yaw) > math.radians(30) or math.dist(before['position'], after['position']) > 8
+            pitch = after['pitch'] - before['pitch']
+            if axis == 'pitch':
+                primary, secondary = pitch, yaw
+                limit = MAX_PITCH_PULSE
+                if abs(after['pitch'] - start_pitch) > MAX_PITCH_EXCURSION:
+                    raise ValueError('Camera exceeded the SE shutdown pitch excursion')
+            else:
+                primary, secondary = yaw, pitch
+                limit = math.radians(30)
+            moving = abs(primary) >= MIN_MOTION
+            if (abs(primary) > limit or math.dist(before['position'], after['position']) > 8
                     or math.dist(before['playerPosition'], after['playerPosition']) > 8
-                    or abs(after['pitch'] - before['pitch']) > max(.007, .25 * abs(yaw))
-                    or (gain is not None and abs(yaw) > MIN_YAW and yaw * gain * counts < 0)):
-                raise ValueError('Camera response exceeds the bounded SE shutdown yaw')
+                    or abs(secondary) > max(.007, .25 * abs(primary))
+                    or (gain is not None and moving and primary * gain * counts < 0)):
+                raise ValueError(f'Camera response exceeds the bounded SE shutdown {axis}')
+            if axis == 'pitch' and gain is not None and moving and abs(after['pitch']) >= abs(before['pitch']):
+                raise ValueError('Camera moved away from level during SE shutdown')
             if time.monotonic() >= end:
                 break
-            if abs(yaw) >= MIN_YAW and prior is not None and _stable(prior, after):
-                return prior, after, yaw
-            prior = after if abs(yaw) >= MIN_YAW else None
+            if moving and prior is not None and _stable(prior, after):
+                return prior, after, primary
+            prior = after if moving else None
             time.sleep(min(.08, max(0, end - time.monotonic())))
         raise TimeoutError('Actual SE shutdown camera rotation did not settle')
 
@@ -156,6 +185,8 @@ class NativeRelease:
             return
 
         module = self._admit()
+        start_pitch = view['pitch']
+        axis = 'pitch' if abs(start_pitch) >= STEEP_ELEVATION else 'yaw'
         gain = None
         for index in range(MAX_PULSES):
             if _module(self.backend, self.world['game'], self.image) != module:
@@ -165,20 +196,22 @@ class NativeRelease:
             before = self._view()
             if not _stable(view, before):
                 raise ValueError('Camera moved before bounded SE shutdown input')
-            counts = (se_look._CALIBRATION_COUNTS if gain is None else
-                      min(se_look.MAX_COUNTS, int(se_look._ANGLE_PER_PULSE / abs(gain))))
+            counts = _counts(axis, before['pitch'], gain)
+            dx, dy = (0, counts) if axis == 'pitch' else (counts, 0)
             timeout = min(se_look.MAX_TIMEOUT_MS, int((self.backend.remaining() - .15) * 1000))
-            if counts < 1 or timeout < 100:
+            if not 1 <= abs(counts) <= se_look.MAX_COUNTS or timeout < 100:
                 raise TimeoutError('Cannot reserve a bounded SE shutdown mouse pulse')
-            wire = {'action': 'pulse', 'dx': counts, 'dy': 0, 'timeoutMs': timeout,
+            wire = {'action': 'pulse', 'dx': dx, 'dy': dy, 'timeoutMs': timeout,
                     'requestNonce': uuid.uuid4().hex, 'expectedCellId': self.cell}
-            step = {'stage': f'crosshairPulse{index + 1}', 'before': before, 'request': wire, 'status': 'intent'}
+            step = {'stage': f'crosshairPulse{index + 1}', 'axis': axis, 'status': 'intent',
+                    'before': before, 'request': wire}
             self.receipt['pulses'].append(step)
             answer = self.mutate(step['stage'], se_look.TOOL, wire, action_call=self.backend.call)
             se_look.require_mouse_pulse(answer, wire)
-            first, view, yaw = self._settle(before, counts, gain)
+            first, view, observed = self._settle(before, axis, counts, gain, start_pitch)
             self._scope()
-            step.update(status='observed', firstSettled=first, after=view, yawDeltaRadians=yaw,
+            step.update(status='observed', firstSettled=first, after=view,
+                        yawDeltaRadians=_yaw(before, view), pitchDeltaRadians=view['pitch'] - before['pitch'],
                         observedMonotonic=time.monotonic())
             self.session.save()
             if self._read_cache(view):
@@ -187,5 +220,8 @@ class NativeRelease:
                     raise ValueError('DevBench image changed before the SE menu transition')
                 self._game()
                 return
-            gain = yaw / counts
+            if axis == 'pitch' and abs(view['pitch']) <= LEVEL_ELEVATION:
+                axis, gain = 'yaw', None
+            else:
+                gain = observed / counts
         raise ValueError('SKSE crosshair reference remains after bounded native camera rotation')

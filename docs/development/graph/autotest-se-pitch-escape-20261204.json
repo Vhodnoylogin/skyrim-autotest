@@ -1,0 +1,66 @@
+{
+  "base": "fce37a927f5099065a406723d68e09eb2134b93e",
+  "features": [
+    "autotest-typed-owned-world-observation",
+    "skyrim-autotest-retained-process-exit"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-pitch-escape-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-pitch-escape-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-pitch-escape-interface",
+        "target_id": "autotest-se-pitch-escape-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-se-pitch-escape-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-pitch-escape-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-retained-process-exit",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-pitch-escape-20261204",
+  "implementationPaths": [
+    "docs/configuration.md",
+    "skyrim_autotest/menu_crosshair.py",
+    "tests/test_menu_shutdown.py"
+  ],
+  "obligations": [
+    "autotest-se-pitch-escape-admission"
+  ],
+  "planSha256": "de2e9881d19e0b886593bdd86ea1241ff13b1c973a87c0e5e84ecfbdd5e748a9",
+  "product": "skyrim-autotest",
+  "proofSha256": "7dea3999d96dd6ccbcffcdb1b5a6205db9b86318ef20a746732a007a0f5110c0",
+  "requirements": [
+    "autotest-attributable-run-results",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

@@ -350,9 +350,11 @@ For SE the explicit `window-close-v1` policy uses the exact owned game window.
 With `se_shutdown: "main-menu-v1"` and pinned `se_look`, stage
 `AutotestSECameraObserver.dll` under `SKSE/Plugins/` and pin its SHA-256 in
 `se_look.cameraObserverSha256`. This route requires ordinary first-person
-play. SE turns through bounded relative mouse input while the SKSE crosshair
-cache retains a reference. The read-only camera observer measures rotation
-from the native projection, independently of the selected reference.
+play. SE uses bounded relative mouse input while the SKSE crosshair cache
+retains a reference. A steep view starts by moving toward level, and a level
+view can turn horizontally. Both axes share the six-input limit and the
+release deadline. The read-only camera observer measures both axes from the
+native projection, independently of the selected reference.
 Returning to the menu requires two fresh empty cache reads and a final
 recheck in the same world. An already empty cache needs no mouse input.
 The runner records the menu attempt and any fallback separately.
