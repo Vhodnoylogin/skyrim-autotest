@@ -57,6 +57,16 @@ native FormID and verify the effect of each input. The executor can refresh a
 transient initial focus or updating state with at most five read-only checks of
 the same pinned movie, owned world and target item before input.
 
+For list readiness, `inventory.navigationSettle` keeps the panel state,
+both list flags and the observed timer fields. The pinned SkyUI build can
+coalesce an update with an invalidate. The coalesced item route requires
+known absent timer fields, a settled category list, exact assets, a matching
+category and filter, and rebuilt rows and visible clip bindings corroborated
+against the native item list. The response identifies this route with
+`navigation.listSettle: "coalesced-item-update"`.
+The executor waits for at most 24 fresh observations after one pulse. It
+requires the actual adjacent category or row effect before continuing.
+
 When a category changes, the executor requires selection to clear and
 scroll to start at the first row, or to have no visible row in an empty
 category. For an existing category that has scrolled, Down with no selection

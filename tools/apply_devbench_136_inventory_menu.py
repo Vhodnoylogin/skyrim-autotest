@@ -10,6 +10,8 @@ import subprocess
 DEV_BENCH = 'cb0c0a9898f656e6df9697570026e7ef2705c44f'
 COMMON_LIB = 'abe9ca7b7318dbc04bccfcd59fc3fb670244c2d7'
 ROOT = Path(__file__).resolve().parents[1]
+INVENTORY_SOURCE = ('InventoryMenuReadback.cpp', 'InventoryMenuReadback.h',
+                    'InventoryFocusEvidence.h', 'InventoryListEvidence.h')
 
 
 TOOLS_EDITS = (
@@ -138,7 +140,7 @@ def prepare(source, apply=False):
         originals[path] = path.read_bytes()
         patched[path] = _patch(originals[path], git(source, 'show', f'{DEV_BENCH}:src/{name}'), edits, name)
     payload = {source / 'src' / name: (ROOT / 'native/devbench' / name).read_bytes()
-               for name in ('InventoryMenuReadback.h', 'InventoryMenuReadback.cpp', 'InventoryFocusEvidence.h')}
+               for name in INVENTORY_SOURCE}
     temporary = {path: path.with_name(path.name + '.inventory-menu.tmp') for path in patched}
     if any(path.exists() for path in (*payload, *temporary.values())):
         raise ValueError('Probe staging files already exist in the external checkout')

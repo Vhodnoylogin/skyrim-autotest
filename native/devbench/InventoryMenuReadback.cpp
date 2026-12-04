@@ -1,6 +1,7 @@
 #include "InventoryMenuReadback.h"
 
 #include "InventoryFocusEvidence.h"
+#include "InventoryListEvidence.h"
 #include "MainThread.h"
 #include "ToolRegistry.h"
 
@@ -221,13 +222,42 @@ json Unavailable(const char* reason) {
     return {{"status", "unavailable"}, {"reason", reason}};
 }
 
-bool ListUpdating(const RE::GFxValue& list) {
-    return ReadBool(list, "_bRequestInvalidate") == true || ReadBool(list, "_bRequestUpdate") == true;
+inventory_list::Timer ReadTimer(const RE::GFxValue& list, const char* key) {
+    using inventory_list::Timer;
+    RE::GFxValue value;
+    if (!list.GetMember(key, &value)) {
+        return list.HasMember(key) ? Timer::unknown : Timer::absent;
+    }
+    if (value.IsUndefined()) {
+        return Timer::absent;
+    }
+    if (value.IsNumber()) {
+        const auto number = value.GetNumber();
+        if (std::isfinite(number) && std::trunc(number) == number &&
+            number >= std::numeric_limits<std::int32_t>::min() && number <= std::numeric_limits<std::int32_t>::max()) {
+            return Timer::present;
+        }
+    }
+    return Timer::unknown;
 }
 
-bool ListReady(const RE::GFxValue& list) {
-    return ReadBool(list, "_bRequestInvalidate") == false && ReadBool(list, "_bRequestUpdate") == false &&
-           ReadBool(list, "suspended") == false && ReadBool(list, "disableInput") == false &&
+inventory_list::Readings ReadListEvidence(const RE::GFxValue& list) {
+    return {ReadBool(list, "_bRequestInvalidate"), ReadBool(list, "_bRequestUpdate"),
+            ReadBool(list, "suspended"), ReadTimer(list, "_invalidateRequestID"), ReadTimer(list, "_updateRequestID")};
+}
+
+json ListEvidenceJson(const inventory_list::Readings& list) {
+    using inventory_list::Timer;
+    const auto flag = [](std::optional<bool> value) { return value ? json(*value) : json(nullptr); };
+    const auto timer = [](Timer value) {
+        return value == Timer::absent ? "absent" : value == Timer::present ? "present" : "unknown";
+    };
+    return {{"invalidate", flag(list.invalidate)}, {"update", flag(list.update)}, {"suspended", flag(list.suspended)},
+            {"invalidateTimer", timer(list.invalidateTimer)}, {"updateTimer", timer(list.updateTimer)}};
+}
+
+bool ListControlsReady(const RE::GFxValue& list) {
+    return ReadBool(list, "disableInput") == false &&
            ReadBool(list, "disableSelection") == false && ReadBool(list, "isListAnimating") == false;
 }
 
@@ -501,8 +531,164 @@ json ObserveRows(const RE::GFxValue& items, const RE::ItemList& nativeList, RE::
             {"firstVisibleOrdinal", firstVisibleOrdinal}};
 }
 
+bool ReadArray(const RE::GFxValue& scope, const char* key, RE::GFxValue& value) {
+    return scope.GetMember(key, &value) && value.IsArray();
+}
+
+bool ReadFilterChain(const RE::GFxMovieView& movie, const RE::GFxValue& panel, const RE::GFxValue& typeFilter,
+                     const RE::GFxValue& nameFilter, const RE::GFxValue& enumeration) {
+    RE::GFxValue chain, sortFilter, typeClass, matcher;
+    if (!ReadArray(enumeration, "_filterChain", chain) || chain.GetArraySize() != 3 ||
+        !ReadObject(panel, "_sortFilter", sortFilter) || !MemberIsUndefined(nameFilter, "_debounceID") ||
+        !movie.GetVariable(&typeClass, "_global.skyui.filter.ItemTypeFilter") || !typeClass.IsObject() ||
+        !ReadObject(typeClass, "entryMatchesFilter", matcher) || !SameMember(typeFilter, "_matcherFunc", matcher)) {
+        return false;
+    }
+    const std::array<const RE::GFxValue*, 3> expected{&typeFilter, &nameFilter, &sortFilter};
+    for (std::uint32_t i = 0; i < expected.size(); ++i) {
+        RE::GFxValue active;
+        if (!chain.GetElement(i, &active) || !active.IsObject() || active != *expected[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool FilteredRowsMatch(const RE::GFxValue& raw, const RE::GFxValue& filtered, std::uint32_t flag,
+                       const RE::ItemList& nativeList) {
+    const auto count = raw.GetArraySize();
+    if (count > kMaxRows || count != nativeList.items.size() || filtered.GetArraySize() > count) {
+        return false;
+    }
+    // Compare membership separately from order. The pinned sort filter can
+    // reorder rows after applying the category mask.
+    std::array<bool, kMaxRows> expected{};
+    for (std::uint32_t index = 0; index < count; ++index) {
+        RE::GFxValue row;
+        if (!raw.GetElement(index, &row) || !row.IsObject() ||
+            ReadInteger(row, "itemIndex", 0, kMaxRows - 1) != index) {
+            return false;
+        }
+        const auto form = ReadUnsignedBits(row, "formId");
+        const auto mask = ReadUnsignedBits(row, "filterFlag");
+        if (!form || !*form || ItemFormId(nativeList.items[index]) != *form ||
+            (!mask && !MemberIsUndefined(row, "filterFlag"))) {
+            return false;
+        }
+        expected[index] = !mask || (*mask & flag) != 0;
+    }
+    for (std::uint32_t ordinal = 0; ordinal < filtered.GetArraySize(); ++ordinal) {
+        RE::GFxValue row, original;
+        if (!filtered.GetElement(ordinal, &row) || !row.IsObject()) {
+            return false;
+        }
+        const auto index = ReadInteger(row, "itemIndex", 0, kMaxRows - 1);
+        if (!index || *index >= count || !expected[*index] ||
+            !raw.GetElement(static_cast<std::uint32_t>(*index), &original) || original != row) {
+            return false;
+        }
+        expected[*index] = false;
+    }
+    return std::ranges::none_of(expected, [](bool present) { return present; });
+}
+
+bool VisibleBindingsMatch(const RE::GFxValue& items, const RE::GFxValue& filtered) {
+    const auto count = static_cast<std::int64_t>(filtered.GetArraySize());
+    if (count > kMaxRows) {
+        return false;
+    }
+    const auto scroll = ReadInteger(items, "scrollPosition", 0, std::max<std::int64_t>(0, count - 1));
+    const auto maximum = ReadInteger(items, "_maxListIndex", 1, kMaxRows);
+    const auto visible = ReadInteger(items, "_listIndex", 0, count);
+    RE::GFxValue manager, pool;
+    if (!scroll || !maximum || !visible || *visible != std::min(count - *scroll, *maximum) ||
+        !ReadObject(items, "_entryClipManager", manager) || !SameMember(manager, "_list", items) ||
+        ReadInteger(manager, "_clipCount", 1, kMaxRows) != *maximum ||
+        !ReadArray(manager, "_clipPool", pool) || pool.GetArraySize() < *maximum || pool.GetArraySize() > kMaxRows) {
+        return false;
+    }
+    for (std::uint32_t slot = 0; slot < pool.GetArraySize(); ++slot) {
+        RE::GFxValue clip;
+        if (!pool.GetElement(slot, &clip) || !clip.IsDisplayObject() || !SameMember(clip, "_parent", items) ||
+            ReadBool(clip, "_visible") != (slot < *visible)) {
+            return false;
+        }
+        if (slot >= *visible) {
+            if (!MemberIsUndefined(clip, "itemIndex")) {
+                return false;
+            }
+            continue;
+        }
+        RE::GFxValue row;
+        if (!filtered.GetElement(static_cast<std::uint32_t>(*scroll + slot), &row) || !row.IsObject()) {
+            return false;
+        }
+        const auto rawIndex = ReadInteger(row, "itemIndex", 0, kMaxRows - 1);
+        if (!rawIndex || ReadInteger(clip, "itemIndex", 0, kMaxRows - 1) != *rawIndex ||
+            ReadInteger(row, "clipIndex", 0, kMaxRows - 1) != slot) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void ObserveCategoryFields(const RE::GFxValue& panel, const RE::GFxValue& items, RE::GFxValue& typeFilter,
+                           json& evidence) {
+    RE::GFxValue layout;
+    const auto categoryIndex = ReadInteger(panel, "_currCategoryIndex", 0, kMaxCategories - 1);
+    const auto filter = ReadObject(panel, "_typeFilter", typeFilter) ? ReadUnsignedBits(typeFilter, "_itemFilter")
+                                                                   : std::nullopt;
+    const auto layoutFlag = ReadObject(items, "layout", layout) ? ReadUnsignedBits(layout, "_lastFilterFlag")
+                                                                : std::nullopt;
+    evidence["categoryIndex"] = categoryIndex ? json(*categoryIndex) : json(nullptr);
+    evidence["filterFlag"] = filter ? json(*filter) : json(nullptr);
+    evidence["layoutFlag"] = layoutFlag ? json(*layoutFlag) : json(nullptr);
+}
+
+void ObservePendingCategory(const RE::GFxValue& panel, const RE::GFxValue& categories,
+                            const RE::GFxValue& items, json& evidence) {
+    RE::GFxValue typeFilter, selected;
+    ObserveCategoryFields(panel, items, typeFilter, evidence);
+    const auto index = ReadInteger(categories, "selectedIndex", 0, kMaxCategories - 1);
+    const auto flag = ReadObject(categories, "selectedEntry", selected) ? ReadUnsignedBits(selected, "flag")
+                                                                       : std::nullopt;
+    evidence["selectedIndex"] = index ? json(*index) : json(nullptr);
+    evidence["selectedFlag"] = flag ? json(*flag) : json(nullptr);
+}
+
+bool ObserveCoalescedUpdate(const RE::GFxMovieView& movie, const RE::GFxValue& panel, const RE::GFxValue& items,
+                            const RE::GFxValue& nameFilter, const RE::ItemList& nativeList, const json& category,
+                            inventory_list::State categoryState, inventory_list::State itemState,
+                            const json& asset, const json& focus, json& evidence) {
+    json imports = json::object();
+    const auto route = focus.find("keyboardRoute");
+    const bool existingPin = route != focus.end() && route->at("pinnedMovie") == true;
+    bool exactAssets = existingPin;
+    if (existingPin) {
+        imports = focus.at("routeAssets");
+    } else {
+        exactAssets = PinKeyboardRouteAssets(asset, imports);
+    }
+    evidence["routeAssets"] = std::move(imports);
+    RE::GFxValue typeFilter, enumeration, raw, filtered;
+    ObserveCategoryFields(panel, items, typeFilter, evidence);
+    const auto& filter = evidence.at("filterFlag");
+    const bool categoryAndFilterAgree = category.at("index") == evidence.at("categoryIndex") &&
+                                        category.at("flag") == filter && filter == evidence.at("layoutFlag");
+    const bool listsBound = exactAssets && categoryAndFilterAgree && ReadObject(items, "listEnumeration", enumeration) &&
+                            ReadArray(enumeration, "_entryData", raw) && SameMember(items, "entryList", raw) &&
+                            ReadArray(enumeration, "_filteredData", filtered);
+    const bool rawRowsMatch = listsBound && ReadFilterChain(movie, panel, typeFilter, nameFilter, enumeration) &&
+                              FilteredRowsMatch(raw, filtered, filter.get<std::uint32_t>(), nativeList);
+    const bool visibleBindings = listsBound && VisibleBindingsMatch(items, filtered);
+    evidence["rawRowsMatch"] = rawRowsMatch;
+    evidence["visibleBindings"] = visibleBindings;
+    return inventory_list::CanCoalesce(categoryState, itemState, exactAssets, categoryAndFilterAgree,
+                                       rawRowsMatch, visibleBindings);
+}
+
 json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList, RE::FormID nativeSelection,
-                  const json& asset, json& focusEvidence) {
+                  const json& asset, json& focusEvidence, json& settleEvidence) {
     // This is a layout probe. The declared version cannot replace a pinned winning movie and live qualification.
     const auto& root = menu.GetRuntimeData().root;
     const auto* movie = menu.uiMovie.get();
@@ -516,15 +702,27 @@ json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList,
         return Unavailable("unsupported_layout");
     }
     const auto state = ReadInteger(panel, "currentState", 0, 3);
-    if (state == 3 || ListUpdating(categories) || ListUpdating(items)) {
+    const auto categoryList = ReadListEvidence(categories);
+    const auto itemList = ReadListEvidence(items);
+    const auto categoryState = inventory_list::Classify(categoryList);
+    const auto itemState = inventory_list::Classify(itemList);
+    using inventory_list::State;
+    settleEvidence = {{"schemaVersion", 1}, {"mode", "unavailable"},
+                      {"panelState", state ? json(*state) : json(nullptr)},
+                      {"category", ListEvidenceJson(categoryList)}, {"items", ListEvidenceJson(itemList)}};
+    if (state == 3 || categoryState == State::pending || categoryState == State::updateOnly ||
+        itemState == State::pending) {
+        settleEvidence["mode"] = "updating";
+        ObservePendingCategory(panel, categories, items, settleEvidence);
         return Unavailable("updating");
     }
     const auto search = ReadInteger(panel, "_searchKey", -1, 255);
     const auto switchTab = ReadInteger(root, "_switchTabKey", -1, 255);
     if (state != 1 || ReadBool(root, "bFadedIn") != true || ReadBool(root, "bPCControlsReady") != true ||
+        categoryState != State::idle || itemState == State::unavailable ||
         ReadInteger(items, "platform", 0, 0) != 0 || ReadInteger(categories, "platform", 0, 0) != 0 ||
         ReadInteger(nameFilter, "_filterLength", 0, 0) != 0 || !search || *search == kEnterScanCode ||
-        !switchTab || *switchTab == kEnterScanCode || !ListReady(categories) || !ListReady(items) ||
+        !switchTab || *switchTab == kEnterScanCode || !ListControlsReady(categories) || !ListControlsReady(items) ||
         ReadInteger(items, "scrollDelta", 1, 1) != 1 || ReadBool(items, "isPressOnMove") != false) {
         return Unavailable("controls_unavailable");
     }
@@ -536,8 +734,18 @@ json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList,
     if (!category) {
         return Unavailable("category_unavailable");
     }
+    const bool coalesced = itemState == State::updateOnly;
+    if (coalesced && !ObserveCoalescedUpdate(*movie, panel, items, nameFilter, nativeList, *category,
+                                            categoryState, itemState, asset, focusEvidence, settleEvidence)) {
+        settleEvidence["mode"] = "updating";
+        return Unavailable("updating");
+    }
     auto navigation = ObserveRows(items, nativeList, nativeSelection);
     if (navigation["status"] == "ready") {
+        settleEvidence["mode"] = coalesced ? "coalesced-item-update" : "normal";
+        if (coalesced) {
+            navigation["listSettle"] = "coalesced-item-update";
+        }
         navigation["layout"] = "skyui-pc";
         navigation["reportedMovieVersion"] = kSkyUiVersion;
         navigation["focus"] = "items";
@@ -747,13 +955,17 @@ json ObserveInventory(const json& args, const ToolContext&) {
             selection = {{"status", "selected"}, {"formId", FormIdText(formId)}};
         }
         if (canObserveNavigation) {
-            json focusEvidence;
+            json focusEvidence, settleEvidence;
             const json noAsset;
             const auto asset = observation.find("assetIdentity");
             inventory["navigation"] = ObserveSkyUi(*menu, *list, formId,
-                                                   asset != observation.end() ? *asset : noAsset, focusEvidence);
+                                                   asset != observation.end() ? *asset : noAsset,
+                                                   focusEvidence, settleEvidence);
             if (!focusEvidence.is_null()) {
                 inventory["navigationFocus"] = std::move(focusEvidence);
+            }
+            if (!settleEvidence.is_null()) {
+                inventory["navigationSettle"] = std::move(settleEvidence);
             }
         }
         return observation;

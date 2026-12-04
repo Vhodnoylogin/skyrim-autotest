@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 from skyrim_autotest import editions, inventory_actions, platform, se_gameplay
 from test_inventory_actions import Backend, CELL, sample
-from test_skyui_navigation import sky_sample
+from test_skyui_navigation import pinned_backend, sky_sample, with_list_settle
+from skyrim_autotest.skyui_navigation import CLIK_MOVIE_SHA256
 
 
 ITEM = '0x0001397E'
@@ -62,6 +63,21 @@ class EquipmentTests(unittest.TestCase):
         self.assertEqual([args for tool, args in game.calls if tool == 'inventory_menu'], [
             {'itemFormId': ITEM, 'equipment': True, 'navigation': True}] * 2
             + [{'itemFormId': ITEM, 'equipment': True}])
+
+    def test_coalesced_skyui_row_uses_enter_and_verifies_the_actual_worn_edge(self):
+        frames = [with_list_settle(equipment_sample(i, sky=True)) for i in (1, 2)]
+        game = pinned_backend([*frames, equipment_sample(3, True, right=ITEM)], CLIK_MOVIE_SHA256)
+        result = self.perform(game, dict(EQUIP, skyUi=True))
+        self.assertEqual([pulse['key'] for pulse in game.dispatched()], [28])
+        self.assertEqual(result['beforeObservation']['menu']['sampleId'], 2)
+        self.assertEqual(result['equipment']['observedHands'], ['right'])
+
+        bad = copy.deepcopy(frames[1])
+        bad['inventory']['navigationSettle']['items']['updateTimer'] = 'present'
+        game = pinned_backend([copy.deepcopy(frames[0]), bad], CLIK_MOVIE_SHA256)
+        with self.assertRaisesRegex(ValueError, 'SkyUI list settling evidence'):
+            self.perform(game, dict(EQUIP, skyUi=True))
+        self.assertEqual(game.dispatched(), [])
 
     def test_armor_requires_native_worn_edge_without_a_hand_assertion(self):
         game = Backend([equipment_sample(1, kind='ARMO'), equipment_sample(2, kind='ARMO'),

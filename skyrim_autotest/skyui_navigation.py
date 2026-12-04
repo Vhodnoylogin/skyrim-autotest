@@ -7,10 +7,12 @@ from .platform import inventory_item_id
 SCANCODES = {'left': 203, 'right': 205, 'up': 200, 'down': 208, 'accept': 28}
 MAX_INPUTS = 32
 FOCUS_SETTLE_READS = 5
+MOVEMENT_SETTLE_READS = 24
 UNAVAILABLE = frozenset(('closed', 'input_blocked', 'world_not_paused', 'updating', 'unsupported_layout',
                          'controls_unavailable', 'focus_unavailable', 'category_unavailable',
                          'rows_unavailable', 'selection_mismatch'))
 CLIK_ROUTE = 'clik-keyboard'
+COALESCED_ITEM_UPDATE = 'coalesced-item-update'
 CLIK_MOVIE_SHA256 = '9225ed93e1589e69f6d5305299e8e6847aaaea1323a3c39ba88360803c3d49a6'
 CLIK_ROUTE_ASSETS = {
     'Interface/skyui/InventoryLists.swf': '6a762b62dbc58d8ea871620e181b1e950abd32b0cfd726ed44d1aba350469061',
@@ -18,6 +20,12 @@ CLIK_ROUTE_ASSETS = {
     'Interface/skyui/BottomBar.swf': '78efbcd3f610f812afc7a657e2c7cea8a37e01ebb93e7669348c43c1dbd0543f',
 }
 _ROUTE_WITNESSES = {'pinnedMovie', 'movieFocused', 'registeredHandler', 'itemPath', 'searchInactive'}
+_NO_SETTLE_EVIDENCE = object()
+_SETTLE_FIELDS = {'schemaVersion', 'mode', 'panelState', 'category', 'items'}
+_COALESCED_FIELDS = {
+    'categoryIndex', 'filterFlag', 'layoutFlag', 'rawRowsMatch', 'visibleBindings', 'routeAssets',
+}
+_LIST_SETTLE_FIELDS = {'invalidate', 'update', 'suspended', 'invalidateTimer', 'updateTimer'}
 
 
 def _uint32(value):
@@ -56,7 +64,43 @@ def _require_clik_route(menu, focus):
         raise ValueError('Exact pinned SkyUI keyboard route observation unavailable')
 
 
-def parse_navigation(navigation, menu, focus=None):
+def _settled_list(evidence, *, update):
+    return (isinstance(evidence, dict) and evidence.keys() == _LIST_SETTLE_FIELDS
+            and evidence['invalidate'] is False and evidence['update'] is update
+            and evidence['suspended'] is False
+            and evidence['invalidateTimer'] == 'absent' and evidence['updateTimer'] == 'absent')
+
+
+def _require_list_settle(navigation, menu, category, settle):
+    mode = navigation.get('listSettle', _NO_SETTLE_EVIDENCE)
+    if mode is _NO_SETTLE_EVIDENCE and settle is _NO_SETTLE_EVIDENCE:
+        return
+
+    coalesced = mode == COALESCED_ITEM_UPDATE
+    if not coalesced and mode is not _NO_SETTLE_EVIDENCE:
+        raise ValueError('Unknown SkyUI list settling mode')
+    expected_fields = _SETTLE_FIELDS | _COALESCED_FIELDS if coalesced else _SETTLE_FIELDS
+    if (not isinstance(settle, dict) or settle.keys() != expected_fields
+            or settle['mode'] != (COALESCED_ITEM_UPDATE if coalesced else 'normal')
+            or type(settle['schemaVersion']) is not int or settle['schemaVersion'] != 1
+            or type(settle['panelState']) is not int or settle['panelState'] != 1
+            or not _settled_list(settle['category'], update=False)
+            or not _settled_list(settle['items'], update=coalesced)):
+        raise ValueError('Exact SkyUI list settling evidence unavailable')
+    if not coalesced:
+        return
+
+    movie = menu.get('assetIdentity')
+    if (not isinstance(movie, dict) or movie.get('sha256') != CLIK_MOVIE_SHA256
+            or menu.get('pausesGame') is not True or settle['routeAssets'] != CLIK_ROUTE_ASSETS
+            or not _uint32(settle['categoryIndex']) or settle['categoryIndex'] != category['index']
+            or not _uint32(settle['filterFlag']) or settle['filterFlag'] != category['flag']
+            or not _uint32(settle['layoutFlag']) or settle['layoutFlag'] != category['flag']
+            or settle['rawRowsMatch'] is not True or settle['visibleBindings'] is not True):
+        raise ValueError('Exact pinned SkyUI coalesced item-list evidence unavailable')
+
+
+def parse_navigation(navigation, menu, focus=None, *, settle=_NO_SETTLE_EVIDENCE):
     if not isinstance(navigation, dict):
         raise ValueError('Exact SkyUI navigation observation unavailable')
     if navigation.get('status') == 'unavailable':
@@ -92,6 +136,7 @@ def parse_navigation(navigation, menu, focus=None):
     if len(active) != 1 or active[0]['flag'] != category['flag'] or active[0]['selectable'] is not True:
         raise ValueError('Actual SkyUI category does not match its selectable entry')
 
+    _require_list_settle(navigation, menu, category, settle)
     rows = navigation.get('rows')
     if (not isinstance(rows, list) or len(rows) > 64
             or any(not isinstance(row, dict) or not _uint32(row.get('rawIndex'))
@@ -209,7 +254,7 @@ def _settle_initial_focus(backend, request, world, first):
 
 def _observe_movement(backend, request, world, previous, movement, baseline):
     initial = previous['menu']['navigation']
-    while True:
+    for read in range(1, MOVEMENT_SETTLE_READS + 1):
         after = _fresh(backend, request, world, previous['menu']['sampleId'], baseline)
         observed = after['menu']['navigation']
         if observed['status'] == 'ready' and _expected_movement(initial, observed, movement):
@@ -217,7 +262,9 @@ def _observe_movement(backend, request, world, previous, movement, baseline):
         if observed != initial and observed != {'status': 'unavailable', 'reason': 'updating'}:
             raise ValueError('SkyUI input did not produce the exact expected adjacent movement')
         previous = after
-        backend.pause(.1)
+        if read < MOVEMENT_SETTLE_READS:
+            backend.pause(.1)
+    raise ValueError(f'SkyUI input did not settle within {MOVEMENT_SETTLE_READS} fresh post-input observations')
 
 
 def navigate(backend, request):

@@ -1,0 +1,73 @@
+{
+  "base": "adeb669d6cee387229b952f7d612a6e4e95915a9",
+  "features": [
+    "autotest-player-game-input",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-skyui-list-settle-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-skyui-list-settle-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-skyui-list-settle-interface",
+        "target_id": "autotest-se-skyui-list-settle-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-se-skyui-list-settle-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-skyui-list-settle-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-skyui-list-settle-20261204",
+  "implementationPaths": [
+    "docs/devbench-136-inventory-menu.md",
+    "native/devbench/InventoryListEvidence.h",
+    "native/devbench/InventoryMenuReadback.cpp",
+    "skyrim_autotest/platform.py",
+    "skyrim_autotest/skyui_navigation.py",
+    "tests/test_inventory_equipment.py",
+    "tests/test_skyui_navigation.py",
+    "tools/apply_devbench_136_inventory_menu.py",
+    "tools/apply_devbench_136_se_combined.py",
+    "tools/check_distribution.py"
+  ],
+  "obligations": [
+    "autotest-se-skyui-list-settle-admission"
+  ],
+  "planSha256": "da147d2c55bb458be9eb3b90e3ebcf23947ee16c19a3aa2a927456a31c7f2859",
+  "product": "skyrim-autotest",
+  "proofSha256": "522492d0eb0cf210ab77964a6c71a52eb9ca32135497109bd286d23296665b7d",
+  "requirements": [
+    "autotest-player-like-controls",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

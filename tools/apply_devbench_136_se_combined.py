@@ -20,7 +20,7 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 NPC_SOURCE = ('NPCPersistence.cpp', 'NPCPersistence.h', 'CharacterCollision.h')
-INVENTORY_SOURCE = ('InventoryMenuReadback.cpp', 'InventoryMenuReadback.h', 'InventoryFocusEvidence.h')
+INVENTORY_SOURCE = inventory.INVENTORY_SOURCE
 NPC_BASE = 'c83066881b8f256d268fbde8e187288362d2e0d3'
 TOOLS_EDITS = (
     (b'#include "Tools.h"\n', b'#include "Tools.h"\n#include "EngineHitWitness.h"\n'

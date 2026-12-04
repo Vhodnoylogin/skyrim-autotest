@@ -1110,5 +1110,6 @@ def read_inventory_menu(backend, item_id=None, *, navigation=False, equipment=Fa
         raise ValueError('Invalid native InventoryMenu selection status')
     if navigation:
         from .skyui_navigation import parse_navigation
-        menu['navigation'] = parse_navigation(inventory.get('navigation'), menu, inventory.get('navigationFocus'))
+        settle = {'settle': inventory['navigationSettle']} if 'navigationSettle' in inventory else {}
+        menu['navigation'] = parse_navigation(inventory.get('navigation'), menu, inventory.get('navigationFocus'), **settle)
     return {'menu': menu, 'providerObservation': raw}

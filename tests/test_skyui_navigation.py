@@ -48,6 +48,23 @@ def routed_sky_sample(sample_id, **selection):
     return raw
 
 
+def with_list_settle(raw, *, coalesced=True):
+    inventory = raw['inventory']
+    navigation = inventory['navigation']
+    idle = {'invalidate': False, 'update': False, 'suspended': False,
+            'invalidateTimer': 'absent', 'updateTimer': 'absent'}
+    mode = skyui_navigation.COALESCED_ITEM_UPDATE if coalesced else 'normal'
+    witness = {'schemaVersion': 1, 'mode': mode, 'panelState': 1,
+               'category': idle, 'items': dict(idle, update=coalesced)}
+    if coalesced:
+        category = navigation['category']
+        navigation['listSettle'] = mode
+        witness.update(categoryIndex=category['index'], filterFlag=category['flag'], layoutFlag=category['flag'],
+                       rawRowsMatch=True, visibleBindings=True, routeAssets=dict(skyui_navigation.CLIK_ROUTE_ASSETS))
+    inventory['navigationSettle'] = witness
+    return raw
+
+
 def backend(samples):
     result = Backend(samples)
     result.keys += tuple(skyui_navigation.SCANCODES.values())
@@ -80,6 +97,103 @@ class SkyUiNavigationTests(unittest.TestCase):
         self.assertEqual(result['afterObservation']['menu']['selection']['formId'], APPLE)
         self.assertTrue(all(args == {'itemFormId': APPLE, 'navigation': True}
                             for tool, args in game.calls if tool == 'inventory_menu'))
+
+    def test_coalesced_category_update_allows_one_right_and_one_verified_down(self):
+        initial = [with_list_settle(routed_sky_sample(i, category=0), coalesced=False) for i in (1, 2)]
+        updating = sky_sample(3, selected=None, unavailable='updating')
+        updating['inventory']['navigationSettle'] = {'items': {'invalidateTimer': 'present'}}
+        moved = []
+        for sample_id in (4, 5, 6, 7):
+            chosen = sample_id >= 6
+            sample = routed_sky_sample(sample_id, selected=1 if chosen else None)
+            sample['inventory']['navigation'].update(rows=[ROWS[1]], selectedOrdinal=0 if chosen else None)
+            moved.append(with_list_settle(sample))
+        game = pinned_backend([*initial, updating, *moved], skyui_navigation.CLIK_MOVIE_SHA256)
+
+        result = self.perform(game, dict(NAVIGATE, maxInputs=2))
+        self.assertEqual([pulse['key'] for pulse in game.dispatched()], [205, 208])
+        right, down = result['inputSteps']
+        self.assertEqual(right['after']['menu']['sampleId'], 4)
+        self.assertIsNone(right['after']['menu']['navigation']['selectedOrdinal'])
+        self.assertEqual(down['beforeDispatchObservation']['menu']['sampleId'], 5)
+        self.assertEqual(down['after']['menu']['selection'], {'status': 'selected', 'formId': APPLE})
+        witness = down['beforeDispatchObservation']['providerObservation']['inventory']['navigationSettle']
+        self.assertTrue(witness['visibleBindings'])
+        self.assertEqual(result['afterObservation']['menu']['sampleId'], 7)
+
+    def test_ready_settle_marker_and_raw_evidence_must_agree(self):
+        no_marker = with_list_settle(sky_sample(1))
+        del no_marker['inventory']['navigation']['listSettle']
+        forged_normal = with_list_settle(sky_sample(1))
+        del forged_normal['inventory']['navigation']['listSettle']
+        forged_normal['inventory']['navigationSettle']['mode'] = 'normal'
+        no_evidence = with_list_settle(sky_sample(1))
+        del no_evidence['inventory']['navigationSettle']
+        null_evidence = sky_sample(1)
+        null_evidence['inventory']['navigationSettle'] = None
+        normal_with_pending_update = with_list_settle(sky_sample(1), coalesced=False)
+        normal_with_pending_update['inventory']['navigationSettle']['items']['update'] = True
+
+        for frame in (no_marker, forged_normal, no_evidence, null_evidence, normal_with_pending_update):
+            with self.subTest(frame=frame):
+                game = pinned_backend([frame], skyui_navigation.CLIK_MOVIE_SHA256)
+                with self.assertRaisesRegex(ValueError, 'SkyUI list settling evidence'):
+                    self.perform(game)
+                self.assertEqual(game.state['seInventoryActions'], {})
+                self.assertEqual(game.dispatched(), [])
+
+    def test_invalid_coalesced_evidence_blocks_first_and_second_reads(self):
+        mutations = {
+            'timer id zero': lambda proof: proof['items'].update(updateTimer=0),
+            'unreadable timer': lambda proof: proof['items'].update(invalidateTimer='unknown'),
+            'active category timer': lambda proof: proof['category'].update(updateTimer='present'),
+            'numeric flag': lambda proof: proof['items'].update(update=1),
+            'invalidating item list': lambda proof: proof['items'].update(invalidate=True),
+            'suspended item list': lambda proof: proof['items'].update(suspended=True),
+            'boolean panel state': lambda proof: proof.update(panelState=True),
+            'wrong filter': lambda proof: proof.update(filterFlag=32),
+            'wrong layout': lambda proof: proof.update(layoutFlag=32),
+            'unverified rows': lambda proof: proof.update(rawRowsMatch=False),
+            'unverified clips': lambda proof: proof.update(visibleBindings=False),
+            'changed route asset': lambda proof: proof['routeAssets'].update({'Interface/skyui/ItemCard.swf': 'a' * 64}),
+        }
+        for name, mutate in mutations.items():
+            for index in (0, 1):
+                with self.subTest(evidence=name, read=index + 1):
+                    frames = [with_list_settle(sky_sample(i, selected=None)) for i in (1, 2)]
+                    mutate(frames[index]['inventory']['navigationSettle'])
+                    game = pinned_backend(frames, skyui_navigation.CLIK_MOVIE_SHA256)
+                    with self.assertRaisesRegex(ValueError, 'SkyUI .*evidence'):
+                        self.perform(game)
+                    self.assertEqual(game.dispatched(), [])
+
+    def test_coalesced_evidence_requires_a_pinned_approved_movie_and_pause(self):
+        false_pause = with_list_settle(sky_sample(1))
+        false_pause['inventory']['pausesGame'] = False
+        for game in (backend([with_list_settle(sky_sample(1))]),
+                     pinned_backend([with_list_settle(sky_sample(1))]),
+                     pinned_backend([false_pause], skyui_navigation.CLIK_MOVIE_SHA256)):
+            with self.subTest(configuration=game.state.get('configuration')):
+                with self.assertRaisesRegex(ValueError, 'Exact pinned SkyUI coalesced item-list evidence'):
+                    self.perform(game)
+                self.assertEqual(game.dispatched(), [])
+
+    def test_motion_settle_is_bounded_without_retransmitting_the_pulse(self):
+        cap = skyui_navigation.MOVEMENT_SETTLE_READS
+        for unavailable in ('updating', None):
+            with self.subTest(unavailable=unavailable):
+                frames = [sky_sample(1, category=0), sky_sample(2, category=0)]
+                frames.extend(sky_sample(i, category=0, unavailable=unavailable) for i in range(3, 3 + cap))
+                frames.append(sky_sample(3 + cap, selected=None))
+                game = backend(frames)
+                with self.assertRaisesRegex(ValueError, f'{cap} fresh post-input observations'):
+                    self.perform(game)
+                self.assertEqual(sum(tool == 'inventory_menu' for tool, _ in game.calls), cap + 2)
+                step, = game.state['seInventoryActions'][NAVIGATE['actionId']]['steps']
+                self.assertTrue(step['inputReceipt']['up']['released'])
+                with self.assertRaisesRegex(ValueError, 'never replay'):
+                    self.perform(game)
+                self.assertEqual([pulse['key'] for pulse in game.dispatched()], [205])
 
     def test_changed_category_requires_cleared_selection_and_reset_scroll_without_replay(self):
         for invalid in (sky_sample(3), sky_sample(3, selected=0),
