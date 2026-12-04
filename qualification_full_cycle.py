@@ -19,7 +19,11 @@ CANONICAL_SCENARIOS = {
 
 # Semantic JSON pins for the opt-in timed appendix in Autotest a8907ce.
 _TIMED_SCENARIOS = {
-    'se': {'3402ba5d893bb225db21ae1557438d3abbb40a8a179af3816f71efbef035ea02'},
+    'se': {
+        '3402ba5d893bb225db21ae1557438d3abbb40a8a179af3816f71efbef035ea02',
+        # Standard level combat lane and the guarded stock-menu exit.
+        '8c8d900de953e2a2eb418fe64efb91b8806056a9cb86e4fc875eab6b00411585',
+    },
     'vr': {'166c822d30092ae36651fbb27374f16b41d338ccc8eb53a19a83c6cff7023e74',
            'aba2f16277e0cde7f6c7b7d3611577843a1073350ac88f661bad63a34d96e02d'},
 }

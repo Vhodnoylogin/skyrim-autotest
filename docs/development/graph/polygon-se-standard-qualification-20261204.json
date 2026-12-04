@@ -1,0 +1,59 @@
+{
+  "base": "2726034d3a8c727b423df3148ec548b4665389e2",
+  "features": [
+    "polygon-timed-qualification-collection-proposal"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "polygon-se-standard-scenario-pin-interface",
+        "target_id": "skyrim-poligon-dashboard"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "polygon-se-standard-scenario-pin-symbol",
+        "target_id": "skyrim-poligon-dashboard"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "polygon-se-standard-scenario-pin-interface",
+        "target_id": "polygon-se-standard-scenario-pin-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "polygon-se-standard-scenario-pin-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "polygon-se-standard-scenario-pin-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "polygon-timed-qualification-collection-proposal",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-poligon-dashboard",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "polygon-se-standard-qualification-20261204",
+  "implementationPaths": [
+    "qualification_full_cycle.py",
+    "test_qualification_full_cycle.py"
+  ],
+  "obligations": [
+    "polygon-se-standard-scenario-admission"
+  ],
+  "planSha256": "6c4d3e02d1515956a8687672e0f5c79d4a61286cc14554f9e3e4a733153fc628",
+  "product": "skyrim-poligon-dashboard",
+  "proofSha256": "edcc58b0ca27fdf3d59c779f8b112dff50919d640219711bc857ebb808feb428",
+  "requirements": [
+    "polygon-reviewed-full-cycle-scenario"
+  ],
+  "version": 1
+}

@@ -57,6 +57,14 @@ class QualificationFullCycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'exact reviewed scenario'):
             self.validate()
 
+    def test_standard_timed_pin_is_scoped_to_se(self):
+        digest = '8c8d900de953e2a2eb418fe64efb91b8806056a9cb86e4fc875eab6b00411585'
+        with patch.object(contract, '_scenario_digest', return_value=digest):
+            self.assertEqual(contract.scenario_variant('se', self.scenario), contract.TIMED_VARIANT)
+            self.assertIsNone(contract.scenario_variant('vr', self.scenario))
+        with patch.object(contract, '_scenario_digest', return_value='0' + digest[1:]):
+            self.assertIsNone(contract.scenario_variant('se', self.scenario))
+
     def test_requires_exact_source_and_ini_pins(self):
         for index in range(len(self.order['inputs'])):
             with self.subTest(index=index):
