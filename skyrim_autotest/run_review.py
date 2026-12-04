@@ -168,6 +168,48 @@ def engine_hit_outcome(row, phase):
         'causeForm', 'targetForm', 'sourceForm', 'projectileForm', 'flags')}}
 
 
+def se_attack_observation(row, phase, line):
+    if type(row.get('schemaVersion')) is not int or row['schemaVersion'] != 1:
+        return None
+    fighting, dispatched = row.get('fightingControls'), row.get('input')
+    player, health, native = (row.get(key) for key in ('player', 'health', 'nativeCapture'))
+    if (fighting not in ('unobserved', 'enabled', 'disabled', 'unavailable')
+            or dispatched not in ('not-sent', 'uncertain', 'accepted')
+            or any(type(block) is not dict for block in (player, health, native))):
+        return None
+    player_status, health_status, capture_status = player.get('status'), health.get('status'), native.get('status')
+    samples, count = player.get('samples'), health.get('sampleCount')
+    if (player_status not in ('unobserved', 'baseline-busy', 'unavailable', 'transition-unobserved', 'melee-state-sampled')
+            or health_status not in ('unobserved', 'unavailable', 'window-no-observed-loss', 'loss-observed')
+            or capture_status not in ('unavailable', 'unusable', 'empty', 'records')
+            or type(samples) is not list or len(samples) > 6 or type(count) is not int or count < 0):
+        return None
+    if any(type(sample) is not dict or type(sample.get('attackState')) is not int
+           or not 0 <= sample['attackState'] <= 17 or sample['attackState'] == 7
+           or type(sample.get('beforeQpc')) is not int or type(sample.get('afterQpc')) is not int
+           or not 0 < sample['beforeQpc'] <= sample['afterQpc'] for sample in samples):
+        return None
+    if ((player_status == 'melee-state-sampled') != any(sample['attackState'] in (2, 3, 5) for sample in samples)
+            or any(current['beforeQpc'] < prior['afterQpc'] for prior, current in zip(samples, samples[1:]))):
+        return None
+    if dispatched != 'accepted' and (samples or count or player_status in ('transition-unobserved', 'melee-state-sampled')
+                                     or health_status in ('window-no-observed-loss', 'loss-observed')
+                                     or capture_status != 'unavailable'):
+        return None
+    if ((dispatched == 'accepted' and fighting != 'enabled')
+            or (health_status in ('window-no-observed-loss', 'loss-observed') and not count)):
+        return None
+    record_count = native.get('recordCount')
+    if capture_status in ('empty', 'records'):
+        if type(record_count) is not int or not 0 <= record_count <= 32 or (record_count == 0) != (capture_status == 'empty'):
+            return None
+    elif 'recordCount' in native:
+        return None
+    return {'phase': phase, 'line': line, 'fightingControls': fighting, 'input': dispatched,
+            'playerAttackState': player_status, 'playerSampleCount': len(samples), 'targetHealth': health_status,
+            'targetSampleCount': count, 'nativeCapture': capture_status, 'capturedRecords': record_count}
+
+
 def native_papyrus_refusal(args, result):
     """Recognize a provider refusal inside a successfully returned typed call."""
     if (not isinstance(args, dict) or args.get('action') != 'call'
@@ -538,6 +580,7 @@ def read_steps(path, *, game=None, first_exit_at=None, vfs_refusals=None):
     scenario_gates = []
     wait_outcomes = []
     hit_outcomes = []
+    attack_observations = []
     capability_checks = []
     native_refusals = Counter()
     provider_refusals = []
@@ -630,6 +673,10 @@ def read_steps(path, *, game=None, first_exit_at=None, vfs_refusals=None):
                     outcome = engine_hit_outcome(row, phase)
                     if outcome is not None:
                         hit_outcomes.append(outcome)
+                if kind == 'se-attack-observation':
+                    observation = se_attack_observation(row, phase, line_number)
+                    if observation is not None:
+                        attack_observations.append(observation)
                 if kind in ('devbench-capability', 'tool-error'):
                     capability = devbench_capability_check(row, phase)
                     if capability is not None:
@@ -670,7 +717,7 @@ def read_steps(path, *, game=None, first_exit_at=None, vfs_refusals=None):
                 'bridgeGameObservations': None, 'shutdownConsoleRequests': None,
                 'taskQueue': None, 'abandonedStartupReads': None, 'gatewayDispositions': None,
                 'driver': None, 'driverAcknowledgementTiming': None, 'nativeSamplingWindows': None,
-                'scenarioGates': None, 'gameWaitOutcomes': None, 'engineHitOutcomes': None,
+                'scenarioGates': None, 'gameWaitOutcomes': None, 'engineHitOutcomes': None, 'seAttackObservations': None,
                 'devbenchCapabilities': None, 'nativePapyrusRefusals': None, 'providerRefusals': None,
                 'worldObserverAvailability': None, 'worldObserverReference3D': None, 'captureReceipts': None,
                 'captureOperationIntervals': None, 'collectionEvents': None}
@@ -708,6 +755,7 @@ def read_steps(path, *, game=None, first_exit_at=None, vfs_refusals=None):
             'scenarioGates': scenario_gates,
             'gameWaitOutcomes': wait_outcomes,
             'engineHitOutcomes': hit_outcomes,
+            'seAttackObservations': attack_observations,
             'devbenchCapabilities': capability_checks,
             'nativePapyrusRefusals': [{'phase': phase, 'script': script, 'function': function,
                                       'reasonCode': reason, 'count': count}

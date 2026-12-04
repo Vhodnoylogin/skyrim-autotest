@@ -142,7 +142,7 @@ def _validate_arm(reply, world, admitted, capture, player_handle, target, target
         raise ValueError('Native engine hit capture differs from the exact armed actor incarnations or clock')
 
 
-def _matched_event(reply, arm, world, pulse_start, finished_at, weapon):
+def _validate_close(reply, arm, world, pulse_start, finished_at):
     epoch = _envelope(reply, world, 'finish')
     for key in ('captureId', 'player', 'target', 'armedQpc', 'deadlineQpc', 'qpcFrequency'):
         if reply.get(key) != arm[key]:
@@ -157,7 +157,7 @@ def _matched_event(reply, arm, world, pulse_start, finished_at, weapon):
             or not arm['armedQpc'] <= pulse_start <= closed <= min(arm['deadlineQpc'], finished_at)
             or type(rows) is not list or len(rows) > CAPACITY):
         raise ValueError('Native engine hit capture is expired, lossy or outside the owned input window')
-    last_sequence, last_tick, candidates = 0, arm['armedQpc'], []
+    last_sequence, last_tick = 0, arm['armedQpc']
     for event in rows:
         if (type(event) is not dict or not _integer(event.get('sequence')) or event['sequence'] != last_sequence + 1
                 or not _integer(event.get('qpcTicks')) or not last_tick <= event['qpcTicks'] <= closed
@@ -167,8 +167,12 @@ def _matched_event(reply, arm, world, pulse_start, finished_at, weapon):
                 or not _integer(event.get('flags'), 0, 255)):
             raise ValueError('Native engine hit record has invalid identity, flags or ordering')
         last_sequence, last_tick = event['sequence'], event['qpcTicks']
-        if pulse_start <= last_tick and event['sourceForm'] == weapon:
-            candidates.append(event)
+    return rows
+
+
+def _matched_event(reply, arm, world, pulse_start, finished_at, weapon):
+    rows = _validate_close(reply, arm, world, pulse_start, finished_at)
+    candidates = [event for event in rows if pulse_start <= event['qpcTicks'] and event['sourceForm'] == weapon]
     if len(candidates) != 1:
         raise ValueError('No unique matching player hit in the captured input interval')
     event = candidates[0]
@@ -273,9 +277,21 @@ class Capture:
             self.session.log('engine-hit-unavailable', captureId=self.id, commandId=self.command, reason=str(error))
             if self.arm is not None and not self.finish_attempted:
                 receipt = self._finish()
-                self._save('uncertain', finish=receipt)
+                returned_at = native.qpc_ticks()
+                self._save('uncertain', finish=receipt, finishReturnedQpc=returned_at)
         except Exception as cleanup_error:
             error.add_note('Engine hit witness close or evidence failed: ' + str(cleanup_error))
+
+    def close_observation(self):
+        """Classify the retained native window without issuing another tool call."""
+        if self.arm is None or 'finish' not in self.record or self.pulse_start is None:
+            return {'status': 'unavailable'}
+        try:
+            rows = _validate_close(self.record['finish'], self.arm, self.world, self.pulse_start,
+                                   self.record.get('finishReturnedQpc'))
+        except ValueError:
+            return {'status': 'unusable'}
+        return {'status': 'records' if rows else 'empty', 'recordCount': len(rows)}
 
     def finish(self):
         receipt = self._finish()

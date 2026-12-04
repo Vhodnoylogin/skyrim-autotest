@@ -67,6 +67,24 @@ class RunReviewTests(unittest.TestCase):
         ])
         self.assertNotIn('private', json.dumps(review))
 
+    def test_attack_summary_distinguishes_delivery_state_health_and_empty_capture(self):
+        row = {'kind': 'se-attack-observation', 'schemaVersion': 1, 'fightingControls': 'enabled',
+               'input': 'accepted', 'player': {'status': 'transition-unobserved',
+                                               'samples': [{'attackState': 0, 'beforeQpc': 300, 'afterQpc': 310}]},
+               'health': {'status': 'window-no-observed-loss', 'sampleCount': 4},
+               'nativeCapture': {'status': 'empty', 'recordCount': 0}, 'opaque': 'private'}
+        self.append({'kind': 'phase', 'name': 'attack'}, row, {**row, 'input': 'uncertain'},
+                    {**row, 'nativeCapture': {'status': 'empty', 'recordCount': True}},
+                    {**row, 'player': {**row['player'], 'status': 'melee-state-sampled'}})
+        review = summarize({}, self.ledger)
+        self.assertEqual(review['execution']['seAttackObservations'], [
+            {'phase': 'attack', 'line': 2, 'fightingControls': 'enabled', 'input': 'accepted',
+             'playerAttackState': 'transition-unobserved', 'playerSampleCount': 1,
+             'targetHealth': 'window-no-observed-loss', 'targetSampleCount': 4,
+             'nativeCapture': 'empty', 'capturedRecords': 0},
+        ])
+        self.assertNotIn('private', json.dumps(review))
+
     def test_steamvr_admission_does_not_count_as_skse_dispatch_or_gameplay(self):
         self.ledger.touch()
         state = {'id': 'vr', 'preflight': {'vrStartup': {'monitorLog': 'private'}},

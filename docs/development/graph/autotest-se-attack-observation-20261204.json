@@ -1,0 +1,73 @@
+{
+  "base": "ee3e73d121935fe59934fd47aa45a446905ba8f1",
+  "features": [
+    "autotest-player-game-input",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-attack-observation-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-attack-observation-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-attack-observation-interface",
+        "target_id": "autotest-se-attack-observation-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-se-attack-observation-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-attack-observation-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-attack-observation-20261204",
+  "implementationPaths": [
+    "docs/devbench-136-engine-hit.md",
+    "skyrim_autotest/engine_hit_witness.py",
+    "skyrim_autotest/qualification_se_look.py",
+    "skyrim_autotest/run_review.py",
+    "skyrim_autotest/se_gameplay.py",
+    "skyrim_autotest/se_look.py",
+    "tests/test_engine_hit_witness.py",
+    "tests/test_qualification_se_look.py",
+    "tests/test_run_review.py",
+    "tests/test_se_look.py"
+  ],
+  "obligations": [
+    "autotest-se-attack-observation-admission"
+  ],
+  "planSha256": "920c1daea3e84c266878f4e0f06bf273aaf30fa05270bfcbeae7fa5a35c51822",
+  "product": "skyrim-autotest",
+  "proofSha256": "80ca5a6efe94316f8f2135b4dc493da9f1f26f9b99fcac4bd7d29383df8778cc",
+  "requirements": [
+    "autotest-player-like-controls",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

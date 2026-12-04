@@ -240,6 +240,20 @@ class EngineHitRecordTests(unittest.TestCase):
 
 
 class EngineHitCaptureTests(unittest.TestCase):
+    def test_diagnostic_close_preserves_empty_loss_free_window_without_replay(self):
+        with Harness() as h:
+            capture = h.capture()
+            capture.pulse(copy.deepcopy(INPUT))
+            self.assertEqual(capture.close_observation(), {'status': 'unavailable'})
+            h.records = []
+            capture.retain_failed_evidence(TimeoutError('Health window ended'))
+            self.assertEqual(capture.close_observation(), {'status': 'empty', 'recordCount': 0})
+            self.assertEqual(capture.record['finishReturnedQpc'], 210)
+            capture.record['finish']['lossCount'] = 1
+            self.assertEqual(capture.close_observation(), {'status': 'unusable'})
+            self.assertEqual(h.captures(), ['capabilities', 'arm', 'finish'])
+            self.assertEqual(h.pulses(), [INPUT])
+
     def test_success_retains_raw_pulse_and_qpc_record_under_one_durable_command(self):
         with Harness() as h:
             capture = h.capture()
@@ -444,7 +458,10 @@ class EngineHitAdmissionTests(unittest.TestCase):
 
 
 class EngineHitSEAttackTests(unittest.TestCase):
-    def run_attack(self, h, *, require_hit=True, native_guard=None):
+    CELL = '0x00032AE7'
+
+    def run_attack(self, h, *, require_hit=True, native_guard=None, fighting=True, baseline=0,
+                   post_state=2, post_error=None, health_error=None, health_polls=1, post_in_window=True):
         row = {'reference': TARGET, 'base': BASE, 'incarnation': copy.deepcopy(INCARNATION)}
         request = {'domain': 'se-gameplay', 'action': 'attack', 'actorTag': 'target', 'durationSeconds': .05}
         if require_hit:
@@ -458,14 +475,67 @@ class EngineHitSEAttackTests(unittest.TestCase):
                 raise TimeoutError('Independent health observation did not show damage')
             return value
 
+        h.clock = 90
+        now = time.monotonic()
+        delivered_late = False
+
+        def transport(tool, args, **kwargs):
+            nonlocal delivered_late
+            if tool == 'inspect' and args == {'kind': 'refs', 'formId': hit.PLAYER}:
+                h.calls.append((tool, copy.deepcopy(args)))
+                sent = bool(h.pulses())
+                if sent and post_error is not None:
+                    raise post_error
+                if sent and not post_in_window:
+                    h.clock += 700
+                    delivered_late = True
+                h.clock += 1
+                return {'count': 1, 'refs': [{
+                    'formId': hit.PLAYER, 'formType': 'ACHR', 'cell': {'formId': self.CELL},
+                    'actor': {'attackState': post_state if sent else baseline, 'loaded3D': True, 'alive': True},
+                }]}
+            if tool == 'inspect' and args == {'kind': 'refs', 'formId': TARGET} and h.pulses() and health_error:
+                raise health_error
+            response = h.transport(tool, args, **kwargs)
+            if tool == hit.TOOL and args['action'] == 'arm':
+                h.clock = 150
+            if tool == 'input' and args['action'] == 'tap':
+                h.clock = 155
+            if tool == hit.TOOL and args['action'] == 'finish' and delivered_late:
+                h.clock = 950
+                response['closedQpc'] = 900
+            return response
+
+        def pap(_, script, function, *args, **kwargs):
+            if (script, function) == ('Game', 'IsFightingControlsEnabled'):
+                h.calls.append(('papyrus', {'function': function}))
+                if isinstance(fighting, Exception):
+                    raise fighting
+                return fighting
+            return 42
+
+        def pause(_):
+            if h.health_reads >= 2 + health_polls:
+                raise TimeoutError('End of offline health window')
+
         legacy_guard_error = AssertionError('native aim fell back to Papyrus crosshair') if native_guard else None
-        with (patch.object(se_gameplay, '_guard'), patch.object(se_gameplay, '_ready', return_value=({}, False)),
+        h.session.tool.side_effect = transport
+        with (patch.object(se_gameplay, '_guard'),
+              patch.object(se_gameplay, '_ready', return_value=({'cell': {'formId': self.CELL}}, False)),
               patch.object(se_gameplay, '_entry', return_value=row),
               patch.object(se_gameplay, '_crosshair', side_effect=legacy_guard_error),
               patch.object(se_look, 'require_selection', side_effect=native_guard),
-              patch.object(se_gameplay, '_pap', return_value=42),
+              patch.object(se_gameplay, '_pap', side_effect=pap),
+              patch.object(Backend, 'pause', side_effect=pause),
+              patch.object(time, 'monotonic', side_effect=lambda: now + (.7 if delivered_late else 0)),
               patch.object(se_gameplay, '_wait', side_effect=bounded_health_wait)):
             return se_gameplay.perform(h.backend, request), row
+
+    def observation(self, h):
+        matching = [call.kwargs for call in h.session.log.call_args_list
+                    if call.args == ('se-attack-observation',)]
+        self.assertEqual(len(matching), 1)
+        return matching[0]
 
     def test_attack_opt_in_requires_literal_true_and_admits_the_native_aim_provider(self):
         request = {'domain': 'se-gameplay', 'action': 'attack', 'actorTag': 'target', 'durationSeconds': .05,
@@ -532,6 +602,98 @@ class EngineHitSEAttackTests(unittest.TestCase):
             self.assertEqual(result['inputReceipt']['down']['owner'], INPUT['owner'])
             self.assertEqual(h.pulses(), [INPUT])
             self.assertEqual(h.health_reads, 3)
+            observed = self.observation(h)
+            self.assertEqual((observed['schemaVersion'], observed['fightingControls'], observed['input']),
+                             (1, 'enabled', 'accepted'))
+            self.assertEqual(observed['player'], {
+                'status': 'melee-state-sampled',
+                'baseline': {'attackState': 0, 'beforeQpc': 90, 'afterQpc': 91},
+                'samples': [{'attackState': 2, 'beforeQpc': 155, 'afterQpc': 156}],
+                'qpcFrequency': 1000,
+            })
+            self.assertEqual(observed['health'], {'status': 'loss-observed', 'beforePoints': 1000.0,
+                                                 'lastPoints': 900.0, 'sampleCount': 1})
+            self.assertEqual(observed['nativeCapture'], {'status': 'records', 'recordCount': 1})
+            self.assertEqual(h.session.log.call_args_list[-2].args, ('se-attack-observation',))
+
+    def test_fighting_guard_requires_literal_true_before_arming_or_input(self):
+        for fighting, status in ((False, 'disabled'), (1, 'unavailable'),
+                                 (TimeoutError('Typed function unavailable'), 'unavailable')):
+            with self.subTest(fighting=fighting), Harness() as h:
+                with self.assertRaises((ValueError, TimeoutError)):
+                    self.run_attack(h, fighting=fighting)
+                self.assertEqual(h.captures(), ['capabilities'])
+                self.assertEqual(h.pulses(), [])
+                self.assertFalse(h.session.state.get('engineHitAttempts'))
+                observed = self.observation(h)
+                self.assertEqual(observed['fightingControls'], status)
+                self.assertEqual(observed['player']['status'], 'unobserved')
+                self.assertEqual(observed['input'], 'not-sent')
+                self.assertEqual(observed['nativeCapture'], {'status': 'unavailable'})
+
+    def test_busy_or_malformed_player_baseline_refuses_before_arming(self):
+        for baseline, status in ((3, 'baseline-busy'), (True, 'unavailable'), (7, 'unavailable')):
+            with self.subTest(baseline=baseline), Harness() as h:
+                with self.assertRaises(ValueError):
+                    self.run_attack(h, baseline=baseline)
+                self.assertEqual(h.captures(), ['capabilities'])
+                self.assertEqual(h.pulses(), [])
+                self.assertEqual(self.observation(h)['player']['status'], status)
+
+    def test_unobserved_or_unavailable_player_phase_cannot_veto_proven_attack(self):
+        for post_state, post_error, status in ((0, None, 'transition-unobserved'),
+                                               (6, None, 'transition-unobserved'),
+                                               (2, TimeoutError('Player read timed out'), 'unavailable')):
+            with self.subTest(post_state=post_state, status=status), Harness() as h:
+                result, _ = self.run_attack(h, post_state=post_state, post_error=post_error)
+                self.assertTrue(result['combat']['matchedPlayerHitObserved'])
+                self.assertEqual(self.observation(h)['player']['status'], status)
+                self.assertEqual(h.pulses(), [INPUT])
+
+    def test_out_of_window_player_phase_does_not_count_as_attack_observation(self):
+        with Harness() as h:
+            result, _ = self.run_attack(h, post_in_window=False)
+            self.assertTrue(result['combat']['matchedPlayerHitObserved'])
+            self.assertEqual(self.observation(h)['player']['status'], 'unavailable')
+            self.assertEqual(self.observation(h)['player']['samples'], [])
+            self.assertEqual(h.pulses(), [INPUT])
+
+    def test_uncertain_input_keeps_native_close_unavailable_as_attack_evidence(self):
+        with Harness() as h:
+            h.input_error = TimeoutError('Input acknowledgement timed out')
+            with self.assertRaisesRegex(TimeoutError, 'Input acknowledgement timed out'):
+                self.run_attack(h)
+            observed = self.observation(h)
+            self.assertEqual(observed['input'], 'uncertain')
+            self.assertEqual(observed['player']['samples'], [])
+            self.assertEqual(observed['nativeCapture'], {'status': 'unavailable'})
+            self.assertEqual(h.captures().count('finish'), 1)
+            self.assertEqual(h.pulses(), [INPUT])
+
+    def test_empty_capture_and_unchanged_health_are_separate_with_a_bounded_player_sample(self):
+        with Harness() as h:
+            h.health_after = 1000.0
+            h.records = []
+            with self.assertRaisesRegex(TimeoutError, 'Independent health'):
+                self.run_attack(h, post_state=0, health_polls=8)
+            observed = self.observation(h)
+            self.assertEqual(observed['player']['status'], 'transition-unobserved')
+            self.assertEqual(len(observed['player']['samples']), 6)
+            self.assertEqual(observed['health']['sampleCount'], 8)
+            self.assertEqual(observed['health']['status'], 'window-no-observed-loss')
+            self.assertEqual(observed['nativeCapture'], {'status': 'empty', 'recordCount': 0})
+            self.assertEqual(h.captures().count('finish'), 1)
+            self.assertEqual(h.pulses(), [INPUT])
+
+    def test_provider_health_timeout_does_not_assert_unchanged_health(self):
+        with Harness() as h:
+            with self.assertRaisesRegex(TimeoutError, 'Provider health read timed out'):
+                self.run_attack(h, health_error=TimeoutError('Provider health read timed out'))
+            observed = self.observation(h)
+            self.assertEqual(observed['health']['status'], 'unavailable')
+            self.assertIsNone(observed['health']['lastPoints'])
+            self.assertEqual(h.captures().count('finish'), 1)
+            self.assertEqual(h.pulses(), [INPUT])
 
     def test_native_hit_without_independent_health_loss_fails_and_is_never_replayed(self):
         with Harness() as h:

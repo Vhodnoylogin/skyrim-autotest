@@ -9,8 +9,10 @@ from __future__ import annotations
 import copy
 import math
 import re
+import time
 import uuid
 
+from . import native
 from .actor_domain import bounded, form, returned_form
 from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block_gameplay
 
@@ -450,6 +452,72 @@ def _combat_state(b, row):
     return state
 
 
+def _attack_player_sample(b, cell):
+    # These ticks bracket the HTTP read. DevBench refs has no producer timestamp.
+    before = native.qpc_ticks()
+    response = b.call('inspect', {'kind': 'refs', 'formId': PLAYER})
+    after = native.qpc_ticks()
+    rows = response.get('refs') if type(response) is dict else None
+    if (not isinstance(rows, list) or len(rows) != 1 or type(rows[0]) is not dict
+            or type(response.get('count')) is not int or response['count'] != 1):
+        raise ValueError('Exact SE attack player readback unavailable')
+    row = rows[0]
+    actor, parent = row.get('actor'), row.get('cell')
+    state = actor.get('attackState') if type(actor) is dict else None
+    if (form(row.get('formId')) != PLAYER or row.get('formType') != 'ACHR'
+            or type(parent) is not dict or form(parent.get('formId')) != cell
+            or type(state) is not int or not 0 <= state <= 17 or state == 7
+            or actor.get('alive') is not True or actor.get('loaded3D') is not True
+            or not 0 < before <= after):
+        raise ValueError('Exact SE attack player state, cell or clock unavailable')
+    return {'attackState': state, 'beforeQpc': before, 'afterQpc': after}
+
+
+def _wait_attack_health(backend, capture, actor_tag, row, cell, observation):
+    from .platform import Backend
+    from .runner import HTTPResponseError, ToolError
+
+    player, health = observation['player'], observation['health']
+    watch = Backend(backend.s, min(backend.end, time.monotonic() + .6))
+    while True:
+        try:
+            backend.remaining()
+        except TimeoutError:
+            break
+        if (player['status'] == 'transition-unobserved' and len(player['samples']) < 6
+                and time.monotonic() < watch.end):
+            try:
+                sample = _attack_player_sample(watch, cell)
+                previous = player['samples'][-1] if player['samples'] else player['baseline']
+                if (sample['beforeQpc'] < max(previous['afterQpc'], capture.pulse_start)
+                        or sample['afterQpc'] > capture.arm['deadlineQpc'] or time.monotonic() > watch.end):
+                    raise ValueError('SE player attack readback is outside its observation window')
+            except (OSError, ValueError, HTTPResponseError, ToolError):
+                # The original tool/error row remains in the scoped journal.
+                player['status'] = 'unavailable'
+            else:
+                player['samples'].append(sample)
+                if sample['attackState'] in (2, 3, 5):
+                    player['status'] = 'melee-state-sampled'
+        try:
+            _entry(backend, actor_tag, 'combat')
+            state = _combat_state(backend, row)
+        except Exception:
+            health['status'] = 'unavailable'
+            raise
+        health['sampleCount'] += 1
+        health['lastPoints'] = state['health']
+        if state['health'] < health['beforePoints']:
+            health['status'] = 'loss-observed'
+            return state
+        try:
+            backend.pause(.1)
+        except TimeoutError:
+            break
+    health['status'] = 'window-no-observed-loss' if health['sampleCount'] else 'unavailable'
+    raise TimeoutError('Independent health observation did not show damage before its window closed')
+
+
 def _create(b, request):
     action = request['action']; pickup = action == 'create-pickup-fixture'
     tag = request['referenceTag' if pickup else 'actorTag']
@@ -578,7 +646,7 @@ def perform(b, request):
             or action in INVENTORY_TRANSITIONS and request.get('nativeUi')):
         from .inventory_actions import perform as inventory_action
         return inventory_action(b, request)
-    _ready(b, action == 'inventory-close')
+    gameplay_readiness = _ready(b, action == 'inventory-close')
     if action in FIXTURES:
         result = _create(b, request)
     elif action == 'move':
@@ -683,19 +751,32 @@ def perform(b, request):
         else:
             _crosshair(b, target)
         capture = None
+        attack_observation = None
         if request.get('requireEngineHit'):
             from .engine_hit_witness import Capture
             weapon = player['equipped']['right']
             if not weapon or weapon.get('formType') != 'WEAP':
                 raise ValueError('Engine hit confirmation requires the observed right-hand weapon')
             capture = Capture(b, row['reference'], row['incarnation'], weapon['formId'])
-        row['attackAttempted'] = True; b.s.save()
+            attack_observation = {
+                'schemaVersion': 1, 'captureId': capture.id, 'commandId': capture.command,
+                'world': capture.world, 'target': row['reference'], 'fightingControls': 'unobserved',
+                'input': 'not-sent',
+                'player': {'status': 'unobserved', 'baseline': None, 'samples': [], 'qpcFrequency': None},
+                'health': {'status': 'unobserved', 'beforePoints': health, 'lastPoints': None, 'sampleCount': 0},
+            }
         hit = None
         try:
             if capture is None:
+                row['attackAttempted'] = True; b.s.save()
                 receipt = _tap(b, 'Right Attack/Block', request['durationSeconds'],
                                target=target, target_guard=target_guard)
-                health_backend = b
+
+                def health_state():
+                    _entry(b, request['actorTag'], 'combat')
+                    return _combat_state(b, row)
+
+                after = _wait(b, health_state, lambda r: r['health'] < health)
             else:
                 def fire(args):
                     current_player = _player(b)
@@ -703,20 +784,46 @@ def perform(b, request):
                     if (not _drawn(current_player)[0] or not current_weapon
                             or form(current_weapon['formId']) != capture.weapon):
                         raise ValueError('The observed right-hand weapon changed before input')
+                    attack_observation['fightingControls'] = 'unavailable'
+                    fighting = _pap(b, 'Game', 'IsFightingControlsEnabled', [], 'bool')
+                    if fighting is False:
+                        attack_observation['fightingControls'] = 'disabled'
+                        raise ValueError('SE fighting controls are disabled; no attack issued')
+                    if fighting is not True:
+                        raise ValueError('SE fighting controls readback unavailable; no attack issued')
+                    attack_observation['fightingControls'] = 'enabled'
+                    attack_player = attack_observation['player']
+                    attack_player['status'] = 'unavailable'
+                    attack_player['qpcFrequency'] = native.qpc_frequency()
+                    baseline = _attack_player_sample(b, cell)
+                    attack_player['baseline'] = baseline
+                    if baseline['attackState'] != 0:
+                        attack_player['status'] = 'baseline-busy'
+                        raise ValueError('SE player attack state is not idle; no attack issued')
+                    attack_player['status'] = 'unobserved'
+                    row['attackAttempted'] = True; b.s.save()
                     return capture.pulse(args, target_guard=target_guard)
+
+                scene, _ = gameplay_readiness
+                cell = form(scene.get('cell', {}).get('formId'))
                 receipt = _tap(b, 'Right Attack/Block', request['durationSeconds'],
                                target=target, dispatch=fire)
-                health_backend = capture.health_backend()
-            def health_state():
-                _entry(health_backend, request['actorTag'], 'combat')
-                return _combat_state(health_backend, row)
-            after = _wait(health_backend, health_state, lambda r: r['health'] < health)
-            if capture is not None:
+                attack_observation['input'] = 'accepted'
+                attack_observation['player']['status'] = 'transition-unobserved'
+                after = _wait_attack_health(capture.health_backend(), capture, request['actorTag'],
+                                            row, cell, attack_observation)
                 hit = capture.finish()
         except Exception as error:
             if capture is not None:
+                if attack_observation['input'] == 'not-sent' and capture.pulse_start is not None:
+                    attack_observation['input'] = 'uncertain'
                 capture.retain_failed_evidence(error)
             raise
+        finally:
+            if capture is not None:
+                attack_observation['nativeCapture'] = (capture.close_observation()
+                    if attack_observation['input'] == 'accepted' else {'status': 'unavailable'})
+                b.s.log('se-attack-observation', **attack_observation)
         result = {'combat': {'reference': row['reference'], 'healthBeforePoints': health,
                              'healthAfterPoints': after['health'], 'healthDeltaPoints': after['health'] - health,
                              'targetAlive': True, 'attackInputs': 1,

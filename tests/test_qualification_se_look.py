@@ -144,11 +144,11 @@ def pickup_archive(*, absent=True):
 
 
 class LookEvidenceTests(unittest.TestCase):
-    def checked_aim(self, slot, state):
+    def checked_aim(self, slot, state, *, evidence_version=1):
         context = observer_context()
         used = set()
         samples, _ = evidence._look_samples(slot['lookRows'], context, FIXTURE, None, used)
-        return evidence._aim(slot, samples, state, context, used)
+        return evidence._aim(slot, samples, state, context, used, evidence_version=evidence_version)
 
     def test_aim_uses_one_native_pulse_two_settle_reads_and_final_recheck(self):
         slot, state = aim_archive()
@@ -182,6 +182,51 @@ class LookEvidenceTests(unittest.TestCase):
                     sample['requestNonce'] = 'f' * 32
                 with self.assertRaisesRegex(ValueError, message):
                     self.checked_aim(slot, state)
+
+    def test_pinned_source_controls_legacy_and_centered_combat_aim_versions(self):
+        slot, state = aim_archive()
+        state['executorHashes'] = {
+            'se_look.py': 'cc9881642a112daa21577f302e9151fbac5cbf704572061889f60b7a7fa94c33',
+        }
+        old_version = evidence._combat_aim_evidence_version(state)
+        self.assertEqual(old_version, 1)
+        self.assertEqual(self.checked_aim(slot, state, evidence_version=old_version)['selectedLine'], 14)
+        state['executorHashes']['se_look.py'] = 'b' * 64
+        current_version = evidence._combat_aim_evidence_version(state)
+        self.assertEqual(current_version, 2)
+        with self.assertRaisesRegex(ValueError, 'differs from the pinned producer'):
+            self.checked_aim(slot, state, evidence_version=current_version)
+        with self.assertRaisesRegex(ValueError, 'pinned archived producer'):
+            evidence._combat_aim_evidence_version({})
+
+    def test_centered_archive_aim_is_recomputed_from_both_original_samples(self):
+        slot, state = aim_archive()
+        slot['raw']['evidenceVersion'] = state['seLookAttempts']['cycle-aim-dagger']['evidenceVersion'] = 2
+        self.assertEqual(self.checked_aim(slot, state, evidence_version=2)['selectedLine'], 14)
+        shifted, summary = observation(4, .5, selected=True)
+        slot['lookRows'][-1] = (14, shifted)
+        slot['raw']['selected'] = state['seLookAttempts']['cycle-aim-dagger']['selected'] = summary
+        with self.assertRaisesRegex(ValueError, 'two original centered target samples'):
+            self.checked_aim(slot, state, evidence_version=2)
+
+    def test_combat_dispatch_replays_centering_and_versions_against_original_aim_reads(self):
+        slot, fixture = pickup_archive()
+        for _, row in slot['lookRows']:
+            if row.get('kind') == 'se-look-activation-target':
+                row['evidenceVersion'] = 2
+            elif row.get('kind') == 'se-gameplay-input':
+                row['control'] = 'Right Attack/Block'
+            elif row.get('tool') == 'papyrus' and row['args'].get('function') == 'GetMappedKey':
+                row['args']['args'][0] = 'Right Attack/Block'
+        samples, _ = evidence._look_samples(slot['lookRows'], observer_context(), fixture, None, set())
+        self.assertEqual(evidence._tap(slot, samples, WORLD, 'Right Attack/Block', evidence_version=2), 27)
+        with self.assertRaisesRegex(ValueError, 'pre-input crosshair observation'):
+            evidence._tap(slot, samples, WORLD, 'Right Attack/Block')
+        shifted, _ = observation(6, .5, selected=True)
+        slot['lookRows'] = [(line, shifted if line == 25 else row) for line, row in slot['lookRows']]
+        samples, _ = evidence._look_samples(slot['lookRows'], observer_context(), fixture, None, set())
+        with self.assertRaisesRegex(ValueError, 'two original centered pre-input target samples'):
+            evidence._tap(slot, samples, WORLD, 'Right Attack/Block', evidence_version=2)
 
     def test_pickup_binds_actual_activation_to_both_original_effects(self):
         for absent in (True, False):

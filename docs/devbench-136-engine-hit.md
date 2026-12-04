@@ -29,6 +29,13 @@ actions. The native capture arms once and matches incoming `TESHitEvent`
 references against the retained player and target instances. Autotest compares
 those native handles with its same-world observer evidence.
 
+The hit path verifies fighting controls and an idle player before dispatch.
+With `nativeAim:true`, the camera must be centered on the exact live combat
+target at aim completion and before the click. The executor samples player
+attack state around the one pulse. The journal and run review expose the
+input receipt, sampled melee state, target health and validated capture
+closure independently. A state that falls between samples remains unresolved.
+
 The executor brackets the input request and capture close with the Windows
 performance counter. It checks the process birth, native world epoch, capture
 ID, lease, event order and reported losses. A matching event must be inside

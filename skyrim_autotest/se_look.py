@@ -23,6 +23,8 @@ MAX_TIMEOUT_MS = 1000
 _CALIBRATION_COUNTS = 12
 _ANGLE_PER_PULSE = math.radians(12)
 _SETTLED_ANGLE = math.radians(.1)
+COMBAT_AIM_EVIDENCE_VERSION = 2
+_COMBAT_CENTER_COSINE = math.cos(math.radians(8))
 _FORM = re.compile(r'0x[0-9A-F]{8}\Z')
 _SHA256 = re.compile(r'[a-f0-9]{64}\Z')
 
@@ -158,12 +160,23 @@ def _angles(direction, camera):
             math.atan2(_dot(direction, camera['up']), math.hypot(horizontal, depth)))
 
 
-def _target_error(sample):
+def _target_direction(sample):
     camera = sample['camera']
     direction = [target - eye for target, eye in zip(sample['target']['center'], camera['origin'])]
     if math.hypot(*direction) < .01:
         raise ValueError('SE aim target centre is indistinguishable from the camera origin')
-    return _angles(direction, camera)
+    return direction
+
+
+def _target_error(sample):
+    return _angles(_target_direction(sample), sample['camera'])
+
+
+def _combat_centered(sample):
+    direction = _target_direction(sample)
+    forward = sample['camera']['forward']
+    scale = math.hypot(*direction) * math.hypot(*forward)
+    return scale > 0 and _dot(direction, forward) >= _COMBAT_CENTER_COSINE * scale
 
 
 def _basis(camera):
@@ -315,22 +328,32 @@ def _counts(error, gains):
     return output
 
 
-def _exact_selected(aim, sample):
-    if not _selected(sample):
+def _selection_matches(sample, *, centered):
+    return _selected(sample) and (not centered or _combat_centered(sample))
+
+
+def _exact_selected(aim, sample, *, centered):
+    if not _selection_matches(sample, centered=centered):
         return sample, False
     aim.b.pause(.08)
     following = aim.read()
-    return following, _selected(following)
+    return following, _selection_matches(following, centered=centered)
 
 
 def require_selection(b, row):
-    """Independently verify the target again at the actual Activate boundary."""
+    """Independently verify the target at the actual gameplay input boundary."""
     aim = Aim(b, row)
     aim.verify_module()
     native = aim.read()
     if not _selected(native):
         raise ValueError('Native SE gameplay crosshair does not select the exact gameplay fixture')
-    b.s.log('se-look-activation-target', target=native['target'], crosshair=native['crosshair'], nonce=native['nonce'])
+    evidence = {}
+    if row['kind'] == 'combat':
+        if not _combat_centered(native):
+            raise ValueError('Native SE combat aim is outside the centered target cone')
+        evidence['evidenceVersion'] = COMBAT_AIM_EVIDENCE_VERSION
+    b.s.log('se-look-activation-target', target=native['target'], crosshair=native['crosshair'],
+            nonce=native['nonce'], **evidence)
     return native
 
 
@@ -342,6 +365,7 @@ def perform(b, request):
     kind = current.get('kind')
     if kind not in ('pickup', 'combat'):
         raise ValueError('SE gameplay aim requires a current disposable fixture tag')
+    centered = kind == 'combat'
     row = _entry(b, tag, kind)
     command = state.get('activeSemanticCommandId')
     attempts = state.setdefault('seLookAttempts', {})
@@ -351,14 +375,15 @@ def perform(b, request):
     aim = Aim(b, row)
     aim.verify_module()
     sample = aim.read()
-    record = {'evidenceVersion': 1, 'actionId': action_id, 'commandId': command, 'referenceTag': tag,
+    record = {'evidenceVersion': COMBAT_AIM_EVIDENCE_VERSION if centered else 1,
+              'actionId': action_id, 'commandId': command, 'referenceTag': tag,
               'world': aim.world, 'initial': sample, 'pulses': [], 'status': 'running'}
     attempts[action_id] = record
     b.s.save()
     try:
         gains = []
         for index in range(request['maxPulses'] + 1):
-            sample, selected = _exact_selected(aim, sample)
+            sample, selected = _exact_selected(aim, sample, centered=centered)
             if selected:
                 record.update(status='completed', selected=sample, aim={'selected': True, 'reference': row['reference']})
                 b.s.save()

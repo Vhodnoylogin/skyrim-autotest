@@ -19,10 +19,11 @@ def direction(yaw, pitch):
 class SyntheticAim:
     """Pure camera geometry with invertible input signs and independent target readback."""
 
-    def __init__(self, yaw=0., pitch=0., target_yaw=.72, target_pitch=.19):
+    def __init__(self, yaw=0., pitch=0., target_yaw=.72, target_pitch=.19, *, pick_radius=.007):
         self.world = {'runId': 'test', 'worldGeneration': 3}
         self.yaw, self.pitch = yaw, pitch
         self.center = [80 * axis for axis in direction(target_yaw, target_pitch)]
+        self.pick_radius = pick_radius
         self.calls = 0
 
     def verify_module(self):
@@ -34,7 +35,7 @@ class SyntheticAim:
                   'right': [math.cos(yaw), -math.sin(yaw), 0.],
                   'up': [-math.sin(yaw) * math.sin(pitch), -math.cos(yaw) * math.sin(pitch), math.cos(pitch)]}
         error = se_look._angles(self.center, camera)
-        hit = math.hypot(*error) < .007
+        hit = math.hypot(*error) < self.pick_radius
         return {'camera': camera, 'target': {'center': self.center, 'formId': TARGET, 'runtimeHandle': 191},
                 'crosshair': {'status': 'available' if hit else 'none',
                               'formId': TARGET if hit else '0x00000000', 'runtimeHandle': 191 if hit else 0}}
@@ -83,6 +84,61 @@ class LookTests(unittest.TestCase):
         result = self.run_aim(aim)
         self.assertEqual(result['pulses'], [])
         self.assertEqual(aim.calls, 0)
+
+    def test_combat_steers_existing_off_center_crosshair_while_pickup_keeps_legacy_aim(self):
+        for kind in ('pickup', 'combat'):
+            with self.subTest(kind=kind):
+                self.backend.s.state['seGameplayFixtures']['dagger']['kind'] = kind
+                self.backend.s.state.pop('seLookAttempts', None)
+                aim = SyntheticAim(pitch=math.radians(9.4), target_yaw=0, target_pitch=math.radians(-36.3),
+                                   pick_radius=1.)
+                initial = aim.read()
+                self.assertTrue(se_look._selected(initial))
+                self.assertFalse(se_look._combat_centered(initial))
+                result = self.run_aim(aim)
+                self.assertTrue(se_look._selected(result['selected']))
+                if kind == 'combat':
+                    self.assertEqual(result['evidenceVersion'], 2)
+                    self.assertTrue(se_look._combat_centered(result['selected']))
+                    self.assertGreater(aim.calls, 0)
+                    self.assertLessEqual(aim.calls, REQUEST['maxPulses'])
+                else:
+                    self.assertEqual(result['evidenceVersion'], 1)
+                    self.assertEqual(aim.calls, 0)
+
+    def test_same_camera_cone_and_exact_target_are_rechecked_at_dispatch(self):
+        for pitch, centered in ((7.9, True), (8.1, False)):
+            with self.subTest(pitch=pitch):
+                synthetic = SyntheticAim(pitch=math.radians(pitch), target_yaw=0, target_pitch=0, pick_radius=1.)
+                sample = {**synthetic.read(), 'nonce': 'sample'}
+                self.assertTrue(se_look._selected(sample))
+                self.assertEqual(se_look._combat_centered(sample), centered)
+                observed = Mock()
+                observed.read.return_value = sample
+                self.backend.s.log.reset_mock()
+                with patch.object(se_look, 'Aim', return_value=observed):
+                    if centered:
+                        self.assertIs(se_look.require_selection(self.backend, {'kind': 'combat'}), sample)
+                        self.backend.s.log.assert_called_once_with(
+                            'se-look-activation-target', target=sample['target'], crosshair=sample['crosshair'],
+                            nonce='sample', evidenceVersion=2)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'centered target cone'):
+                            se_look.require_selection(self.backend, {'kind': 'combat'})
+                        self.backend.s.log.assert_not_called()
+                        self.assertIs(se_look.require_selection(self.backend, {'kind': 'pickup'}), sample)
+                        self.backend.s.log.assert_called_once_with(
+                            'se-look-activation-target', target=sample['target'], crosshair=sample['crosshair'],
+                            nonce='sample')
+
+    def test_combat_refuses_drift_on_the_second_centered_sample(self):
+        centered = SyntheticAim(target_yaw=0, target_pitch=0).read()
+        drifted = SyntheticAim(pitch=.2, target_yaw=0, target_pitch=0, pick_radius=1.).read()
+        aim = Mock()
+        aim.read.return_value = drifted
+        sample, accepted = se_look._exact_selected(aim, centered, centered=True)
+        self.assertIs(sample, drifted)
+        self.assertFalse(accepted)
 
     def test_matching_form_with_reused_handle_is_refused(self):
         native = SyntheticAim(target_yaw=0, target_pitch=0).read()
