@@ -6,6 +6,7 @@ from .platform import inventory_item_id
 
 SCANCODES = {'left': 203, 'right': 205, 'up': 200, 'down': 208, 'accept': 28}
 MAX_INPUTS = 32
+FOCUS_SETTLE_READS = 5
 UNAVAILABLE = frozenset(('closed', 'input_blocked', 'world_not_paused', 'updating', 'unsupported_layout',
                          'controls_unavailable', 'focus_unavailable', 'category_unavailable',
                          'rows_unavailable', 'selection_mismatch'))
@@ -150,7 +151,25 @@ def _fresh(backend, request, world, previous_id, baseline=None):
     if baseline is not None and (observed.get('worldCellFormId') != baseline['worldCellFormId']
                                  or observed['item'] != baseline['item']):
         raise ValueError('SkyUI navigation changed the owned cell or exact target item count/identity')
+    if baseline is not None and (movie := baseline.get('assetIdentity')) is not None:
+        current = observed.get('assetIdentity', {})
+        if any(current.get(key) != movie[key] for key in ('resourcePath', 'movieUrl', 'sha256', 'bytes', 'source')):
+            raise ValueError('SkyUI navigation changed the pinned Inventory movie observation')
     return result
+
+
+def _settle_initial_focus(backend, request, world, first):
+    baseline = first['menu']
+    if not baseline.get('assetIdentity') or not baseline.get('worldCellFormId') or baseline['item']['count'] <= 0:
+        return first
+    observed = first
+    for _ in range(FOCUS_SETTLE_READS):
+        menu = observed['menu']
+        if menu['navigation'].get('reason') not in ('updating', 'focus_unavailable'):
+            break
+        backend.pause(.1)
+        observed = _fresh(backend, request, world, menu['sampleId'], baseline)
+    return observed
 
 
 def _observe_movement(backend, request, world, previous, movement, baseline):
@@ -169,6 +188,7 @@ def _observe_movement(backend, request, world, previous, movement, baseline):
 def navigate(backend, request):
     world, actions, keyboard = _begin(backend, request)
     before = _fresh(backend, request, world, 0)
+    before = _settle_initial_focus(backend, request, world, before)
     baseline = before['menu']
     _ready(baseline)
     if baseline['item']['count'] <= 0:

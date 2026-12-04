@@ -1,5 +1,6 @@
 #include "InventoryMenuReadback.h"
 
+#include "InventoryFocusEvidence.h"
 #include "MainThread.h"
 #include "ToolRegistry.h"
 
@@ -181,13 +182,80 @@ bool ListReady(const RE::GFxValue& list) {
            ReadBool(list, "disableSelection") == false && ReadBool(list, "isListAnimating") == false;
 }
 
-bool FocusMatches(const RE::GFxMovieView& movie, const RE::GFxValue& itemList) {
-    // Read the live controller-zero focus arrays without calling Scaleform methods.
-    RE::GFxValue current, actual, currentItem, actualItem;
-    return movie.GetVariable(&current, "_global.gfx.managers.FocusHandler._instance.currentFocusLookup") &&
-           current.IsArray() && current.GetElement(0, &currentItem) && currentItem == itemList &&
-           movie.GetVariable(&actual, "_global.gfx.managers.FocusHandler._instance.actualFocusLookup") &&
-           actual.IsArray() && actual.GetElement(0, &actualItem) && actualItem == itemList;
+using inventory_focus::Probe;
+
+const char* FocusProbeName(Probe probe) {
+    switch (probe) {
+    case Probe::missingPath: return "missing_path";
+    case Probe::invalidPath: return "invalid_path";
+    case Probe::notArray: return "not_array";
+    case Probe::missingGroup: return "missing_group";
+    case Probe::unsupportedValue: return "unsupported_value";
+    case Probe::differentObject: return "different_object";
+    case Probe::itemList: return "item_list";
+    }
+    return "unknown";
+}
+
+Probe ProbeFocusArray(const RE::GFxValue& array, std::uint32_t group, const RE::GFxValue& itemList) {
+    if (!array.IsArray()) {
+        return Probe::notArray;
+    }
+    RE::GFxValue selected;
+    if (group >= array.GetArraySize() || !array.GetElement(group, &selected)) {
+        return Probe::missingGroup;
+    }
+    if (!selected.IsObject()) {
+        return Probe::unsupportedValue;
+    }
+    return selected == itemList ? Probe::itemList : Probe::differentObject;
+}
+
+Probe ProbeCompoundFocus(const RE::GFxMovieView& movie, const char* path, std::uint32_t group,
+                         const RE::GFxValue& itemList) {
+    RE::GFxValue array;
+    return movie.GetVariable(&array, path) ? ProbeFocusArray(array, group, itemList) : Probe::missingPath;
+}
+
+Probe ProbeSegmentedFocus(const RE::GFxMovieView& movie, const char* lookup, std::uint32_t group,
+                          const RE::GFxValue& itemList) {
+    RE::GFxValue scope;
+    if (!movie.GetVariable(&scope, "_global")) {
+        return Probe::missingPath;
+    }
+    for (const auto* field : {"gfx", "managers", "FocusHandler", "_instance", lookup}) {
+        if (!scope.IsObject()) {
+            return Probe::invalidPath;
+        }
+        RE::GFxValue member;
+        if (!scope.GetMember(field, &member)) {
+            return Probe::missingPath;
+        }
+        scope = std::move(member);
+    }
+    return ProbeFocusArray(scope, group, itemList);
+}
+
+bool FocusMatches(const RE::GFxMovieView& movie, const RE::GFxValue& itemList, json& evidence) {
+    // Native keyboard events use controller zero. SkyUI indexes its focus
+    // arrays by the movie's group for that controller, which can differ.
+    constexpr std::uint32_t keyboardController = 0;
+    const auto group = movie.GetControllerFocusGroup(keyboardController);
+    const auto currentCompound = ProbeCompoundFocus(movie,
+        "_global.gfx.managers.FocusHandler._instance.currentFocusLookup", group, itemList);
+    const auto currentSegmented = ProbeSegmentedFocus(movie, "currentFocusLookup", group, itemList);
+    const auto actualCompound = ProbeCompoundFocus(movie,
+        "_global.gfx.managers.FocusHandler._instance.actualFocusLookup", group, itemList);
+    const auto actualSegmented = ProbeSegmentedFocus(movie, "actualFocusLookup", group, itemList);
+    const auto groupAfter = movie.GetControllerFocusGroup(keyboardController);
+    evidence = {{"schemaVersion", 1}, {"keyboardController", keyboardController},
+                {"group", group}, {"groupAfter", groupAfter},
+                {"logical", {{"compound", FocusProbeName(currentCompound)},
+                             {"segmented", FocusProbeName(currentSegmented)}}},
+                {"actual", {{"compound", FocusProbeName(actualCompound)},
+                            {"segmented", FocusProbeName(actualSegmented)}}}};
+    return group == groupAfter && inventory_focus::MatchesItemList(currentCompound, currentSegmented) &&
+           inventory_focus::MatchesItemList(actualCompound, actualSegmented);
 }
 
 std::optional<json> ReadCategory(const RE::GFxValue& categories) {
@@ -281,7 +349,8 @@ json ObserveRows(const RE::GFxValue& items, const RE::ItemList& nativeList, RE::
             {"firstVisibleOrdinal", firstVisibleOrdinal}};
 }
 
-json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList, RE::FormID nativeSelection) {
+json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList, RE::FormID nativeSelection,
+                  json& focusEvidence) {
     // This is a layout probe. The declared version cannot replace a pinned winning movie and live qualification.
     const auto& root = menu.GetRuntimeData().root;
     const auto* movie = menu.uiMovie.get();
@@ -307,7 +376,7 @@ json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList,
         ReadInteger(items, "scrollDelta", 1, 1) != 1 || ReadBool(items, "isPressOnMove") != false) {
         return Unavailable("controls_unavailable");
     }
-    if (!FocusMatches(*movie, items)) {
+    if (!FocusMatches(*movie, items, focusEvidence)) {
         return Unavailable("focus_unavailable");
     }
     auto category = ReadCategory(categories);
@@ -522,7 +591,11 @@ json ObserveInventory(const json& args, const ToolContext&) {
             selection = {{"status", "selected"}, {"formId", FormIdText(formId)}};
         }
         if (canObserveNavigation) {
-            inventory["navigation"] = ObserveSkyUi(*menu, *list, formId);
+            json focusEvidence;
+            inventory["navigation"] = ObserveSkyUi(*menu, *list, formId, focusEvidence);
+            if (!focusEvidence.is_null()) {
+                inventory["navigationFocus"] = std::move(focusEvidence);
+            }
         }
         return observation;
     }, std::chrono::milliseconds(1500), nullptr, MainThread::Queue::kUi);

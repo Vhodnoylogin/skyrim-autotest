@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from skyrim_autotest import inventory_actions, platform, se_gameplay, skyui_navigation
 from test_inventory_actions import APPLE, CELL, POTION, REQUEST, Backend, sample
+from test_inventory_movie import DIGEST as MOVIE_SHA256, sample as movie_sample
 
 
 NAVIGATE = {'domain': 'se-gameplay', 'action': 'inventory-navigate-skyui',
@@ -34,6 +35,14 @@ def backend(samples):
     result = Backend(samples)
     result.keys += tuple(skyui_navigation.SCANCODES.values())
     return result
+
+
+def pinned_backend(samples):
+    for raw in samples:
+        raw.setdefault('assetIdentity', movie_sample()['assetIdentity'])
+    game = backend(samples)
+    game.state['configuration'] = {'inventory_movie': {'sha256': MOVIE_SHA256}}
+    return game
 
 
 class SkyUiNavigationTests(unittest.TestCase):
@@ -80,6 +89,46 @@ class SkyUiNavigationTests(unittest.TestCase):
                         sky_sample(3, first_visible=1), sky_sample(4, first_visible=1)])
         self.perform(game, dict(NAVIGATE, maxInputs=1))
         self.assertEqual([pulse['key'] for pulse in game.dispatched()], [208])
+
+    def test_transient_focus_refreshes_read_only_then_requires_exact_adjacent_selection(self):
+        raw = sky_sample(1, unavailable='focus_unavailable')
+        raw['inventory']['navigationFocus'] = {'schemaVersion': 1, 'keyboardController': 0, 'group': 2,
+                                               'groupAfter': 2, 'actual': {'compound': 'missing_path'}}
+        game = pinned_backend([raw, sky_sample(2, unavailable='updating'),
+                               sky_sample(3, selected=None, first_visible=1),
+                               sky_sample(4, selected=None, first_visible=1),
+                               sky_sample(5, first_visible=1), sky_sample(6, first_visible=1)])
+        result = self.perform(game, dict(NAVIGATE, maxInputs=1))
+        self.assertEqual(result['beforeObservation']['menu']['sampleId'], 3)
+        self.assertEqual(result['afterObservation']['menu']['sampleId'], 6)
+        self.assertEqual([pulse['key'] for pulse in game.dispatched()], [208])
+        first_press = next(i for i, (_, args) in enumerate(game.calls) if args.get('action') == 'tapUi')
+        self.assertEqual(sum(tool == 'inventory_menu' for tool, _ in game.calls[:first_press]), 4)
+
+    def test_unsettled_focus_stops_after_bounded_reads_without_intent_or_input(self):
+        game = pinned_backend([sky_sample(i, unavailable='focus_unavailable')
+                               for i in range(1, skyui_navigation.FOCUS_SETTLE_READS + 2)])
+        with self.assertRaisesRegex(ValueError, 'Settled SkyUI item-list focus'):
+            self.perform(game)
+        self.assertEqual(sum(tool == 'inventory_menu' for tool, _ in game.calls), 6)
+        self.assertEqual(game.state['seInventoryActions'], {})
+        self.assertEqual(game.dispatched(), [])
+
+    def test_focus_refresh_rejects_a_changed_cell_item_movie_or_world_before_input(self):
+        movie_changed = sky_sample(2)
+        movie_changed['assetIdentity'] = movie_sample()['assetIdentity']
+        movie_changed['assetIdentity']['movieUrl'] = 'data/Interface/InventoryMenu.swf'
+        for changed in (sky_sample(2, cell='0x00032AE8'), sky_sample(2, count=2), movie_changed):
+            with self.subTest(changed=changed):
+                game = pinned_backend([sky_sample(1, unavailable='focus_unavailable'), changed])
+                with self.assertRaisesRegex(ValueError, 'SkyUI navigation changed'):
+                    self.perform(game)
+                self.assertEqual(game.dispatched(), [])
+        game = pinned_backend([sky_sample(1, unavailable='focus_unavailable'), sky_sample(2)])
+        with patch.object(game, 'pause', side_effect=lambda _: game.state.update(ownedWorldGeneration=3)):
+            with self.assertRaisesRegex(ValueError, 'Owned Inventory world changed'):
+                self.perform(game)
+        self.assertEqual(game.dispatched(), [])
 
     def test_stale_view_wrong_adjacent_row_changed_count_or_cell_never_replays(self):
         for invalid in (sky_sample(2), sky_sample(3), sky_sample(3, selected=0, count=2),

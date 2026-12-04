@@ -14,7 +14,7 @@ python tools/apply_devbench_136_inventory_menu.py --source '<build>/source' --ap
 ```
 
 The first command reviews the pinned input and reports the staged hashes. The
-second stages two owned source files, registers the read-only `inventory_menu`
+second stages the owned Inventory source files, registers the read-only `inventory_menu`
 tool and adds the optional `tapUi` capability to the native input tool.
 Record the exact source, compiler, SDK, dependency lock and plugin hashes. Use
 the external build commands from the [decoder recipe](devbench-136-arraydecode.md)
@@ -42,7 +42,14 @@ in-game activation and navigation evidence.
 For the SkyUI candidate, pass `navigation: true` to read the category, ordered
 filtered rows, first visible row and selected ordinal in the same sample. This
 route requires SkyUI 6.11 SE in keyboard mode, focus on the items list, an open
-and paused Inventory, no input-stack block and at most 64 item rows. The probe
+and paused Inventory, no input-stack block and at most 64 item rows. When the
+panel controls are ready, `inventory.navigationFocus` records the observed
+keyboard focus group before and after the native read, with separate compound
+and segmented results for logical and actual focus. Both focus records must
+identify the native item list. An unavailable path can be corroborated by the
+other exact read. An incompatible value blocks navigation. The executor can
+refresh a transient initial focus or updating state with at most five read-only
+checks of the same pinned movie, owned world and target item before input. The probe
 requires the selected movie row to agree with the actual selected native
 FormID. When a category changes, the executor requires selection to clear and
 scroll to start at the first row, or to have no visible row in an empty

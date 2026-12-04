@@ -138,7 +138,7 @@ def prepare(source, apply=False):
         originals[path] = path.read_bytes()
         patched[path] = _patch(originals[path], git(source, 'show', f'{DEV_BENCH}:src/{name}'), edits, name)
     payload = {source / 'src' / name: (ROOT / 'native/devbench' / name).read_bytes()
-               for name in ('InventoryMenuReadback.h', 'InventoryMenuReadback.cpp')}
+               for name in ('InventoryMenuReadback.h', 'InventoryMenuReadback.cpp', 'InventoryFocusEvidence.h')}
     temporary = {path: path.with_name(path.name + '.inventory-menu.tmp') for path in patched}
     if any(path.exists() for path in (*payload, *temporary.values())):
         raise ValueError('Probe staging files already exist in the external checkout')

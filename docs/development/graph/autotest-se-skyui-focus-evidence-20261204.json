@@ -1,0 +1,71 @@
+{
+  "base": "d6da07012076952c6ec366cb74a4746a22fed923",
+  "features": [
+    "autotest-player-game-input",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-skyui-focus-evidence-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-skyui-focus-evidence-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-skyui-focus-evidence-interface",
+        "target_id": "autotest-se-skyui-focus-evidence-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-se-skyui-focus-evidence-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-skyui-focus-evidence-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-skyui-focus-evidence-20261204",
+  "implementationPaths": [
+    "docs/devbench-136-inventory-menu.md",
+    "native/devbench/InventoryFocusEvidence.h",
+    "native/devbench/InventoryMenuReadback.cpp",
+    "skyrim_autotest/skyui_navigation.py",
+    "tests/test_skyui_navigation.py",
+    "tools/apply_devbench_136_inventory_menu.py",
+    "tools/apply_devbench_136_se_combined.py",
+    "tools/check_distribution.py"
+  ],
+  "obligations": [
+    "autotest-se-skyui-focus-evidence-admission"
+  ],
+  "planSha256": "58ca77199246cedcbd93fb6553affdb6229687b21b0532f8673d65136b09f5fc",
+  "product": "skyrim-autotest",
+  "proofSha256": "a5968cd39dfed6cbc4c366d7677b4e232336c2c26a021e00d6c7b8f6e70ee9eb",
+  "requirements": [
+    "autotest-player-like-controls",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}
