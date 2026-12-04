@@ -166,6 +166,159 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'initial fresh game'):
             qualification._world(state, example('se'), 'se')
 
+    def vr_marker_archive(self):
+        game = {**GAME, 'path': r'D:\SkyrimVR\SkyrimVR.exe'}
+        port = 4321
+        recipe = 'qasmoke-marker-moveto-v1'
+        source = {'playerLoaded': True, 'cell': {'editorId': 'RealmLorkhan', 'formId': '0x0601A5C6'}}
+        scene = {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}
+        menus = {'messageBoxOpen': False, 'openMenus': [], 'menuStates': []}
+        events = [
+            {'seq': 8, 'topic': 'menu', 'data': {'name': 'Main Menu', 'opening': False}},
+            {'seq': 9, 'topic': 'menu', 'data': {'name': 'Loading Menu', 'opening': True}},
+            {'seq': 10, 'topic': 'scene.cellLoaded', 'data': {'cell': 'RealmLorkhan'}},
+        ]
+        pre = {'seq': 11, 'topic': 'menu', 'data': {'name': 'Loading Menu', 'opening': False}}
+        arrive = {'seq': 12, 'topic': 'scene.cellLoaded',
+                  'data': {'cell': 'QASmoke', 'interior': True, 'formID': 0x32AE7}}
+        player, marker = '0x00000014', '0x0402A1B9'
+        player_identity = {'sessionId': 'run-observer', 'loadGeneration': 1, 'runtimeHandle': 1048576}
+        marker_identity = {**player_identity, 'runtimeHandle': 1048577}
+        origin = [-2633.919189453125, 1521.9630126953125, 6976.0]
+        offset = [-116.080810546875, 14.0369873046875, 0.0]
+
+        def observe(ref, cell, position, identity, sample_id, tick):
+            native_id = {'form': ref, 'loadGeneration': identity['loadGeneration'],
+                         'runtimeHandle': identity['runtimeHandle']}
+            if ref == marker:
+                native_id.update(sourcePlugin='Dragonborn.esm', localFormId='0x0002A1B9')
+            actor = {'status': 'available', 'deleted': False, 'disabled': False, 'loaded3D': ref == player,
+                     'identity': native_id, 'baseForm': '0x00000007' if ref == player else '0x0000003B',
+                     'cellForm': cell['cell']['formId'], 'position': position}
+            raw = {'ok': True, 'sessionId': identity['sessionId'], 'loadGeneration': identity['loadGeneration'],
+                   'sampleId': sample_id, 'producerMonotonicNs': tick, 'refs': [actor],
+                   'phase': 'skse_main_thread_task', 'space': 'world', 'units': 'skyrim_engine_units'}
+            return {'sampleId': sample_id, 'producerMonotonicNs': tick, 'sample': raw, 'actor': actor}
+
+        source_player = observe(player, source, [500, 5, 100], player_identity, 30, 1_000_000_000)
+        marker_reply = observe(marker, scene, origin, marker_identity, 31, 1_050_000_000)
+        first = observe(player, scene, [-2750.0, 1536.0, 6976.5], player_identity, 32, 1_100_000_000)
+        second = observe(player, scene, [-2749.9, 1536.2, 6976.5], player_identity, 33, 1_350_000_000)
+        intent = {'route': recipe, 'status': 'intent', 'runId': RUN_ID, 'game': game, 'worldGenerationBefore': 1,
+                  'target': {'reference': marker, 'plugin': 'Dragonborn.esm', 'localId': '02A1B9',
+                             'incarnation': marker_identity, 'position': origin},
+                  'offsetGameUnits': offset, 'playerIncarnation': player_identity, 'sourceScene': source,
+                  'sourceSampleId': source_player['sampleId'],
+                  'sourceProducerMonotonicNs': source_player['producerMonotonicNs'], 'samples': [],
+                  'dispatchAttempted': False, 'dispatchReturned': False}
+        receipt = {**intent, 'status': 'verified', 'dispatchAttempted': True, 'dispatchReturned': True,
+                   'samples': [first, second]}
+        grip = {'mode': 'cell', 'completed': True, 'beforeGame': game, 'afterGame': game,
+                'cursorBefore': 10, 'cursor': 12, 'fromWorld': {'transitionKey': 'initialWorldTransition',
+                    'worldGeneration': 1, 'cursor': 10},
+                'nativeMarker': receipt, 'cellRequest': {'cell': 'QASmoke', 'cursorBefore': 11},
+                'events': [pre, arrive], 'worldGeneration': 2, 'scene': scene, 'menus': menus}
+
+        def tool(name, args, result):
+            return {'kind': 'tool', 'tool': name, 'args': args, 'result': result, 'port': port}
+
+        def inspect(ref, sample):
+            return tool('inspect', {'kind': 'world_observer', 'refs': [ref]}, sample['sample'])
+
+        def envelope(cursor, *events):
+            return {'kind': 'owned-save-lifecycle-envelope', 'transitionKey': 'probeFixtureTransition',
+                    'runId': RUN_ID, 'game': game, 'port': port, 'cursorRequested': cursor,
+                    'envelope': {'headSeq': events[-1]['seq'] if events else cursor, 'events': list(events)}}
+
+        rows = [
+            {'kind': 'phase', 'name': 'probe-fixture-destination'},
+            tool('papyrus', {'action': 'call', 'script': 'Game', 'function': 'GetFormFromFile', 'timeoutMs': 6000,
+                             'args': [0x02A1B9, 'Dragonborn.esm']},
+                 {'called': True, 'returnedType': 'Form', 'returned': {'formId': marker}}),
+            inspect(player, source_player), inspect(marker, marker_reply), envelope(10, pre),
+            {'kind': 'vr-grip-marker-intent', 'receipt': intent},
+            tool('papyrus', {'action': 'call', 'script': 'ObjectReference', 'function': 'MoveTo', 'timeoutMs': 4500,
+                             'args': [{'form': marker}, *offset, False], 'self': {'form': player}},
+                 {'called': True, 'returnedType': 'None', 'returned': None}),
+            envelope(11, arrive),
+            tool('inspect', {'kind': 'scene'}, scene), tool('menu', {'action': 'list'}, menus), inspect(player, first),
+            envelope(12), tool('inspect', {'kind': 'scene'}, scene), tool('menu', {'action': 'list'}, menus),
+            inspect(player, second), envelope(12),
+            {'kind': 'vr-grip-marker-verified', 'receipt': receipt}, envelope(12),
+            {'kind': 'probe-fixture-world-completed', 'transition': grip},
+        ]
+        state = {'id': RUN_ID, 'game': game, 'port': port, 'ownedWorldGeneration': 2,
+                 'configuration': {'game_edition': 'vr', 'vr_grip_fixture_transition': recipe},
+                 'initialWorldTransition': {'beforeGame': game, 'afterGame': game, 'completed': True,
+                                            'mode': 'new-game', 'worldGeneration': 1, 'events': events,
+                                            'scene': source, 'menus': menus},
+                 'newGameStarted': {'events': events, 'saveLoaded': False, 'consoleBootstrap': False,
+                                    'initialScene': source},
+                 'probeFixtureTransition': {**grip, 'cursor': 14}}
+        return state, rows
+
+    def write_journal(self, rows):
+        (self.directory / 'steps.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+
+    def test_vr_marker_proof_binds_original_dispatch_event_and_two_arrival_lines(self):
+        state, rows = self.vr_marker_archive()
+        self.write_journal(rows)
+        evidence = qualification._world(state, example('vr'), 'vr', directory=self.directory)
+        self.assertEqual(evidence['gripTransfer']['destinationEventSequence'], 12)
+        self.assertEqual(evidence['gripTransfer']['sourceLines']['move'], 7)
+        self.assertEqual(evidence['gripTransfer']['sourceLines']['arrivalSamples'], [11, 15])
+
+    def test_vr_marker_proof_refuses_edited_raw_calls_or_missing_source(self):
+        controls = [
+            ('typed call', 6, lambda row: row['args']['args'].__setitem__(4, True)),
+            ('typed call', 6, lambda row: row.pop('port')),
+            ('typed call', 1, lambda row: row.update(port=6553)),
+            ('source Player', 2, lambda row: row.update(port=6000)),
+            ('ordered original', 10, lambda row: row.update(port=6553)),
+            ('ordered original', 10, lambda row: row['result'].update(producerMonotonicNs=5)),
+            ('playable QASmoke', 8, lambda row: row.update(result={'playerLoaded': False})),
+            ('another run or port', 7, lambda row: row.update(runId='some-other-run')),
+            ('event-stream-reset', 15, lambda row: row['envelope'].update(headSeq=99)),
+        ]
+        for reason, index, edit in controls:
+            with self.subTest(reason=reason, index=index):
+                state, rows = self.vr_marker_archive()
+                rows = [copy.deepcopy(row) for row in rows]
+                edit(rows[index])
+                self.write_journal(rows)
+                with self.assertRaisesRegex(ValueError, reason):
+                    qualification._world(state, example('vr'), 'vr', directory=self.directory)
+
+    def test_vr_marker_proof_refuses_interior_event_before_dispatch_and_unstable_arrival(self):
+        state, rows = self.vr_marker_archive()
+        rows[6:8] = reversed(rows[6:8])
+        self.write_journal(rows)
+        with self.assertRaisesRegex(ValueError, 'fresh original QASmoke'):
+            qualification._world(state, example('vr'), 'vr', directory=self.directory)
+
+        state, rows = self.vr_marker_archive()
+        changed = state['probeFixtureTransition']['nativeMarker']['samples'][1]
+        changed['producerMonotonicNs'] = changed['sample']['producerMonotonicNs'] = 1_299_999_999
+        self.write_journal(rows)
+        with self.assertRaisesRegex(ValueError, 'fresh stable Player'):
+            qualification._world(state, example('vr'), 'vr', directory=self.directory)
+
+    def test_vr_marker_does_not_qualify_a_console_or_second_native_dispatch(self):
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate):
+                state, rows = self.vr_marker_archive()
+                rows.insert(7, copy.deepcopy(rows[6]) if duplicate else {'kind': 'tool', 'tool': 'console',
+                            'args': {'action': 'exec', 'command': 'coc QASmoke'}})
+                self.write_journal(rows)
+                with self.assertRaisesRegex(ValueError, 'one original MoveTo and no console'):
+                    qualification._world(state, example('vr'), 'vr', directory=self.directory)
+
+    def test_legacy_vr_archive_without_native_marker_plan_uses_legacy_world_gate(self):
+        state, _ = self.vr_marker_archive()
+        state['configuration'].pop('vr_grip_fixture_transition')
+        state['probeFixtureTransition'].pop('nativeMarker')
+        self.assertEqual(qualification._world(state, example('vr'), 'vr'), {'initialCell': 'RealmLorkhan', 'epochs': 2})
+
     def test_controlled_exit_requires_original_native_log_bytes(self):
         evidence = self.directory / 'evidence'
         evidence.mkdir()

@@ -524,13 +524,37 @@ def prepare_vr_grip_cell(session, scenario):
             or scenario.get('physicalGrab') is not True or state.get('gameEdition') != 'vr'
             or state.get('probeFixtureTransition') or state.get('ownedLoadTransition')):
         raise ValueError('Only the VR mobility probe can prepare its grip fixture once')
-    vr_probe.require_probe_world(session, scenario)
+    source_scene = vr_probe.require_probe_world(session, scenario)
     cell = 'QASmoke'
     fixture = scenario.get('fixture')
     if not fixture and scenario['cell'] == cell:
         session.phase('probe-fixture-verify-existing-cell', 120)
         wait_gameplay_ready(session, cell, False)
         Backend(session, time.monotonic() + 5).guard_world()
+        return cell
+
+    if state.get('configuration', {}).get('vr_grip_fixture_transition') is not None:
+        from .runner import fence_devbench
+        from .vr_grip_fixture import Transfer
+        if fixture or scenario.get('startMode') != 'new-game':
+            raise ValueError('The native VR grip fixture requires the owned New Game without a pinned save')
+        transition = InitialWorld(session, 'cell', probe_fixture=True)
+        session.phase('probe-fixture-destination', 120)
+        deadline = time.monotonic() + 120
+        transfer = Transfer(session, transition, source_scene, deadline)
+        try:
+            with fence_devbench(session):
+                transfer.dispatch()
+                scene, menus = wait_gameplay_ready(session, cell, False, deadline=deadline,
+                                                   lifecycle_poll=transition.read)
+                scene, menus = transfer.confirm(scene, menus)
+            transition.complete(scene, menus, expected_cell=cell)
+        except BaseException as error:
+            try:
+                transfer.failed(error)
+            except Exception as recording_error:
+                error.add_note('VR grip marker failure receipt could not be updated: ' + str(recording_error))
+            raise
         return cell
 
     transition = InitialWorld(session, 'fixture' if fixture else 'cell', probe_fixture=True)

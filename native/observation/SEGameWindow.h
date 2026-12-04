@@ -13,12 +13,13 @@ struct SEWindowCensus {
     DWORD thread = 0;
 };
 
-inline SEWindowCensus ReadSEGameWindows(DWORD process) noexcept
+inline SEWindowCensus ReadGameWindows(DWORD process, std::wstring_view expectedClass) noexcept
 {
     struct Search {
         DWORD process;
+        std::wstring_view expectedClass;
         SEWindowCensus result;
-    } search{process, {}};
+    } search{process, expectedClass, {}};
     const auto visit = [](HWND window, LPARAM context) -> BOOL {
         auto& state = *reinterpret_cast<Search*>(context);
         DWORD ownerProcess = 0;
@@ -35,7 +36,7 @@ inline SEWindowCensus ReadSEGameWindows(DWORD process) noexcept
         if (length <= 0 || length == 255) {
             return FALSE;
         }
-        if (std::wstring_view(className, static_cast<unsigned>(length)) != L"Skyrim Special Edition") {
+        if (std::wstring_view(className, static_cast<unsigned>(length)) != state.expectedClass) {
             return TRUE;
         }
         SetLastError(ERROR_SUCCESS);
@@ -58,6 +59,16 @@ inline SEWindowCensus ReadSEGameWindows(DWORD process) noexcept
     };
     search.result.complete = EnumWindows(visit, reinterpret_cast<LPARAM>(&search)) != FALSE;
     return search.result;
+}
+
+inline SEWindowCensus ReadSEGameWindows(DWORD process) noexcept
+{
+    return ReadGameWindows(process, L"Skyrim Special Edition");
+}
+
+inline SEWindowCensus ReadVRGameWindows(DWORD process) noexcept
+{
+    return ReadGameWindows(process, L"Skyrim VR");
 }
 
 }

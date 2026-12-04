@@ -65,6 +65,25 @@ def se_inputs():
 
 
 class QualificationInputsTests(unittest.TestCase):
+    def test_standard_se_keeps_the_timed_appendix_and_pins_the_post_load_return(self):
+        from skyrim_autotest import qualification_example, qualification_run, qualification_timing
+
+        scenario = qualification_run.packaged_scenario('se', timed=True, standard_se=True)
+        self.assertTrue(qualification_run.canonical_scenario('se', scenario))
+        self.assertFalse(qualification_run.canonical_scenario('vr', scenario))
+        self.assertEqual(qualification_timing.span(scenario), ('steps', 26, 29))
+        self.assertEqual(scenario['steps'][-1], qualification_timing.SE_SHUTDOWN_ANCHOR)
+        configuration, _, _, pins = se_inputs()
+        with self.assertRaisesRegex(ValueError, 'se_shutdown=main-menu-v1'):
+            qualification_inputs.plan(configuration, scenario, {})
+        prepared, _ = example_input('se', scenario, pins['autotestexampleobserver.dll'])
+        self.assertEqual(qualification_example.require_plan(scenario, prepared), prepared['steps:1'])
+        prepared['steps:30'] = {}
+        with self.assertRaisesRegex(ValueError, 'both prepared standalone ABI'):
+            qualification_example.require_plan(scenario, prepared)
+        scenario['steps'][-1]['timeout'] += 1
+        self.assertFalse(qualification_run.canonical_scenario('se', scenario))
+
     def test_se_plan_pins_the_exact_expected_module_set(self):
         configuration, scenario, extensions, pins = se_inputs()
         plan = qualification_inputs.plan(configuration, scenario, extensions)

@@ -36,3 +36,12 @@ snapshot_target("se-camera-check", "binary", "tests/native/se_camera_observer.cp
 snapshot_target("owned-snapshot-check", "binary", "tests/native/owned_snapshot_example.cpp", true)
 snapshot_target("AutotestTimedActionExample", "shared", "native/examples/OwnedTimedActionExample.cpp")
 snapshot_target("owned-timed-action-check", "binary", "tests/native/owned_timed_action_example.cpp")
+
+target("owned-vr-pump-check")
+    set_kind("binary")
+    set_default(false)
+    add_files("tests/native/owned_vr_pump.cpp")
+    add_headerfiles("native/observation/SEDirectPump.h", "native/observation/SEDirectPumpImage.h",
+        "native/observation/SEGameWindow.h", "native/observation/SEPumpPermit.h")
+    add_syslinks("advapi32", "user32")
+target_end()

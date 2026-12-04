@@ -27,6 +27,7 @@ using Clock = std::chrono::steady_clock;
 // admit one additional targetFormId and sample it inside the same fenced task.
 template <class Policy>
 class Provider {
+    using DispatchMode = SKSETaskThread::Mode;
     static constexpr bool withOperationNonce = requires(Json& reply, std::uint32_t target, std::string_view nonce) {
         { Policy::Sample(reply, target, nonce) } -> std::same_as<const char*>;
     };
@@ -41,6 +42,11 @@ class Provider {
                                                std::function<void(std::uintptr_t)> sample, std::function<void()> wait) {
         { Policy::RunPump(windows, deadline, std::move(sample), std::move(wait)) } -> std::same_as<const char*>;
     };
+    static constexpr bool hasVRPump = requires(const SEWindowCensus& windows, Clock::time_point deadline,
+                                               std::function<void(std::uintptr_t)> sample, std::function<void()> wait) {
+        { Policy::RunVRPump(windows, deadline, std::move(sample), std::move(wait)) } -> std::same_as<const char*>;
+        { Policy::AcceptsVRPumpCaller(std::uintptr_t{}) } -> std::same_as<bool>;
+    };
 
 public:
     explicit Provider(const SKSE::TaskInterface* tasks = nullptr, bool allowInitialVR = false) :
@@ -52,21 +58,33 @@ public:
     bool HasActiveWorld(std::uint64_t epoch) const noexcept
     {
         const auto world = world_.load();
-        return (world & active) != 0 && (world >> 1) == epoch;
+        return (world & active) != 0 && Epoch(world) == epoch;
     }
 
     void CaptureStartupThread(bool anchoredSE, SKSETaskThread::ReadWindows readWindows = ReadSEGameWindows)
     {
-        taskThread_.CaptureStartup(anchoredSE, readWindows);
+        CaptureStartupThread(anchoredSE ? DispatchMode::seWindow : DispatchMode::deferred, readWindows);
     }
 
-    bool Initialize(const SKSE::LoadInterface* load, bool anchoredSE = false)
+    void CaptureStartupThread(DispatchMode mode, SKSETaskThread::ReadWindows readWindows)
     {
-        CaptureStartupThread(anchoredSE);
+        taskThread_.CaptureStartup(mode, readWindows);
+    }
+
+    bool Initialize(const SKSE::LoadInterface* load, bool anchoredSE = false, bool anchoredVR = false)
+    {
         if constexpr (hasVRInitialObservation) {
             const REL::Version vrLoader{1, 4, 15, 1};
             allowInitialVR_ = load && !load->IsEditor() && load->RuntimeVersion() == vrLoader &&
                               REL::Module::IsVR() && REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
+        }
+        if (anchoredVR) {
+            if (!hasVRPump || !allowInitialVR_ || anchoredSE) {
+                return false;
+            }
+            CaptureStartupThread(DispatchMode::vrWindow, ReadVRGameWindows);
+        } else {
+            CaptureStartupThread(anchoredSE);
         }
         SKSE::Init(load);
         tasks_ = SKSE::GetTaskInterface();
@@ -166,6 +184,14 @@ private:
     static constexpr std::uint64_t active = 1;
     static constexpr std::uint64_t initialPending = 2;
     static constexpr std::uint64_t initialActive = initialPending | active;
+    // The inferred VR epoch must be distinguishable from an actual first SKSE notification.
+    static constexpr std::uint64_t inferredVR = std::uint64_t{1} << 63;
+    static constexpr std::uint64_t initialActiveVR = initialActive | inferredVR;
+
+    static constexpr std::uint64_t Epoch(std::uint64_t world) noexcept
+    {
+        return (world & ~inferredVR) >> 1;
+    }
 
     struct Request {
         std::promise<Json> response;
@@ -178,6 +204,7 @@ private:
         std::uint64_t observedWorld;
         SKSETaskThread::Lease lease;
         std::uintptr_t pumpReturnRva = 0;
+        std::uint32_t initialVRCell = 0;
     };
 
     static bool ValidNonce(std::string_view value)
@@ -185,7 +212,7 @@ private:
         return value.size() == 32 && value.find_first_not_of("0123456789abcdef") == std::string_view::npos;
     }
 
-    Json Envelope(std::uint64_t world) const
+    Json Envelope(std::uint64_t world, std::uint32_t observedCell = 0) const
     {
         FILETIME creation{}, exit{}, kernel{}, user{};
         const bool identified = GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user) != FALSE;
@@ -193,12 +220,13 @@ private:
         Json reply = {
             {"schemaVersion", 2}, {"contract", "owned-snapshot-v2"}, {"provider", Policy::kind},
             {"providerVersion", Policy::version}, {"ok", identified}, {"readOnly", true},
-            {"lifecycleEpoch", world >> 1}, {"process", {
+            {"lifecycleEpoch", Epoch(world)}, {"process", {
                 {"identityAvailable", identified}, {"pid", GetCurrentProcessId()}, {"createdFileTime100ns", birth}
             }}
         };
-        const auto cell = initialCell_.load();
-        if (world == initialActive && cell != 0) {
+        const auto cell = observedCell ? observedCell : initialCell_.load();
+        if ((world == initialActiveVR || (world == initialActive && taskThread_.DispatchMode() != DispatchMode::vrWindow))
+            && cell != 0) {
             reply["initialWorld"] = {{"basis", "loaded_player3d_attached_cell_no_startup_menu"}, {"cellFormId", cell}};
         }
         Policy::Describe(reply);
@@ -218,14 +246,18 @@ private:
                       std::uintptr_t pumpReturnRva = 0) const
     {
         const auto observed = taskThread_.Diagnose();
+        const bool vr = observed.mode == DispatchMode::vrWindow;
         Json result = {
-            {"mode", observed.anchoredSE ? "se_startup_and_window" : "deferred_probe"},
+            {"mode", vr ? "vr_startup_and_window"
+                        : observed.mode == DispatchMode::seWindow ? "se_startup_and_window" : "deferred_probe"},
             {"startupTid", observed.startup}, {"submitterTid", observed.submitter},
             {"probeTid", observed.probe}, {"authorityTid", observed.authority},
             {"currentTid", observed.current}, {"handleWait", observed.wait}, {"deferred", observed.deferred}
         };
-        if (observed.anchoredSE) {
-            if constexpr (hasSEPump) {
+        if (observed.mode != DispatchMode::deferred) {
+            if (vr) {
+                result["snapshotTransport"] = "vr_peek_message_import";
+            } else if constexpr (hasSEPump) {
                 result["snapshotTransport"] = "se_peek_message_import";
             }
             result["evidenceStage"] = callback ? "callback" : "listener";
@@ -277,6 +309,13 @@ private:
             if (Clock::now() >= request.deadline) {
                 return Failure(world_.load(), "snapshot_deadline_elapsed");
             }
+            if (taskThread_.DispatchMode() == DispatchMode::vrWindow) {
+                // Keep the witness private until the exact import has been restored.
+                request.initialVRCell = cell;
+                auto reply = Envelope(request.world);
+                reply["taskAuthority"] = TaskEvidence(request.lease, true, request.pumpReturnRva);
+                return reply;
+            }
             std::uint64_t pristine = 0;
             if (!world_.compare_exchange_strong(pristine, initialPending)) {
                 return Failure(pristine, "world_changed_before_snapshot");
@@ -304,8 +343,16 @@ private:
             return TaskFailure(world, "wrong_task_thread", request.lease, true, request.pumpReturnRva);
         }
         if (request.lease.windows.window) {
-            if (request.pumpReturnRva != 0x65139D && request.pumpReturnRva != 0x6513D2) {
-                return TaskFailure(world, "se_pump_caller_unverified", request.lease, true, request.pumpReturnRva);
+            if (taskThread_.DispatchMode() == DispatchMode::vrWindow) {
+                if constexpr (hasVRPump) {
+                    if (!Policy::AcceptsVRPumpCaller(request.pumpReturnRva)) {
+                        return TaskFailure(world, "vr_pump_caller_unverified", request.lease, true,
+                                           request.pumpReturnRva);
+                    }
+                }
+            } else if (request.pumpReturnRva != 0x65139D && request.pumpReturnRva != 0x6513D2) {
+                return TaskFailure(world, "se_pump_caller_unverified", request.lease, true,
+                                   request.pumpReturnRva);
             }
             const auto current = taskThread_.Acquire();
             if (!current.ready || current.windows.window != request.lease.windows.window) {
@@ -351,7 +398,7 @@ private:
             reply["taskAuthority"] = TaskEvidence(request.lease, true, request.pumpReturnRva);
         }
         reply["sample"] = {
-            {"lifecycleEpoch", world >> 1}, {"sequence", ++sequence_},
+            {"lifecycleEpoch", Epoch(world)}, {"sequence", ++sequence_},
             {"producerMonotonicNs", std::chrono::duration_cast<std::chrono::nanoseconds>(observed.time_since_epoch()).count()},
             {"clock", "steady_clock"}, {"phase", "skse_main_thread_task"}, {"requestNonce", request.nonce}
         };
@@ -365,6 +412,31 @@ private:
         } catch (...) {
             request.response.set_exception(std::current_exception());
         }
+    }
+
+    Json PublishInitialVR(Request& request, Json callback)
+    {
+        auto reply = Envelope(initialActiveVR, request.initialVRCell);
+        if (reply.at("ok") != true) {
+            return Failure(request.world, "process_identity_unavailable");
+        }
+        reply["actions"] = Json::array({"capabilities", "snapshot"});
+        reply["taskAuthority"] = std::move(callback.at("taskAuthority"));
+        reply["taskAuthority"]["importRestored"] = true;
+        const auto current = taskThread_.Acquire();
+        if (!current.ready || current.windows.window != request.lease.windows.window) {
+            return TaskFailure(world_.load(), "game_window_lease_changed", current);
+        }
+        if (Clock::now() >= request.deadline) {
+            return Failure(world_.load(), "snapshot_deadline_elapsed");
+        }
+        // Only the inferred epoch exposes this value. A concurrent native lifecycle notification wins the CAS.
+        initialCell_.store(request.initialVRCell);
+        auto pristine = request.world;
+        if (!world_.compare_exchange_strong(pristine, initialActiveVR)) {
+            return Failure(pristine, "world_changed_after_snapshot");
+        }
+        return reply;
     }
 
     Json Dispatch(std::uint64_t world, std::chrono::milliseconds timeout, std::string nonce, std::uint32_t target,
@@ -384,8 +456,8 @@ private:
         if (!lease.ready) {
             return TaskFailure(world, "task_thread_unavailable", lease);
         }
-        // The exact SE example has an independent window anchor. Other policies retain SKSE tasks.
-        const bool usePump = lease.windows.window != nullptr;
+        const auto mode = taskThread_.DispatchMode();
+        const bool usePump = mode != DispatchMode::deferred;
         auto request = std::make_shared<Request>(Request{{}, world, deadline, std::move(nonce), target,
                                                         std::move(operationNonce), initial, world, lease});
         auto future = request->response.get_future();
@@ -399,18 +471,26 @@ private:
         bool ready = false;
         const auto wait = [&] { ready = future.wait_until(deadline) == std::future_status::ready; };
         if (usePump) {
-            if constexpr (hasSEPump) {
-                const auto sample = [this, pending = std::weak_ptr<Request>(request)](std::uintptr_t callerRva) {
-                    if (const auto delivered = pending.lock()) {
-                        delivered->pumpReturnRva = callerRva;
-                        Complete(*delivered);
-                    }
-                };
-                if (const auto* error = Policy::RunPump(lease.windows, deadline, sample, wait)) {
-                    return TaskFailure(world_.load(), error, lease);
+            const auto sample = [this, pending = std::weak_ptr<Request>(request)](std::uintptr_t callerRva) {
+                if (const auto delivered = pending.lock()) {
+                    delivered->pumpReturnRva = callerRva;
+                    Complete(*delivered);
                 }
+            };
+            const char* error = nullptr;
+            if (mode == DispatchMode::vrWindow) {
+                if constexpr (hasVRPump) {
+                    error = Policy::RunVRPump(lease.windows, deadline, sample, wait);
+                } else {
+                    error = "vr_pump_transport_unavailable";
+                }
+            } else if constexpr (hasSEPump) {
+                error = Policy::RunPump(lease.windows, deadline, sample, wait);
             } else {
-                return TaskFailure(world_.load(), "se_pump_transport_unavailable", lease);
+                error = "se_pump_transport_unavailable";
+            }
+            if (error) {
+                return TaskFailure(world_.load(), error, lease);
             }
         } else {
             tasks_->AddTask([this, request] { Complete(*request); });
@@ -427,6 +507,9 @@ private:
         }
         auto reply = future.get();
         if (usePump && reply.value("ok", false)) {
+            if (mode == DispatchMode::vrWindow && initial) {
+                return PublishInitialVR(*request, std::move(reply));
+            }
             const auto current = taskThread_.Acquire();
             if (!current.ready || current.windows.window != request->lease.windows.window) {
                 return TaskFailure(latest, "game_window_lease_changed", current);
@@ -448,7 +531,7 @@ private:
         auto prior = world_.load();
         std::uint64_t inactive;
         do {
-            inactive = ((prior >> 1) + 1) << 1;
+            inactive = (Epoch(prior) + 1) << 1;
         } while (!world_.compare_exchange_weak(prior, inactive));
 
         std::scoped_lock lock(transitionMutex_);

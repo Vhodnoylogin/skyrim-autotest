@@ -6,6 +6,7 @@
 
 #include <intrin.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -15,18 +16,77 @@
 
 namespace autotest::observation {
 
-// Exact desktop SE readers share one import across their independent DLLs.
-// The request retains custody through restoration and any entered callback.
-class SEDirectPump {
+enum class DirectPumpFailure {
+    window_owner_changed,
+    already_armed,
+    permit_unavailable,
+    previous_read_in_progress,
+    image_unverified,
+    import_conflict,
+    wrapper_lifetime_unverified,
+    import_restore_unverified,
+    import_protection_unverified,
+    wait_failed,
+};
+
+struct SEDirectPumpRoute {
+    static constexpr bool AcceptsCaller(std::uintptr_t rva) noexcept
+    {
+        return rva == 0x65139D || rva == 0x6513D2;
+    }
+
+    static constexpr std::array errors{
+        "se_pump_window_owner_changed",
+        "se_pump_already_armed",
+        "se_pump_permit_unavailable",
+        "se_pump_previous_read_in_progress",
+        "se_pump_image_unverified",
+        "se_pump_import_conflict",
+        "se_pump_wrapper_lifetime_unverified",
+        "se_pump_import_restore_unverified",
+        "se_pump_import_protection_unverified",
+        "se_pump_wait_failed",
+    };
+};
+
+struct VRDirectPumpRoute {
+    static constexpr bool AcceptsCaller(std::uintptr_t rva) noexcept
+    {
+        return rva == vrPrimaryPumpReturnRva;
+    }
+
+    static constexpr std::array errors{
+        "vr_pump_window_owner_changed",
+        "vr_pump_already_armed",
+        "vr_pump_permit_unavailable",
+        "vr_pump_previous_read_in_progress",
+        "vr_pump_image_unverified",
+        "vr_pump_import_conflict",
+        "vr_pump_wrapper_lifetime_unverified",
+        "vr_pump_import_restore_unverified",
+        "vr_pump_import_protection_unverified",
+        "vr_pump_wait_failed",
+    };
+};
+
+// The request retains the game process's single import permit through
+// restoration and while an entered callback may still have custody.
+template <class Image, class Route>
+class DirectPump {
 public:
     using Clock = std::chrono::steady_clock;
     using Sample = std::function<void(std::uintptr_t)>;
     using Wait = std::function<void()>;
 
+    static constexpr bool AcceptsCaller(std::uintptr_t rva) noexcept
+    {
+        return Route::AcceptsCaller(rva);
+    }
+
     static const char* Run(const SEWindowCensus& window, Clock::time_point deadline, Sample sample, Wait wait)
     {
         if (!OwnsWindow(window) || window.thread == GetCurrentThreadId()) {
-            return "se_pump_window_owner_changed";
+            return Failure(DirectPumpFailure::window_owner_changed);
         }
         if (Clock::now() >= deadline) {
             return "snapshot_deadline_elapsed";
@@ -34,26 +94,26 @@ public:
         DWORD permitWait = WAIT_FAILED;
         auto permit = SEPumpPermit::TryAcquire(&permitWait);
         if (!permit) {
-            return permitWait == WAIT_TIMEOUT ? "se_pump_already_armed" : "se_pump_permit_unavailable";
+            return permitWait == WAIT_TIMEOUT ? Failure(DirectPumpFailure::already_armed) : Failure(DirectPumpFailure::permit_unavailable);
         }
         std::unique_lock idle(sampleMutex_, std::try_to_lock);
         if (!idle.owns_lock()) {
-            return "se_pump_previous_read_in_progress";
+            return Failure(DirectPumpFailure::previous_read_in_progress);
         }
-        const auto& image = SEDirectPumpImage::Get();
+        const auto& image = Image::Get();
         if (!image.Ready()) {
-            return "se_pump_image_unverified";
+            return Failure(DirectPumpFailure::image_unverified);
         }
         const auto original = reinterpret_cast<PVOID>(image.original);
         if (!Matches(image, original)) {
-            return "se_pump_import_conflict";
+            return Failure(DirectPumpFailure::import_conflict);
         }
         if (!PinWrapper()) {
-            return "se_pump_wrapper_lifetime_unverified";
+            return Failure(DirectPumpFailure::wrapper_lifetime_unverified);
         }
         auto request = std::make_shared<Pending>(std::move(permit), image, window.thread, deadline, std::move(sample));
         if (!OwnsWindow(window)) {
-            return "se_pump_window_owner_changed";
+            return Failure(DirectPumpFailure::window_owner_changed);
         }
         if (Clock::now() >= deadline) {
             return "snapshot_deadline_elapsed";
@@ -64,12 +124,12 @@ public:
         if (armed != Change::done) {
             Retire(*request);
             if (armed == Change::readback && Disarm(image)) {
-                return "se_pump_import_restore_unverified";
+                return Failure(DirectPumpFailure::import_restore_unverified);
             }
             if (armed == Change::unrestored) {
-                return "se_pump_import_restore_unverified";
+                return Failure(DirectPumpFailure::import_restore_unverified);
             }
-            return armed == Change::conflict ? "se_pump_import_conflict" : "se_pump_import_protection_unverified";
+            return armed == Change::conflict ? Failure(DirectPumpFailure::import_conflict) : Failure(DirectPumpFailure::import_protection_unverified);
         }
         idle.unlock();
 
@@ -80,22 +140,27 @@ public:
         } catch (...) {
             Retire(*request);
             const char* restoration = Disarm(image);
-            return restoration ? restoration : "se_pump_wait_failed";
+            return restoration ? restoration : Failure(DirectPumpFailure::wait_failed);
         }
         Retire(*request);
         return Disarm(image);
     }
 
 private:
+    static constexpr const char* Failure(DirectPumpFailure failure) noexcept
+    {
+        return Route::errors[static_cast<std::size_t>(failure)];
+    }
+
     enum class Stage { pending, reading, retired };
 
     struct Pending {
-        Pending(std::unique_ptr<SEPumpPermit> custody, const SEDirectPumpImage& selected, DWORD owner,
+        Pending(std::unique_ptr<SEPumpPermit> custody, const Image& selected, DWORD owner,
                 Clock::time_point expires, Sample read) :
             permit(std::move(custody)), image(selected), thread(owner), deadline(expires), sample(std::move(read)) {}
 
         const std::unique_ptr<SEPumpPermit> permit;
-        const SEDirectPumpImage& image;
+        const Image& image;
         const DWORD thread;
         const Clock::time_point deadline;
         const Sample sample;
@@ -125,7 +190,7 @@ private:
         return pinned;
     }
 
-    static bool Matches(const SEDirectPumpImage& image, PVOID expected) noexcept
+    static bool Matches(const Image& image, PVOID expected) noexcept
     {
         PVOID observed = nullptr;
         SIZE_T read = 0;
@@ -133,7 +198,7 @@ private:
                                  sizeof(observed), &read) && read == sizeof(observed) && observed == expected;
     }
 
-    static bool HasProtection(const SEDirectPumpImage& image, DWORD protection) noexcept
+    static bool HasProtection(const Image& image, DWORD protection) noexcept
     {
         MEMORY_BASIC_INFORMATION page{};
         return GetModuleHandleW(nullptr) == image.module &&
@@ -152,7 +217,7 @@ private:
         }
     }
 
-    static bool RestoreProtection(const SEDirectPumpImage& image, DWORD protection) noexcept
+    static bool RestoreProtection(const Image& image, DWORD protection) noexcept
     {
         DWORD previous = 0;
         return HasProtection(image, PAGE_READWRITE) &&
@@ -160,7 +225,7 @@ private:
             previous == PAGE_READWRITE && HasProtection(image, protection);
     }
 
-    static Change Exchange(const SEDirectPumpImage& image, PVOID expected, PVOID replacement) noexcept
+    static Change Exchange(const Image& image, PVOID expected, PVOID replacement) noexcept
     {
         // The caller verified the import before arming. For restoration, a
         // change at a read callsite must not prevent releasing our own slot.
@@ -200,10 +265,10 @@ private:
         pending_.store({});
     }
 
-    static const char* Disarm(const SEDirectPumpImage& image) noexcept
+    static const char* Disarm(const Image& image) noexcept
     {
         const auto original = reinterpret_cast<PVOID>(image.original);
-        return Exchange(image, Wrapper(), original) == Change::done ? nullptr : "se_pump_import_restore_unverified";
+        return Exchange(image, Wrapper(), original) == Change::done ? nullptr : Failure(DirectPumpFailure::import_restore_unverified);
     }
 
     static void TrySample(Pending& request, std::uintptr_t rva)
@@ -238,7 +303,7 @@ private:
             result = original(message, window, minimum, maximum, remove);
             originalError = GetLastError();
 
-            if (!result && request && (rva == 0x65139D || rva == 0x6513D2) &&
+            if (!result && request && AcceptsCaller(rva) &&
                 request->thread == GetCurrentThreadId() && request->stage.load() == Stage::pending &&
                 Clock::now() < request->deadline) {
                 try {
@@ -255,8 +320,11 @@ private:
 
     static inline std::mutex sampleMutex_;
     static inline std::atomic<std::shared_ptr<Pending>> pending_;
-    static inline std::atomic<SEDirectPumpImage::Peek> downstream_{nullptr};
+    static inline std::atomic<typename Image::Peek> downstream_{nullptr};
     static inline thread_local unsigned depth_ = 0;
 };
+
+using SEDirectPump = DirectPump<SEDirectPumpImage, SEDirectPumpRoute>;
+using VRDirectPump = DirectPump<VRDirectPumpImage, VRDirectPumpRoute>;
 
 }

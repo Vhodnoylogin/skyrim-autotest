@@ -534,6 +534,9 @@ def execute(session, scenario):
         grab = {'schemaVersion': 1, 'kind': 'vr-hand-probe', 'cell': grip_cell,
                 'allowBackgroundVR': scenario.get('allowBackgroundVR', False),
                 'runtimeHiggs': {'NearCastRadius': .5}, 'button': 'grip'}
-        vr_probe.execute(session, grab)
+        marker = session.state.get('probeFixtureTransition', {}).get('nativeMarker', {})
+        continuation = (bool(scenario.get('postSteps')) and marker.get('status') == 'verified'
+                        and canonical_scenario('vr', scenario))
+        vr_probe.execute(session, grab, retire_before_continuation=continuation)
     if failed:
         raise AssertionError('Mobility smoke mismatches: ' + ', '.join(failed))

@@ -12,6 +12,7 @@ namespace autotest::observation {
 class SKSETaskThread {
 public:
     using ReadWindows = SEWindowCensus (*)(DWORD) noexcept;
+    enum class Mode { deferred, seWindow, vrWindow };
 
     struct Lease {
         bool ready = false;
@@ -19,7 +20,7 @@ public:
     };
 
     struct Evidence {
-        bool anchoredSE;
+        Mode mode;
         DWORD startup;
         DWORD submitter;
         DWORD probe;
@@ -41,22 +42,22 @@ public:
     }
 
     // Called once during the synchronous SKSE load, before registering listeners.
-    void CaptureStartup(bool anchoredSE, ReadWindows readWindows = ReadSEGameWindows) noexcept
+    void CaptureStartup(Mode mode, ReadWindows readWindows) noexcept
     {
         if (startupId_) {
             return;
         }
         startupId_ = GetCurrentThreadId();
-        anchoredSE_ = anchoredSE;
+        mode_ = mode;
         readWindows_ = readWindows;
-        if (anchoredSE_) {
+        if (mode_ != Mode::deferred) {
             RetainCurrent(startupId_);
         }
     }
 
     void Begin(const SKSE::TaskInterface* tasks) noexcept
     {
-        if (!tasks || probeStarted_.exchange(true)) {
+        if (mode_ == Mode::vrWindow || !tasks || probeStarted_.exchange(true)) {
             return;
         }
         const auto submitter = GetCurrentThreadId();
@@ -71,7 +72,7 @@ public:
                 }
                 // In SE the probe proves queue progress only. The original
                 // handle and startup ID remain the separate access authority.
-                if (!anchoredSE_) {
+                if (mode_ == Mode::deferred) {
                     RetainCurrent(dispatched);
                 }
                 deferred_.store(true);
@@ -84,7 +85,7 @@ public:
 
     bool Ready() const noexcept
     {
-        return (!anchoredSE_ || deferred_.load()) && AuthorityWait() == WAIT_TIMEOUT;
+        return (mode_ != Mode::seWindow || deferred_.load()) && AuthorityWait() == WAIT_TIMEOUT;
     }
 
     bool Matches(DWORD thread) const noexcept
@@ -93,11 +94,12 @@ public:
     }
 
     bool IsCurrent() const noexcept { return Matches(GetCurrentThreadId()); }
+    Mode DispatchMode() const noexcept { return mode_; }
 
     bool BlocksCurrentListener() const noexcept
     {
         // Self-wait on the anchor is prohibited even when its HWND is missing.
-        return anchoredSE_ ? startupId_ == GetCurrentThreadId() : IsCurrent();
+        return mode_ != Mode::deferred ? startupId_ == GetCurrentThreadId() : IsCurrent();
     }
 
     Lease Acquire() const noexcept
@@ -105,7 +107,7 @@ public:
         if (!Ready()) {
             return {};
         }
-        if (!anchoredSE_) {
+        if (mode_ == Mode::deferred) {
             return {true, {}};
         }
         const auto windows = readWindows_(GetCurrentProcessId());
@@ -116,7 +118,7 @@ public:
     Evidence Diagnose() const noexcept
     {
         const auto authority = authorityId_.load();
-        return {anchoredSE_, startupId_, submitterId_.load(), probeId_.load(), authority,
+        return {mode_, startupId_, submitterId_.load(), probeId_.load(), authority,
                 GetCurrentThreadId(), authority ? WaitForSingleObject(threadHandle_, 0) : WAIT_FAILED,
                 deferred_.load()};
     }
@@ -137,7 +139,7 @@ private:
         }
     }
 
-    bool anchoredSE_ = false;
+    Mode mode_ = Mode::deferred;
     DWORD startupId_ = 0;
     ReadWindows readWindows_ = ReadSEGameWindows;
     std::atomic_bool probeStarted_{false};

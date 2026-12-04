@@ -172,6 +172,11 @@ def request_and_wait(session, seconds=45):
             return answer
 
         try:
+            from . import se_standard_shutdown
+            standard = se_standard_shutdown.selected(session.state)
+            if standard:
+                anchor = se_standard_shutdown.require_prepared(session.state)
+                record['standardAnchor'] = anchor['preparationId']
             # Recheck the actual provider before any teardown mutation. The
             # startup contract name is shared by providers without QUIT support.
             from .api_contract import validate_menu_shutdown_descriptor
@@ -199,8 +204,13 @@ def request_and_wait(session, seconds=45):
                 record['cursorBeforeMainMenu'] = cursor
                 record['mainMenuApi'] = api
                 session.save()
+                if standard:
+                    def final_guard():
+                        release_guard()
+                        se_standard_shutdown.guard_cache(session, record, anchor)
+
                 answer = mutate('mainMenuReturn', 'papyrus', {'action': 'call', 'script': 'Game',
-                    'function': 'QuitToMainMenu', 'args': []}, guard=release_guard)
+                    'function': 'QuitToMainMenu', 'args': []}, guard=final_guard if standard else release_guard)
                 if (not isinstance(answer, dict) or answer.get('called') is not True
                         or str(answer.get('returnedType')).casefold() != 'none'
                         or 'returned' not in answer or answer['returned'] is not None):
@@ -211,6 +221,7 @@ def request_and_wait(session, seconds=45):
                         raise RuntimeError('Game ended before desktop quit was requested')
                     envelope = request(session.state['port'], 'api/events?since=' + str(cursor),
                                        timeout=min(3, remaining()))
+                    before = cursor
                     events, head = envelope.get('events'), envelope.get('headSeq')
                     if not isinstance(events, list) or type(head) is not int or head < cursor:
                         raise ValueError('Exit event stream reset or malformed')
@@ -228,12 +239,17 @@ def request_and_wait(session, seconds=45):
                                 raise ValueError('Malformed Main Menu transition')
                             opened = data['opening']
                     record['mainMenuCursor'] = cursor
+                    if standard:
+                        session.log('se-standard-exit-lifecycle', world=anchor['world'],
+                                    cursorBefore=before, headSeq=head, events=copy.deepcopy(events))
                     if opened and cursor == head and 'Main Menu' in menus()['openMenus']:
                         record['mainMenuOpenedObserved'] = True
                         session.save()
                         break
                     time.sleep(min(.2, remaining()))
             else:
+                if standard:
+                    raise ValueError('Standard SE exit requires a newly observed owned transition to Main Menu')
                 record['mainMenuAlreadyOpen'] = True
                 session.save()
             # Movie animation can settle without repeating the world transition.

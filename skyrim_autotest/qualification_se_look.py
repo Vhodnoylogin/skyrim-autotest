@@ -4,6 +4,7 @@ import math
 import re
 
 from . import engine_hit_witness as hits, inspect_extension, se_gameplay, se_look
+from . import se_combat_lane
 from .restart_budget import digest
 from .scenarios import json_equal
 
@@ -15,7 +16,7 @@ _CAPS = {'action': 'capabilities'}
 _CELL = '0x00032AE7'
 _DAGGER = '0x0001397E'
 _NPC = '0x00013475'
-_ACTIONS = {'look-at-fixture', 'pickup', 'attack'} | se_gameplay.FIXTURES
+_ACTIONS = {'look-at-fixture', 'pickup', 'attack', se_combat_lane.ACTION} | se_gameplay.FIXTURES
 # Exact producer from the original SE aim qualification at b75234d through ee3e73d.
 _LEGACY_COMBAT_AIM_SOURCES = {
     'cc9881642a112daa21577f302e9151fbac5cbf704572061889f60b7a7fa94c33',
@@ -52,10 +53,13 @@ def admission_row(row):
                 or row.get('tool') in (se_look.TOOL, hits.TOOL) and row.get('args') == _CAPS))
 
 
-def native_row(row):
-    return (row.get('kind') in ('se-look-activation-target', 'se-gameplay-input', 'engine-hit-verified')
-            or row.get('kind') in ('tool', 'tool-error') and row.get('tool') in
-            ('inspect', 'input', 'papyrus', se_look.TOOL, hits.TOOL))
+def native_row(row, *, slot=None):
+    tools = ('inspect', 'input', 'papyrus', se_look.TOOL, hits.TOOL)
+    if slot is not None and request(slot).get('action') == se_combat_lane.ACTION:
+        tools += ('menu', 'console')
+    return (row.get('kind') in ('se-look-activation-target', 'se-gameplay-input', 'engine-hit-verified',
+                                'se-combat-lane-intent')
+            or row.get('kind') in ('tool', 'tool-error') and row.get('tool') in tools)
 
 
 def _one(rows, predicate, description):
@@ -150,7 +154,7 @@ def _look_samples(rows, context, fixture, previous, used_nonces):
     return samples, previous
 
 
-def _aim(slot, samples, state, context, used_nonces, *, evidence_version=1):
+def _aim(slot, samples, state, context, used_nonces, *, evidence_version=1, lane=None):
     args, result = request(slot), slot['raw']
     action_id = args['actionId']
     command = 'scenario-' + digest(slot['proof']['step'])
@@ -167,7 +171,11 @@ def _aim(slot, samples, state, context, used_nonces, *, evidence_version=1):
              and json_equal(result['aim'], {'selected': True, 'reference': samples[-1][1]['target']['formId']})
              and type(pulses) is list and len(rows) == len(pulses) <= args['maxPulses'],
              'SE aim result does not match the original selected samples and pulse count')
-    if evidence_version == se_look.COMBAT_AIM_EVIDENCE_VERSION:
+    if lane is not None:
+        _require(result.get('aimPolicy') == se_combat_lane.AIM_POLICY and not pulses and len(samples) == 2
+                 and all(se_combat_lane.level_selection(sample, lane) for _, sample in samples),
+                 'SE level east aim lacks two original level exact-target reads without camera input')
+    elif evidence_version == se_look.COMBAT_AIM_EVIDENCE_VERSION:
         _require(all(se_look._combat_centered(sample) for _, sample in samples[-2:]),
                  'SE combat aim lacks two original centered target samples')
     gains, settled, previous = [], 0, 0
@@ -209,7 +217,7 @@ def _aim(slot, samples, state, context, used_nonces, *, evidence_version=1):
     return {'selectedLine': samples[-1][0], 'mousePulses': len(pulses), 'runtimeHandle': samples[-1][1]['target']['runtimeHandle']}
 
 
-def _tap(slot, samples, world, control, *, evidence_version=1):
+def _tap(slot, samples, world, control, *, evidence_version=1, lane=None):
     rows = slot['lookRows']
     line, original = _one(rows, lambda row: _call(row, 'input', device='keyboard', action='tap'), control + ' input pulse')
     marker, event = _one(rows, lambda row: row.get('kind') == 'se-gameplay-input', control + ' input checkpoint')
@@ -223,7 +231,10 @@ def _tap(slot, samples, world, control, *, evidence_version=1):
              and marker > line and len(samples) == 2 and samples[-1][0] < line
              and all(se_look._selected(sample) for _, sample in samples),
              'SE action lacks one owned input pulse and two fresh exact target reads')
-    if evidence_version == se_look.COMBAT_AIM_EVIDENCE_VERSION:
+    if lane is not None:
+        _require(wire['durationMs'] == 100 and all(se_combat_lane.level_selection(sample, lane) for _, sample in samples),
+                 'SE attack lacks two original level east pre-input target samples and the single 100 ms pulse')
+    elif evidence_version == se_look.COMBAT_AIM_EVIDENCE_VERSION:
         _require(all(se_look._combat_centered(sample) for _, sample in samples),
                  'SE attack lacks two original centered pre-input target samples')
     se_gameplay._verify_keyboard_tap(receipt, code, owner, 'tap')
@@ -232,7 +243,8 @@ def _tap(slot, samples, world, control, *, evidence_version=1):
         _require(len(markers) == 1 and index < markers[0][0] < line
                  and json_equal(markers[0][1]['target'], sample['target'])
                  and json_equal(markers[0][1]['crosshair'], sample['crosshair'])
-                 and json_equal(markers[0][1].get('evidenceVersion', 1), evidence_version),
+                 and json_equal(markers[0][1].get('evidenceVersion', 1), evidence_version)
+                 and markers[0][1].get('aimPolicy') == (se_combat_lane.AIM_POLICY if lane is not None else None),
                  'SE dispatch does not retain its exact pre-input crosshair observation')
     mappings = [(n, row) for n, row in rows if n < line
                 and _call(row, 'papyrus', action='call', script='Input', function='GetMappedKey')
@@ -292,9 +304,9 @@ def _pickup(slot, samples, fixture, world):
     return {'targetLine': samples[-1][0], 'inputLine': line, 'inventoryCounts': quantities}
 
 
-def _attack(slot, samples, fixture, context, state, *, evidence_version=1):
+def _attack(slot, samples, fixture, context, state, *, evidence_version=1, lane=None):
     world, _, _, _, admission, _ = context
-    line = _tap(slot, samples, world, 'Right Attack/Block', evidence_version=evidence_version)
+    line = _tap(slot, samples, world, 'Right Attack/Block', evidence_version=evidence_version, lane=lane)
     rows, result = slot['lookRows'], slot['raw']
     marker, witnessed = _one(rows, lambda row: row.get('kind') == 'engine-hit-verified', 'verified engine hit')
     recorded = _body(witnessed)
@@ -366,10 +378,29 @@ def verify(slots, state, modules, admissions):
     combat_aim_version = _combat_aim_evidence_version(state)
     selected = {('create-pickup-fixture', 'cycle-dagger'), ('look-at-fixture', 'cycle-dagger'), ('pickup', 'cycle-dagger'),
                 ('create-combat-fixture', 'cycle-target'), ('look-at-fixture', 'cycle-target'), ('attack', 'cycle-target')}
+    from .qualification_run import standard_se_scenario
+
+    standard = standard_se_scenario(state.get('scenario'))
     previous, player, used_nonces, fixtures, aimed = None, None, set(), {}, set()
+    lane = None
     for slot in (item for item in slots if tracks_step(item)):
         args = request(slot)
-        action, tag = args['action'], args.get('referenceTag') or args['actorTag']
+        action = args['action']
+        if action == se_combat_lane.ACTION:
+            _require(standard and lane is None and se_combat_lane.TARGET_TAG not in fixtures
+                     and 'cycle-dagger' in aimed, 'SE lane preparation is outside the declared precombat position')
+            moves = [item for item in slots if request(item).get('action') == 'move-hold'
+                     and request(item).get('actionId') == se_combat_lane.MOVE_ACTION
+                     and 'nativeMovement' in item['proof']]
+            _require(len(moves) == 1, 'SE lane preparation lacks its one qualified forward movement')
+            slot['proof']['nativeLook'] = se_combat_lane.verify(slot, state, context[0], moves[0])
+            lane = slot['raw']['lane']
+            continue
+        tag = args.get('referenceTag') or args['actorTag']
+        level = standard and tag == se_combat_lane.TARGET_TAG
+        _require((not level or lane is not None) and
+                 args.get('aimPolicy') == (se_combat_lane.AIM_POLICY if level and action in ('look-at-fixture', 'attack') else None),
+                 'SE fixture aim policy or preceding lane preparation differs from the reviewed scenario')
         _require((action, tag) in selected and slot['proof']['requestAttempts'] == 1,
                  'SE look qualification has an unexpected or repeated action')
         selected.remove((action, tag))
@@ -408,13 +439,17 @@ def verify(slots, state, modules, admissions):
         current_player = se_look._ref_identity(samples[0][1]['player'])
         _require(player is None or player == current_player, 'SE camera evidence changes player incarnation')
         player = current_player
+        aim_version = se_combat_lane.AIM_EVIDENCE_VERSION if level else combat_aim_version
         if action == 'look-at-fixture':
-            evidence_version = combat_aim_version if fixture['kind'] == 'combat' else 1
-            proof = _aim(slot, samples, state, context, used_nonces, evidence_version=evidence_version)
+            evidence_version = aim_version if fixture['kind'] == 'combat' else 1
+            proof = _aim(slot, samples, state, context, used_nonces, evidence_version=evidence_version,
+                         lane=lane if level else None)
             aimed.add(tag)
         elif action == 'pickup':
             proof = _pickup(slot, samples, fixture, context[0])
         else:
-            proof = _attack(slot, samples, fixture, context, state, evidence_version=combat_aim_version)
+            proof = _attack(slot, samples, fixture, context, state, evidence_version=aim_version,
+                            lane=lane if level else None)
         slot['proof']['nativeLook'] = proof
-    _require(not selected, 'SE qualification is missing declared native aim, pickup or attack evidence')
+    _require(not selected and (not standard or lane is not None),
+             'SE qualification is missing declared native lane, aim, pickup or attack evidence')

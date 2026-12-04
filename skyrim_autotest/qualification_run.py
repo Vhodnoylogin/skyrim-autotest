@@ -1,6 +1,7 @@
 """Read-only acceptance of one exact full-cycle executor run archive."""
 
 import argparse
+import copy
 import hashlib
 from importlib.resources import files
 import json
@@ -20,7 +21,9 @@ _STAGES = ['initialization', 'setup', 'launch', 'readiness', 'qualification', 's
 _PROOF_ERRORS = (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError)
 
 
-def packaged_scenario(edition, *, direct_vive=False, timed=False):
+def packaged_scenario(edition, *, direct_vive=False, timed=False, standard_se=False):
+    if standard_se and (edition != 'se' or not timed):
+        raise ValueError('Standard SE qualification requires the timed SE scenario')
     value = json.loads(files('skyrim_autotest').joinpath('examples', _FULL[edition]).read_bytes())
     if direct_vive:
         if edition != 'vr':
@@ -29,7 +32,29 @@ def packaged_scenario(edition, *, direct_vive=False, timed=False):
     if timed:
         section = 'postSteps' if edition == 'vr' else 'steps'
         value[section].extend(qualification_timing.steps())
+    if standard_se:
+        steps = value['steps']
+        for step in steps:
+            request = step['args'].get('request', {})
+            if request.get('action') == 'look-at-fixture' and request.get('referenceTag') == 'cycle-target':
+                request['aimPolicy'] = 'level-east-v1'
+            elif request.get('action') == 'attack' and request.get('actorTag') == 'cycle-target':
+                request.update(durationSeconds=.1, aimPolicy='level-east-v1')
+        combat = next(i for i, step in enumerate(steps)
+                      if step['args'].get('request', {}).get('action') == 'create-combat-fixture')
+        steps.insert(combat, {
+            'name': 'Prepare the verified level combat lane after ordinary movement',
+            'tool': 'platform', 'timeout': 24,
+            'args': {'operation': 'object.perform', 'request': {
+                'domain': 'se-gameplay', 'action': 'prepare-combat-lane'}},
+            'assert': [{'path': 'lane.prepared', 'equals': True}],
+        })
+        steps.append(copy.deepcopy(qualification_timing.SE_SHUTDOWN_ANCHOR))
     return value
+
+
+def standard_se_scenario(scenario):
+    return json_equal(scenario, packaged_scenario('se', timed=True, standard_se=True))
 
 
 def canonical_scenario(edition, scenario):
@@ -41,7 +66,7 @@ def canonical_scenario(edition, scenario):
         return True
     if edition == 'vr':
         return digest(scenario) == digest(packaged_scenario(edition, direct_vive=True, timed=timed))
-    return False
+    return timed and standard_se_scenario(scenario)
 
 
 def _require(value, reason):
@@ -211,7 +236,221 @@ def _launch(state, edition):
     return {'dispatch': dispatch['outcome'], 'frames': [row['frame'] for row in samples]}
 
 
-def _world(state, scenario, edition):
+def _vr_marker_rows(directory):
+    from .qualification_steps import _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT
+
+    path = Path(directory) / 'steps.jsonl'
+    _entries(path)
+    phase = completion = None
+    rows = []
+    with _artifact(path, _JOURNAL_LIMIT) as stream:
+        line_number = 0
+        while line := stream.readline(_JSON_LIMIT + 1):
+            line_number += 1
+            _require(len(line) <= _JSON_LIMIT and line.endswith(b'\n'),
+                     'VR marker journal contains a partial or oversized row')
+            row = _decode(line)
+            if row.get('kind') == 'phase' and row.get('name') == 'probe-fixture-destination':
+                _require(phase is None, 'VR marker journal repeats its transfer phase')
+                phase = line_number
+            elif row.get('kind') == 'probe-fixture-world-completed':
+                _require(phase is not None and completion is None,
+                         'VR marker journal lacks one ordered fixture completion')
+                completion = (line_number, row['transition'])
+            elif phase is not None and completion is None:
+                rows.append((line_number, row))
+    _require(completion is not None, 'VR marker fixture completion is absent from the original journal')
+    return phase, rows, completion
+
+
+def _vr_marker_one(rows, kind, reason):
+    matches = [(line, row) for line, row in rows if row.get('kind') == kind]
+    _require(len(matches) == 1, reason)
+    return matches[0]
+
+
+def _vr_marker_call(row, script, function):
+    args = row.get('args', {})
+    return (row.get('kind') in ('tool', 'tool-error') and row.get('tool') == 'papyrus'
+            and args.get('action') == 'call' and str(args.get('script', '')).casefold() == script.casefold()
+            and str(args.get('function', '')).casefold() == function.casefold())
+
+
+def _vr_marker_reply(row, expected, port, returned_type):
+    args, result = row.get('args', {}), row.get('result', {})
+    timeout = args.get('timeoutMs')
+    _require(row.get('kind') == 'tool' and row.get('port') == port
+             and type(timeout) is int and 1 <= timeout <= 6000
+             and json_equal({key: value for key, value in args.items() if key != 'timeoutMs'}, expected)
+             and result.get('called') is True and 'returned' in result
+             and str(result.get('returnedType', '')).casefold() == returned_type
+             and not result.get('isError') and not result.get('error'),
+             'VR marker original typed call or return differs: ' + expected['function'])
+    return result['returned']
+
+
+def _vr_marker_observations(rows, ref, port):
+    request = {'kind': 'world_observer', 'refs': [ref]}
+    return [(line, row['result']) for line, row in rows
+            if row.get('kind') == 'tool' and row.get('tool') == 'inspect'
+            and json_equal(row.get('args'), request) and row.get('port') == port]
+
+
+def _vr_marker_arrival(rows, proof, *, move_line, intent_line, verified_line, port, event_line):
+    from .actor_domain import anchor_result
+    from .fixture_actors import PLAYER
+    from .fixture_anchor import CELL, POSITION
+    from .readiness_state import gameplay_ready
+    from .vr_grip_fixture import _near
+
+    observations = _vr_marker_observations(rows, PLAYER['reference'], port)
+    source = [(line, raw) for line, raw in observations if line < intent_line
+              and raw.get('sampleId') == proof['sourceSampleId']
+              and raw.get('producerMonotonicNs') == proof['sourceProducerMonotonicNs']]
+    _require(len(source) == 1, 'VR marker source Player sample lacks one original World Observer reply')
+    source_line, source_raw = source[0]
+    identity, actor, _ = anchor_result(source_raw, PLAYER['reference'])
+    _require(json_equal(identity, proof['playerIncarnation']) and actor['loaded3D'] is True
+             and actor.get('baseForm') == PLAYER['base'] and actor.get('cellForm') == proof['sourceScene']['cell']['formId']
+             and type(proof.get('sourceSampleId')) is int and type(source_raw['sampleId']) is int
+             and source_raw['sampleId'] > 0 and type(proof.get('sourceProducerMonotonicNs')) is int
+             and type(source_raw['producerMonotonicNs']) is int and source_raw['producerMonotonicNs'] > 0,
+             'VR marker source Player does not bind the loaded starting incarnation')
+    samples = proof.get('samples')
+    _require(type(samples) is list and len(samples) == 2,
+             'VR marker requires two original arrival observations')
+    sample_id, tick = source_raw['sampleId'], source_raw['producerMonotonicNs']
+    previous_line, position = max(move_line, event_line), None
+    locations = []
+    for item in samples:
+        raw = item['sample']
+        matches = [line for line, reply in observations if move_line < line < verified_line and json_equal(reply, raw)]
+        _require(len(matches) == 1 and previous_line < matches[0],
+                 'VR marker arrival sample lacks one ordered original World Observer reply')
+        line = matches[0]
+        identity, actor, _ = anchor_result(raw, PLAYER['reference'])
+        _require(json_equal(identity, proof['playerIncarnation']) and _same(actor, item['actor'])
+                 and actor['loaded3D'] is True and actor.get('baseForm') == PLAYER['base']
+                 and actor.get('cellForm') == CELL and _near(actor.get('position'), POSITION, 4)
+                 and raw.get('phase') == 'skse_main_thread_task' and raw.get('space') == 'world'
+                 and raw.get('units') == 'skyrim_engine_units' and type(raw.get('sampleId')) is int
+                 and type(raw.get('producerMonotonicNs')) is int and type(item.get('sampleId')) is int
+                 and type(item.get('producerMonotonicNs')) is int and raw['sampleId'] == item['sampleId'] > sample_id
+                 and raw['producerMonotonicNs'] == item['producerMonotonicNs'] > tick
+                 and (position is None or raw['producerMonotonicNs'] - tick >= 200_000_000
+                      and _near(actor['position'], position, 1)),
+                 'VR marker arrival lacks fresh stable Player placement in the bound incarnation')
+        ready_rows = [(entry_line, row) for entry_line, row in rows if previous_line < entry_line < line
+                      and row.get('kind') == 'tool' and row.get('port') == port]
+        scene_line, scene = next(((entry_line, row['result']) for entry_line, row in reversed(ready_rows)
+                                  if row.get('tool') == 'inspect' and row.get('args') == {'kind': 'scene'}), (0, None))
+        menu_line, menus = next(((entry_line, row['result']) for entry_line, row in reversed(ready_rows)
+                                if row.get('tool') == 'menu' and row.get('args', {}).get('action') == 'list'), (0, None))
+        _require(scene_line < menu_line and gameplay_ready(scene, menus, 'QASmoke')
+                 and scene['cell'].get('formId') == CELL,
+                 'VR marker arrival lacks original playable QASmoke scene and menu readings')
+        locations.append(line)
+        previous_line, sample_id, tick = line, raw['sampleId'], raw['producerMonotonicNs']
+        position = actor['position']
+    return source_line, locations, scene, menus
+
+
+def _vr_marker_transfer(directory, state, grip, scenario):
+    from . import inventory_events
+    from .actor_domain import anchor_result, form, returned_form
+    from .fixture_actors import PLAYER
+    from .fixture_anchor import CELL, TARGET, TARGET_POSITION, TRANSITION_RECIPE
+    from .vr_grip_fixture import OFFSET, _near
+
+    proof, game, port = grip['nativeMarker'], state['game'], state['port']
+    cell_request = grip['cellRequest']
+    cursor, request_cursor = grip['cursorBefore'], cell_request['cursorBefore']
+    _require(state['configuration'].get('vr_grip_fixture_transition') == TRANSITION_RECIPE
+             and type(port) is int and 1 <= port <= 65535 and proof.get('route') == TRANSITION_RECIPE
+             and proof.get('runId') == state['id'] and _same(proof.get('game'), game)
+             and type(proof.get('worldGenerationBefore')) is int and proof['worldGenerationBefore'] == 1
+             and proof.get('status') == 'verified' and proof.get('dispatchAttempted') is True
+             and proof.get('dispatchReturned') is True and json_equal(proof.get('offsetGameUnits'), list(OFFSET))
+             and scenario.get('cell') != 'QASmoke' and not scenario.get('fixture')
+             and scenario.get('startMode') == 'new-game' and cell_request.get('cell') == 'QASmoke'
+             and type(cursor) is int and type(request_cursor) is int and 0 <= cursor <= request_cursor
+             and _same(grip['fromWorld'], {'transitionKey': 'initialWorldTransition', 'worldGeneration': 1,
+                                           'cursor': cursor})
+             and proof['sourceScene']['cell'] == state['initialWorldTransition']['scene']['cell'],
+             'VR marker transfer does not bind the requested route and owned world')
+    phase, rows, (completion_line, completion) = _vr_marker_rows(directory)
+    intent_line, intent = _vr_marker_one(rows, 'vr-grip-marker-intent', 'Expected one original VR marker intent')
+    verified_line, verified = _vr_marker_one(rows, 'vr-grip-marker-verified', 'Expected one original VR marker verdict')
+    _require(intent_line < verified_line and _same(verified.get('receipt'), proof)
+             and _same(intent.get('receipt'), {**proof, 'status': 'intent', 'dispatchAttempted': False,
+                                               'dispatchReturned': False, 'samples': []})
+             and type(grip.get('cursor')) is int and type(completion.get('cursor')) is int
+             and completion['cursor'] <= grip['cursor']
+             and _same(completion, {**grip, 'cursor': completion['cursor']}),
+             'VR marker durable intent, verdict or completion differs from the original journal')
+    moves = [(line, row) for line, row in rows if _vr_marker_call(row, 'ObjectReference', 'MoveTo')]
+    _require(len(moves) == 1 and intent_line < moves[0][0] < verified_line
+             and not any(row.get('kind') in ('tool', 'tool-error') and (row.get('tool') == 'console'
+                         or any(_vr_marker_call(row, 'ObjectReference', name) for name in ('SetAngle', 'SetPosition')))
+                         for _, row in rows),
+             'VR marker needs exactly one original MoveTo and no console or pose fallback')
+    move_line, move = moves[0]
+    target = proof['target']
+    ref = form(target['reference'])
+    _require(target['reference'] == ref and all(target.get(key) == value for key, value in TARGET.items())
+             and int(ref, 16) >> 24 < 0xFE and int(ref, 16) & 0xFFFFFF == int(TARGET['localId'], 16),
+             'VR marker target does not identify the expected stock full-plugin reference')
+    _require(_vr_marker_reply(move, {'action': 'call', 'script': 'ObjectReference', 'function': 'MoveTo',
+                                   'self': {'form': PLAYER['reference']}, 'args': [{'form': ref}, *OFFSET, False]},
+                              port, 'none') is None, 'VR marker MoveTo did not return native None')
+    resolvers = [(line, row) for line, row in rows if line < intent_line
+                 and _vr_marker_call(row, 'Game', 'GetFormFromFile') and
+                 json_equal(row.get('args', {}).get('args'), [int(TARGET['localId'], 16), TARGET['plugin']])]
+    _require(len(resolvers) == 1, 'Expected one original typed VR stock marker resolution')
+    resolve_line, resolve = resolvers[0]
+    _require(returned_form(_vr_marker_reply(resolve, {'action': 'call', 'script': 'Game',
+                'function': 'GetFormFromFile', 'args': [int(TARGET['localId'], 16), TARGET['plugin']]},
+                port, 'form')) == ref, 'VR marker resolver returned a different reference')
+    markers = [(line, raw) for line, raw in _vr_marker_observations(rows, ref, port) if resolve_line < line < intent_line]
+    _require(markers, 'The resolved VR marker lacks an original World Observer reply')
+    marker_line, marker_raw = markers[-1]
+    incarnation, actor, _ = anchor_result(marker_raw, ref)
+    identity = actor['identity']
+    _require(_same(incarnation, target['incarnation']) and actor.get('baseForm') == '0x0000003B'
+             and actor.get('cellForm') == CELL and str(identity.get('sourcePlugin', '')).casefold() == TARGET['plugin'].casefold()
+             and form(identity['localFormId']) == '0x0002A1B9' and _near(actor.get('position'), TARGET_POSITION, .01)
+             and _same(actor['position'], target['position'])
+             and all(incarnation[key] == proof['playerIncarnation'][key] for key in ('sessionId', 'loadGeneration')),
+             'VR marker stock identity, native position or observation epoch differs')
+    envelopes = [(line, row) for line, row in rows if row.get('kind') == inventory_events.ENVELOPE
+                 and row.get('transitionKey') == 'probeFixtureTransition']
+    _require(envelopes and all(row.get('runId') == state['id'] and type(row.get('port')) is int and row['port'] == port
+                             and row.get('loadOrdinal') is None and row.get('restartOrdinal') is None
+                             for _, row in envelopes), 'VR marker native lifecycle belongs to another run or port')
+    anchor = {'cursor': cursor, 'game': game, 'generation': 1}
+    inventory_events._window(envelopes, (phase, anchor), (intent_line, {'cursor': request_cursor}))
+    _, end_cursor, events = inventory_events._window(envelopes, (phase, anchor), (completion_line, completion))
+    _require(_same(events, grip['events']) and envelopes[-1][1]['envelope']['headSeq'] == end_cursor
+             and any(line < intent_line and row['envelope']['headSeq'] == request_cursor for line, row in envelopes),
+             'VR marker lifecycle head or exact original cursor events are unreconciled')
+    destinations = [(line, event['seq']) for line, row in envelopes if move_line < line < verified_line
+                    for event in row['envelope']['events'] if event['seq'] > request_cursor
+                    and event.get('topic') == 'scene.cellLoaded' and event.get('data', {}).get('cell') == 'QASmoke'
+                    and type(event['data'].get('formID')) is int and event['data']['formID'] == int(CELL, 16)
+                    and event['data'].get('interior') is True]
+    _require(destinations, 'VR marker lacks a fresh original QASmoke interior cell event after MoveTo')
+    event_line, destination_seq = destinations[0]
+    source_line, samples, scene, menus = _vr_marker_arrival(rows, proof, move_line=move_line,
+        intent_line=intent_line, verified_line=verified_line, port=port, event_line=event_line)
+    _require(resolve_line < source_line < marker_line and _same(scene, grip['scene']) and _same(menus, grip['menus']),
+             'VR marker source, stock reference and completed gameplay evidence do not align')
+    return {'route': TRANSITION_RECIPE, 'destinationEventSequence': destination_seq,
+            'sourceLines': {'intent': intent_line, 'resolvedMarker': resolve_line, 'sourcePlayer': source_line,
+                            'markerObserver': marker_line, 'move': move_line, 'destinationEvent': event_line,
+                            'arrivalSamples': samples, 'verified': verified_line, 'completion': completion_line}}
+
+
+def _world(state, scenario, edition, *, directory=None):
     from .bootstrap import new_game_transition
     from .owned_saves import lifecycle
     from .readiness_state import gameplay_ready
@@ -232,6 +471,7 @@ def _world(state, scenario, edition):
         [e for e in fresh if e['topic'] == 'menu' and e.get('data') == {'name': 'Loading Menu', 'opening': True}],
         [e for e in fresh if e['topic'] == 'scene.cellLoaded'], new['initialScene']),
         'Native New Game lacks the actual menu, loading and initial cell observations')
+    world = {'initialCell': scenario['cell'], 'epochs': state['ownedWorldGeneration']}
     if edition == 'vr':
         grip = state['probeFixtureTransition']
         _require(grip['completed'] is True and grip['worldGeneration'] == 2 and grip['mode'] == 'cell'
@@ -242,14 +482,24 @@ def _world(state, scenario, edition):
                          for e in grip['events'])
                  and not any(lifecycle(e) in ('newGame', 'preLoadGame', 'postLoadGame') for e in grip['events']),
                  'The separate playable VR grip fixture is unverified')
-    return {'initialCell': scenario['cell'], 'epochs': state['ownedWorldGeneration']}
+        if state.get('configuration', {}).get('vr_grip_fixture_transition') is not None or 'nativeMarker' in grip:
+            _require(directory is not None, 'VR marker transfer requires the original run archive')
+            world['gripTransfer'] = _vr_marker_transfer(directory, state, grip, scenario)
+    return world
 
 
-def _shutdown(directory, state, result, edition):
+def _shutdown(directory, state, result, edition, *, reviewed_se_main_menu=False):
     from .exit_projection import terminal_exit_observation
     from .game_shutdown import vr_exit, window_close_receipt
     outcome = result['outcomes']['game']
-    if edition == 'se':
+    menu = None
+    if edition == 'se' and reviewed_se_main_menu:
+        from .se_standard_shutdown import verify as verify_standard_menu
+
+        termination = terminal_exit_observation(state['gameProcessObservations'], state['game'])
+        menu = verify_standard_menu(directory, state, result, termination)
+        controlled = True
+    elif edition == 'se':
         quit_intent = state['gracefulGameExit']
         termination = terminal_exit_observation(state['gameProcessObservations'], state['game'])
         controlled = (quit_intent['game'] == state['game'] and quit_intent['command'] == 'window-close'
@@ -287,7 +537,8 @@ def _shutdown(directory, state, result, edition):
     kinds = {row['kind'] for row in rows}
     _require('skse-log' in kinds and (edition == 'se' or 'steamvr-log' in kinds),
              'Native game or SteamVR logs are missing')
-    return {'exitCode': 0, 'restore': 'restored', 'collectionSha256': _sha(manifest), 'artifacts': len(rows)}
+    return {'exitCode': 0, 'restore': 'restored', 'collectionSha256': _sha(manifest), 'artifacts': len(rows),
+            **({'nativeMenu': menu} if menu is not None else {})}
 
 
 def _inventory_movie_admission(state, result):
@@ -419,7 +670,7 @@ def verify(directory, edition):
             return sample
 
         vfs = check('prelaunch-vfs', check_vfs)
-    playable = check('playable-world', lambda: _world(state, scenario, edition))
+    playable = check('playable-world', lambda: _world(state, scenario, edition, directory=directory))
     modules = check('loaded-modules', lambda: qualification_modules.verify(directory, state, edition))
     inventory = check('inventory-movie-admission', lambda: _inventory_movie_admission(state, result)) if edition == 'se' else None
     saves = check('owned-and-original-saves', lambda: qualification_saves.verify(directory, state, result))
@@ -431,7 +682,8 @@ def verify(directory, edition):
     if edition == 'vr':
         from .qualification_vr import verify as verify_physical
         check('vr-physical-gameplay', lambda: verify_physical(directory, state, scenario, modules=modules))
-    check('shutdown-and-restoration', lambda: _shutdown(directory, state, result, edition))
+    check('shutdown-and-restoration', lambda: _shutdown(
+        directory, state, result, edition, reviewed_se_main_menu=edition == 'se' and standard_se_scenario(scenario)))
     if all(row['status'] == 'verified' for row in output['checks']):
         output['qualification'] = 'verified'
     return output

@@ -29,6 +29,14 @@ Select `se_new_game_ui: true`, `se_fixture_transition: "qasmoke-marker-moveto-v1
 and `se_shutdown: "window-close-v1"` on that profile. Native New Game and the
 transfer are part of the executor's common preparation.
 
+For the standard timed SE candidate, prepare the scenario with `--standard-se`
+and use `se_shutdown: "main-menu-v1"` with the pinned native SE camera observer.
+Ordinary movement precedes the stock combat lane preparation. The executor
+checks the level native view and exact selected target before a single attack.
+The timed example follows the owned load and precedes the return to the startup
+anchor. Acceptance requires the stock menu confirmation and retained exit code
+zero in addition to the gameplay and restoration evidence.
+
 The scenario verifies forward travel and neutral input, off-axis targeting and
 ordinary pickup of one dagger, equipment through Inventory, a weapon draw and
 one native hit to an exact actor, and same-process save/load. Equipment is

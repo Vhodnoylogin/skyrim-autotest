@@ -278,7 +278,7 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None, mot
             slot['lastAttempt'], last_index = attempt, index
             if attempt:
                 slot['seenAttempts'].add(attempt)
-            if 'lookRows' in slot and attempt and se_look.native_row(row):
+            if 'lookRows' in slot and attempt and se_look.native_row(row, slot=slot):
                 retained_se_bytes += len(line)
                 slot['lookRows'].append((line_number, row))
             if 'motionRows' in slot and se_motion.native_row(slot, row):

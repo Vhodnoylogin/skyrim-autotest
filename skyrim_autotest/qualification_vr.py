@@ -486,7 +486,12 @@ def verify(directory, state, scenario, *, modules=None):
         movement, motion = _motion_checks(state, checks, journal['mobility-controller-forward'],
                                           movement_role, world, cell)
         pickup = _pickup(directory, state, scenario, journal['mobility-vanilla-pickup'], pickup_check, world, motion)
-        return {'tracking': tracking, 'movement': movement, 'pickup': pickup,
-                'higgs': _higgs(state, checks, journal, pickup, modules) if physical_grab else None}
+        result = {'tracking': tracking, 'movement': movement, 'pickup': pickup,
+                  'higgs': _higgs(state, checks, journal, pickup, modules) if physical_grab else None}
+        from . import qualification_vr_continuation
+        if qualification_vr_continuation.selected(state, scenario):
+            result['gripContinuation'] = qualification_vr_continuation.verify(
+                directory, state, result['higgs']['reference'])
+        return result
     except (AssertionError, Blocked, KeyError, TypeError, IndexError, OverflowError) as error:
         raise ValueError('Invalid VR physical qualification evidence: ' + str(error)) from error

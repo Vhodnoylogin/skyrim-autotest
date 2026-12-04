@@ -21,6 +21,8 @@ struct ExamplePlayer : autotest::observation::VRInitialWorld {
     static constexpr auto kind = "autotest_example_player";
     static constexpr auto version = "1.0.0";
     static constexpr auto RunPump = &autotest::observation::SEDirectPump::Run;
+    static constexpr auto RunVRPump = &autotest::observation::VRDirectPump::Run;
+    static constexpr auto AcceptsVRPumpCaller = &autotest::observation::VRDirectPump::AcceptsCaller;
     static constexpr auto descriptor = R"json({
         "description": "Read the player reference and position on the verified game thread.",
         "readOnly": true,
@@ -79,7 +81,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* load)
     const auto loader = load->RuntimeVersion();
     const bool anchorSE = loader == SKSE::RUNTIME_SSE_1_7_104 && !load->IsEditor() &&
         ExactSEThreadRuntime(loader, false, REL::Module::IsVR(), REL::Module::get().version());
-    if (!provider.Initialize(load, anchorSE)) {
+    constexpr std::uint32_t packedSKSEVR2012 = (2u << 24) | (12u << 4);
+    const bool anchorVR = loader == REL::Version{1, 4, 15, 1} && !load->IsEditor() &&
+        load->SKSEVersion() == packedSKSEVR2012 && REL::Module::IsVR() &&
+        REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
+    if (!provider.Initialize(load, anchorSE, anchorVR)) {
         return false;
     }
     const auto* messaging = SKSE::GetMessagingInterface();

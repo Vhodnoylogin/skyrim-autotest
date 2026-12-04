@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 from .editions import target
-from .qualification_run import canonical_scenario
+from .qualification_run import canonical_scenario, standard_se_scenario
 from .restart_budget import digest
 from .scenarios import json_equal
 
@@ -74,7 +74,8 @@ def plan(configuration, scenario, extension_plan):
     if edition == 'se':
         from .fixture_anchor import RECIPE, TRANSITION_RECIPE
 
-        required.update(se_new_game_ui=True, se_shutdown='window-close-v1',
+        required.update(se_new_game_ui=True,
+                        se_shutdown='main-menu-v1' if standard_se_scenario(scenario) else 'window-close-v1',
                         se_fixture_anchor=RECIPE, se_fixture_transition=TRANSITION_RECIPE)
     else:
         required['vr_shutdown'] = 'console-qqq-grace-v1'

@@ -345,15 +345,25 @@ def _exact_selected(aim, sample, *, centered):
     return following, _selection_matches(following, centered=centered)
 
 
-def require_selection(b, row):
+def require_selection(b, row, *, aim_policy=None):
     """Independently verify the target at the actual gameplay input boundary."""
+    lane = None
+    if aim_policy is not None:
+        from . import se_combat_lane
+        if aim_policy != se_combat_lane.AIM_POLICY or row['kind'] != 'combat':
+            raise ValueError('Unsupported SE input aim policy')
+        lane = se_combat_lane.require_current(b)
     aim = Aim(b, row)
     aim.verify_module()
     native = aim.read()
     if not _selected(native):
         raise ValueError('Native SE gameplay crosshair does not select the exact gameplay fixture')
     evidence = {}
-    if row['kind'] == 'combat':
+    if lane is not None:
+        if not se_combat_lane.level_selection(native, lane):
+            raise ValueError('Native SE input aim left the verified level east combat lane')
+        evidence.update(evidenceVersion=se_combat_lane.AIM_EVIDENCE_VERSION, aimPolicy=aim_policy)
+    elif row['kind'] == 'combat':
         if not _combat_centered(native):
             raise ValueError('Native SE combat aim is outside the centered target cone')
         evidence['evidenceVersion'] = COMBAT_AIM_EVIDENCE_VERSION
@@ -371,6 +381,13 @@ def perform(b, request):
     if kind not in ('pickup', 'combat'):
         raise ValueError('SE gameplay aim requires a current disposable fixture tag')
     centered = kind == 'combat'
+    lane_policy = request.get('aimPolicy')
+    lane = None
+    if lane_policy is not None:
+        from . import se_combat_lane
+        if not centered or lane_policy != se_combat_lane.AIM_POLICY:
+            raise ValueError('Unsupported SE fixture aim policy')
+        lane = se_combat_lane.require_current(b)
     row = _entry(b, tag, kind)
     command = state.get('activeSemanticCommandId')
     attempts = state.setdefault('seLookAttempts', {})
@@ -383,9 +400,20 @@ def perform(b, request):
     record = {'evidenceVersion': COMBAT_AIM_EVIDENCE_VERSION if centered else 1,
               'actionId': action_id, 'commandId': command, 'referenceTag': tag,
               'world': aim.world, 'initial': sample, 'pulses': [], 'status': 'running'}
+    if lane is not None:
+        record.update(evidenceVersion=se_combat_lane.AIM_EVIDENCE_VERSION, aimPolicy=lane_policy)
     attempts[action_id] = record
     b.s.save()
     try:
+        if lane is not None:
+            b.pause(.08)
+            following = aim.read()
+            if any(not _selected(view) or not se_combat_lane.level_selection(view, lane)
+                   for view in (sample, following)):
+                raise ValueError('Level east combat aim did not retain the exact native target in both samples')
+            record.update(status='completed', selected=following, aim={'selected': True, 'reference': row['reference']})
+            b.s.save()
+            return record.copy()
         gains = []
         for index in range(request['maxPulses'] + 1):
             sample, selected = _exact_selected(aim, sample, centered=centered)

@@ -1,0 +1,208 @@
+{
+  "base": "91d0d17edbaab8e6b64fd27145e3fb3b659ae6c6",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-optional-destination-start",
+    "autotest-typed-owned-world-observation",
+    "skyrim-autotest-retained-process-exit"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-standard-menu-exit-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-standard-menu-exit-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-standard-west-lane-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-standard-west-lane-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-grip-continuation-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-grip-continuation-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-grip-native-marker-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-grip-native-marker-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-player-frame-authority-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-player-frame-authority-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-standard-menu-exit-interface",
+        "target_id": "autotest-se-standard-menu-exit-symbol"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-standard-west-lane-interface",
+        "target_id": "autotest-se-standard-west-lane-symbol"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-vr-grip-continuation-interface",
+        "target_id": "autotest-vr-grip-continuation-symbol"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-vr-grip-native-marker-interface",
+        "target_id": "autotest-vr-grip-native-marker-symbol"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-vr-player-frame-authority-interface",
+        "target_id": "autotest-vr-player-frame-authority-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-optional-destination-start",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-se-standard-menu-exit-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-standard-menu-exit-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-se-standard-west-lane-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-standard-west-lane-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-vr-grip-continuation-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-vr-grip-continuation-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-vr-grip-native-marker-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-vr-grip-native-marker-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-vr-player-frame-authority-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-vr-player-frame-authority-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-retained-process-exit",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-vr-standard-cycle-20261204",
+  "implementationPaths": [
+    "docs/configuration.md",
+    "docs/executor-qualification.md",
+    "native/examples/OwnedSnapshotExample.cpp",
+    "native/observation/OwnedSnapshotProvider.h",
+    "native/observation/SEDirectPump.h",
+    "native/observation/SEDirectPumpImage.h",
+    "native/observation/SEGameWindow.h",
+    "native/observation/SKSETaskThread.h",
+    "skyrim_autotest/bootstrap.py",
+    "skyrim_autotest/config.py",
+    "skyrim_autotest/editions.py",
+    "skyrim_autotest/menu_shutdown.py",
+    "skyrim_autotest/mobility_probe.py",
+    "skyrim_autotest/qualification_example.py",
+    "skyrim_autotest/qualification_inputs.py",
+    "skyrim_autotest/qualification_run.py",
+    "skyrim_autotest/qualification_se_look.py",
+    "skyrim_autotest/qualification_steps.py",
+    "skyrim_autotest/qualification_timing.py",
+    "skyrim_autotest/qualification_vr.py",
+    "skyrim_autotest/qualification_vr_continuation.py",
+    "skyrim_autotest/se_combat_lane.py",
+    "skyrim_autotest/se_gameplay.py",
+    "skyrim_autotest/se_look.py",
+    "skyrim_autotest/se_standard_shutdown.py",
+    "skyrim_autotest/vr_grip_continuation.py",
+    "skyrim_autotest/vr_grip_fixture.py",
+    "skyrim_autotest/vr_probe.py",
+    "tests/native/owned_snapshot_example.cpp",
+    "tests/native/owned_vr_pump.cpp",
+    "tests/test_qualification_inputs.py",
+    "tests/test_qualification_run.py",
+    "tests/test_se_combat_lane.py",
+    "tests/test_se_standard_shutdown.py",
+    "tests/test_vr_grip_continuation.py",
+    "tests/test_vr_grip_fixture_marker.py",
+    "tools/native/owned_snapshot_example.xmake.lua",
+    "tools/prepare_owned_snapshot_example.py"
+  ],
+  "obligations": [
+    "autotest-se-standard-menu-exit-admission",
+    "autotest-se-standard-west-lane-admission",
+    "autotest-vr-grip-continuation-admission",
+    "autotest-vr-player-frame-authority-admission"
+  ],
+  "planSha256": "e17587a9be85b0df4d316ae5048c53913679589c0905ca7df4c01faa85011316",
+  "product": "skyrim-autotest",
+  "proofSha256": "32455f5777f0f682a39900e1e98e5f1b41258f704a6e828902efb4609887c53c",
+  "requirements": [
+    "autotest-attributable-run-results",
+    "autotest-start-and-scene-preparation",
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}

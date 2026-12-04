@@ -21,6 +21,8 @@ using PumpClock = std::chrono::steady_clock;
 using PumpSample = std::function<void(std::uintptr_t)>;
 constexpr std::uintptr_t firstPumpReturn = 0x65139D;
 constexpr std::uintptr_t secondPumpReturn = 0x6513D2;
+constexpr std::uintptr_t firstVRPumpReturn = 0x005B6DCB;
+constexpr std::uintptr_t secondVRPumpReturn = 0x005B6E01;
 
 struct PumpDelivery {
     autotest::observation::SEWindowCensus window;
@@ -120,6 +122,29 @@ struct SyntheticInitialVR : SyntheticPlayer {
     }
 };
 
+struct SyntheticAnchoredVR : SyntheticInitialVR {
+    static inline unsigned pumpCalls = 0;
+    static inline std::function<void()> afterWait;
+
+    static bool AcceptsVRPumpCaller(std::uintptr_t rva) noexcept { return rva == firstVRPumpReturn; }
+
+    static const char* RunVRPump(const autotest::observation::SEWindowCensus& window,
+                                 PumpClock::time_point deadline, PumpSample sample, std::function<void()> wait)
+    {
+        ++pumpCalls;
+        queuedPump.set_value({window, deadline, std::move(sample)});
+        wait();
+        if (afterWait) {
+            afterWait();
+        }
+        return pumpFailure.exchange(nullptr);
+    }
+};
+
+struct SyntheticWithoutVRPump : SyntheticAnchoredVR {
+    static void RunVRPump() = delete;
+};
+
 void CheckInitialVR(const SKSE::TaskInterface* queue)
 {
     using VRProvider = autotest::observation::Provider<SyntheticInitialVR>;
@@ -204,6 +229,134 @@ autotest::observation::SEWindowCensus FakeSEWindows(DWORD process) noexcept
     ++windowChecks;
     windowOwnerProcess = process;
     return syntheticWindows;
+}
+
+void CheckAnchoredVR(const SKSE::TaskInterface* queue)
+{
+    using autotest::observation::SKSETaskThread;
+    using Reader = autotest::observation::Provider<SyntheticAnchoredVR>;
+    constexpr auto coldRequest =
+        R"({"kind":"autotest_example_player","action":"capabilities","timeoutMs":2000})";
+    const auto startup = GetCurrentThreadId();
+    const auto hwnd = reinterpret_cast<HWND>(3);
+    syntheticWindows = {true, 1, hwnd, startup};
+    SyntheticInitialVR::cell = 0x0601A5C6;
+    SyntheticInitialVR::observations = 0;
+
+    Reader reader(queue, true);
+    reader.CaptureStartupThread(SKSETaskThread::Mode::vrWindow, FakeSEWindows);
+    auto ordinaryQueue = NextTask();
+    OnEvent(reader, Message::kDataLoaded);
+    Require(ordinaryQueue.wait_for(0ms) == std::future_status::timeout,
+            "a VR outer pump does not infer authority from an SKSE queue probe");
+    const auto plain = reader.HandleRequest(capabilities);
+    Require(plain["error"] == "world_unavailable" && plain["lifecycleEpoch"] == 0 &&
+            SyntheticAnchoredVR::pumpCalls == 0, "plain VR discovery cannot activate the cold world");
+    Require(reader.HandleRequest(coldRequest)["error"] == "listener_on_game_thread",
+            "VR must never block the retained pump owner");
+
+    const auto request = [&](const char* packet, auto consume) {
+        auto sent = NextPump();
+        auto listener = std::async(std::launch::async, [&] { return reader.HandleRequest(packet); });
+        Require(sent.wait_for(2s) == std::future_status::ready, "VR arms one independent pump request");
+        const auto delivery = sent.get();
+        Require(delivery.window.window == hwnd && delivery.window.thread == startup &&
+                delivery.deadline > PumpClock::now(), "VR passes the original window lease and deadline");
+        consume(delivery.sample);
+        auto reply = listener.get();
+        Require(ordinaryQueue.wait_for(0ms) == std::future_status::timeout,
+                "VR observation does not fall back to an SKSE queue");
+        return reply;
+    };
+    const auto deliver = [](const PumpSample& sample) { sample(firstVRPumpReturn); };
+
+    const auto secondary = request(coldRequest, [](const PumpSample& sample) { sample(secondVRPumpReturn); });
+    Require(secondary["error"] == "vr_pump_caller_unverified" &&
+            secondary["taskAuthority"]["callerRva"] == secondVRPumpReturn &&
+            SyntheticInitialVR::observations == 0,
+            "the second observed outer callsite cannot authorize even a cold VR read");
+
+    const auto worker = request(coldRequest, [](const PumpSample& sample) {
+        std::async(std::launch::async, sample, firstVRPumpReturn).get();
+    });
+    Require(worker["error"] == "wrong_task_thread" && worker["taskAuthority"]["startupTid"] == startup &&
+            worker["taskAuthority"]["currentTid"] != startup && SyntheticInitialVR::observations == 0,
+            "the primary callsite cannot authorize a VR worker callback");
+
+    const auto lostLease = request(coldRequest, [](const PumpSample& sample) {
+        syntheticWindows.window = reinterpret_cast<HWND>(4);
+        sample(firstVRPumpReturn);
+    });
+    Require(lostLease["error"] == "game_window_lease_changed" && SyntheticInitialVR::observations == 0,
+            "even an otherwise eligible replacement HWND cannot satisfy a captured VR lease");
+    syntheticWindows.window = hwnd;
+
+    const auto failedRestore = request(coldRequest, [&](const PumpSample& sample) {
+        SyntheticAnchoredVR::pumpFailure.store("vr_pump_import_restore_unverified");
+        deliver(sample);
+    });
+    Require(failedRestore["error"] == "vr_pump_import_restore_unverified" && !failedRestore.contains("initialWorld") &&
+            !failedRestore["taskAuthority"].contains("importRestored") && !reader.HasActiveWorld(1) &&
+            SyntheticInitialVR::observations == 1,
+            "a cold observation is not published or activated before import restoration");
+
+    const auto cold = request(coldRequest, deliver);
+    Require(cold["ok"] == true && cold["lifecycleEpoch"] == 1 && reader.HasActiveWorld(1) &&
+            cold["initialWorld"]["cellFormId"] == SyntheticInitialVR::cell &&
+            cold["taskAuthority"]["mode"] == "vr_startup_and_window" &&
+            cold["taskAuthority"]["snapshotTransport"] == "vr_peek_message_import" &&
+            cold["taskAuthority"]["callerRva"] == firstVRPumpReturn &&
+            cold["taskAuthority"]["importRestored"] == true &&
+            SyntheticInitialVR::observations == 2 && windowOwnerProcess == GetCurrentProcessId(),
+            "a new successful cold attempt publishes the newly observed world and restored VR transport");
+
+    const auto first = request(longerSnapshot, deliver);
+    Require(first["available"] == true && first["initialWorld"] == cold["initialWorld"] &&
+            first["taskAuthority"]["callerRva"] == firstVRPumpReturn &&
+            first["taskAuthority"]["importRestored"] == true &&
+            first["sample"]["phase"] == "skse_main_thread_task" &&
+            first["sample"]["requestNonce"] == "0123456789abcdef0123456789abcdef" &&
+            SyntheticPlayer::sampleCount == 1,
+            "an ordinary VR observation retains the wire phase, nonce and initial provenance");
+
+    const auto stale = request(longerSnapshot, [&](const PumpSample& sample) {
+        OnEvent(reader, Message::kPreLoadGame);
+        deliver(sample);
+    });
+    Require(!stale.value("available", false) && !stale.contains("sample") && SyntheticPlayer::sampleCount == 1,
+            "a native lifecycle transition fences a pending VR callback before it reads the player");
+    OnEvent(reader, Message::kPostLoadGame, true);
+    const auto recovered = request(longerSnapshot, deliver);
+    Require(recovered["available"] == true && recovered["sample"]["lifecycleEpoch"] == 3 &&
+            !recovered.contains("initialWorld") && SyntheticPlayer::sampleCount == 2,
+            "a fresh owned load permits a new VR observation without initial provenance");
+
+    SyntheticAnchoredVR::afterWait = [] { syntheticWindows.window = reinterpret_cast<HWND>(5); };
+    const auto lateLease = request(longerSnapshot, deliver);
+    SyntheticAnchoredVR::afterWait = {};
+    syntheticWindows.window = hwnd;
+    Require(lateLease["error"] == "game_window_lease_changed" && !lateLease.contains("sample") &&
+            !lateLease["taskAuthority"].contains("importRestored") && SyntheticPlayer::sampleCount == 3,
+            "a window replaced after the read invalidates publication even after the pump restored");
+
+    constexpr auto shortSnapshot =
+        R"({"kind":"autotest_example_player","action":"snapshot","requestNonce":"0123456789abcdef0123456789abcdef","timeoutMs":500})";
+    auto held = NextPump();
+    auto waits = std::async(std::launch::async, [&] { return reader.HandleRequest(shortSnapshot); });
+    Require(held.wait_for(2s) == std::future_status::ready, "VR can arm without receiving an eligible frame");
+    auto late = held.get();
+    Require(waits.get()["error"] == "snapshot_deadline_elapsed", "a missing VR frame expires at the original deadline");
+    deliver(late.sample);
+    Require(SyntheticPlayer::sampleCount == 3, "an expired VR callback cannot read the player");
+
+    autotest::observation::Provider<SyntheticWithoutVRPump> noTransport(queue, true);
+    noTransport.CaptureStartupThread(SKSETaskThread::Mode::vrWindow, FakeSEWindows);
+    OnEvent(noTransport, Message::kDataLoaded);
+    const auto unavailable = std::async(std::launch::async, [&] { return noTransport.HandleRequest(coldRequest); }).get();
+    Require(unavailable["error"] == "vr_pump_transport_unavailable" &&
+            ordinaryQueue.wait_for(0ms) == std::future_status::timeout && SyntheticInitialVR::observations == 2,
+            "an unavailable VR pump does not degrade to legacy task delivery");
+    SyntheticPlayer::sampleCount = 0;
 }
 
 void CheckAnchoredSE(const SKSE::TaskInterface* queue)
@@ -438,6 +591,7 @@ int main()
         auto* queue = reinterpret_cast<const SKSE::TaskInterface*>(&proxy);
         TestDispatchBoundaries();
         CheckInitialVR(queue);
+        CheckAnchoredVR(queue);
         CheckAnchoredSE(queue);
         ExampleProvider reader(queue);
         auto queued = NextTask();

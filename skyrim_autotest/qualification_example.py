@@ -25,7 +25,8 @@ def require_plan(scenario, plan):
     boundary = timed[1] if timed is not None else len(scenario[section])
     expected = {f'{section}:{index}': step_identity(section, index, step)
                 for index, step in enumerate(scenario[section][:boundary]) if step['tool'] == 'test-extension'}
-    timed_slots = {f'{section}:{index}' for index in range(boundary, len(scenario[section]))}
+    timed_slots = ({f'{section}:{index}' for index in range(boundary, timed[2] + 1)}
+                   if timed is not None else set())
     if len(expected) != 2 or type(plan) is not dict or plan.keys() != expected.keys() | timed_slots:
         raise ValueError('Full-cycle qualification requires both prepared standalone ABI example steps')
     first = None

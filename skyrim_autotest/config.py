@@ -85,7 +85,7 @@ def configure(value, base=None):
     missing = sorted(k for k in required if not value.get(k))
     if missing:
         raise ConfigurationError("Missing configuration fields: " + ", ".join(missing))
-    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "vfs_pins", "plugin_order_pins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "vr_save_mapping", "se_motion", "se_look", "inventory_movie"}
+    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "vfs_pins", "plugin_order_pins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "vr_grip_fixture_transition", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "vr_save_mapping", "se_motion", "se_look", "inventory_movie"}
     if unknown:
         raise ConfigurationError("Unknown configuration fields: " + ", ".join(sorted(unknown)))
     plugins = validate_staged_rows(value.get('staged_plugins', []))
@@ -204,6 +204,10 @@ def configure(value, base=None):
                 raise ConfigurationError('SE menu exit with se_look requires a pinned staged camera observer DLL')
     if 'vr_shutdown' in result and (selected['edition'] != 'vr' or result['vr_shutdown'] != 'console-qqq-grace-v1'):
         raise ConfigurationError('vr_shutdown requires VR console-qqq-grace-v1')
+    if 'vr_grip_fixture_transition' in result:
+        from .fixture_anchor import TRANSITION_RECIPE
+        if (selected['edition'] != 'vr' or result['vr_grip_fixture_transition'] != TRANSITION_RECIPE):
+            raise ConfigurationError(f'vr_grip_fixture_transition requires VR {TRANSITION_RECIPE}')
     if 'se_new_game_ui' in result:
         if type(result['se_new_game_ui']) is not bool or selected['edition'] != 'se':
             raise ConfigurationError('se_new_game_ui is an explicit SE-only boolean startup policy')

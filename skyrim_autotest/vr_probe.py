@@ -304,7 +304,7 @@ def require_probe_world(session, scenario):
     return current['scene']
 
 
-def execute(session, scenario):
+def execute(session, scenario, *, retire_before_continuation=False):
     scene = require_probe_world(session, scenario)
     session.state['checks'].append({'name': 'test cell loaded', 'result': 'passed', 'observation': scene})
     session.save()
@@ -417,6 +417,9 @@ def execute(session, scenario):
     with posed(copy.deepcopy(frame)):
         time.sleep(2)
         guard_fixture_modal(session)
+        if retire_before_continuation:
+            from .vr_grip_continuation import calibrate
+            calibrate(session, controller, frame)
         present = papyrus('NetImmerse', 'HasNode', [{'form': '0x14'}, 'NPC R Hand [RHnd]', session.state['driverBackend'] != 'file'])
         if not present:
             raise AssertionError('Player hand skeleton node is unavailable')
@@ -609,7 +612,11 @@ def execute(session, scenario):
             raise AssertionError('Released test reference is not in the loaded world; pickup/equip is not a drop')
         grip_geometry(ref, 'after-release')
         record('released reference remains in the loaded world', {'form': ref, 'loaded3D': dropped_3d})
-        finish_probe_reference(session, scenario, papyrus, ref)
+        if not retire_before_continuation:
+            finish_probe_reference(session, scenario, papyrus, ref)
+    if retire_before_continuation:
+        from .vr_grip_continuation import retire
+        retire(session, controller, frame, ref)
     if body_distance < 5:
         raise AssertionError('Grip/release finished, but third-person hand movement remains unproved')
 

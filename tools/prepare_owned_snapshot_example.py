@@ -64,13 +64,15 @@ def _pinned_binary(path, basename, magic, label):
 
 
 def prepare(dll, output, edition, *, locomotion=False, cell='QASmoke', timing=False, pex=None, overwrite=None,
-            full_cycle=False, direct_vive=False, series=False):
+            full_cycle=False, direct_vive=False, series=False, standard_se=False):
     if series and (timing or locomotion):
         raise ValueError('The standalone series uses the independent player observer')
     if full_cycle and not timing:
         raise ValueError('Full-cycle packet requires --timing')
     if direct_vive and (not full_cycle or edition != 'vr'):
         raise ValueError('Direct Vive Activate requires --timing --full-cycle --edition vr')
+    if standard_se and (not full_cycle or edition != 'se'):
+        raise ValueError('Standard SE qualification requires --timing --full-cycle --edition se')
     if locomotion and edition != 'se':
         raise ValueError('The locomotion provider requires Skyrim SE 1.7.104.0')
     if not re.fullmatch(r'[A-Za-z0-9_]+', cell) or cell.casefold() == 'vrplayroom01':
@@ -143,7 +145,7 @@ def prepare(dll, output, edition, *, locomotion=False, cell='QASmoke', timing=Fa
     if full_cycle:
         from skyrim_autotest.qualification_run import packaged_scenario
 
-        scenario = packaged_scenario(edition, direct_vive=direct_vive, timed=True)
+        scenario = packaged_scenario(edition, direct_vive=direct_vive, timed=True, standard_se=standard_se)
     fragment = {'game_edition': edition, 'test_extensions': [], 'staged_plugins': [
         {'source': str(dll), 'destination': 'SKSE/Plugins/' + basename, 'sha256': dll_hash}]}
     if edition == 'se':
@@ -173,6 +175,7 @@ def main():
     modes.add_argument('--series', action='store_true', help='Prepare the standalone main-thread player observation series')
     parser.add_argument('--full-cycle', action='store_true', help='Prepare the packaged full cycle with the timed pulse after save/load')
     parser.add_argument('--direct-vive-primary', action='store_true', help='Use the direct Vive Activate full-cycle scenario')
+    parser.add_argument('--standard-se', action='store_true', help='Use the SE level combat lane and guarded stock menu exit')
     parser.add_argument('--pex', type=Path, help='Compiled timed example Papyrus script')
     parser.add_argument('--overwrite', help='Exact Windows overwrite directory for the timed PEX VFS pin')
     parser.add_argument('--cell', default='QASmoke', help='Gameplay cell editor ID for the self-test')
@@ -180,7 +183,8 @@ def main():
     try:
         prepare(args.dll, args.output, args.edition, locomotion=args.locomotion, cell=args.cell,
                 timing=args.timing, pex=args.pex, overwrite=args.overwrite,
-                full_cycle=args.full_cycle, direct_vive=args.direct_vive_primary, series=args.series)
+                full_cycle=args.full_cycle, direct_vive=args.direct_vive_primary, series=args.series,
+                standard_se=args.standard_se)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

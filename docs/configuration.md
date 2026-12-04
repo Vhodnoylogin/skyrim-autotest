@@ -85,6 +85,19 @@ VR. It preserves the existing guarded fallback after the grace and the
 default VR route when the setting is absent. See [per-run review](run-review.md)
 for the observations used to qualify this route.
 
+Optional `"vr_grip_fixture_transition": "qasmoke-marker-moveto-v1"` prepares
+the QASmoke grip fixture with one native marker transfer. Use it with the VR
+file driver and a `vr-mobility-probe` that declares `physicalGrab: true`,
+`startMode: "new-game"` and an explicit gameplay cell. A pinned save fixture
+is incompatible with this option. When the scenario already starts in
+QASmoke, the executor verifies the current cell. Otherwise it verifies the
+marker, records the transfer intent before dispatch and waits for a fresh
+destination event and usable QASmoke scene. A failed transfer ends the probe.
+The packaged continuation parks all three tracked devices at the measured
+neutral pose after the grip test. It checks the exact world and all three
+native pick results before retiring the disposable reference. The following
+steps require a fresh playable and target-free observation after release.
+
 Platform preparation code can use `copied_profile.project_additive` to
 calculate a prospective MO2 profile from exact SHA-256-pinned
 `modlist.txt`, `plugins.txt` and `loadorder.txt` bytes. It enables exact

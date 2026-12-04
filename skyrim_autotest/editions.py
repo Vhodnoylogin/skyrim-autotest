@@ -1,5 +1,6 @@
 """Explicit game targets; VR runtime resources never belong to a flat-game run."""
 from pathlib import Path
+import re
 
 INITIAL_WORLD_REQUIREMENT = 'Gameplay scenario requires an initial cell, pinned save or explicit New Game'
 
@@ -72,6 +73,17 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
                 configuration.get('se_new_game_ui') is not True or
                 scenario.get('cell') != 'QASmoke' or scenario.get('fixture')):
             raise ValueError('SE fixture anchor requires an explicit native New Game QASmoke scenario')
+    if 'vr_grip_fixture_transition' in configuration:
+        from .fixture_anchor import TRANSITION_RECIPE
+        cell = scenario.get('cell')
+        if ((edition, driver_backend, input_backend) != ('vr', 'file', 'driver')
+                or configuration['vr_grip_fixture_transition'] != TRANSITION_RECIPE
+                or scenario.get('kind') != 'vr-mobility-probe' or scenario.get('physicalGrab') is not True
+                or scenario.get('startMode') != 'new-game' or scenario.get('fixture') is not None
+                or not isinstance(cell, str) or not re.fullmatch(r'[A-Za-z0-9_]+', cell)
+                or cell.casefold() == 'vrplayroom01'):
+            raise ValueError('vr_grip_fixture_transition requires the VR file driver and an explicit '
+                             'New Game mobility probe with physicalGrab:true and a named gameplay cell without a pinned save')
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
     from .owned_saves import uses_owned_saves
     if uses_owned_saves(scenario):

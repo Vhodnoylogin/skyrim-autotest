@@ -17,6 +17,14 @@ BINDING_ID = 'example.start-timed-alpha'
 DURATION_NS = 120_000_000
 SCHEMA_SHA256 = '66d73d00873a362e4e716b6915329ad427473f6fabdafba6410a79741d9c2e7f'
 
+SE_SHUTDOWN_ANCHOR = {
+    'name': 'Return the owned post-load player to the prepared QASmoke anchor',
+    'tool': 'platform', 'timeout': 24,
+    'args': {'operation': 'object.perform', 'request': {
+        'domain': 'se-gameplay', 'action': 'prepare-shutdown-anchor'}},
+    'assert': [{'path': 'anchor.prepared', 'equals': True}],
+}
+
 
 def inputs(schema, dll_hash):
     binding = {'id': BINDING_ID, 'script': TIMED_SCRIPT, 'function': 'StartPulse',
@@ -75,8 +83,13 @@ def span(scenario):
     section = 'postSteps' if scenario.get('kind') in VR_PROBE_KINDS else 'steps'
     declared = scenario.get(section, [])
     appendix = steps()
-    if type(declared) is list and json_equal(declared[-len(appendix):], appendix):
-        return section, len(declared) - len(appendix), len(declared) - 1
+    if type(declared) is list:
+        end = len(declared)
+        if section == 'steps' and declared and json_equal(declared[-1], SE_SHUTDOWN_ANCHOR):
+            end -= 1
+        first = end - len(appendix)
+        if first >= 0 and json_equal(declared[first:end], appendix):
+            return section, first, end - 1
     return None
 
 

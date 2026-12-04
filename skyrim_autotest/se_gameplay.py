@@ -22,8 +22,10 @@ INVENTORY_ACTIVATIONS = INVENTORY_EQUIPMENT_ACTIONS | {'inventory-consume-select
 ACTIONS = frozenset(('move', 'move-hold', 'look-at-fixture', 'inventory-open', 'inventory-close', 'pickup', 'equip',
                      'inventory-navigate-skyui', 'unequip', 'weapon-draw',
                      'weapon-sheathe', 'attack',
-                     'create-pickup-fixture', 'create-combat-fixture')) | INVENTORY_ACTIVATIONS
+                     'create-pickup-fixture', 'create-combat-fixture',
+                     'prepare-combat-lane', 'prepare-shutdown-anchor')) | INVENTORY_ACTIVATIONS
 FIXTURES = frozenset(('create-pickup-fixture', 'create-combat-fixture'))
+OBJECT_ACTIONS = FIXTURES | {'prepare-combat-lane', 'prepare-shutdown-anchor'}
 MAX_FIXTURE_TAGS = 8
 INVENTORY_TRANSITIONS = frozenset(('inventory-open', 'inventory-close'))
 INPUT_CONTRACT = {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}}
@@ -56,7 +58,7 @@ def validate(operation, request):
         if 'item' in request: _selector(request['item'], True)
         return True
     action = request.get('action')
-    if action not in ACTIONS or operation != ('object.perform' if action in FIXTURES else 'input.perform'):
+    if action not in ACTIONS or operation != ('object.perform' if action in OBJECT_ACTIONS else 'input.perform'):
         raise ValueError('Unsupported SE gameplay operation/action')
     fields = {
         'move': {'direction', 'durationSeconds'},
@@ -88,6 +90,14 @@ def validate(operation, request):
         if request['nativeAim'] is not True:
             raise ValueError(f'Native {action} aim requires nativeAim:true')
         fields.add('nativeAim')
+    if action in ('look-at-fixture', 'attack') and 'aimPolicy' in request:
+        from . import se_combat_lane
+        if (request['aimPolicy'] != se_combat_lane.AIM_POLICY
+                or request.get('referenceTag' if action == 'look-at-fixture' else 'actorTag') != se_combat_lane.TARGET_TAG
+                or action == 'attack' and (request.get('nativeAim') is not True or request.get('requireEngineHit') is not True
+                                           or request.get('durationSeconds') != .1)):
+            raise ValueError('Level east combat aim requires the standard target, native aim and one 100 ms hit attempt')
+        fields.add('aimPolicy')
     if action == 'create-pickup-fixture':
         fields |= set(request) & {'yawOffsetDegrees', 'pitchOffsetDegrees'}
     if set(request) != {'domain', 'action'} | fields:
@@ -635,7 +645,13 @@ def observe(b, request):
 
 def perform(b, request):
     action = request.get('action')
-    validate('object.perform' if action in FIXTURES else 'input.perform', request)
+    validate('object.perform' if action in OBJECT_ACTIONS else 'input.perform', request)
+    if action == 'prepare-combat-lane':
+        from . import se_combat_lane
+        return se_combat_lane.prepare(b)
+    if action == 'prepare-shutdown-anchor':
+        from . import se_standard_shutdown
+        return se_standard_shutdown.prepare(b)
     if action == 'move-hold':
         from . import se_motion
         return se_motion.perform(b, request)
@@ -744,6 +760,8 @@ def perform(b, request):
             from .se_look import require_selection
 
             def target_guard(backend):
+                if 'aimPolicy' in request:
+                    return require_selection(backend, row, aim_policy=request['aimPolicy'])
                 return require_selection(backend, row)
 
             target_guard(b)
