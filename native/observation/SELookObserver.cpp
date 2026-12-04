@@ -1,5 +1,7 @@
 // Read-only first-person gameplay aiming snapshot for Skyrim SE 1.7.104.0.
 #include "OwnedSnapshotProvider.h"
+#include "SEDirectPump.h"
+#include "SEExistingHandle.h"
 #include "SELookGeometry.h"
 
 #include <RE/Skyrim.h>
@@ -140,6 +142,7 @@ std::optional<Basis> CameraBasis(RE::NiCamera& camera, const Vector& origin)
 struct LookPolicy {
     static constexpr auto kind = "autotest_se_look";
     static constexpr auto version = "1.0.0";
+    static constexpr auto RunPump = &autotest::observation::SEDirectPump::Run;
     static constexpr auto descriptor = R"json({
         "description": "Read one loaded SE target, the native crosshair and the active first-person camera in one main-thread sample.",
         "readOnly": true,
@@ -197,7 +200,7 @@ struct LookPolicy {
             return "loaded_player_unavailable";
         }
         const auto* playerActorBase = player->GetActorBase();
-        const auto playerHandle = player->GetHandle().native_handle();
+        const auto playerHandle = autotest::observation::ReadExistingSEHandle(*player);
         const auto* cell = player->GetParentCell();
         if (!playerActorBase || playerActorBase->GetFormID() != playerBase || !playerHandle || !cell ||
             !cell->IsAttached() || !cell->GetFormID()) {
@@ -210,7 +213,7 @@ struct LookPolicy {
             return "same_cell_target_unavailable";
         }
         const auto* targetBase = target->GetBaseObject();
-        const auto targetHandle = target->GetHandle().native_handle();
+        const auto targetHandle = autotest::observation::ReadExistingSEHandle(*target);
         const auto* targetRoot = target->Get3D(false);
         if (!targetBase || !targetBase->GetFormID() || !targetHandle || !targetRoot) {
             return "loaded_target_bound_unavailable";
@@ -221,7 +224,7 @@ struct LookPolicy {
             return "loaded_target_bound_invalid";
         }
 
-    auto* active = PrimaryCamera(*camera->cameraRoot);
+        auto* active = PrimaryCamera(*camera->cameraRoot);
         if (!active) {
             return "unique_camera_node_unavailable";
         }
@@ -236,8 +239,7 @@ struct LookPolicy {
         const auto selected = current ? current.get() : RE::NiPointer<RE::TESObjectREFR>{};
         const auto selectedForm = selected ? selected->GetFormID() : 0;
         const bool available = selected && selectedForm && !selected->IsDisabled() && !selected->IsDeleted() &&
-                               selected->GetParentCell() == cell &&
-                               selected->GetHandle().native_handle() == current.native_handle();
+                               selected->GetParentCell() == cell;
         if (pick && pick->GetActiveTarget() != current) {
             return "crosshair_changed_during_snapshot";
         }
@@ -284,7 +286,7 @@ SKSEPluginQuery(const SKSE::QueryInterface* skse, SKSE::PluginInfo* pluginInfo)
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
     if (!SupportsRuntime(load) || REL::Module::IsVR() || REL::Module::get().version() != supportedRuntime ||
-        !provider.Initialize(load)) {
+        !provider.Initialize(load, true)) {
         return false;
     }
     const auto* messaging = SKSE::GetMessagingInterface();

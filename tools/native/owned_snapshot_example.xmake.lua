@@ -10,7 +10,7 @@ local sdk = os.getenv("AUTOTEST_DEV_BENCH_SDK") or "."
 includes(path.join(sdk, "lib/commonlibsse-ng"))
 add_requires("nlohmann_json")
 
-local function snapshot_target(name, kind, source)
+local function snapshot_target(name, kind, source, direct_pump)
     target(name)
         set_kind(kind)
         set_default(false)
@@ -19,14 +19,17 @@ local function snapshot_target(name, kind, source)
         add_defines("_WINSOCKAPI_")
         add_includedirs(path.join(sdk, "include"), "native/examples")
         add_files(path.join(sdk, "include/DevBenchAPI.cpp"), source)
-        if name == "AutotestExampleObserver" or name == "owned-snapshot-check" then
-            add_headerfiles("native/observation/SEDirectPump.h", "native/observation/SEDirectPumpImage.h")
+        if direct_pump then
+            add_headerfiles("native/observation/SEDirectPump.h", "native/observation/SEDirectPumpImage.h",
+                "native/observation/SEPumpPermit.h")
             add_syslinks("advapi32", "user32")
         end
     target_end()
 end
 
-snapshot_target("AutotestExampleObserver", "shared", "native/examples/OwnedSnapshotExample.cpp")
-snapshot_target("owned-snapshot-check", "binary", "tests/native/owned_snapshot_example.cpp")
+snapshot_target("AutotestExampleObserver", "shared", "native/examples/OwnedSnapshotExample.cpp", true)
+snapshot_target("AutotestSELocomotionObserver", "shared", "native/observation/SELocomotionObserver.cpp", true)
+snapshot_target("AutotestSELookObserver", "shared", "native/observation/SELookObserver.cpp", true)
+snapshot_target("owned-snapshot-check", "binary", "tests/native/owned_snapshot_example.cpp", true)
 snapshot_target("AutotestTimedActionExample", "shared", "native/examples/OwnedTimedActionExample.cpp")
 snapshot_target("owned-timed-action-check", "binary", "tests/native/owned_timed_action_example.cpp")

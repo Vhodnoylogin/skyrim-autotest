@@ -180,9 +180,10 @@ def main():
     for source in ('native/examples/OwnedSnapshotExample.cpp', 'native/photography/SEPhotographyObserver.cpp',
                    'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h',
                    'native/observation/SEGameWindow.h', 'native/observation/SEDirectPump.h',
-                   'native/observation/SEDirectPumpImage.h',
-                   'native/observation/VRInitialWorld.h',
+                   'native/observation/SEDirectPumpImage.h', 'native/observation/SEPumpPermit.h',
+                   'native/observation/SEExistingHandle.h', 'native/observation/VRInitialWorld.h',
                    'native/observation/SELocomotionObserver.cpp',
+                   'native/observation/SELookObserver.cpp', 'native/observation/SELookGeometry.h',
                    'native/observation/VRSaveMappingObserver.cpp', 'tests/native/owned_snapshot_example.cpp',
                    'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock'):
         if hashlib.sha256((portable/source).read_bytes()).hexdigest() != manifest['sourceFiles'][source]:

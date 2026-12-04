@@ -6,18 +6,18 @@ the exact flat runtime 1.7.104.0. It uses public interface 001 and registers
 payload records the loaded player reference `0x14`, base `0x7`, native handle,
 positions in engine units, cell and worldspace form IDs, engine swimming and
 movement flags, UI pause and blocking menu state, and the main freeze-time bit.
-All fields come from one bounded main-thread task. `0x00000000` represents the
+All fields come from one bounded read on the verified SE window thread. The
+sample requires an existing player handle. `0x00000000` represents the
 absence of a worldspace. Sample time comes from the producer's monotonic clock.
 
 ## Build and prepare an order
 
 Use the pinned DevBench and CommonLib acquisition recipe in
-[the standalone observer example](owned-snapshot-example.md). In the disposable
-DevBench source directory, use the same Xmake target and dependencies as the
-example with target name `AutotestSELocomotionObserver` and translation unit
-`native/observation/SELocomotionObserver.cpp`. The accompanying header is in the
-same directory. Keep the DLL and the native build evidence outside Git. The host
-DevBench source requires no patch for this observer.
+[the standalone observer example](owned-snapshot-example.md). Build the
+`AutotestSELocomotionObserver`, `AutotestSELookObserver` and
+`AutotestExampleObserver` Xmake targets from the same revision to retain the
+shared import permit. Keep the DLLs and the native build evidence outside Git.
+The host DevBench source requires no patch for this observer.
 
 ```powershell
 python tools/prepare_owned_snapshot_example.py --edition se --locomotion --dll '<build>/AutotestSELocomotionObserver.dll' --output '<build>/locomotion' --cell QASmoke

@@ -27,24 +27,7 @@ struct SEDirectPumpImage {
 
     bool Ready() const noexcept
     {
-        MODULEINFO mapped{};
-        if (!module || !original || module != GetModuleHandleW(nullptr) ||
-            !K32GetModuleInformation(GetCurrentProcess(), module, &mapped, sizeof(mapped)) ||
-            mapped.lpBaseOfDll != module || mapped.SizeOfImage != imageBytes) {
-            return false;
-        }
-        if (slot != reinterpret_cast<PVOID volatile*>(Address(slotRva)) ||
-            reinterpret_cast<std::uintptr_t>(slot) % alignof(PVOID) != 0 ||
-            !MappedSpan(slotRva, sizeof(PVOID), true)) {
-            return false;
-        }
-
-        // These immutable PE spans exclude the loader-resolved IAT entry.
-        // The caller must separately compare and own that entry when arming.
-        return Matches(0x3C, ntHeaderOffset) && Matches(0x180, amd64PeSignature) &&
-               Matches(0x2070474, user32Descriptor) && Matches(0x207213A, user32Name) &&
-               Matches(0x2071068, peekNameThunk) && Matches(0x207206A, peekHintAndName) &&
-               Matches(0x651397, firstCall) && Matches(0x6513CC, secondCall);
+        return IdentityReady() && MappedSpan(slotRva, sizeof(PVOID), true);
     }
 
     std::uintptr_t CallerRva(const void* caller) const noexcept
@@ -58,6 +41,28 @@ struct SEDirectPumpImage {
     }
 
 private:
+    bool IdentityReady() const noexcept
+    {
+        MODULEINFO mapped{};
+        if (!module || !original || module != GetModuleHandleW(nullptr) ||
+            !K32GetModuleInformation(GetCurrentProcess(), module, &mapped, sizeof(mapped)) ||
+            mapped.lpBaseOfDll != module || mapped.SizeOfImage != imageBytes) {
+            return false;
+        }
+        if (slot != reinterpret_cast<PVOID volatile*>(Address(slotRva)) ||
+            reinterpret_cast<std::uintptr_t>(slot) % alignof(PVOID) != 0 ||
+            !MappedSpan(slotRva, sizeof(PVOID))) {
+            return false;
+        }
+
+        // These immutable PE spans exclude the loader-resolved IAT entry.
+        // The caller must separately compare and own that entry when arming.
+        return Matches(0x3C, ntHeaderOffset) && Matches(0x180, amd64PeSignature) &&
+               Matches(0x2070474, user32Descriptor) && Matches(0x207213A, user32Name) &&
+               Matches(0x2071068, peekNameThunk) && Matches(0x207206A, peekHintAndName) &&
+               Matches(0x651397, firstCall) && Matches(0x6513CC, secondCall);
+    }
+
     static constexpr DWORD imageBytes = 0x03929000;
     static constexpr LONGLONG fileBytes = 37910440;
     static constexpr std::uintptr_t slotRva = 0x17C8988;
@@ -88,14 +93,9 @@ private:
         }
         image.slot = reinterpret_cast<PVOID volatile*>(image.Address(slotRva));
         image.original = SystemPeek();
-        if (!image.Ready() || !ExactDiskFile(image.module)) {
-            return {};
-        }
-        Peek target = nullptr;
-        SIZE_T read = 0;
-        if (!image.Ready() ||
-            !ReadProcessMemory(GetCurrentProcess(), image.Address(slotRva), &target, sizeof(target), &read) ||
-            read != sizeof(target) || target != image.original) {
+        // Only stable image identity is cached. The pending request checks
+        // the live import pointer and page protection before every arm.
+        if (!image.IdentityReady() || !ExactDiskFile(image.module)) {
             return {};
         }
         return image;

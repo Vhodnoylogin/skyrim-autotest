@@ -1,0 +1,79 @@
+{
+  "base": "ee2ff90ffdb0e26cd2fbeef8ea41e3b30e41c3ef",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-se-routed-move-hold",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-gameplay-observer-pump-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-gameplay-observer-pump-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-gameplay-observer-pump-interface",
+        "target_id": "autotest-se-gameplay-observer-pump-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-se-gameplay-observer-pump-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-gameplay-observer-pump-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-se-routed-move-hold",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-gameplay-observer-pump-20261204",
+  "implementationPaths": [
+    "docs/owned-snapshot-example.md",
+    "docs/se-locomotion.md",
+    "native/observation/SEDirectPump.h",
+    "native/observation/SEDirectPumpImage.h",
+    "native/observation/SEExistingHandle.h",
+    "native/observation/SELocomotionObserver.cpp",
+    "native/observation/SELookObserver.cpp",
+    "native/observation/SEPumpPermit.h",
+    "tools/check_distribution.py",
+    "tools/native/owned_snapshot_example.xmake.lua"
+  ],
+  "obligations": [
+    "autotest-se-gameplay-observer-pump-admission"
+  ],
+  "planSha256": "9e15bf3277767246be1deef66f904e36f953ac12392b1512866d1df6559bdc96",
+  "product": "skyrim-autotest",
+  "proofSha256": "c0f43442995bc46c3b11b4d94092b0b06d6fd66734a8725effdd32d3139722a1",
+  "requirements": [
+    "autotest-player-like-controls",
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}

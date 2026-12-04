@@ -1,5 +1,7 @@
 // Read-only locomotion samples for the exact flat Skyrim runtime.
 #include "OwnedSnapshotProvider.h"
+#include "SEDirectPump.h"
+#include "SEExistingHandle.h"
 
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
@@ -31,6 +33,7 @@ bool BlockingMenu(RE::UI& ui)
 struct LocomotionPolicy {
     static constexpr auto kind = "autotest_se_locomotion";
     static constexpr auto version = "1.0.0";
+    static constexpr auto RunPump = &autotest::observation::SEDirectPump::Run;
     static constexpr auto descriptor = R"json({
         "description": "Read the player, locomotion, position and UI in one Skyrim SE main-thread sample.",
         "readOnly": true,
@@ -66,7 +69,7 @@ struct LocomotionPolicy {
 
         const auto* base = player->GetActorBase();
         const auto* cell = player->GetParentCell();
-        const auto handle = player->GetHandle().native_handle();
+        const auto handle = autotest::observation::ReadExistingSEHandle(*player);
         if (!base || base->GetFormID() != playerBase || !handle) {
             return "exact_player_identity_unavailable";
         }
@@ -135,7 +138,7 @@ SKSEPluginQuery(const SKSE::QueryInterface* skse, SKSE::PluginInfo* pluginInfo)
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
     if (!SupportsRuntime(load) || REL::Module::IsVR() || REL::Module::get().version() != supportedRuntime ||
-        !provider.Initialize(load)) {
+        !provider.Initialize(load, true)) {
         return false;
     }
     const auto* messaging = SKSE::GetMessagingInterface();

@@ -2,6 +2,7 @@
 
 #include "SEDirectPumpImage.h"
 #include "SEGameWindow.h"
+#include "SEPumpPermit.h"
 
 #include <intrin.h>
 
@@ -14,8 +15,8 @@
 
 namespace autotest::observation {
 
-// Only the exact desktop SE example uses this transport. Arm one import
-// around one request and keep the forwarding target valid after disarming.
+// Exact desktop SE readers share one import across their independent DLLs.
+// The request retains custody through restoration and any entered callback.
 class SEDirectPump {
 public:
     using Clock = std::chrono::steady_clock;
@@ -24,9 +25,16 @@ public:
 
     static const char* Run(const SEWindowCensus& window, Clock::time_point deadline, Sample sample, Wait wait)
     {
-        std::unique_lock lock(armMutex_, std::try_to_lock);
-        if (!lock.owns_lock()) {
-            return "se_pump_already_armed";
+        if (!OwnsWindow(window) || window.thread == GetCurrentThreadId()) {
+            return "se_pump_window_owner_changed";
+        }
+        if (Clock::now() >= deadline) {
+            return "snapshot_deadline_elapsed";
+        }
+        DWORD permitWait = WAIT_FAILED;
+        auto permit = SEPumpPermit::TryAcquire(&permitWait);
+        if (!permit) {
+            return permitWait == WAIT_TIMEOUT ? "se_pump_already_armed" : "se_pump_permit_unavailable";
         }
         std::unique_lock idle(sampleMutex_, std::try_to_lock);
         if (!idle.owns_lock()) {
@@ -36,13 +44,6 @@ public:
         if (!image.Ready()) {
             return "se_pump_image_unverified";
         }
-        if (!OwnsWindow(window) || window.thread == GetCurrentThreadId()) {
-            return "se_pump_window_owner_changed";
-        }
-        if (Clock::now() >= deadline) {
-            return "snapshot_deadline_elapsed";
-        }
-
         const auto original = reinterpret_cast<PVOID>(image.original);
         if (!Matches(image, original)) {
             return "se_pump_import_conflict";
@@ -50,7 +51,7 @@ public:
         if (!PinWrapper()) {
             return "se_pump_wrapper_lifetime_unverified";
         }
-        auto request = std::make_shared<Pending>(image, window.thread, deadline, std::move(sample));
+        auto request = std::make_shared<Pending>(std::move(permit), image, window.thread, deadline, std::move(sample));
         if (!OwnsWindow(window)) {
             return "se_pump_window_owner_changed";
         }
@@ -89,9 +90,11 @@ private:
     enum class Stage { pending, reading, retired };
 
     struct Pending {
-        Pending(const SEDirectPumpImage& selected, DWORD owner, Clock::time_point expires, Sample read) :
-            image(selected), thread(owner), deadline(expires), sample(std::move(read)) {}
+        Pending(std::unique_ptr<SEPumpPermit> custody, const SEDirectPumpImage& selected, DWORD owner,
+                Clock::time_point expires, Sample read) :
+            permit(std::move(custody)), image(selected), thread(owner), deadline(expires), sample(std::move(read)) {}
 
+        const std::unique_ptr<SEPumpPermit> permit;
         const SEDirectPumpImage& image;
         const DWORD thread;
         const Clock::time_point deadline;
@@ -227,7 +230,7 @@ private:
         BOOL result;
         DWORD originalError;
         {
-            const auto request = depth_ == 1 && !window && minimum == 0 && maximum == 0 && remove == PM_REMOVE
+            const auto request = depth_ == 1 && message && !window && minimum == 0 && maximum == 0 && remove == PM_REMOVE
                 ? pending_.load() : nullptr;
             const auto rva = request ? request->image.CallerRva(caller) : 0;
 
@@ -250,7 +253,6 @@ private:
         return result;
     }
 
-    static inline std::mutex armMutex_;
     static inline std::mutex sampleMutex_;
     static inline std::atomic<std::shared_ptr<Pending>> pending_;
     static inline std::atomic<SEDirectPumpImage::Peek> downstream_{nullptr};

@@ -18,8 +18,11 @@ kind distinct from existing registrations.
 
 For the exact desktop SE 1.7.104.0 build, the example retains the original
 SKSE load thread and independently checks that it still owns the unique
-game window. The deferred SKSE probe confirms task delivery. The player
-snapshot uses a separate read-only path tied to the original window thread.
+game window. The deferred SKSE probe confirms task delivery. The Player,
+Locomotion and Look snapshots use a read-only path tied to the original window
+thread. Build all three SE DLLs from the same revision. Their shared process
+permit allows one active import transaction and stays held through restoration
+and any callback still holding the request after timeout.
 
 The [SE transport](../native/observation/SEDirectPump.h) verifies the expected
 Skyrim executable on disk, the mapped main image and its two known direct calls
@@ -78,6 +81,11 @@ $files = @(
     'native/observation/SEGameWindow.h'
     'native/observation/SEDirectPump.h'
     'native/observation/SEDirectPumpImage.h'
+    'native/observation/SEPumpPermit.h'
+    'native/observation/SEExistingHandle.h'
+    'native/observation/SELocomotionObserver.cpp'
+    'native/observation/SELookObserver.cpp'
+    'native/observation/SELookGeometry.h'
     'native/observation/VRInitialWorld.h'
     'tests/native/owned_snapshot_example.cpp'
 )
@@ -92,6 +100,8 @@ Remove-Item Env:SkyrimPluginTargets, Env:COMMONLIB_PREBUILT, Env:COMMONLIB_PREBU
 Set-Location -LiteralPath $build
 xmake f -c -y -m releasedbg -a x64 --skyrim_se=y --skyrim_ae=y --skyrim_vr=y --skse_patch_safety=y --rex_ini=y --skse_xbyak=y --rex_json=n --rex_toml=n --tests=n
 xmake build -y -j 6 AutotestExampleObserver
+xmake build -y -j 6 AutotestSELocomotionObserver
+xmake build -y -j 6 AutotestSELookObserver
 xmake build -y -j 6 owned-snapshot-check
 & './build/windows/x64/releasedbg/owned-snapshot-check.exe'
 ```
