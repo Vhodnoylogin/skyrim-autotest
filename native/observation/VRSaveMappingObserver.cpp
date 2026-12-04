@@ -18,7 +18,9 @@ namespace {
 using Json = nlohmann::json;
 namespace fs = std::filesystem;
 
-constexpr auto supportedRuntime = SKSE::RUNTIME_VR_1_4_15;
+// The legacy SKSEVR packet and the SkyrimVR.exe version use different revisions.
+constexpr REL::Version supportedSkseRuntime{1, 4, 15, 1};
+constexpr auto supportedGameRuntime = SKSE::RUNTIME_VR_1_4_15;
 constexpr auto kind = "autotest_vr_save_mapping";
 constexpr auto alias = "__MO_Saves";
 constexpr std::size_t nonceBytes = 32;
@@ -39,9 +41,23 @@ constexpr auto descriptor = R"json({
     }
 })json";
 
-bool SupportsRuntime(const SKSE::QueryInterface* skse)
+bool SupportsSkseRuntime(const SKSE::QueryInterface* skse)
 {
-    return skse && !skse->IsEditor() && skse->RuntimeVersion() == supportedRuntime;
+    return skse && !skse->IsEditor() && skse->RuntimeVersion() == supportedSkseRuntime;
+}
+
+template <typename InspectGame>
+bool SupportsLoadRuntime(const SKSE::LoadInterface* load, InspectGame inspectGame)
+{
+    return SupportsSkseRuntime(load) && inspectGame() == supportedGameRuntime;
+}
+
+std::optional<REL::Version> CurrentVRGameVersion()
+{
+    if (!REL::Module::IsVR()) {
+        return std::nullopt;
+    }
+    return REL::Module::get().version();
 }
 
 bool ValidToken(const std::string& value)
@@ -184,12 +200,12 @@ SKSE_EXPORT constinit SKSE::PluginDeclaration SKSEPlugin_Version({
     .Name = "AutotestVRSaveMapping",
     .Author = "Skyrim Autotest",
     .StructCompatibility = SKSE::StructCompatibility::Independent,
-    .RuntimeCompatibility = {supportedRuntime}
+    .RuntimeCompatibility = {supportedGameRuntime}
 });
 
 SKSEPluginQuery(const SKSE::QueryInterface* skse, SKSE::PluginInfo* pluginInfo)
 {
-    if (!SupportsRuntime(skse) || !pluginInfo) {
+    if (!pluginInfo || !SupportsSkseRuntime(skse)) {
         return false;
     }
     pluginInfo->infoVersion = SKSE::PluginInfo::kVersion;
@@ -201,7 +217,7 @@ SKSEPluginQuery(const SKSE::QueryInterface* skse, SKSE::PluginInfo* pluginInfo)
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
     try {
-        if (!SupportsRuntime(load) || !REL::Module::IsVR() || REL::Module::get().version() != supportedRuntime) {
+        if (!SupportsLoadRuntime(load, CurrentVRGameVersion)) {
             return false;
         }
         SKSE::Init(load);

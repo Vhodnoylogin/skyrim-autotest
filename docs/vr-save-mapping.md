@@ -9,7 +9,10 @@ process can read those bytes through its default `__MO_Saves` alias. The
 challenge requires no existing save or SKSE co-save.
 
 [AutotestVRSaveMapping](../native/observation/VRSaveMappingObserver.cpp) is a
-standalone SKSE plugin for Skyrim VR 1.4.15. At SKSE `kDataLoaded` it registers
+standalone SKSE plugin for Skyrim VR 1.4.15. Its legacy SKSEVR interface
+reports runtime `0x010400F1` (1.4.15.1). Query checks that value, and Load
+also checks the independently identified VR executable version, 1.4.15.0.
+At SKSE `kDataLoaded` it registers
 `inspect` kind `autotest_vr_save_mapping` through DevBench's public interface
 001. It accepts a capabilities read and a bounded mapping read. The mapping
 read opens exactly one regular file within the alias and returns the matching

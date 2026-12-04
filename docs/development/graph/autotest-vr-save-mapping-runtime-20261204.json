@@ -1,0 +1,60 @@
+{
+  "base": "c724f06f28f26b2f96fa8a9c26dcaa32b434f05e",
+  "features": [
+    "autotest-native-test-extension-abi1"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-save-mapping-runtime-gate-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-save-mapping-runtime-legacy-skse-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-vr-save-mapping-runtime-legacy-skse-interface",
+        "target_id": "autotest-vr-save-mapping-runtime-gate-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-vr-save-mapping-runtime-gate-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-vr-save-mapping-runtime-legacy-skse-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-save-mapping-runtime-20261204",
+  "implementationPaths": [
+    "docs/vr-save-mapping.md",
+    "native/observation/VRSaveMappingObserver.cpp",
+    "tests/native/vr_save_mapping_observer.cpp"
+  ],
+  "obligations": [
+    "autotest-vr-save-mapping-runtime-admission"
+  ],
+  "planSha256": "aee07a35118e60a002c9a56461405e5c15ed451ec64dbd745f8e667090bd3726",
+  "product": "skyrim-autotest",
+  "proofSha256": "6e7144b887615a3187b1c71d54584b44c3d19cf336d31e05bb655998ce8de6f8",
+  "requirements": [
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}
