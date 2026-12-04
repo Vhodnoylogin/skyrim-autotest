@@ -1,0 +1,66 @@
+{
+  "base": "6db027e6e039927967ec1a2f28358f1bf3f0e358",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-readonly-ui-dispatch-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-readonly-ui-dispatch-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-readonly-ui-dispatch-interface",
+        "target_id": "autotest-se-readonly-ui-dispatch-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-se-readonly-ui-dispatch-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-readonly-ui-dispatch-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-readonly-ui-dispatch-20261204",
+  "implementationPaths": [
+    "docs/owned-snapshot-example.md",
+    "native/observation/OwnedSnapshotProvider.h",
+    "tests/native/owned_snapshot_example.cpp"
+  ],
+  "obligations": [
+    "autotest-se-readonly-ui-dispatch-admission"
+  ],
+  "planSha256": "912ce576417ccb836890bdc338eedff88d37052cac2f27994835ba69ad46efab",
+  "product": "skyrim-autotest",
+  "proofSha256": "7a0199d2aaf5aaf21a828d0ae87b4c11400e718dd1491940cae3bb1dcf49942d",
+  "requirements": [
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}

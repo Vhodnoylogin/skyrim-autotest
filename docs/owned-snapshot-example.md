@@ -5,8 +5,8 @@ small standalone SKSE plugin. It registers `autotest_example_player` at
 SKSE `kDataLoaded` through DevBench's public interface 001. DevBench supplies
 the inspect route. This plugin owns its read-only payload, including the
 player FormID, loaded 3D status and world position in Skyrim engine units.
-It takes the snapshot through a bounded `SKSE::GetTaskInterface()->AddTask`
-call, then returns the request nonce with the data copied on the game thread.
+It schedules a bounded snapshot and returns the request nonce with data
+copied on the independently admitted game thread.
 It reports unavailable until its native world is active. On the exact
 Skyrim VR 1.4.15.0 and SKSEVR 1.4.15.1 interface, Autotest may request a
 bounded initial observation using the existing capabilities timeout. This
@@ -20,9 +20,19 @@ For the matching desktop SE 1.7.104.0 runtime the example retains its
 original SKSE load thread and independently verifies the unique game
 window of that process. The deferred SKSE probe shows delivery. Each
 sample checks the original live thread, the window lease and the native
-world before reading the player. VR continues checking its deferred
+world before reading the player. Only this exact SE example sends its
+read-only snapshot through SKSE `AddUITask`. The registration probe and
+legacy snapshot routes still use `AddTask`. The UI callback reads the player
+directly while SKSE holds the queue lock. It performs no nested dispatch,
+game mutation or blocking wait. VR continues checking its deferred
 probe thread. A refusal carries the startup, probe and current thread
-identities and the original handle's wait result when applicable.
+identities and the original handle's wait result when applicable. SE reports
+the selected snapshot queue and identifies whether the thread census is from
+the listener or the actual callback. Selection alone proves no delivery.
+If delivery is missing by the deadline, the request expires and the provider
+holds one unresolved UI submission until a callback arrives. A late callback
+cannot sample the expired request. The deadline bounds eligibility to read
+and publish, while SKSE controls its own queue lock.
 The [reused header](../native/observation/OwnedSnapshotProvider.h) keeps the
 bounded task, nonce and native lifecycle checks with the provider. The small
 example supplies just the readout policy used by those checks.
