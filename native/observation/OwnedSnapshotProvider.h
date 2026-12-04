@@ -39,6 +39,12 @@ public:
     bool TaskThreadReady() const noexcept { return taskThread_.Ready(); }
     bool IsTaskThread() const noexcept { return taskThread_.IsCurrent(); }
 
+    bool HasActiveWorld(std::uint64_t epoch) const noexcept
+    {
+        const auto world = world_.load();
+        return (world & active) != 0 && (world >> 1) == epoch;
+    }
+
     bool Initialize(const SKSE::LoadInterface* load)
     {
         SKSE::Init(load);
@@ -113,6 +119,9 @@ public:
             }
             auto reply = Envelope(world);
             reply["actions"] = Json::array({"capabilities", "snapshot"});
+            if (const auto latest = world_.load(); latest != world) {
+                return Failure(latest, "world_unavailable");
+            }
             return reply;
         }
         const auto nonce = input.value("requestNonce", Json());
@@ -197,6 +206,9 @@ private:
         if (reply.at("ok") != true) {
             return Failure(world, "process_identity_unavailable");
         }
+        if (const auto latest = world_.load(); latest != world) {
+            return Failure(latest, "world_changed_before_snapshot");
+        }
         const char* error = nullptr;
         if constexpr (withOperationNonce) {
             error = Policy::Sample(reply, request.target, std::string_view(request.operationNonce));
@@ -265,11 +277,24 @@ private:
 
     void Transition(bool loaded, std::uint32_t event)
     {
-        const auto epoch = (world_.load() >> 1) + 1;
-        if constexpr (requires { Policy::OnTransition(epoch, loaded, event); }) {
-            Policy::OnTransition(epoch, loaded, event);
+        // Invalidate on entry, before waiting for a prior notification or policy work.
+        auto prior = world_.load();
+        std::uint64_t inactive;
+        do {
+            inactive = ((prior >> 1) + 1) << 1;
+        } while (!world_.compare_exchange_weak(prior, inactive));
+
+        std::scoped_lock lock(transitionMutex_);
+        if (world_.load() != inactive) {
+            return;
         }
-        world_.store((epoch << 1) | (loaded ? active : 0));
+        if constexpr (requires { Policy::OnTransition(inactive >> 1, loaded, event); }) {
+            Policy::OnTransition(inactive >> 1, loaded, event);
+        }
+        if (loaded) {
+            // A later notification can have invalidated this epoch during the policy call.
+            world_.compare_exchange_strong(inactive, inactive | active);
+        }
     }
 
     void Register()
@@ -294,6 +319,7 @@ private:
     SKSETaskThread taskThread_;
     bool registered_ = false;
     std::atomic<std::uint64_t> world_{0};
+    std::mutex transitionMutex_;
     std::uint64_t sequence_ = 0;
     std::mutex pendingMutex_;
     std::weak_ptr<Request> pending_;

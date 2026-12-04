@@ -345,15 +345,63 @@ private:
     std::thread thread_;
 };
 
-autotest::observation::SKSETaskThread testThread;
+class TransitionGate {
+public:
+    void WaitInsidePolicy()
+    {
+        entered_.set_value();
+        Require(release_.get_future().wait_for(5s) == std::future_status::ready,
+                "lifecycle test failed to release the suspended callback");
+    }
+
+    void WaitForEntry()
+    {
+        Require(entered_.get_future().wait_for(2s) == std::future_status::ready,
+                "lifecycle notification did not enter its policy");
+    }
+
+    void Release() { release_.set_value(); }
+
+private:
+    std::promise<void> entered_;
+    std::promise<void> release_;
+};
+
+struct NativeTimedPolicy : ExampleTiming {
+    static inline GamePulse* action = nullptr;
+    static inline TransitionGate* firstNotification = nullptr;
+    static inline TransitionGate* secondNotification = nullptr;
+
+    static const char* Sample(Json& reply, std::uint32_t target, std::string_view requestNonce)
+    {
+        return action->Sample(reply, target, requestNonce);
+    }
+
+    static void OnTransition(std::uint64_t generation, bool loaded, std::uint32_t event)
+    {
+        if (generation == 4 && firstNotification) {
+            firstNotification->WaitInsidePolicy();
+        }
+        if (generation == 5 && secondNotification) {
+            secondNotification->WaitInsidePolicy();
+        }
+        action->Transition(generation, loaded, event);
+    }
+};
+
+using TestProvider = autotest::observation::Provider<NativeTimedPolicy>;
+TestProvider* testProvider = nullptr;
 float nativeAlpha = original;
 std::vector<float> nativeWrites;
+unsigned nativeLookups = 0;
 
-bool TestTaskThread() noexcept { return testThread.IsCurrent(); }
+bool TestTaskThread() noexcept { return testProvider->IsTaskThread(); }
+bool TestActiveWorld(std::uint64_t generation) noexcept { return testProvider->HasActiveWorld(generation); }
 
 std::optional<ActorIdentity> TestIdentify(std::uint32_t target, bool)
 {
     Require(TestTaskThread(), "identification escaped the SKSE task thread");
+    ++nativeLookups;
     return target == exampleActor.reference ? std::optional{exampleActor} : std::nullopt;
 }
 
@@ -375,9 +423,16 @@ void CheckNativeAdapterQueue()
 {
     using Message = SKSE::MessagingInterface;
     TaskPipe pipe;
-    GamePulse action(TestTaskThread, {TestIdentify, TestRead, TestWrite});
+    TestProvider reader(pipe.Interface());
+    testProvider = &reader;
+    GamePulse action(TestTaskThread, TestActiveWorld, {TestIdentify, TestRead, TestWrite});
+    NativeTimedPolicy::action = &action;
     action.Initialize(pipe.Interface());
-    action.Transition(1, true, Message::kNewGame);
+    const auto notify = [&](std::uint32_t event, bool loaded = false) {
+        Message::Message message{"SKSE", event, 0, loaded ? reinterpret_cast<void*>(1) : nullptr};
+        reader.OnMessage(&message);
+    };
+    notify(Message::kNewGame);
 
     const auto envelope = [](std::uint64_t generation) -> Json {
         return {{"lifecycleEpoch", generation},
@@ -389,7 +444,7 @@ void CheckNativeAdapterQueue()
                 !action.Accept(exampleActor.reference, nonce),
             "foreign callback cannot read or acquire the uninitialized world");
 
-    testThread.Begin(pipe.Interface());
+    notify(Message::kDataLoaded);
     Require(pipe.Call([] { return TestTaskThread(); }) && !TestTaskThread(),
             "dispatch independently establishes the task thread, distinct from event and VM callers");
     const auto sample = [&](std::uint64_t generation, std::string_view requestedNonce = "") {
@@ -401,7 +456,26 @@ void CheckNativeAdapterQueue()
             return reply;
         });
     };
+    const auto inspect = [&](const Json& request) {
+        Json response;
+        const auto args = request.dump();
+        TestProvider::Handle(&reader, args.c_str(), &response,
+                             [](void* sink, const char* raw) { *static_cast<Json*>(sink) = Json::parse(raw); });
+        pipe.Call([] {});
+        return response;
+    };
+    const auto capabilities = [&] {
+        // This read does not dispatch a task.
+        return reader.HandleRequest(R"({"kind":"autotest_example_timing","action":"capabilities"})");
+    };
+    const Json snapshot = {{"kind", ExampleTiming::kind}, {"action", "snapshot"},
+                           {"requestNonce", "0123456789abcdef0123456789abcdef"},
+                           {"targetFormId", exampleActor.reference}};
+
     Require(sample(1)["timing"]["status"] == "idle", "first true task synchronizes foreign New Game event");
+    const auto first = inspect(snapshot);
+    Require(first["sample"]["lifecycleEpoch"] == 1 && first["sample"]["phase"] == "skse_main_thread_task",
+            "public inspect reports the settled epoch on the verified task thread");
     Require(action.Accept(exampleActor.reference, nonce) && !action.Accept(exampleActor.reference, nonce),
             "VM claims the pulse once without executing any actor access itself");
 
@@ -422,7 +496,7 @@ void CheckNativeAdapterQueue()
                 pipe.Call([] { return nativeWrites; }) == std::vector{pulsed, original},
             "the modeled TaskInterface records one real bounded apply and reset");
 
-    action.Transition(2, true, Message::kPostLoadGame);
+    notify(Message::kPostLoadGame, true);
     Require(sample(2)["timing"]["status"] == "idle", "foreign PostLoad authorizes a new exact baseline");
     {
         auto gate = pipe.Hold();
@@ -433,19 +507,71 @@ void CheckNativeAdapterQueue()
                 pipe.Call([] { return nativeWrites; }) == std::vector{pulsed, original},
             "foreign Save invalidates queued apply before any actor write or completion");
 
-    action.Transition(3, true, Message::kPostLoadGame);
-    Require(sample(3)["timing"]["status"] == "idle", "prepare next world for pre-load race");
+    notify(Message::kPostLoadGame, true);
+    Require(sample(3)["timing"]["status"] == "idle", "prepare next world for lifecycle race");
+    TransitionGate firstGate, secondGate;
+    NativeTimedPolicy::firstNotification = &firstGate;
+    NativeTimedPolicy::secondNotification = &secondGate;
+    const auto baselineLookups = pipe.Call([] { return nativeLookups; });
+    std::future<void> earlier;
     {
-        auto gate = pipe.Hold();
-        Require(action.Accept(exampleActor.reference, nextNonce), "VM queues apply before pre-load event");
-        action.Transition(4, false, Message::kPreLoadGame);
-        Require(!action.Accept(exampleActor.reference, nonce), "pre-load immediately fences pending work");
-        action.Transition(5, true, Message::kPostLoadGame);
+        auto dispatch = pipe.Hold();
+        Require(action.Accept(exampleActor.reference, nextNonce), "VM queues apply before lifecycle notification");
+        earlier = std::async(std::launch::async, [&] { notify(Message::kPostLoadGame, true); });
+        firstGate.WaitForEntry();
     }
+    const auto opening = capabilities();
+    const auto blocked = inspect(snapshot);
+    const auto lookupsAfterStaleWork = pipe.Call([] { return nativeLookups; });
+    auto later = std::async(std::launch::async, [&] { notify(Message::kPostLoadGame, true); });
+    const auto publicationDeadline = Clock::now() + 2s;
+    auto latest = capabilities();
+    while (latest["lifecycleEpoch"] != 5 && Clock::now() < publicationDeadline) {
+        std::this_thread::yield();
+        latest = capabilities();
+    }
+    firstGate.Release();
+    earlier.get();
+    secondGate.WaitForEntry();
+    const auto afterEarlier = capabilities();
+    secondGate.Release();
+    later.get();
+
+    Require(opening["lifecycleEpoch"] == 4 && opening["error"] == "world_unavailable" &&
+                blocked["lifecycleEpoch"] == 4 && blocked["error"] == "world_unavailable" &&
+                lookupsAfterStaleWork == baselineLookups,
+            "a suspended policy refuses inspect and old queued apply without actor lookup");
+    Require(latest["lifecycleEpoch"] == 5 && latest["error"] == "world_unavailable" &&
+                afterEarlier["lifecycleEpoch"] == 5 && afterEarlier["error"] == "world_unavailable",
+            "the later notification invalidates on entry and earlier success cannot activate its epoch");
     Require(sample(3, nextNonce)["error"] == "timed_action_world_unavailable" &&
-                sample(5)["timing"]["status"] == "idle" &&
+                inspect(snapshot)["sample"]["lifecycleEpoch"] == 5 &&
+                !reader.HasActiveWorld(3) && reader.HasActiveWorld(5) &&
                 pipe.Call([] { return nativeWrites; }) == std::vector{pulsed, original},
-            "stale work cannot be rebound to the new world even with the same fake native actor identity");
+            "the new world admits its own snapshot and no stale writes, even with the same actor identity");
+    Require(action.Accept(exampleActor.reference, nextNonce), "new epoch admits its own pulse");
+    const auto newPulseDeadline = Clock::now() + 3s;
+    auto request = snapshot;
+    request["operationNonce"] = std::string(nextNonce);
+    Json newPulse;
+    do {
+        newPulse = inspect(request);
+        if (newPulse["timing"]["status"] == "completed") {
+            break;
+        }
+        std::this_thread::sleep_for(5ms);
+    } while (Clock::now() < newPulseDeadline);
+    Require(newPulse["timing"]["status"] == "completed" && newPulse["timing"]["lifecycleEpoch"] == 5 &&
+                pipe.Call([] { return nativeWrites; }) == std::vector{pulsed, original, pulsed, original},
+            "the new epoch completes one apply and reset on its observed actor");
+
+    notify(Message::kPreLoadGame);
+    Require(!action.Accept(exampleActor.reference, nonce), "pre-load immediately fences new requests");
+    notify(Message::kPostLoadGame);
+    const auto failed = capabilities();
+    Require(failed["lifecycleEpoch"] == 7 && failed["error"] == "world_unavailable" &&
+                inspect(snapshot)["error"] == "world_unavailable" && !reader.HasActiveWorld(7),
+            "a failed PostLoad never activates its epoch");
 }
 }
 
@@ -458,7 +584,7 @@ int main()
         CheckWorldTransition();
         CheckUnverifiedNativeWrite();
         CheckNativeAdapterQueue();
-        std::cout << "Passed six native pulse groups, including the threaded SKSE task adapter.\n";
+        std::cout << "Passed six native pulse groups, including public inspect and overlapping world transitions.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

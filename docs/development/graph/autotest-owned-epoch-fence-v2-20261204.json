@@ -1,0 +1,65 @@
+{
+  "base": "0051ced1009bb826c2735f2504de264dbc02da5b",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-owned-epoch-inspect-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-owned-epoch-provider-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-owned-epoch-inspect-interface",
+        "target_id": "autotest-owned-epoch-provider-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-owned-epoch-inspect-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-owned-epoch-provider-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-owned-epoch-fence-v2-20261204",
+  "implementationPaths": [
+    "native/observation/OwnedSnapshotProvider.h",
+    "tests/native/owned_timed_action_example.cpp"
+  ],
+  "obligations": [
+    "autotest-owned-epoch-admission"
+  ],
+  "planSha256": "94a028261e8ae86a1f2af7a409d1daa3819bb0f115dea817e95e208aedc55640",
+  "product": "skyrim-autotest",
+  "proofSha256": "df131e1009ecdb582caca5d689e390a219f7dd7e9b47cdbd073288963d466fdc",
+  "requirements": [
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}
