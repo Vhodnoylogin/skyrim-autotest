@@ -453,7 +453,7 @@ def _example_context(directory, scenario, state, modules, saves):
     if endpoint_evidence and (type(port) is not int or not 1 <= port <= 65535):
         raise ValueError('Qualification lacks the owned DevBench endpoint in state')
     return {'record': record, 'game': game, 'image': image, 'edition': edition, 'planSha256': plan_hash,
-            'endpointEvidence': endpoint_evidence, 'port': port,
+            'state': state, 'endpointEvidence': endpoint_evidence, 'port': port,
             'generations': (checkpoint['beforeGeneration'], checkpoint['afterGeneration'])}
 
 

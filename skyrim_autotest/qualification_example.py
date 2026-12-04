@@ -75,8 +75,14 @@ def verify_sample(slot, context, generation, previous):
             or not registry[0] < capabilities[0] < admission[0] < proof['journal']['providerLine']):
         raise ValueError('Standalone ABI example lacks earlier native registry and capability admission')
     inspect_extension.require_registration(registry[1]['result'], PROVIDER, export['inputSchema'])
-    token, epoch = inspect_extension.require_capabilities(export, capabilities[1]['result'], game, [{}])
+    reply = capabilities[1]['result']
+    token, epoch = inspect_extension.require_capabilities(export, reply, game, [{}])
     admitted = {'module': image, 'session': token, 'epoch': epoch, 'inputSchemaSha256': SCHEMA_SHA256}
+    if 'initialWorld' in reply:
+        if context['edition'] != 'vr' or not json_equal(generation, context['generations'][0]):
+            raise ValueError('Initial VR observation is outside the pre-load qualification world')
+        admitted['initialWorld'] = inspect_extension.require_initial_vr_evidence(
+            context['state'], export, game, generation, epoch, reply)
     expected_admission = {'game': game, 'worldGeneration': generation, 'bindings': {},
                           'observations': {PROVIDER: admitted}, 'planSha256': context['planSha256']}
     if context['endpointEvidence']:
@@ -129,6 +135,8 @@ def verify_sample(slot, context, generation, previous):
                           'worldGeneration': generation, 'epoch': cursor['epoch'], 'sequence': cursor['sequence'],
                           'registryLine': registry[0], 'capabilitiesLine': capabilities[0],
                           'admissionLine': admission[0]}
+    if 'initialWorld' in admitted:
+        proof['extension']['initialWorld'] = admitted['initialWorld']
     if context['endpointEvidence']:
         proof['extension']['port'] = expected_admission['port']
     return cursor

@@ -1,0 +1,66 @@
+{
+  "base": "77cc91fc5db95ea97c88ee3d3c89b97bb4710492",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-abi-archive-initial-witness-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-abi-archive-initial-witness-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-vr-abi-archive-initial-witness-interface",
+        "target_id": "autotest-vr-abi-archive-initial-witness-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-vr-abi-archive-initial-witness-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-vr-abi-archive-initial-witness-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-abi-archive-initial-witness-20261204",
+  "implementationPaths": [
+    "skyrim_autotest/qualification_example.py",
+    "skyrim_autotest/qualification_steps.py",
+    "tests/test_qualification_steps.py"
+  ],
+  "obligations": [
+    "autotest-vr-abi-archive-initial-witness-admission"
+  ],
+  "planSha256": "d733f0cacf55341aa3b0fe4860b39d0a280701fa5a43af7d12ac3cd65abe0a09",
+  "product": "skyrim-autotest",
+  "proofSha256": "5e0a20bb65eeae10dd2b51bb089e59cf464039cabf759a0cd4795f77cf9bd233",
+  "requirements": [
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}

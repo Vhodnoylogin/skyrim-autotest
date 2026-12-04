@@ -49,7 +49,8 @@ class QualificationStepTests(unittest.TestCase):
         self.directory = Path(temporary.name)
         self.session = EvidenceSession(self.directory)
 
-    def example_archive(self, edition, *, bad_sample=None, bad_admission=False, endpoint=False, port_fault=None):
+    def example_archive(self, edition, *, bad_sample=None, bad_admission=False, endpoint=False, port_fault=None,
+                        initial_vr=False):
         section = 'steps' if edition == 'se' else 'postSteps'
         transition = 'initialWorldTransition' if edition == 'se' else 'probeFixtureTransition'
         scenario = {'schemaVersion': 1, 'cell': 'QASmoke', section: [EXTENSION, EXTENSION]}
@@ -73,6 +74,28 @@ class QualificationStepTests(unittest.TestCase):
                      'afterGame': game, 'worldGeneration': first_world}}
         if endpoint:
             state.update(testExtensionEvidenceVersion=2, port=PORT)
+        initial = None
+        if initial_vr:
+            assert edition == 'vr'
+            menus = {'openMenus': ['HUD Menu'], 'menuObservationContract': 'official-menu-blockedBy',
+                     'messageBoxOpen': False}
+            origin_cell = 0x0601A5C6
+            state.update(gameEdition='vr', testProfile='synthetic-owned', initialWorldTransition={
+                'mode': 'new-game', 'completed': True, 'beforeGame': game, 'afterGame': game,
+                'worldGeneration': 1, 'cursorBefore': 10, 'cursor': 11,
+                'events': [{'seq': 11, 'topic': 'scene.cellLoaded',
+                            'data': {'cell': 'RealmLorkhan', 'formID': origin_cell}}],
+                'scene': {'cell': {'formId': '0x0601A5C6', 'editorId': 'RealmLorkhan'}, 'playerLoaded': True},
+                'menus': menus,
+            })
+            state[transition].update(mode='cell', completed=True, beforeGame=game, cursorBefore=11, cursor=12, menus=menus,
+                                     fromWorld={'transitionKey': 'initialWorldTransition', 'worldGeneration': 1,
+                                                'cursor': 11}, cellRequest={'cell': 'QASmoke', 'cursorBefore': 11},
+                                     events=[{'seq': 12, 'topic': 'scene.cellLoaded',
+                                              'data': {'cell': 'QASmoke', 'formID': 0x00032AE7}}],
+                                     scene={'cell': {'formId': '0x00032AE7', 'editorId': 'QASmoke'},
+                                            'playerLoaded': True})
+            initial = {'basis': 'loaded_player3d_attached_cell_no_startup_menu', 'cellFormId': origin_cell}
         modules = {'edition': edition, 'game': game, 'images': {example.DLL.casefold(): image}}
         saves = {'ownedCheckpoint': {'game': {'pid': game['pid'], 'birth': game['birth']},
                                      'beforeGeneration': first_world, 'afterGeneration': first_world + 1}}
@@ -83,6 +106,8 @@ class QualificationStepTests(unittest.TestCase):
                 name, value = port_fault
                 ports[name] = {'port': value} if value is not None else {}
             generation, epoch, sequence = first_world + index, index + 1, index + 1
+            if initial is not None and index:
+                epoch = 3
             nonce, clock = str(index + 1) * 32, (index + 1) * 1000
             if index and bad_sample == 'old world':
                 generation -= 1
@@ -97,6 +122,9 @@ class QualificationStepTests(unittest.TestCase):
                         'process': event_process, 'lifecycleEpoch': epoch}
             admitted = {'module': image, 'session': f'{game["pid"]}:{game["birth"]}', 'epoch': epoch,
                         'inputSchemaSha256': digest(schema)}
+            if initial is not None and (not index or bad_sample == 'cold after load'):
+                witness = {**initial, 'cellFormId': 0x00032AE7} if bad_sample == 'wrong cold cell' else initial
+                envelope['initialWorld'] = admitted['initialWorld'] = witness
             admission = {'game': game, 'worldGeneration': generation, 'bindings': {},
                          'observations': {example.PROVIDER: admitted}, 'planSha256': digest(plan),
                          **ports.get('admission', {})}
@@ -114,6 +142,8 @@ class QualificationStepTests(unittest.TestCase):
                                  'producerMonotonicNs': clock, 'clock': 'steady_clock', 'phase': 'skse_main_thread_task'},
                       'player': {'formId': '0x00000014', 'loaded3D': True, 'position': [1, 2, 3]},
                       'units': 'skyrim_engine_units'}
+            if initial is not None and not index and bad_sample == 'missing sample witness':
+                native.pop('initialWorld')
             with receipt:
                 receipt.attempt = 1
                 self.session.log('tool', tool='inspect', args={'kind': 'extensions'},
@@ -368,6 +398,34 @@ class QualificationStepTests(unittest.TestCase):
                 self.assertTrue(all('port' not in sample for sample in samples))
                 manifest.write_bytes(b'{}')
                 with self.assertRaisesRegex(ValueError, 'archived manifest differs'):
+                    qualification_steps.verify(self.directory, scenario, RUN, **options)
+
+    def test_full_vr_qualification_retains_only_the_original_preload_witness(self):
+        scenario, options, _ = self.example_archive('vr', endpoint=True, initial_vr=True)
+        proof = qualification_steps.verify(self.directory, scenario, RUN, **options)
+        first, after = (step['extension'] for step in proof['steps'])
+        self.assertEqual((first['worldGeneration'], first['epoch']), (2, 1))
+        self.assertEqual((after['worldGeneration'], after['epoch']), (3, 3))
+        self.assertEqual(first['initialWorld']['cellFormId'], 0x0601A5C6)
+        self.assertNotIn('initialWorld', after)
+
+        options['qualification_state']['probeFixtureTransition']['fromWorld']['cursor'] -= 1
+        with self.assertRaisesRegex(ValueError, 'owned first gameplay world'):
+            qualification_steps.verify(self.directory, scenario, RUN, **options)
+
+    def test_full_vr_qualification_refuses_changed_or_postload_cold_evidence(self):
+        root = self.directory
+        for fault, reason in (
+            ('wrong cold cell', 'owned first gameplay world'),
+            ('missing sample witness', 'initial world source'),
+            ('cold after load', 'outside the pre-load qualification world'),
+        ):
+            with self.subTest(fault=fault):
+                self.directory = root / fault
+                self.directory.mkdir()
+                self.session = EvidenceSession(self.directory)
+                scenario, options, _ = self.example_archive('vr', endpoint=True, initial_vr=True, bad_sample=fault)
+                with self.assertRaisesRegex(ValueError, reason):
                     qualification_steps.verify(self.directory, scenario, RUN, **options)
 
     def test_full_qualification_correlates_both_samples_with_the_owned_listener(self):
