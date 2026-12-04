@@ -1,0 +1,64 @@
+{
+  "base": "b1b4e794c24645cf23226b2b49e080586b27865a",
+  "features": [
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-modal-text-recipe-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-modal-text-selection-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-vr-modal-text-recipe-interface",
+        "target_id": "autotest-vr-modal-text-selection-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-vr-modal-text-recipe-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-vr-modal-text-selection-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-modal-text-20261204",
+  "implementationPaths": [
+    "docs/devbench-139.md",
+    "native/devbench/ModalPapyrusText.h",
+    "tests/test_devbench_136_arraydecode_recipe.py",
+    "tools/apply_devbench_136_arraydecode.py",
+    "tools/check_distribution.py",
+    "tools/devbench_139_modal_papyrus_text.py",
+    "tools/native/modal_papyrus_text_139_probe.cpp"
+  ],
+  "obligations": [
+    "autotest-vr-modal-text-transport-scope"
+  ],
+  "planSha256": "ce2dfdc6b9b5a2d71a8f2a415a61d4cb6020a5b0a914fa88125bcc7324b30e5b",
+  "product": "skyrim-autotest",
+  "proofSha256": "14fa92fc21e4e6f7acf84acb242d56996e9221c5e4be7880270159291b184349",
+  "requirements": [
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

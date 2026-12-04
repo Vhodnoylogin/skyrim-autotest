@@ -159,7 +159,7 @@ def main():
     for name in ('RuntimeFixtures.cpp', 'RuntimeFixtures.h', 'PhotographyReadback.cpp', 'PhotographyReadback.h',
                  'EngineHitWitness.cpp', 'EngineHitWitness.h', 'EngineHitBuffer.h', 'InventoryMenuReadback.cpp',
                  'InventoryMenuReadback.h', 'NPCPersistence.cpp', 'NPCPersistence.h', 'CharacterCollision.h',
-                 'PapyrusText.h'):
+                 'PapyrusText.h', 'ModalPapyrusText.h'):
         relative='native/devbench/'+name
         if hashlib.sha256((portable/relative).read_bytes()).hexdigest()!=manifest['sourceFiles'][relative]:
             raise RuntimeError('Native integration input missing or changed: '+relative)

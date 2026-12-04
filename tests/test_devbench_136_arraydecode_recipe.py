@@ -115,6 +115,49 @@ class RecipeTests(unittest.TestCase):
         self.checkout.assert_not_called()
         self.untouched()
 
+    def test_vr_modal_text_layers_after_scalar_and_uses_its_own_receipt(self):
+        commit, _ = recipe.RELEASES['1.39.0']
+        papyrus = self.source / 'src/Papyrus.cpp'
+        papyrus.parent.mkdir()
+        papyrus.write_bytes(b'stock scalar input')
+        with (mock.patch.dict(recipe.RELEASES, {'1.39.0': (commit, recipe.digest(self.xmake))}),
+              mock.patch.object(recipe.papyrus_text, 'transform', return_value=b'scalar postimage') as scalar,
+              mock.patch.object(recipe.modal_text, 'transform', return_value=b'modal postimage') as modal):
+            _, inputs, outputs, receipt = recipe.prepare(self.source, '1.39.0', vr_modal_text=True)
+        scalar.assert_called_once_with(b'stock scalar input')
+        modal.assert_called_once_with(b'scalar postimage')
+        self.assertEqual(inputs[papyrus], b'stock scalar input')
+        self.assertEqual(outputs[papyrus], b'modal postimage')
+        self.assertEqual(outputs[papyrus.with_name('PapyrusText.h')], recipe.modal_text.base_header_bytes())
+        self.assertEqual(outputs[papyrus.with_name('ModalPapyrusText.h')], recipe.modal_text.modal_header_bytes())
+        self.assertEqual(receipt.name, 'devbench-139-vr-modal-text.json')
+        self.assertFalse(receipt.exists())
+        self.assertFalse(papyrus.with_name('ModalPapyrusText.h').exists())
+        self.untouched()
+
+    def test_modal_vr_requires_exact_version_and_exclusive_variant(self):
+        with self.assertRaisesRegex(ValueError, 'requires DevBench 1.39.0'):
+            recipe.apply(self.source, vr_modal_text=True)
+        with self.assertRaisesRegex(ValueError, 'Select one'):
+            recipe.prepare(self.source, '1.39.0', vr_papyrus=True, vr_modal_text=True)
+        self.checkout.assert_not_called()
+        self.untouched()
+
+    def test_modal_layer_requires_identical_scalar_preexisting_bytes_and_seams(self):
+        layer = recipe.modal_text
+        stock = b'// prefix source\n' + b'\n'.join(before for before, _ in layer.SOURCE_EDITS) + b'\n'
+        corrected = b'// prefix source\n' + b'\n'.join(after for _, after in layer.SOURCE_EDITS) + b'\n'
+        with (mock.patch.object(recipe.papyrus_text, 'AFTER', recipe.digest(stock)),
+              mock.patch.object(layer, 'SOURCE_AFTER', recipe.digest(corrected))):
+            self.assertEqual(layer.transform(stock), corrected)
+            self.assertEqual(layer.transform(stock.replace(b'\n', b'\r\n')), corrected.replace(b'\n', b'\r\n'))
+            for bad in (stock + b'corrupt', corrected):
+                with self.assertRaisesRegex(ValueError, 'scalar Papyrus postimage'):
+                    layer.transform(bad)
+        with mock.patch.object(recipe.papyrus_text, 'AFTER', recipe.digest(stock * 2)):
+            with self.assertRaisesRegex(ValueError, 'seam'):
+                layer.transform(stock * 2)
+
     def test_checkout_identity_failure_precedes_writes(self):
         self.checkout.side_effect = ValueError('Official checkout/submodule changed')
         with self.assertRaisesRegex(ValueError, 'checkout'):

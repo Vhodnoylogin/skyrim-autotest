@@ -13,8 +13,10 @@ import subprocess
 
 if __package__:
     from . import devbench_136_papyrus_text as papyrus_text
+    from . import devbench_139_modal_papyrus_text as modal_text
 else:
     import devbench_136_papyrus_text as papyrus_text
+    import devbench_139_modal_papyrus_text as modal_text
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV_BENCH = 'cb0c0a9898f656e6df9697570026e7ef2705c44f'
@@ -105,15 +107,17 @@ def verify_checkout(source, devbench_commit=DEV_BENCH):
             raise ValueError('Official checkout/submodule changed: ' + path)
 
 
-def prepare(path, version='1.36.0', *, vr_papyrus=False):
+def prepare(path, version='1.36.0', *, vr_papyrus=False, vr_modal_text=False):
     """Read and validate every source/output precondition before any file write."""
-    if vr_papyrus and version != '1.39.0':
+    if vr_papyrus and vr_modal_text:
+        raise ValueError('Select one VR Papyrus composition')
+    if (vr_papyrus or vr_modal_text) and version != '1.39.0':
         raise ValueError('The VR Papyrus composition requires DevBench 1.39.0')
     commit, xmake_before = RELEASES[version]
     source = external_source(path)
     verify_checkout(source, commit)
     inputs = {}
-    source_files = (TYPEINFO, 'xmake.lua') + (('src/Papyrus.cpp',) if vr_papyrus else ())
+    source_files = (TYPEINFO, 'xmake.lua') + (('src/Papyrus.cpp',) if vr_papyrus or vr_modal_text else ())
     for relative in source_files:
         target = source / relative
         if target.is_symlink() or not target.resolve().is_relative_to(source):
@@ -128,13 +132,21 @@ def prepare(path, version='1.36.0', *, vr_papyrus=False):
     outputs[source / 'xmake.lua'] = original_eol(xmake + b'\n' + snippet, inputs[source / 'xmake.lua'])
     for relative, owned in OWNED.items():
         outputs[source / relative] = canonical((ROOT / 'tools/native' / owned).read_bytes())
-    if vr_papyrus:
+    composition = 'arraydecode'
+    if vr_papyrus or vr_modal_text:
         papyrus = source / 'src/Papyrus.cpp'
-        outputs[papyrus] = papyrus_text.transform(inputs[papyrus])
-        outputs[source / 'src/PapyrusText.h'] = papyrus_text.header_bytes()
+        scalar = papyrus_text.transform(inputs[papyrus])
+        if vr_modal_text:
+            outputs[papyrus] = modal_text.transform(scalar)
+            outputs[source / 'src/PapyrusText.h'] = modal_text.base_header_bytes()
+            outputs[source / 'src/ModalPapyrusText.h'] = modal_text.modal_header_bytes()
+            composition = 'vr-modal-text'
+        else:
+            outputs[papyrus] = scalar
+            outputs[source / 'src/PapyrusText.h'] = papyrus_text.header_bytes()
+            composition = 'vr-papyrus'
     backup = source.parent / 'TypeInfo-before.cpp'
     release_family = version.rsplit('.', 1)[0].replace('.', '')
-    composition = 'vr-papyrus' if vr_papyrus else 'arraydecode'
     receipt = source.parent / f'devbench-{release_family}-{composition}.json'
     outputs[backup] = before
     for target in [*outputs, receipt]:
@@ -199,8 +211,8 @@ def checkpoint(receipt, state, *, initial=False):
         temporary.replace(receipt)
 
 
-def apply(path, version='1.36.0', *, vr_papyrus=False):
-    source, inputs, outputs, receipt = prepare(path, version, vr_papyrus=vr_papyrus)
+def apply(path, version='1.36.0', *, vr_papyrus=False, vr_modal_text=False):
+    source, inputs, outputs, receipt = prepare(path, version, vr_papyrus=vr_papyrus, vr_modal_text=vr_modal_text)
     # Recheck immediately before the first write, including both captured files.
     if any(target.read_bytes() != before for target, before in inputs.items()):
         raise ValueError('Source changed after preparation; nothing written')
@@ -209,8 +221,8 @@ def apply(path, version='1.36.0', *, vr_papyrus=False):
               'gameValidated': False, 'installedFilesChanged': False, 'buildPerformed': False,
               'changes': [{'path': str(target), 'beforeSha256': digest(inputs[target]) if target in inputs else None,
                            'afterSha256': digest(data)} for target, data in outputs.items()]}
-    if vr_papyrus:
-        result['composition'] = 'devbench-139-vr-papyrus'
+    if vr_papyrus or vr_modal_text:
+        result['composition'] = receipt.stem
     state = {**result, 'completed': False, 'operations': [], 'rollback': [], 'stagedFilesRetained': True}
     checkpoint(receipt, state, initial=True)
     attempted = []
@@ -270,14 +282,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--devbench-version', choices=RELEASES, default='1.36.0')
-    parser.add_argument('--vr-papyrus', action='store_true',
-                        help='also repair the scalar Game.GetGameSettingString producer for VR 1.39.0')
+    vr_variant = parser.add_mutually_exclusive_group()
+    vr_variant.add_argument('--vr-papyrus', action='store_true',
+                            help='also repair the scalar Game.GetGameSettingString producer for VR 1.39.0')
+    vr_variant.add_argument('--vr-modal-text', action='store_true',
+                            help='also repair VR 1.39.0 Game settings and approved MessageBoxMenu text returns')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     if args.apply:
-        result = apply(args.source, args.devbench_version, vr_papyrus=args.vr_papyrus)
+        result = apply(args.source, args.devbench_version, vr_papyrus=args.vr_papyrus,
+                       vr_modal_text=args.vr_modal_text)
     else:
-        source, _, outputs, receipt = prepare(args.source, args.devbench_version, vr_papyrus=args.vr_papyrus)
+        source, _, outputs, receipt = prepare(args.source, args.devbench_version, vr_papyrus=args.vr_papyrus,
+                                              vr_modal_text=args.vr_modal_text)
         result = {'source': str(source), 'reviewOnly': True, 'writesPerformed': False,
                   'plannedFiles': [str(path) for path in outputs], 'receipt': str(receipt)}
     print(json.dumps(result, indent=2))

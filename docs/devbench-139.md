@@ -24,11 +24,11 @@ git clone --depth 1 --branch v1.39.0 https://github.com/alandtse/devbench.git '<
 git -C '<build>/source' submodule update --init --recursive --depth 1
 ```
 
-For VR, review and apply the two repairs as one composition:
+For VR, review and apply the decoder and scoped startup text repairs together:
 
 ```powershell
-python tools/apply_devbench_136_arraydecode.py --source '<build>/source' --devbench-version 1.39.0 --vr-papyrus
-python tools/apply_devbench_136_arraydecode.py --source '<build>/source' --devbench-version 1.39.0 --vr-papyrus --apply
+python tools/apply_devbench_136_arraydecode.py --source '<build>/source' --devbench-version 1.39.0 --vr-modal-text
+python tools/apply_devbench_136_arraydecode.py --source '<build>/source' --devbench-version 1.39.0 --vr-modal-text --apply
 ```
 
 For SE, first stage the decoder inputs:
@@ -73,6 +73,14 @@ The VR character-creation guard compares the native modal body, button order
 and cancel index to the exact Papyrus settings. The decoder-only build returned
 mojibake for Russian settings in run `20261202-213220-4cc3a1`. The VR composition
 above fixes the encoding in the producer and preserves the modal checks.
+The earlier scalar-only composition is available as `--vr-papyrus` for rebuilds.
+It passed the Russian confirmation in run `20261204-125536-222493`. At the next
+RealmLorkhan notice, `UI.GetString` returned incorrectly decoded text from the
+previous Scaleform view.
+The `--vr-modal-text` recipe preserves UTF-8 for the explicit MessageBoxMenu
+body and first two button labels. Malformed UTF-8 fails closed. The runner
+still checks both previously visible labels, the current queue identity and
+post-answer closure. Qualify the new binary in VR on its own.
 
 ## Optional SE capture composition
 
