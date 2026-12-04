@@ -357,7 +357,13 @@ release deadline. The read-only camera observer measures both axes from the
 native projection, independently of the selected reference.
 Returning to the menu requires two fresh empty cache reads and a final
 recheck in the same world. An already empty cache needs no mouse input.
-The runner records the menu attempt and any fallback separately.
+If the bounded motion ends with an occupied cache naming the exact owned
+combat fixture, the runner can sample the native engine pick on both sides
+of a fresh typed cache read. It records stable agreement, a stable empty or
+different native pick, or unavailable observations. The comparison fits
+within the existing shutdown grace. The original cache guard still controls
+the menu request. The runner records the menu attempt and any fallback
+separately.
 Full-cycle qualification still selects `window-close-v1`.
 
 Preview providers can perform finite setup and return to the executor's built-in

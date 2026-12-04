@@ -1,0 +1,68 @@
+{
+  "base": "ed07edc320b15ec25c285132d1625c26b22b4433",
+  "features": [
+    "autotest-typed-owned-world-observation",
+    "skyrim-autotest-retained-process-exit"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-pick-compare-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-pick-compare-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-pick-compare-interface",
+        "target_id": "autotest-se-pick-compare-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-se-pick-compare-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-pick-compare-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-retained-process-exit",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-pick-compare-20261204",
+  "implementationPaths": [
+    "docs/configuration.md",
+    "skyrim_autotest/menu_crosshair.py",
+    "skyrim_autotest/menu_pick_comparison.py",
+    "tests/test_menu_pick_comparison.py",
+    "tests/test_menu_shutdown.py"
+  ],
+  "obligations": [
+    "autotest-se-pick-compare-admission"
+  ],
+  "planSha256": "41a525d19d7a87deabc7c624889e919cbc29440150f3fb36f68a829017c04e18",
+  "product": "skyrim-autotest",
+  "proofSha256": "28fd69e7f5733d7590b79e79d67c6bba7e6833f8b3e01a9258af62ae332dad9c",
+  "requirements": [
+    "autotest-attributable-run-results",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

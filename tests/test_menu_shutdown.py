@@ -493,6 +493,21 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
         self.assertTrue(all(sample['value'] == OTHER_REFERENCE for sample in receipt['samples']))
         self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
 
+    def test_terminal_engine_comparison_cannot_authorize_an_exit_or_extend_grace(self):
+        from skyrim_autotest import menu_pick_comparison
+
+        self.native_admission()
+        self.session.keep_cache_occupied = True
+        diagnostic = {'status': 'compared', 'classification': 'native-none-cache-occupied'}
+        with patch.object(menu_pick_comparison, 'compare', return_value=diagnostic) as compare:
+            self.assertFalse(menu_shutdown.request_and_wait(self.session, seconds=19))
+        self.assertEqual(len(self.session.pulses), 6)
+        self.assertEqual(self.record()['deadlineMonotonic'], 119.)
+        self.assertEqual(self.record()['crosshairRelease']['enginePickComparison'], diagnostic)
+        args = compare.call_args.args
+        self.assertEqual(args[4:6], (OCCUPIED, 119.))
+        self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
+
     def test_native_route_requires_its_own_camera_observer_pin(self):
         self.native_admission()
         del self.session.state['configuration']['se_look']['cameraObserverSha256']

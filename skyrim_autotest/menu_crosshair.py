@@ -61,6 +61,7 @@ class NativeRelease:
     def __init__(self, session, record, receipt, crosshair, mutate):
         self.session = session
         self.backend = Backend(session, min(record['deadlineMonotonic'], time.monotonic() + RELEASE_SECONDS))
+        self.fallback_deadline = record['deadlineMonotonic']
         self.receipt = receipt
         self.crosshair = crosshair
         self.mutate = mutate
@@ -224,4 +225,9 @@ class NativeRelease:
                 axis, gain = 'yaw', None
             else:
                 gain = observed / counts
+        from .menu_pick_comparison import compare
+        self.receipt['enginePickComparison'] = compare(
+            self.session, self.world, self.cell, view, self.receipt['samples'][-1]['value'],
+            self.fallback_deadline, self.crosshair)
+        self.session.save()
         raise ValueError('SKSE crosshair reference remains after bounded native camera rotation')
