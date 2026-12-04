@@ -101,7 +101,7 @@ class NativeRelease:
         _engine_camera(self.backend.call('camera', {'action': 'get'}))
 
     def _view(self, backend=None):
-        sample = self.camera.read(backend)
+        sample = self.camera.read(self.backend if backend is None else backend)
         context = (sample['pov'], sample['stateId'], sample['playerHandle'])
         if self.context is None:
             self.context = context
@@ -226,8 +226,25 @@ class NativeRelease:
             else:
                 gain = observed / counts
         from .menu_pick_comparison import compare
-        self.receipt['enginePickComparison'] = compare(
+        comparison = self.receipt['enginePickComparison'] = compare(
             self.session, self.world, self.cell, view, self.receipt['samples'][-1]['value'],
             self.fallback_deadline, self.crosshair)
         self.session.save()
-        raise ValueError('SKSE crosshair reference remains after bounded native camera rotation')
+        if comparison.get('classification') != 'engine-and-cache-select-fixture':
+            raise ValueError('SKSE crosshair reference remains after bounded native camera rotation')
+        from . import se_fixture_retirement
+        self.backend = Backend(self.session, min(self.fallback_deadline, time.monotonic() + se_fixture_retirement.SECONDS))
+
+        def observe():
+            self._scope()
+            latest = self._view()
+            if not _stable(view, latest):
+                raise ValueError('SE camera changed during the owned fixture relocation')
+            return latest
+
+        se_fixture_retirement.relocate(
+            self.backend, self.world, self.cell, view, comparison, self.receipt, observe, self.crosshair, self.mutate)
+        if not self._read_cache(view):
+            raise ValueError('SKSE crosshair reference remains after observed SE fixture relocation')
+        self._clear_pair(view)
+        self.backend = Backend(self.session, self.fallback_deadline)

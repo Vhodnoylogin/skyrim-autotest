@@ -508,6 +508,41 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
         self.assertEqual(args[4:6], (OCCUPIED, 119.))
         self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
 
+    def test_relocation_requires_a_post_move_empty_pair_and_fresh_final_null(self):
+        from skyrim_autotest import menu_pick_comparison, se_fixture_retirement
+
+        self.native_admission()
+        self.session.keep_cache_occupied = True
+        agrees = {'status': 'compared', 'classification': 'engine-and-cache-select-fixture'}
+
+        def moved(backend, _world, _cell, _view, comparison, receipt, _observe, _cache, _mutate):
+            self.assertLessEqual(backend.end, self.record()['deadlineMonotonic'])
+            self.assertIs(comparison, agrees)
+            self.session.keep_cache_occupied = False
+            receipt['fixtureRelocation'] = {'status': 'observed'}
+
+        with (patch.object(menu_pick_comparison, 'compare', return_value=agrees),
+              patch.object(se_fixture_retirement, 'relocate', side_effect=moved) as move):
+            self.assertTrue(menu_shutdown.request_and_wait(self.session))
+        move.assert_called_once()
+        self.assertEqual(len(self.session.pulses), 6)
+        cache = [sample['value'] for sample in self.record()['crosshairRelease']['samples']]
+        self.assertEqual(cache, [OCCUPIED] * 6 + [EMPTY] * 3)
+        self.assertEqual(self.papyrus_calls().count('QuitToMainMenu'), 1)
+
+    def test_verified_relocation_with_occupied_cache_does_not_open_menu(self):
+        from skyrim_autotest import menu_pick_comparison, se_fixture_retirement
+
+        self.native_admission()
+        self.session.keep_cache_occupied = True
+        agrees = {'status': 'compared', 'classification': 'engine-and-cache-select-fixture'}
+        with (patch.object(menu_pick_comparison, 'compare', return_value=agrees),
+              patch.object(se_fixture_retirement, 'relocate') as move):
+            self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        move.assert_called_once()
+        self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
+        self.assertIn('remains after observed SE fixture relocation', self.record()['error']['message'])
+
     def test_native_route_requires_its_own_camera_observer_pin(self):
         self.native_admission()
         del self.session.state['configuration']['se_look']['cameraObserverSha256']

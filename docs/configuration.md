@@ -361,7 +361,11 @@ If the bounded motion ends with an occupied cache naming the exact owned
 combat fixture, the runner can sample the native engine pick on both sides
 of a fresh typed cache read. It records stable agreement, a stable empty or
 different native pick, or unavailable observations. The comparison fits
-within the existing shutdown grace. The original cache guard still controls
+within the existing shutdown grace. If both sources still select the
+verified disposable combat NPC created by this run, the runner can move
+that fixture once to an already observed player position on the same
+interior floor, behind the current camera. It verifies the exact live
+identity and two settled positions. The original cache guard still controls
 the menu request. The runner records the menu attempt and any fallback
 separately.
 Full-cycle qualification still selects `window-close-v1`.

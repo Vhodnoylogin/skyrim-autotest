@@ -1,0 +1,69 @@
+{
+  "base": "b8627a24d9a904439dc56d07cfe70efc24f781bb",
+  "features": [
+    "autotest-typed-owned-world-observation",
+    "skyrim-autotest-retained-process-exit"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-fixture-retirement-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-fixture-retirement-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-fixture-retirement-interface",
+        "target_id": "autotest-se-fixture-retirement-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-se-fixture-retirement-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-fixture-retirement-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-retained-process-exit",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-fixture-retirement-20261204",
+  "implementationPaths": [
+    "docs/configuration.md",
+    "skyrim_autotest/menu_crosshair.py",
+    "skyrim_autotest/menu_shutdown.py",
+    "skyrim_autotest/se_fixture_retirement.py",
+    "tests/test_menu_shutdown.py",
+    "tests/test_se_fixture_retirement.py"
+  ],
+  "obligations": [
+    "autotest-se-fixture-retirement-admission"
+  ],
+  "planSha256": "c5971b676fed825ef335d798e9703ade0be3345b711e1e30137760eb223f86ea",
+  "product": "skyrim-autotest",
+  "proofSha256": "4edba99e282a95a6937a7a29928f0ca2203139d6cbe0c6e80a60207a8f8efc5c",
+  "requirements": [
+    "autotest-attributable-run-results",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}
