@@ -1,0 +1,69 @@
+{
+  "base": "48ddb1051d08339a4f9f430873c096ea91366a32",
+  "features": [
+    "autotest-player-game-input",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-skyui-keyboard-route-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-skyui-keyboard-route-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-skyui-keyboard-route-interface",
+        "target_id": "autotest-se-skyui-keyboard-route-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-se-skyui-keyboard-route-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-skyui-keyboard-route-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-skyui-keyboard-route-20261204",
+  "implementationPaths": [
+    "docs/devbench-136-inventory-menu.md",
+    "native/devbench/InventoryFocusEvidence.h",
+    "native/devbench/InventoryMenuReadback.cpp",
+    "skyrim_autotest/platform.py",
+    "skyrim_autotest/skyui_navigation.py",
+    "tests/test_skyui_navigation.py"
+  ],
+  "obligations": [
+    "autotest-se-skyui-keyboard-route-admission"
+  ],
+  "planSha256": "774c7669e348d0dadfe8aed106a465f8d44c5fa1d37e4a806981e15f5a7369fc",
+  "product": "skyrim-autotest",
+  "proofSha256": "e9baa6413876fd7c69240f5a57703b410e51506a7918e528e6a0dbb4e0d65b96",
+  "requirements": [
+    "autotest-player-like-controls",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

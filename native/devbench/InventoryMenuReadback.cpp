@@ -43,6 +43,7 @@ constexpr std::int64_t kMaxRows = 64;
 constexpr std::int64_t kEnterScanCode = 0x1C;
 constexpr std::string_view kSkyUiVersion = "6.11 SE";
 constexpr char kInventoryAsset[] = "Interface\\InventoryMenu.swf";
+constexpr std::string_view kSkyUiMovieSha = "9225ed93e1589e69f6d5305299e8e6847aaaea1323a3c39ba88360803c3d49a6";
 constexpr std::uint32_t kMaxMovieBytes = 8u << 20;
 constexpr std::size_t kMaxMovieUrl = 256;
 
@@ -86,6 +87,33 @@ std::optional<std::string> Sha256(std::vector<unsigned char>& bytes) {
     return text;
 }
 
+void ObserveResolvedAsset(const char* path, json& observation) {
+    // The resolved resource may differ from bytes retained in a cached Scaleform movie.
+    RE::BSResourceNiBinaryStream resource(path);
+    if (!resource.good()) {
+        observation["reason"] = "resource_unavailable";
+        return;
+    }
+    const auto requiredBytes = resource.stream->totalSize;
+    if (requiredBytes == 0 || requiredBytes > kMaxMovieBytes) {
+        observation["reason"] = "resource_size_unavailable";
+        return;
+    }
+    std::vector<unsigned char> bytes(requiredBytes);
+    if (!resource.read(bytes.data(), requiredBytes)) {
+        observation["reason"] = "resource_read_incomplete";
+        return;
+    }
+    const auto digest = Sha256(bytes);
+    if (!digest) {
+        observation["reason"] = "hash_unavailable";
+        return;
+    }
+    observation["status"] = "available";
+    observation["sha256"] = *digest;
+    observation["bytes"] = requiredBytes;
+}
+
 json ObserveInventoryAsset(const RE::InventoryMenu* openMenu) {
     json observation{{"status", "unavailable"}, {"resourcePath", "Interface/InventoryMenu.swf"},
                      {"source", "bethesda-resource-stream"}, {"movieUrl", nullptr}};
@@ -97,32 +125,53 @@ json ObserveInventoryAsset(const RE::InventoryMenu* openMenu) {
         }
         observation["movieUrl"] = *url;
     }
-
-    // The resolved resource may differ from bytes retained in a cached Scaleform movie.
-    RE::BSResourceNiBinaryStream resource(kInventoryAsset);
-    if (!resource.good()) {
-        observation["reason"] = "resource_unavailable";
-        return observation;
-    }
-    const auto requiredBytes = resource.stream->totalSize;
-    if (requiredBytes == 0 || requiredBytes > kMaxMovieBytes) {
-        observation["reason"] = "resource_size_unavailable";
-        return observation;
-    }
-    std::vector<unsigned char> bytes(requiredBytes);
-    if (!resource.read(bytes.data(), requiredBytes)) {
-        observation["reason"] = "resource_read_incomplete";
-        return observation;
-    }
-    const auto digest = Sha256(bytes);
-    if (!digest) {
-        observation["reason"] = "hash_unavailable";
-        return observation;
-    }
-    observation["status"] = "available";
-    observation["sha256"] = *digest;
-    observation["bytes"] = requiredBytes;
+    ObserveResolvedAsset(kInventoryAsset, observation);
     return observation;
+}
+
+bool PinKeyboardRouteAssets(const json& inventory, json& imports) {
+    if (!inventory.is_object() || inventory.value("status", std::string{}) != "available" ||
+        inventory.value("sha256", std::string{}) != kSkyUiMovieSha ||
+        !inventory.contains("movieUrl") || !inventory["movieUrl"].is_string()) {
+        return false;
+    }
+    auto url = inventory["movieUrl"].get<std::string>();
+    for (auto& ch : url) {
+        if (ch == '\\') {
+            ch = '/';
+        } else if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch + ('a' - 'A'));
+        }
+    }
+    if (url != "interface/inventorymenu.swf" && url != "data/interface/inventorymenu.swf") {
+        return false;
+    }
+    struct ImportedMovie {
+        const char* path;
+        const char* logicalPath;
+        std::string_view sha256;
+    };
+    constexpr ImportedMovie expected[] = {
+        {"Interface\\skyui\\InventoryLists.swf", "Interface/skyui/InventoryLists.swf",
+         "6a762b62dbc58d8ea871620e181b1e950abd32b0cfd726ed44d1aba350469061"},
+        {"Interface\\skyui\\ItemCard.swf", "Interface/skyui/ItemCard.swf",
+         "fbec6dd67ff3811579503ddcc37f7a10d198b6897e911430de70ca26481bb77f"},
+        {"Interface\\skyui\\BottomBar.swf", "Interface/skyui/BottomBar.swf",
+         "78efbcd3f610f812afc7a657e2c7cea8a37e01ebb93e7669348c43c1dbd0543f"},
+    };
+    bool all = true;
+    for (const auto& expectedMovie : expected) {
+        json observation = json::object();
+        ObserveResolvedAsset(expectedMovie.path, observation);
+        if (const auto hash = observation.find("sha256"); hash != observation.end()) {
+            imports[expectedMovie.logicalPath] = *hash;
+            all = all && hash->get_ref<const std::string&>() == expectedMovie.sha256;
+        } else {
+            imports[expectedMovie.logicalPath] = observation.value("reason", std::string("unavailable"));
+            all = false;
+        }
+    }
+    return all;
 }
 
 std::string FormIdText(RE::FormID id) {
@@ -183,6 +232,7 @@ bool ListReady(const RE::GFxValue& list) {
 }
 
 using inventory_focus::Probe;
+using inventory_focus::Admission;
 
 const char* FocusProbeName(Probe probe) {
     switch (probe) {
@@ -190,6 +240,7 @@ const char* FocusProbeName(Probe probe) {
     case Probe::invalidPath: return "invalid_path";
     case Probe::notArray: return "not_array";
     case Probe::missingGroup: return "missing_group";
+    case Probe::unreadableGroup: return "unreadable_group";
     case Probe::unsupportedValue: return "unsupported_value";
     case Probe::differentObject: return "different_object";
     case Probe::itemList: return "item_list";
@@ -202,8 +253,11 @@ Probe ProbeFocusArray(const RE::GFxValue& array, std::uint32_t group, const RE::
         return Probe::notArray;
     }
     RE::GFxValue selected;
-    if (group >= array.GetArraySize() || !array.GetElement(group, &selected)) {
+    if (group >= array.GetArraySize()) {
         return Probe::missingGroup;
+    }
+    if (!array.GetElement(group, &selected)) {
+        return Probe::unreadableGroup;
     }
     if (!selected.IsObject()) {
         return Probe::unsupportedValue;
@@ -236,7 +290,82 @@ Probe ProbeSegmentedFocus(const RE::GFxMovieView& movie, const char* lookup, std
     return ProbeFocusArray(scope, group, itemList);
 }
 
-bool FocusMatches(const RE::GFxMovieView& movie, const RE::GFxValue& itemList, json& evidence) {
+bool SameMember(const RE::GFxValue& scope, const char* key, const RE::GFxValue& target) {
+    RE::GFxValue value;
+    return ReadObject(scope, key, value) && value == target;
+}
+
+bool MemberIsUndefined(const RE::GFxValue& scope, const char* key) {
+    RE::GFxValue value;
+    return scope.GetMember(key, &value) ? value.IsUndefined() : !scope.HasMember(key);
+}
+
+bool MemberIsString(const RE::GFxValue& scope, const char* key, std::string_view expected) {
+    RE::GFxValue value;
+    return scope.GetMember(key, &value) && value.IsString() &&
+           value.GetString() && std::string_view(value.GetString()) == expected;
+}
+
+bool SamePrototypeMember(const RE::GFxMovieView& movie, const char* path,
+                         const RE::GFxValue& instance, const char* key) {
+    RE::GFxValue prototype, expected;
+    return movie.GetVariable(&prototype, path) && prototype.IsObject() &&
+           ReadObject(prototype, key, expected) && SameMember(instance, key, expected);
+}
+
+bool RegisteredKeyboardHandler(const RE::GFxMovieView& movie) {
+    RE::GFxValue handler, delegate, listeners, input, all, entry;
+    if (!movie.GetVariable(&handler, "_global.gfx.managers.FocusHandler._instance") ||
+        !handler.IsObject() || ReadBool(handler, "inited") != true ||
+        !movie.GetVariable(&delegate, "_global.gfx.managers.InputDelegate._instance") ||
+        !delegate.IsObject() || !SameMember(handler, "inputDelegate", delegate) ||
+        ReadBool(delegate, "isGamepad") != false ||
+        !ReadObject(delegate, "_listeners", listeners) ||
+        !listeners.GetMember("input", &input) || !input.IsArray() || input.GetArraySize() != 1 ||
+        !input.GetElement(0, &entry) || !entry.IsObject() ||
+        !SameMember(entry, "listenerObject", handler) || !MemberIsString(entry, "listenerFunction", "handleInput")) {
+        return false;
+    }
+    if (listeners.GetMember("all", &all) ? !all.IsUndefined() && (!all.IsArray() || all.GetArraySize() != 0)
+                                        : listeners.HasMember("all")) {
+        return false;
+    }
+    return SamePrototypeMember(movie, "_global.gfx.managers.FocusHandler.prototype", handler, "handleInput") &&
+           SamePrototypeMember(movie, "_global.gfx.managers.FocusHandler.prototype", handler, "getPathToFocus") &&
+           SamePrototypeMember(movie, "_global.gfx.managers.InputDelegate.prototype", delegate, "onKeyDown") &&
+           SamePrototypeMember(movie, "_global.gfx.managers.InputDelegate.prototype", delegate, "onKeyUp") &&
+           SamePrototypeMember(movie, "_global.gfx.managers.InputDelegate.prototype", delegate, "handleKeyPress") &&
+           SamePrototypeMember(movie, "_global.gfx.events.EventDispatcher.prototype", delegate, "dispatchEvent") &&
+           SamePrototypeMember(movie, "_global.gfx.events.EventDispatcher.prototype", delegate, "dispatchQueue");
+}
+
+bool KeyboardItemPath(const RE::GFxMovieView& movie, const RE::GFxValue& root, const RE::GFxValue& panel,
+                      const RE::GFxValue& categories, const RE::GFxValue& items, RE::GFxValue& container) {
+    RE::GFxValue timeline;
+    return ReadObject(panel, "panelContainer", container) && container.IsDisplayObject() &&
+           SameMember(container, "itemList", items) && SameMember(items, "_parent", container) &&
+           SameMember(container, "categoryList", categories) && SameMember(categories, "_parent", container) &&
+           SameMember(container, "_parent", panel) && SameMember(panel, "_parent", root) &&
+           movie.GetVariable(&timeline, "_root") && timeline.IsDisplayObject() &&
+           SameMember(timeline, "Menu_mc", root) && SameMember(root, "_parent", timeline) &&
+           MemberIsUndefined(timeline, "handleInput") && MemberIsUndefined(container, "handleInput") &&
+           SamePrototypeMember(movie, "_global.InventoryMenu.prototype", root, "handleInput") &&
+           SamePrototypeMember(movie, "_global.InventoryLists.prototype", panel, "handleInput") &&
+           SamePrototypeMember(movie, "_global.CategoryList.prototype", categories, "handleInput") &&
+           SamePrototypeMember(movie, "_global.skyui.components.list.TabularList.prototype", items, "handleInput");
+}
+
+bool SearchInactive(const RE::GFxValue& panel, const RE::GFxValue& container) {
+    RE::GFxValue search, text;
+    return ReadObject(panel, "searchWidget", search) && SameMember(container, "searchWidget", search) &&
+           SameMember(search, "_parent", container) &&
+           (ReadBool(search, "_bActive") == false || MemberIsUndefined(search, "_bActive")) &&
+           ReadObject(search, "textField", text) && MemberIsString(text, "type", "dynamic");
+}
+
+Admission ObserveFocus(const RE::GFxMovieView& movie, const RE::GFxValue& root, const RE::GFxValue& panel,
+                       const RE::GFxValue& categories, const RE::GFxValue& itemList, const json& asset,
+                       json& evidence) {
     // Native keyboard events use controller zero. SkyUI indexes its focus
     // arrays by the movie's group for that controller, which can differ.
     constexpr std::uint32_t keyboardController = 0;
@@ -247,15 +376,38 @@ bool FocusMatches(const RE::GFxMovieView& movie, const RE::GFxValue& itemList, j
     const auto actualCompound = ProbeCompoundFocus(movie,
         "_global.gfx.managers.FocusHandler._instance.actualFocusLookup", group, itemList);
     const auto actualSegmented = ProbeSegmentedFocus(movie, "actualFocusLookup", group, itemList);
+    inventory_focus::RouteEvidence route;
+    const bool needsKeyboardRoute = currentCompound == Probe::itemList && currentSegmented == Probe::itemList &&
+                                    actualCompound == Probe::missingGroup && actualSegmented == Probe::missingGroup;
+    json imports = json::object();
+    if (needsKeyboardRoute) {
+        route.pinnedMovie = PinKeyboardRouteAssets(asset, imports);
+        if (route.pinnedMovie) {
+            route.movieFocused = movie.IsMovieFocused();
+            route.registeredHandler = RegisteredKeyboardHandler(movie);
+            RE::GFxValue container;
+            route.itemPath = KeyboardItemPath(movie, root, panel, categories, itemList, container);
+            route.searchInactive = container.IsDisplayObject() && SearchInactive(panel, container);
+        }
+    }
     const auto groupAfter = movie.GetControllerFocusGroup(keyboardController);
+    const auto admission = inventory_focus::Admit(group < 16 && group == groupAfter, currentCompound,
+                                                   currentSegmented, actualCompound, actualSegmented, route);
     evidence = {{"schemaVersion", 1}, {"keyboardController", keyboardController},
                 {"group", group}, {"groupAfter", groupAfter},
                 {"logical", {{"compound", FocusProbeName(currentCompound)},
                              {"segmented", FocusProbeName(currentSegmented)}}},
                 {"actual", {{"compound", FocusProbeName(actualCompound)},
-                            {"segmented", FocusProbeName(actualSegmented)}}}};
-    return group == groupAfter && inventory_focus::MatchesItemList(currentCompound, currentSegmented) &&
-           inventory_focus::MatchesItemList(actualCompound, actualSegmented);
+                             {"segmented", FocusProbeName(actualSegmented)}}},
+                {"admission", admission == Admission::actualCache ? "actual-cache" :
+                              admission == Admission::logicalRoute ? "clik-keyboard" : "refused"}};
+    if (needsKeyboardRoute) {
+        evidence["routeAssets"] = std::move(imports);
+        evidence["keyboardRoute"] = {{"pinnedMovie", route.pinnedMovie}, {"movieFocused", route.movieFocused},
+                                     {"registeredHandler", route.registeredHandler}, {"itemPath", route.itemPath},
+                                     {"searchInactive", route.searchInactive}};
+    }
+    return admission;
 }
 
 std::optional<json> ReadCategory(const RE::GFxValue& categories) {
@@ -350,7 +502,7 @@ json ObserveRows(const RE::GFxValue& items, const RE::ItemList& nativeList, RE::
 }
 
 json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList, RE::FormID nativeSelection,
-                  json& focusEvidence) {
+                  const json& asset, json& focusEvidence) {
     // This is a layout probe. The declared version cannot replace a pinned winning movie and live qualification.
     const auto& root = menu.GetRuntimeData().root;
     const auto* movie = menu.uiMovie.get();
@@ -376,7 +528,8 @@ json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList,
         ReadInteger(items, "scrollDelta", 1, 1) != 1 || ReadBool(items, "isPressOnMove") != false) {
         return Unavailable("controls_unavailable");
     }
-    if (!FocusMatches(*movie, items, focusEvidence)) {
+    const auto admission = ObserveFocus(*movie, root, panel, categories, items, asset, focusEvidence);
+    if (admission == Admission::refused) {
         return Unavailable("focus_unavailable");
     }
     auto category = ReadCategory(categories);
@@ -388,6 +541,9 @@ json ObserveSkyUi(const RE::InventoryMenu& menu, const RE::ItemList& nativeList,
         navigation["layout"] = "skyui-pc";
         navigation["reportedMovieVersion"] = kSkyUiVersion;
         navigation["focus"] = "items";
+        if (admission == Admission::logicalRoute) {
+            navigation["focusRoute"] = "clik-keyboard";
+        }
         navigation["category"] = std::move(*category);
         // The audited PC movie maps raw arrow/Return keys. MenuMode Accept may be a different key.
         navigation["scancodes"] = {{"left", 0xCB}, {"right", 0xCD}, {"up", 0xC8}, {"down", 0xD0},
@@ -592,7 +748,10 @@ json ObserveInventory(const json& args, const ToolContext&) {
         }
         if (canObserveNavigation) {
             json focusEvidence;
-            inventory["navigation"] = ObserveSkyUi(*menu, *list, formId, focusEvidence);
+            const json noAsset;
+            const auto asset = observation.find("assetIdentity");
+            inventory["navigation"] = ObserveSkyUi(*menu, *list, formId,
+                                                   asset != observation.end() ? *asset : noAsset, focusEvidence);
             if (!focusEvidence.is_null()) {
                 inventory["navigationFocus"] = std::move(focusEvidence);
             }

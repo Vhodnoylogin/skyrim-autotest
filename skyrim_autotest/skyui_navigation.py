@@ -10,6 +10,14 @@ FOCUS_SETTLE_READS = 5
 UNAVAILABLE = frozenset(('closed', 'input_blocked', 'world_not_paused', 'updating', 'unsupported_layout',
                          'controls_unavailable', 'focus_unavailable', 'category_unavailable',
                          'rows_unavailable', 'selection_mismatch'))
+CLIK_ROUTE = 'clik-keyboard'
+CLIK_MOVIE_SHA256 = '9225ed93e1589e69f6d5305299e8e6847aaaea1323a3c39ba88360803c3d49a6'
+CLIK_ROUTE_ASSETS = {
+    'Interface/skyui/InventoryLists.swf': '6a762b62dbc58d8ea871620e181b1e950abd32b0cfd726ed44d1aba350469061',
+    'Interface/skyui/ItemCard.swf': 'fbec6dd67ff3811579503ddcc37f7a10d198b6897e911430de70ca26481bb77f',
+    'Interface/skyui/BottomBar.swf': '78efbcd3f610f812afc7a657e2c7cea8a37e01ebb93e7669348c43c1dbd0543f',
+}
+_ROUTE_WITNESSES = {'pinnedMovie', 'movieFocused', 'registeredHandler', 'itemPath', 'searchInactive'}
 
 
 def _uint32(value):
@@ -29,7 +37,26 @@ def _ordered_indices(rows, field):
     return indices == sorted(set(indices))
 
 
-def parse_navigation(navigation, menu):
+def _require_clik_route(menu, focus):
+    movie = menu.get('assetIdentity')
+    if (not isinstance(movie, dict) or movie.get('sha256') != CLIK_MOVIE_SHA256
+            or menu.get('pausesGame') is not True
+            or not isinstance(focus, dict) or type(focus.get('schemaVersion')) is not int
+            or focus['schemaVersion'] != 1 or not _uint32(focus.get('keyboardController'))
+            or focus['keyboardController'] != 0 or not _uint32(focus.get('group')) or focus['group'] >= 16
+            or not _uint32(focus.get('groupAfter')) or focus['groupAfter'] != focus['group']
+            or focus.get('admission') != CLIK_ROUTE
+            or focus.get('logical') != {'compound': 'item_list', 'segmented': 'item_list'}
+            or focus.get('actual') != {'compound': 'missing_group', 'segmented': 'missing_group'}
+            or focus.get('routeAssets') != CLIK_ROUTE_ASSETS):
+        raise ValueError('Exact pinned SkyUI keyboard route observation unavailable')
+    evidence = focus.get('keyboardRoute')
+    if (not isinstance(evidence, dict) or evidence.keys() != _ROUTE_WITNESSES
+            or any(value is not True for value in evidence.values())):
+        raise ValueError('Exact pinned SkyUI keyboard route observation unavailable')
+
+
+def parse_navigation(navigation, menu, focus=None):
     if not isinstance(navigation, dict):
         raise ValueError('Exact SkyUI navigation observation unavailable')
     if navigation.get('status') == 'unavailable':
@@ -42,6 +69,14 @@ def parse_navigation(navigation, menu):
             or navigation.get('scancodes') != SCANCODES or menu['open'] is not True
             or menu['worldPaused'] is not True or menu.get('inputBlocked') is not False):
         raise ValueError('Exact focused SkyUI 6.11 SE PC navigation contract unavailable')
+    if 'focusRoute' in navigation:
+        if navigation['focusRoute'] != CLIK_ROUTE:
+            raise ValueError('Unknown SkyUI focus route')
+        _require_clik_route(menu, focus)
+    elif isinstance(focus, dict) and (
+            focus.get('admission', 'actual-cache') != 'actual-cache'
+            or 'keyboardRoute' in focus or 'routeAssets' in focus):
+        raise ValueError('SkyUI focus evidence disagrees with the navigation route')
 
     category = navigation.get('category')
     if not isinstance(category, dict) or not _uint32(category.get('index')) or not _uint32(category.get('flag')):

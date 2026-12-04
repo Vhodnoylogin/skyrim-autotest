@@ -45,13 +45,19 @@ route requires SkyUI 6.11 SE in keyboard mode, focus on the items list, an open
 and paused Inventory, no input-stack block and at most 64 item rows. When the
 panel controls are ready, `inventory.navigationFocus` records the observed
 keyboard focus group before and after the native read, with separate compound
-and segmented results for logical and actual focus. Both focus records must
-identify the native item list. An unavailable path can be corroborated by the
-other exact read. An incompatible value blocks navigation. The executor can
-refresh a transient initial focus or updating state with at most five read-only
-checks of the same pinned movie, owned world and target item before input. The probe
-requires the selected movie row to agree with the actual selected native
-FormID. When a category changes, the executor requires selection to clear and
+and segmented results for logical and actual focus. When both records identify
+the native item list, an unavailable path can be corroborated by the other
+exact read. The `clik-keyboard` route applies when both logical reads identify
+the native item list and both actual reads establish the group index is absent.
+It requires the exact resolved Inventory movie and three SkyUI imports, native
+movie focus, the registered input handler, the item-list display path and
+inactive search. Unreadable or contradictory focus data blocks navigation.
+Both routes require the selected movie row to agree with the actual selected
+native FormID and verify the effect of each input. The executor can refresh a
+transient initial focus or updating state with at most five read-only checks of
+the same pinned movie, owned world and target item before input.
+
+When a category changes, the executor requires selection to clear and
 scroll to start at the first row, or to have no visible row in an empty
 category. For an existing category that has scrolled, Down with no selection
 uses the first visible row.

@@ -31,17 +31,34 @@ def sky_sample(sample_id, *, category=2, selected=1, first_visible=0, count=1, u
     return raw
 
 
+def routed_sky_sample(sample_id, **selection):
+    raw = sky_sample(sample_id, **selection)
+    inventory = raw['inventory']
+    inventory['navigation']['focusRoute'] = skyui_navigation.CLIK_ROUTE
+    inventory['navigationFocus'] = {
+        'schemaVersion': 1, 'keyboardController': 0, 'group': 2, 'groupAfter': 2,
+        'logical': {'compound': 'item_list', 'segmented': 'item_list'},
+        'actual': {'compound': 'missing_group', 'segmented': 'missing_group'},
+        'admission': skyui_navigation.CLIK_ROUTE,
+        'keyboardRoute': {
+            'pinnedMovie': True, 'movieFocused': True, 'registeredHandler': True, 'itemPath': True, 'searchInactive': True,
+        },
+        'routeAssets': dict(skyui_navigation.CLIK_ROUTE_ASSETS),
+    }
+    return raw
+
+
 def backend(samples):
     result = Backend(samples)
     result.keys += tuple(skyui_navigation.SCANCODES.values())
     return result
 
 
-def pinned_backend(samples):
+def pinned_backend(samples, sha256=MOVIE_SHA256):
     for raw in samples:
-        raw.setdefault('assetIdentity', movie_sample()['assetIdentity'])
+        raw.setdefault('assetIdentity', dict(movie_sample()['assetIdentity'], sha256=sha256))
     game = backend(samples)
-    game.state['configuration'] = {'inventory_movie': {'sha256': MOVIE_SHA256}}
+    game.state['configuration'] = {'inventory_movie': {'sha256': sha256}}
     return game
 
 
@@ -89,6 +106,75 @@ class SkyUiNavigationTests(unittest.TestCase):
                         sky_sample(3, first_visible=1), sky_sample(4, first_visible=1)])
         self.perform(game, dict(NAVIGATE, maxInputs=1))
         self.assertEqual([pulse['key'] for pulse in game.dispatched()], [208])
+
+    def test_proven_keyboard_route_selects_the_actual_row_after_a_fresh_read(self):
+        game = pinned_backend([routed_sky_sample(1, selected=None, first_visible=1),
+                               routed_sky_sample(2, selected=None, first_visible=1),
+                               routed_sky_sample(3, first_visible=1), routed_sky_sample(4, first_visible=1)],
+                              skyui_navigation.CLIK_MOVIE_SHA256)
+        result = self.perform(game, dict(NAVIGATE, maxInputs=1))
+        self.assertEqual([pulse['key'] for pulse in game.dispatched()], [208])
+        witness = result['inputSteps'][0]['beforeDispatchObservation']
+        self.assertEqual(witness['menu']['sampleId'], 2)
+        self.assertEqual(witness['providerObservation']['inventory']['navigationFocus']['admission'],
+                         skyui_navigation.CLIK_ROUTE)
+        self.assertEqual(result['afterObservation']['menu']['selection'], {'status': 'selected', 'formId': APPLE})
+
+    def test_explicit_actual_cache_admission_keeps_the_original_navigation_path(self):
+        frames = [sky_sample(1, selected=None, first_visible=1), sky_sample(2, selected=None, first_visible=1),
+                  sky_sample(3, first_visible=1), sky_sample(4, first_visible=1)]
+        for frame in frames:
+            frame['inventory']['navigationFocus'] = {
+                'schemaVersion': 1, 'keyboardController': 0, 'group': 0, 'groupAfter': 0,
+                'logical': {'compound': 'item_list', 'segmented': 'item_list'},
+                'actual': {'compound': 'item_list', 'segmented': 'item_list'},
+                'admission': 'actual-cache',
+            }
+        game = backend(frames)
+        result = self.perform(game, dict(NAVIGATE, maxInputs=1))
+        self.assertEqual([pulse['key'] for pulse in game.dispatched()], [208])
+        self.assertEqual(result['afterObservation']['menu']['selection']['formId'], APPLE)
+
+    def test_missing_keyboard_route_marker_cannot_downgrade_an_alternate_claim(self):
+        frames = [routed_sky_sample(1, selected=None, first_visible=1),
+                  routed_sky_sample(2, selected=None, first_visible=1),
+                  routed_sky_sample(3, first_visible=1), routed_sky_sample(4, first_visible=1)]
+        for frame in frames:
+            del frame['inventory']['navigation']['focusRoute']
+            frame['inventory']['navigationFocus']['keyboardRoute']['registeredHandler'] = False
+        game = pinned_backend(frames, skyui_navigation.CLIK_MOVIE_SHA256)
+        with self.assertRaises(ValueError):
+            self.perform(game)
+        self.assertEqual(game.state['seInventoryActions'], {})
+        self.assertEqual(game.dispatched(), [])
+
+    def test_unproven_keyboard_route_refuses_initial_and_predispatch_reads(self):
+        mutations = {
+            'changed focus group': lambda proof: proof.update(groupAfter=3),
+            'out of range group': lambda proof: proof.update(group=16, groupAfter=16),
+            'unreadable actual entry': lambda proof: proof['actual'].update(compound='unreadable_group'),
+            'competing actual focus': lambda proof: proof['actual'].update(segmented='different_object'),
+            'unregistered handler': lambda proof: proof['keyboardRoute'].update(registeredHandler=False),
+            'missing item path': lambda proof: proof['keyboardRoute'].pop('itemPath'),
+            'changed imported movie': lambda proof: proof['routeAssets'].update({'Interface/skyui/ItemCard.swf': 'a' * 64}),
+        }
+        for property_name, mutate in mutations.items():
+            for index in (0, 1):
+                with self.subTest(property_name=property_name, read=index + 1):
+                    frames = [routed_sky_sample(1, selected=None, first_visible=1),
+                              routed_sky_sample(2, selected=None, first_visible=1)]
+                    mutate(frames[index]['inventory']['navigationFocus'])
+                    game = pinned_backend(frames, skyui_navigation.CLIK_MOVIE_SHA256)
+                    with self.assertRaisesRegex(ValueError, 'Exact pinned SkyUI keyboard route'):
+                        self.perform(game)
+                    self.assertEqual(game.dispatched(), [])
+
+    def test_alternate_route_requires_the_approved_pinned_base_movie(self):
+        for game in (backend([routed_sky_sample(1)]), pinned_backend([routed_sky_sample(1)])):
+            with self.subTest(configuration=game.state.get('configuration')):
+                with self.assertRaisesRegex(ValueError, 'Exact pinned SkyUI keyboard route'):
+                    self.perform(game)
+                self.assertEqual(game.dispatched(), [])
 
     def test_transient_focus_refreshes_read_only_then_requires_exact_adjacent_selection(self):
         raw = sky_sample(1, unavailable='focus_unavailable')
