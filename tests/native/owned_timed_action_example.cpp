@@ -368,6 +368,7 @@ private:
 };
 
 struct NativeTimedPolicy : ExampleTiming {
+    static std::uint32_t ObserveVRInitialCell() { return 0x0601A5C6; }
     static inline GamePulse* action = nullptr;
     static inline TransitionGate* firstNotification = nullptr;
     static inline TransitionGate* secondNotification = nullptr;
@@ -417,6 +418,33 @@ bool TestWrite(const ActorIdentity& target, float alpha)
     nativeAlpha = alpha;
     nativeWrites.push_back(alpha);
     return true;
+}
+
+void CheckReadOnlyInitialWorld()
+{
+    using Message = SKSE::MessagingInterface;
+    TaskPipe pipe;
+    TestProvider reader(pipe.Interface(), true);
+    testProvider = &reader;
+    GamePulse action(TestTaskThread, TestActiveWorld, {TestIdentify, TestRead, TestWrite});
+    NativeTimedPolicy::action = &action;
+    action.Initialize(pipe.Interface());
+    Message::Message data{"SKSE", Message::kDataLoaded, 0, nullptr};
+    reader.OnMessage(&data);
+    Require(pipe.Call([] { return TestTaskThread(); }), "VR initial capability has a proved task thread");
+
+    const auto caps = reader.HandleRequest(
+        R"({"kind":"autotest_example_timing","action":"capabilities","timeoutMs":1000})");
+    Require(caps["ok"] == true && caps["lifecycleEpoch"] == 1 && caps.contains("initialWorld"),
+            "timed provider can declare its read interface in the first VR world");
+    Require(!action.Accept(exampleActor.reference, nonce) && nativeWrites.empty(),
+            "initial observation confers no timed write authority");
+
+    Message::Message loaded{"SKSE", Message::kPostLoadGame, 0, reinterpret_cast<void*>(1)};
+    reader.OnMessage(&loaded);
+    const auto after = reader.HandleRequest(R"({"kind":"autotest_example_timing","action":"capabilities"})");
+    Require(after["lifecycleEpoch"] == 2 && !after.contains("initialWorld"),
+            "only the genuine SKSE activation replaces the read-only seed");
 }
 
 void CheckNativeAdapterQueue()
@@ -583,6 +611,7 @@ int main()
         CheckActorReplacementAndExternalWrite();
         CheckWorldTransition();
         CheckUnverifiedNativeWrite();
+        CheckReadOnlyInitialWorld();
         CheckNativeAdapterQueue();
         std::cout << "Passed six native pulse groups, including public inspect and overlapping world transitions.\n";
         return 0;

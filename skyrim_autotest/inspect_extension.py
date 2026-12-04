@@ -16,6 +16,8 @@ _PATH = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(?:\.(?:[A-Za-z_][A-Za-z0-9_]*|0|[1-9
 _SHA256 = re.compile(r'[a-f0-9]{64}\Z')
 _NONCE_PATTERN = '^[0-9a-f]{32}$'
 _OWNED_V2 = 'owned-snapshot-v2'
+_VR_INITIAL_PROVIDERS = frozenset({'autotest_example_player', 'autotest_example_timing'})
+_VR_INITIAL_BASIS = 'loaded_player3d_attached_cell_no_startup_menu'
 _PATTERNS = {'^0x[0-9a-fA-F]{1,8}$', _NONCE_PATTERN}
 _ROUTING = {'kind', 'action', 'timeoutMs'}
 _TYPES = RESULT_TYPES - {value for value in RESULT_TYPES if value.endswith('[]')}
@@ -233,12 +235,22 @@ def require_registration(registry, provider, input_schema):
 def admit(backend, export, game, registry, requests, *, required_capabilities=None):
     require_registration(registry, export['provider'], export['inputSchema'])
     image = _module(backend, game, export['providerModule'])
-    capabilities = backend.call('inspect', {'kind': export['provider'], 'action': 'capabilities'})
+    state = backend.s.state
+    generation = state.get('ownedWorldGeneration')
+    request = {'kind': export['provider'], 'action': 'capabilities'}
+    if (_supports_initial_vr(export) and current_transition_key(state) == 'initialWorldTransition'
+            and _initial_vr_cell(state, game, generation) is not None):
+        request['timeoutMs'] = 1500
+    capabilities = backend.call('inspect', request)
     token, epoch = require_capabilities(export, capabilities, game, requests)
     if _module(backend, game, export['providerModule']) != image:
         raise ValueError('Inspect provider module changed during capabilities')
     admission = {'module': image, 'session': token, 'epoch': epoch,
                  'inputSchemaSha256': digest(export['inputSchema'])}
+    if 'initialWorld' in capabilities:
+        if current_transition_key(state) == 'ownedLoadTransition':
+            raise ValueError('Initial VR observation cannot establish a loaded save')
+        admission['initialWorld'] = require_initial_vr_evidence(state, export, game, generation, epoch, capabilities)
     if required_capabilities:
         if not all(json_equal(capabilities.get(key), value) for key, value in required_capabilities.items()):
             raise ValueError('Inspect provider lacks its required capability values')
@@ -417,6 +429,65 @@ def _probe_cell_origin(state, transition, game, generation):
     return origin
 
 
+def _supports_initial_vr(export):
+    return export['responseContract'] == _OWNED_V2 and export['provider'] in _VR_INITIAL_PROVIDERS
+
+
+def _initial_vr_cell(state, game, generation):
+    from .owned_saves import lifecycle
+    from .readiness_state import gameplay_ready
+
+    origin = state.get('initialWorldTransition', {})
+    if (state.get('gameEdition') != 'vr' or not state.get('testProfile')
+            or not _bounded(generation, 1) or type(origin) is not dict
+            or origin.get('mode') != 'new-game' or not json_equal(origin.get('beforeGame'), game)):
+        return None
+    origin_generation = origin.get('worldGeneration')
+    if generation != origin_generation:
+        probe = state.get('probeFixtureTransition', {})
+        if (generation <= 1 or not _completed_observer_transition(probe, game, generation)
+                or probe.get('mode') != 'cell'
+                or not json_equal(probe.get('fromWorld'), {
+                    'transitionKey': 'initialWorldTransition', 'worldGeneration': origin_generation,
+                    'cursor': probe.get('cursorBefore')})):
+            return None
+        try:
+            _probe_cell_origin(state, probe, game, generation)
+        except ValueError:
+            return None
+    if (not _bounded(origin_generation, 1) or not _completed_observer_transition(origin, game, origin_generation)
+            or not gameplay_ready(origin.get('scene'), origin.get('menus'))):
+        return None
+    events = origin.get('events')
+    start, head = origin.get('cursorBefore'), origin.get('cursor')
+    if (type(events) is not list or not _bounded(start) or not _bounded(head, start)
+            or len(events) > head - start
+            or any(type(row) is not dict or not json_equal(row.get('seq'), start + i)
+                   or lifecycle(row) in ('preLoadGame', 'postLoadGame', 'newGame')
+                   for i, row in enumerate(events, 1))):
+        return None
+    scene = origin['scene']['cell']
+    try:
+        cell = _form(scene.get('formId'))
+    except ValueError:
+        return None
+    if not any(row.get('topic') == 'scene.cellLoaded' and type(row.get('data')) is dict
+               and row['data'].get('cell') == scene['editorId'] and json_equal(row['data'].get('formID'), cell)
+               for row in events):
+        return None
+    return cell
+
+
+def require_initial_vr_evidence(state, export, game, generation, epoch, capabilities):
+    """Tie native epoch one to the independent owned startup (or its load-free transfer)."""
+    cell = _initial_vr_cell(state, game, generation) if _supports_initial_vr(export) else None
+    witness = capabilities.get('initialWorld')
+    if (epoch != 1 or cell is None
+            or not json_equal(witness, {'basis': _VR_INITIAL_BASIS, 'cellFormId': cell})):
+        raise ValueError('Initial VR observation does not match the owned first gameplay world')
+    return witness
+
+
 def _latest_observer_lifecycle(transition):
     return max((row for row in [*transition.get('events', []), *transition.get('observerLifecycleEvents', [])]
                 if row.get('topic') == 'world_observer.lifecycle' and _bounded(row.get('seq'), 1)),
@@ -493,6 +564,8 @@ def snapshot_cursor(export, request, raw, game, world_generation, admission, non
             raise ValueError('World Observer snapshot lacks phase, world epoch or units')
         _observer_rows(request, raw, witnesses or {})
     else:
+        if not json_equal(raw.get('initialWorld'), admission.get('initialWorld')):
+            raise ValueError('Inspect snapshot initial world source changed after admission')
         sample = raw.get('sample')
         if (raw.get('available') is not True or type(sample) is not dict or
                 sample.get('phase') != 'skse_main_thread_task' or

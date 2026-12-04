@@ -214,6 +214,9 @@ def _admit(admission_rows, export, state, world, before_line, required_capabilit
     qualification_modules.require_image(image_pin['basename'].casefold(), image_pin['sha256'], image)
     expected = {'module': image, 'session': session, 'epoch': epoch,
                 'inputSchemaSha256': digest(export['inputSchema'])}
+    if 'initialWorld' in capabilities:
+        expected['initialWorld'] = inspect_extension.require_initial_vr_evidence(
+            state, export, game, world['worldGeneration'], epoch, capabilities)
     if required_capabilities:
         _require(all(json_equal(capabilities.get(key), value) for key, value in required_capabilities.items()),
                  'Original effect provider lacks the required timing capability')

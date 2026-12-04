@@ -62,6 +62,96 @@ struct SyntheticPlayer : ExamplePlayer {
     }
 };
 
+struct SyntheticInitialVR : SyntheticPlayer {
+    static inline std::uint32_t cell = 0;
+    static inline unsigned observations = 0;
+    static inline std::function<void()> beforeReturn;
+
+    static std::uint32_t ObserveVRInitialCell()
+    {
+        ++observations;
+        if (beforeReturn) {
+            beforeReturn();
+        }
+        return cell;
+    }
+};
+
+void CheckInitialVR(const SKSE::TaskInterface* queue)
+{
+    using VRProvider = autotest::observation::Provider<SyntheticInitialVR>;
+    constexpr auto requested =
+        R"({"kind":"autotest_example_player","action":"capabilities","timeoutMs":1000})";
+    constexpr auto shortRequest =
+        R"({"kind":"autotest_example_player","action":"capabilities","timeoutMs":100})";
+    const auto registerTask = [&](auto& provider) {
+        auto queued = NextTask();
+        OnEvent(provider, Message::kDataLoaded);
+        Require(queued.wait_for(2s) == std::future_status::ready, "started a deferred affinity proof");
+        Run(queued.get());
+    };
+    const auto scheduled = [&](auto& provider, const char* packet, auto consume) {
+        auto next = NextTask();
+        auto result = std::async(std::launch::async, [&] { return provider.HandleRequest(packet); });
+        Require(next.wait_for(2s) == std::future_status::ready, "initial read queued one task");
+        consume(next.get());
+        return result.get();
+    };
+    VRProvider reader(queue, true);
+    registerTask(reader);
+    auto plain = reader.HandleRequest(capabilities);
+    Require(plain["lifecycleEpoch"] == 0 && plain["error"] == "world_unavailable" &&
+            SyntheticInitialVR::observations == 0, "plain discovery cannot activate the cold world");
+    Require(scheduled(reader, requested, Run)["error"] == "world_unavailable",
+            "unsettled engine observation keeps native epoch zero");
+
+    SyntheticInitialVR::cell = 0x0601A5C6;
+    Require(scheduled(reader, requested, [](Delegate* pending) {
+                std::async(std::launch::async, Run, pending).get();
+            })["error"] == "wrong_task_thread" && SyntheticInitialVR::observations == 1,
+            "cold observation cannot read from a worker");
+
+    auto next = NextTask();
+    auto expired = std::async(std::launch::async, [&] { return reader.HandleRequest(shortRequest); });
+    Require(next.wait_for(2s) == std::future_status::ready, "timed cold task was queued");
+    auto* lateTask = next.get();
+    Require(expired.get()["error"] == "snapshot_deadline_elapsed", "bounded cold task wait");
+    Run(lateTask);
+    Require(SyntheticInitialVR::observations == 1, "an expired callback cannot read or seed");
+
+    const auto cold = scheduled(reader, requested, Run);
+    Require(cold["initialWorld"]["cellFormId"] == SyntheticInitialVR::cell && cold["lifecycleEpoch"] == 1 &&
+            cold["ok"] == true && reader.HasActiveWorld(1), "native ready observation publishes one read-only epoch");
+    Require(reader.HandleRequest(requested) == cold && SyntheticInitialVR::observations == 2,
+            "a repeated capability returns the same seed with no new observation");
+    const auto actualRead = scheduled(reader, longerSnapshot, Run);
+    Require(actualRead["initialWorld"] == cold["initialWorld"] && actualRead["sample"]["lifecycleEpoch"] == 1,
+            "a nonce-bound sample retains the initial provenance");
+    SyntheticPlayer::sampleCount = 0;
+
+    OnEvent(reader, Message::kPreLoadGame);
+    OnEvent(reader, Message::kPostLoadGame);
+    Require(reader.HandleRequest(requested)["error"] == "world_unavailable",
+            "a failed load cannot reopen the initial path");
+    OnEvent(reader, Message::kPostLoadGame, true);
+    const auto loaded = reader.HandleRequest(requested);
+    Require(loaded["lifecycleEpoch"] == 4 && !loaded.contains("initialWorld"),
+            "successful native load replaces the initial provenance");
+
+    VRProvider racing(queue, true);
+    registerTask(racing);
+    SyntheticInitialVR::beforeReturn = [&] { OnEvent(racing, Message::kPreLoadGame); };
+    const auto refused = scheduled(racing, requested, Run);
+    SyntheticInitialVR::beforeReturn = {};
+    Require(refused["error"] == "world_changed_after_snapshot" && !racing.HasActiveWorld(1) &&
+            !refused.contains("initialWorld"), "a native notification crossing the observation wins publication");
+
+    VRProvider legacy(queue);
+    registerTask(legacy);
+    Require(legacy.HandleRequest(requested)["error"] == "world_unavailable",
+            "ordinary SE or legacy dispatch cannot opt in");
+}
+
 void TestDispatchBoundaries()
 {
     const SKSE::Impl::SKSETaskInterface inlineProxy{SKSE::TaskInterface::kVersion, QueueInline, nullptr};
@@ -119,6 +209,7 @@ int main()
         const SKSE::Impl::SKSETaskInterface proxy{SKSE::TaskInterface::kVersion, Queue, nullptr};
         auto* queue = reinterpret_cast<const SKSE::TaskInterface*>(&proxy);
         TestDispatchBoundaries();
+        CheckInitialVR(queue);
         ExampleProvider reader(queue);
         auto queued = NextTask();
         OnEvent(reader, Message::kDataLoaded);

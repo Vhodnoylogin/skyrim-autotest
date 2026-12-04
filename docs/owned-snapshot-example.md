@@ -7,8 +7,14 @@ the inspect route. This plugin owns its read-only payload, including the
 player FormID, loaded 3D status and world position in Skyrim engine units.
 It takes the snapshot through a bounded `SKSE::GetTaskInterface()->AddTask`
 call, then returns the request nonce with the data copied on the game thread.
-It reports unavailable before New Game, during a save load and after a failed
-load. Keep your own provider kind distinct from existing registrations.
+It reports unavailable until its native world is active. On the exact
+Skyrim VR 1.4.15.0 and SKSEVR 1.4.15.1 interface, Autotest may request a
+bounded initial observation using the existing capabilities timeout. This
+requires verified owned New Game readiness, and the native task rechecks the
+loaded player, attached parent cell and unblocked interface. The read-only
+initial epoch carries its cell and observation basis. It cannot authorize
+timed writes or re-arm after a real load notification. Keep your own provider
+kind distinct from existing registrations.
 The [reused header](../native/observation/OwnedSnapshotProvider.h) keeps the
 bounded task, nonce and native lifecycle checks with the provider. The small
 example supplies just the readout policy used by those checks.
@@ -40,7 +46,7 @@ if (Test-Path "$sdk/lib/commonlibsse-ng/lib/commonlibsse-ng.lib") { throw 'Use t
 foreach ($dir in @('native/examples', 'native/observation', 'tests/native')) {
     New-Item -ItemType Directory -Path "$build/$dir" | Out-Null
 }
-foreach ($file in @('native/examples/OwnedSnapshotExample.cpp', 'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h', 'tests/native/owned_snapshot_example.cpp')) {
+foreach ($file in @('native/examples/OwnedSnapshotExample.cpp', 'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h', 'native/observation/VRInitialWorld.h', 'tests/native/owned_snapshot_example.cpp')) {
     Copy-Item -LiteralPath "$autotest/$file" -Destination "$build/$file"
 }
 Copy-Item -LiteralPath "$autotest/tools/native/owned_snapshot_example.xmake.lua" -Destination "$build/xmake.lua"

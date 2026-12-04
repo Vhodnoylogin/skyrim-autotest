@@ -1,5 +1,6 @@
 // A separate SKSE consumer of the public DevBench extension interface.
 #include "../observation/OwnedSnapshotProvider.h"
+#include "../observation/VRInitialWorld.h"
 
 #include <cmath>
 
@@ -15,7 +16,7 @@ SKSEPluginInfo(
 namespace {
 using autotest::observation::Json;
 
-struct ExamplePlayer {
+struct ExamplePlayer : autotest::observation::VRInitialWorld {
     static constexpr auto kind = "autotest_example_player";
     static constexpr auto version = "1.0.0";
     static constexpr auto descriptor = R"json({

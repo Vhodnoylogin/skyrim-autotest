@@ -46,7 +46,7 @@ class OwnedSnapshotV2Tests(unittest.TestCase):
             reply.update(schemaVersion=2, contract=V2)
         return reply
 
-    def admit(self, capabilities=None):
+    def admit(self, capabilities=None, *, request_initial=False):
         inspect_extension.validate_export(self.export)
         inspect_extension.validate_request(self.export, {}, 'se', 5)
         self.backend.call.side_effect = None
@@ -55,7 +55,10 @@ class OwnedSnapshotV2Tests(unittest.TestCase):
         registry = {'extensions': [{'kind': self.export['provider'], 'descriptor': {
             'readOnly': True, 'inputSchema': deepcopy(self.export['inputSchema'])}}]}
         result = inspect_extension.admit(self.backend, self.export, GAME, registry, [{}])
-        self.backend.call.assert_called_with('inspect', {'kind': self.export['provider'], 'action': 'capabilities'})
+        wire = {'kind': self.export['provider'], 'action': 'capabilities'}
+        if request_initial:
+            wire['timeoutMs'] = 1500
+        self.backend.call.assert_called_with('inspect', wire)
         return result
 
     def reply(self, sequence=1, **correlation):
@@ -68,6 +71,87 @@ class OwnedSnapshotV2Tests(unittest.TestCase):
         raw, cursor = inspect_extension.snapshot(self.backend, self.export, {}, GAME, world_generation, admission)
         self.state.setdefault('testExtensionReadCursors', {})[self.export['provider']] = cursor
         return raw
+
+    def vr_origin(self, provider='autotest_example_player'):
+        self.export['provider'] = provider
+        self.export['inputSchema']['properties']['kind']['const'] = provider
+        cell = '0x0601A5C6'
+        self.state.update(gameEdition='vr', testProfile='synthetic-owned', ownedWorldGeneration=5,
+                          initialWorldTransition={
+                              'mode': 'new-game', 'completed': True, 'beforeGame': GAME, 'afterGame': GAME,
+                              'worldGeneration': 5, 'cursorBefore': 10, 'cursor': 11,
+                              'events': [{'seq': 11, 'topic': 'scene.cellLoaded',
+                                          'data': {'cell': 'RealmLorkhan', 'formID': int(cell, 16)}}],
+                              'scene': {'cell': {'formId': cell, 'editorId': 'RealmLorkhan'}, 'playerLoaded': True},
+                              'menus': {'openMenus': ['HUD Menu'], 'menuObservationContract': 'official-menu-blockedBy',
+                                        'messageBoxOpen': False},
+                          })
+        return {'basis': 'loaded_player3d_attached_cell_no_startup_menu', 'cellFormId': int(cell, 16)}
+
+    def test_vr_initial_capability_and_sample_bind_native_and_executor_independently(self):
+        initial = self.vr_origin()
+        capabilities = dict(self.envelope(), actions=['snapshot'], lifecycleEpoch=1, initialWorld=initial)
+        admitted = self.admit(capabilities, request_initial=True)
+        self.assertEqual(admitted['initialWorld'], initial)
+        def reply(wire, *, with_seed=True):
+            value = self.reply(requestNonce=wire['requestNonce'])
+            value['lifecycleEpoch'] = value['sample']['lifecycleEpoch'] = 1
+            if with_seed:
+                value['initialWorld'] = initial
+            return value
+        with self.assertRaisesRegex(ValueError, 'initial world source'):
+            self.observe(admitted, lambda wire: reply(wire, with_seed=False), world_generation=5)
+        result = self.observe(admitted, reply, world_generation=5)
+        self.assertEqual(result['initialWorld'], initial)
+        cursor = self.state['testExtensionReadCursors'][self.export['provider']]
+        self.assertEqual((cursor['worldGeneration'], cursor['epoch']), (5, 1))
+
+    def test_native_initial_seed_rejects_wrong_cell_epoch_and_later_load(self):
+        initial = self.vr_origin('autotest_example_timing')
+        capabilities = dict(self.envelope(), actions=['snapshot'], lifecycleEpoch=1, initialWorld=initial)
+        for change in ({'initialWorld': {**initial, 'cellFormId': 5}}, {'lifecycleEpoch': 2}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'owned first gameplay world'):
+                self.admit({**capabilities, **change})
+        self.state['ownedLoadTransition'] = {'completed': True}
+        with self.assertRaisesRegex(ValueError, 'cannot establish a loaded save'):
+            self.admit(capabilities)
+        self.assertNotIn('timeoutMs', self.backend.call.call_args.args[1])
+
+    def test_vr_initial_opt_in_requires_same_game_load_free_readiness(self):
+        initial = self.vr_origin()
+        source = self.state['initialWorldTransition']
+        cases = (
+            {'beforeGame': dict(GAME, birth=999)},
+            {'mode': 'fixture'},
+            {'events': [*source['events'], {'seq': 12, 'topic': 'lifecycle', 'data': {'event': 'preLoadGame'}}],
+             'cursor': 12},
+            {'menus': {'messageBoxOpen': True}},
+            {'events': []},
+        )
+        for change in cases:
+            with self.subTest(change=change):
+                self.state['initialWorldTransition'] = {**source, **change}
+                self.admit()
+                with self.assertRaisesRegex(ValueError, 'owned first gameplay world'):
+                    self.admit(dict(self.envelope(), lifecycleEpoch=1, actions=['snapshot'], initialWorld=initial))
+
+    def test_vr_probe_can_retain_only_the_original_native_seed(self):
+        initial = self.vr_origin()
+        self.state['ownedWorldGeneration'] = 6
+        source = self.state['initialWorldTransition']
+        transition = {
+            **source, 'worldGeneration': 6, 'mode': 'cell', 'cursorBefore': 11, 'cursor': 12,
+            'fromWorld': {'transitionKey': 'initialWorldTransition', 'worldGeneration': 5, 'cursor': 11},
+            'cellRequest': {'cell': 'QASmoke', 'cursorBefore': 11},
+            'events': [{'seq': 12, 'topic': 'scene.cellLoaded', 'data': {'cell': 'QASmoke', 'formID': 0x32AE7}}],
+            'scene': {'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}, 'playerLoaded': True},
+        }
+        self.state['probeFixtureTransition'] = transition
+        wire = dict(self.envelope(), lifecycleEpoch=1, actions=['snapshot'], initialWorld=initial)
+        self.assertEqual(self.admit(wire)['initialWorld'], initial)
+        transition['fromWorld'] = dict(transition['fromWorld'], worldGeneration=4)
+        with self.assertRaisesRegex(ValueError, 'owned first gameplay world'):
+            self.admit(wire)
 
     def test_valid_first_sample_echoes_the_exact_executor_nonce(self):
         def reply(wire):

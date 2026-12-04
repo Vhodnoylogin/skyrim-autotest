@@ -33,8 +33,13 @@ class Provider {
         { Policy::ParseTarget(field) } -> std::same_as<std::uint32_t>;
     };
 
+    static constexpr bool hasVRInitialObservation = requires {
+        { Policy::ObserveVRInitialCell() } -> std::same_as<std::uint32_t>;
+    };
+
 public:
-    explicit Provider(const SKSE::TaskInterface* tasks = nullptr) : tasks_(tasks) {}
+    explicit Provider(const SKSE::TaskInterface* tasks = nullptr, bool allowInitialVR = false) :
+        tasks_(tasks), allowInitialVR_(allowInitialVR && hasVRInitialObservation) {}
 
     bool TaskThreadReady() const noexcept { return taskThread_.Ready(); }
     bool IsTaskThread() const noexcept { return taskThread_.IsCurrent(); }
@@ -47,6 +52,11 @@ public:
 
     bool Initialize(const SKSE::LoadInterface* load)
     {
+        if constexpr (hasVRInitialObservation) {
+            const REL::Version vrLoader{1, 4, 15, 1};
+            allowInitialVR_ = load && !load->IsEditor() && load->RuntimeVersion() == vrLoader &&
+                              REL::Module::IsVR() && REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
+        }
         SKSE::Init(load);
         tasks_ = SKSE::GetTaskInterface();
         return tasks_ != nullptr;
@@ -111,18 +121,11 @@ public:
         const auto action = input.at("action").get<std::string>();
         if (action == "capabilities" && !input.contains("requestNonce") && !input.contains("targetFormId") &&
             !input.contains("operationNonce")) {
-            if ((world & active) == 0) {
-                return Failure(world, "world_unavailable");
+            // Supplying a native budget opts into the bounded initial observation.
+            if (world == 0 && allowInitialVR_ && input.contains("timeoutMs")) {
+                return Dispatch(world, std::chrono::milliseconds(timeoutMs), {}, 0, {}, true);
             }
-            if (!TaskThreadReady()) {
-                return Failure(world, "task_thread_unavailable");
-            }
-            auto reply = Envelope(world);
-            reply["actions"] = Json::array({"capabilities", "snapshot"});
-            if (const auto latest = world_.load(); latest != world) {
-                return Failure(latest, "world_unavailable");
-            }
-            return reply;
+            return Capabilities(world);
         }
         const auto nonce = input.value("requestNonce", Json());
         if (action != "snapshot" || !nonce.is_string() || !ValidNonce(nonce.get_ref<const std::string&>())) {
@@ -144,12 +147,14 @@ public:
                 operationNonce = op->get<std::string>();
             }
         }
-        return Snapshot(world, std::chrono::milliseconds(timeoutMs), nonce.get<std::string>(), target,
-                        std::move(operationNonce));
+        return Dispatch(world, std::chrono::milliseconds(timeoutMs), nonce.get<std::string>(), target,
+                        std::move(operationNonce), false);
     }
 
 private:
     static constexpr std::uint64_t active = 1;
+    static constexpr std::uint64_t initialPending = 2;
+    static constexpr std::uint64_t initialActive = initialPending | active;
 
     struct Request {
         std::promise<Json> response;
@@ -158,6 +163,8 @@ private:
         std::string nonce;
         std::uint32_t target = 0;
         std::string operationNonce;
+        bool initial;
+        std::uint64_t observedWorld;
     };
 
     static bool ValidNonce(std::string_view value)
@@ -165,7 +172,7 @@ private:
         return value.size() == 32 && value.find_first_not_of("0123456789abcdef") == std::string_view::npos;
     }
 
-    static Json Envelope(std::uint64_t world)
+    Json Envelope(std::uint64_t world) const
     {
         FILETIME creation{}, exit{}, kernel{}, user{};
         const bool identified = GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user) != FALSE;
@@ -177,11 +184,15 @@ private:
                 {"identityAvailable", identified}, {"pid", GetCurrentProcessId()}, {"createdFileTime100ns", birth}
             }}
         };
+        const auto cell = initialCell_.load();
+        if (world == initialActive && cell != 0) {
+            reply["initialWorld"] = {{"basis", "loaded_player3d_attached_cell_no_startup_menu"}, {"cellFormId", cell}};
+        }
         Policy::Describe(reply);
         return reply;
     }
 
-    static Json Failure(std::uint64_t world, const char* reason)
+    Json Failure(std::uint64_t world, const char* reason) const
     {
         auto reply = Envelope(world);
         reply["ok"] = false;
@@ -190,7 +201,53 @@ private:
         return reply;
     }
 
-    Json Observe(const Request& request)
+    Json Capabilities(std::uint64_t world) const
+    {
+        if ((world & active) == 0) {
+            return Failure(world, "world_unavailable");
+        }
+        if (!TaskThreadReady()) {
+            return Failure(world, "task_thread_unavailable");
+        }
+        auto reply = Envelope(world);
+        reply["actions"] = Json::array({"capabilities", "snapshot"});
+        if (const auto latest = world_.load(); latest != world) {
+            return Failure(latest, "world_unavailable");
+        }
+        return reply;
+    }
+
+    Json ObserveInitialVR(Request& request)
+    {
+        if constexpr (hasVRInitialObservation) {
+            const auto cell = Policy::ObserveVRInitialCell();
+            if (cell == 0) {
+                return Failure(world_.load(), "world_unavailable");
+            }
+            if (Clock::now() >= request.deadline) {
+                return Failure(world_.load(), "snapshot_deadline_elapsed");
+            }
+            std::uint64_t pristine = 0;
+            if (!world_.compare_exchange_strong(pristine, initialPending)) {
+                return Failure(pristine, "world_changed_before_snapshot");
+            }
+            // Reserve the first epoch before publishing its witness. An SKSE
+            // notification can supersede this epoch even during publication.
+            initialCell_.store(cell);
+            auto reservation = initialPending;
+            if (Clock::now() >= request.deadline) {
+                return Failure(world_.load(), "snapshot_deadline_elapsed");
+            }
+            if (world_.compare_exchange_strong(reservation, initialActive)) {
+                request.observedWorld = initialActive;
+                return Capabilities(initialActive);
+            }
+            return Failure(reservation, "world_changed_before_snapshot");
+        }
+        return Failure(world_.load(), "world_unavailable");
+    }
+
+    Json Observe(Request& request)
     {
         const auto world = world_.load();
         if (!IsTaskThread()) {
@@ -199,8 +256,11 @@ private:
         if (Clock::now() >= request.deadline) {
             return Failure(world, "snapshot_deadline_elapsed");
         }
-        if (world != request.world || (world & active) == 0) {
+        if (world != request.world || (!request.initial && (world & active) == 0)) {
             return Failure(world, "world_changed_before_snapshot");
+        }
+        if (request.initial) {
+            return ObserveInitialVR(request);
         }
         auto reply = Envelope(world);
         if (reply.at("ok") != true) {
@@ -233,10 +293,10 @@ private:
         return reply;
     }
 
-    Json Snapshot(std::uint64_t world, std::chrono::milliseconds timeout, std::string nonce, std::uint32_t target,
-                  std::string operationNonce)
+    Json Dispatch(std::uint64_t world, std::chrono::milliseconds timeout, std::string nonce, std::uint32_t target,
+                  std::string operationNonce, bool initial)
     {
-        if ((world & active) == 0) {
+        if (!initial && (world & active) == 0) {
             return Failure(world, "world_unavailable");
         }
         if (!tasks_) {
@@ -249,7 +309,7 @@ private:
             return Failure(world, "listener_on_game_thread");
         }
         auto request = std::make_shared<Request>(Request{{}, world, Clock::now() + timeout, std::move(nonce), target,
-                                                        std::move(operationNonce)});
+                                                        std::move(operationNonce), initial, world});
         auto future = request->response.get_future();
         {
             std::scoped_lock lock(pendingMutex_);
@@ -269,7 +329,7 @@ private:
             return Failure(world_.load(), "snapshot_deadline_elapsed");
         }
         const auto latest = world_.load();
-        if (latest != world) {
+        if (latest != request->observedWorld) {
             return Failure(latest, "world_changed_after_snapshot");
         }
         return future.get();
@@ -318,7 +378,9 @@ private:
     const SKSE::TaskInterface* tasks_;
     SKSETaskThread taskThread_;
     bool registered_ = false;
+    bool allowInitialVR_ = false;
     std::atomic<std::uint64_t> world_{0};
+    std::atomic<std::uint32_t> initialCell_{0};
     std::mutex transitionMutex_;
     std::uint64_t sequence_ = 0;
     std::mutex pendingMutex_;

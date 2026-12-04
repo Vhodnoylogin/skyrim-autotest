@@ -1,0 +1,74 @@
+{
+  "base": "21865e566769d00c4ee882d0c0e09f600d412f22",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-first-native-observation-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-first-native-observation-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-vr-first-native-observation-interface",
+        "target_id": "autotest-vr-first-native-observation-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-vr-first-native-observation-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-vr-first-native-observation-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-first-native-observation-20261204",
+  "implementationPaths": [
+    "docs/owned-snapshot-example.md",
+    "native/examples/OwnedSnapshotExample.cpp",
+    "native/examples/OwnedTimedActionExample.cpp",
+    "native/observation/OwnedSnapshotProvider.h",
+    "native/observation/VRInitialWorld.h",
+    "skyrim_autotest/effect_archive.py",
+    "skyrim_autotest/inspect_extension.py",
+    "tests/native/owned_snapshot_example.cpp",
+    "tests/native/owned_timed_action_example.cpp",
+    "tests/test_owned_snapshot_v2.py",
+    "tools/check_distribution.py"
+  ],
+  "obligations": [
+    "autotest-vr-first-native-observation-epoch"
+  ],
+  "planSha256": "2cb9c0ee82a510fc0a6c03d916e8bfebc76f6c17cf3b9289c4eaf82321f1a2e5",
+  "product": "skyrim-autotest",
+  "proofSha256": "d63ff7cf5bcdf5a91b882cbc92afc8f2159e5b15b569dda199fb8a5a6842c795",
+  "requirements": [
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}

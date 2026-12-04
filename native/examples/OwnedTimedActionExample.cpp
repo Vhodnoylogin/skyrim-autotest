@@ -1,5 +1,6 @@
 // A bounded, reversible actor-alpha example for the public test extension ABI.
 #include "../observation/OwnedSnapshotProvider.h"
+#include "../observation/VRInitialWorld.h"
 #include "OwnedTimedActionState.h"
 
 #include <algorithm>
@@ -354,7 +355,7 @@ bool IsTimedTaskThread() noexcept;
 bool HasTimedActiveWorld(std::uint64_t epoch) noexcept;
 GamePulse timedAction(IsTimedTaskThread, HasTimedActiveWorld);
 
-struct ExampleTiming {
+struct ExampleTiming : autotest::observation::VRInitialWorld {
     static constexpr auto kind = "autotest_example_timing";
     static constexpr auto version = "1.0.0";
     static constexpr auto descriptor = R"json({
