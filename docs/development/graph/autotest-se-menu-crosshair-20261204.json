@@ -1,0 +1,67 @@
+{
+  "base": "0ed4d8b9f38b9f99bb21cc4791a839eed8beff10",
+  "features": [
+    "autotest-typed-owned-world-observation",
+    "skyrim-autotest-retained-process-exit"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-menu-crosshair-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-menu-crosshair-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-menu-crosshair-interface",
+        "target_id": "autotest-se-menu-crosshair-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-se-menu-crosshair-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-menu-crosshair-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-retained-process-exit",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-menu-crosshair-20261204",
+  "implementationPaths": [
+    "docs/configuration.md",
+    "skyrim_autotest/menu_crosshair.py",
+    "skyrim_autotest/menu_shutdown.py",
+    "tests/test_menu_shutdown.py"
+  ],
+  "obligations": [
+    "autotest-se-menu-crosshair-admission"
+  ],
+  "planSha256": "2f762813d7ad04ad4103ae7befa076f3ddf7de1332ad1ab40a7a74d08076609c",
+  "product": "skyrim-autotest",
+  "proofSha256": "60c7330476b4202a9c5e5b8e593b7e79d893d71d2a334ec13dca52bb2fef8197",
+  "requirements": [
+    "autotest-attributable-run-results",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

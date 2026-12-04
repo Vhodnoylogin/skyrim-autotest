@@ -20,16 +20,17 @@ def release_crosshair(call, mutate, record, session, remaining):
 
     SKSE2.3.1 keeps g_curCrosshairRef in a static NiPointer. Merely returning to
     Main Menu does not clear it; its CRT destructor can outlive the actor base.
-    No reference is deleted/adopted. One player pitch adjustment is allowed,
-    and the actual SKSE getter must return None twice before world teardown.
+    No reference is deleted or adopted. The actual SKSE getter must return
+    None twice before world teardown.
     """
     from .api_contract import validate_description
 
-    def crosshair():
-        value = call('papyrus', {'action': 'call', 'script': 'Game', 'function': 'GetCurrentCrosshairRef', 'args': []})
-        if (not isinstance(value, dict) or value.get('called') is not True or 'returned' not in value
-                or str(value.get('returnedType')).casefold() not in ('none', 'objectreference')
-                or str(value.get('returnedType')).casefold() == 'none' and value['returned'] is not None):
+    def crosshair(read=call):
+        value = read('papyrus', {'action': 'call', 'script': 'Game', 'function': 'GetCurrentCrosshairRef', 'args': []})
+        declared = value.get('returnedType') if isinstance(value, dict) else None
+        kind = declared.casefold() if type(declared) is str else None
+        if (kind not in ('none', 'objectreference') or value.get('called') is not True or 'returned' not in value
+                or kind == 'none' and value['returned'] is not None):
             raise ValueError('Typed SKSE crosshair-cache read unavailable')
         if value['returned'] is not None:
             from .actor_domain import returned_form
@@ -40,6 +41,15 @@ def release_crosshair(call, mutate, record, session, remaining):
     receipt = {'before': copy.deepcopy(before), 'released': False, 'samples': []}
     record['crosshairRelease'] = receipt
     session.save()
+    if 'se_look' in session.state['configuration']:
+        from .menu_crosshair import NativeRelease
+        native = NativeRelease(session, record, receipt, crosshair, mutate)
+        native.run(before['returned'] is None)
+        receipt.update(released=True, basis='two fresh empty typed SKSE cache observations in the owned camera context')
+        session.save()
+        session.log('menu-exit-crosshair-released', receipt=copy.deepcopy(receipt))
+        return native.verify
+
     if before['returned'] is not None:
         metadata = call('papyrus', {'action': 'describe', 'script': 'ObjectReference'})
         api = validate_description('ObjectReference', metadata, 'memberFunctions',
@@ -143,10 +153,12 @@ def request_and_wait(session, seconds=45):
         def snapshot():
             return startup_ui.snapshot_call(call)
 
-        def mutate(stage, name, args, *, desktop=False):
+        def mutate(stage, name, args, *, desktop=False, action_call=None, guard=None):
             remaining()
             if not exit_observation._alive(session, game, before_request=True):
                 raise RuntimeError('Owned game ended before the next menu exit action')
+            if guard is not None:
+                guard()
             remaining()
             intent = {'game': copy.deepcopy(game), 'requestAttempted': True, 'arguments': copy.deepcopy(args)}
             record[stage] = intent
@@ -154,7 +166,7 @@ def request_and_wait(session, seconds=45):
                 record['requestAttempted'] = True
             session.save()
             session.log('menu-game-exit-intent', stage=stage, intent=copy.deepcopy(intent))
-            answer = call(name, args)
+            answer = (call if action_call is None else action_call)(name, args)
             intent['acknowledgement'] = copy.deepcopy(answer)
             session.save()
             return answer
@@ -178,7 +190,7 @@ def request_and_wait(session, seconds=45):
                 if (api[0].get('native') is not True or str(api[0].get('returnType')).casefold() != 'none'
                         or api[1].get('native') is not True or str(api[1].get('returnType')).casefold() != 'objectreference'):
                     raise ValueError('Native Game.QuitToMainMenu signature unavailable')
-                release_crosshair(call, mutate, record, session, remaining)
+                release_guard = release_crosshair(call, mutate, record, session, remaining)
                 from .runner import request
                 envelope = request(session.state['port'], 'api/events', timeout=min(3, remaining()))
                 cursor = envelope.get('headSeq')
@@ -188,7 +200,7 @@ def request_and_wait(session, seconds=45):
                 record['mainMenuApi'] = api
                 session.save()
                 answer = mutate('mainMenuReturn', 'papyrus', {'action': 'call', 'script': 'Game',
-                    'function': 'QuitToMainMenu', 'args': []})
+                    'function': 'QuitToMainMenu', 'args': []}, guard=release_guard)
                 if (not isinstance(answer, dict) or answer.get('called') is not True
                         or str(answer.get('returnedType')).casefold() != 'none'
                         or 'returned' not in answer or answer['returned'] is not None):
@@ -273,8 +285,9 @@ def request_and_wait(session, seconds=45):
         raise RuntimeError('Original menu exit deadline unavailable; no replay')
     desktop = record.get('desktopQuit', {})
     if record.get('requestAttempted') is not True or desktop.get('requestAttempted') is not True or desktop.get('game') != game:
+        camera_stages = [pulse['stage'] for pulse in record.get('crosshairRelease', {}).get('pulses', [])]
         pending = any(isinstance(record.get(stage), dict) and record[stage].get('requestAttempted') is True
-                      for stage in ('crosshairAim', 'mainMenuReturn', 'quitSelectionSet', 'quitSelection'))
+                      for stage in ('crosshairAim', 'mainMenuReturn', 'quitSelectionSet', 'quitSelection', *camera_stages))
         if not pending:
             return False
     while True:
