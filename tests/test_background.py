@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from skyrim_autotest import runner, native
-from skyrim_autotest.vr_probe import ensure_owned_focus
+from skyrim_autotest.qualification_run import packaged_scenario
+from skyrim_autotest.vr_probe import ensure_owned_focus, unattended_full_cycle
 from skyrim_autotest.scenarios import validate
 
 class BackgroundTests(unittest.TestCase):
@@ -34,6 +35,34 @@ class BackgroundTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError,'did not grant foreground'):
                 ensure_owned_focus(session,{},'startup-confirmation')
             self.assertEqual(focus.call_args.args,(session.state['game'],))
+
+    def test_unattended_full_cycle_requires_exact_scenario_and_boolean_opt_in(self):
+        scenario = packaged_scenario('vr', timed=True)
+        config = {'allow_background_physical_vr': True}
+        self.assertTrue(unattended_full_cycle(config, scenario))
+        self.assertFalse(unattended_full_cycle({}, scenario))
+        self.assertFalse(unattended_full_cycle({'allow_background_physical_vr': 1}, scenario))
+        self.assertFalse(unattended_full_cycle(config, {**scenario, 'keyboardDiagnostics': True}))
+        self.assertFalse(unattended_full_cycle(config, {**scenario, 'allowBackgroundVR': True}))
+
+    def test_unattended_file_driver_never_attempts_window_activation(self):
+        session = self.Session()
+        session.state['id'] = 'vr-observation'
+        observed = {'requested': False, 'focused': False, 'attempts': 0, 'reason': 'observe-only'}
+        with patch.object(native, 'focus_owned', return_value=observed) as focus:
+            result = ensure_owned_focus(session, {}, 'mobility-owned-focus', unattended=True)
+            focus.assert_called_once_with(session.state['game'], activate=False)
+        self.assertEqual(result, observed)
+        self.assertEqual(session.logs[0], ('mobility-owned-focus', {
+            'result': observed, 'focusPolicy': 'background-file-driver', 'runId': session.state['id'],
+            'game': session.state['game'],
+        }))
+        self.assertFalse(session.state.get('focusInputPaused', False))
+        session.state['driverBackend'] = 'none'
+        with patch.object(native, 'focus_owned') as focus:
+            with self.assertRaisesRegex(ValueError, 'physical file-adapter'):
+                ensure_owned_focus(session, {}, 'mobility-owned-focus', unattended=True)
+            focus.assert_not_called()
     def test_optin_logs_attempt_without_treating_foreground_as_input_proof(self):
         session=self.Session()
         focus={'requested':False,'focused':False,'foreground':{'pid':999}}

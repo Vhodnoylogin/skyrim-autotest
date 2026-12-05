@@ -292,3 +292,11 @@ Both-hand movement, exact-reference grip, stable hold, release and world-presenc
 assertions are unchanged. Only their observed outcome can qualify that session;
 background permission, an advancing health frame or frame publication alone is
 not proof. An inactive/paused game must fail its existing response assertions.
+
+For the exact packaged VR full cycle, select background file-driver input with
+`allow_background_physical_vr: true` in the pinned configuration. Keep the
+scenario unchanged. The executor observes the same owned game without
+requesting activation at mobility, startup of the grip fixture, and before the
+grip input. Its archive binds those observations to the game and run and still
+requires the original physical input and world evidence. It reports which of
+the three samples had foreground. Owner handoff follows its own focus policy.

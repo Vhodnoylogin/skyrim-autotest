@@ -163,9 +163,10 @@ file whose content is read immediately before an authenticated request.
 | devbench_runtime_files | Optional discovery file override list; default LOCALAPPDATA/devbench/vr/runtime.json and overwrite/SKSE/Plugins/devbench/runtime.json |
 | controller_start_positions_metres | Optional platform-owned left/right tracking translations, three finite metre values each within [-2,2]; open-hand pose applied once after common gameplay readiness and before subject actions |
 | reuse_test_profile | Optional boolean, default false; candidate lifecycle requiring an already-open idle MO2 with session-bound native Bridge selection; reuse an owned archived profile across compatible runs/series |
-| allow_background_physical_vr | Optional boolean, default false; semantic platform physical actions observe owned focus without requesting it and may proceed in background only with the owned file driver; native gameplay assertions remain mandatory |
+| allow_background_physical_vr | Optional boolean, default false. Semantic platform physical actions and the exact packaged VR full cycle can observe focus without requesting it when using the owned file driver. The full cycle disables keyboard diagnostics and records read-only observations for mobility and both grip checkpoints. Native gameplay assertions remain mandatory. |
 
-Background permission applies only to semantic platform physical checkpoints.
+Background permission applies to semantic platform physical checkpoints and
+the packaged VR full cycle's mobility and grip checks.
 Startup operations that send desktop keyboard/mouse input retain owned foreground
 checks. Identified character creation uses native Papyrus/UI and menu calls without
 requiring desktop foreground, and still verifies confirmation, name readback, actual

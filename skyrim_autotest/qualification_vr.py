@@ -6,7 +6,7 @@ import math
 from pathlib import Path, PureWindowsPath
 import stat
 
-from . import hardware, mobility_probe, vr_control, vr_grip_observation as grip_observer, vr_pickup
+from . import hardware, mobility_probe, vr_control, vr_grip_observation as grip_observer, vr_pickup, vr_probe
 from .reference_state import form
 from .restart_budget import digest
 from .runner import Blocked
@@ -20,6 +20,8 @@ _HIGGS = ('test cell loaded', 'test object has physics mass', 'dynamic test obje
           'controller release causes HIGGS drop', 'released reference remains in the loaded world')
 _PHASES = {'mobility-controller-forward', 'mobility-vanilla-pickup',
            'qualify-vr-grip-observer', 'prove-controller-grab', 'prove-controller-release'}
+_FOCUS_CHECKPOINTS = ('mobility-owned-focus', 'owned-game-focus', 'owned-game-focus-before-grab')
+_FOCUS_PHASES = ('mobility-controller-forward', 'mobility-physical-grab-fixture', 'prove-controller-grab')
 
 
 def _require(value, reason):
@@ -62,9 +64,12 @@ def _tool(row, tool, args):
 def _journal(directory):
     path = directory / 'steps.jsonl'
     size = _regular(path, 512 * 1024**2)
-    result, tracker, phase = {name: [] for name in _PHASES}, [], None
+    result, tracker, focus, phase = {name: [] for name in _PHASES}, [], [], None
+    first_grab_publish = False
     with path.open('rb') as stream:
+        number = 0
         while line := stream.readline(16 * 1024**2 + 1):
+            number += 1
             _require(len(line) <= 16 * 1024**2 and line.endswith(b'\n'),
                      'VR journal contains a partial or oversized row')
             row = json.loads(line)
@@ -72,12 +77,42 @@ def _journal(directory):
                 phase = row.get('name')
                 if phase == 'mobility-vanilla-pickup':
                     _require(not result[phase], 'VR journal repeats the physical pickup phase')
+                if phase in _FOCUS_PHASES:
+                    focus.append((number, phase, row))
             if phase in result:
                 result[phase].append(row)
             if not result['mobility-controller-forward'] and _tool(row, 'input', _INPUT):
                 tracker.append(row)
+            kind = row.get('kind')
+            if kind in _FOCUS_CHECKPOINTS or (kind in ('focus-waiting', 'focus-recovered') and
+                                             row.get('checkpoint') in _FOCUS_CHECKPOINTS):
+                focus.append((number, kind, row))
+            if (not first_grab_publish and phase == 'prove-controller-grab'
+                    and kind == 'driver' and row.get('action') == 'publish'):
+                focus.append((number, 'grab-driver-publish', row))
+                first_grab_publish = True
         _require(stream.tell() == size == path.stat().st_size, 'VR journal changed while reading')
-    return result, tracker
+    return result, tracker, focus
+
+
+def _unattended_focus(state, focus):
+    expected = ('mobility-owned-focus', 'mobility-controller-forward', 'mobility-physical-grab-fixture',
+                'owned-game-focus', 'prove-controller-grab', 'owned-game-focus-before-grab', 'grab-driver-publish')
+    _require(tuple(label for _, label, _ in focus) == expected,
+             'Unattended VR requires one read-only focus observation at each original input phase without activation')
+    observations = {}
+    for number, label, row in focus:
+        if label not in _FOCUS_CHECKPOINTS:
+            continue
+        result = row.get('result', {})
+        _require(row.get('focusPolicy') == 'background-file-driver' and row.get('runId') == state['id']
+                 and _same(row.get('game'), state['game']) and result.get('requested') is False
+                 and type(result.get('attempts')) is int and result['attempts'] == 0
+                 and type(result.get('focused')) is bool
+                 and result.get('reason') in ('observe-only', 'no-owned-visible-window'),
+                 'Unattended VR focus observation lacks read-only evidence for the exact owned game')
+        observations[label] = {'line': number, 'focused': result['focused']}
+    return {'policy': 'background-file-driver', 'observations': observations}
 
 
 def _checks(state, physical_grab):
@@ -478,7 +513,7 @@ def verify(directory, state, scenario, *, modules=None):
         physical_grab = scenario.get('physicalGrab') is True
         world, cell = _world(state)
         checks = _checks(state, physical_grab)
-        journal, tracker = _journal(directory)
+        journal, tracker, focus = _journal(directory)
         tracking = _tracking(checks, tracker)
         pickup_check = checks['vanilla physical inventory pickup']
         direct = scenario.get('pickupBindingMode') == 'direct-vive-primary'
@@ -493,6 +528,8 @@ def verify(directory, state, scenario, *, modules=None):
         if qualification_vr_continuation.selected(state, scenario):
             result['gripContinuation'] = qualification_vr_continuation.verify(
                 directory, state, result['higgs']['reference'])
+        if vr_probe.unattended_full_cycle(state.get('configuration', {}), scenario):
+            result['focus'] = _unattended_focus(state, focus)
         return result
     except (AssertionError, Blocked, KeyError, TypeError, IndexError, OverflowError) as error:
         raise ValueError('Invalid VR physical qualification evidence: ' + str(error)) from error

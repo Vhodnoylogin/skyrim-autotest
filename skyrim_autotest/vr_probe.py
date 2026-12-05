@@ -304,7 +304,7 @@ def require_probe_world(session, scenario):
     return current['scene']
 
 
-def execute(session, scenario, *, retire_before_continuation=False):
+def execute(session, scenario, *, retire_before_continuation=False, unattended=False):
     scene = require_probe_world(session, scenario)
     session.state['checks'].append({'name': 'test cell loaded', 'result': 'passed', 'observation': scene})
     session.save()
@@ -317,7 +317,7 @@ def execute(session, scenario, *, retire_before_continuation=False):
 
     from .vr_control import Control
     controller = Control(session) if session.state.get('inputBackend') == 'driver' else None
-    ensure_owned_focus(session, scenario, 'owned-game-focus')
+    ensure_owned_focus(session, scenario, 'owned-game-focus', unattended=unattended)
     papyrus('Game', 'EnablePlayerControls', [True] * 8 + [0])
     time.sleep(.5)
     controls = {name: papyrus('Game', 'Is' + name + 'ControlsEnabled') for name in ('Movement', 'Fighting', 'Looking', 'Activate')}
@@ -554,7 +554,7 @@ def execute(session, scenario, *, retire_before_continuation=False):
     if button == 'trigger':
         gripping['right']['controller']['axes'][1] = [1, 0]
     session.phase('prove-controller-grab', 60)
-    ensure_owned_focus(session, scenario, 'owned-game-focus-before-grab')
+    ensure_owned_focus(session, scenario, 'owned-game-focus-before-grab', unattended=unattended)
     # Give the game a complete neutral interval before the tested rising edge.
     with posed(copy.deepcopy(moved)):
         time.sleep(.5)
@@ -628,12 +628,19 @@ def execute(session, scenario, *, retire_before_continuation=False):
         raise AssertionError('Grip/release finished, but third-person hand movement remains unproved')
 
 
-def ensure_owned_focus(session, scenario, checkpoint, deadline=None):
+def unattended_full_cycle(configuration, scenario):
+    from .qualification_run import canonical_scenario
+
+    return (configuration.get('allow_background_physical_vr') is True
+            and scenario.get('keyboardDiagnostics') is False and canonical_scenario('vr', scenario))
+
+
+def ensure_owned_focus(session, scenario, checkpoint, deadline=None, *, unattended=False):
     """Bounded focus recovery, never replays a released physical action."""
     from . import native
     platform_background = (checkpoint.startswith('platform-') and
                            session.state.get('configuration', {}).get('allow_background_physical_vr') is True)
-    background = scenario.get('allowBackgroundVR', False) or platform_background
+    background = unattended or platform_background or scenario.get('allowBackgroundVR', False)
     if background and (session.state.get('inputBackend') != 'driver' or session.state.get('driverBackend') != 'file'):
         raise ValueError('Background VR requires the physical file-adapter backend')
     end = time.monotonic() + 30
@@ -642,9 +649,11 @@ def ensure_owned_focus(session, scenario, checkpoint, deadline=None):
     if 'deadline' in session.state:
         end = min(end, time.monotonic() + max(0, session.state['deadline'] - time.time()))
     # Observe first: active input must be neutralized before any activation wait.
-    result = (native.focus_owned(session.state['game'], timeout=max(.01, min(3, end-time.monotonic())))
-              if background and not platform_background else native.focus_owned(session.state['game'], activate=False))
-    session.log(checkpoint, result=result)
+    game = session.state['game']
+    result = (native.focus_owned(game, timeout=max(.01, min(3, end-time.monotonic())))
+              if background and not (platform_background or unattended) else native.focus_owned(game, activate=False))
+    evidence = {'focusPolicy': 'background-file-driver', 'runId': session.state['id'], 'game': game} if unattended else {}
+    session.log(checkpoint, result=result, **evidence)
     if background:
         if not result['focused']:
             session.log('background-vr-attempt', checkpoint=checkpoint, foreground=result,

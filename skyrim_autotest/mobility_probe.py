@@ -299,7 +299,8 @@ def execute(session, scenario):
             movement_role = 'left' if loaded_binding['role'] == 'right' else 'right'
 
     record('mobility cell ready', True, scene)
-    vr_probe.ensure_owned_focus(session, scenario, 'mobility-owned-focus')
+    unattended = vr_probe.unattended_full_cycle(session.state.get('configuration', {}), scenario)
+    vr_probe.ensure_owned_focus(session, scenario, 'mobility-owned-focus', unattended=unattended)
     papyrus('Game', 'EnablePlayerControls', [True] * 8 + [0])
     controls = {name: papyrus('Game', 'Is' + name + 'ControlsEnabled')
                 for name in ('Movement', 'Fighting', 'Looking', 'Activate')}
@@ -537,6 +538,6 @@ def execute(session, scenario):
         marker = session.state.get('probeFixtureTransition', {}).get('nativeMarker', {})
         continuation = (bool(scenario.get('postSteps')) and marker.get('status') == 'verified'
                         and canonical_scenario('vr', scenario))
-        vr_probe.execute(session, grab, retire_before_continuation=continuation)
+        vr_probe.execute(session, grab, retire_before_continuation=continuation, unattended=unattended)
     if failed:
         raise AssertionError('Mobility smoke mismatches: ' + ', '.join(failed))

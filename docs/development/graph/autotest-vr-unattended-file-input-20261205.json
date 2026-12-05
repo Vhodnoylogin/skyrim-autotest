@@ -1,0 +1,50 @@
+{
+  "base": "0b010e9a813d8b09c8c9f3581644099839a04edd",
+  "features": [
+    "autotest-native-edition-release-acceptance"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-unattended-file-input-interface",
+        "target_id": "skyrim-autotest"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-edition-release-acceptance",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-vr-unattended-file-input-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-unattended-file-input-20261205",
+  "implementationPaths": [
+    "docs/configuration.md",
+    "docs/scenarios.md",
+    "skyrim_autotest/mobility_probe.py",
+    "skyrim_autotest/qualification_vr.py",
+    "skyrim_autotest/vr_probe.py",
+    "tests/test_background.py",
+    "tests/test_qualification_vr.py"
+  ],
+  "obligations": [
+    "autotest-vr-unattended-file-input-admission"
+  ],
+  "planSha256": "f4548692c6525cb5405f3b22396dc676a4490fa24fae6e13d5c284b797033c12",
+  "product": "skyrim-autotest",
+  "proofSha256": "8c46ca31e080c11fcfde5ff70328a2bcfa8f642936379b6f05f7a0b4e664703d",
+  "requirements": [
+    "autotest-independent-edition-release"
+  ],
+  "version": 1
+}

@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from skyrim_autotest import hardware, mobility_probe, qualification_vr, vr_grip_observation, vr_pickup
+from skyrim_autotest.qualification_run import packaged_scenario
 
 
 GAME = {'pid': 40, 'birth': 100, 'path': r'D:\Synthetic\SkyrimVR.exe'}
@@ -305,6 +306,48 @@ class QualificationVRTests(unittest.TestCase):
             self.assertEqual(row['handWorldPosition'], sample['raw']['nodes'][0]['world']['translation'])
             self.assertEqual(row['referenceSceneOrigin'], sample['raw']['refs'][1]['sceneTransform']['translation'])
             self.assertEqual(row['handToSceneOriginGameUnits'], sample['handToSceneOriginGameUnits'])
+
+    def test_unattended_archive_rechecks_original_focus_and_physical_outcomes(self):
+        self.scenario = packaged_scenario('vr', direct_vive=True, timed=True)
+        self.state['configuration'] = {'allow_background_physical_vr': True}
+        checkpoints = ('mobility-owned-focus', 'owned-game-focus', 'owned-game-focus-before-grab')
+        focus = [{'kind': checkpoint, 'focusPolicy': 'background-file-driver', 'runId': RUN, 'game': GAME,
+                  'result': {'requested': False, 'attempts': 0, 'focused': False, 'reason': 'observe-only'}}
+                 for checkpoint in checkpoints]
+        recorded = self.rows
+        forward = next(i for i, row in enumerate(recorded) if row.get('name') == 'mobility-controller-forward')
+        grab = next(i for i, row in enumerate(recorded) if row.get('name') == 'prove-controller-grab')
+        def place(receipts):
+            return [*recorded[:forward], receipts[0], *recorded[forward:grab],
+                    {'kind': 'phase', 'name': 'mobility-physical-grab-fixture'}, receipts[1],
+                    recorded[grab], receipts[2], *recorded[grab + 1:]]
+
+        self.rows = place(focus)
+        proof = self.verify()
+        self.assertEqual(proof['focus']['policy'], 'background-file-driver')
+        self.assertEqual(proof['focus']['observations'],
+                         {name: {'line': self.rows.index(row) + 1, 'focused': False}
+                          for name, row in zip(checkpoints, focus)})
+        self.assertEqual(proof['movement']['distanceGameUnits'], 15)
+        mutations = {
+            'missing': place([{}, *focus[1:]]),
+            'repeated': place(focus) + [focus[2]],
+            'out of order': place([focus[1], focus[0], focus[2]]),
+            'before all actions': focus + recorded,
+            'after all actions': recorded + focus,
+            'recovery': place(focus) + [{'kind': 'focus-waiting', 'checkpoint': checkpoints[0]}],
+            'foreign run': place([{**focus[0], 'runId': 'foreign'}, *focus[1:]]),
+            'foreign process': place([{**focus[0], 'game': {**GAME, 'birth': 101}}, *focus[1:]]),
+            'activation': place([{**focus[0], 'result': {**focus[0]['result'], 'requested': True}}, *focus[1:]]),
+        }
+        for case, self.rows in mutations.items():
+            with self.subTest(case=case):
+                with self.assertRaisesRegex(ValueError, 'Unattended VR'):
+                    self.verify()
+        self.rows = place(focus)
+        self.state['checks'] = [row for row in self.state['checks'] if row['name'] != 'controller forward movement']
+        with self.assertRaisesRegex(ValueError, 'Required VR physical checks are missing'):
+            self.verify()
 
     def test_stock_and_direct_archives_cannot_be_qualified_under_the_other_mode(self):
         self.scenario.pop('pickupBindingMode')
