@@ -76,6 +76,7 @@ foreach ($dir in @('native/examples', 'native/observation', 'tests/native')) {
 }
 $files = @(
     'native/examples/OwnedSnapshotExample.cpp'
+    'native/examples/ExampleEngineRuntime.h'
     'native/observation/OwnedSnapshotProvider.h'
     'native/observation/SKSETaskThread.h'
     'native/observation/SEGameWindow.h'
@@ -169,10 +170,15 @@ The [timed example](../native/examples/OwnedTimedActionExample.cpp) registers
 the read-only `autotest_example_timing` provider and one Papyrus native function,
 `AutotestTimedExample.StartPulse`. It applies alpha `0.5` to one locally
 observed disposable NPC of base `Skyrim.esm:013475` in QASmoke, then attempts
-to restore its original alpha after 120 ms. The queued apply and reset check
-the original world and runtime handle. The deadline wakes the reset off-thread.
-Both writes and their readbacks take place in SKSE game-thread tasks. The
-provider keeps the successful readback timestamps, including scheduler delay.
+to restore its original alpha after 120 ms. The timed example admits the exact
+Skyrim SE 1.7.104 and Skyrim VR 1.4.15 / SKSEVR 2.0.12 paths used by the Player
+example. A Win32 worker schedules each bounded edge. The retained window owner
+runs each edge at the verified outer pump site, after restoring the original
+import pointer and page protection. The actor must still match its original
+runtime handle, cell and active native world. A VR startup observation can
+admit capabilities; a genuine SKSE activation is required for a timed write.
+The completed receipt gives the two actual producer times, including scheduling
+delay. A timeout after a callback claims an edge forbids replay.
 
 Copy the following additional inputs from Autotest into the corresponding
 paths in the pinned SDK build directory:
@@ -180,6 +186,7 @@ paths in the pinned SDK build directory:
 ```text
 native/examples/OwnedTimedActionExample.cpp
 native/examples/OwnedTimedActionState.h
+native/examples/ExampleEngineRuntime.h
 native/examples/AutotestTimedExample.psc
 tests/native/owned_timed_action_example.cpp
 ```

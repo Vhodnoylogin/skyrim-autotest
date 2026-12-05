@@ -285,6 +285,88 @@ bool SameMessage(const MSG& a, const MSG& b)
         a.time == b.time && a.pt.x == b.pt.x && a.pt.y == b.pt.y;
 }
 
+void AwaitArmedSlot(PVOID original)
+{
+    const auto deadline = Pump::Clock::now() + 2s;
+    while ((ReadSlot() == original || Protection() != PAGE_READONLY) && Pump::Clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    Require(ReadSlot() != original && Protection() == PAGE_READONLY, "effect request did not arm");
+}
+
+void CheckRestoredEffects(const SEWindowCensus& window, PVOID original)
+{
+    const auto startPage = IatPage();
+    unsigned effects = 0;
+    const auto write = [&](std::uintptr_t rva) {
+        Require(rva == FixtureImage::Get().approved && GetCurrentThreadId() == window.thread,
+                "effect used a foreign thread or unverified callsite");
+        Require(ReadSlot() == original && Protection() == PAGE_READONLY && IatPage() == startPage,
+                "effect ran before full import restoration");
+        ++effects;
+    };
+    const auto arm = [&](Pump::Sample action, Pump::Clock::duration budget = 5s) {
+        return std::async(std::launch::async, [&, action = std::move(action), budget] {
+            return Pump::RunAfterRestore(window, Pump::Clock::now() + budget, action);
+        });
+    };
+    MSG message{};
+    {
+        auto result = arm(write);
+        AwaitArmedSlot(original);
+        std::thread other([] { MSG value{}; OuterPeek(value); });
+        other.join();
+        Require(!OtherPeek(message, 0, PM_REMOVE) && effects == 0, "ineligible callback ran an effect");
+        Require(!OuterPeek(message) && result.get() == nullptr, "restored callback did not run");
+        Require(!OuterPeek(message) && effects == 1, "one-shot effect repeated");
+    }
+    {
+        auto result = arm(write, 300ms);
+        AwaitArmedSlot(original);
+        const auto error = result.get();
+        Require(error && std::string_view(error) == "engine_action_deadline_elapsed",
+                "undelivered action was not retired at timeout");
+        Require(!OuterPeek(message) && effects == 1 && ReadSlot() == original && Protection() == PAGE_READONLY,
+                "retired action ran or kept its import");
+    }
+    {
+        auto result = arm(write);
+        AwaitArmedSlot(original);
+        const auto wrapper = ReadSlot();
+        SetProtection(PAGE_READONLY, PAGE_READWRITE);
+        Require(!OuterPeek(message), "unexpected message after changing the IAT protection");
+        const auto error = result.get();
+        Require(error && std::string_view(error) == "vr_pump_import_restore_unverified" && effects == 1,
+                "unverified restoration permitted an effect");
+        Require(Protection() == PAGE_READWRITE && ReadSlot() == wrapper && !OuterPeek(message) && effects == 1,
+                "failed restoration changed a foreign page or repeated the effect");
+        ReplacePointer(wrapper, original);
+        SetProtection(PAGE_READWRITE, PAGE_READONLY);
+    }
+    {
+        std::promise<void> waiterReturned;
+        auto release = waiterReturned.get_future();
+        auto result = arm([&](auto rva) {
+            write(rva);
+            Require(release.wait_for(2s) == std::future_status::ready, "submitter did not return within its bound");
+            Require(ReadSlot() == original && Protection() == PAGE_READONLY,
+                    "expired submitter changed the claimed import");
+        }, 400ms);
+        AwaitArmedSlot(original);
+        auto waiter = std::async(std::launch::async, [&] {
+            const auto error = result.get();
+            waiterReturned.set_value();
+            return error;
+        });
+        Require(!OuterPeek(message), "unexpected message in claimed-effect test");
+        const auto error = waiter.get();
+        Require(error && std::string_view(error) == "engine_action_deadline_elapsed",
+                "claimed effect with unknown completion was reported as completed");
+        Require(!OuterPeek(message) && effects == 2 && ReadSlot() == original && IatPage() == startPage,
+                "expired claimed effect lost custody or repeated");
+    }
+}
+
 void CheckFixture()
 {
     const auto& image = FixtureImage::Get();
@@ -390,6 +472,8 @@ void CheckFixture()
         SetProtection(PAGE_READWRITE, PAGE_READONLY);
         checkOriginal();
     }
+    CheckRestoredEffects(census, original);
+    checkOriginal();
     Require(DestroyWindow(window), "could not close the fixture window");
 }
 }
@@ -399,7 +483,9 @@ int main()
     try {
         CheckFixture();
         std::cout << "{\"status\":\"passed\",\"checks\":[\"forwarding_and_one_sample\","
-                     "\"wrong_thread_and_timeout\",\"foreign_pointer_conflict\",\"protection_conflict\"]}\n";
+                     "\"wrong_thread_and_timeout\",\"foreign_pointer_conflict\",\"protection_conflict\","
+                     "\"effect_after_restoration\",\"effect_timeout_before_claim\","
+                     "\"effect_restoration_conflict\",\"effect_claim_before_timeout\"]}\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -10,8 +10,10 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 namespace autotest::observation {
@@ -85,6 +87,20 @@ public:
 
     static const char* Run(const SEWindowCensus& window, Clock::time_point deadline, Sample sample, Wait wait)
     {
+        return RunImpl(window, deadline, std::move(sample), std::move(wait), false);
+    }
+
+    // One effect may run only after the callback restores the original import.
+    // A caller timing out while the callback holds custody must not disarm it.
+    static const char* RunAfterRestore(const SEWindowCensus& window, Clock::time_point deadline, Sample action)
+    {
+        return RunImpl(window, deadline, std::move(action), {}, true);
+    }
+
+private:
+    static const char* RunImpl(const SEWindowCensus& window, Clock::time_point deadline,
+                               Sample sample, Wait wait, bool restoreBeforeSample)
+    {
         if (!OwnsWindow(window) || window.thread == GetCurrentThreadId()) {
             return Failure(DirectPumpFailure::window_owner_changed);
         }
@@ -111,7 +127,8 @@ public:
         if (!PinWrapper()) {
             return Failure(DirectPumpFailure::wrapper_lifetime_unverified);
         }
-        auto request = std::make_shared<Pending>(std::move(permit), image, window.thread, deadline, std::move(sample));
+        auto request = std::make_shared<Pending>(std::move(permit), image, window, deadline,
+                                                  std::move(sample), restoreBeforeSample);
         if (!OwnsWindow(window)) {
             return Failure(DirectPumpFailure::window_owner_changed);
         }
@@ -133,6 +150,9 @@ public:
         }
         idle.unlock();
 
+        if (restoreBeforeSample) {
+            return WaitForRestoredAction(*request);
+        }
         try {
             if (Clock::now() < deadline) {
                 wait();
@@ -146,7 +166,6 @@ public:
         return Disarm(image);
     }
 
-private:
     static constexpr const char* Failure(DirectPumpFailure failure) noexcept
     {
         return Route::errors[static_cast<std::size_t>(failure)];
@@ -155,15 +174,17 @@ private:
     enum class Stage { pending, reading, retired };
 
     struct Pending {
-        Pending(std::unique_ptr<SEPumpPermit> custody, const Image& selected, DWORD owner,
-                Clock::time_point expires, Sample read) :
-            permit(std::move(custody)), image(selected), thread(owner), deadline(expires), sample(std::move(read)) {}
+        Pending(std::unique_ptr<SEPumpPermit> custody, const Image& selected, SEWindowCensus owner,
+                Clock::time_point expires, Sample callback, bool restoreFirst) :
+            permit(std::move(custody)), image(selected), window(owner), deadline(expires), sample(std::move(callback)),
+            completion(restoreFirst ? std::optional{std::promise<const char*>{}} : std::nullopt) {}
 
         const std::unique_ptr<SEPumpPermit> permit;
         const Image& image;
-        const DWORD thread;
+        const SEWindowCensus window;
         const Clock::time_point deadline;
         const Sample sample;
+        std::optional<std::promise<const char*>> completion;
         std::atomic<Stage> stage{Stage::pending};
     };
 
@@ -271,6 +292,42 @@ private:
         return Exchange(image, Wrapper(), original) == Change::done ? nullptr : Failure(DirectPumpFailure::import_restore_unverified);
     }
 
+    static const char* WaitForRestoredAction(Pending& request)
+    {
+        auto result = request.completion->get_future();
+        if (result.wait_until(request.deadline) == std::future_status::ready) {
+            return result.get();
+        }
+        auto expected = Stage::pending;
+        if (request.stage.compare_exchange_strong(expected, Stage::retired)) {
+            pending_.store({});
+            if (const char* error = Disarm(request.image)) {
+                return error;
+            }
+        }
+        return "engine_action_deadline_elapsed";
+    }
+
+    static void CompleteRestoredAction(Pending& request, std::uintptr_t rva)
+    {
+        const char* error = Disarm(request.image);
+        pending_.store({});
+        if (!error && !OwnsWindow(request.window)) {
+            error = Failure(DirectPumpFailure::window_owner_changed);
+        }
+        if (!error && Clock::now() >= request.deadline) {
+            error = "engine_action_deadline_elapsed";
+        }
+        if (!error) {
+            try {
+                request.sample(rva);
+            } catch (...) {
+                error = "engine_action_callback_failed";
+            }
+        }
+        request.completion->set_value(error);
+    }
+
     static void TrySample(Pending& request, std::uintptr_t rva)
     {
         std::unique_lock reader(sampleMutex_, std::try_to_lock);
@@ -279,8 +336,12 @@ private:
             return;
         }
         auto expected = Stage::pending;
-        if (request.stage.compare_exchange_strong(expected, Stage::reading) &&
-            request.stage.load() == Stage::reading && Clock::now() < request.deadline) {
+        if (!request.stage.compare_exchange_strong(expected, Stage::reading)) {
+            return;
+        }
+        if (request.completion) {
+            CompleteRestoredAction(request, rva);
+        } else if (request.stage.load() == Stage::reading && Clock::now() < request.deadline) {
             request.sample(rva);
         }
     }
@@ -304,7 +365,7 @@ private:
             originalError = GetLastError();
 
             if (!result && request && AcceptsCaller(rva) &&
-                request->thread == GetCurrentThreadId() && request->stage.load() == Stage::pending &&
+                request->window.thread == GetCurrentThreadId() && request->stage.load() == Stage::pending &&
                 Clock::now() < request->deadline) {
                 try {
                     TrySample(*request, rva);

@@ -31,8 +31,8 @@ inline bool ValidNonce(std::string_view value)
     return value.size() == 32 && value.find_first_not_of("0123456789abcdef") == std::string_view::npos;
 }
 
-// Called on one engine thread. The adapter uses an off-thread timer only to
-// enqueue Finish, and verifies identity and the actual value in all I/O.
+// Called on the verified engine thread. The off-thread timer only schedules
+// Finish. All I/O verifies the actor identity and the actual value.
 class Pulse {
 public:
     static constexpr float originalAlpha = 1.0F;

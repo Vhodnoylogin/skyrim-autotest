@@ -55,6 +55,15 @@ public:
     bool TaskThreadReady() const noexcept { return taskThread_.Ready(); }
     bool IsTaskThread() const noexcept { return taskThread_.IsCurrent(); }
 
+    SEWindowCensus AnchoredGameWindow() const noexcept
+    {
+        if (taskThread_.DispatchMode() == DispatchMode::deferred) {
+            return {};
+        }
+        const auto lease = taskThread_.Acquire();
+        return lease.ready ? lease.windows : SEWindowCensus{};
+    }
+
     bool HasActiveWorld(std::uint64_t epoch) const noexcept
     {
         const auto world = world_.load();

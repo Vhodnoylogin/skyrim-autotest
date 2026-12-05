@@ -1,0 +1,81 @@
+{
+  "base": "22f798a0f3e9131996119b7aed6f109d980d20e1",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-typed-owned-world-observation",
+    "skyrim-autotest-retained-process-exit"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-timed-owner-dispatch-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-timed-owner-dispatch-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-timed-owner-dispatch-interface",
+        "target_id": "autotest-timed-owner-dispatch-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-timed-owner-dispatch-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-timed-owner-dispatch-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-retained-process-exit",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-paired-timed-owner-dispatch-20261205",
+  "implementationPaths": [
+    "docs/owned-snapshot-example.md",
+    "native/examples/ExampleEngineRuntime.h",
+    "native/examples/OwnedSnapshotExample.cpp",
+    "native/examples/OwnedTimedActionExample.cpp",
+    "native/examples/OwnedTimedActionState.h",
+    "native/observation/OwnedSnapshotProvider.h",
+    "native/observation/SEDirectPump.h",
+    "tests/native/owned_timed_action_example.cpp",
+    "tests/native/owned_vr_pump.cpp"
+  ],
+  "obligations": [
+    "autotest-owned-epoch-admission",
+    "autotest-se-direct-pump-snapshot-admission",
+    "autotest-se-standard-menu-exit-admission",
+    "autotest-vr-player-frame-authority-admission"
+  ],
+  "planSha256": "21560535060e56481c2a11eca59ee88c0ddb8421f66dd15b554782702a9150cc",
+  "product": "skyrim-autotest",
+  "proofSha256": "20d466f1ce81bd0ef2f9579345611cc2ce42a0120cf3882ab54eeb07b38c2c3d",
+  "requirements": [
+    "autotest-attributable-run-results",
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}

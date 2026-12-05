@@ -1,14 +1,18 @@
 // A bounded, reversible actor-alpha example for the public test extension ABI.
 #include "../observation/OwnedSnapshotProvider.h"
 #include "../observation/VRInitialWorld.h"
+#include "../observation/SEDirectPump.h"
+#include "ExampleEngineRuntime.h"
 #include "OwnedTimedActionState.h"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 
 SKSEPluginInfo(
     .Version = {1, 0, 0, 0},
@@ -58,7 +62,9 @@ std::optional<ActorIdentity> IdentifyForAction(std::uint32_t reference, bool req
 RE::Actor* Reacquire(const ActorIdentity& expected)
 {
     auto* actor = RE::TESForm::LookupByID<RE::Actor>(expected.reference);
-    return actor && Identify(*actor) == expected ? actor : nullptr;
+    const auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* cell = player ? player->GetParentCell() : nullptr;
+    return actor && cell && Identify(*actor, cell) == expected ? actor : nullptr;
 }
 
 std::optional<float> Read(const ActorIdentity& expected)
@@ -96,6 +102,9 @@ std::int64_t Nanoseconds(Clock::time_point time)
 
 class GamePulse {
 public:
+    using Work = std::function<void()>;
+    using Submit = std::function<bool(Clock::time_point, Work, Work)>;
+
     struct ActorAccess {
         std::optional<ActorIdentity> (*identify)(std::uint32_t, bool);
         std::optional<float> (*read)(const ActorIdentity&);
@@ -106,13 +115,13 @@ public:
               ActorAccess access = {IdentifyForAction, Read, Write}) :
         onTaskThread_(onTaskThread), hasActiveWorld_(hasActiveWorld), access_(access) {}
 
-    void Initialize(const SKSE::TaskInterface* tasks) { tasks_ = tasks; }
+    void Initialize(Submit submit) { submit_ = std::move(submit); }
 
-    // The VM may invoke the native on a different thread. The immutable reference
-    // ID is copied from the VM argument; all target resolution and writes run in SKSE tasks.
+    // The VM only hands off the immutable reference ID and operation nonce.
+    // The game owner resolves the reference and performs both effect edges.
     bool Accept(std::uint32_t reference, std::string_view nonce)
     {
-        if (!tasks_ || !DynamicReference(reference) || !ValidNonce(nonce)) {
+        if (!submit_ || !DynamicReference(reference) || !ValidNonce(nonce)) {
             return false;
         }
         std::uint64_t epoch;
@@ -124,11 +133,12 @@ public:
             epoch = worldEpoch_;
             claimed_ = true;
         }
+        const auto deadline = Clock::now() + edgeBudget;
         try {
-            tasks_->AddTask([this, epoch, reference, nonce = std::string(nonce)] { Apply(epoch, reference, nonce); });
-            return true;
+            return Post(epoch, deadline, [this, epoch, reference, nonce = std::string(nonce), deadline] {
+                Apply(epoch, reference, nonce, deadline);
+            });
         } catch (...) {
-            // No retry if the native could have handed its task to SKSE.
             CancelEpoch(epoch);
             return false;
         }
@@ -139,13 +149,13 @@ public:
         std::scoped_lock lock(mutex_);
         const bool preLoad = event == SKSE::MessagingInterface::kPreLoadGame;
         const bool canRestore = preLoad && onTaskThread_() && worldActive_ && pulseEpoch_ == worldEpoch_;
-        // A messaging callback need not own the queue thread. No old-world I/O
+        // A messaging callback need not own the game thread. No old-world I/O
         // is deferred across this boundary. The first new snapshot rebinds Pulse.
         worldEpoch_ = epoch;
         worldActive_ = loaded;
         claimed_ = false;
         cancelled_ = false;
-        // Restore only when this callback owns the queue thread and still names
+        // Restore only when this callback owns the game thread and still names
         // the previous pulse world. A later task may already see a different actor.
         if (canRestore) {
             pulse_.Cancel(access_.read, access_.write);
@@ -173,10 +183,11 @@ public:
                 return;
             }
         }
+        const auto deadline = Clock::now() + edgeBudget;
         try {
-            tasks_->AddTask([this, epoch] {
+            Post(epoch, deadline, [this, epoch, deadline] {
                 std::scoped_lock lock(mutex_);
-                if (onTaskThread_() && CurrentPulseEpoch(epoch)) {
+                if (onTaskThread_() && Clock::now() < deadline && CurrentPulseEpoch(epoch)) {
                     pulse_.Cancel(access_.read, access_.write);
                 }
             });
@@ -241,6 +252,8 @@ public:
     }
 
 private:
+    static constexpr auto edgeBudget = std::chrono::milliseconds(650);
+
     struct Timer {
         GamePulse* owner;
         std::uint64_t epoch;
@@ -262,10 +275,19 @@ private:
         }
     }
 
-    void Apply(std::uint64_t epoch, std::uint32_t reference, std::string_view nonce)
+    bool Post(std::uint64_t epoch, Clock::time_point deadline, Work edge)
+    {
+        if (submit_(deadline, std::move(edge), [this, epoch] { CancelEpoch(epoch); })) {
+            return true;
+        }
+        CancelEpoch(epoch);
+        return false;
+    }
+
+    void Apply(std::uint64_t epoch, std::uint32_t reference, std::string_view nonce, Clock::time_point deadline)
     {
         std::scoped_lock lock(mutex_);
-        if (!onTaskThread_() || !CurrentPulseEpoch(epoch) || cancelled_) {
+        if (!onTaskThread_() || Clock::now() >= deadline || !CurrentPulseEpoch(epoch) || cancelled_) {
             return;
         }
         if (const auto identity = access_.identify(reference, true)) {
@@ -311,18 +333,21 @@ private:
                 return;
             }
         }
+        const auto deadline = Clock::now() + edgeBudget;
         try {
-            owner->tasks_->AddTask([owner, epoch, allow = context->allowRearm] { owner->Finish(epoch, allow); });
+            owner->Post(epoch, deadline, [owner, epoch, allow = context->allowRearm, deadline] {
+                owner->Finish(epoch, allow, deadline);
+            });
         } catch (...) {
             owner->CancelEpoch(epoch);
             OutputDebugStringA("Autotest timed action: could not queue engine reset.\n");
         }
     }
 
-    void Finish(std::uint64_t epoch, bool allowRearm)
+    void Finish(std::uint64_t epoch, bool allowRearm, Clock::time_point deadline)
     {
         std::scoped_lock lock(mutex_);
-        if (!onTaskThread_() || !CurrentPulseEpoch(epoch) || cancelled_) {
+        if (!onTaskThread_() || Clock::now() >= deadline || !CurrentPulseEpoch(epoch) || cancelled_) {
             return;
         }
         try {
@@ -338,7 +363,7 @@ private:
         }
     }
 
-    const SKSE::TaskInterface* tasks_ = nullptr;
+    Submit submit_;
     bool (*onTaskThread_)() noexcept;
     bool (*hasActiveWorld_)(std::uint64_t) noexcept;
     ActorAccess access_;
@@ -355,7 +380,29 @@ bool IsTimedTaskThread() noexcept;
 bool HasTimedActiveWorld(std::uint64_t epoch) noexcept;
 GamePulse timedAction(IsTimedTaskThread, HasTimedActiveWorld);
 
+using autotest::observation::SEDirectPump;
+using autotest::observation::SEWindowCensus;
+using autotest::observation::VRDirectPump;
+
+// The timed provider's reads and edges share one bounded queue for the exact
+// pump. This avoids mistaking its own in-flight write for a foreign import.
+std::timed_mutex timedTransport;
+
+template <class Pump>
+const char* ReadTimed(const SEWindowCensus& window, Clock::time_point deadline,
+                     SEDirectPump::Sample sample, SEDirectPump::Wait wait)
+{
+    std::unique_lock lock(timedTransport, std::defer_lock);
+    if (!lock.try_lock_until(deadline)) {
+        return "timed_pump_deadline_elapsed";
+    }
+    return Pump::Run(window, deadline, std::move(sample), std::move(wait));
+}
+
 struct ExampleTiming : autotest::observation::VRInitialWorld {
+    static constexpr auto RunPump = &ReadTimed<SEDirectPump>;
+    static constexpr auto RunVRPump = &ReadTimed<VRDirectPump>;
+    static constexpr auto AcceptsVRPumpCaller = &VRDirectPump::AcceptsCaller;
     static constexpr auto kind = "autotest_example_timing";
     static constexpr auto version = "1.0.0";
     static constexpr auto descriptor = R"json({
@@ -404,6 +451,64 @@ autotest::observation::Provider<ExampleTiming> provider;
 bool IsTimedTaskThread() noexcept { return provider.IsTaskThread(); }
 bool HasTimedActiveWorld(std::uint64_t epoch) noexcept { return provider.HasActiveWorld(epoch); }
 
+struct QueuedEdge {
+    Clock::time_point deadline;
+    GamePulse::Work act;
+    GamePulse::Work refuse;
+};
+
+const char* DispatchEdge(const QueuedEdge& edge)
+{
+    std::unique_lock lock(timedTransport, std::defer_lock);
+    if (!lock.try_lock_until(edge.deadline)) {
+        return "timed_pump_deadline_elapsed";
+    }
+    const auto window = provider.AnchoredGameWindow();
+    if (!window.window) {
+        return "timed_pump_window_unavailable";
+    }
+    const auto callback = [window, deadline = edge.deadline, act = edge.act](std::uintptr_t) {
+        const auto current = provider.AnchoredGameWindow();
+        if (current.window != window.window || current.thread != window.thread ||
+            !provider.IsTaskThread() || Clock::now() >= deadline) {
+            throw std::runtime_error("timed action lost its game owner");
+        }
+        act();
+    };
+    return REL::Module::IsVR() ? VRDirectPump::RunAfterRestore(window, edge.deadline, callback)
+                               : SEDirectPump::RunAfterRestore(window, edge.deadline, callback);
+}
+
+void CALLBACK RunQueuedEdge(PTP_CALLBACK_INSTANCE, void* raw) noexcept
+{
+    const std::unique_ptr<QueuedEdge> edge(static_cast<QueuedEdge*>(raw));
+    const char* error = nullptr;
+    try {
+        error = DispatchEdge(*edge);
+    } catch (...) {
+        error = "timed_action_dispatch_failed";
+    }
+    if (error) {
+        // Do not requeue an operation after a timeout or a claimed callback.
+        try {
+            edge->refuse();
+            OutputDebugStringA(error);
+        } catch (...) {
+            OutputDebugStringA("Autotest timed action: failure could not be recorded.\n");
+        }
+    }
+}
+
+bool QueueEdge(Clock::time_point deadline, GamePulse::Work act, GamePulse::Work refuse)
+{
+    auto edge = std::make_unique<QueuedEdge>(QueuedEdge{deadline, std::move(act), std::move(refuse)});
+    if (!TrySubmitThreadpoolCallback(RunQueuedEdge, edge.get(), nullptr)) {
+        return false;
+    }
+    edge.release();
+    return true;
+}
+
 bool StartPulse(RE::StaticFunctionTag*, RE::Actor* actor, RE::BSFixedString nonce)
 {
     return actor && timedAction.Accept(actor->GetFormID(), nonce.c_str());
@@ -431,10 +536,11 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
 
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
-    if (!provider.Initialize(load)) {
+    const auto anchors = autotest::example::AnchoredRuntime(load);
+    if ((!anchors.se && !anchors.vr) || !provider.Initialize(load, anchors.se, anchors.vr)) {
         return false;
     }
-    timedAction.Initialize(SKSE::GetTaskInterface());
+    timedAction.Initialize(QueueEdge);
     const auto* messaging = SKSE::GetMessagingInterface();
     const auto* papyrus = SKSE::GetPapyrusInterface();
     return messaging && papyrus && papyrus->Register(RegisterPapyrus) && messaging->RegisterListener(OnMessage);

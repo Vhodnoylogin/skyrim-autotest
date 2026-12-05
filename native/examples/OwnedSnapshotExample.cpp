@@ -2,6 +2,7 @@
 #include "../observation/OwnedSnapshotProvider.h"
 #include "../observation/SEDirectPump.h"
 #include "../observation/VRInitialWorld.h"
+#include "ExampleEngineRuntime.h"
 
 #include <cmath>
 
@@ -60,10 +61,7 @@ struct ExamplePlayer : autotest::observation::VRInitialWorld {
     }
 };
 
-bool ExactSEThreadRuntime(REL::Version loader, bool editor, bool vr, REL::Version executable) noexcept
-{
-    return !editor && !vr && loader == SKSE::RUNTIME_SSE_1_7_104 && executable == SKSE::RUNTIME_SSE_1_7_104;
-}
+using autotest::example::ExactSEThreadRuntime;
 
 autotest::observation::Provider<ExamplePlayer> provider;
 
@@ -78,14 +76,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* load)
     if (!load) {
         return false;
     }
-    const auto loader = load->RuntimeVersion();
-    const bool anchorSE = loader == SKSE::RUNTIME_SSE_1_7_104 && !load->IsEditor() &&
-        ExactSEThreadRuntime(loader, false, REL::Module::IsVR(), REL::Module::get().version());
-    constexpr std::uint32_t packedSKSEVR2012 = (2u << 24) | (12u << 4);
-    const bool anchorVR = loader == REL::Version{1, 4, 15, 1} && !load->IsEditor() &&
-        load->SKSEVersion() == packedSKSEVR2012 && REL::Module::IsVR() &&
-        REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
-    if (!provider.Initialize(load, anchorSE, anchorVR)) {
+    const auto anchors = autotest::example::AnchoredRuntime(load);
+    if (!provider.Initialize(load, anchors.se, anchors.vr)) {
         return false;
     }
     const auto* messaging = SKSE::GetMessagingInterface();

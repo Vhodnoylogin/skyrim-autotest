@@ -391,6 +391,14 @@ struct NativeTimedPolicy : ExampleTiming {
 };
 
 using TestProvider = autotest::observation::Provider<NativeTimedPolicy>;
+
+GamePulse::Submit ModeledDispatch(TaskPipe& pipe)
+{
+    return [&pipe](Clock::time_point, GamePulse::Work act, GamePulse::Work) {
+        pipe.Interface()->AddTask(std::move(act));
+        return true;
+    };
+}
 TestProvider* testProvider = nullptr;
 float nativeAlpha = original;
 std::vector<float> nativeWrites;
@@ -428,7 +436,7 @@ void CheckReadOnlyInitialWorld()
     testProvider = &reader;
     GamePulse action(TestTaskThread, TestActiveWorld, {TestIdentify, TestRead, TestWrite});
     NativeTimedPolicy::action = &action;
-    action.Initialize(pipe.Interface());
+    action.Initialize(ModeledDispatch(pipe));
     Message::Message data{"SKSE", Message::kDataLoaded, 0, nullptr};
     reader.OnMessage(&data);
     Require(pipe.Call([] { return TestTaskThread(); }), "VR initial capability has a proved task thread");
@@ -455,7 +463,7 @@ void CheckNativeAdapterQueue()
     testProvider = &reader;
     GamePulse action(TestTaskThread, TestActiveWorld, {TestIdentify, TestRead, TestWrite});
     NativeTimedPolicy::action = &action;
-    action.Initialize(pipe.Interface());
+    action.Initialize(ModeledDispatch(pipe));
     const auto notify = [&](std::uint32_t event, bool loaded = false) {
         Message::Message message{"SKSE", event, 0, loaded ? reinterpret_cast<void*>(1) : nullptr};
         reader.OnMessage(&message);
