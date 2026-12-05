@@ -416,7 +416,7 @@ def _grip_geometry(state, modules, journal, world, reference, previous_pickup):
     return proof, indexes
 
 
-def _higgs(state, checks, journal, pickup, modules):
+def _higgs(state, checks, journal, pickup_world, modules):
     world, cell = _world(state, grip=True)
     scene = checks['test cell loaded']
     ref = checks['dynamic test object settled']['form']
@@ -424,9 +424,10 @@ def _higgs(state, checks, journal, pickup, modules):
     mass = checks['test object has physics mass']
     attached = checks['controller grip causes HIGGS grab']
     held = checks['owned reference remains held with button down']
+    # Dynamic FormIDs can be reused after the original pickup world has ended.
     _require(cell == '0x00032AE7' and _same(scene, state['probeFixtureTransition']['scene'])
-             and world['worldGeneration'] > state['initialWorldTransition']['worldGeneration']
-             and form(ref) >> 24 == 0xFF and form(ref) != form(pickup['reference']) and state['probeObject'] == ref
+             and world['worldGeneration'] > pickup_world['worldGeneration']
+             and form(ref) >> 24 == 0xFF and state['probeObject'] == ref
              and state['probeObjectLive'] is False and _position(checks['dynamic test object settled']['position'])
              and _number(mass) and mass > 0 and attached['formId'] == held['formId'] == dropped['form'] == ref
              and checks['controller release causes HIGGS drop'] is None and dropped['loaded3D'] is True,
@@ -487,7 +488,7 @@ def verify(directory, state, scenario, *, modules=None):
                                           movement_role, world, cell)
         pickup = _pickup(directory, state, scenario, journal['mobility-vanilla-pickup'], pickup_check, world, motion)
         result = {'tracking': tracking, 'movement': movement, 'pickup': pickup,
-                  'higgs': _higgs(state, checks, journal, pickup, modules) if physical_grab else None}
+                  'higgs': _higgs(state, checks, journal, world, modules) if physical_grab else None}
         from . import qualification_vr_continuation
         if qualification_vr_continuation.selected(state, scenario):
             result['gripContinuation'] = qualification_vr_continuation.verify(

@@ -1,0 +1,59 @@
+{
+  "base": "10292039709fb0b8c6ba2e6777a7a5e8f4769010",
+  "features": [
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-world-scoped-grip-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-world-scoped-grip-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-vr-world-scoped-grip-interface",
+        "target_id": "autotest-vr-world-scoped-grip-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-vr-world-scoped-grip-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-vr-world-scoped-grip-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-world-scoped-grip-20261205",
+  "implementationPaths": [
+    "skyrim_autotest/qualification_vr.py",
+    "tests/test_qualification_vr.py"
+  ],
+  "obligations": [
+    "autotest-vr-grip-continuation-admission"
+  ],
+  "planSha256": "3cd7ea9a998d73208f19190d59a4b519f29f26468fb9b42ce7457c441090bed4",
+  "product": "skyrim-autotest",
+  "proofSha256": "0b3495bceaf15243d18903271a4cbc3a584d29fc2d3ae10ed8f71ff419e0bbb8",
+  "requirements": [
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

@@ -483,6 +483,18 @@ class QualificationVRTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no physical hold'):
             self.verify()
 
+    def test_dynamic_pickup_form_can_be_reused_in_a_new_owned_world_for_higgs(self):
+        with patch(__name__ + '.GRIP', ITEM):
+            self.setUp()
+            report = self.verify()
+        self.assertEqual(report['pickup']['reference'], report['higgs']['reference'])
+        self.assertEqual(report['higgs']['worldGeneration'], 2)
+
+    def test_distinct_form_does_not_allow_the_grip_in_the_pickup_world(self):
+        self.state['probeFixtureTransition']['worldGeneration'] = self.state['initialWorldTransition']['worldGeneration']
+        with self.assertRaisesRegex(ValueError, 'one distinct fixture'):
+            self.verify()
+
     def test_required_passing_check_cannot_be_duplicated(self):
         self.state['checks'].append(deepcopy(self.state['checks'][0]))
         with self.assertRaisesRegex(ValueError, 'no unique passing observation'):
