@@ -6,7 +6,7 @@ from .fixture_anchor import CELL, TRANSITION_RECIPE
 from .owned_saves import lifecycle
 from .readiness_state import gameplay_ready
 from .scenarios import json_equal
-from .vr_grip_continuation import observed_frame, pick_status, readiness, reference_stage
+from .vr_grip_continuation import PARK_RECIPE, is_park_frame, observed_frame, pick_status, readiness, reference_stage
 
 
 PREFIX = 'vr-grip-continuation-'
@@ -240,11 +240,19 @@ def verify(directory, state, reference):
     (post_line, _), = special['post']
     prior = state['vrGripGeometry']['after-release']
     base = prior['raw']['refs'][1]['baseForm']
-    bound = {'schemaVersion': 1, 'game': state['game'], 'port': state['port'], 'runId': state['id'],
+    schema = start.get('schemaVersion')
+    bound = {'schemaVersion': schema, 'game': state['game'], 'port': state['port'], 'runId': state['id'],
              'profile': state['testProfile'], 'reference': reference, 'worldGeneration': prior['world']['worldGeneration'],
              'base': base, 'cell': CELL}
     world = {key: bound[key] for key in ('game', 'runId', 'port', 'worldGeneration')}
     persisted = state.get('vrGripContinuation', {})
+    _need(type(schema) is int and schema in (1, 2), 'unknown continuation receipt version')
+    rows_with_pose = (cal, start, finish, persisted)
+    if schema == 2:
+        _need(all(row.get('poseRecipe') == PARK_RECIPE for row in rows_with_pose)
+              and is_park_frame(cal.get('frame')), 'original right-controller away pose is missing')
+    else:
+        _need(all('poseRecipe' not in row for row in rows_with_pose), 'legacy continuation has an unknown pose recipe')
     _need(cal_line < start_line < finish_line < post_line and cal.get('port') == bound['port']
           and all(json_equal(start.get(key), value) for key, value in bound.items())
           and all(json_equal(s.get('world'), world) and s.get('profile') == bound['profile']

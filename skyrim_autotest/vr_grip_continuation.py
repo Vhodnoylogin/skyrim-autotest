@@ -21,6 +21,10 @@ ROLLOVER = 'WSActivateRollover'
 CELL_ID = form(CELL)
 MAX_SECONDS = 8
 BRACKET_NS = 200_000_000
+PARK_RECIPE = 'right-controller-away-v1'
+# Standing OpenVR coordinates in metres. Turn the controller's local forward
+# (-Z) upwards and keep the wrist away from the forward drop site.
+RIGHT_PARK_MATRIX = (1, 0, 0, .44, 0, 0, -1, 1.35, 0, 1, 0, .20)
 
 
 def observed_frame(observed, expected):
@@ -45,6 +49,17 @@ def observed_frame(observed, expected):
             return False
     return (len({expected[role]['index'] for role in ROLES}) == 3
             and not hardware.active(expected) and vr_pickup.input_matches(observed, expected, 'right'))
+
+
+def park_frame(neutral):
+    """Derive the neutral-input frame to calibrate before creating the object."""
+    frame = copy.deepcopy(neutral)
+    frame['right']['matrix'] = list(RIGHT_PARK_MATRIX)
+    return frame
+
+
+def is_park_frame(frame):
+    return observed_frame(frame, frame) and frame['right']['matrix'] == list(RIGHT_PARK_MATRIX)
 
 
 def pick_status(raw, sample, reference):
@@ -106,7 +121,9 @@ def reference_stage(sample, expected):
 
 
 def calibrate(session, controller, frame):
-    """Retain the actual playable neutral pose before the test object exists."""
+    """Retain actual observations of the parked pose before creating the test object."""
+    if not is_park_frame(frame):
+        raise ValueError('VR grip park calibration requires the neutral away pose')
     deadline = time.monotonic() + 4
     backend = Backend(session, deadline)
     with fence_devbench(session):
@@ -118,7 +135,8 @@ def calibrate(session, controller, frame):
         if readiness(scene, menus) != 'ready' or not observed_frame(observed, frame):
             raise ValueError('VR grip could not observe a playable calibrated neutral pose')
         backend.guard_world()
-    session.log('vr-grip-continuation-calibrated', frame=frame, port=session.state['port'])
+    session.log('vr-grip-continuation-calibrated', frame=frame, poseRecipe=PARK_RECIPE,
+                port=session.state['port'])
 
 
 class _Retirement:
@@ -206,7 +224,7 @@ def retire(session, controller, frame, reference):
             or state.get('probeObjectLive') is not True or state.get('probeObject') != reference
             or state.get('configuration', {}).get('vr_grip_fixture_transition') != TRANSITION_RECIPE
             or state['probeFixtureTransition'].get('nativeMarker', {}).get('status') != 'verified'
-            or not observed_frame(frame, frame) or not controller.release_receipt):
+            or not is_park_frame(frame) or not controller.release_receipt):
         raise ValueError('VR grip continuation requires one calibrated and released owned marker probe')
     end = time.monotonic() + MAX_SECONDS
     if 'deadline' in state:
@@ -214,11 +232,11 @@ def retire(session, controller, frame, reference):
     controller.deadline = controller.release_deadline = end
     action = _Retirement(session, frame, reference, end)
     record = {'status': 'pending', 'world': action.world, 'profile': action.profile,
-              'reference': reference, 'attempts': []}
+              'reference': reference, 'attempts': [], 'poseRecipe': PARK_RECIPE}
     state['vrGripContinuation'] = record
     session.save()
-    session.log('vr-grip-continuation-start', schemaVersion=1, **action.world, world=action.world,
-                profile=action.profile, reference=reference, base=BASE, cell=CELL,
+    session.log('vr-grip-continuation-start', schemaVersion=2, **action.world, world=action.world,
+                profile=action.profile, reference=reference, base=BASE, cell=CELL, poseRecipe=PARK_RECIPE,
                 cursor=action.transition['cursor'])
     try:
         with fence_devbench(session), controller.scope():
@@ -245,5 +263,5 @@ def retire(session, controller, frame, reference):
         raise
     session.save()
     session.log('vr-grip-continuation-completed', reference=reference, cursor=action.transition['cursor'], **{
-        key: record[key] for key in ('world', 'profile', 'beforeDisable', 'afterRelease')
+        key: record[key] for key in ('world', 'profile', 'beforeDisable', 'afterRelease', 'poseRecipe')
     })

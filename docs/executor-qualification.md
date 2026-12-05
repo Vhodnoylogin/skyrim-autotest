@@ -73,8 +73,12 @@ The common executor selects New Game, confirms playable Realm of Lorkhan, and
 proves MO2's copied-profile save mapping before the physical probe.
 
 The probe checks both controllers and motion in the Realm, ordinary inventory
-pickup, and exact HIGGS hold and release in QASmoke. It records jump as a
-diagnostic. The continuation observes one picked-up firewood
+pickup, and exact HIGGS hold and release in QASmoke. Jump is diagnostic.
+Before the grip fixture exists, the executor observes a neutral-input pose
+with the right controller aimed away from the drop site. After dropping the
+item, it restores that pose and verifies a ready world and two independent
+target-free readings before retiring the fixture. The continuation observes
+one picked-up firewood
 (`Skyrim.esm:06F993`) in QASmoke, saves, removes the firewood through an owned
 fixture action, and independently reads its restored count after a
 same-process load. Use a fresh profile with no starting firewood so the

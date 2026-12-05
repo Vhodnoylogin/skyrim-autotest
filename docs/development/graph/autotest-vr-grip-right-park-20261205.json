@@ -1,0 +1,62 @@
+{
+  "base": "a38c40fe51d607e2311afb1643d567605a349581",
+  "features": [
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-grip-right-park-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-vr-grip-right-park-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-vr-grip-right-park-interface",
+        "target_id": "autotest-vr-grip-right-park-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-vr-grip-right-park-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-vr-grip-right-park-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-grip-right-park-20261205",
+  "implementationPaths": [
+    "docs/executor-qualification.md",
+    "skyrim_autotest/qualification_vr_continuation.py",
+    "skyrim_autotest/vr_grip_continuation.py",
+    "skyrim_autotest/vr_probe.py",
+    "tests/test_vr_grip_continuation.py"
+  ],
+  "obligations": [
+    "autotest-vr-grip-continuation-admission"
+  ],
+  "planSha256": "c1da95c701194f7b68dfea68082ce20a1f2f16841155d7df72eff3806cc5054a",
+  "product": "skyrim-autotest",
+  "proofSha256": "984f227bc67ca3f4e54e2efe2e3963c09804b01e5bcb7d808335beb5297eca4a",
+  "requirements": [
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

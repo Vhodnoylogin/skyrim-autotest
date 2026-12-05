@@ -157,7 +157,7 @@ class Session:
         self.last_saved=deepcopy(self.state)
         self.saved_at_mutation=[]
         self.mutations=[]
-        self.park=tracked()
+        self.park=vr_grip_continuation.park_frame(tracked())
         self.observe_pose_from=drawn_near_object()
         self.keep_grip_pose=False
         self.item_state="released"
@@ -434,6 +434,11 @@ class ContinuationTests(ContinuationSupport, unittest.TestCase):
         self.assertIs(self.s.state["probeObjectLive"],False)
         self.assertGreaterEqual(self.s.sample_count,5)
 
+    def test_forward_neutral_frame_never_authorizes_retirement(self):
+        self.s.park=tracked()
+        self.refused()
+        self.assertEqual(self.controller.publishes,[])
+
     def test_clean_menu_and_zero_masks_do_not_accept_old_grip_pose(self):
         self.s.keep_grip_pose=True
         self.assertTrue(vr_pickup.input_matches(self.s.observe_pose_from,self.s.park,"right"))
@@ -544,6 +549,21 @@ class ContinuationArchiveTests(ContinuationSupport, unittest.TestCase):
         self.assertTrue(done)
         with self.assertRaisesRegex(ValueError, 'in-game park pose'):
             self.archive(rows)
+
+    def test_archive_rejects_forward_frame_with_away_pose_receipt(self):
+        rows=self.prepare_archive()
+        next(row for row in rows if row.get('kind')=='vr-grip-continuation-calibrated')['frame']=tracked()
+        with self.assertRaisesRegex(ValueError,'right-controller away pose'):
+            self.archive(rows)
+
+    def test_legacy_archive_keeps_original_receipt_rules(self):
+        rows=self.prepare_archive()
+        self.s.state['vrGripContinuation'].pop('poseRecipe')
+        for row in rows:
+            if row.get('kind')=='vr-grip-continuation-start':
+                row['schemaVersion']=1
+            row.pop('poseRecipe',None)
+        self.assertEqual(self.archive(rows)['reference'], ITEM)
 
     def test_archive_requires_current_route_receipts(self):
         rows=self.prepare_archive()

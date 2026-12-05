@@ -414,12 +414,19 @@ def execute(session, scenario, *, retire_before_continuation=False):
     pose(frame['right'], [.3, 1.2, -.35])
     for role in ('left', 'right'):
         frame[role]['controller'].update(pressed=0, touched=0, packetNumber=1000, axes=[[0, 0]] * 5)
+    parking = None
+    if retire_before_continuation:
+        from .vr_grip_continuation import calibrate, park_frame
+
+        parking = park_frame(frame)
+        with posed(copy.deepcopy(parking)):
+            time.sleep(.4)
+            guard_fixture_modal(session)
+            calibrate(session, controller, parking)
+        session.phase('measure-neutral-hand', 60)
     with posed(copy.deepcopy(frame)):
         time.sleep(2)
         guard_fixture_modal(session)
-        if retire_before_continuation:
-            from .vr_grip_continuation import calibrate
-            calibrate(session, controller, frame)
         present = papyrus('NetImmerse', 'HasNode', [{'form': '0x14'}, 'NPC R Hand [RHnd]', session.state['driverBackend'] != 'file'])
         if not present:
             raise AssertionError('Player hand skeleton node is unavailable')
@@ -616,7 +623,7 @@ def execute(session, scenario, *, retire_before_continuation=False):
             finish_probe_reference(session, scenario, papyrus, ref)
     if retire_before_continuation:
         from .vr_grip_continuation import retire
-        retire(session, controller, frame, ref)
+        retire(session, controller, parking, ref)
     if body_distance < 5:
         raise AssertionError('Grip/release finished, but third-person hand movement remains unproved')
 
