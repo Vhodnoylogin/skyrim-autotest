@@ -4,7 +4,7 @@ from http.client import HTTPException
 from pathlib import Path
 import time
 
-from . import launch_lineage, launch_receipts
+from . import launch_lineage, launch_receipts, launch_refusal
 
 
 def _pending_scope(state):
@@ -73,6 +73,16 @@ def recover_pending(session, *, request, native):
         if not token:
             raise launch_lineage.Refused('Original Bridge credential unavailable')
         if lineage is None:
+            if not warm and key == 'seSkseDispatch':
+                proof = launch_refusal.observe(session, dispatch, deadline, read=read, token=token, native=native)
+                if proof is not None:
+                    with session.lock:
+                        if (state.get('phase') != 'stop-and-restore' or scope.get(key) is not dispatch
+                                or time.monotonic() >= deadline):
+                            raise launch_lineage.Refused('Launch recovery authority changed before refusal commit')
+                        scope[key] = dict(dispatch, outcome=launch_refusal.OUTCOME, refusalProof=proof)
+                        keep_outcome(launch_refusal.OUTCOME)
+                    return True
             receipt, bridge = launch_receipts.readback(session, token, reservation, deadline, request=read,
                                                        native=native, operation_record_id=dispatch.get('operationRecordId'))
             with session.lock:
@@ -118,7 +128,7 @@ def recover_pending(session, *, request, native):
         launch_lineage.record_closed_processes(session, procs, restart=warm)
         keep_outcome('closed-processes-bound')
         return True
-    except (OSError, RuntimeError, ValueError, KeyError, HTTPException) as error:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError, HTTPException) as error:
         reason = str(error)
         if token:
             reason = reason.replace(token, '<redacted>')

@@ -163,6 +163,10 @@ def recovery_uncertainty(state):
     for dispatch, lineage, warm, strict in scopes:
         if not isinstance(dispatch, dict) or dispatch.get('outcome') == 'not-sent':
             continue
+        if dispatch.get('outcome') == 'bridge-refused-before-start' and strict and not warm:
+            from . import launch_refusal
+            if launch_refusal.valid(state, dispatch):
+                continue
         recorded_loader = (isinstance(lineage, dict) and lineage.get('schemaVersion') == 1 and
                            lineage.get('runId') == state.get('id') and lineage.get('status') in ('recorded', 'admitted') and
                            isinstance(lineage.get('loader'), dict) and

@@ -1661,6 +1661,8 @@ class Session:
             for ident in owned:
                 if native.alive(ident):
                     self.guard_shutdown()
+                    if role == 'mo2' and self.state.get('seSkseDispatch', {}).get('outcome') == 'bridge-refused-before-start':
+                        raise RuntimeError('Owned MO2 did not accept graceful close after the Bridge refusal')
                     self.log('forced-stop', role=role, pid=ident['pid'])
                     if role == 'game':
                         self.state['forcedGameStop'] = True

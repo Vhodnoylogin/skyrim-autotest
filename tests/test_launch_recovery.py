@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import launch_lineage, launch_receipts, launch_recovery, restart_budget
+from skyrim_autotest import launch_lineage, launch_receipts, launch_recovery, launch_refusal, restart_budget
 
 
 class LaunchRecoveryTests(unittest.TestCase):
@@ -44,6 +44,7 @@ class LaunchRecoveryTests(unittest.TestCase):
                  'seSkseDispatch': {'at': at, 'outcome': 'unknown', 'correlation': reservation},
                  'startupRecoveryUncertainty': {'outcome': 'unknown', 'restorationDeferred': True}}
         self.session = SimpleNamespace(state=state, lock=threading.RLock(), log=Mock(), save=Mock())
+        self.session.dir = Path(temp.name)
         self.tags = dict(launch_receipts.fields(reservation), operationRecordId=self.operation, key=self.boot + ':p1')
         self.closed = False
         self.child_retained = True
@@ -95,6 +96,92 @@ class LaunchRecoveryTests(unittest.TestCase):
         self.native.close.assert_not_called()
         self.native.terminate.assert_not_called()
         return answer
+
+    def prepare_busy_refusal(self):
+        self.closed = True
+        state = self.session.state
+        dispatch = state['seSkseDispatch']
+        self.session_reply.update(bridgeVersion='2.3.8', bridgeBuildSha256='b' * 64, mutation=None)
+        self.ping.update(busy=None, busyKnown=True, mainThread='ok')
+        cfg, context = launch_lineage.verify_context(state, {'session': self.session_reply, 'ping': self.ping},
+                                                     self.manager, native=self.native)
+        target = {'runId': state['id'], 'bridgePort': cfg['bridgePort'], 'manager': self.manager,
+                  'context': context, 'bridgeVersion': '2.3.8', 'operationId': self.tags['operationId'],
+                  'observedAt': dispatch['at'] + .1}
+        dispatch.update(outcome='response-observed', prelaunchTarget=target, prelaunchTargetRequired=True)
+        body = {'op': 'run', 'applied': False, 'busy': True, 'reason': 'busy', 'blocked': 'launch', 'why': 'busy',
+                'running': {'processScanComplete': True, 'pids': [], 'mo2Run': []}}
+        operation = dict(launch_receipts.fields(dispatch['correlation']), id=self.operation, route='/run',
+                         terminal=True, state='refused', httpStatus=200, result=body,
+                         stages=[{'stage': stage, 'monotonicSec': tick} for tick, stage in
+                                 enumerate(('accepted', 'running', 'refused'))])
+        self.refusal_rows = [
+            {'kind': 'phase', 'name': 'start-skse', 'at': dispatch['at'] - .1},
+            {'kind': 'skse-predispatch-bridge-verified', 'at': dispatch['at'] + .1, **target},
+            {'kind': 'mo2-launch', 'at': dispatch['at'] + .2,
+             'result': dict(body, operation=operation, serverBootId=self.boot)}
+        ]
+        self.refusal_status = dict(copy.deepcopy(operation), serverBootId=self.boot)
+        self.refusal_procs = {'serverBootId': self.boot, 'procs': [], 'launchedByMO2': [], 'running': 0, 'busy': None}
+
+        def request(port, route, *, token, timeout):
+            self.assertEqual((port, token), (18882, self.token))
+            self.assertTrue(0 < timeout <= 8)
+            self.routes.append(route)
+            replies = {'session': self.session_reply, 'ping': self.ping, 'procs': self.refusal_procs,
+                       'operations?id=test-boot%3A' + 'a' * 32: self.refusal_status}
+            return copy.deepcopy(replies[route])
+
+        self.request = request
+
+    def write_refusal_journal(self):
+        (self.session.dir / 'steps.jsonl').write_text(
+            ''.join(json.dumps(row) + '\n' for row in self.refusal_rows), encoding='utf-8')
+
+    def test_initial_se_busy_refusal_discharges_the_dispatch_without_launch_or_process_action(self):
+        self.prepare_busy_refusal()
+        self.write_refusal_journal()
+        self.assertTrue(self.recover())
+        state = self.session.state
+        dispatch = state['seSkseDispatch']
+        self.assertEqual(dispatch['outcome'], launch_refusal.OUTCOME)
+        proof = dispatch['refusalProof']
+        self.assertEqual(proof['originalJournal']['line'], 3)
+        self.assertEqual(proof['operationRecordId'], self.operation)
+        self.assertEqual(len(proof['readback']['observations']), 2)
+        self.assertEqual(self.routes, ['session', 'ping', 'procs', 'operations?id=test-boot%3A' + 'a' * 32,
+                                       'session', 'ping', 'procs'])
+        self.assertIsNone(launch_lineage.recovery_uncertainty(state))
+        self.assertNotIn('game', state)
+        self.assertNotIn('startupRecoveryUncertainty', state)
+        self.assertFalse(self.recover())
+        proof['readback']['observations'][1]['bridgeProcesses']['launchedByMO2'] = [24]
+        self.assertTrue(launch_lineage.recovery_uncertainty(state)['restorationDeferred'])
+
+    def test_busy_refusal_keeps_the_fence_on_conflicting_original_or_current_evidence(self):
+        controls = {
+            'duplicate-original': lambda: self.refusal_rows.append(self.refusal_rows[-1]),
+            'wrong-boot': lambda: self.refusal_status.update(serverBootId='new-boot'),
+            'wrong-operation': lambda: self.refusal_status.update(operationId='other'),
+            'not-terminal': lambda: self.refusal_status.update(terminal=False),
+            'attempt-with-handle': lambda: self.refusal_status.update(launch={'pid': 24}),
+            'retained-loader': lambda: self.refusal_procs['procs'].append({'pid': 24}),
+            'unknown-busy': lambda: self.ping.update(busyKnown=False),
+            'active-mutation': lambda: self.session_reply.update(mutation={'op': '/run'}),
+            'foreign-game': lambda: setattr(self, 'closed', False),
+            'manager-identity-changed': lambda: setattr(self.native, 'identity', lambda _: None),
+        }
+        original_native = self.native.identity
+        for label, change in controls.items():
+            with self.subTest(label=label):
+                self.native.identity = original_native
+                self.prepare_busy_refusal()
+                change()
+                self.write_refusal_journal()
+                self.assertFalse(self.recover())
+                self.assertTrue(launch_lineage.recovery_uncertainty(self.session.state)['restorationDeferred'])
+                self.assertEqual(self.session.state['seSkseDispatch']['outcome'], 'response-observed')
+                self.assertNotIn('refusalProof', self.session.state['seSkseDispatch'])
 
     def test_authenticated_live_child_enters_normal_cleanup_without_a_gameplay_probe(self):
         self.assertTrue(self.recover())

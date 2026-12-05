@@ -1,0 +1,62 @@
+{
+  "base": "daffe4576ef074073792987745966e3767c262d7",
+  "features": [
+    "skyrim-autotest-owned-mo2-startup"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-bridge-refusal-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-se-bridge-refusal-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-se-bridge-refusal-interface",
+        "target_id": "autotest-se-bridge-refusal-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-se-bridge-refusal-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-se-bridge-refusal-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-owned-mo2-startup",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-se-bridge-refusal-recovery-20261205",
+  "implementationPaths": [
+    "skyrim_autotest/launch_lineage.py",
+    "skyrim_autotest/launch_recovery.py",
+    "skyrim_autotest/launch_refusal.py",
+    "skyrim_autotest/runner.py",
+    "tests/test_launch_recovery.py"
+  ],
+  "obligations": [
+    "autotest-se-bridge-refusal-recovery-admission"
+  ],
+  "planSha256": "5114998c265379310190655b7923c86f24e1430b84a9106dab687e150d34939f",
+  "product": "skyrim-autotest",
+  "proofSha256": "6464c993ba0d57ae62ab4516498fe4f4509ec5cc6d499647b49265f9422fd4df",
+  "requirements": [
+    "autotest-isolated-lifecycle"
+  ],
+  "version": 1
+}
