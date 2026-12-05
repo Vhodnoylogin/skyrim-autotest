@@ -1,0 +1,65 @@
+{
+  "base": "ca091393c1ce06b3bb4ae4b88fff6e2e28f80da6",
+  "features": [
+    "autotest-typed-owned-world-observation",
+    "skyrim-autotest-retained-process-exit"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-timed-stock-menu-evidence-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-timed-stock-menu-evidence-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-timed-stock-menu-evidence-interface",
+        "target_id": "autotest-timed-stock-menu-evidence-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-timed-stock-menu-evidence-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-timed-stock-menu-evidence-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-retained-process-exit",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-timed-stock-menu-evidence-20261205",
+  "implementationPaths": [
+    "skyrim_autotest/qualification_steps.py",
+    "tests/test_qualification_steps.py"
+  ],
+  "obligations": [
+    "autotest-se-standard-menu-exit-admission"
+  ],
+  "planSha256": "370a0bf1778dcc303f6cc4a7118e4dc2e224b12a00474f55a8ed968e31d78151",
+  "product": "skyrim-autotest",
+  "proofSha256": "fea56e1dd858a81471028817e7a4bc57ff99aa124db07865560dbdf1ac13731c",
+  "requirements": [
+    "autotest-attributable-run-results",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

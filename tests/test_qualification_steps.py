@@ -602,5 +602,43 @@ class QualificationStepTests(unittest.TestCase):
             self.verify()
 
 
+
+class TimedExitRequestTests(unittest.TestCase):
+    def test_standard_stock_menu_requires_first_exact_owned_mutation(self):
+        from skyrim_autotest.qualification_steps import _timed_quit_request
+        from skyrim_autotest.se_standard_shutdown import _TO_MENU
+
+        game = {'pid': 42, 'birth': 134409000000000000, 'path': r'C:\SkyrimSE.exe'}
+        boundary = {'game': game, 'startedMonotonic': 25.0, 'command': 'menu-main-quit', 'stockMainMenu': True}
+        intent = {'game': game, 'requestAttempted': True, 'arguments': _TO_MENU}
+        first = {'kind': 'menu-game-exit-intent', 'stage': 'mainMenuReturn', 'intent': intent}
+
+        _timed_quit_request({**first, 'stage': 'desktopQuit'}, 11, boundary)
+        self.assertNotIn('line', boundary)
+        for change in ({'intent': {**intent, 'game': {**game, 'pid': 44}}},
+                       {'intent': {**intent, 'arguments': {**_TO_MENU, 'function': 'Wrong'}}},
+                       {'scenarioStep': {}}, {'kind': 'graceful-game-exit-request'}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'ambiguous or different'):
+                _timed_quit_request({**first, **change}, 12, boundary)
+        _timed_quit_request(first, 13, boundary)
+        self.assertEqual(boundary['line'], 13)
+        with self.assertRaisesRegex(ValueError, 'ambiguous or different'):
+            _timed_quit_request(first, 14, boundary)
+
+    def test_existing_console_and_window_quit_keep_original_intent(self):
+        from skyrim_autotest.qualification_steps import _timed_quit_request
+
+        for command in ('qqq', 'window-close'):
+            with self.subTest(command=command):
+                boundary = {'game': {'pid': 53}, 'startedMonotonic': 31.0, 'command': command}
+                row = {'kind': 'graceful-game-exit-request', 'status': 'request-intent',
+                       'requestAttempted': False, **boundary}
+                with self.assertRaisesRegex(ValueError, 'ambiguous or different'):
+                    _timed_quit_request({'kind': 'menu-game-exit-intent', 'stage': 'mainMenuReturn'}, 5, boundary)
+                with self.assertRaisesRegex(ValueError, 'ambiguous or different'):
+                    _timed_quit_request({**row, 'requestAttempted': True}, 6, boundary)
+                _timed_quit_request(row, 7, boundary)
+                self.assertEqual(boundary['line'], 7)
+
 if __name__ == '__main__':
     unittest.main()

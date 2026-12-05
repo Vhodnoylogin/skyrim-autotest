@@ -208,6 +208,27 @@ def _store_row(target, attempt, row, line_number):
     target[attempt] = (line_number, row)
 
 
+def _timed_quit_request(row, line_number, boundary):
+    kind = row.get('kind')
+    menu_return = kind == 'menu-game-exit-intent' and row.get('stage') == 'mainMenuReturn'
+    if kind != 'graceful-game-exit-request' and not menu_return:
+        return
+    if menu_return:
+        from .se_standard_shutdown import _TO_MENU
+
+        matches = (boundary.get('stockMainMenu') is True and boundary['command'] == 'menu-main-quit'
+                   and digest(row.get('intent')) == digest({
+                       'game': boundary['game'], 'requestAttempted': True, 'arguments': _TO_MENU}))
+    else:
+        matches = (not boundary.get('stockMainMenu') and row.get('status') == 'request-intent'
+                   and row.get('requestAttempted') is False
+                   and all(digest(row.get(key)) == digest(boundary[key])
+                           for key in ('game', 'startedMonotonic', 'command')))
+    if 'line' in boundary or 'scenarioStep' in row or not matches:
+        raise ValueError('Timed qualification has an ambiguous or different owned quit request')
+    boundary['line'] = line_number
+
+
 def _read_journal(path, slots, *, example_provider=None, se_admissions=None, motion_lifecycle=None,
                   timed_exit=None):
     from . import qualification_se_look as se_look
@@ -230,12 +251,8 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None, mot
             row = _decode(line)
             if type(row) is not dict:
                 raise ValueError('Malformed qualification journal row')
-            if timed_exit is not None and row.get('kind') == 'graceful-game-exit-request':
-                if ('line' in timed_exit or 'scenarioStep' in row or row.get('status') != 'request-intent'
-                        or row.get('requestAttempted') is not False
-                        or any(digest(row.get(key)) != digest(value) for key, value in timed_exit.items())):
-                    raise ValueError('Timed qualification has an ambiguous or different owned quit request')
-                timed_exit['line'] = line_number
+            if timed_exit is not None:
+                _timed_quit_request(row, line_number, timed_exit)
             if motion_lifecycle is not None and row.get('kind') in (
                     'initial-world-completed', inventory_events.ENVELOPE, inventory_events.VALIDATED):
                 retained_se_bytes += len(line)
@@ -511,6 +528,12 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
             context['timedExports'] = [slot['timed']['export'] for slot in timed_slots]
             quit_request = qualification_state['gracefulGameExit']
             timed_exit = {key: quit_request[key] for key in ('game', 'startedMonotonic', 'command')}
+            if context['edition'] == 'se':
+                from .qualification_run import standard_se_scenario
+
+                timed_exit['stockMainMenu'] = (
+                    standard_se_scenario(scenario)
+                    and qualification_state.get('configuration', {}).get('se_shutdown') == 'main-menu-v1')
             quit_start = timed_exit['startedMonotonic']
             if (digest(timed_exit['game']) != digest(context['game']) or type(quit_start) not in (int, float)
                     or not timed_slots[-1]['finished'] / 1e9 <= quit_start < 2**53):
