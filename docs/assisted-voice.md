@@ -101,15 +101,16 @@ python -m skyrim_autotest.assisted_capture --out C:/TestBench/voice/shots --id v
 The identity file is the already verified manual game's exact `{pid,birth,path}`;
 do not discover an arbitrary foreground process. The command synchronously
 announces capture/counts down through the explicit Russian headset output,
-checks identity again, calls DevBench capture once, and validates an actual fresh
-PNG/BMP file in its unique external output directory. It uses no F12, keyboard,
-focus request or restart. `auto` selects DevBench's sole registered provider or
-its native fallback; multiple providers/unsupported image format/renderer not
-producing a frame produces an explicit unavailable reason. No fallback retry
-after an uncertain capture. Duplicate request IDs never recapture.
+discovers eligible DevBench renderers, checks identity again and sends one
+capture request to the selected renderer. Use `--provider <registered-name>`
+when there is more than one eligible renderer. If there is no eligible renderer,
+capture is unavailable. The companion disables native fallback and verifies the
+renderer, checkpoint, path and actual PNG in a unique directory outside the game
+folder. It uses no F12, keyboard, focus request or restart. Duplicate request IDs
+never recapture, including after an uncertain request.
 
 The image receipt is not a visual verdict. Open the actual image, show/link it
-in chat and check scene/content, retaining native/provider degraded metadata.
+in chat and check the scene, retaining any renderer degradation or HUD metadata.
 The voice response is short; analysis remains text. A minimized/not-rendering
 game may fail even though foreground is not a prerequisite. Do not steal focus
 to conceal that limitation. Live background-frame qualification is pending;

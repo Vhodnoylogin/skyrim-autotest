@@ -1,0 +1,47 @@
+{
+  "base": "bcbffa308dc683d6d76aaa3bdcc10cafdeeecd6c",
+  "features": [
+    "autotest-owner-scene-handoff-and-original-png"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-assisted-provider-capture-interface",
+        "target_id": "skyrim-autotest"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-assisted-provider-capture-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-owner-scene-handoff-and-original-png",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-assisted-provider-capture-20261205",
+  "implementationPaths": [
+    "docs/assisted-voice.md",
+    "skyrim_autotest/assisted_capture.py",
+    "tests/test_assisted_capture.py"
+  ],
+  "obligations": [
+    "autotest-assisted-provider-capture-admission"
+  ],
+  "planSha256": "dd09a1da91b2e8d53c72f4adf81f8e0a6906514083fb3a6cc23414c115c81985",
+  "product": "skyrim-autotest",
+  "proofSha256": "180776aba4b5d5fe02d63fee180bb58a1876d790742f8d1bd008c58f793688b3",
+  "requirements": [
+    "autotest-isolated-lifecycle",
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}
