@@ -178,7 +178,9 @@ import pointer and page protection. The actor must still match its original
 runtime handle, cell and active native world. A VR startup observation can
 admit capabilities; a genuine SKSE activation is required for a timed write.
 The completed receipt gives the two actual producer times, including scheduling
-delay. A timeout after a callback claims an edge forbids replay.
+delay. A timeout after a callback claims an edge forbids replay. A failed reset
+can schedule one compensation for the same actor and the still-owned alpha.
+The compensation keeps the operation refused.
 
 Copy the following additional inputs from Autotest into the corresponding
 paths in the pinned SDK build directory:

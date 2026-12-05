@@ -403,9 +403,14 @@ TestProvider* testProvider = nullptr;
 float nativeAlpha = original;
 std::vector<float> nativeWrites;
 unsigned nativeLookups = 0;
+std::atomic_bool testFenceActive{true};
+bool closeFenceOnRead = false;
 
 bool TestTaskThread() noexcept { return testProvider->IsTaskThread(); }
-bool TestActiveWorld(std::uint64_t generation) noexcept { return testProvider->HasActiveWorld(generation); }
+bool TestActiveWorld(std::uint64_t generation) noexcept
+{
+    return testFenceActive && testProvider->HasActiveWorld(generation);
+}
 
 std::optional<ActorIdentity> TestIdentify(std::uint32_t target, bool)
 {
@@ -417,12 +422,18 @@ std::optional<ActorIdentity> TestIdentify(std::uint32_t target, bool)
 std::optional<float> TestRead(const ActorIdentity& target)
 {
     Require(TestTaskThread() && target == exampleActor, "alpha read escaped the owned task or actor");
+    if (closeFenceOnRead) {
+        testFenceActive = false;
+    }
     return nativeAlpha;
 }
 
-bool TestWrite(const ActorIdentity& target, float alpha)
+bool TestWrite(const ActorIdentity& target, float alpha, const WritePermission& permitted)
 {
     Require(TestTaskThread() && target == exampleActor, "alpha write escaped the owned task or actor");
+    if (!permitted()) {
+        return false;
+    }
     nativeAlpha = alpha;
     nativeWrites.push_back(alpha);
     return true;
@@ -609,6 +620,68 @@ void CheckNativeAdapterQueue()
                 inspect(snapshot)["error"] == "world_unavailable" && !reader.HasActiveWorld(7),
             "a failed PostLoad never activates its epoch");
 }
+
+void CheckRefusedResetAndWriteFence()
+{
+    using Message = SKSE::MessagingInterface;
+    TaskPipe pipe;
+    TestProvider reader(pipe.Interface());
+    testProvider = &reader;
+    GamePulse action(TestTaskThread, TestActiveWorld, {TestIdentify, TestRead, TestWrite});
+    NativeTimedPolicy::action = &action;
+    std::atomic_uint submissions{};
+    action.Initialize([&](Clock::time_point, GamePulse::Work act, GamePulse::Work refuse) {
+        if (++submissions == 2) {
+            refuse();
+        } else {
+            pipe.Interface()->AddTask(std::move(act));
+        }
+        return true;
+    });
+    Message::Message loaded{"SKSE", Message::kNewGame, 0, nullptr};
+    Message::Message data{"SKSE", Message::kDataLoaded, 0, nullptr};
+    reader.OnMessage(&loaded);
+    reader.OnMessage(&data);
+
+    const auto sample = [&](std::uint64_t epoch, std::string_view requested = "") {
+        Json reply = {{"lifecycleEpoch", epoch}, {"process", {{"pid", 100}, {"createdFileTime100ns", 12345}}}};
+        const auto* error = action.Sample(reply, exampleActor.reference, requested);
+        if (error) {
+            reply["error"] = error;
+        }
+        return reply;
+    };
+    Require(pipe.Call([&] {
+        nativeWrites.clear();
+        return sample(1)["timing"]["status"] == "idle";
+    }), "could not take baseline before induced reset refusal");
+    Require(action.Accept(exampleActor.reference, nonce), "could not queue original pulse");
+    const auto deadline = Clock::now() + 3s;
+    while (!pipe.Call([] { return nativeWrites.size() >= 2; }) && Clock::now() < deadline) {
+        std::this_thread::sleep_for(5ms);
+    }
+    Require(submissions == 3 && pipe.Call([&] {
+        return nativeWrites == std::vector{pulsed, original} && sample(1, nonce)["timing"]["status"] == "refused";
+    }), "reset refusal failed to restore the owned value once without reporting successful edges");
+
+    Message::Message next{"SKSE", Message::kPostLoadGame, 0, reinterpret_cast<void*>(1)};
+    reader.OnMessage(&next);
+    Require(pipe.Call([&] {
+        if (sample(2)["timing"]["status"] != "idle") {
+            return false;
+        }
+        closeFenceOnRead = true;
+        nativeWrites.clear();
+        return true;
+    }), "could not arrange the late lifecycle fence");
+    Require(action.Accept(exampleActor.reference, nextNonce), "could not queue operation before the lifecycle fence");
+    Require(pipe.Call([] {
+        const bool fencedBeforeWrite = !testFenceActive && nativeWrites.empty();
+        closeFenceOnRead = false;
+        testFenceActive = true;
+        return fencedBeforeWrite;
+    }), "actor read invalidated the epoch but the stale write still proceeded");
+}
 }
 
 int main()
@@ -621,7 +694,8 @@ int main()
         CheckUnverifiedNativeWrite();
         CheckReadOnlyInitialWorld();
         CheckNativeAdapterQueue();
-        std::cout << "Passed six native pulse groups, including public inspect and overlapping world transitions.\n";
+        CheckRefusedResetAndWriteFence();
+        std::cout << "Passed native pulse groups including refused reset compensation and the final lifecycle fence.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

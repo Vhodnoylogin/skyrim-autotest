@@ -79,14 +79,16 @@ std::optional<float> Read(const ActorIdentity& expected)
     return std::nullopt;
 }
 
-bool Write(const ActorIdentity& expected, float value)
+using WritePermission = std::function<bool()>;
+
+bool Write(const ActorIdentity& expected, float value, const WritePermission& permitted)
 {
     auto* actor = Reacquire(expected);
-    if (!actor) {
+    if (!actor || !permitted()) {
         return false;
     }
     actor->SetAlpha(value);
-    return Read(expected) == value;
+    return permitted() && Read(expected) == value;
 }
 
 Json Identity(const ActorIdentity& actor)
@@ -108,7 +110,7 @@ public:
     struct ActorAccess {
         std::optional<ActorIdentity> (*identify)(std::uint32_t, bool);
         std::optional<float> (*read)(const ActorIdentity&);
-        bool (*write)(const ActorIdentity&, float);
+        bool (*write)(const ActorIdentity&, float, const WritePermission&);
     };
 
     GamePulse(bool (*onTaskThread)() noexcept, bool (*hasActiveWorld)(std::uint64_t) noexcept,
@@ -155,10 +157,13 @@ public:
         worldActive_ = loaded;
         claimed_ = false;
         cancelled_ = false;
-        // Restore only when this callback owns the game thread and still names
-        // the previous pulse world. A later task may already see a different actor.
+        compensationClaimed_ = false;
+        // The synchronous PreLoad callback may restore its previous actor before
+        // transfer. Deferred work always needs the still-active native epoch.
         if (canRestore) {
-            pulse_.Cancel(access_.read, access_.write);
+            pulse_.Cancel(access_.read, [this](const auto& actor, float alpha) {
+                return access_.write(actor, alpha, onTaskThread_);
+            });
         }
         if (pulse_.HasUnrestoredValue()) {
             OutputDebugStringA("Autotest timed action: world changed without verified alpha restoration.\n");
@@ -179,21 +184,11 @@ public:
                 return;
             }
             if (onTaskThread_()) {
-                pulse_.Cancel(access_.read, access_.write);
+                RestoreUncompleted(epoch, Clock::now() + edgeBudget);
                 return;
             }
         }
-        const auto deadline = Clock::now() + edgeBudget;
-        try {
-            Post(epoch, deadline, [this, epoch, deadline] {
-                std::scoped_lock lock(mutex_);
-                if (onTaskThread_() && Clock::now() < deadline && CurrentPulseEpoch(epoch)) {
-                    pulse_.Cancel(access_.read, access_.write);
-                }
-            });
-        } catch (...) {
-            OutputDebugStringA("Autotest timed action: could not queue save cleanup.\n");
-        }
+        ScheduleCompensation(epoch);
     }
 
     const char* Sample(Json& reply, std::uint32_t reference, std::string_view nonce)
@@ -275,31 +270,85 @@ private:
         }
     }
 
-    bool Post(std::uint64_t epoch, Clock::time_point deadline, Work edge)
+    bool Post(std::uint64_t epoch, Clock::time_point deadline, Work edge, Work refuse = {})
     {
-        if (submit_(deadline, std::move(edge), [this, epoch] { CancelEpoch(epoch); })) {
+        if (!refuse) {
+            refuse = [this, epoch] { CancelEpoch(epoch); };
+        }
+        if (submit_(deadline, std::move(edge), refuse)) {
             return true;
         }
-        CancelEpoch(epoch);
+        refuse();
         return false;
+    }
+
+    bool HasWriteAuthority(std::uint64_t epoch, Clock::time_point deadline) const
+    {
+        return onTaskThread_() && Clock::now() < deadline && CurrentPulseEpoch(epoch);
+    }
+
+    auto ReadAt(std::uint64_t epoch, Clock::time_point deadline) const
+    {
+        return [this, epoch, deadline](const ActorIdentity& actor) -> std::optional<float> {
+            return HasWriteAuthority(epoch, deadline) ? access_.read(actor) : std::nullopt;
+        };
+    }
+
+    auto WriteAt(std::uint64_t epoch, Clock::time_point deadline) const
+    {
+        return [this, epoch, deadline](const ActorIdentity& actor, float alpha) {
+            const auto permitted = [this, epoch, deadline] { return HasWriteAuthority(epoch, deadline); };
+            return permitted() && access_.write(actor, alpha, permitted);
+        };
+    }
+
+    void RestoreUncompleted(std::uint64_t epoch, Clock::time_point deadline)
+    {
+        if (HasWriteAuthority(epoch, deadline)) {
+            pulse_.Cancel(ReadAt(epoch, deadline), WriteAt(epoch, deadline));
+        }
+    }
+
+    void ScheduleCompensation(std::uint64_t epoch) noexcept
+    {
+        try {
+            {
+                std::scoped_lock lock(mutex_);
+                if (!CurrentPulseEpoch(epoch)) {
+                    return;
+                }
+                cancelled_ = true;
+                if (compensationClaimed_ || !pulse_.HasUnrestoredValue()) {
+                    return;
+                }
+                compensationClaimed_ = true;
+            }
+            const auto deadline = Clock::now() + edgeBudget;
+            Post(epoch, deadline, [this, epoch, deadline] {
+                std::scoped_lock lock(mutex_);
+                RestoreUncompleted(epoch, deadline);
+            });
+        } catch (...) {
+            OutputDebugStringA("Autotest timed action: could not queue compensation.\n");
+        }
     }
 
     void Apply(std::uint64_t epoch, std::uint32_t reference, std::string_view nonce, Clock::time_point deadline)
     {
         std::scoped_lock lock(mutex_);
-        if (!onTaskThread_() || Clock::now() >= deadline || !CurrentPulseEpoch(epoch) || cancelled_) {
+        if (!HasWriteAuthority(epoch, deadline) || cancelled_) {
             return;
         }
         if (const auto identity = access_.identify(reference, true)) {
             try {
-                pulse_.Start(*identity, nonce, access_.read, access_.write,
+                pulse_.Start(*identity, nonce, ReadAt(epoch, deadline), WriteAt(epoch, deadline),
                              [this](auto owner, auto due) { return Arm(owner, due, true); }, Clock::now);
                 return;
             } catch (...) {
                 // A failed native transition must not emit a completed receipt.
             }
         }
-        pulse_.Cancel(access_.read, access_.write);
+        RestoreUncompleted(epoch, deadline);
     }
 
     bool Arm(std::uint64_t epoch, Clock::time_point due, bool allowRearm)
@@ -329,7 +378,7 @@ private:
         auto epoch = context->epoch;
         {
             std::scoped_lock lock(owner->mutex_);
-            if (!owner->CurrentPulseEpoch(epoch) || owner->cancelled_) {
+            if (!owner->CurrentPulseEpoch(epoch) || !owner->pulse_.HasUnrestoredValue()) {
                 return;
             }
         }
@@ -337,9 +386,9 @@ private:
         try {
             owner->Post(epoch, deadline, [owner, epoch, allow = context->allowRearm, deadline] {
                 owner->Finish(epoch, allow, deadline);
-            });
+            }, [owner, epoch] { owner->ScheduleCompensation(epoch); });
         } catch (...) {
-            owner->CancelEpoch(epoch);
+            owner->ScheduleCompensation(epoch);
             OutputDebugStringA("Autotest timed action: could not queue engine reset.\n");
         }
     }
@@ -347,19 +396,21 @@ private:
     void Finish(std::uint64_t epoch, bool allowRearm, Clock::time_point deadline)
     {
         std::scoped_lock lock(mutex_);
-        if (!onTaskThread_() || Clock::now() >= deadline || !CurrentPulseEpoch(epoch) || cancelled_) {
+        if (!HasWriteAuthority(epoch, deadline)) {
             return;
         }
         try {
-            if (pulse_.phase() == Phase::pending && Clock::now() < pulse_.Due()) {
+            if (cancelled_) {
+                RestoreUncompleted(epoch, deadline);
+            } else if (pulse_.phase() == Phase::pending && Clock::now() < pulse_.Due()) {
                 if (!allowRearm || !Arm(epoch, pulse_.Due(), false)) {
-                    pulse_.Cancel(access_.read, access_.write);
+                    RestoreUncompleted(epoch, deadline);
                 }
             } else {
-                pulse_.Finish(epoch, access_.read, access_.write, Clock::now);
+                pulse_.Finish(epoch, ReadAt(epoch, deadline), WriteAt(epoch, deadline), Clock::now);
             }
         } catch (...) {
-            pulse_.Cancel(access_.read, access_.write);
+            RestoreUncompleted(epoch, deadline);
         }
     }
 
@@ -373,6 +424,7 @@ private:
     bool worldActive_ = false;
     bool claimed_ = false;
     bool cancelled_ = false;
+    bool compensationClaimed_ = false;
     Pulse pulse_;
 };
 

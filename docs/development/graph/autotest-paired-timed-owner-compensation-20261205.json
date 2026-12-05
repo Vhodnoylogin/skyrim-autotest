@@ -1,0 +1,75 @@
+{
+  "base": "5637083aa0fafe728d4bf4218e457d840ee4e642",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-typed-owned-world-observation",
+    "skyrim-autotest-retained-process-exit"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-timed-owner-dispatch-interface",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-timed-owner-dispatch-symbol",
+        "target_id": "skyrim-autotest"
+      },
+      {
+        "relation": "delegates-to",
+        "source_id": "autotest-timed-owner-dispatch-interface",
+        "target_id": "autotest-timed-owner-dispatch-symbol"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-timed-owner-dispatch-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-timed-owner-dispatch-symbol",
+        "kind": "symbol"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-retained-process-exit",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-paired-timed-owner-compensation-20261205",
+  "implementationPaths": [
+    "docs/owned-snapshot-example.md",
+    "native/examples/OwnedTimedActionExample.cpp",
+    "tests/native/owned_timed_action_example.cpp"
+  ],
+  "obligations": [
+    "autotest-owned-epoch-admission",
+    "autotest-se-direct-pump-snapshot-admission",
+    "autotest-se-standard-menu-exit-admission",
+    "autotest-vr-player-frame-authority-admission"
+  ],
+  "planSha256": "1419ca34ec4c283564edb3f0d01c5101462e67dfb95b125672d4aa91ff65d780",
+  "product": "skyrim-autotest",
+  "proofSha256": "4981345a65efb9715e8ca72c50b055f176131c3f483743dcfe59fcf0bd2d52db",
+  "requirements": [
+    "autotest-attributable-run-results",
+    "autotest-typed-game-observations",
+    "autotest-versioned-extensions"
+  ],
+  "version": 1
+}
