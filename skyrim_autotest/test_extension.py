@@ -127,18 +127,20 @@ def parse_manifest(data):
 def validate_step(step):
     args = step.get('args')
     required = {'extension', 'version', 'operation', 'request'}
-    if (type(args) is not dict or not required <= args.keys() or args.keys() - required - {'sampling', effect_witness.FIELD}
+    if (type(args) is not dict or not required <= args.keys()
+            or args.keys() - required - {'sampling', 'subjectSampling', effect_witness.FIELD}
             or not _matches(IDENTIFIER, args['extension']) or not _matches(VERSION, args['version'])
             or not _matches(IDENTIFIER, args['operation']) or type(args['request']) is not dict):
         raise ValueError('Extension step requires an explicit id, version, operation and request')
-    if step.get('poll'):
-        raise ValueError('Extension calls are single-attempt steps')
+    if 'poll' in step and type(step['poll']) is not bool:
+        raise ValueError('Extension poll must be boolean')
     if effect_witness.FIELD in args:
         effect_witness.declare(step)
-    if 'sampling' in args:
-        sampling = args['sampling']
+    sampling = inspect_series.sampling_for_step(step)
+    if sampling is not None or 'sampling' in args:
         inspect_series.validate(sampling, step.get('timeout'))
-        if 'until' in sampling and inspect_series.MATCHED_ASSERTION not in step.get('assert', []):
+        if (step.get('poll') is not True and 'until' in sampling
+                and inspect_series.MATCHED_ASSERTION not in step.get('assert', [])):
             raise ValueError('Extension convergence requires an assertion that result.convergence.status equals matched')
     try:
         size = len(json.dumps(args, allow_nan=False, ensure_ascii=True).encode('ascii'))
@@ -240,10 +242,12 @@ def prepare(configuration, scenario):
         export = manifest['exports'].get(args['operation'])
         if export is None:
             raise ValueError(f'Extension {key} does not export {args["operation"]}')
-        if 'sampling' in args:
+        sampling = inspect_series.sampling_for_step(step)
+        if 'sampling' in args or 'subjectSampling' in args:
             if export['kind'] != inspect_extension.KIND or export['responseContract'] != 'owned-snapshot-v2':
                 raise ValueError('Extension sampling requires a read-only owned-snapshot-v2 inspect export')
-            inspect_series.validate(args['sampling'], step['timeout'], inspect_series.reserve(export),
+        if sampling is not None or 'sampling' in args:
+            inspect_series.validate(sampling, step['timeout'], inspect_series.reserve(export),
                                     result_types=export['resultTypes'])
         if export['kind'] == 'fixture-npc':
             request = fixture_actors.validate_request(args['request'], policy)
@@ -285,10 +289,9 @@ def prepare(configuration, scenario):
                   'manifestSha256': pin['sha256'], 'export': export}
         if export['kind'] == inspect_extension.KIND:
             record['request'] = args['request']
-            sampling = args.get('sampling', {})
-            if 'until' in sampling:
+            if sampling and 'until' in sampling:
                 record['convergence'] = sampling
-            if 'witness' in sampling:
+            if sampling and 'witness' in sampling:
                 record['sampleWitness'] = sampling['witness']
         if effect is not None:
             record[effect_witness.FIELD] = effect
@@ -494,6 +497,7 @@ def _execute(session, step, deadline, port):
         current = state['testExtensionAdmission']
     export = record['export']
     args = step['args']['request']
+    sampling = record['convergence'] if step.get('poll') is True else step['args'].get('sampling')
     evidence = {'runId': state['id'], 'scenarioSha256': state['scenarioHash'],
                 'phase': state['phase'], 'gameEdition': state['gameEdition'], 'game': game,
                 'worldGeneration': generation, 'port': port, 'step': step_id, 'manifestSha256': record['manifestSha256']}
@@ -559,11 +563,11 @@ def _execute(session, step, deadline, port):
                             or sample['worldGeneration'] != previous['worldGeneration'] or sample['clock'] <= previous['clock']):
                         raise ValueError('Effect witness readback is not newer in the baseline world')
                 return effect_witness.sample_value(spec['paths'], raw, proof['actor'])
-        if 'sampling' in step['args']:
+        if sampling is not None:
             def check_sample_modules(stage):
                 return _required_module_images(backend, game, required, stage, expected=before)
 
-            result = inspect_series.collect(backend, export, request, admitted, step['args']['sampling'],
+            result = inspect_series.collect(backend, export, request, admitted, sampling,
                                             evidence, attempts[attempt], _world, check_sample=check_sample,
                                             check_modules=check_sample_modules if required else None)
             if check_sample is not None:
@@ -604,7 +608,7 @@ def _execute(session, step, deadline, port):
     if required:
         after = _required_module_images(backend, game, required, 'after-dispatch', expected=before)
         evidence['requiredModuleImages'] = {'before': before, 'after': after}
-    if (required or 'sampling' not in step['args']) and _world(backend) != (game, generation):
+    if (required or sampling is None) and _world(backend) != (game, generation):
         raise ValueError('Owned world changed during extension call; never replay')
     if cursor is not None and export['responseContract'] == 'world-observer-v1':
         cursor['observerLifecycleSequence'] = inspect_extension.confirm_observer_epoch(state, cursor)

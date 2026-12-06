@@ -299,9 +299,10 @@ requires the export to declare an integer `actor.handle` and numeric
 
 Include `{"path":"result.convergence.status","equals":"matched"}` in the
 step's outer `assert` array. Keep `timeout` large enough for the full schedule.
-Comparisons use literal scalar `equals`, `min` and `max` on exactly typed
-manifest paths. Select identity paths that identify the native object for each
-sample, such as its FormID and runtime handle. Use an empty identity list for
+Comparisons use literal scalar or typed array `equals`, numeric `min` and
+`max`, or `exists:true` on a declared non-null manifest path. Select identity
+paths such as FormID and runtime handle that identify the native object for
+each sample. Use an empty identity list for
 world-scoped values. Assert the expected initial identity from the provider
 reply when it is known, including through `result.samples.0.result`.
 
@@ -322,13 +323,40 @@ required by the mod test, needs its own witness. Consecutive matching samples
 establish a sampled condition and do not measure the engine's exact response
 time or continuous state between observations.
 
+## Polling from a Polygon subject plan
+
+For an operation mapped to a pinned `owned-snapshot-v2` extension, the
+operator can add the following `subjectSampling` object to the mapping's arguments.
+The subject order retains its existing `poll:true`, timeout and assertions.
+
+```json
+{
+  "samples": 8,
+  "intervalSeconds": 0.5,
+  "identityPaths": {"actor.form": "targetFormId"}
+}
+```
+
+Each identity entry binds a typed response path to a string or integer field
+in the frozen extension request. Every accepted sample, including the first,
+must report that exact identity. The mapped assertions use the usual
+`result.<provider-path>` form. Autotest waits for all assertions to match one
+sample in the same owned world and preserves one step receipt with the original
+series. `verify-snapshot-series` replays the comparisons and identity checks
+from those original samples. The schedule must fit the subject timeout.
+
+The manifest must declare each identity and comparison field. Missing fields,
+unsupported comparisons and mutation routes fail preparation. A nonpolling
+mapped read uses a single snapshot. The operator pins the mapping and provider
+for each test profile and verifies runtime delivery separately.
+
 ## Per-sample identity and phase
 
 `witness` applies to each accepted sample in a fixed or converging series.
 Declare the provider's precise identity and observation fields in the
 export's `resultTypes`. Each `identityPaths` entry must be a typed integer
 or string, present and unchanged from the first accepted sample. Each
-`requireEvidence` entry must satisfy a typed scalar `equals`, `min` or `max`
+`requireEvidence` entry must satisfy one of the typed comparisons above
 condition in the raw provider reply. Either list can be empty when the
 other list defines the required evidence.
 

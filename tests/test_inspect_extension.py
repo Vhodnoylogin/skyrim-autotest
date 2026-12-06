@@ -528,7 +528,7 @@ class InspectExtensionTests(unittest.TestCase):
             scenarios.validate(self.scenario)
         step['assert'] = [inspect_series.MATCHED_ASSERTION.copy()]
         step['args']['sampling']['until']['assert'] = [{'path': 'subject.unknown', 'equals': 1}]
-        with self.assertRaisesRegex(ValueError, 'declared scalar result type'):
+        with self.assertRaisesRegex(ValueError, 'declared result type'):
             test_extension.prepare(session.state['configuration'], self.scenario)
 
     def test_disposable_alias_must_name_an_earlier_fixture(self):

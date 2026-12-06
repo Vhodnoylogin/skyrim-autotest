@@ -106,7 +106,7 @@ def validate(scenario):
         if step['tool'] == 'test-extension':
             from .test_extension import validate_step
             validate_step(step)
-        if step.get('poll'):
+        if step.get('poll') and step['tool'] != 'test-extension':
             args = step.get('args', {})
             readonly = (step['tool'] == 'driver' and args.get('action') == 'status') or step['tool'] == 'inspect' or (step['tool'] == 'menu' and args.get('action') in ('list', 'describe')) or (step['tool'] == 'input' and args.get('action') in ('status', 'capabilities'))
             if step['tool'] == 'platform':
@@ -338,7 +338,7 @@ def _execute_step(session, step, evidence):
         unsatisfied = first_step_failure(result, step)
         if unsatisfied is None:
             break
-        if not step.get('poll'):
+        if not step.get('poll') or step['tool'] == 'test-extension':
             kind, assertion_path = unsatisfied
             reason = ('Returned-state assertion failed' if kind == 'assertion_failed'
                       else 'Required assertion evidence is unavailable')
@@ -364,6 +364,9 @@ def first_unsatisfied(value, rules):
 
 
 def first_step_failure(value, step):
+    if step.get('tool') == 'test-extension' and step.get('poll') is True:
+        from .inspect_series import subject_failure
+        return subject_failure(value, step)
     missing = first_unsatisfied(value, step.get('requireEvidence', []))
     if missing is not None:
         return 'evidence_unavailable', missing[1]

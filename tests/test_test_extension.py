@@ -307,6 +307,15 @@ class TestExtensionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'bounded UTF-8 String'):
             self.prepare()
 
+    def test_subject_sampling_policy_cannot_poll_fixture_creation(self):
+        spawn = step('spawn', {'tag': 'TestNpc', 'base': '0x000A2C91'}, poll=True, timeout=5)
+        spawn['args']['subjectSampling'] = {'samples': 2, 'intervalSeconds': .2,
+                                             'identityPaths': {'actor.form': 'base'}}
+        spawn['assert'] = [{'path': 'result.actor.ready', 'equals': True}]
+        self.scenario['steps'] = [spawn]
+        with self.assertRaisesRegex(ValueError, 'read-only owned-snapshot-v2 inspect export'):
+            self.prepare()
+
     def test_scenario_resolves_fixture_tag_for_single_native_mutation(self):
         mutation = dict(BINDING, id='example.transform', script='SyntheticQuestNative', function='Transform',
                         params=['actor'], returnType='none', effect='mutate', actorArgs=[0])

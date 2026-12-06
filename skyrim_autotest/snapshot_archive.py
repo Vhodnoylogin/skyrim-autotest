@@ -119,13 +119,12 @@ def _wrapper(slot, rows, record, world):
     return intent_line, returned_line
 
 
-def _rows(slot, rows, guards, extent, export, admitted, world, module_digest):
+def _rows(slot, rows, guards, extent, export, admitted, world, module_digest, sampling):
     intent_line, returned_line = extent
     native = [(line, row) for line, row in rows if row['kind'] in ('tool', 'tool-error')
               and intent_line < line < returned_line]
     markers = [(line, row) for line, row in rows if row['kind'] == _MARK]
     request = slot['declared']['args']['request']
-    sampling = slot['declared']['args']['sampling']
     until, witness = sampling.get('until'), sampling.get('witness')
     provider = export['provider']
     _require(0 < len(native) == len(markers) <= sampling['samples']
@@ -199,8 +198,10 @@ def verify(directory, section, index):
                  and 0 <= index < len(scenario.get(section, ())), 'Select a declared snapshot series step')
         step = scenario[section][index]
         args = step.get('args', {})
-        _require(step['tool'] == 'test-extension' and 'sampling' in args and effect_witness.FIELD not in args,
+        _require(step['tool'] == 'test-extension' and ('sampling' in args or step.get('poll') is True)
+                 and effect_witness.FIELD not in args,
                  'Select a standalone snapshot series step without an effect witness')
+        sampling = inspect_series.sampling_for_step(step)
         plan = effect_archive._plan(directory, state, scenario)
         record = plan[f'{section}:{index}']
         export = record['export']
@@ -212,7 +213,10 @@ def verify(directory, section, index):
         _require(slot['proof']['requestAttempts'] == 1, 'Snapshot series requires one declared attempt')
         output.update(runId=run_id, scenarioSha256=scenario_hash, section=section, index=index)
         source = state['executorHashes']
-        _require({'test_extension.py', 'inspect_extension.py', 'inspect_series.py'} <= source.keys(),
+        required_sources = {'test_extension.py', 'inspect_extension.py', 'inspect_series.py'}
+        if step.get('poll') is True:
+            required_sources.add('scenarios.py')
+        _require(required_sources <= source.keys(),
                  'Snapshot series lacks its original executor source pins')
         output['executorSource'] = _archived_source_proof(directory, source)
         _require(test_extension.archive_endpoint_evidence(directory, state),
@@ -229,7 +233,7 @@ def verify(directory, section, index):
                  and type(generation) is int and generation > 0 and type(port) is int and 1 <= port <= 65535,
                  'Snapshot series lacks an exact owned game process, world or endpoint')
         receipt_samples = slot['raw']['result']['samples']
-        _require(type(receipt_samples) is list and 0 < len(receipt_samples) <= args['sampling']['samples'],
+        _require(type(receipt_samples) is list and 0 < len(receipt_samples) <= sampling['samples'],
                  'Snapshot series receipt has an invalid sample count')
         nonces = {sample['result']['sample']['requestNonce'] for sample in receipt_samples}
         _require(len(nonces) == len(receipt_samples) and all(type(nonce) is str for nonce in nonces),
@@ -256,14 +260,15 @@ def verify(directory, section, index):
                 name = required_pin['basename']
                 qualification_modules.require_image(name, required_pin['sha256'], images[name], mapped_only=True)
             module_digest = digest(images)
-        series, native_lines, marker_lines = _rows(slot, rows, guards, extent, export, admitted, world, module_digest)
+        series, native_lines, marker_lines = _rows(
+            slot, rows, guards, extent, export, admitted, world, module_digest, sampling)
         lifecycle = effect_archive._lifecycle(guards, native_lines[0], native_lines[-1], extent[1],
                                               world, [slot], probe_history)
         output.update(status='verified', world=world, evidence=slot['proof'], lifecycle=lifecycle,
                       provider=provider, journalSha256=journal_sha, providerAdmissionLine=admission_line,
                       nativeLines=native_lines, markerLines=marker_lines,
                       **{key: value for key, value in series.items() if key != 'samples'})
-        if 'witness' in args['sampling']:
+        if 'witness' in sampling:
             output['witness'] = series['samples'][-1]['witness']
     except _PROOF_ERRORS as error:
         output['reason'] = str(error)

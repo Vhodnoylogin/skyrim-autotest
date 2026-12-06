@@ -39,7 +39,7 @@ class StepReceipt:
         self.failure = None
         self.completed = False
         self.poll_summary = None
-        if step.get('poll'):
+        if step.get('poll') and step['tool'] != 'test-extension':
             self.poll_summary = {'successfulObservations': 0,
                                  'firstObservationElapsedNs': None, 'lastObservationElapsedNs': None}
         self.record = {'schemaVersion': 1, 'contract': 'scenario-step-receipt/1',

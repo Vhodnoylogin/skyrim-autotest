@@ -1,0 +1,57 @@
+{
+  "base": "d42893201188725f2dcabcf42e02bf8509f3b937",
+  "features": [
+    "autotest-native-test-extension-abi1",
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [
+      {
+        "relation": "belongs-to",
+        "source_id": "autotest-subject-read-convergence-20261206-interface",
+        "target_id": "skyrim-autotest"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-native-test-extension-abi1",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-subject-read-convergence-20261206-interface",
+        "kind": "interface"
+      },
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-subject-read-convergence-20261206",
+  "implementationPaths": [
+    "docs/test-extension-observations.md",
+    "skyrim_autotest/inspect_series.py",
+    "skyrim_autotest/scenario_evidence.py",
+    "skyrim_autotest/scenarios.py",
+    "skyrim_autotest/snapshot_archive.py",
+    "skyrim_autotest/test_extension.py",
+    "tests/test_inspect_extension.py",
+    "tests/test_snapshot_archive.py",
+    "tests/test_test_extension.py"
+  ],
+  "obligations": [
+    "autotest-subject-read-owned-obligation"
+  ],
+  "planSha256": "5ebedfd7968141a113b6157639e4b84306009e7f074cf68172acc19075f28b63",
+  "product": "skyrim-autotest",
+  "proofSha256": "a48430103a83fcc6d722cbf43421c01480342be5e5b0770e9880d4ca10a3b220",
+  "requirements": [
+    "autotest-subject-extension-read-convergence"
+  ],
+  "version": 1
+}

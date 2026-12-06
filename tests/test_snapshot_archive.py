@@ -17,8 +17,9 @@ from test_inspect_extension import GAME, IMAGE, mapped_image, owned_capabilities
 class EvidenceSession:
     log = runner.Session.log
 
-    def __init__(self, directory, state, capability):
+    def __init__(self, directory, state, capability, subject_states=None):
         self.dir, self.state, self.capability = directory, state, capability
+        self.subject_states = subject_states
         self.lock = RLock()
         self.sequence = 0
 
@@ -40,6 +41,8 @@ class EvidenceSession:
             result = {**owned_snapshot(self.sequence, self.sequence * 1000), 'schemaVersion': 2,
                       'contract': 'owned-snapshot-v2'}
             result['sample']['requestNonce'] = args['requestNonce']
+            if self.subject_states is not None:
+                result['subject'].update(self.subject_states[self.sequence - 1])
         port, fenced = runner.devbench_endpoint(self)
         self.log('tool', tool=name, args=args, result=result, **({'port': port} if fenced else {}))
         return result
@@ -51,7 +54,8 @@ class SnapshotArchiveTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
 
-    def execute(self, *, witness=False, until=False, required=False, edition='se'):
+    def execute(self, *, witness=False, until=False, required=False, edition='se',
+                subject_states=None, subject_poll=True, failure=None):
         export = owned_export()
         export['responseContract'] = 'owned-snapshot-v2'
         export['inputSchema']['properties']['requestNonce'] = {'type': 'string', 'pattern': '^[0-9a-f]{32}$'}
@@ -68,13 +72,27 @@ class SnapshotArchiveTests(unittest.TestCase):
                                  'identityPaths': ['subject.loadGeneration'], 'consecutiveSamples': 2}
             assertion = {'path': 'result.convergence.status', 'equals': 'matched'}
         manifest = self.directory / 'input.json'
+        step = {'name': 'Read the sampled fixture', 'tool': 'test-extension', 'timeout': 5,
+                'args': {'extension': 'example.series', 'version': '1.0.0', 'operation': 'read',
+                         'request': {}, 'sampling': sampling}, 'assert': [assertion]}
+        if subject_states is not None:
+            export['inputs'].append('targetFormId')
+            export['inputSchema']['properties']['targetFormId'] = {'type': 'string'}
+            export['resultTypes'].update({'subject.actor': 'string', 'subject.ready': 'boolean',
+                                          'subject.condition': 'number[]', 'subject.day': 'number'})
+            step['poll'] = subject_poll
+            del step['args']['sampling']
+            step['args'].update(request={'targetFormId': '0x00000014'},
+                                subjectSampling={'samples': len(subject_states), 'intervalSeconds': .2,
+                                                 'identityPaths': {'subject.actor': 'targetFormId'}})
+            step['assert'] = [{'path': 'result.subject.ready', 'equals': True},
+                              {'path': 'result.subject.condition', 'equals': [0, 0]},
+                              {'path': 'result.subject.day', 'exists': True}]
         raw = json.dumps({'abiVersion': 1, 'id': 'example.series', 'version': '1.0.0', 'editions': [edition],
                           'exports': {'read': export}}).encode()
         manifest.write_bytes(raw)
         cfg = {'game_edition': edition, 'test_extensions': [{'path': str(manifest), 'sha256': sha256(raw).hexdigest()}]}
-        step = {'name': 'Read the sampled fixture', 'tool': 'test-extension', 'timeout': 5,
-                'args': {'extension': 'example.series', 'version': '1.0.0', 'operation': 'read',
-                         'request': {}, 'sampling': sampling}, 'assert': [assertion]}
+        scenarios.validate({'schemaVersion': 1, 'steps': [step]})
         self.section = 'steps' if edition == 'se' else 'postSteps'
         scenario = {'schemaVersion': 1, 'cell': 'QASmoke', self.section: [step]}
         if edition == 'vr':
@@ -90,7 +108,7 @@ class SnapshotArchiveTests(unittest.TestCase):
                      'completed': True, 'afterGame': game, 'worldGeneration': 1, 'cursor': 10},
                  'checks': []}
         capability = {**owned_capabilities(), 'schemaVersion': 2, 'contract': 'owned-snapshot-v2'}
-        session = EvidenceSession(self.directory, state, capability)
+        session = EvidenceSession(self.directory, state, capability, subject_states)
         test_extension.preserve(session, *test_extension.prepare(cfg, scenario))
 
         def events(_port, route, *, timeout):
@@ -107,17 +125,22 @@ class SnapshotArchiveTests(unittest.TestCase):
                            return_value=mapped_image('C:/Synthetic/ExampleState.dll', IMAGE['sha256'])),
               patch.object(mapped_images, 'collect', side_effect=modules)):
             test_extension.qualify(session, time.monotonic() + 10)
-            scenarios.execute(session, scenario)
+            if failure is None:
+                scenarios.execute(session, scenario)
+            else:
+                with self.assertRaisesRegex((AssertionError, ValueError), failure):
+                    scenarios.execute(session, scenario)
         source_root = self.directory / 'executor-source'
         source_root.mkdir()
         catalogue = {}
-        for name in ('runner.py', 'se_motion.py', 'scenario_evidence.py', 'test_extension.py', 'inspect_extension.py',
+        for name in ('runner.py', 'se_motion.py', 'scenarios.py', 'scenario_evidence.py', 'test_extension.py', 'inspect_extension.py',
                      'inspect_series.py'):
             source = Path(scenarios.__file__).with_name(name).read_bytes()
             (source_root / name).write_bytes(source)
             catalogue[name] = sha256(source).hexdigest()
         session.state.update(done=True, executorHashes=catalogue)
         runner.atomic_json(self.directory / 'state.json', session.state)
+        return session
 
     def verify(self):
         return snapshot_archive.verify(self.directory, self.section, 0)
@@ -150,6 +173,48 @@ class SnapshotArchiveTests(unittest.TestCase):
         sample['witness']['identity']['subject.loadGeneration'] = 2
         self.write_journal(rows)
         self.assertIn('witness identity or conditions', self.verify()['reason'])
+
+    def test_compiled_subject_poll_has_one_receipt_and_replays_original_predicates(self):
+        observed = {'actor': '0x00000014', 'ready': True, 'condition': [0.0, 0.0], 'day': .25}
+        session = self.execute(subject_states=[{**observed, 'ready': False}, observed])
+        proof = self.verify()
+        self.assertEqual(proof['status'], 'verified', proof)
+        self.assertEqual(proof['count'], 2)
+        self.assertEqual(proof['convergence']['matchedAtSample'], 2)
+        self.assertEqual(proof['witness']['identity'], {'subject.actor': observed['actor']})
+        self.assertEqual(proof['evidence']['requestAttempts'], 1)
+        self.assertEqual(session.state['checks'][0]['result'], 'passed')
+        rows = self.journal()
+        accepted = [row for row in rows if row.get('args', {}).get('action') == 'snapshot'][-1]
+        accepted['result']['subject']['ready'] = False
+        self.write_journal(rows)
+        self.assertIn('convergence comparison differs', self.verify()['reason'])
+
+    def test_compiled_subject_poll_records_exhaustion_without_a_second_attempt(self):
+        observed = {'actor': '0x00000014', 'ready': False, 'condition': [0, 0], 'day': .25}
+        session = self.execute(subject_states=[observed, observed], failure='Assertion failed')
+        receipt, = self.directory.glob('*.receipt.json')
+        payload = json.loads(receipt.read_bytes())
+        self.assertEqual(payload['requestAttempts'], 1)
+        self.assertEqual(payload['lastReply']['result']['result']['convergence']['status'], 'exhausted')
+        self.assertEqual(session.state['scenarioStepFailure']['kind'], 'assertion_failed')
+
+    def test_compiled_subject_mapping_keeps_nonpolling_read_single_shot(self):
+        observed = {'actor': '0x00000014', 'ready': True, 'condition': [0, 0], 'day': .25}
+        session = self.execute(subject_states=[observed, observed], subject_poll=False)
+        self.assertEqual(session.sequence, 1)
+        self.assertEqual(session.state['checks'][0]['observation']['result']['subject']['day'], .25)
+
+    def test_compiled_subject_poll_rejects_wrong_actor_without_losing_prior_sample(self):
+        observed = {'actor': '0x00000014', 'ready': False, 'condition': [0, 0], 'day': .25}
+        foreign = {**observed, 'actor': '0x00000015', 'ready': True}
+        session = self.execute(subject_states=[observed, foreign, observed], failure='subject.actor')
+        attempt = session.state['testExtensionAttempts']['steps:0']
+        partial = json.loads((self.directory / attempt['seriesArtifact']).read_bytes())
+        self.assertEqual(partial['result']['convergence']['status'], 'unavailable')
+        self.assertEqual(partial['result']['count'], 1)
+        self.assertEqual(partial['failure']['assertionPath'], 'subject.actor')
+        self.assertEqual(session.sequence, 2)
 
     def test_vr_poststeps_retain_the_owned_process_and_exact_section(self):
         self.execute(witness=True, edition='vr')

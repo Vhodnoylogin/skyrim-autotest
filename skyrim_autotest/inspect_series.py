@@ -17,6 +17,54 @@ def reserve(export):
 MATCHED_ASSERTION = {'path': 'result.convergence.status', 'equals': 'matched'}
 
 
+def sampling_for_step(step):
+    """Keep the compiled step intact and bind its polling to one owned series."""
+    args = step['args']
+    polling = step.get('poll') is True
+    if not polling and 'subjectSampling' not in args:
+        return args.get('sampling')
+    policy = args.get('subjectSampling')
+    if (type(policy) is not dict or set(policy) != {'samples', 'intervalSeconds', 'identityPaths'}
+            or 'sampling' in args or 'requireEvidence' in step or 'effectWitness' in args):
+        raise ValueError('Extension calls are single-attempt steps without an explicit subject polling policy')
+    identity = policy['identityPaths']
+    request = args['request']
+    if (type(identity) is not dict or not identity or not _valid_paths(list(identity))
+            or any(type(key) is not str or key not in request or type(request[key]) not in (int, str)
+                   or request[key] == '' for key in identity.values())):
+        raise ValueError('Subject sampling identity must bind typed result paths to exact request fields')
+    if not polling:
+        return None
+    rules = []
+    for rule in step.get('assert', ()):
+        path = rule.get('path', '')
+        if type(path) is not str or not path.startswith('result.'):
+            raise ValueError('Subject sampling assertions must refer to typed extension result paths')
+        rules.append({**rule, 'path': path.removeprefix('result.')})
+    paths = sorted(identity)
+    return {'samples': policy['samples'], 'intervalSeconds': policy['intervalSeconds'],
+            'until': {'assert': rules, 'identityPaths': paths, 'consecutiveSamples': 1},
+            'witness': {'identityPaths': paths, 'requireEvidence': [
+                {'path': path, 'equals': request[identity[path]]} for path in paths]}}
+
+
+def subject_failure(reply, step):
+    """Evaluate unchanged mapped assertions on the series' accepted terminal sample."""
+    try:
+        series = reply['result']
+        convergence = series['convergence']
+        samples = series['samples']
+        if series['complete'] is True:
+            failure = first_unsatisfied({'result': samples[-1]['result']}, step['assert'])
+            if convergence['status'] == 'matched' and convergence['matchedAtSample'] == len(samples):
+                return failure
+            if convergence['status'] == 'exhausted' and failure is not None:
+                return failure
+    except (KeyError, IndexError, TypeError):
+        pass
+    return 'evidence_unavailable', MATCHED_ASSERTION['path']
+
+
 def require_sample_module_digest(marker, expected_digest):
     """Replay the required image fence against the admitted module subset."""
     field = 'requiredModuleImagesSha256'
@@ -78,17 +126,22 @@ def _validate_comparisons(rules, result_types):
     for rule in rules:
         if type(rule) is not dict or len(rule) != 2 or not inspect_extension._name(
                 rule.get('path'), inspect_extension._PATH, 256):
-            raise ValueError('Extension sample condition requires a typed path and one scalar comparison')
+            raise ValueError('Extension sample condition requires a typed path and one comparison')
         operator, = rule.keys() - {'path'}
         value = rule[operator]
         kind = result_types.get(rule['path']) if result_types is not None else None
         if operator == 'equals' and (type(value) in (bool, str) or result_type(value, 'number')):
             if result_types is None or (kind in ('boolean', 'integer', 'number', 'string') and result_type(value, kind)):
                 continue
+        if (operator == 'equals' and type(value) is list
+                and (result_types is None or (kind and kind.endswith('[]') and result_type(value, kind)))):
+            continue
+        if operator == 'exists' and value is True and (result_types is None or kind not in (None, 'null')):
+            continue
         if operator in ('min', 'max') and result_type(value, 'number'):
             if result_types is None or kind in ('integer', 'number'):
                 continue
-        raise ValueError('Extension sample comparison must match a declared scalar result type')
+        raise ValueError('Extension sample comparison must match a declared result type: ' + rule['path'])
 
 
 def project_witness(raw, previous, spec):
