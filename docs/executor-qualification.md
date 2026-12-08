@@ -67,7 +67,7 @@ Use [the full VR scenario](../skyrim_autotest/examples/vr-full-cycle.scenario.js
 with the [room-first startup and process custody configuration](vr-startup.md),
 the [file adapter](driver-protocol.md), Skyrim VR 1.4.15, a Realm of Lorkhan
 profile, a pinned World Observer with native player and crosshair observations,
-and the approved VRIK and HIGGS files needed by the physical fixture. Configure
+and the approved VRIK and HIGGS files needed by the virtual controller fixture. Configure
 `vr_shutdown: "console-qqq-grace-v1"` and [read-only save mapping](vr-save-mapping.md).
 The common executor selects New Game, confirms playable Realm of Lorkhan, and
 proves MO2's copied-profile save mapping before the physical probe.
@@ -84,7 +84,7 @@ fixture action, and independently reads its restored count after a
 same-process load. Use a fresh profile with no starting firewood so the
 successful pickup yields exactly one. The scenario stops if it observes any
 other count. The independent ABI example reads the player before and after the
-load. A separate [physical-only scenario](../skyrim_autotest/examples/vr-physical-cycle.scenario.json)
+load. A separate [virtual controller scenario](../skyrim_autotest/examples/vr-physical-cycle.scenario.json)
 covers controller gameplay without the save/load check.
 
 For an isolated candidate with a direct controller `Activate` action, use the
@@ -223,9 +223,17 @@ the archive. Retain the report with the candidate manifest.
 
 Omit an edition's two packet arguments to see the pending gate. Exit 0 reports
 `qualified` for this scoped evidence pair. Exit 2 reports missing or unverified
-evidence. A qualified result covers the tested configurations and ABI example.
-Other mods still need their own verification. Publication and any subsequent
-game launch remain separate owner decisions.
+evidence. The `controlEvidence` of each verified edition identifies the route
+and the covered player actions separately from owned save/load. The VR timed
+scenario uses virtual OpenVR controllers and exercises tracking, movement,
+pickup targeting and HIGGS grip and release. DevBench can label this in-process
+OpenVR transport `physical_openvr` while SteamVR is supplying virtual devices.
+VR Inventory UI, equipment, weapon draw and combat need their own runs.
+`additionalAcceptanceRequired` lists independent scopes including physical VR
+hardware, owner handoff, live text and speech, original PNG capture and actual
+Polygon delivery to the origin. A qualified timed pair covers its tested
+configurations and ABI example. Other mods need their own verification.
+Publication and subsequent game launches remain separate owner decisions.
 
 For a regular SE scenario with `move-hold` steps, use the read-only motion verifier:
 

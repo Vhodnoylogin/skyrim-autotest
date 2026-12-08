@@ -36,6 +36,8 @@ class ReleaseQualificationTests(unittest.TestCase):
             profile = {'edition': edition, 'profile': edition, 'sourcePath': str(source),
                        'sourceHashes': hashes, 'moduleSha256': module_hashes}
             state = {'order': {'id': attempt}, 'preflight': {'profile': edition},
+                     'inputBackend': 'driver' if edition == 'vr' else 'devbench',
+                     'driverBackend': 'file' if edition == 'vr' else 'none',
                      'profileOrderInputs': {'sourceProfile': str(source), 'files': hashes}}
             driver = {'stockDriverArchiveSha256': DRIVER_ZIP_HASH} if edition == 'vr' else {}
             if driver:
@@ -79,6 +81,45 @@ class ReleaseQualificationTests(unittest.TestCase):
         self.assertEqual(partial['readiness'], 'not-qualified')
         self.assertEqual(partial['editions']['se']['status'], 'verified')
         self.assertEqual(partial['editions']['vr']['status'], 'missing')
+        self.assertNotIn('controlEvidence', partial['editions']['vr'])
+
+    def test_control_scope_keeps_virtual_input_and_unexercised_actions_explicit(self):
+        for review in (self.reviews['vr'], self.raw_packets['vr']['recordedReview']):
+            check, = [row for row in review['checks'] if row['name'] == 'vr-physical-gameplay']
+            check['evidence']['source'] = 'physical_openvr'
+        report = self.qualify()
+        self.assertEqual(report['readiness'], 'qualified')
+        vr = report['editions']['vr']['controlEvidence']
+        self.assertEqual(vr['route'], 'virtual-openvr-file')
+        self.assertEqual(vr['physicalVrDevices'], 'not-exercised')
+        self.assertIn('higgs-grip', vr['playerActions'])
+        self.assertEqual(vr['notExercised'], ['inventory-menu', 'equip', 'weapon-draw', 'combat'])
+        self.assertFalse(set(vr['notExercised']) & set(vr['playerActions']))
+        self.assertEqual(vr['sessionOperations'], ['owned-save', 'owned-load'])
+        se = report['editions']['se']['controlEvidence']
+        self.assertEqual(se['route'], 'devbench-keyboard-mouse')
+        self.assertEqual(se['physicalVrDevices'], 'not-applicable')
+        self.assertTrue(set(vr['notExercised']) <= set(se['playerActions']))
+        self.assertEqual(set(report['additionalAcceptanceRequired']), {
+            'physical-vr-hardware', 'owner-handoff', 'live-text-and-voice', 'original-png', 'polygon-origin-delivery',
+        })
+
+    def test_backend_mismatch_cannot_publish_control_evidence(self):
+        for edition in ('se', 'vr'):
+            with self.subTest(edition=edition):
+                path = self.raw_packets[edition]['runDirectory'] / 'state.json'
+                original = path.read_bytes()
+                state = json.loads(original)
+                path.write_text(json.dumps(dict(state, driverBackend='other')), encoding='utf-8')
+                try:
+                    report = self.qualify()
+                finally:
+                    path.write_bytes(original)
+                self.assertEqual(report['readiness'], 'not-qualified')
+                self.assertEqual(report['editions'][edition]['status'], 'unverified')
+                self.assertNotIn('controlEvidence', report['editions'][edition])
+                other = 'se' if edition == 'vr' else 'vr'
+                self.assertEqual(report['editions'][other]['status'], 'verified')
 
     def test_refuses_different_archive_sources_and_readiness_without_original_receipt(self):
         result = self.qualify(bundle={**self.bundle, 'executorSourceSha256': 'f' * 64})

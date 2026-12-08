@@ -21,11 +21,35 @@ _COMMON = {'executor-build', 'dispatch-inputs', 'run-lifecycle', 'owned-launch',
            'native-timed-example', 'shutdown-and-restoration'}
 _REQUIRED = {'se': _COMMON | {'inventory-movie-admission'}, 'vr': _COMMON | {'vr-physical-gameplay'}}
 _REFUSALS = (KeyError, OSError, RuntimeError, TypeError, ValueError)
+_ADDITIONAL_ACCEPTANCE = ('physical-vr-hardware', 'owner-handoff', 'live-text-and-voice',
+                          'original-png', 'polygon-origin-delivery')
 
 
 def _require(value, reason):
     if not value:
         raise ValueError(reason)
+
+
+def _control_evidence(edition, state):
+    """Project the input route and actions of the already verified canonical scenario."""
+    driver, input_backend = state.get('driverBackend'), state.get('inputBackend')
+    if edition == 'vr':
+        _require((driver, input_backend) == ('file', 'driver'),
+                 'VR timed qualification requires the original virtual OpenVR file driver')
+        # DevBench observes the in-process OpenVR path even for virtual devices.
+        route, devices = 'virtual-openvr-file', 'not-exercised'
+        actions = ['controller-tracking', 'forward-movement', 'pickup-target-selection',
+                   'pickup', 'higgs-grip', 'higgs-release']
+        missing = ['inventory-menu', 'equip', 'weapon-draw', 'combat']
+    else:
+        _require((driver, input_backend) == ('none', 'devbench'),
+                 'SE timed qualification requires the original DevBench input route')
+        route, devices = 'devbench-keyboard-mouse', 'not-applicable'
+        actions = ['forward-movement', 'aim', 'pickup', 'inventory-menu', 'equip', 'weapon-draw', 'combat']
+        missing = []
+    return {'route': route, 'inputBackend': input_backend, 'driverBackend': driver,
+            'physicalVrDevices': devices, 'playerActions': actions, 'notExercised': missing,
+            'sessionOperations': ['owned-save', 'owned-load']}
 
 
 def verify_edition(edition, selection, bundle):
@@ -80,16 +104,18 @@ def verify_edition(edition, selection, bundle):
                  and checks['owned-launch']['evidence'].get('stockDriverArchiveSha256') == DRIVER_ZIP_HASH
                  and state.get('qualificationDriverArchiveSha256') == DRIVER_ZIP_HASH,
                  'Original VR stock driver archive differs from Polygon preflight or the run')
+    controls = _control_evidence(edition, state)
     _require(read_packet(path, sha256) == packet, 'Polygon packet or run archive changed during replay')
     return {**result, 'status': 'verified', 'runId': review['runId'], 'scenarioSha256': review['scenarioSha256'],
             'packetId': packet['packetId'], 'attemptId': packet['attemptId'], 'archiveFiles': packet['runArchiveFiles'],
             'game': checks['run-lifecycle']['evidence']['game'], 'executorSourceSha256': catalogue,
             'sourceProfile': profile['profile'], 'loadedModuleSha256': modules, 'timedExample': timed,
-            'verifiedChecks': sorted(checks)}
+            'verifiedChecks': sorted(checks), 'controlEvidence': controls}
 
 
 def qualify(distribution, manifest_sha256, packets):
-    result = {'schemaVersion': 1, 'scope': 'timed-full-cycle-release', 'readiness': 'not-qualified', 'editions': {}}
+    result = {'schemaVersion': 1, 'scope': 'timed-full-cycle-release', 'readiness': 'not-qualified',
+              'editions': {}, 'additionalAcceptanceRequired': list(_ADDITIONAL_ACCEPTANCE)}
     try:
         bundle = verify_bundle(distribution, manifest_sha256)
     except _REFUSALS as error:

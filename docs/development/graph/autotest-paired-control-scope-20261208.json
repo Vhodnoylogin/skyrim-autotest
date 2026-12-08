@@ -1,0 +1,36 @@
+{
+  "base": "85714624b7464e906980029807011ad4a871aded",
+  "features": [
+    "autotest-paired-release-packet-custody"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-paired-release-packet-custody",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-paired-control-scope-20261208",
+  "implementationPaths": [
+    "docs/executor-qualification.md",
+    "tests/test_qualify_release.py",
+    "tools/qualify_release.py"
+  ],
+  "obligations": [
+    "autotest-paired-control-scope-20261208-admission"
+  ],
+  "planSha256": "473ef7a7d142d5a515c941dfc2111a73b2fd1e4b76d80c81c6bea87dac16fe44",
+  "product": "skyrim-autotest",
+  "proofSha256": "dd731a3644f3f71e4f4deb14acff1d60ff78a560a94e01f675967c35f397e52b",
+  "requirements": [
+    "autotest-independent-edition-release"
+  ],
+  "version": 1
+}
