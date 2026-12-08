@@ -57,6 +57,12 @@ def _safe_name(name):
                     and not _WINDOWS_RESERVED(part) for part in name.split('/')))
 
 
+def _source_name(name):
+    path = PurePosixPath(name)
+    return (name == 'LICENSE' or path.suffix in _SOURCE_SUFFIXES
+            or (path.suffix == '.inl' and path.parts[0] == 'native'))
+
+
 def _manifest(path, expected):
     if not _is_hash(expected):
         raise ValueError('A lowercase SHA-256 pin for the distribution manifest is required')
@@ -75,7 +81,7 @@ def _manifest(path, expected):
     files = value['sourceFiles']
     if (not isinstance(files, dict) or not 0 < len(files) <= _MAX_FILES
             or any(not _safe_name(name) or not _is_hash(sha256) for name, sha256 in files.items())
-            or any(name != 'LICENSE' and PurePosixPath(name).suffix not in _SOURCE_SUFFIXES for name in files)
+            or any(not _source_name(name) for name in files)
             or len({name.casefold() for name in files}) != len(files)
             or not {'LICENSE', 'dependencies.json', 'run.py', *('agent-kit/' + name for name in _GUIDE_NAMES)} <= files.keys()):
         raise ValueError('Invalid, colliding or incomplete portable source file manifest')

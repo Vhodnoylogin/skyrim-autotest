@@ -70,12 +70,19 @@ class ReleaseBundleTests(unittest.TestCase):
         return _sha(raw)
 
     def test_verifies_package_identity_and_all_three_artifacts(self):
+        self.portable['native/devbench/VRDeviceProvenance.inl'] = b'// fixture native source'
         pin = self.write()
         bundle = verify_bundle(self.path, pin)
         self.assertEqual(bundle['manifestSha256'], pin)
         self.assertEqual(bundle['executorSourceSha256'],
                          digest(executor_sources.catalogue(executor_sources.read(Path(executor_sources.__file__).parent))))
         self.assertEqual({row['name'] for row in bundle['artifacts']}, set(self.names.values()))
+
+    def test_refuses_inline_source_outside_the_native_tree(self):
+        self.portable['tools/unexpected.inl'] = b'// outside the native tree'
+        pin = self.write()
+        with self.assertRaisesRegex(ValueError, 'portable source file manifest'):
+            verify_bundle(self.path, pin)
 
     def test_rejects_tampered_manifest_and_artifact_even_with_same_size(self):
         pin = self.write()

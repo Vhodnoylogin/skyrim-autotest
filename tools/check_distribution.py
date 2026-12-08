@@ -3,11 +3,15 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.release_bundle import verify_bundle
 
 
 def call(args, cwd, env=None, expected=0, *, timeout=60):
@@ -15,38 +19,6 @@ def call(args, cwd, env=None, expected=0, *, timeout=60):
     if result.returncode != expected:
         raise RuntimeError(str(args) + '\n' + result.stdout + result.stderr)
     return result.stdout
-
-
-def archive_sources(path):
-    with zipfile.ZipFile(path) as archive:
-        entries = archive.infolist()
-        if len({entry.filename.casefold() for entry in entries}) != len(entries):
-            raise RuntimeError('Duplicate package path: ' + path.name)
-        return {entry.filename: hashlib.sha256(archive.read(entry)).hexdigest() for entry in entries}
-
-
-def check_archive_sources(portable, kit, wheel, expected):
-    portable_files = archive_sources(portable)
-    if portable_files != expected:
-        raise RuntimeError('Portable contents differ from the complete source manifest')
-    kit_expected = dict(expected)
-    for name in ('START-HERE.md', 'PROMPT.txt', 'test-plan.example.json'):
-        kit_expected[name] = expected['agent-kit/' + name]
-    if archive_sources(kit) != kit_expected:
-        raise RuntimeError('Agent kit contents differ from the portable source and mirrored guide')
-    wheel_files = archive_sources(wheel)
-    if any(wheel_files.get(name) != digest for name, digest in expected.items()
-           if name.startswith('skyrim_autotest/')):
-        raise RuntimeError('Wheel package bytes differ from the portable executor')
-    package = PurePosixPath('skyrim_autotest')
-    def root_sources(entries):
-        return {name for name in entries if PurePosixPath(name).parent == package
-                and PurePosixPath(name).suffix in ('.py', '.h', '.json')}
-
-    if root_sources(wheel_files) != root_sources(expected):
-        raise RuntimeError('Wheel and portable executor root source catalogues differ')
-    if wheel_files.get('skyrim_autotest/docs/dependencies.json') != expected['dependencies.json']:
-        raise RuntimeError('Wheel acquisition manifest differs from the portable recipe')
 
 
 def check_snapshot_example(portable, work, cwd, env, configurations):
@@ -133,16 +105,14 @@ def main():
         raise ValueError('Use a new empty external work directory')
     if any((p/'.git').exists() for p in [work,*work.parents]):
         raise ValueError('Check output must be outside Git')
+    manifest_bytes = (dist/'manifest.json').read_bytes()
+    verify_bundle(dist, hashlib.sha256(manifest_bytes).hexdigest())
+    manifest = json.loads(manifest_bytes)
     work.mkdir(parents=True)
-    manifest = json.loads((dist/'manifest.json').read_text())
-    for entry in manifest['artifacts']:
-        if hashlib.sha256((dist/entry['name']).read_bytes()).hexdigest() != entry['sha256']:
-            raise RuntimeError('Artifact hash mismatch: '+entry['name'])
     names = [entry['name'] for entry in manifest['artifacts']]
     portable_archive, = [dist / name for name in names if name.endswith('-portable.zip')]
     kit_archive, = [dist / name for name in names if name.endswith('-agent-kit.zip')]
     wheel_archive, = [dist / name for name in names if name.endswith('.whl')]
-    check_archive_sources(portable_archive, kit_archive, wheel_archive, manifest['sourceFiles'])
     portable = work/'portable'
     portable.mkdir()
     with zipfile.ZipFile(portable_archive) as archive:
@@ -152,7 +122,7 @@ def main():
     env = dict(os.environ)
     env.pop('PYTHONPATH',None)
     env['PYTHONUTF8']='1'
-    checks = []
+    checks = ['release-bundle-verifier']
     def verify(label,command, *, timeout=60):
         call(command,empty,env,timeout=timeout)
         checks.append(label)
