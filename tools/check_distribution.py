@@ -240,7 +240,8 @@ def main():
     for directory, name in ((se_config.parent, 'se-full-cycle.scenario.json'),
                             (config.parent, 'vr-direct-pickup.scenario.json'),
                             (config.parent, 'vr-full-cycle.scenario.json'),
-                            (config.parent, 'vr-physical-cycle.scenario.json')):
+                            (config.parent, 'vr-physical-cycle.scenario.json'),
+                            (config.parent, 'vr-hardware-owner-pickup.scenario.json')):
         relative = 'skyrim_autotest/examples/' + name
         if hashlib.sha256((directory / name).read_bytes()).hexdigest() != manifest['sourceFiles'][relative]:
             raise RuntimeError('Init qualification scenario missing or changed: ' + name)

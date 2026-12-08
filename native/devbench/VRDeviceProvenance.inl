@@ -1,5 +1,7 @@
 // Included inside DevBench VRInput.cpp's private namespace after its original call helpers.
 		constexpr auto kProvenanceContract = "devbench.input.vrProvenance/1";
+		constexpr auto kDriverProvenanceContract = "devbench.input.vrDriverProvenance/1";
+		constexpr auto kDriverProvenanceAction = "observeDriverProvenance";
 		constexpr auto kProvenanceMaximum = milliseconds(250);
 
 		using DeviceKey = std::array<unsigned char, 32>;
@@ -58,7 +60,7 @@
 
 		using ReportedDevices = std::array<DriverReportedDevice, 3>;
 
-		ReportedDevices ReadReportedDevices(vr::IVRSystem* a_system)
+		ReportedDevices ReadReportedDevices(vr::IVRSystem* a_system, vr::DriverHandle_t a_parentDriver)
 		{
 			const std::array indices{ vr::k_unTrackedDeviceIndex_Hmd,
 				g_roleIndex(a_system, vr::TrackedControllerRole_LeftHand),
@@ -79,6 +81,14 @@
 				const auto index = indices[i];
 				if (!g_connected(a_system, index))
 					throw ToolError(503, "VR provenance tracked device is disconnected");
+				if (a_parentDriver != vr::k_ulInvalidDriverHandle) {
+					vr::ETrackedPropertyError error = vr::TrackedProp_UnknownProperty;
+					const auto parent = g_uint64Property(a_system, index, vr::Prop_ParentDriver_Uint64, &error);
+					if (error != vr::TrackedProp_Success || parent == vr::k_ulInvalidDriverHandle)
+						throw ToolError(503, "VR provenance parent driver is unavailable");
+					if (parent != a_parentDriver)
+						throw ToolError(409, "VR provenance device does not belong to the requested driver");
+				}
 				devices[i] = { index, PrivateDeviceKey(a_system, index, vr::Prop_SerialNumber_String),
 					PrivateDeviceKey(a_system, index, vr::Prop_TrackingSystemName_String) };
 			}
@@ -149,14 +159,102 @@
 			return status.at("generation").get<std::uint64_t>();
 		}
 
-		json ObserveTrackedSetProvenance(const json& a_args)
+		// Use the game's already mapped sibling API. Resolving a typed export in that
+		// exact module neither starts another OpenVR client nor shuts down Skyrim's.
+		class GameOpenVRModule
 		{
+		public:
+			GameOpenVRModule()
+			{
+				std::array<wchar_t, 32768> image{};
+				const auto length = GetModuleFileNameW(nullptr, image.data(), static_cast<DWORD>(image.size()));
+				if (length == 0 || length >= image.size())
+					throw ToolError(503, "VR provenance game executable path is unavailable");
+				std::wstring path(image.data(), length);
+				const auto slash = path.find_last_of(L"\\/");
+				if (slash == std::wstring::npos)
+					throw ToolError(503, "VR provenance game executable directory is unavailable");
+				path.replace(slash + 1, std::wstring::npos, L"openvr_api.dll");
+				if (!GetModuleHandleExW(0, path.c_str(), &module))
+					throw ToolError(503, "VR provenance requires the game's mapped OpenVR API");
+			}
+
+			GameOpenVRModule(const GameOpenVRModule&) = delete;
+			GameOpenVRModule& operator=(const GameOpenVRModule&) = delete;
+
+			~GameOpenVRModule() { FreeLibrary(module); }
+
+			vr::IVRDriverManager* DriverManager() const
+			{
+				const auto address = GetProcAddress(module, "VR_GetGenericInterface");
+				if (!address)
+					throw ToolError(503, "VR provenance game OpenVR interface export is unavailable");
+				const auto getInterface = std::bit_cast<decltype(&vr::VR_GetGenericInterface)>(address);
+				vr::EVRInitError error = vr::VRInitError_Unknown;
+				auto* manager = getInterface(vr::IVRDriverManager_Version, &error);
+				if (error != vr::VRInitError_None || !manager)
+					throw ToolError(503, "VR provenance game OpenVR driver manager is unavailable");
+				return static_cast<vr::IVRDriverManager*>(manager);
+			}
+
+		private:
+			HMODULE module = nullptr;
+		};
+
+		struct RegisteredProvenanceDriver
+		{
+			vr::IVRDriverManager* manager = nullptr;
+			vr::DriverHandle_t handle = vr::k_ulInvalidDriverHandle;
+			bool operator==(const RegisteredProvenanceDriver&) const = default;
+		};
+
+		RegisteredProvenanceDriver ReadRegisteredDriver(vr::IVRDriverManager* a_manager, const std::string& a_name)
+		{
+			if (!a_manager)
+				throw ToolError(503, "VR provenance game OpenVR driver manager is unavailable");
+			const auto count = a_manager->GetDriverCount();
+			if (count == 0 || count > 64)
+				throw ToolError(503, "VR provenance registered driver inventory is unavailable");
+
+			unsigned matches = 0;
+			for (vr::DriverId_t i = 0; i < count; ++i) {
+				std::array<char, 256> name{};
+				const auto length = a_manager->GetDriverName(i, name.data(), static_cast<std::uint32_t>(name.size()));
+				if (length < 2 || length > name.size() || std::memchr(name.data(), '\0', length) != name.data() + length - 1)
+					throw ToolError(503, "VR provenance registered driver name is unavailable or malformed");
+				if (std::string_view(name.data(), length - 1) == a_name)
+					++matches;
+			}
+			if (matches != 1)
+				throw ToolError(503, "VR provenance requires one exact registered driver name");
+			const auto handle = a_manager->GetDriverHandle(a_name.c_str());
+			if (handle == vr::k_ulInvalidDriverHandle)
+				throw ToolError(503, "VR provenance registered driver handle is unavailable");
+			return { a_manager, handle };
+		}
+
+		using ProvenanceDriverManagerReader = vr::IVRDriverManager* (*)();
+
+		json ObserveTrackedSetProvenance(const json& a_args, ProvenanceDriverManagerReader a_modeledManager = nullptr)
+		{
+			const auto action = a_args.value("action", std::string{});
+			const bool bindDriver = action == kDriverProvenanceAction;
+			const auto driverName = bindDriver ? a_args.value("driver", std::string{}) : std::string{};
 			const auto nonce = a_args.value("nonce", std::string{});
-			if (a_args.size() != 3 || a_args.value("device", std::string{}) != kDevice ||
+			if ((action != "observeProvenance" && !bindDriver) || a_args.size() != (bindDriver ? 4u : 3u) ||
+				a_args.value("device", std::string{}) != kDevice ||
 				nonce.size() != 32 || !std::ranges::all_of(nonce, [](char a_character) {
 					return (a_character >= '0' && a_character <= '9') || (a_character >= 'a' && a_character <= 'f');
 				}))
-				throw ToolError(400, "observeProvenance requires only device, action and a 32-character lowercase hex nonce");
+				throw ToolError(400, bindDriver ?
+					"observeDriverProvenance requires only device, action, driver and a 32-character lowercase hex nonce" :
+					"observeProvenance requires only device, action and a 32-character lowercase hex nonce");
+			const auto lowercase = [](char a_character) { return a_character >= 'a' && a_character <= 'z'; };
+			if (bindDriver && (driverName.empty() || driverName.size() > 32 || !lowercase(driverName.front()) ||
+				driverName == "null" || !std::ranges::all_of(driverName, [&](char a_character) {
+					return lowercase(a_character) || (a_character >= '0' && a_character <= '9') || a_character == '_';
+				})))
+				throw ToolError(400, "VR provenance requires a bounded non-null driver name");
 			if (!REL::Module::IsVR() || !g_vrReady.load(std::memory_order_acquire))
 				throw ToolError(503, "VR provenance hooks are unavailable");
 
@@ -175,7 +273,14 @@
 			const auto origin = compositor->GetTrackingSpace();
 			if (origin < vr::TrackingUniverseSeated || origin > vr::TrackingUniverseRawAndUncalibrated)
 				throw ToolError(503, "VR provenance tracking origin is unsupported");
-			const auto devices = ReadReportedDevices(system);
+			std::optional<GameOpenVRModule> gameApi;
+			if (bindDriver && !a_modeledManager)
+				gameApi.emplace();
+			const auto readDriver = [&] {
+				return ReadRegisteredDriver(a_modeledManager ? a_modeledManager() : gameApi->DriverManager(), driverName);
+			};
+			const auto driver = bindDriver ? readDriver() : RegisteredProvenanceDriver{};
+			const auto devices = ReadReportedDevices(system, driver.handle);
 
 			vr::TrackedDevicePose_t hmd{};
 			g_getTrackingPose(system, origin, 0.0f, &hmd, 1);
@@ -186,8 +291,9 @@
 			frame.right = ReadProvenanceHand(system, origin, devices[2].index);
 
 			if (ReadProvenanceInterfaces() != interfaces || compositor->GetTrackingSpace() != origin ||
-				ReadReportedDevices(system) != devices || ReadProvenanceInterfaces() != interfaces ||
-				compositor->GetTrackingSpace() != origin || IdleProvenanceGeneration() != generation)
+				ReadReportedDevices(system, driver.handle) != devices || (bindDriver && readDriver() != driver) ||
+				ReadProvenanceInterfaces() != interfaces || compositor->GetTrackingSpace() != origin ||
+				IdleProvenanceGeneration() != generation)
 				throw ToolError(409, "VR provenance scope changed during acquisition");
 
 			const auto end = steady_clock::now();
@@ -205,13 +311,18 @@
 					{ "serialKey", DeviceKeyHex(devices[i].serialKey) },
 					{ "trackingSystemKey", DeviceKeyHex(devices[i].trackingSystemKey) },
 				};
+				if (bindDriver)
+					reading["driverReported"]["parentDriver"] = driverName;
 			}
 			readings["left"]["controllerReadSucceeded"] = true;
 			readings["right"]["controllerReadSucceeded"] = true;
-			return json{ { "contract", kProvenanceContract }, { "device", kDevice },
-				{ "action", "observeProvenance" }, { "source", "openvr_original_driver_reported" },
+			json result{ { "contract", bindDriver ? kDriverProvenanceContract : kProvenanceContract }, { "device", kDevice },
+				{ "action", action }, { "source", "openvr_original_driver_reported" },
 				{ "nonce", nonce }, { "producerPid", GetCurrentProcessId() },
 				{ "producerBeginNs", duration_cast<nanoseconds>(begin.time_since_epoch()).count() },
 				{ "producerEndNs", duration_cast<nanoseconds>(end.time_since_epoch()).count() },
 				{ "idleOverrideGeneration", generation }, { "readings", std::move(readings) } };
+			if (bindDriver)
+				result["driver"] = driverName;
+			return result;
 		}

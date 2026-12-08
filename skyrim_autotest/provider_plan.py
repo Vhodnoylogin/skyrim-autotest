@@ -11,7 +11,7 @@ _PLUGIN_ROOT = PureWindowsPath('SKSE/Plugins')
 
 def validate(configuration, scenario, extension_plan):
     """Cross-check the staged DLLs and the providers of the selected steps."""
-    from . import engine_hit_witness, photography, se_look, se_motion
+    from . import engine_hit_witness, photography, se_look, se_motion, vr_hardware_pickup
     from .owned_saves import uses_owned_saves
 
     steps = [*scenario.get('steps', ()), *scenario.get('postSteps', ())]
@@ -67,6 +67,7 @@ def validate(configuration, scenario, extension_plan):
 
         add('Owner original PNG capture', module_pins(scene))
 
+    add('Physical VR owner pickup', vr_hardware_pickup.planned(configuration, scenario))
     edition = configuration.get('game_edition', 'vr')
     if edition == 'se':
         if engine_hit_witness.planned(scenario, configuration):

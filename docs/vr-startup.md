@@ -147,3 +147,29 @@ scene prevents quitting SteamVR. The executor retains any definite
 pre-close refusal and can recheck it under normal recovery.
 
 Background observations use the [pinned OpenVR 1.26.7 definitions](https://github.com/ValveSoftware/openvr/tree/v1.26.7/headers).
+
+## Owner-operated pickup evidence
+
+The [hardware pickup example](../skyrim_autotest/examples/vr-hardware-owner-pickup.scenario.json)
+places one disposable Firewood reference and lets the operator pick it up.
+The hardware route must use one SteamVR driver that supplies the headset and
+both controllers. Add `vr_hardware_pickup` to the runner configuration with
+`devbenchSha256` and `observerSha256` for the mapped DevBench and Skyrim World
+Observer DLLs. Use the optional driver-parent capability in the
+[DevBench 1.39.0 overlay](devbench-139.md).
+
+Use an existing supported logical Vive Activate or Teleport Or Activate
+mapping and disable immediate grab in the test profile. Prepare the fixture
+with normal scenario actions. Once the executor confirms the exact selected
+reference and signals that it is armed, perform one ordinary press, hold it
+until the release cue, then let go. The action window is bounded. Follow the
+worker's output during the run.
+
+The result requires stable headset and controller parent membership from
+DevBench, the matching loaded driver in the owned server, its exact Skyrim
+scene, neutral/press/release samples, and complete engine input records for
+the loaded mapping. The executor independently checks the same reference
+was retired and the player's inventory gained one item. Leaving the 3D
+streaming range alone cannot satisfy the effect. The report keeps this
+result separate from exit and recovery. A controller model name and rendered
+headset pixels require separate evidence.

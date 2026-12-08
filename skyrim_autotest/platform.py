@@ -51,8 +51,8 @@ def validate(args):
     req = args.get('request', {})
     if not isinstance(req, dict):
         raise ValueError('Semantic request must be an object')
-    from . import game_wait
-    if game_wait.validate(operation, req):
+    from . import game_wait, vr_hardware_pickup
+    if game_wait.validate(operation, req) or vr_hardware_pickup.validate(operation, req):
         return
     if operation == 'menu.read':
         if req:
@@ -944,9 +944,11 @@ def execute(session, args, deadline):
         raise ValueError('Common gameplay bootstrap must precede semantic actions')
     backend = Backend(session, deadline)
     op, req = args['operation'], args.get('request', {})
-    from . import game_wait
+    from . import game_wait, vr_hardware_pickup
     if game_wait.validate(op, req):
         return game_wait.observe(backend) if op == 'world.read' else game_wait.perform(backend, req)
+    if vr_hardware_pickup.validate(op, req):
+        return vr_hardware_pickup.observe(backend, req)
     from . import frame_progress
     if frame_progress.validate(op, req): return frame_progress.observe(backend, req)
     from . import se_gameplay

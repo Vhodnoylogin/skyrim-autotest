@@ -859,7 +859,7 @@ class Session:
             self.invalidate_probe_reference('potential world-changing request: ' + name)
         if (self.state.get('driverBackend') == 'hardware' and name == 'input'
                 and args.get('device') == 'vrTrackedSet'
-                and args.get('action', 'status') not in ('capabilities', 'status', 'observe', 'observeProvenance', 'reachStatus')):
+                and args.get('action', 'status') not in ('capabilities', 'status', 'observe', 'observeProvenance', 'observeDriverProvenance', 'reachStatus')):
             raise Blocked('Installed hardware routing permits only read-only tracked-set observations')
         if name == 'driver':
             if self.state.get('configuration', {}).get('game_edition', 'vr') == 'se':
@@ -1931,7 +1931,7 @@ class Session:
         result.update((key, self.state[key]) for key in (
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
-            'vrHardwareGameOpenVR',
+            'vrHardwareGameOpenVR', 'vrHardwarePickup',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
             'seInventoryActions', 'vrDriverQualification', 'vrMotionAttempts', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',

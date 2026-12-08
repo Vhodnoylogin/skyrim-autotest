@@ -95,6 +95,8 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('vr_grip_fixture_transition requires the VR file driver and an explicit '
                              'New Game mobility probe with physicalGrab:true and a named gameplay cell without a pinned save')
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
+    from .vr_hardware_pickup import planned as validate_hardware_pickup
+    validate_hardware_pickup(configuration, scenario)
     if driver_backend == 'hardware':
         from .restart_budget import plan as restart_plan
         if restart_plan(scenario)['maximum']:

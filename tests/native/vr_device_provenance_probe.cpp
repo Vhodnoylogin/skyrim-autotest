@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <iostream>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <string_view>
@@ -52,20 +54,33 @@ void Require(bool condition, const char* reason)
 
 namespace vr {
 using TrackedDeviceIndex_t = std::uint32_t;
+using DriverId_t = std::uint32_t;
+using DriverHandle_t = std::uint64_t;
+constexpr DriverHandle_t k_ulInvalidDriverHandle = 0;
 constexpr TrackedDeviceIndex_t k_unTrackedDeviceIndex_Hmd = 0;
 constexpr TrackedDeviceIndex_t k_unMaxTrackedDeviceCount = 64;
 enum ETrackedControllerRole { TrackedControllerRole_Invalid, TrackedControllerRole_LeftHand, TrackedControllerRole_RightHand };
 enum ETrackedDeviceClass { TrackedDeviceClass_Invalid, TrackedDeviceClass_HMD, TrackedDeviceClass_Controller };
-enum ETrackedDeviceProperty { Prop_TrackingSystemName_String = 1000, Prop_SerialNumber_String = 1002 };
+enum ETrackedDeviceProperty {
+    Prop_TrackingSystemName_String = 1000, Prop_SerialNumber_String = 1002, Prop_ParentDriver_Uint64 = 1034
+};
 enum ETrackedPropertyError { TrackedProp_Success = 0, TrackedProp_BufferTooSmall = 3, TrackedProp_UnknownProperty = 4 };
 enum ETrackingUniverseOrigin { TrackingUniverseSeated, TrackingUniverseStanding, TrackingUniverseRawAndUncalibrated };
 enum ETrackingResult { TrackingResult_Running_OK = 200, TrackingResult_Running_OutOfRange = 201 };
+enum EVRInitError { VRInitError_None, VRInitError_Unknown };
+
+constexpr DriverHandle_t physicalDriver = 6543219876543210ULL;
+constexpr DriverHandle_t otherDriver = 4567891234567890ULL;
+constexpr auto IVRDriverManager_Version = "IVRDriverManager_001";
+[[maybe_unused]] void* __cdecl VR_GetGenericInterface(const char*, EVRInitError*) { return nullptr; }
 
 enum class PropertyFault { none, unavailable, embeddedNull, unterminated };
 
 struct IVRSystem {
     std::array<std::string_view, 4> serials{"private-hmd-a", "private-left-b", "private-right-c", "private-reassigned-d"};
     std::array<TrackedDeviceIndex_t, 2> hands{1, 2};
+    std::array<DriverHandle_t, 4> parents{physicalDriver, physicalDriver, physicalDriver, physicalDriver};
+    bool parentError = false;
     PropertyFault propertyFault{};
 
     std::uint32_t GetStringTrackedDeviceProperty(TrackedDeviceIndex_t index, ETrackedDeviceProperty property,
@@ -91,6 +106,31 @@ struct IVRSystem {
         }
         *error = TrackedProp_Success;
         return length;
+    }
+};
+
+struct IVRDriverManager {
+    std::array<std::string_view, 3> names{"test_driver", "other_driver", "outside_provider"};
+    std::uint32_t count = static_cast<std::uint32_t>(names.size());
+    DriverHandle_t handle = physicalDriver;
+    bool malformedName = false;
+
+    std::uint32_t GetDriverCount() const { return count; }
+
+    std::uint32_t GetDriverName(DriverId_t id, char* buffer, std::uint32_t capacity)
+    {
+        const auto name = names.at(id);
+        const auto length = static_cast<std::uint32_t>(name.size() + 1);
+        if (length <= capacity) {
+            std::memcpy(buffer, name.data(), name.size());
+            buffer[name.size()] = malformedName ? 'x' : '\0';
+        }
+        return length;
+    }
+
+    DriverHandle_t GetDriverHandle(const char* name)
+    {
+        return std::string_view(name) == "test_driver" ? handle : otherDriver;
     }
 };
 
@@ -131,11 +171,14 @@ struct BSOpenVR {
 }
 
 enum class Change { none, controllerLeftFails, controllerRightFails, serial, role, origin, system,
-    compositor, active, generation, invalidHmdPose, invalidHandPose, invalidAxis, slow };
+    compositor, active, generation, invalidHmdPose, invalidHandPose, invalidAxis, slow,
+    driverManager, driverHandle, driverName, parentDriver };
 
 struct Fixture {
     vr::IVRSystem system, otherSystem;
     vr::IVRCompositor compositor, otherCompositor;
+    vr::IVRDriverManager manager, otherManager;
+    vr::IVRDriverManager* selectedManager = &manager;
     RE::BSOpenVR openvr{&system, {&compositor}};
     vr::IVRCompositor* selectedCompositor = &compositor;
     Change change = Change::none;
@@ -144,10 +187,18 @@ struct Fixture {
     std::promise<void>* controllerEntered = nullptr;
     std::future<void>* releaseController = nullptr;
     std::vector<vr::TrackedDeviceIndex_t> handReads;
+    std::vector<vr::TrackedDeviceIndex_t> parentReads;
+    unsigned managerReads = 0;
 } fixture;
 
 RE::BSOpenVR* RE::BSOpenVR::GetSingleton() { return &fixture.openvr; }
 vr::IVRCompositor* RE::BSOpenVR::GetIVRCompositor() { return fixture.selectedCompositor; }
+
+vr::IVRDriverManager* ReadModeledDriverManager()
+{
+    ++fixture.managerReads;
+    return fixture.selectedManager;
+}
 
 struct VRTrackedSetManager {
     static VRTrackedSetManager& Get()
@@ -186,6 +237,16 @@ bool g_connected(vr::IVRSystem*, vr::TrackedDeviceIndex_t index)
     return index < 4;
 }
 
+std::uint64_t g_uint64Property(vr::IVRSystem* system, vr::TrackedDeviceIndex_t index,
+    vr::ETrackedDeviceProperty property, vr::ETrackedPropertyError* error)
+{
+    Require(system == &fixture.system && property == vr::Prop_ParentDriver_Uint64,
+        "parent lookup did not use the original uint64 property");
+    fixture.parentReads.push_back(index);
+    *error = system->parentError ? vr::TrackedProp_UnknownProperty : vr::TrackedProp_Success;
+    return system->parents.at(index);
+}
+
 void g_getTrackingPose(vr::IVRSystem* system, vr::ETrackingUniverseOrigin origin, float prediction,
     vr::TrackedDevicePose_t* pose, std::uint32_t count)
 {
@@ -212,6 +273,10 @@ void MutateAfterHandReads()
     case Change::compositor: fixture.selectedCompositor = &fixture.otherCompositor; break;
     case Change::active: fixture.active = true; break;
     case Change::generation: ++fixture.generation; break;
+    case Change::driverManager: fixture.selectedManager = &fixture.otherManager; break;
+    case Change::driverHandle: fixture.manager.handle = vr::otherDriver; break;
+    case Change::driverName: fixture.manager.names[0] = "other_name"; break;
+    case Change::parentDriver: fixture.system.parents[2] = vr::otherDriver; break;
     case Change::slow: Sleep(300); break;
     default: break;
     }
@@ -253,11 +318,17 @@ void Reset()
     fixture = {};
     fixture.openvr = {&fixture.system, {&fixture.compositor}};
     fixture.selectedCompositor = &fixture.compositor;
+    fixture.selectedManager = &fixture.manager;
 }
 
 json Request(std::string_view requestNonce = firstNonce)
 {
     return {{"device", kDevice}, {"action", "observeProvenance"}, {"nonce", requestNonce}};
+}
+
+json DriverRequest(std::string_view name = "test_driver", std::string_view requestNonce = firstNonce)
+{
+    return {{"device", kDevice}, {"action", "observeDriverProvenance"}, {"nonce", requestNonce}, {"driver", name}};
 }
 
 void StableBracket()
@@ -307,16 +378,127 @@ void StableBracket()
         && first.dump().find("private-") == std::string::npos, "three distinct identities without raw private strings");
 }
 
-void Refuse(const json& request, int status, std::string_view reason)
+void Refuse(const json& request, int status, std::string_view reason,
+    ProvenanceDriverManagerReader manager = nullptr)
 {
     try {
-        ObserveTrackedSetProvenance(request);
+        ObserveTrackedSetProvenance(request, manager);
     } catch (const ToolError& error) {
         Require(error.status == status && std::string_view(error.what()).find(reason) != std::string_view::npos,
             error.what());
         return;
     }
     throw std::runtime_error("invalid native observation returned a success envelope");
+}
+
+void RegisteredDriverBracket()
+{
+    Reset();
+    const auto first = ObserveTrackedSetProvenance(DriverRequest(), ReadModeledDriverManager);
+    const auto second = ObserveTrackedSetProvenance(DriverRequest("test_driver", nextNonce), ReadModeledDriverManager);
+    const auto& readings = first.at("readings");
+    Require(first.at("contract") == kDriverProvenanceContract && first.at("action") == kDriverProvenanceAction
+        && first.at("driver") == "test_driver" && first.at("nonce") == firstNonce && second.at("nonce") == nextNonce
+        && first.at("producerPid") == GetCurrentProcessId() && first.at("idleOverrideGeneration") == 9
+        && second.at("readings").at("seq").get<std::uint64_t>() == readings.at("seq").get<std::uint64_t>() + 1,
+        "driver reply retains participant, request and producer identity");
+    Require(fixture.managerReads == 4 && fixture.parentReads
+        == std::vector<vr::TrackedDeviceIndex_t>{0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2}
+        && fixture.handReads == std::vector<vr::TrackedDeviceIndex_t>{1, 2, 1, 2},
+        "each driver bracket rechecks manager and every device around both controller reads");
+
+    for (const auto* role : {"hmd", "left", "right"}) {
+        const auto& identity = readings.at(role).at("driverReported");
+        Require(identity.size() == 3 && identity.at("parentDriver") == "test_driver"
+            && identity == second.at("readings").at(role).at("driverReported"),
+            "only the exact named parent and the two existing identity digests are returned");
+    }
+    Require(readings.at("left").at("controllerReadSucceeded") == true
+        && readings.at("right").at("controllerReadSucceeded") == true
+        && readings.at("left").at("controller").at("packetNumber") == 42
+        && readings.at("right").at("controller").at("packetNumber") == 43
+        && first.dump().find("private-") == std::string::npos
+        && first.dump().find(std::to_string(vr::physicalDriver)) == std::string::npos,
+        "both controller reads remain visible without raw private strings or handles");
+
+    fixture.system.parentError = true;
+    fixture.selectedManager = nullptr;
+    fixture.managerReads = 0;
+    fixture.parentReads.clear();
+    const auto legacy = ObserveTrackedSetProvenance(Request(), ReadModeledDriverManager);
+    Require(legacy.at("contract") == kProvenanceContract && legacy.at("action") == "observeProvenance"
+        && !legacy.contains("driver") && fixture.managerReads == 0 && fixture.parentReads.empty(),
+        "legacy route does not consult driver inventory or parent properties");
+    for (const auto* role : {"hmd", "left", "right"}) {
+        auto commonIdentity = readings.at(role).at("driverReported");
+        commonIdentity.erase("parentDriver");
+        Require(legacy.at("readings").at(role).at("driverReported") == commonIdentity,
+            "legacy route retains its existing identity shape");
+    }
+}
+
+void RegisteredDriverRefusals()
+{
+    const auto refuseDriver = [](int status, std::string_view reason, const json& request = DriverRequest()) {
+        Refuse(request, status, reason, ReadModeledDriverManager);
+    };
+    for (const auto name : {"null", "UPPER", "failed/path", ""}) {
+        Reset();
+        refuseDriver(400, "bounded non-null driver name", DriverRequest(name));
+        Require(fixture.managerReads == 0, "invalid name failed before driver manager access");
+    }
+    Reset();
+    auto request = DriverRequest();
+    request["extra"] = true;
+    refuseDriver(400, "requires only device", request);
+    refuseDriver(400, "lowercase hex nonce", DriverRequest("test_driver", "wrong"));
+    refuseDriver(503, "one exact registered driver name", DriverRequest("absent"));
+    Require(fixture.handReads.empty() && fixture.parentReads.empty(), "absent name failed before device access");
+
+    Reset();
+    fixture.manager.names[1] = "test_driver";
+    refuseDriver(503, "one exact registered driver name");
+    Reset();
+    fixture.manager.count = 65;
+    refuseDriver(503, "driver inventory is unavailable");
+    Reset();
+    fixture.manager.malformedName = true;
+    refuseDriver(503, "name is unavailable or malformed");
+    Reset();
+    fixture.manager.handle = vr::k_ulInvalidDriverHandle;
+    refuseDriver(503, "registered driver handle is unavailable");
+    Reset();
+    fixture.selectedManager = nullptr;
+    refuseDriver(503, "driver manager is unavailable");
+    Reset();
+    fixture.system.parentError = true;
+    refuseDriver(503, "parent driver is unavailable");
+    Reset();
+    fixture.system.parents[0] = vr::k_ulInvalidDriverHandle;
+    refuseDriver(503, "parent driver is unavailable");
+    Reset();
+    fixture.system.parents[1] = vr::otherDriver;
+    refuseDriver(409, "does not belong to the requested driver");
+    Require(fixture.handReads.empty(), "wrong parent failed before controller access");
+
+    for (const auto change : {Change::driverManager, Change::driverHandle, Change::generation, Change::serial}) {
+        Reset();
+        fixture.change = change;
+        refuseDriver(409, "scope changed during acquisition");
+        Require(fixture.handReads == std::vector<vr::TrackedDeviceIndex_t>{1, 2},
+            "successful original hand reads alone cannot certify a changed scope");
+    }
+    Reset();
+    fixture.change = Change::parentDriver;
+    refuseDriver(409, "does not belong to the requested driver");
+    Require(fixture.handReads == std::vector<vr::TrackedDeviceIndex_t>{1, 2},
+        "parent replacement was detected after both successful hand reads");
+    Reset();
+    fixture.change = Change::driverName;
+    refuseDriver(503, "one exact registered driver name");
+    Reset();
+    fixture.change = Change::invalidHandPose;
+    refuseDriver(503, "pose is invalid");
 }
 
 void RefuseOverlappingAcquisition()
@@ -390,6 +572,8 @@ int main()
 {
     try {
         StableBracket();
+        RegisteredDriverBracket();
+        RegisteredDriverRefusals();
         RefuseOverlappingAcquisition();
         Refusals();
         std::cout << "VR device provenance native model passed\n";

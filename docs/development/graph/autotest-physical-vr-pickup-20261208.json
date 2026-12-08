@@ -1,0 +1,49 @@
+{
+  "base": "456088f5c3f1c63939eec9a85693c6b48f26a2c6",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-physical-vr-pickup-20261208",
+  "implementationPaths": [
+    "docs/devbench-139.md",
+    "docs/vr-startup.md",
+    "native/devbench/VRDeviceProvenance.inl",
+    "skyrim_autotest/config.py",
+    "skyrim_autotest/editions.py",
+    "skyrim_autotest/examples/vr-hardware-owner-pickup.scenario.json",
+    "skyrim_autotest/input_activity.py",
+    "skyrim_autotest/platform.py",
+    "skyrim_autotest/provider_plan.py",
+    "skyrim_autotest/runner.py",
+    "skyrim_autotest/vr_hardware.py",
+    "skyrim_autotest/vr_hardware_pickup.py",
+    "tests/native/vr_device_provenance_probe.cpp",
+    "tests/test_vr_hardware_pickup.py",
+    "tools/apply_devbench_139_vr_provenance.py",
+    "tools/check_distribution.py"
+  ],
+  "obligations": [
+    "autotest-physical-vr-pickup-20261208-admission"
+  ],
+  "planSha256": "e04448f4910ddafbdce05c9d236bd21f170fc27a4da92cb6efea6b69e1cba967",
+  "product": "skyrim-autotest",
+  "proofSha256": "4f5b38f853507337eea26de4ab399d959ba46b3d98409b7cc0c37a6192ef4ae0",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

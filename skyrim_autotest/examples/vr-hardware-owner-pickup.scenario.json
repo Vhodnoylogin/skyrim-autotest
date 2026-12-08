@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "name": "Owner operated hardware VR pickup",
+  "startMode": "new-game",
+  "cell": "QASmoke",
+  "steps": [
+    {
+      "name": "Prepare one disposable Firewood reference",
+      "tool": "platform",
+      "args": {
+        "operation": "object.perform",
+        "request": {
+          "action": "create_fixture_reference",
+          "item": {
+            "plugin": "Skyrim.esm",
+            "localId": "06F993",
+            "type": "MISC"
+          },
+          "quantityItems": 1,
+          "referenceTag": "hardware-firewood",
+          "placement": "settled reachable surface away from slot 13 and mouth"
+        }
+      },
+      "timeout": 30,
+      "assert": [
+        {
+          "path": "reference.id",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "Observe one stock pickup from the owner controller",
+      "tool": "platform",
+      "args": {
+        "operation": "object.perform",
+        "request": {
+          "action": "observe_vr_hardware_pickup",
+          "referenceTag": "hardware-firewood",
+          "operatorSeconds": 45
+        }
+      },
+      "timeout": 85,
+      "assert": [
+        {
+          "path": "status",
+          "equals": "observed"
+        }
+      ]
+    }
+  ]
+}

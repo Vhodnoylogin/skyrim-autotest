@@ -157,3 +157,15 @@ is optional and outside the initial gameplay qualification.
 
 Upstream references: [DevBench release](https://github.com/alandtse/devbench/releases/tag/v1.39.0),
 [GFx merge](https://github.com/alandtse/devbench/pull/158).
+
+On the same optional composition, `vrTrackedSet.driverProvenance` advertises
+`devbench.input.vrDriverProvenance/1`. Call `observeDriverProvenance` with the
+same `device` and 32-character lowercase `nonce`, plus the exact installed
+SteamVR `driver` name. This operation resolves the registered driver handle
+and compares it to the successful original parent-driver property for the
+headset and both controllers at both acquisition boundaries. A successful
+sample adds the driver name to the top-level reply and to each role's
+`driverReported.parentDriver`. Raw handles are local to the observation.
+Use the same process, scene and independently verified mapped driver when
+evaluating the sample. The legacy capability and wire response remain
+available on the composition.

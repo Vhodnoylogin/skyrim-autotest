@@ -55,7 +55,10 @@ def collect(session, result):
                 domain='engine input event bus; not proof of downstream handler consumption')
     return value
 
-def finish(session):
-    result=session.tool('record',{'action':'stop'})
-    session.log('pickup-input-activity-stop',result=result)
-    return collect(session,result)
+def finish(session, *, require_complete=False):
+    result = session.tool('record', {'action': 'stop'})
+    session.log('pickup-input-activity-stop', result=result)
+    recording = collect(session, result)
+    if require_complete and result.get('limitReached') is not False:
+        raise ValueError('Complete engine input activity was not recorded; original recording retained')
+    return recording

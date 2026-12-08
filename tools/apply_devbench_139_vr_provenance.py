@@ -23,6 +23,7 @@ INPUT = 'src/KeyboardInput.cpp'
 HEADER = 'lib/commonlibsse-ng/extern/openvr/headers/openvr.h'
 OWNED = 'src/AutotestVRDeviceProvenance.inl'
 CONTRACT = 'devbench.input.vrProvenance/1'
+DRIVER_CONTRACT = 'devbench.input.vrDriverProvenance/1'
 BEFORE = {
     VR: '7a4d65a2249f01878af6ab937c409eeff053c721473d4890ce8605636d5421b4',
     INPUT: '508c64683ffb55dac6d847e6bac4a7bbc9e294c19d540c358de18232719aa5e0',
@@ -39,7 +40,7 @@ def replace_once(data, before, after):
 def transform_vr(data):
     edits = (
         (b'#include <chrono>\n',
-         b'#include <chrono>\n#include <cmath>\n#include <bcrypt.h>\n'),
+         b'#include <chrono>\n#include <bit>\n#include <cmath>\n#include <bcrypt.h>\n'),
         (b'\nnamespace dvb\n', b'\n#pragma comment(lib, "bcrypt.lib")\n\nnamespace dvb\n'),
         (b'\t\tjson ObservePhysicalTrackedSet()\n',
          b'#include "AutotestVRDeviceProvenance.inl"\n\n\t\tjson ObservePhysicalTrackedSet()\n'),
@@ -49,9 +50,14 @@ def transform_vr(data):
          b'\t\t\t\t{ "readOnly", true }, { "nonce", "32-lowercase-hex" },\n'
          b'\t\t\t\t{ "available", REL::Module::IsVR() },\n'
          b'\t\t\t\t{ "ready", g_vrReady.load(std::memory_order_acquire) } } },\n'
+         b'\t\t\t{ "driverProvenance", json{ { "contract", kDriverProvenanceContract },\n'
+         b'\t\t\t\t{ "device", kDevice }, { "action", kDriverProvenanceAction },\n'
+         b'\t\t\t\t{ "readOnly", true }, { "nonce", "32-lowercase-hex" },\n'
+         b'\t\t\t\t{ "available", REL::Module::IsVR() },\n'
+         b'\t\t\t\t{ "ready", g_vrReady.load(std::memory_order_acquire) } } },\n'
          b'\t\t\t{ "timing", "steadyMillisecondsFromSequenceStart" },\n'),
         (b'\t\t\tif (action == "reachStatus")\n',
-         b'\t\t\tif (action == "observeProvenance")\n'
+         b'\t\t\tif (action == "observeProvenance" || action == kDriverProvenanceAction)\n'
          b'\t\t\t\treturn ObserveTrackedSetProvenance(a_args);\n'
          b'\t\t\tif (action == "reachStatus")\n'),
         (b'g_vrReady.store(ready, std::memory_order_relaxed);',
@@ -65,11 +71,13 @@ def transform_vr(data):
 def transform_input(data):
     data = replace_once(data,
         b'"stop", "releaseAll", "reach", "reachStatus", "reachStop" })',
-        b'"stop", "releaseAll", "reach", "reachStatus", "reachStop", "observeProvenance" })')
+        b'"stop", "releaseAll", "reach", "reachStatus", "reachStop", "observeProvenance", "observeDriverProvenance" })')
     return replace_once(data,
         b'\t\t\t\t\t\t\t\t{ "durationMs", json{',
         b'\t\t\t\t\t\t\t\t{ "nonce", json{ { "type", "string" }, { "pattern", "^[0-9a-f]{32}$" }, '
-        b'{ "description", "vrTrackedSet observeProvenance: caller-supplied correlation nonce" } } },\n'
+        b'{ "description", "vrTrackedSet provenance: caller-supplied correlation nonce" } } },\n'
+        b'\t\t\t\t\t\t\t{ "driver", json{ { "type", "string" }, { "pattern", "^[a-z][a-z0-9_]{0,31}$" }, '
+        b'{ "description", "vrTrackedSet observeDriverProvenance: exact registered non-null driver name" } } },\n'
         b'\t\t\t\t\t\t\t\t{ "durationMs", json{')
 
 
@@ -114,6 +122,7 @@ def prepare(path):
     result = {
         'schemaVersion': 1, 'source': str(source), 'devBenchVersion': '1.39.0',
         'devBenchCommit': COMMIT, 'submodules': safety.SUBMODULES, 'contract': CONTRACT,
+        'driverContract': DRIVER_CONTRACT,
         'beforeSha256': original,
         'stagedSha256': {file.relative_to(source).as_posix(): safety.digest(data)
                          for file, data in outputs.items()},

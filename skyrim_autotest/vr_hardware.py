@@ -309,5 +309,9 @@ def review(state):
             game_recorded = Path(image['path']).resolve() == Path(pin['path']).resolve()
     except (KeyError, OSError, TypeError, ValueError, RuntimeError):
         pass
-    return {'mode': MODE, 'driverProofRecorded': driver_recorded,
-            'gameOpenVRProofRecorded': game_recorded, 'physicalControlEvidence': 'not-observed'}
+    pickup = state.get('vrHardwarePickup') or {}
+    interval = (pickup.get('scope') or {}).get('world') or {}
+    pickup_recorded = (game_recorded and pickup.get('status') == 'observed'
+                       and interval.get('runId') == state.get('id') and interval.get('game') == state.get('game'))
+    return {'mode': MODE, 'driverProofRecorded': driver_recorded, 'gameOpenVRProofRecorded': game_recorded,
+            'physicalControlEvidence': 'owner-pickup-recorded' if pickup_recorded else 'not-observed'}
