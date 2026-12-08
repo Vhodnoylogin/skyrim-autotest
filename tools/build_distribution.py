@@ -36,7 +36,8 @@ def main():
         entries[name] = (ROOT / name).read_bytes()
     for name in ('tests/fixtures/vr13b-exit-observations.json', 'tools/native/devbench_136_arraydecode.xmake.lua',
                  'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock',
-                 'tools/native/vr_original_capture.xmake.lua', 'tools/native/vr_original_capture.lock'):
+                 'tools/native/vr_original_capture.xmake.lua', 'tools/native/vr_original_capture.lock',
+                 'tools/native/vr_inventory_selection.xmake.lua', 'tools/native/vr_inventory_selection.lock'):
         entries[name] = (ROOT / name).read_bytes()
     allowed = {'docs': {'.md'}, 'tests': {'.py', '.cpp', '.h'}, 'tools': {'.py', '.cpp', '.h'},
                'native': {'.cpp', '.h', '.inl', '.psc'}, 'integrations': {'.js'}, 'agent-kit': {'.txt', '.md', '.json'}}

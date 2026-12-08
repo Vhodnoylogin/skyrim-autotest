@@ -28,6 +28,7 @@ _FILES = {
     'vr': ('skyrim_autotest/examples/vr-', 'docs/vr-', 'docs/driver-protocol.md', 'docs/root-builder.md',
            'native/devbench/VRDeviceProvenance.inl',
            'native/vr-capture/', 'tests/native/vr_png_', 'tools/native/vr_original_capture.',
+           'native/vr-inventory/', 'tests/native/InventorySelectionTest.cpp', 'tools/native/vr_inventory_selection.',
            'tools/apply_devbench_139_vr_provenance.py'),
     'semi-test': ('docs/interactive-agent.md', 'docs/assisted-voice.md', 'docs/voice-operator.md',
                   'docs/voice-v2.md',

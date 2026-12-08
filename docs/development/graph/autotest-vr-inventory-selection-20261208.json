@@ -1,0 +1,42 @@
+{
+  "base": "af5699675ce0a4103fd3b833e26cf2456d4f7ff6",
+  "features": [
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-inventory-selection-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "docs/vr-inventory-selection.md",
+    "native/vr-inventory/InventorySelection.cpp",
+    "native/vr-inventory/InventorySelection.h",
+    "tests/native/InventorySelectionTest.cpp",
+    "tools/build_distribution.py",
+    "tools/native/vr_inventory_selection.lock",
+    "tools/native/vr_inventory_selection.xmake.lua",
+    "tools/release_components.py"
+  ],
+  "obligations": [
+    "autotest-vr-inventory-selection-20261208-admission"
+  ],
+  "planSha256": "60449b42bef2ae1da88abe528a44c12272033fb6696d3f297fe319d5d9870136",
+  "product": "skyrim-autotest",
+  "proofSha256": "49bca4678c05103218ec52c85fca655bfa13029c47dc30e5321d8a8d7b29595e",
+  "requirements": [
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

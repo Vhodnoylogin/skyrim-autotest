@@ -1,5 +1,8 @@
 # Semantic platform backend
 
+The optional [VR Inventory selection observer](vr-inventory-selection.md)
+provides a native FormID read for the currently selected Skyrim VR row.
+
 ## Virtual Vive button input
 
 In an owned VR file-driver session, `controller.perform` can issue one
