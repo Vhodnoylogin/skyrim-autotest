@@ -39,6 +39,29 @@ reads. A blocker such as Tween, even if it opened and closed during the
 pulse, fails the step. The executor polls only state after release and
 never repeats the button press.
 
+### Time a virtual hand movement
+
+In an owned Skyrim VR session using the virtual OpenVR file driver and
+DevBench 1.39 or later, use the tracked-set 1.1 facility to move one hand
+from its current pose:
+
+```json
+{"operation":"controller.perform","request":{"action":"move-vive-hand","hand":"right","offsetMetres":[0.3,0,0],"durationMs":400}}
+```
+
+`offsetMetres` is an OpenVR tracking-space displacement up to 0.45 metres
+in length. `durationMs` is the outward travel time, 150–1200 ms. The hand
+briefly holds the endpoint and returns to its starting pose. The HMD,
+other hand, and button state stay neutral. Allow at least 20 seconds for
+the scenario step to check admission, playback, and release.
+
+`controllerMotion` reports DevBench's completion, the total sequence
+duration, and the original OpenVR input before and after playback.
+In-game hand position, contact and damage are separate observations.
+Use the world read tools or a mod-specific extension to check them.
+This action is available to CLI scenarios and to local supervised model
+sessions on the virtual route.
+
 Candidate `controller.perform` action `exchange_grip` accepts `fromHand`,
 `toHand` (different physical left/right hands), an existing `referenceTag` and
 `settleSeconds` in0.1..2. It requires the exact native reference in the source

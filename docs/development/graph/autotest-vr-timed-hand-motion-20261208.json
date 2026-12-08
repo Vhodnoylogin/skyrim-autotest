@@ -1,0 +1,40 @@
+{
+  "base": "d233e8a7fbbe9e232902a8c8dcc42b2fad8b0f5b",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-timed-hand-motion-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "skyrim_autotest/editions.py",
+    "skyrim_autotest/interactive.py",
+    "skyrim_autotest/platform.py",
+    "skyrim_autotest/platform_mapping.py",
+    "skyrim_autotest/vr_hand_motion.py",
+    "tests/test_vr_hand_motion.py"
+  ],
+  "obligations": [
+    "autotest-vr-timed-hand-motion-20261208-admission"
+  ],
+  "planSha256": "e2cded6cb5022e425254fa262a8639530bcb60663929e9bd2263a936d076c7f9",
+  "product": "skyrim-autotest",
+  "proofSha256": "8b13137fc40bc2ae32d507899e33b20556c5b636491e14fb6683ad7d5fc37d82",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

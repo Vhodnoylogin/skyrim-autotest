@@ -72,6 +72,7 @@ def operations():
     fields['controller.perform'].extend([
         'controllerButton.hand', 'controllerButton.button', 'controllerButton.worldGeneration',
         'controllerButton.requestedHoldSeconds', 'controllerButton.pressObserved', 'controllerButton.releaseObserved',
+        'controllerMotion.hand', 'controllerMotion.completed', 'controllerMotion.durationMs',
     ])
     fields['world.read'].extend(['gameplay.completed', 'player.currentHealthPoints', 'inventory.open',
                                  'item.runtimeId', 'item.quantityItems', 'item.equipped',

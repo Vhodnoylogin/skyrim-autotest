@@ -241,7 +241,11 @@ def _lease(request):
     if tool == 'input' and args.get('action') == 'down': return args['maxHoldMs'] / 1000
     if tool == 'driver': return args.get('holdSeconds', 0)
     if tool == 'platform' and args.get('operation') == 'controller.perform':
-        return sum(args.get('request', {}).get(key, 0) for key in ('durationSeconds', 'holdSeconds', 'settleSeconds', 'motionSeconds'))
+        from . import vr_hand_motion
+        controller = args.get('request', {})
+        if controller.get('action') == vr_hand_motion.ACTION:
+            return vr_hand_motion.minimum_seconds(controller)
+        return sum(controller.get(key, 0) for key in ('durationSeconds', 'holdSeconds', 'settleSeconds', 'motionSeconds'))
     return 0
 
 

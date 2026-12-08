@@ -96,10 +96,13 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('vr_grip_fixture_transition requires the VR file driver and an explicit '
                              'New Game mobility probe with physicalGrab:true and a named gameplay cell without a pinned save')
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
-    from . import vr_button
-    if any(step.get('tool') == 'platform' and step.get('args', {}).get('request', {}).get('action') in vr_button.ACTIONS
-           for step in steps):
+    from . import vr_button, vr_hand_motion
+    controller_actions = [step.get('args', {}).get('request', {}).get('action') for step in steps
+                          if step.get('tool') == 'platform']
+    if any(action in vr_button.ACTIONS for action in controller_actions):
         vr_button.require_backend(edition, driver_backend, input_backend)
+    if vr_hand_motion.ACTION in controller_actions:
+        vr_hand_motion.require_backend(edition, driver_backend, input_backend)
     from .vr_hardware_pickup import planned as validate_hardware_pickup
     validate_hardware_pickup(configuration, scenario)
     if driver_backend == 'hardware':
