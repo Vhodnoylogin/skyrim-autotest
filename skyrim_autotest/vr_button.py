@@ -3,13 +3,13 @@
 import copy
 import time
 
-from . import hardware, native, vr_inventory, vr_pickup, vr_weapon
+from . import hardware, native, vr_inventory, vr_pickup, vr_tween, vr_weapon
 from .readiness_state import OFFICIAL_BENIGN_MENUS, OFFICIAL_MENU_CONTRACT, menus_block_gameplay, world_loaded
 from .scenarios import result_type
 
 
 ACTION = 'press-vive-button'
-ACTIONS = (ACTION, *vr_inventory.ACTIONS, vr_weapon.ACTION)
+ACTIONS = (ACTION, *vr_inventory.ACTIONS, vr_weapon.ACTION, *vr_tween.ACTIONS)
 BUTTON_BITS = {'application-menu': 1, 'grip': 2, 'trigger': 33}
 _ROLES = ('hmd', 'left', 'right')
 _RELEASE_RESERVE = 4
@@ -17,7 +17,8 @@ _RELEASE_RESERVE = 4
 
 def validate(operation, request):
     if request.get('action') != ACTION:
-        return vr_inventory.validate(operation, request) or vr_weapon.validate(operation, request)
+        return (vr_inventory.validate(operation, request) or vr_weapon.validate(operation, request)
+                or vr_tween.validate(operation, request))
     if (operation != 'controller.perform' or set(request) != {'action', 'hand', 'button', 'holdSeconds', 'expectedMenu'}
             or request['hand'] not in ('left', 'right') or not isinstance(request['button'], str)
             or request['button'] not in BUTTON_BITS or not result_type(request['holdSeconds'], 'number')
@@ -118,12 +119,16 @@ def perform(backend, request):
     inventory_touch = request['action'] == vr_inventory.ACTION
     equip = request['action'] == vr_inventory.EQUIP_ACTION
     ready_weapon = request['action'] == vr_weapon.ACTION
+    tween_action = request['action'] in vr_tween.ACTIONS
+    tween_touch = request['action'] == vr_tween.TOUCH
     if inventory_action:
         vr_inventory.require_configuration(state.get('configuration', {}), equip=equip)
     if ready_weapon:
         vr_weapon.require_configuration(state.get('configuration', {}))
+    if tween_action:
+        vr_tween.require_configuration(state.get('configuration', {}))
     button = request.get('button')
-    if equip:
+    if equip or request['action'] == vr_tween.ACCEPT:
         button = 'trigger'
     elif ready_weapon:
         button = 'application-menu'
@@ -147,6 +152,8 @@ def perform(backend, request):
         controls = pulse[hand]['controller']
         if inventory_touch:
             vr_inventory.set_touch(controls, request['direction'])
+        elif tween_touch:
+            vr_tween.set_touch(controls)
         else:
             bit = BUTTON_BITS[button]
             controls['pressed'] = 1 << bit
@@ -156,14 +163,20 @@ def perform(backend, request):
         _same_world(active, baseline)
         scene = active.call('inspect', {'kind': 'scene'})
         menus = active.call('menu', {'action': 'list', 'includeFlags': True})
-        expected_menu = vr_inventory.MENU if inventory_action else request.get('expectedMenu')
+        expected_menu = request.get('expectedMenu')
+        if inventory_action:
+            expected_menu = vr_inventory.MENU
+        elif tween_action:
+            expected_menu = vr_tween.MENU
         _ready(scene, menus, expected_menu)
         if inventory_action:
             before_observation = vr_inventory.source(active, request, baseline)
         elif ready_weapon:
             before_observation = vr_weapon.source(active, request, baseline)
-        if inventory_action or ready_weapon:
+        if inventory_action or ready_weapon or tween_action:
             _same_world(active, baseline)
+        if tween_action:
+            before_observation = vr_tween.source(active, request, baseline)
         if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
             raise ValueError('Owned Skyrim VR foreground is required for a Vive button input')
         if active.remaining() <= hold:
@@ -190,8 +203,16 @@ def perform(backend, request):
             result[key] = vr_inventory.confirm(backend, request, before_observation, baseline)
         elif ready_weapon:
             result['weaponTransition'] = vr_weapon.confirm(backend, request, before_observation, baseline)
-        if inventory_touch:
-            result['controllerTouch'] = {**details, 'direction': request['direction'], 'touchObserved': True}
+        elif tween_action:
+            result['tweenInventory'] = {'beforeFrame': before_observation}
+            if tween_touch:
+                _ready(backend.call('inspect', {'kind': 'scene'}),
+                       backend.call('menu', {'action': 'list', 'includeFlags': True}), vr_tween.MENU)
+                result['tweenInventory']['afterFrame'] = vr_tween.observe_highlight(
+                    backend, before_observation, baseline)
+        if inventory_touch or tween_touch:
+            direction = 'east' if tween_touch else request['direction']
+            result['controllerTouch'] = {**details, 'direction': direction, 'touchObserved': True}
         else:
             result['controllerButton'] = {**details, 'button': button, 'pressObserved': True}
         backend.remaining()

@@ -43,7 +43,7 @@ def policy(value):
 
 
 def planned(scenario, configuration):
-    from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee, vr_weapon
+    from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee, vr_tween, vr_weapon
 
     dependencies = configuration.get('inspect_dependencies', {})
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
@@ -59,6 +59,8 @@ def planned(scenario, configuration):
     if vr_weapon.ACTION in controller_actions:
         vr_weapon.require_configuration(configuration)
         kinds.add(vr_inventory.KIND)
+    if any(action in vr_tween.ACTIONS for action in controller_actions):
+        vr_tween.require_configuration(configuration)
     if any(vr_hand_motion.planned_observation(step) for step in steps):
         vr_hand_world.require_configuration(configuration)
         kinds.add(vr_hand_world.KIND)

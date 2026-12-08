@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 1,
+  "name": "Stock Vive Inventory open and cancel",
+  "cell": "QASmoke",
+  "startMode": "new-game",
+  "steps": [
+    {
+      "name": "Confirm Inventory starts closed",
+      "tool": "platform",
+      "args": {
+        "operation": "menu.read",
+        "request": {
+          "menu": "InventoryMenu"
+        }
+      },
+      "timeout": 8,
+      "poll": false,
+      "assert": [
+        {
+          "path": "menu.open",
+          "equals": false
+        }
+      ]
+    },
+    {
+      "name": "Confirm Tween starts closed",
+      "tool": "platform",
+      "args": {
+        "operation": "menu.read",
+        "request": {
+          "menu": "TweenMenu"
+        }
+      },
+      "timeout": 8,
+      "poll": false,
+      "assert": [
+        {
+          "path": "menu.open",
+          "equals": false
+        }
+      ]
+    },
+    {
+      "name": "Press the stock Application Menu",
+      "tool": "platform",
+      "args": {
+        "operation": "controller.perform",
+        "request": {
+          "action": "press-vive-button",
+          "hand": "right",
+          "holdSeconds": 0.25,
+          "button": "application-menu",
+          "expectedMenu": null
+        }
+      },
+      "timeout": 20,
+      "poll": false,
+      "assert": [
+        {
+          "path": "controllerButton.pressObserved",
+          "equals": true
+        },
+        {
+          "path": "controllerButton.releaseObserved",
+          "equals": true
+        }
+      ]
+    },
+    {
+      "name": "Observe the Tween menu open",
+      "tool": "platform",
+      "args": {
+        "operation": "menu.read",
+        "request": {
+          "menu": "TweenMenu"
+        }
+      },
+      "timeout": 8,
+      "poll": true,
+      "assert": [
+        {
+          "path": "menu.open",
+          "equals": true
+        }
+      ]
+    },
+    {
+      "name": "Touch east on the Vive panel",
+      "tool": "platform",
+      "args": {
+        "operation": "controller.perform",
+        "request": {
+          "action": "touch-vive-tween-inventory",
+          "hand": "right",
+          "holdSeconds": 0.25
+        }
+      },
+      "timeout": 20,
+      "poll": false,
+      "assert": [
+        {
+          "path": "controllerTouch.touchObserved",
+          "equals": true
+        },
+        {
+          "path": "controllerTouch.releaseObserved",
+          "equals": true
+        },
+        {
+          "path": "tweenInventory.afterFrame",
+          "equals": 4
+        }
+      ]
+    },
+    {
+      "name": "Accept the observed Inventory highlight",
+      "tool": "platform",
+      "args": {
+        "operation": "controller.perform",
+        "request": {
+          "action": "accept-vive-tween-inventory",
+          "hand": "right",
+          "holdSeconds": 0.25
+        }
+      },
+      "timeout": 20,
+      "poll": false,
+      "assert": [
+        {
+          "path": "controllerButton.pressObserved",
+          "equals": true
+        },
+        {
+          "path": "controllerButton.releaseObserved",
+          "equals": true
+        },
+        {
+          "path": "tweenInventory.beforeFrame",
+          "equals": 4
+        }
+      ]
+    },
+    {
+      "name": "Observe Inventory open after Accept",
+      "tool": "platform",
+      "args": {
+        "operation": "menu.read",
+        "request": {
+          "menu": "InventoryMenu"
+        }
+      },
+      "timeout": 8,
+      "poll": true,
+      "assert": [
+        {
+          "path": "menu.open",
+          "equals": true
+        }
+      ]
+    },
+    {
+      "name": "Wait for Tween to leave before the sole-Inventory grip",
+      "tool": "platform",
+      "args": {
+        "operation": "menu.read",
+        "request": {
+          "menu": "TweenMenu"
+        }
+      },
+      "timeout": 8,
+      "poll": true,
+      "assert": [
+        {
+          "path": "menu.open",
+          "equals": false
+        }
+      ]
+    },
+    {
+      "name": "Send one grip to cancel Inventory",
+      "tool": "platform",
+      "args": {
+        "operation": "controller.perform",
+        "request": {
+          "action": "press-vive-button",
+          "hand": "right",
+          "holdSeconds": 0.25,
+          "button": "grip",
+          "expectedMenu": "InventoryMenu"
+        }
+      },
+      "timeout": 20,
+      "poll": false,
+      "assert": [
+        {
+          "path": "controllerButton.pressObserved",
+          "equals": true
+        },
+        {
+          "path": "controllerButton.releaseObserved",
+          "equals": true
+        }
+      ]
+    },
+    {
+      "name": "Observe Inventory close after grip",
+      "tool": "platform",
+      "args": {
+        "operation": "menu.read",
+        "request": {
+          "menu": "InventoryMenu"
+        }
+      },
+      "timeout": 8,
+      "poll": true,
+      "assert": [
+        {
+          "path": "menu.open",
+          "equals": false
+        }
+      ]
+    },
+    {
+      "name": "Record whether Cancel shows Tween",
+      "tool": "platform",
+      "args": {
+        "operation": "menu.read",
+        "request": {
+          "menu": "TweenMenu"
+        }
+      },
+      "timeout": 8,
+      "poll": false,
+      "assert": [
+        {
+          "path": "menu.open",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "name": "Record gameplay readiness after Cancel",
+      "tool": "platform",
+      "args": {
+        "operation": "state.read",
+        "request": {}
+      },
+      "timeout": 8,
+      "poll": false,
+      "assert": [
+        {
+          "path": "world.ready",
+          "type": "boolean"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "base": "4e5e6bdc90a15430d08b7b2e00e73af7de12f5ae",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-tween-inventory-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "skyrim_autotest/examples/vr-vive-inventory-menu.scenario.json",
+    "skyrim_autotest/inspect_dependencies.py",
+    "skyrim_autotest/vr_button.py",
+    "skyrim_autotest/vr_tween.py",
+    "tests/test_vr_button.py"
+  ],
+  "obligations": [
+    "autotest-vr-tween-inventory-20261208-admission"
+  ],
+  "planSha256": "1abaf26822868d183d6d8e210844631082180d3e287ac4794407756a0af9766a",
+  "product": "skyrim-autotest",
+  "proofSha256": "490029b7f2ebf86fa532f5be281b1728ad6c279431f504ee234100da892c0eda",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

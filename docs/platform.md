@@ -20,6 +20,33 @@ bindings determine the result. On stock Vive, the primary Application Menu
 shares the Tween and Ready Weapon actions. Use the hand and context configured
 for your test. Physical hardware sessions use their own input route.
 
+### Exercise the stock Vive Inventory menu
+
+From an owned virtual Vive session, open Tween with a short
+`press-vive-button` Application Menu input, then observe that Tween is open.
+Use the following operations to highlight Inventory and confirm that selection.
+
+```json
+{"operation":"controller.perform","request":{"action":"touch-vive-tween-inventory","hand":"right","holdSeconds":0.25}}
+{"operation":"controller.perform","request":{"action":"accept-vive-tween-inventory","hand":"right","holdSeconds":0.25}}
+```
+
+The touch sends the east trackpad touch without clicking. It requires a
+different initial highlight and returns only after neutral release and
+an observed Inventory highlight. The confirm reads that highlight again
+immediately before its one trigger pulse. Poll `menu.read` for
+`InventoryMenu` after confirmation to check whether it opened. Both actions
+require positive VFS pins for the stock VR `Interface/TweenMenu.swf` and a
+supported Vive `Interface/Controls/PC/controlmapvr.txt`. Extract the movie
+from your own Skyrim VR archive and project those exact bytes into the
+test profile to obtain a loose-file pin. See the
+[player-input Inventory scenario](../skyrim_autotest/examples/vr-vive-inventory-menu.scenario.json).
+
+Use the observed menu stack for follow-up input. The closing step in the
+example requires Inventory as the sole blocker. The game may retain Tween
+in the stack, in which case the operator can inspect the original menu
+readback. The exact touch response and stack behavior require live checks.
+
 ### Ready or sheathe an equipped VR weapon
 
 In unpaused owned VR gameplay, use this opt-in action with the actual

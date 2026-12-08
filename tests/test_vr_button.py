@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import editions, hardware, inspect_dependencies, platform, runner, scenarios
+from skyrim_autotest import editions, hardware, inspect_dependencies, platform, runner, scenarios, vr_tween
 from skyrim_autotest.readiness_state import OFFICIAL_MENU_CONTRACT
 
 
@@ -59,6 +59,8 @@ READY_SCENARIO = {'schemaVersion': 1, 'name': 'Ready Weapon fixture', 'cell': 'Q
     {'name': 'Observe the equipped weapon drawn', 'tool': 'platform', 'args': READY,
      'assert': [{'path': 'weaponTransition.after.playerEquipment.settledDrawn', 'equals': True}]},
 ]}
+TWEEN_PIN = {'path': 'Interface/TweenMenu.swf', 'real': 'D:/fixture/overwrite/Interface/TweenMenu.swf',
+             'sha256': vr_tween.MOVIE_SHA256}
 
 
 class VrButtonTests(unittest.TestCase):
@@ -83,6 +85,7 @@ class VrButtonTests(unittest.TestCase):
         self.menus = copy.deepcopy(MENUS)
         self.scene = {'playerLoaded': True, 'cell': {'editorId': 'RealmLorkhan'}}
         self.inspect_player = None
+        self.gfx = None
         self.event_stream = []
         self.mode = 'normal'
         self.enterContext(patch('skyrim_autotest.runner.native.alive', return_value=True))
@@ -142,6 +145,11 @@ class VrButtonTests(unittest.TestCase):
             return self.scene
         if route == 'api/tool/menu':
             return self.menus
+        if route == 'api/tool/gfx' and self.gfx:
+            self.assertEqual(args, {'op': 'get', 'menu': 'TweenMenu',
+                                   'path': '_root.TweenMenu_mc.Selections_mc._currentframe',
+                                   'depth': 0, 'limit': 0})
+            return self.gfx()
         self.assertEqual((route, args), ('api/tool/input', {'device': 'vrTrackedSet', 'action': 'observe'}))
         frame = copy.deepcopy(self.session.state['hardwareFrame'])
         for index, role in enumerate(('hmd', 'left', 'right')):
@@ -200,6 +208,94 @@ class VrButtonTests(unittest.TestCase):
     def assert_one_touch_and_neutral_release(self):
         self.assertEqual([row['action'] for row in self.driver_calls], ['status', 'publish', 'release'])
         self.assertFalse(hardware.active(self.session.state['hardwareFrame']))
+
+    def tween_fixture(self, action, *, before=1.0, after=4.0):
+        self.session.state['configuration']['vfs_pins'] = [dict(EQUIP_VFS[0]), dict(TWEEN_PIN)]
+        self.gfx = lambda: {'ok': True, 'truncated': False, 'value': after if self.driver_sequence > 1 else before}
+        return {'operation': 'controller.perform', 'request': {
+            'action': action, 'hand': 'right', 'holdSeconds': .25,
+        }}
+
+    def test_tween_touch_highlights_inventory_without_pressing_click(self):
+        args = self.tween_fixture(vr_tween.TOUCH, before=3.0)
+        result = self.dispatch(args)
+        self.assertEqual(result['tweenInventory'], {'beforeFrame': 3, 'afterFrame': 4})
+        self.assertEqual(result['controllerTouch']['direction'], 'east')
+        self.assertTrue(result['controllerTouch']['releaseObserved'])
+        ctrl = self.driver_calls[1]['frame']['right']['controller']
+        self.assertEqual((ctrl['pressed'], ctrl['touched'], ctrl['axes'][0]), (0, 1 << 32, [1, 0]))
+        self.assert_one_touch_and_neutral_release()
+
+    def test_tween_previous_highlight_refuses_second_touch(self):
+        args = self.tween_fixture(vr_tween.TOUCH, before=4)
+        with self.assertRaisesRegex(ValueError, 'already highlighted'):
+            self.dispatch(args)
+        self.assertEqual([row['action'] for row in self.driver_calls], ['status'])
+
+    def test_tween_accept_uses_trigger_for_current_inventory_highlight(self):
+        args = self.tween_fixture(vr_tween.ACCEPT, before=4.0)
+        result = self.dispatch(args)
+        self.assertEqual(result['tweenInventory'], {'beforeFrame': 4})
+        ctrl = self.driver_calls[1]['frame']['right']['controller']
+        self.assertEqual((ctrl['pressed'], ctrl['touched'], ctrl['axes'][1]), (1 << 33, 0, [1, 0]))
+        self.assertTrue(result['controllerButton']['releaseObserved'])
+        self.assert_one_touch_and_neutral_release()
+
+    def test_tween_accept_refuses_unproved_inventory_highlight(self):
+        args = self.tween_fixture(vr_tween.ACCEPT)
+        for candidate in (3, 5, '4', True, 4.5, float('nan')):
+            with self.subTest(frame=candidate):
+                self.gfx = lambda: {'ok': True, 'truncated': False, 'value': candidate}
+                with self.assertRaisesRegex(ValueError, 'selection frame|fresh Inventory highlight'):
+                    self.dispatch(args)
+        self.assertTrue(all(row['action'] == 'status' for row in self.driver_calls))
+        self.gfx = lambda: {'ok': True, 'truncated': True, 'value': 4.0}
+        with self.assertRaisesRegex(ValueError, 'selection frame'):
+            self.dispatch(args)
+
+    def test_tween_reopen_before_accept_refuses_even_if_current_frame_is_four(self):
+        args = self.tween_fixture(vr_tween.ACCEPT, before=4)
+        observed = self.gfx
+
+        def gfx():
+            self.event_stream.extend(
+                {'seq': seq, 'topic': 'menu', 'data': {'name': 'TweenMenu', 'opening': flag}}
+                for seq, flag in ((4, False), (5, True)))
+            return observed()
+
+        self.gfx = gfx
+        with self.assertRaisesRegex(ValueError, 'blocking menu changed'):
+            self.dispatch(args)
+        self.assertEqual([row['action'] for row in self.driver_calls], ['status'])
+
+    def test_tween_touch_with_late_blocker_neutralizes_before_refusal(self):
+        args = self.tween_fixture(vr_tween.TOUCH)
+        driver = self.session.driver_tool
+
+        def publish(args, *, deadline):
+            result = driver(args, deadline=deadline)
+            if args['action'] == 'publish':
+                self.event_stream.extend(
+                    {'seq': seq, 'topic': 'menu', 'data': {'name': 'InventoryMenu', 'opening': flag}}
+                    for seq, flag in ((4, True), (5, False)))
+            return result
+
+        self.session.driver_tool = publish
+        with self.assertRaisesRegex(ValueError, 'blocking menu changed'):
+            self.dispatch(args)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_tween_missing_and_wrong_pinned_asset_refuse_before_input(self):
+        args = self.tween_fixture(vr_tween.TOUCH)
+        cfg = self.session.state['configuration']
+        cfg['vfs_pins'][1]['sha256'] = '0' * 64
+        scenario = {**SCENARIO, 'steps': [{**SCENARIO['steps'][0], 'args': args}]}
+        with self.assertRaisesRegex(ValueError, 'stock Tween movie'):
+            inspect_dependencies.planned(scenario, cfg)
+        cfg['vfs_pins'].pop()
+        with self.assertRaisesRegex(ValueError, 'stock Tween movie'):
+            self.dispatch(args)
+        self.assertEqual(self.driver_calls, [])
 
     def equipment_fixture(self, *, slot='right', left_handed=False, overrides=None):
         self.session.state['configuration']['vfs_pins'] = [dict(pin) for pin in EQUIP_VFS]
