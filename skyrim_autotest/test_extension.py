@@ -188,9 +188,12 @@ def _ordered_steps(scenario):
 def prepare(configuration, scenario):
     """Bind exact manifest bytes and authorized operations before MO2 recovery or setup."""
     from .owned_saves import declares_plain_load
+    from . import vr_melee
 
     ordered = _ordered_steps(scenario)
     if not any(step.get('tool') == TOOL for _, _, step in ordered):
+        if any(vr_melee.planned_request(step) for _, _, step in ordered):
+            raise ValueError(vr_melee.FIXTURE_REQUIRED)
         return {}, {}
     if scenario.get('kind') not in VR_PROBE_KINDS and any(section == 'postSteps' for section, _, _ in ordered):
         raise ValueError('Extension postSteps require a VR hand or mobility probe')
@@ -210,6 +213,7 @@ def prepare(configuration, scenario):
         by_id[manifest['id']] = manifest, pin, raw
 
     steps, sources, fixtures, providers, images = {}, {}, {}, {}, {}
+    disposable, swung = set(), set()
     world = 0
     edition = configuration.get('game_edition', 'vr')
     last_assertion = max((i for i, (_, _, step) in enumerate(ordered) if step.get('assert')), default=-1)
@@ -228,6 +232,13 @@ def prepare(configuration, scenario):
         if step.get('tool') != TOOL:
             if step.get('tool') == 'platform' and declares_plain_load(step.get('args', {})):
                 world += 1
+            if swing := vr_melee.planned_request(step):
+                tag = swing['actorTag']
+                if tag not in disposable or fixtures[tag] != world:
+                    raise ValueError(vr_melee.FIXTURE_REQUIRED)
+                if tag in swung:
+                    raise ValueError('Scenario allows only one virtual Vive swing per exact fixture')
+                swung.add(tag)
             continue
         validate_step(step)
         args = step['args']
@@ -258,6 +269,8 @@ def prepare(configuration, scenario):
             from .npc_persistence import validate_generic_creation
             validate_generic_creation(configuration, request)
             fixtures[request['tag']] = world
+            if not request.get('persistentForOwnedSave'):
+                disposable.add(request['tag'])
         elif export['kind'] == inspect_extension.KIND:
             request, _ = inspect_extension.bind_observer_targets(export, args['request'], offline_fixture)
             if effect is not None and effect['role'] != 'mutation':

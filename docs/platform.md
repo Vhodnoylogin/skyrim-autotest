@@ -78,6 +78,31 @@ or stale sample fails the step. An endpoint reading measures position
 at the hold. Speed, contact and opponent health require their own
 observations.
 
+### Exercise a virtual Vive weapon swing
+
+Prepare a nonpersistent NPC in the same scenario through a
+[`fixture-npc` extension](test-extension-observations.md#world-observer-geometry).
+Use its tag, the actual primary controller, and the exact weapon and
+slot in the settled drawn state:
+
+```json
+{"operation":"controller.perform","request":{"action":"swing-vive-weapon","hand":"right","slot":"right","formId":"0x0001397E","actorTag":"MeleeTarget","offsetMetres":[-0.3,0,-0.1],"durationMs":400}}
+```
+
+The swing needs the virtual OpenVR route, the Ready Weapon observer
+and control-map pins, and the pinned World Observer. It samples the
+target together with the player during the held hand endpoint. It
+checks stable health before dispatch and reads the same target after
+one motion, with the equipped weapon still drawn. Each fixture allows
+one swing, including a swing whose delivery response was lost.
+
+`meleeObservation.healthChangePoints` is health before minus health
+after. A zero value is valid readback. A scenario expecting damage can
+assert a positive minimum alongside actual hand displacement. An
+attacker or hit-event assertion needs a corresponding game observation.
+Choose offsets for the actual weapon and scene. The example is a
+diagnostic input.
+
 Candidate `controller.perform` action `exchange_grip` accepts `fromHand`,
 `toHand` (different physical left/right hands), an existing `referenceTag` and
 `settleSeconds` in0.1..2. It requires the exact native reference in the source

@@ -12,6 +12,10 @@ QUERY = {'kind': KIND, 'refs': [PLAYER], 'timeoutMs': 100}
 _ROLES = {'left': 'leftWand', 'right': 'rightWand', 'head': 'uprightHmd'}
 
 
+def target_query(reference):
+    return {**QUERY, 'refs': [PLAYER, reference]}
+
+
 def require_configuration(configuration):
     declaration = configuration.get('inspect_dependencies', {}).get(KIND)
     modules = {name.casefold() for name in declaration['modules']} if declaration else set()
@@ -19,7 +23,20 @@ def require_configuration(configuration):
         raise ValueError('Virtual Vive world observation requires a pinned World Observer inspect dependency')
 
 
-def sample(raw, previous=None):
+def _target(raw, fixture, player):
+    row = raw['refs'][1]
+    handle = vr_pickup._reference(row, fixture['reference'], raw['loadGeneration'])
+    incarnation = {'sessionId': raw['sessionId'], 'loadGeneration': raw['loadGeneration'], 'runtimeHandle': handle}
+    if (incarnation != fixture['incarnation'] or form(row.get('baseForm')) != form(fixture['base'])
+            or form(row.get('cellForm')) != form(player['cellFormId']) or row.get('loaded3D') is not True
+            or row.get('deleted') is not False or row.get('disabled') is not False):
+        raise ValueError('Native VR motion target lost its created actor identity, cell or loaded scene')
+    return {'reference': fixture['reference'], 'base': fixture['base'], 'runtimeHandle': handle,
+            'cellFormId': player['cellFormId'],
+            'positionGameUnits': world_translation({'translation': row.get('position')})}
+
+
+def sample(raw, previous=None, *, fixture=None):
     """Normalize a fresh main-thread snapshot of the same player and VR rig."""
     if (type(raw) is not dict or type(raw.get('schemaVersion')) is not int or raw['schemaVersion'] != 1
             or raw.get('ok') is not True or raw.get('phase') != 'skse_main_thread_task'
@@ -27,7 +44,8 @@ def sample(raw, previous=None):
             or any(type(raw.get(key)) is not str or not raw[key] for key in ('sessionId', 'observerVersion'))
             or any(type(raw.get(key)) is not int or raw[key] <= 0
                    for key in ('loadGeneration', 'sampleId', 'producerMonotonicNs'))
-            or type(raw.get('refs')) is not list or len(raw['refs']) != 1 or type(raw['refs'][0]) is not dict):
+            or type(raw.get('refs')) is not list or len(raw['refs']) != (1 if fixture is None else 2)
+            or any(type(row) is not dict for row in raw['refs'])):
         raise ValueError('Native VR hand world sample is unavailable')
     player = raw['refs'][0]
     handle = vr_pickup._reference(player, PLAYER, raw['loadGeneration'])
@@ -50,6 +68,8 @@ def sample(raw, previous=None):
     current = {key: raw[key] for key in ('observerVersion', 'sessionId', 'loadGeneration',
                                          'sampleId', 'producerMonotonicNs')}
     current.update(player=actor, nodes=nodes, raw=raw)
+    if fixture is not None:
+        current['target'] = _target(raw, fixture, actor)
     if previous is not None and (
             any(current[key] != previous[key] for key in ('observerVersion', 'sessionId', 'loadGeneration', 'player'))
             or any(current[key] <= previous[key] for key in ('sampleId', 'producerMonotonicNs'))
@@ -58,9 +78,10 @@ def sample(raw, previous=None):
     return current
 
 
-def observe(backend, previous=None, *, deadline=None):
-    raw = inspect_dependencies.observe(backend.s, QUERY, backend.end if deadline is None else deadline)
-    return sample(raw, previous)
+def observe(backend, previous=None, *, deadline=None, fixture=None):
+    query = QUERY if fixture is None else target_query(fixture['reference'])
+    raw = inspect_dependencies.observe(backend.s, query, backend.end if deadline is None else deadline)
+    return sample(raw, previous, fixture=fixture)
 
 
 def displacement(before, after):

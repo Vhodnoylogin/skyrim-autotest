@@ -1,0 +1,44 @@
+{
+  "base": "538f43a3679b6eddd21ac291cdfbe6ea53de77e6",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-observed-melee-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "skyrim_autotest/editions.py",
+    "skyrim_autotest/inspect_dependencies.py",
+    "skyrim_autotest/interactive.py",
+    "skyrim_autotest/platform.py",
+    "skyrim_autotest/platform_mapping.py",
+    "skyrim_autotest/test_extension.py",
+    "skyrim_autotest/vr_hand_motion.py",
+    "skyrim_autotest/vr_hand_world.py",
+    "skyrim_autotest/vr_melee.py",
+    "tests/test_vr_melee.py"
+  ],
+  "obligations": [
+    "autotest-vr-observed-melee-20261208-admission"
+  ],
+  "planSha256": "815c517b1a6ec22ed885927d811bc6716dd9a3c1249f98dae8a5229e19026c44",
+  "product": "skyrim-autotest",
+  "proofSha256": "deac5b0d1d84bba5a404eb9de6474214fc53e1b6229e4666cfa9bdc9b81b0fe0",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

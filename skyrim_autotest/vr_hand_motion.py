@@ -143,7 +143,7 @@ def _at_endpoint(status, owner, generation, expected):
                     for key in ('seq', 'tMs', 'originCode')))
 
 
-def _finished(backend, baseline, owner, generation, *, world_before, endpoint_frame):
+def _finished(backend, baseline, owner, generation, *, world_before, endpoint_frame, fixture=None):
     measured = None
     while True:
         _require_focus(baseline)
@@ -159,7 +159,8 @@ def _finished(backend, baseline, owner, generation, *, world_before, endpoint_fr
         if not any(status[key] for key in _FLAGS):
             raise ValueError('DevBench tracked-set stopped without matching restored completion')
         if world_before is not None and measured is None and _at_endpoint(status, owner, generation, endpoint_frame):
-            endpoint = vr_hand_world.observe(backend, world_before, deadline=min(backend.end, time.monotonic() + 1))
+            endpoint = vr_hand_world.observe(backend, world_before, deadline=min(backend.end, time.monotonic() + 1),
+                                             fixture=fixture)
             confirmed = _status(backend)
             if not _at_endpoint(confirmed, owner, generation, endpoint_frame):
                 raise ValueError('Native VR hand observation outlasted the held endpoint')
@@ -195,7 +196,7 @@ def _same_context(backend, world):
     _require_focus(world)
 
 
-def perform(backend, request):
+def perform(backend, request, *, fixture=None, prepare=None):
     from .initial_world import guard_checkpoint
     from .platform import Backend
     from .runner import fence_devbench
@@ -229,10 +230,12 @@ def perform(backend, request):
         initial = _status(active)
         if any(initial[flag] for flag in _FLAGS):
             raise ValueError('A DevBench tracked-set operation is already in progress')
-        world_before = endpoint_frame = None
+        world_before = endpoint_frame = claim = None
         if observe_world:
             endpoint_frame = next(row for row in frames if row['tMs'] == request['durationMs'])
-            world_before = vr_hand_world.observe(active)
+            world_before = vr_hand_world.observe(active, fixture=fixture)
+            if prepare is not None:
+                world_before, claim = prepare(active, world_before)
             _same_context(active, world)
             quiet = _status(active)
             if quiet['generation'] != initial['generation'] or any(quiet[flag] for flag in _FLAGS):
@@ -244,6 +247,8 @@ def perform(backend, request):
 
         owner = 'autotest-hand-' + uuid.uuid4().hex
         lease = None
+        if claim is not None:
+            claim()
         try:
             start = _call(active, 'sequence', owner=owner, frames=frames, tailMs=_TAIL_MS)
             token = start.get('controlToken') if isinstance(start, dict) else None
@@ -256,7 +261,7 @@ def perform(backend, request):
                     or start.get('surviveLifecycle') is not False):
                 raise ValueError('DevBench did not acknowledge the exact virtual Vive trajectory')
             terminal, measured = _finished(active, world, owner, lease['generation'],
-                                           world_before=world_before, endpoint_frame=endpoint_frame)
+                                           world_before=world_before, endpoint_frame=endpoint_frame, fixture=fixture)
             if (terminal.get('completed') is not True or terminal.get('reason') != 'complete'
                     or terminal.get('frameCount') != len(frames)):
                 raise ValueError('DevBench did not complete the virtual Vive trajectory')
@@ -280,7 +285,7 @@ def perform(backend, request):
                   'terminal': terminal, 'before': before, 'after': after}
         if measured is not None:
             endpoint, status = measured
-            world_after = vr_hand_world.observe(backend, endpoint)
+            world_after = vr_hand_world.observe(backend, endpoint, fixture=fixture)
             if _terminal(_status(backend), owner, lease['generation']) != terminal:
                 raise ValueError('DevBench tracked-set changed during the returned world observation')
             motion['worldObservation'] = {

@@ -75,6 +75,9 @@ def operations():
         'controllerMotion.hand', 'controllerMotion.completed', 'controllerMotion.durationMs',
         *(f'controllerMotion.worldObservation.{phase}DisplacementGameUnits.{role}'
           for phase in ('endpoint', 'return') for role in ('left', 'right', 'head')),
+        'meleeObservation.actorTag', 'meleeObservation.reference', 'meleeObservation.base',
+        'meleeObservation.healthChangePoints', 'meleeObservation.before.healthPoints',
+        'meleeObservation.after.healthPoints', 'meleeObservation.before.alive', 'meleeObservation.after.alive',
     ])
     fields['world.read'].extend(['gameplay.completed', 'player.currentHealthPoints', 'inventory.open',
                                  'item.runtimeId', 'item.quantityItems', 'item.equipped',

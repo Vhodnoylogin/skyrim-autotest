@@ -43,7 +43,7 @@ def policy(value):
 
 
 def planned(scenario, configuration):
-    from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_weapon
+    from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee, vr_weapon
 
     dependencies = configuration.get('inspect_dependencies', {})
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
@@ -62,6 +62,9 @@ def planned(scenario, configuration):
     if any(vr_hand_motion.planned_observation(step) for step in steps):
         vr_hand_world.require_configuration(configuration)
         kinds.add(vr_hand_world.KIND)
+    if vr_melee.ACTION in controller_actions:
+        vr_melee.require_configuration(configuration)
+        kinds.update((vr_hand_world.KIND, vr_inventory.KIND))
     if not dependencies:
         return
     if unused := sorted(set(dependencies) - kinds):
@@ -129,25 +132,28 @@ def probe_request(kind, declaration):
 
 
 def _check_scenario_requests(state, providers):
-    from . import vr_hand_motion, vr_hand_world
+    from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee
     from .inspect_extension import _matches
     from .scenarios import resolve_args, uses_probe_reference
 
     scenario = state.get('scenario', {})
     for section in ('steps', 'postSteps'):
         for index, step in enumerate(scenario.get(section, ())):
-            if vr_hand_motion.planned_observation(step):
-                args = vr_hand_world.QUERY
+            if vr_melee.planned_request(step):
+                requests = (vr_hand_world.target_query('0xFF000001'), {'kind': vr_inventory.KIND})
+            elif vr_hand_motion.planned_observation(step):
+                requests = (vr_hand_world.QUERY,)
             elif step.get('tool') == 'inspect':
-                args = step.get('args', {})
+                requests = (step.get('args', {}),)
             else:
                 continue
-            kind = args.get('kind')
-            if type(kind) is not str or kind not in providers or uses_probe_reference(args):
-                continue
-            if not _matches(providers[kind]['inputSchema'], resolve_args(args, state)):
-                raise ValueError(f'Inspect dependency {kind} request violates its pinned schema '
-                                 f'at {section}[{index}] ({step["name"]})')
+            for args in requests:
+                kind = args.get('kind')
+                if type(kind) is not str or kind not in providers or uses_probe_reference(args):
+                    continue
+                if not _matches(providers[kind]['inputSchema'], resolve_args(args, state)):
+                    raise ValueError(f'Inspect dependency {kind} request violates its pinned schema '
+                                     f'at {section}[{index}] ({step["name"]})')
 
 
 def require_probe(kind, declaration, observed):
