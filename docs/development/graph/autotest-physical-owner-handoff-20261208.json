@@ -1,0 +1,47 @@
+{
+  "base": "cd2a82b73037bc10e4dd0b45656e0a1f33641ad4",
+  "features": [
+    "autotest-live-owner-interaction-acceptance",
+    "autotest-owner-scene-handoff-and-original-png"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-live-owner-interaction-acceptance",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-owner-scene-handoff-and-original-png",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-physical-owner-handoff-20261208",
+  "implementationPaths": [
+    "docs/interactive-agent.md",
+    "docs/release-components.md",
+    "skyrim_autotest/editions.py",
+    "skyrim_autotest/interactive.py",
+    "skyrim_autotest/owner_capture_archive.py",
+    "skyrim_autotest/owner_scene.py",
+    "skyrim_autotest/vr_hardware.py",
+    "tests/test_interactive_owner_scene.py",
+    "tests/test_owner_capture_archive.py"
+  ],
+  "obligations": [
+    "autotest-physical-owner-handoff-20261208-admission"
+  ],
+  "planSha256": "5554e710261adcfcceba8b2ae9eec818be06a1b0303703b29a90ddb16d48322b",
+  "product": "skyrim-autotest",
+  "proofSha256": "1f4cf13fed86657d5bddc92d470a39641193e6839e725c55552465d7a6ecd7cb",
+  "requirements": [
+    "autotest-owned-live-interaction"
+  ],
+  "version": 1
+}

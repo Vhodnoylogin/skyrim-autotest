@@ -56,8 +56,9 @@ python tools/release_components.py verify --directory <component-directory> --ma
 - **Semi-test** adds a supervised mode to the chosen game. Verify the
   owner handoff, strict capture, actual text and speech delivery, observed
   action and appropriate cleanup with a live operator. Routed VR
-  `ownerScene` handoff currently needs the virtual file input route.
-  External callbacks and audibility need their own evidence.
+  `ownerScene` accepts the installed SteamVR route and the virtual file route.
+  VR capture additionally needs a compatible strict renderer. External callbacks
+  and audibility need their own evidence.
 
 The installation receipt records the selected resources and common executor
 hash. Native qualification records the tested edition, assets and delivery.

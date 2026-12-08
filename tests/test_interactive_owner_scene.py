@@ -4,10 +4,11 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import time
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import inspect_extension, interactive, owner_scene, runner
+from skyrim_autotest import editions, inspect_extension, interactive, owner_scene, runner
 from skyrim_autotest.command_bus import BusError
 from skyrim_autotest.restart_budget import digest
 from skyrim_autotest.se_gameplay import INPUT_CONTRACT
@@ -15,6 +16,7 @@ from test_assisted_capture import png
 from test_capture_events import event
 import test_interactive_finish as finish_fixture
 import test_interactive_vr_motion as vr_fixture
+import test_vr_hardware as hardware_fixture
 from test_qualification_se_motion import CONFIG, MOVEMENT
 
 
@@ -354,3 +356,124 @@ class InteractiveVROwnerHandoffTests(unittest.TestCase):
         self.assertEqual(witness['gameInput']['source'], 'physical_openvr')
         rows = (json.loads(line) for line in (fixture.directory / 'steps.jsonl').read_text(encoding='utf-8').splitlines())
         self.assertFalse(any(row['kind'] == 'driver' and row['action'] in ('publish', 'release') for row in rows))
+
+
+class InstalledVROwnerSceneTests(unittest.TestCase):
+    def setUp(self):
+        self.scenes = InteractiveOwnerSceneTests()
+        self.scenes.setUp()
+        self.addCleanup(self.scenes.doCleanups)
+        self.hardware = hardware_fixture.HardwareAdmissionTests()
+        self.hardware.setUp()
+        self.addCleanup(self.hardware.doCleanups)
+
+        fixture = self.scenes
+        hardware = self.hardware
+        fixture.attempt_movement = False
+        del fixture.settings['seMoveHold']
+        fixture.game['path'] = str(hardware.game / 'SkyrimVR.exe')
+        hardware.gate.ready()
+        hardware.gate.dispatch(lambda _: {'started': True}, hardware.game)
+        hardware.state['game'] = fixture.game
+        hardware.identities[fixture.game['pid']] = fixture.game
+        hardware.scene['scenePid'] = fixture.game['pid']
+        hardware.gate.confirm_game(fixture.game, time.monotonic() + 5)
+        hardware.scene_inventory.reset_mock()
+
+        fixture.state['configuration'].update(hardware.state['configuration'], game_edition='vr')
+        fixture.state.update({key: copy.deepcopy(hardware.state[key]) for key in
+                              ('preflight', 'vrSkseDispatch', 'vrHardwareGameOpenVR')})
+        fixture.state.update(driverBackend='hardware', inputBackend='devbench')
+        self.enterContext(patch.object(interactive.native, 'identity', side_effect=hardware.native.identity))
+        endpoint = fixture.endpoint
+
+        def observe_only(port, route, args=None, timeout=None):
+            self.assertNotIn(route, ('api/tool/input', 'api/tool/driver'))
+            return endpoint(port, route, args, timeout)
+
+        fixture.endpoint = observe_only
+
+    def test_physical_handoff_and_png_share_the_installed_scene_without_synthetic_input(self):
+        fixture = self.scenes
+        self.assertEqual(fixture.execute()['reason'], 'owner-finished')
+        result = fixture.status('handoff')['result']
+        self.assertEqual(result['controlScope'], owner_scene.HARDWARE_SCOPE)
+        self.assertTrue(result['automationInputPaused'])
+        self.assertEqual(result['edition'], 'vr')
+        original = fixture.state['ownerSceneHandoff']
+        self.assertEqual(result['receiptSha256'], digest(original))
+        self.assertNotIn('neutralInput', original)
+        self.assertEqual(original['hardwareScene']['deviceInput'], 'not-observed')
+        self.assertEqual(original['hardwareScene']['scene'], self.hardware.scene)
+        self.assertEqual(original['hardwareScene']['vrserver'], self.hardware.server)
+        png_result = fixture.status('screenshot')['result']
+        self.assertEqual(png_result['outcome'], 'original-png-verified')
+        capture = fixture.state['ownerSceneCaptures'][png_result['actionId']]
+        self.assertEqual(capture['hardwareSceneBefore'], original['hardwareScene'])
+        self.assertEqual(capture['hardwareSceneAfter'], original['hardwareScene'])
+        self.assertEqual(self.hardware.scene_inventory.call_count, 3)
+        self.assertEqual(len(fixture.capture_requests), 1)
+        self.assertNotIn('hardwareFrame', fixture.state)
+        self.assertFalse(any(row['kind'] == 'driver' or row.get('tool') == 'input' for row in fixture.journal()))
+
+    def test_foreign_scene_refuses_before_handoff(self):
+        self.hardware.scene['scenePid'] += 1
+        fixture = self.scenes
+        with self.assertRaisesRegex(interactive.InteractiveError, 'lost the active Skyrim SteamVR scene'):
+            fixture.execute()
+        self.assertNotIn('ownerSceneHandoff', fixture.state)
+        self.assertEqual(fixture.capture_requests, [])
+
+    def test_admission_refuses_a_leftover_synthetic_frame(self):
+        fixture = self.scenes
+        fixture.state['hardwareFrame'] = {}
+        with self.assertRaisesRegex(ValueError, 'without virtual input'):
+            fixture.execute()
+        self.hardware.scene_inventory.assert_not_called()
+
+    def test_new_driver_mapping_refuses_before_handoff(self):
+        fixture = self.scenes
+        previous = self.hardware.driver_image
+        self.hardware.driver_image = {**previous, 'mapping': {**previous['mapping'], 'base': '8192'}}
+        with self.assertRaisesRegex(interactive.InteractiveError, 'driver mapping changed'):
+            fixture.execute()
+        self.hardware.scene_inventory.assert_not_called()
+        self.assertNotIn('ownerSceneHandoff', fixture.state)
+
+    def test_scene_loss_before_capture_does_not_dispatch(self):
+        fixture = self.scenes
+        scene = copy.deepcopy(self.hardware.scene)
+        self.hardware.scene_inventory.side_effect = [scene, {**scene, 'headsetConnected': False}]
+        self.assertEqual(fixture.execute()['reason'], 'owner-finished')
+        self.assertEqual(fixture.capture_requests, [])
+        action = fixture.links['screenshot']['actionId']
+        self.assertEqual(fixture.state['ownerSceneCaptures'][action]['status'], 'unavailable-or-uncertain')
+        self.assertFalse(fixture.status('screenshot')['observed'])
+
+    def test_scene_loss_after_renderer_preserves_png_without_reporting_success_or_replaying(self):
+        fixture = self.scenes
+        scene = copy.deepcopy(self.hardware.scene)
+        self.hardware.scene_inventory.side_effect = [scene, scene, {**scene, 'calibrationState': 200}]
+        self.assertEqual(fixture.execute()['reason'], 'owner-finished')
+        self.assertEqual(len(fixture.capture_requests), 1)
+        action = fixture.links['screenshot']['actionId']
+        capture = fixture.state['ownerSceneCaptures'][action]
+        self.assertTrue(fixture.created_image.is_file())
+        self.assertEqual(capture['status'], 'unavailable-or-uncertain')
+        self.assertIn('window', capture)
+        self.assertNotIn('hardwareSceneAfter', capture)
+        self.assertFalse(fixture.status('screenshot')['observed'])
+
+    def test_static_policy_admits_real_and_virtual_routes_and_preserves_virtual_only_move(self):
+        config = self.scenes.state['configuration']
+        scenario = {'cell': 'QASmoke', 'steps': []}
+        editions.validate_scenario(config, scenario, *editions.input_route(config))
+        with self.assertRaisesRegex(ValueError, 'requires owned installed SteamVR'):
+            editions.validate_scenario(config, scenario, 'file', 'driver')
+        with self.assertRaisesRegex(ValueError, 'requires owned installed SteamVR'):
+            editions.validate_scenario(config, scenario, 'hardware', 'driver')
+        virtual = {key: value for key, value in config.items() if key != 'vr_hardware'}
+        editions.validate_scenario(virtual, scenario, *editions.input_route(virtual))
+        config['interactive_session']['vrMoveHold'] = {}
+        with self.assertRaisesRegex(ValueError, 'vrMoveHold requires.*virtual'):
+            editions.validate_scenario(config, scenario, *editions.input_route(config))

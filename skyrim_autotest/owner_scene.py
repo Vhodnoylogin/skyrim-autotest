@@ -8,6 +8,7 @@ from .actor_domain import form
 
 HANDOFF_ARGS = {'operation': 'control.handoff'}
 CAPTURE_ARGS = {'kind': 'original-png'}
+HARDWARE_SCOPE = 'vr-installed-hardware-ready'
 TIMEOUT = 30
 _SHA = re.compile(r'[0-9a-f]{64}\Z')
 _COMMAND = re.compile(r'[0-9a-f]{32}\Z')
@@ -51,6 +52,18 @@ def _scene(backend):
     return scene, form(scene['cell'].get('formId'))
 
 
+def require_route(state):
+    if state.get('configuration', {}).get('game_edition', 'vr') == 'vr':
+        if state.get('driverBackend') == 'hardware':
+            from .vr_hardware import require_owner_scene
+
+            require_owner_scene(state)
+        else:
+            from .vr_motion import require_file_backend
+
+            require_file_backend(state)
+
+
 def _neutral_input(backend, edition):
     if edition == 'se':
         from .se_gameplay import INPUT_CONTRACT
@@ -79,6 +92,15 @@ def _neutral_input(backend, edition):
     return 'vr-virtual-input-neutral', {'driver': receipt, 'gameInput': game_input}
 
 
+def _same_hardware_scene(backend, world, handoff_record):
+    from .vr_hardware import observe_owner_scene
+
+    observed = observe_owner_scene(backend, world)
+    if observed != handoff_record.get('hardwareScene'):
+        raise ValueError('Original owner capture lost the hardware scene admitted at takeover')
+    return observed
+
+
 def handoff(backend, action_id, verify_source):
     """Commit one readback-backed transfer while keeping the owned session open."""
     from . import native
@@ -91,7 +113,14 @@ def handoff(backend, action_id, verify_source):
     world = owned_world(backend)
     scene, cell = _scene(backend)
     edition = session.state['configuration'].get('game_edition', 'vr')
-    control, neutral = _neutral_input(backend, edition)
+    if edition == 'vr' and session.state.get('driverBackend') == 'hardware':
+        from .vr_hardware import observe_owner_scene
+
+        control = HARDWARE_SCOPE
+        control_state = {'hardwareScene': observe_owner_scene(backend, world)}
+    else:
+        control, neutral = _neutral_input(backend, edition)
+        control_state = {'neutralInput': neutral}
     focus = native.focus_owned(world['game'], activate=False)
     if owned_world(backend) != world:
         raise ValueError('The original owned world changed before player takeover')
@@ -110,7 +139,7 @@ def handoff(backend, action_id, verify_source):
         raise ValueError('The original owned game must have foreground for player takeover')
     record = {'outcome': 'owner-controls-ready', **world, 'actionId': action_id, 'edition': edition,
               'controlScope': control, 'automationInputPaused': True, 'scene': scene, 'cell': cell,
-              'focus': focus, 'neutralInput': neutral}
+              'focus': focus, **control_state}
     session.state['ownerSceneHandoff'] = record
     session.save()
     session.log('interactive-owner-controls-ready', **record)
@@ -140,6 +169,9 @@ def capture(backend, action_id, settings, verify_source):
     if (not isinstance(handoff_record, dict) or handoff_record.get('automationInputPaused') is not True
             or any(handoff_record.get(key) != value for key, value in world.items())):
         raise ValueError('Original owner capture requires the same run and world as owner takeover')
+    hardware = handoff_record.get('controlScope') == HARDWARE_SCOPE
+    if hardware != (session.state.get('driverBackend') == 'hardware'):
+        raise ValueError('Original owner capture requires the same input route as owner takeover')
     attempts = session.state.setdefault('ownerSceneCaptures', {})
     if action_id in attempts:
         raise ValueError('Original owner capture already attempted; no replay')
@@ -174,6 +206,8 @@ def capture(backend, action_id, settings, verify_source):
         session.log('interactive-owner-capture-admitted', actionId=action_id, world=world, descriptor=descriptor,
                     providerModules=modules, capturePolicy=config)
         _, cell = _scene(backend)
+        if hardware:
+            save('preparing', hardwareSceneBefore=_same_hardware_scene(backend, world, handoff_record))
         intent = capture_events.begin(backend, checkpoint, cell)
         args = {'kind': config['provider'], 'allowNative': False, 'excludeUi': True, 'allowTimeScale': False,
                 'checkpointId': checkpoint, 'recording': 'owner', 'variant': 'original', 'outDir': str(root),
@@ -203,6 +237,8 @@ def capture(backend, action_id, settings, verify_source):
         _, after = _scene(backend)
         if after != cell or owned_world(backend) != world:
             raise ValueError('Original capture crossed the owned scene')
+        if hardware:
+            entry['hardwareSceneAfter'] = _same_hardware_scene(backend, world, handoff_record)
         verify_source()
         backend.remaining()
         save('verified', image=str(image), sha256=hashlib.sha256(data).hexdigest(), bytes=len(data), imageInfo=info,

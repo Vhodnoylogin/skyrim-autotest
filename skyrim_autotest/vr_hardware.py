@@ -186,6 +186,44 @@ def read_scene(native, server, runtime_api, timeout):
     return scene
 
 
+def require_owner_scene(state):
+    """Admit a running hardware scene without a synthetic tracked-set lease."""
+    if ((state.get('driverBackend'), state.get('inputBackend')) != ('hardware', 'devbench')
+            or 'vr_hardware' not in state.get('configuration', {})
+            or any(key in state for key in ('hardwareFrame', 'hardwareOwner', 'hardwareHoldUntil',
+                                            'hardwareHoldUntilTickMs'))
+            or not review(state)['gameOpenVRProofRecorded']):
+        raise ValueError('Owner control requires the admitted installed SteamVR scene without virtual input')
+    return state['vrHardwareGameOpenVR']
+
+
+def observe_owner_scene(backend, world):
+    """Read the current physical route for the original game without sending input."""
+    from . import native
+    from .fixture_actors import owned_world
+
+    state = backend.s.state
+    admitted = require_owner_scene(state)
+    proof = state['vrSkseDispatch']['dispatchHardwareProof']
+    server = admitted['vrserver']
+    route = recheck_route(state)
+    driver = _image(server, route['driver'], backend.end, absent=(NULL,))
+    if driver != proof['driver']:
+        raise ValueError('SteamVR driver mapping changed after hardware admission')
+    scene = read_scene(native, server, route['runtimeApi'], min(5, backend.remaining()))
+    if (scene['scenePid'] != world['game']['pid'] or scene['headsetConnected'] is not True
+            or scene['calibrationState'] != 1):
+        raise ValueError('Owner control lost the active Skyrim SteamVR scene or calibrated headset')
+    game_api = _image(world['game'], route['openvrApi'], backend.end)
+    if (game_api != admitted['gameOpenVR'] or owned_world(backend) != world
+            or native.identity(server['pid']) != server
+            or require_owner_scene(state) != admitted):
+        raise ValueError('Owner control lost the exact game, SteamVR process or OpenVR mapping')
+    backend.remaining()
+    return {'mode': MODE, 'scene': scene, 'vrserver': server, 'driver': driver, 'gameOpenVR': game_api,
+            'dispatchProofSha256': admitted['dispatchProofSha256'], 'deviceInput': 'not-observed'}
+
+
 def idle_scene(session, native, server, runtime_api, timeout):
     scene = read_scene(native, server, runtime_api, timeout)
     if scene['scenePid'] != 0:

@@ -163,6 +163,21 @@ def _verify(directory, action_id):
              and all(type(handle) is int and handle > 0 for handle in
                      (handoff['focus']['targetWindow'], handoff['focus']['foreground']['hwnd'])),
              'The terminal record lacks a verified owner capture and same-world handoff')
+    if state.get('driverBackend') == 'hardware' or handoff.get('controlScope') == owner_scene.HARDWARE_SCOPE:
+        from . import vr_hardware
+
+        admission = vr_hardware.require_owner_scene(state)
+        scope = handoff.get('hardwareScene')
+        _require(handoff.get('edition') == 'vr' and handoff.get('controlScope') == owner_scene.HARDWARE_SCOPE
+                 and _matches(scope, mode=vr_hardware.MODE, vrserver=admission['vrserver'],
+                              gameOpenVR=admission['gameOpenVR'], deviceInput='not-observed',
+                              driver=state['vrSkseDispatch']['dispatchHardwareProof']['driver'],
+                              dispatchProofSha256=admission['dispatchProofSha256'],
+                              scene={'scenePid': world['game']['pid'], 'headsetConnected': True,
+                                     'calibrationState': 1})
+                 and json_equal(scope, entry.get('hardwareSceneBefore'))
+                 and json_equal(scope, entry.get('hardwareSceneAfter')),
+                 'Original owner capture lacks its installed SteamVR route around the renderer')
     rows, journal_hash = _journal(directory / 'steps.jsonl', (handoff_id, action_id))
     ready_line, ready = _one(rows, 'interactive-ready')
     closed_line, closed = _one(rows, 'interactive-route-closed', runId=run_id)

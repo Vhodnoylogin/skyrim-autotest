@@ -16,6 +16,9 @@ class OwnerCaptureArchiveTests(unittest.TestCase):
         fixture = scene_fixture.InteractiveOwnerSceneTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        self.prepare_archive(fixture)
+
+    def prepare_archive(self, fixture):
         fixture.attempt_movement = False
 
         def focus(game, *, activate):
@@ -67,7 +70,8 @@ class OwnerCaptureArchiveTests(unittest.TestCase):
         owner_scene.collect(fixture.session, collect)
         runner.atomic_json(self.evidence / 'manifest.json', manifest)
         fixture.state.update(done=True, restored=True, collectionErrors=[], collectionComplete=True,
-                             result='passed', gameEdition='se', windowsFault=None)
+                             result='passed', gameEdition=fixture.state['configuration']['game_edition'],
+                             windowsFault=None)
         fixture.session.save()
         fixture.session.log('evidence-collected', segment=None, artifacts=manifest, complete=True, errors=[])
         runner.Session.report(fixture.session)
@@ -201,6 +205,28 @@ class OwnerCaptureArchiveTests(unittest.TestCase):
                         and row.get('actionId') == self.action_id,
                         lambda row: row['source'].update(commandId='e' * 32))
         self.assert_refused()
+
+
+class InstalledHardwareOwnerCaptureArchiveTests(unittest.TestCase):
+    def test_original_archive_requires_current_steamvr_brackets(self):
+        hardware = scene_fixture.InstalledVROwnerSceneTests()
+        hardware.setUp()
+        self.addCleanup(hardware.doCleanups)
+        archive = OwnerCaptureArchiveTests()
+        archive.prepare_archive(hardware.scenes)
+
+        verified = archive.replay()
+        self.assertEqual(verified['status'], 'verified', verified)
+        for filename in ('state.json', 'result.json'):
+            path = archive.directory / filename
+            payload = json.loads(path.read_bytes())
+            capture = payload['ownerSceneCaptures'][archive.action_id]
+            capture['hardwareSceneAfter']['scene']['scenePid'] += 1
+            runner.atomic_json(path, payload)
+
+        failed = archive.replay()
+        self.assertEqual(failed['status'], 'unverified')
+        self.assertIn('installed SteamVR route', failed['reason'])
 
 
 if __name__ == '__main__':

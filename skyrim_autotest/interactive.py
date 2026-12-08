@@ -532,10 +532,9 @@ def run(session, settings):
             require_file_backend(session.state)
         owner_actions = ()
         if 'ownerScene' in settings:
-            if session.state.get('configuration', {}).get('game_edition', 'vr') == 'vr':
-                from .vr_motion import require_file_backend
+            from .owner_scene import require_route
 
-                require_file_backend(session.state)
+            require_route(session.state)
             owner_actions = ('owner-handoff',)
             if 'capture' in settings['ownerScene']:
                 owner_actions += ('capture-original-png',)

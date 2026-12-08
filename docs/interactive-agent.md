@@ -188,13 +188,18 @@ scenario steps before the hold. When the owner asks to take over, route
 {"schemaVersion": 1, "operation": "tool", "tool": "platform", "args": {"operation": "control.handoff"}, "timeoutSeconds": 15}
 ```
 
-The executor verifies ready gameplay, foreground ownership and neutral input,
-then records the handoff before replying. It keeps the session available for scene
-reads, the optional screenshot and `finish-interactive`. Automated movement is
-refused after handoff for the rest of this hold. The owner's ordinary game input
-is independent from the automation queue. In virtual VR the handoff covers only
-the executor's synthetic axes/buttons. Physical headset and controller takeover
-requires separate device qualification.
+The executor verifies ready gameplay and the owned foreground window, then records
+the handoff before replying. It keeps the session available for scene reads,
+the optional screenshot and `finish-interactive`. Automated movement is refused
+after handoff for the rest of this hold. The owner's ordinary game input is
+independent from the automation queue.
+
+- SE and virtual VR confirm neutral synthetic input before handoff.
+- With the [installed SteamVR route](vr-startup.md), handoff reads the active
+  SteamVR scene, installed driver, game OpenVR mapping and calibrated headset.
+  It requires the original owned game and leaves device input to the player.
+  The handoff records scene readiness. Physical controller actions still require
+  a live observation of input and its result.
 
 If the executor confirms that another window has foreground while the same owned
 scene remains ready, it returns `owner-focus-required` with `executed: false`.
@@ -217,8 +222,10 @@ exact provider policy.
 }
 ```
 
-Use the matching [strict capture DevBench contract](photography-se-capture.md)
-and an admitted provider for the chosen edition. After takeover, let the
+Use the matching strict capture contract and an admitted provider for the chosen
+edition. The [published recipe](photography-se-capture.md) describes SE.
+On the installed VR route the executor checks the same hardware scene before and
+after requesting the original frame. After takeover, let the
 player arrange the view and request
 
 ```json
