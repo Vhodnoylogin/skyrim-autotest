@@ -50,9 +50,11 @@ def planned(scenario, configuration):
     kinds = {args.get('kind') for step in steps
              if step.get('tool') == 'inspect' and isinstance(args := step.get('args'), dict)
              and type(args.get('kind')) is str}
-    if any(step.get('tool') == 'platform' and step.get('args', {}).get('operation') == 'controller.perform'
-           and step['args'].get('request', {}).get('action') == vr_inventory.ACTION for step in steps):
-        vr_inventory.require_dependency(dependencies)
+    controller_actions = [step['args'].get('request', {}).get('action') for step in steps
+                          if step.get('tool') == 'platform'
+                          and step.get('args', {}).get('operation') == 'controller.perform']
+    if any(action in vr_inventory.ACTIONS for action in controller_actions):
+        vr_inventory.require_configuration(configuration, equip=vr_inventory.EQUIP_ACTION in controller_actions)
         kinds.add(vr_inventory.KIND)
     if not dependencies:
         return

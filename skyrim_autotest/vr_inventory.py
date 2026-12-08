@@ -1,14 +1,18 @@
-"""Admit and observe one VR Inventory row change from a raw touch."""
+"""Admit and observe bounded virtual Vive Inventory actions."""
 import re
 
 from .scenarios import result_type
 
 
 ACTION = 'touch-vive-inventory'
+EQUIP_ACTION = 'equip-vive-inventory'
+ACTIONS = (ACTION, EQUIP_ACTION)
 KIND = 'autotest_vr_inventory_selection'
 MENU = 'InventoryMenu'
 _AXIS_Y = {'north': 1, 'south': -1}
+_OPPOSITE = {'left': 'right', 'right': 'left'}
 _FORM = re.compile(r'0x[0-9A-F]{8}')
+_ASSETS = {'interface/controls/pc/controlmapvr.txt', 'interface/inventorymenu.swf'}
 
 
 def _form_id(value):
@@ -16,22 +20,32 @@ def _form_id(value):
 
 
 def validate(operation, request):
-    if request.get('action') != ACTION:
+    action = request.get('action')
+    if action not in ACTIONS:
         return False
-    if (operation != 'controller.perform'
-            or set(request) != {'action', 'hand', 'direction', 'holdSeconds', 'fromFormId', 'toFormId'}
-            or request['hand'] not in ('left', 'right')
-            or not isinstance(request['direction'], str) or request['direction'] not in _AXIS_Y
-            or not result_type(request['holdSeconds'], 'number') or not .25 <= request['holdSeconds'] <= .5
-            or not all(_form_id(request[key]) for key in ('fromFormId', 'toFormId'))
-            or request['fromFormId'] == request['toFormId']):
-        raise ValueError('VR Inventory touch requires one hand, north/south, a .25–.5 second lease and distinct FormIDs')
+    if (operation != 'controller.perform' or request.get('hand') not in ('left', 'right')
+            or not result_type(request.get('holdSeconds'), 'number') or not .25 <= request['holdSeconds'] <= .5):
+        raise ValueError('VR Inventory action requires one hand and a .25–.5 second lease')
+    if action == EQUIP_ACTION:
+        if (set(request) != {'action', 'hand', 'slot', 'holdSeconds', 'formId'}
+                or request['slot'] not in ('left', 'right') or not _form_id(request['formId'])):
+            raise ValueError('VR Inventory equip requires one target slot and an exact FormID')
+    elif (set(request) != {'action', 'hand', 'direction', 'holdSeconds', 'fromFormId', 'toFormId'}
+          or not isinstance(request['direction'], str) or request['direction'] not in _AXIS_Y
+          or not all(_form_id(request[key]) for key in ('fromFormId', 'toFormId'))
+          or request['fromFormId'] == request['toFormId']):
+        raise ValueError('VR Inventory touch requires north/south and distinct FormIDs')
     return True
 
 
-def require_dependency(dependencies):
-    if KIND not in dependencies:
-        raise ValueError('VR Inventory touch requires the pinned native VR Inventory selection observer')
+def require_configuration(configuration, *, equip=False):
+    if KIND not in configuration.get('inspect_dependencies', {}):
+        raise ValueError('VR Inventory action requires the pinned native VR Inventory selection observer')
+    if equip:
+        pinned = {row['path'].casefold() for row in configuration.get('vfs_pins', ())
+                  if row.get('absent') is not True}
+        if not _ASSETS <= pinned:
+            raise ValueError('VR Inventory equip requires pinned controlmapvr.txt and inventorymenu.swf')
 
 
 def set_touch(controller, direction):
@@ -40,25 +54,54 @@ def set_touch(controller, direction):
     controller['axes'][0] = [0, _AXIS_Y[direction]]
 
 
-def _read(backend, expected, prior=None):
+def _sample(backend, prior=None):
     from .inspect_dependencies import observe
 
     raw = observe(backend.s, {'kind': KIND}, backend.end)
     inventory = raw.get('inventory') if isinstance(raw, dict) else None
-    selection = inventory.get('selection') if isinstance(inventory, dict) else None
-    if (not isinstance(selection, dict) or raw.get('ok') is not True
+    if (not isinstance(inventory, dict) or raw.get('ok') is not True
             or raw.get('contract') != 'autotest.vr.inventory-selection/1'
             or raw.get('phase') != 'skse_ui_task' or inventory.get('open') is not True
-            or raw.get('worldPaused') is not True or selection.get('status') != 'selected'
-            or not _form_id(raw.get('worldCellFormId')) or not _form_id(selection.get('formId'))
+            or raw.get('worldPaused') is not True or not _form_id(raw.get('worldCellFormId'))
             or type(raw.get('sampleId')) is not int or raw['sampleId'] <= 0):
-        raise ValueError('VR Inventory requires a current paused selected-row observation')
+        raise ValueError('VR Inventory requires a current paused open menu observation')
     if prior is not None and (
             raw['sampleId'] <= prior['sampleId'] or raw['worldCellFormId'] != prior['worldCellFormId']):
         raise ValueError('VR Inventory selection sample is stale or the cell changed')
-    if selection['formId'] != expected:
-        raise ValueError('Observed VR Inventory selection did not match the expected FormID')
     return raw
+
+
+def _require_selected(raw, form, *, weapon=False):
+    selection = raw['inventory'].get('selection')
+    if (not isinstance(selection, dict) or selection.get('status') != 'selected'
+            or not _form_id(selection.get('formId'))):
+        raise ValueError('VR Inventory requires a current paused selected-row observation')
+    if selection['formId'] != form:
+        raise ValueError('Observed VR Inventory selection did not match the expected FormID')
+    if weapon and selection.get('formType') != 'WEAP':
+        raise ValueError('VR Inventory equip requires a selected native weapon')
+
+
+def _equipment(raw):
+    equipment, route = raw.get('equippedHands'), raw.get('viveEquip')
+    if (not isinstance(equipment, dict) or equipment.get('status') != 'observed'
+            or any(hand not in equipment or (equipment[hand] is not None and not _form_id(equipment[hand]))
+                   for hand in _OPPOSITE)
+            or not isinstance(route, dict) or route.get('status') != 'observed'
+            or type(route.get('leftHanded')) is not bool):
+        raise ValueError('VR Inventory equip requires known hand slots and the loaded Vive Equip mapping')
+    return equipment['left'], equipment['right'], route['leftHanded']
+
+
+def _require_equip_source(raw, request):
+    left, right, left_handed = _equipment(raw)
+    primary = 'left' if left_handed else 'right'
+    expected_hand = primary if request['slot'] == 'right' else _OPPOSITE[primary]
+    if request['hand'] != expected_hand:
+        raise ValueError('Vive physical hand disagrees with the loaded Equip role')
+    if request['formId'] in (left, right):
+        raise ValueError('VR Inventory equip fixture weapon is already in a hand')
+    return left, right, left_handed
 
 
 def _require_same_menu(backend, anchor):
@@ -68,7 +111,7 @@ def _require_same_menu(backend, anchor):
     for event in events.read():
         topic = event['topic']
         if topic == 'scene.cellLoaded' or lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'):
-            raise ValueError('World changed inside the VR Inventory touch bracket')
+            raise ValueError('World changed inside the VR Inventory action bracket')
         if topic == 'menu':
             data = event.get('data')
             if (not isinstance(data, dict) or not isinstance(data.get('name'), str)
@@ -77,13 +120,27 @@ def _require_same_menu(backend, anchor):
 
 
 def source(backend, request, anchor):
-    first = _read(backend, request['fromFormId'])
-    second = _read(backend, request['fromFormId'], first)
+    equip = request['action'] == EQUIP_ACTION
+    expected = request['formId'] if equip else request['fromFormId']
+    first = _sample(backend)
+    _require_selected(first, expected, weapon=equip)
+    second = _sample(backend, first)
+    _require_selected(second, expected, weapon=equip)
+    if equip and _require_equip_source(first, request) != _require_equip_source(second, request):
+        raise ValueError('VR Inventory source hand equipment or handedness changed before input')
     _require_same_menu(backend, anchor)
     return second
 
 
 def confirm(backend, request, before, anchor):
-    after = _read(backend, request['toFormId'], before)
+    after = _sample(backend, before)
     _require_same_menu(backend, anchor)
+    if request['action'] == EQUIP_ACTION:
+        left, right, left_handed = _equipment(before)
+        expected = ((request['formId'], right, left_handed) if request['slot'] == 'left'
+                    else (left, request['formId'], left_handed))
+        if _equipment(after) != expected:
+            raise ValueError('Observed VR Inventory equip did not produce the exact target slot change')
+    else:
+        _require_selected(after, request['toFormId'])
     return {'before': before, 'after': after}

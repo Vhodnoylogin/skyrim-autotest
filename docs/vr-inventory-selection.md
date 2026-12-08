@@ -87,3 +87,29 @@ row. A click is excluded because the loaded UI can map it to another
 action such as dropping an item. Verify each game's actual UI and binding
 before relying on a given touch to navigate. Sampled menu and pause data
 do not establish continuous pause between samples.
+
+## Equip one selected weapon
+
+The 1.1 observer adds `equippedHands` and `viveEquip` to the same UI
+sample. A known empty hand returns `null`. If the player process, a form
+pointer, the VR handedness setting or the loaded logical Equip binding is
+unavailable, its corresponding observation has an explicit unavailable
+status. The input schema and selection fields stay compatible with 1.0.
+
+For a virtual Vive profile with the control map and Inventory movie pinned
+as positive VFS inputs, use the actual physical hand for the target slot:
+
+```json
+{"tool":"platform","args":{"operation":"controller.perform","request":{"action":"equip-vive-inventory","hand":"right","slot":"right","holdSeconds":0.25,"formId":"0x0001397E"}}}
+```
+
+The example assumes right-handed VR settings. The loaded Item Menu mappings
+must identify an unmodified trigger for RightEquip on VivePrimary and
+LeftEquip on ViveSecondary. The leading physical controller follows the
+current game setting. Select a one-handed weapon that is absent from both
+hands. After two matching source samples the step presses the chosen
+trigger once, verifies release, then reads both slots in the same open
+menu. It requires the target slot to hold the exact weapon and the other
+slot to remain unchanged. `inventoryEquipment` preserves the native
+before/after reads. Closing the menu and drawing the weapon are separate
+actions. A delayed or unobserved effect fails the step without replay.

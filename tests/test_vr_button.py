@@ -36,6 +36,21 @@ TOUCH_SCENARIO = {'schemaVersion': 1, 'name': 'Inventory selection fixture', 'ce
     {'name': 'Read a changed inventory selection after the controller touch', 'tool': 'platform', 'args': TOUCH,
      'assert': [{'path': 'inventorySelection.after.inventory.selection.formId', 'equals': TO_FORM}]},
 ]}
+EQUIP = {'operation': 'controller.perform', 'request': {
+    'action': 'equip-vive-inventory', 'hand': 'right', 'slot': 'right',
+    'formId': FROM_FORM, 'holdSeconds': .25,
+}}
+EQUIP_SCENARIO = {'schemaVersion': 1, 'name': 'Inventory equipment fixture', 'cell': 'QASmoke', 'steps': [
+    {'name': 'Read the equipped right hand after a trigger pulse', 'tool': 'platform', 'args': EQUIP,
+     'assert': [{'path': 'inventoryEquipment.after.equippedHands.right', 'equals': FROM_FORM}]},
+]}
+EQUIP_VFS = (
+    {'path': 'Interface/Controls/PC/controlmapvr.txt',
+     'real': 'D:/fixture/overwrite/Interface/Controls/PC/controlmapvr.txt',
+     'sha256': 'd7d948d692ecf462dd8b21bc667c8ab0d1ebf7c279f800a1eb1181a9817be72a'},
+    {'path': 'Interface/InventoryMenu.swf', 'real': 'D:/fixture/SkyUI VR/Interface/InventoryMenu.swf',
+     'sha256': '1f2ddb4698dc8903b053a7fa6e8d0ae3a2eb2e0c5d4cfaaef69dd8329ced2f37'},
+)
 
 
 class VrButtonTests(unittest.TestCase):
@@ -174,6 +189,23 @@ class VrButtonTests(unittest.TestCase):
     def assert_one_touch_and_neutral_release(self):
         self.assertEqual([row['action'] for row in self.driver_calls], ['status', 'publish', 'release'])
         self.assertFalse(hardware.active(self.session.state['hardwareFrame']))
+
+    def equipment_fixture(self, *, slot='right', left_handed=False, overrides=None):
+        self.session.state['configuration']['vfs_pins'] = [dict(pin) for pin in EQUIP_VFS]
+        other = 'left' if slot == 'right' else 'right'
+
+        def fields(dispatched):
+            value = {'equippedHands': {'status': 'observed', slot: FROM_FORM if dispatched else None,
+                                        other: OTHER_FORM},
+                     'viveEquip': {'status': 'observed', 'leftHanded': left_handed}}
+            if dispatched:
+                value['inventory'] = {'open': True, 'selection': {'status': 'unavailable',
+                                                                 'reason': 'item_list_unavailable_or_updating'}}
+            if overrides:
+                value.update(overrides(dispatched))
+            return value
+
+        return self.inventory_fixture(overrides=fields)
 
     def test_scenario_observes_press_and_release_with_no_pose_change(self):
         base = copy.deepcopy(self.session.state['hardwareFrame'])
@@ -384,3 +416,153 @@ class VrButtonTests(unittest.TestCase):
                        {'toFormId': TO_FORM.lower()}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 platform.validate(dict(TOUCH, request=dict(TOUCH['request'], **fields)))
+
+    def test_inventory_equip_resolves_either_equipment_slot_to_the_sampled_controller(self):
+        for slot, left_handed, hand in (('right', False, 'right'), ('left', False, 'left'),
+                                        ('right', True, 'left'), ('left', True, 'right')):
+            with self.subTest(slot=slot, left_handed=left_handed, hand=hand):
+                self.driver_sequence = 1
+                self.driver_calls.clear()
+                observations = self.equipment_fixture(slot=slot, left_handed=left_handed)
+                args = dict(EQUIP, request=dict(EQUIP['request'], hand=hand, slot=slot))
+                result = self.dispatch(args)
+                self.assert_one_touch_and_neutral_release()
+                self.assertGreaterEqual(len(observations[False]), 2)
+                self.assertEqual(result['inventoryEquipment'], {'before': observations[False][-1],
+                                                                'after': observations[True][-1]})
+                self.assertEqual(result['inventoryEquipment']['after']['inventory']['selection']['status'],
+                                 'unavailable')
+                self.assertEqual(result['controllerButton'], {
+                    'hand': hand, 'button': 'trigger', 'requestedHoldSeconds': .25,
+                    'worldGeneration': 1, 'pressObserved': True, 'releaseObserved': True,
+                })
+                pulse = self.driver_calls[1]['frame']
+                self.assertEqual(pulse[hand]['controller']['pressed'], 1 << 33)
+                self.assertEqual(pulse[hand]['controller']['axes'][1], [1, 0])
+                self.assertEqual(pulse[hand]['controller']['touched'], 0)
+                other = 'left' if hand == 'right' else 'right'
+                self.assertEqual(pulse[other]['controller'], hardware.neutral()[other]['controller'])
+                self.assertEqual(result['openVR']['release'][hand]['controller']['pressed'], 0)
+
+    def test_inventory_equip_refuses_the_wrong_physical_hand_before_press(self):
+        self.equipment_fixture(left_handed=True)
+        with self.assertRaises(ValueError):
+            self.dispatch(EQUIP)
+        self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_inventory_equip_refuses_a_selection_only_v1_provider_before_trigger(self):
+        observations = self.inventory_fixture()
+        self.session.state['configuration']['vfs_pins'] = [dict(pin) for pin in EQUIP_VFS]
+        with self.assertRaises(ValueError):
+            self.dispatch(EQUIP)
+        self.assertTrue(observations[False])
+        self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_inventory_equip_refuses_unavailable_or_changing_loaded_mapping(self):
+        for observations in (
+                ({'status': 'unavailable'},),
+                ({'status': 'observed', 'leftHanded': False}, {'status': 'observed', 'leftHanded': True}),
+        ):
+            with self.subTest(mapping=observations):
+                stream = iter(observations)
+                self.driver_calls.clear()
+                self.equipment_fixture(overrides=lambda dispatched: {'viveEquip': next(stream, observations[-1])})
+                with self.assertRaises(ValueError):
+                    self.dispatch(EQUIP)
+                self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_inventory_equip_refuses_a_target_already_equipped_in_either_hand(self):
+        for already_equipped in ('left', 'right'):
+            with self.subTest(slot=already_equipped):
+                prior = {'status': 'observed', 'left': None, 'right': None, already_equipped: FROM_FORM}
+                self.driver_calls.clear()
+                self.equipment_fixture(overrides=lambda dispatched: {'equippedHands': prior})
+                with self.assertRaises(ValueError):
+                    self.dispatch(EQUIP)
+                self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_inventory_equip_refuses_changed_source_hand_state_or_nonweapon_selection(self):
+        for change in ('offhand', 'formType'):
+            with self.subTest(change=change):
+                before = iter((OTHER_FORM, TO_FORM))
+                self.driver_calls.clear()
+
+                def override(dispatched):
+                    if change == 'formType':
+                        return {'inventory': {'open': True, 'selection': {'status': 'selected',
+                                              'formId': FROM_FORM, 'formType': 'ARMO'}}}
+                    return {'equippedHands': {'status': 'observed', 'left': next(before), 'right': None}}
+
+                self.equipment_fixture(overrides=override)
+                with self.assertRaises(ValueError):
+                    self.dispatch(EQUIP)
+                self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_inventory_equip_requires_target_in_requested_slot_and_unchanged_offhand(self):
+        for left, right in ((OTHER_FORM, None), (FROM_FORM, OTHER_FORM), (None, FROM_FORM)):
+            with self.subTest(left=left, right=right):
+                self.driver_sequence = 1
+                self.driver_calls.clear()
+                self.equipment_fixture(overrides=lambda dispatched: {
+                    'equippedHands': {'status': 'observed', 'left': left, 'right': right},
+                } if dispatched else {})
+                with self.assertRaises(ValueError):
+                    self.dispatch(EQUIP)
+                self.assert_one_touch_and_neutral_release()
+
+    def test_inventory_equip_refuses_stale_gear_or_unpaused_menu_after_neutral_release(self):
+        for invalid in ({'sampleId': 2}, {'worldPaused': False}, {'worldCellFormId': '0x0001A26F'}):
+            with self.subTest(invalid=invalid):
+                self.driver_sequence = 1
+                self.driver_calls.clear()
+                self.equipment_fixture(overrides=lambda dispatched: invalid if dispatched else {})
+                with self.assertRaises(ValueError):
+                    self.dispatch(EQUIP)
+                self.assert_one_touch_and_neutral_release()
+
+    def test_inventory_equip_requires_menu_continuity_even_when_slot_changed(self):
+        self.equipment_fixture()
+
+        def transition(args, *, deadline=None):
+            result = self.driver(args, deadline=deadline)
+            if args['action'] == 'publish':
+                self.event_stream.extend([{'seq': 4, 'topic': 'menu',
+                                           'data': {'name': 'InventoryMenu', 'opening': False}},
+                                          {'seq': 5, 'topic': 'menu',
+                                           'data': {'name': 'InventoryMenu', 'opening': True}}])
+            return result
+
+        self.session.driver_tool = transition
+        with self.assertRaises(ValueError):
+            self.dispatch(EQUIP)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_inventory_equip_requires_positive_pins_for_both_vfs_paths(self):
+        self.equipment_fixture()
+        config = self.session.state['configuration']
+        for missing in EQUIP_VFS:
+            with self.subTest(path=missing['path']):
+                config['vfs_pins'] = [dict(pin) if pin is not missing else {'path': pin['path'], 'absent': True}
+                                      for pin in EQUIP_VFS]
+                self.driver_calls.clear()
+                with self.assertRaises(ValueError):
+                    editions.validate_scenario(config, EQUIP_SCENARIO, 'file', 'driver')
+                with self.assertRaises(ValueError):
+                    self.dispatch(EQUIP)
+                self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_inventory_equip_admits_only_one_virtual_controller_step_and_exact_fields(self):
+        self.equipment_fixture()
+        config = self.session.state['configuration']
+        scenarios.validate(EQUIP_SCENARIO)
+        editions.validate_scenario(config, EQUIP_SCENARIO, 'file', 'driver')
+        with self.assertRaisesRegex(ValueError, 'virtual OpenVR file adapter'):
+            editions.validate_scenario(config, EQUIP_SCENARIO, 'hardware', 'devbench')
+        polling = copy.deepcopy(EQUIP_SCENARIO)
+        polling['steps'][0]['poll'] = True
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            scenarios.validate(polling)
+        for fields in ({'slot': 'primary'}, {'hand': 'secondary'}, {'holdSeconds': .1},
+                       {'formId': FROM_FORM.lower()}, {'formId': '0x00000000'}, {'button': 'trigger'}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                platform.validate(dict(EQUIP, request=dict(EQUIP['request'], **fields)))

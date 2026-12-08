@@ -9,7 +9,7 @@ from .scenarios import result_type
 
 
 ACTION = 'press-vive-button'
-ACTIONS = (ACTION, vr_inventory.ACTION)
+ACTIONS = (ACTION, *vr_inventory.ACTIONS)
 BUTTON_BITS = {'application-menu': 1, 'grip': 2, 'trigger': 33}
 _ROLES = ('hmd', 'left', 'right')
 _RELEASE_RESERVE = 4
@@ -114,9 +114,12 @@ def perform(backend, request):
     state = session.state
     require_backend(state.get('configuration', {}).get('game_edition', 'vr'),
                     state.get('driverBackend'), state.get('inputBackend'))
+    inventory_action = request['action'] in vr_inventory.ACTIONS
     inventory_touch = request['action'] == vr_inventory.ACTION
-    if inventory_touch:
-        vr_inventory.require_dependency(state.get('configuration', {}).get('inspect_dependencies', {}))
+    equip = request['action'] == vr_inventory.EQUIP_ACTION
+    if inventory_action:
+        vr_inventory.require_configuration(state.get('configuration', {}), equip=equip)
+    button = 'trigger' if equip else request.get('button')
     frame = copy.deepcopy(state.get('hardwareFrame'))
     owner = state.get('hardwareOwner')
     if (not isinstance(frame, dict) or not owner or frame.get('_owner') != owner
@@ -138,7 +141,7 @@ def perform(backend, request):
         if inventory_touch:
             vr_inventory.set_touch(controls, request['direction'])
         else:
-            bit = BUTTON_BITS[request['button']]
+            bit = BUTTON_BITS[button]
             controls['pressed'] = 1 << bit
             if bit == BUTTON_BITS['trigger']:
                 controls['axes'][1] = [1, 0]
@@ -146,9 +149,9 @@ def perform(backend, request):
         _same_world(active, baseline)
         scene = active.call('inspect', {'kind': 'scene'})
         menus = active.call('menu', {'action': 'list', 'includeFlags': True})
-        expected_menu = vr_inventory.MENU if inventory_touch else request['expectedMenu']
+        expected_menu = vr_inventory.MENU if inventory_action else request['expectedMenu']
         _ready(scene, menus, expected_menu)
-        if inventory_touch:
+        if inventory_action:
             before_selection = vr_inventory.source(active, request, baseline)
             _same_world(active, baseline)
         if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
@@ -172,10 +175,12 @@ def perform(backend, request):
         }
         details = {'hand': hand, 'requestedHoldSeconds': hold, 'worldGeneration': baseline['worldGeneration'],
                    'releaseObserved': True}
+        if inventory_action:
+            key = 'inventoryEquipment' if equip else 'inventorySelection'
+            result[key] = vr_inventory.confirm(backend, request, before_selection, baseline)
         if inventory_touch:
-            result['inventorySelection'] = vr_inventory.confirm(backend, request, before_selection, baseline)
             result['controllerTouch'] = {**details, 'direction': request['direction'], 'touchObserved': True}
         else:
-            result['controllerButton'] = {**details, 'button': request['button'], 'pressObserved': True}
+            result['controllerButton'] = {**details, 'button': button, 'pressObserved': True}
         backend.remaining()
         return result

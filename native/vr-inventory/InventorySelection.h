@@ -32,6 +32,29 @@ inline std::optional<std::size_t> SelectedIndex(double index, std::size_t items)
     return value < items ? std::optional{value} : std::nullopt;
 }
 
+// Each controller must have exactly one unmodified, unlinked equip trigger.
+class EquipBindingCheck
+{
+public:
+    constexpr void Observe(bool expectedEvent, std::uint16_t key, std::uint16_t modifier, bool linked) noexcept
+    {
+        constexpr std::uint16_t trigger = 0x21;
+        if (expectedEvent) {
+            valid_ = valid_ && !found_ && key == trigger &&
+                (modifier == 0 || modifier == 0xffff) && !linked;
+            found_ = true;
+        } else if (key == trigger) {
+            valid_ = false;
+        }
+    }
+
+    [[nodiscard]] constexpr bool Matches() const noexcept { return found_ && valid_; }
+
+private:
+    bool found_{};
+    bool valid_{true};
+};
+
 inline bool BeforeDeadline(std::chrono::steady_clock::time_point now,
                            std::chrono::steady_clock::time_point expiry)
 {

@@ -1,0 +1,41 @@
+{
+  "base": "2d78bbe434806c830eff4b6a60ecdd2d1e473d0c",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-inventory-equipment-20261208",
+  "implementationPaths": [
+    "docs/vr-inventory-selection.md",
+    "native/vr-inventory/InventorySelection.cpp",
+    "native/vr-inventory/InventorySelection.h",
+    "skyrim_autotest/inspect_dependencies.py",
+    "skyrim_autotest/vr_button.py",
+    "skyrim_autotest/vr_inventory.py",
+    "tests/native/InventorySelectionTest.cpp",
+    "tests/test_vr_button.py"
+  ],
+  "obligations": [
+    "autotest-vr-inventory-equipment-20261208-admission"
+  ],
+  "planSha256": "95e57db92a6687feeec92757a804743a263d4cc5d9a5198e671888860c9c9453",
+  "product": "skyrim-autotest",
+  "proofSha256": "5554dc28fb7b20cda34ea4e02acc0f10e3d475a18c336d7ea78231b25c3e3c56",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

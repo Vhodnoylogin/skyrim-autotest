@@ -2,9 +2,12 @@
 #include "DevBenchAPI.h"
 #include "InventorySelection.h"
 
+#include <RE/C/ControlMap.h>
 #include <RE/I/InventoryEntryData.h>
 #include <RE/I/InventoryMenu.h>
 #include <RE/I/ItemList.h>
+#include <RE/M/Misc.h>
+#include <RE/S/Setting.h>
 
 #include <atomic>
 #include <chrono>
@@ -63,6 +66,69 @@ Json ReadSelection(const RE::InventoryMenu& menu)
             {"formType", RE::FormTypeToString(form->GetFormType())}};
 }
 
+Json Unavailable(std::string_view reason)
+{
+    return {{"status", "unavailable"}, {"reason", reason}};
+}
+
+std::optional<RE::FormID> EquippedFormId(const RE::TESForm* form)
+{
+    if (!form) {
+        return RE::FormID{0};
+    }
+    const auto id = form->GetFormID();
+    if (!id || RE::TESForm::LookupByID(id) != form) {
+        return std::nullopt;
+    }
+    return id;
+}
+
+Json ReadEquippedHands(const RE::PlayerCharacter& player)
+{
+    if (!player.GetActorRuntimeData().currentProcess) {
+        return Unavailable("player_process_unavailable");
+    }
+    const auto left = EquippedFormId(player.GetEquippedObject(true));
+    const auto right = EquippedFormId(player.GetEquippedObject(false));
+    if (!left || !right) {
+        return Unavailable("equipped_form_unavailable");
+    }
+    const auto slot = [](RE::FormID id) -> Json {
+        return id ? Json(std::format("0x{:08X}", id)) : Json(nullptr);
+    };
+    return {{"status", "observed"}, {"left", slot(*left)}, {"right", slot(*right)}};
+}
+
+bool HasEquipTrigger(const RE::ControlMap::InputContext& context, RE::INPUT_DEVICE device,
+                     std::string_view expectedEvent)
+{
+    const auto& mappings = context.deviceMappings[static_cast<std::size_t>(device)];
+    if (mappings.size() > 256) {
+        return false;
+    }
+    EquipBindingCheck check;
+    for (const auto& mapping : mappings) {
+        check.Observe(mapping.eventID == expectedEvent, mapping.inputKey, mapping.modifier, mapping.linked);
+    }
+    return check.Matches();
+}
+
+Json ReadViveEquip()
+{
+    const auto* handedness = RE::GetINISetting("bLeftHandedMode:VRInput");
+    if (!handedness || handedness->GetType() != RE::Setting::Type::kBool) {
+        return Unavailable("left_handed_mode_unavailable");
+    }
+    const auto* controls = RE::ControlMap::GetSingleton();
+    const auto* itemMenu = controls ? controls->controlMap[RE::ControlMap::InputContextID::kItemMenu] : nullptr;
+    if (!itemMenu ||
+        !HasEquipTrigger(*itemMenu, RE::INPUT_DEVICE::kVivePrimary, "RightEquip") ||
+        !HasEquipTrigger(*itemMenu, RE::INPUT_DEVICE::kViveSecondary, "LeftEquip")) {
+        return Unavailable("item_menu_trigger_mapping_unavailable");
+    }
+    return {{"status", "observed"}, {"leftHanded", handedness->GetBool()}};
+}
+
 Json Sample()
 {
     auto* ui = RE::UI::GetSingleton();
@@ -80,10 +146,21 @@ Json Sample()
         selection = IsStockMenu(*menu.get()) ? ReadSelection(static_cast<const RE::InventoryMenu&>(*menu.get())) :
             Json{{"status", "unavailable"}, {"reason", "unexpected_native_inventory_menu_type"}};
     }
-    return {{"ok", true}, {"contract", Contract}, {"phase", "skse_ui_task"},
-            {"sampleId", ++sampleId}, {"worldCellFormId", std::format("0x{:08X}", cell->GetFormID())},
-            {"worldPaused", ui->GameIsPaused()},
-            {"inventory", {{"open", open}, {"selection", std::move(selection)}}}};
+    Json reply{{"ok", true}, {"contract", Contract}, {"phase", "skse_ui_task"},
+               {"sampleId", ++sampleId}, {"worldCellFormId", std::format("0x{:08X}", cell->GetFormID())},
+               {"worldPaused", ui->GameIsPaused()},
+               {"inventory", {{"open", open}, {"selection", std::move(selection)}}}};
+    try {
+        reply["equippedHands"] = ReadEquippedHands(*player);
+    } catch (...) {
+        reply["equippedHands"] = Unavailable("equipment_read_failed");
+    }
+    try {
+        reply["viveEquip"] = ReadViveEquip();
+    } catch (...) {
+        reply["viveEquip"] = Unavailable("vive_equip_read_failed");
+    }
+    return reply;
 }
 
 struct Request
@@ -164,7 +241,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
 }
 
 SKSE_EXPORT constinit SKSE::PluginDeclaration SKSEPlugin_Version({
-    .Version = {1, 0, 0, 0},
+    .Version = {1, 1, 0, 0},
     .Name = "AutotestVRInventorySelection",
     .Author = "Skyrim Autotest",
     .StructCompatibility = SKSE::StructCompatibility::Independent,
