@@ -8,6 +8,8 @@ import math
 import re
 import time
 
+from . import player_equipment
+
 READS = {'state.read', 'player.read', 'world.read', 'menu.read'}
 ACTIONS = {
     'input.perform': {'save_game', 'load_game', 'restart_game'},
@@ -17,7 +19,8 @@ ACTIONS = {
 }
 OBSERVATIONS = {'form.identity', 'body_slot.settings', 'body_slot.display',
                 'hand.held_item', 'inventory.quantity', 'inventory.alchemy',
-                'reference.state', 'reference.physics', 'form.alchemy', 'save.state', 'lifecycle.state'}
+                'reference.state', 'reference.physics', 'form.alchemy', 'save.state', 'lifecycle.state',
+                player_equipment.OBSERVATION}
 
 
 from .native_session import settings as native_settings
@@ -113,6 +116,7 @@ def validate(args):
         'body_slot.display': ({'observation', 'slot'}, set()),
         'hand.held_item': ({'observation', 'hand', 'continuityWindowSeconds'}, {'referenceTag','item'}),
         'inventory.quantity': ({'observation', 'owner', 'item', 'units'}, set()),
+        player_equipment.OBSERVATION: ({'observation'}, set()),
         'inventory.alchemy': ({'observation', 'owner'}, set()),
         'reference.state': ({'observation', 'referenceTag'}, set()),
         'reference.physics': ({'observation', 'referenceTag'}, set()),
@@ -568,6 +572,8 @@ class Backend:
         if kind in ('save.state', 'lifecycle.state'):
             from .owned_saves import observe
             return observe(self, req)
+        if kind == player_equipment.OBSERVATION:
+            return player_equipment.observe(self)
         if kind == 'hand.held_item': return self.held(req)
         if kind == 'form.alchemy': return self.alchemy(req['form'])
         if kind == 'form.identity':

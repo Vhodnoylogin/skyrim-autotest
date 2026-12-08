@@ -1,0 +1,38 @@
+{
+  "base": "c23c29dea3ed5d641865500d1831c1a884d026d1",
+  "features": [
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-player-equipment-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "skyrim_autotest/platform.py",
+    "skyrim_autotest/platform_mapping.py",
+    "skyrim_autotest/player_equipment.py",
+    "tests/test_player_equipment.py"
+  ],
+  "obligations": [
+    "autotest-player-equipment-20261208-admission"
+  ],
+  "planSha256": "02bc290ed075002bf0618ba5d5591c0f0de756da011cc17a67bc6dd579daba3e",
+  "product": "skyrim-autotest",
+  "proofSha256": "5e121cfee3e185e8926d20ee3532764cf95ca3d7ce7c0d96783ab050243a48a5",
+  "requirements": [
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

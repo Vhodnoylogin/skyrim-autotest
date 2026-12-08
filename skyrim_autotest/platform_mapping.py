@@ -72,6 +72,12 @@ def operations():
     fields['world.read'].extend(['gameplay.completed', 'player.currentHealthPoints', 'inventory.open',
                                  'item.runtimeId', 'item.quantityItems', 'item.equipped',
                                  'equipment.right', 'equipment.left', 'equipment.ammo'])
+    fields['world.read'].extend([
+        'playerEquipment.worldGeneration', 'playerEquipment.weaponState',
+        'playerEquipment.settledDrawn', 'playerEquipment.settledSheathed',
+        *(f'playerEquipment.{slot}{suffix}' for slot in ('left', 'right', 'ammo')
+          for suffix in ('', '.formId', '.formType')),
+    ])
     persistence = ['save.ownedPairCount', 'save.actorWitnessCount', 'save.actorRemapWitnessCount',
                    'save.worldReady', 'load.completed', 'load.sameProcess', 'load.actorWitnessCount']
     fields['object.perform'].extend(['save.completed', 'lifecycle.worldReady', *persistence])

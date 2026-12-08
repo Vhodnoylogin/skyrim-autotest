@@ -102,6 +102,17 @@ configuration, request semantics and observed fields before dispatching mod work
 The originating mod order remains independent of provider selection.
 
 The common executor must finish gameplay bootstrap before semantic requests.
+
+Use `world.read` with `{"observation":"player.equipment"}` in SE or VR
+to sample the loaded player's equipped hands, ammunition and weapon state from
+DevBench. `playerEquipment.left`, `.right` and `.ammo` contain an exact
+`formId` and `formType` or are explicitly `null` when empty. Match
+`playerEquipment.worldGeneration` when comparing samples within the same run.
+`weaponState` exposes all six native states. `settledDrawn` is true only for
+`drawn` and `settledSheathed` only for `sheathed`. Transitional states have
+both flags false. This read can sample while Inventory is open. An unavailable
+slot, inconsistent native state or world change refuses the sample.
+
 Every operation keeps its enclosing step's absolute deadline. Nested DevBench
 calls retain owned-process/health checks and raw evidence; mutations are never
 retried. Only semantic read operations can poll. Unsupported actions, fields,
