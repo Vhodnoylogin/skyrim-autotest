@@ -63,6 +63,20 @@ class CaptureEventsTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'Renderer frame'):
                 capture_events.verify(self.intent, self.window(), self.receipt, self.image)
 
+    def test_optional_vr_provider_cannot_label_another_source_or_output_as_original(self):
+        path = 'C:/run/original.png'
+        receipt = {**self.receipt, 'provider': capture_events.VR_PNG_PROVIDER, 'path': path}
+        self.sequence[1]['data'] = receipt
+        ready = {**self.ready, 'imageSource': capture_events.VR_PNG_SOURCE, 'path': path}
+        self.sequence[0]['data'] = ready
+        result = capture_events.verify(self.intent, self.window(), receipt, self.image)
+        self.assertEqual(result['imageSource'], capture_events.VR_PNG_SOURCE)
+        for changed in ({'imageSource': None}, {'imageSource': 'headset-eye'},
+                        {'path': 'C:/run/other.png'}, {'path': None}):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, 'pre-interface framebuffer'):
+                self.sequence[0]['data'] = {**ready, **changed}
+                capture_events.verify(self.intent, self.window(), receipt, self.image)
+
     def test_truncated_event_window_or_different_saved_receipt_refuses(self):
         original = self.sequence.pop(0)
         with self.assertRaisesRegex(ValueError, 'interval is incomplete'):

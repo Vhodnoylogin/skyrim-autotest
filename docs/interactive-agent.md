@@ -223,7 +223,8 @@ exact provider policy.
 ```
 
 Use the matching strict capture contract and an admitted provider for the chosen
-edition. The [published recipe](photography-se-capture.md) describes SE.
+edition. See the recipes for [SE](photography-se-capture.md) and
+[Skyrim VR](vr-original-capture.md).
 On the installed VR route the executor checks the same hardware scene before and
 after requesting the original frame. After takeover, let the
 player arrange the view and request

@@ -203,6 +203,12 @@ def configure(value, base=None):
                 raise ValueError('seMoveHold requires the pinned SE movement policy')
             if 'vrMoveHold' in result['interactive_session'] and selected['edition'] != 'vr':
                 raise ValueError('vrMoveHold requires the VR target')
+            capture = result['interactive_session'].get('ownerScene', {}).get('capture')
+            if selected['edition'] != 'vr' and capture:
+                from .capture_events import VR_PNG_PROVIDER
+
+                if capture['provider'].casefold() == VR_PNG_PROVIDER:
+                    raise ValueError('autotest-vr-png requires the VR target')
         except (ValueError, TypeError, KeyError) as error:
             raise ConfigurationError('Invalid interactive-session policy: ' + str(error)) from error
     if any('npcPersistenceRoster' in result.get(key, {}) for key in ('native_session', 'interactive_session')) and selected['edition'] != 'se':

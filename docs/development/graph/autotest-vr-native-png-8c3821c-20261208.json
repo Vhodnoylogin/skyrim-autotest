@@ -1,0 +1,57 @@
+{
+  "base": "8c3821cff66aba913fd933c3f0f04d8a4ac50cfa",
+  "features": [
+    "autotest-live-owner-interaction-acceptance",
+    "autotest-owner-scene-handoff-and-original-png"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-live-owner-interaction-acceptance",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-owner-scene-handoff-and-original-png",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-native-png-8c3821c-20261208",
+  "implementationPaths": [
+    "docs/interactive-agent.md",
+    "docs/release-components.md",
+    "docs/vr-original-capture.md",
+    "native/vr-capture/OriginalCapture.cpp",
+    "native/vr-capture/OriginalCaptureContract.h",
+    "native/vr-capture/VrPng.cpp",
+    "native/vr-capture/VrPng.h",
+    "native/vr-capture/vr_png_readback.cpp",
+    "native/vr-capture/vr_png_readback.h",
+    "skyrim_autotest/capture_events.py",
+    "skyrim_autotest/config.py",
+    "tests/native/vr_png_contract.cpp",
+    "tests/native/vr_png_readback.cpp",
+    "tests/native/vr_png_writer.cpp",
+    "tests/test_capture_events.py",
+    "tools/build_distribution.py",
+    "tools/native/vr_original_capture.lock",
+    "tools/native/vr_original_capture.xmake.lua",
+    "tools/release_components.py"
+  ],
+  "obligations": [
+    "autotest-vr-native-png-20261208-admission"
+  ],
+  "planSha256": "760eddc86387a7a26b637d9b2960f0e2b630eb38a54f38ed930880544cb6d21f",
+  "product": "skyrim-autotest",
+  "proofSha256": "caf9068027833b9c74d71847b6c15ff94e1f157953fbe0955b27b95ad188c958",
+  "requirements": [
+    "autotest-owned-live-interaction"
+  ],
+  "version": 1
+}

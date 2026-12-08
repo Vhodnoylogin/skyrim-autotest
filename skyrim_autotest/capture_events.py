@@ -7,6 +7,8 @@ from .scenarios import json_equal
 
 
 _TOPICS = {'capture.ready', 'capture.saved', 'capture.abandoned'}
+VR_PNG_PROVIDER = 'autotest-vr-png'
+VR_PNG_SOURCE = 'skyrim-vr-pre-interface-framebuffer'
 
 
 def validate_descriptor(registry):
@@ -93,8 +95,15 @@ def verify(intent, window, receipt, image):
             or any(type(ready.get(key)) is not int or ready[key] != image[key] for key in ('width', 'height'))
             or not json_equal(saved, receipt)):
         raise ValueError('Renderer frame, HUD state, dimensions or saved event do not match the original capture')
-    return {'renderFrame': ready['renderFrame'], 'readySequence': rows[0]['seq'], 'savedSequence': rows[1]['seq'],
-            'source': 'registered provider readiness event and owned DevBench capture receipt'}
+    result = {'renderFrame': ready['renderFrame'], 'readySequence': rows[0]['seq'], 'savedSequence': rows[1]['seq'],
+              'source': 'registered provider readiness event and owned DevBench capture receipt'}
+    if receipt.get('provider') == VR_PNG_PROVIDER:
+        path = ready.get('path')
+        if (ready.get('imageSource') != VR_PNG_SOURCE or type(path) is not str
+                or not path or path != receipt.get('path')):
+            raise ValueError('VR original PNG requires its pre-interface framebuffer source and exact output path')
+        result['imageSource'] = ready['imageSource']
+    return result
 
 
 def require_capture_registration(registry, provider, pin):

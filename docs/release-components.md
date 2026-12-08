@@ -6,7 +6,7 @@ Skyrim Autotest has a common executor and three selectable components.
 | --- | --- | --- |
 | `common` | Executor, session lifecycle, MO2 and DevBench transport, observation, recovery, extension ABI, local CLI and model integration guide. | None |
 | `se` | Flat-game examples, SE configuration, keyboard/mouse qualification and SE provider recipes. | `common` |
-| `vr` | VR examples, SteamVR/driver setup, controller and world observation scenarios. | `common` |
+| `vr` | VR examples, SteamVR/driver setup, controller and world observation scenarios, optional original PNG add-on source and recipe. | `common` |
 | `semi-test` | Owner session setup, external text and speech integration, handoff and original capture workflows. | `common` and at least one of `se`, `vr` |
 
 Each installation includes the [same five core capabilities](standalone.md).
@@ -57,7 +57,7 @@ python tools/release_components.py verify --directory <component-directory> --ma
   owner handoff, strict capture, actual text and speech delivery, observed
   action and appropriate cleanup with a live operator. Routed VR
   `ownerScene` accepts the installed SteamVR route and the virtual file route.
-  VR capture additionally needs a compatible strict renderer. External callbacks
+  VR capture additionally needs a compatible [strict renderer](vr-original-capture.md). External callbacks
   and audibility need their own evidence.
 
 The installation receipt records the selected resources and common executor
