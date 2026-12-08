@@ -10,7 +10,7 @@ from .config import P, ConfigurationError, load, template
 
 PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run",
                    "status", "recover", "build-driver", "queue", "channel", "asr-bridge",
-                   "owner-speech", "attach-interactive", "finish-interactive")
+                   "owner-speech", "owner-text", "attach-interactive", "finish-interactive")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
                         "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
                         "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft")
@@ -44,7 +44,7 @@ def main(argv=None):
     if args.command is None:
         parser.error("a command is required")
     try:
-        if args.command in ('asr-bridge', 'channel', 'attach-interactive', 'finish-interactive',
+        if args.command in ('asr-bridge', 'channel', 'attach-interactive', 'finish-interactive', 'owner-text',
                             'owner-speech', 'verify-owner-capture'):
             component_selection.require('semi-test')
         if args.command == 'asr-bridge':
@@ -53,6 +53,11 @@ def main(argv=None):
         if args.command == 'owner-speech':
             from .owner_speech import main as owner_speech
             return owner_speech(rest, channel_config=args.config)
+        if args.command == 'owner-text':
+            from .owner_text import main as owner_text
+            if args.config is not None:
+                raise ConfigurationError('The attached run supplies its own exact channel configuration')
+            return owner_text(rest)
         if args.command in ('setup', 'doctor'):
             from .setup import main as setup_main
             return setup_main(['install' if args.command == 'setup' else 'doctor', *rest])

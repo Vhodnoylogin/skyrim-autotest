@@ -81,6 +81,32 @@ OPERATION --json-file ARGUMENTS.json`. The authenticated loopback and stdio MCP
 transports expose the same operations. `action-status` lists queued replies and
 their provider receipt references separately from the native observation.
 
+### Local terminal text
+
+Use the run directory to send a text command from an operator terminal.
+Give each new command a unique source event ID. An exact retry uses the
+same ID and text.
+
+```text
+python run.py owner-text submit --run-directory <runtime/runs/run-id> --source-event-id <unique-event-id> --text-file <private/command.txt>
+python run.py owner-text receive --run-directory <runtime/runs/run-id> --command-id <returned-command-id> --receipt-directory <private/receipts> --wait-seconds 20
+```
+
+For short commands, `--text` accepts text directly instead of a UTF-8
+file. The model still claims the command, requests an allowed action
+and uses `reply-action` with `channel:"response"` after observing it.
+The receive command shows just that linked reply in interactive stderr
+and writes machine-readable status to stdout. Keep the terminal open
+until delivery completes.
+
+Terminal output escapes control characters and has a create-only
+intent and receipt. An uncertain output requires review. Repeating
+receive for an already delivered reply returns its receipt reference.
+The receipt records a flushed terminal write. Confirm that the player
+read the reply during an operator test.
+
+### ASR input from the run directory
+
 The ASR forwarder can use the same run directory directly. Keep the
 final utterance stream and cursor explicit. Choose `--after` for a new
 cursor after reviewing the source sequence. This example assumes a new,

@@ -7,7 +7,7 @@ Skyrim Autotest has a common executor and three selectable components.
 | `common` | Executor, session lifecycle, MO2 and DevBench transport, observation, recovery, extension ABI, local CLI and model integration guide. | None |
 | `se` | Flat-game examples, SE configuration, keyboard/mouse qualification and SE provider recipes. | `common` |
 | `vr` | VR examples, SteamVR/driver setup, controller and world observation scenarios, optional original PNG add-on source and recipe. | `common` |
-| `semi-test` | Owner session setup, external text and speech integration, handoff and original capture workflows. | `common` and at least one of `se`, `vr` |
+| `semi-test` | Owner session setup, terminal text input and replies, external speech, handoff and original capture workflows. | `common` and at least one of `se`, `vr` |
 
 Each installation includes the [same five core capabilities](standalone.md).
 Select one or both game editions. The semi-test pack extends the selected

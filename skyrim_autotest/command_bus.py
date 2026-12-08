@@ -280,11 +280,20 @@ def read_interactive_route(database, channel, input_session, action_session, age
 class CommandBus:
     """One external SQLite database; connections are never shared across threads."""
 
-    def __init__(self, database, claim_timeout=300, clock=time.time):
+    def __init__(self, database, claim_timeout=300, clock=time.time, *, initialize=True):
         self.database = external_path(database, "database")
         if isinstance(claim_timeout, bool) or not isinstance(claim_timeout, (int, float)) or not 5 <= claim_timeout <= 3600:
             raise BusError("claim timeout must be between 5 and 3600 seconds")
         self.claim_timeout, self.clock = claim_timeout, clock
+        self.existing = not initialize
+        if self.existing:
+            with closing(self._connect()) as con:
+                version = con.execute("PRAGMA user_version").fetchone()[0]
+                application = con.execute("PRAGMA application_id").fetchone()[0]
+                if (version, application) != (1, APPLICATION_ID):
+                    raise BusError("Refusing a foreign or unsupported command database")
+                self._identity(con)
+            return
         self.database.parent.mkdir(parents=True, exist_ok=True)
         with self._transaction() as con:
             version = con.execute("PRAGMA user_version").fetchone()[0]
@@ -355,7 +364,8 @@ class CommandBus:
             con.execute("PRAGMA journal_mode=WAL")
 
     def _connect(self):
-        con = sqlite3.connect(str(self.database), timeout=5, isolation_level=None)
+        location = self.database.as_uri() + '?mode=rw' if self.existing else str(self.database)
+        con = sqlite3.connect(location, timeout=5, isolation_level=None, uri=self.existing)
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA foreign_keys=ON")
         con.execute("PRAGMA synchronous=FULL")
@@ -825,11 +835,54 @@ class CommandBus:
                 if (link is None or row['source_event_id'] != 'action-reply.' + link['action_id']
                         or link['state'] != 'completed' or link['observed'] != 1):
                     return {"item": None, "blocked": {"id": row["id"], "state": "not-linked-observed"}}
-            claim = uuid.uuid4().hex
-            con.execute("UPDATE outbox SET state='claimed',claim_id=?,consumer_id=?,claim_until=? WHERE id=?",
-                        (claim, consumerId, self.clock() + self.claim_timeout, row["id"]))
-            self._event(con, sessionId, "outbox.claimed", {"outboxId": row["id"], "channel": channel, "consumerId": consumerId})
-            return {"item": self._outgoing(con.execute("SELECT * FROM outbox WHERE id=?", (row["id"],)).fetchone(), True), "blocked": None}
+            return self._claim_output(con, row, consumerId)
+
+    def _claim_output(self, con, row, consumer):
+        claim = uuid.uuid4().hex
+        con.execute("UPDATE outbox SET state='claimed',claim_id=?,consumer_id=?,claim_until=? WHERE id=?",
+                    (claim, consumer, self.clock() + self.claim_timeout, row["id"]))
+        self._event(con, row['session_id'], "outbox.claimed",
+                    {"outboxId": row["id"], "channel": row['channel'], "consumerId": consumer})
+        observed = con.execute("SELECT * FROM outbox WHERE id=?", (row["id"],)).fetchone()
+        return {"item": self._outgoing(observed, True), "blocked": None}
+
+    def claim_linked_response(self, sessionId, commandId, binding, consumerId, expectedChannel):
+        """Claim just one explicit observed response. Other outbox rows stay untouched."""
+        _identifier(commandId, 'commandId')
+        _identifier(consumerId, 'consumerId')
+        with self._transaction() as con:
+            if self._identity(con) != expectedChannel:
+                raise _conflict('The original command channel changed before response delivery')
+            session = self._session(con, sessionId, binding)
+            route = con.execute('SELECT * FROM interactive_routes WHERE input_session=?', (sessionId,)).fetchone()
+            if route is None or route['expires'] <= self.clock():
+                raise _conflict('The original paired route is closed or expired')
+            source = con.execute('SELECT * FROM commands WHERE id=? AND session_id=? AND binding=?',
+                                 (commandId, sessionId, session['binding'])).fetchone()
+            if source is None or not _recorded_input(source):
+                raise BusError('The exact owner input command could not be found', 'not_found', 404)
+            link = self._linked(con, commandId)
+            if link is None or link['state'] != 'completed' or link['observed'] != 1:
+                return {'item': None, 'blocked': None}
+            if link['session_id'] != route['action_session']:
+                raise _conflict('Linked response belongs to a different paired action session')
+            row = con.execute('''SELECT * FROM outbox WHERE session_id=? AND channel='response'
+                                 AND command_id=? AND binding=? AND source_event_id=?''',
+                              (sessionId, commandId, session['binding'], 'action-reply.' + link['action_id'])).fetchone()
+            if row is None:
+                return {'item': None, 'blocked': None}
+            if row['state'] == 'completed':
+                receipt = _action_reply_receipt(row)
+                if receipt is not None:
+                    return {'item': None, 'blocked': None, 'receipt': receipt}
+                return {'item': None, 'blocked': {'id': row['id'], 'state': 'receipt-unavailable'}}
+            if row['state'] == 'pending':
+                return self._claim_output(con, row, consumerId)
+            if row['state'] in ('claimed', 'delivered') and row['claim_until'] <= self.clock():
+                con.execute("UPDATE outbox SET state='uncertain' WHERE id=?", (row['id'],))
+                self._event(con, sessionId, 'outbox.uncertain', {'id': row['id'], 'reason': 'claim_expired'})
+                return {'item': None, 'blocked': {'id': row['id'], 'state': 'uncertain'}}
+            return {'item': None, 'blocked': {'id': row['id'], 'state': row['state']}}
 
     def outbox_complete(self, sessionId, outboxId, claimId, consumerId, result=None):
         value = _json({} if result is None else result)

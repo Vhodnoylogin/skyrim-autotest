@@ -12,6 +12,7 @@ import time
 import uuid
 
 from .command_bus import BusError, CommandBus, binding_value, external_path, load_config, strict_json
+from .owner_reply_artifact import json_bytes as _json_bytes, publish as _publish
 
 
 _SPEECH_LIMIT = 20
@@ -64,11 +65,6 @@ $status = $sapi.Status
 """
 
 
-def _json_bytes(value):
-    return (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
-            + '\n').encode('utf-8')
-
-
 def _run_sapi(script, payload, timeout):
     if os.name != 'nt':
         raise ValueError('Windows SAPI is unavailable on this host')
@@ -102,22 +98,6 @@ def devices():
                    for rows in result.values())):
         raise ValueError('Invalid SAPI device enumeration')
     return result
-
-
-def _publish(path, value):
-    """Publish one complete file without replacing an earlier intent or receipt."""
-    path = external_path(path, 'owner speech artifact')
-    data = _json_bytes(value)
-    temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-    try:
-        with temporary.open('xb') as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.link(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return hashlib.sha256(data).hexdigest()
 
 
 def _finished(proof, output_token, voice_token):
