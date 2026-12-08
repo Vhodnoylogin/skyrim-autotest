@@ -1,0 +1,47 @@
+{
+  "base": "88057c5a4b3e76578eebc860749469f6945d5b3e",
+  "features": [
+    "autotest-live-owner-interaction-acceptance",
+    "autotest-paired-release-packet-custody"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-live-owner-interaction-acceptance",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-paired-release-packet-custody",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-three-components-20261208",
+  "implementationPaths": [
+    "README.md",
+    "docs/release-components.md",
+    "skyrim_autotest/cli.py",
+    "skyrim_autotest/component_selection.py",
+    "skyrim_autotest/config.py",
+    "skyrim_autotest/resources/semi-test.config-fragment.json",
+    "tests/test_release_components.py",
+    "tools/release_components.py"
+  ],
+  "obligations": [
+    "autotest-three-components-20261208-admission"
+  ],
+  "planSha256": "44c336ecdbe707bcd681aa0b0838b9449d5ca02d28227b24195a03915a45742b",
+  "product": "skyrim-autotest",
+  "proofSha256": "de80403294c8b9557e356b3f2c4f6b36c29da1594b1df5ef68abb306d138f2f8",
+  "requirements": [
+    "autotest-independent-edition-release",
+    "autotest-owned-live-interaction"
+  ],
+  "version": 1
+}

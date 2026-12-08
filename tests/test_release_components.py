@@ -1,0 +1,168 @@
+"""Package-boundary checks for the independently installable roles."""
+
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from zipfile import ZIP_DEFLATED, ZipFile
+
+import test_release_bundle as canonical
+from skyrim_autotest import executor_sources
+from skyrim_autotest.restart_budget import digest
+from tools import release_components
+from tools.release_bundle import verify_bundle
+
+
+ROLE_FILES = {
+    'se': 'skyrim_autotest/examples/se-full-cycle.scenario.json',
+    'vr': 'skyrim_autotest/examples/vr-full-cycle.scenario.json',
+    'semi-test': 'docs/interactive-agent.md',
+}
+
+
+def _sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+class ReleaseComponentsTests(unittest.TestCase):
+    def setUp(self):
+        fixture = canonical.ReleaseBundleTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.distribution = fixture.path
+        project = Path(__file__).resolve().parents[1]
+        wheel_docs = {}
+        for source in (project / 'docs').glob('*.md'):
+            name = source.relative_to(project).as_posix()
+            contents = source.read_bytes()
+            fixture.portable[name] = contents
+            wheel_docs['skyrim_autotest/' + name] = contents.replace(
+                b'(../skyrim_autotest/examples/', b'(../examples/')
+        for directory, patterns in {
+            'skyrim_autotest/examples': ('*.json',),
+            'agent-kit': ('*.md', '*.json', '*.txt'),
+            'integrations': ('*.js',),
+        }.items():
+            for pattern in patterns:
+                for source in (project / directory).glob(pattern):
+                    fixture.portable[source.relative_to(project).as_posix()] = source.read_bytes()
+        self.source_files = fixture.portable
+        self.release_pin = fixture.write(wheel_extra=wheel_docs)
+        self.release = verify_bundle(self.distribution, self.release_pin)
+        workspace = tempfile.TemporaryDirectory(prefix='autotest components ')
+        self.addCleanup(workspace.cleanup)
+        self.workspace = Path(workspace.name)
+        self.components = self.workspace / 'components'
+        release_components.build(self.distribution, self.release_pin, self.components)
+        self.manifest_path = self.components / 'components.json'
+        raw = self.manifest_path.read_bytes()
+        self.component_pin = _sha(raw)
+        self.manifest = json.loads(raw)
+        self.roles = self.manifest['components']
+
+    def test_archives_match_role_manifests_and_canonical_sources(self):
+        self.assertEqual(set(self.roles), {'common', *ROLE_FILES})
+        self.assertEqual(self.manifest['canonicalManifestSha256'], self.release_pin)
+        self.assertEqual(self.manifest['executorSourceSha256'], self.release['executorSourceSha256'])
+        projected = {}
+        for role, record in self.roles.items():
+            with self.subTest(role=role):
+                self.assertEqual(record['requiresAll'], [] if role == 'common' else ['common'])
+                self.assertEqual(set(record['requiresOneOf']), {'se', 'vr'} if role == 'semi-test' else set())
+                self.assertFalse(projected.keys() & record['files'].keys())
+                projected.update(record['files'])
+                artifact = record['artifact']
+                path = self.components / artifact['name']
+                raw = path.read_bytes()
+                self.assertEqual(artifact['sha256'], _sha(raw))
+                self.assertEqual(artifact['size'], len(raw))
+                with ZipFile(path) as archive:
+                    names = archive.namelist()
+                    self.assertEqual(len(names), len(record['files']))
+                    self.assertEqual({name: _sha(archive.read(name)) for name in names}, record['files'])
+                for other, member in ROLE_FILES.items():
+                    self.assertEqual(member in record['files'], role == other)
+        self.assertEqual(projected, {name: _sha(raw) for name, raw in self.source_files.items()})
+
+    def test_installs_only_selected_role_and_retains_the_exact_executor(self):
+        for role in ('vr', 'semi-test'):
+            (self.components / self.roles[role]['artifact']['name']).unlink()
+        target = self.workspace / 'selected se'
+        receipt = release_components.install(self.components, self.component_pin, target, ('se',))
+        self.assertEqual(Path(receipt['root']), target)
+        self.assertEqual(tuple(receipt['roles']), ('se',))
+        self.assertEqual(receipt['componentManifestSha256'], self.component_pin)
+        self.assertEqual(receipt['executorSourceSha256'], self.release['executorSourceSha256'])
+        self.assertIs(receipt['liveQualified'], False)
+        marker = target / 'component-selection.json'
+        self.assertEqual(json.loads(marker.read_bytes()), {
+            'contract': 'skyrim-autotest-component-selection/1',
+            'roles': ['se'],
+            'componentManifestSha256': self.component_pin,
+        })
+        installed = executor_sources.catalogue(executor_sources.read(target / 'skyrim_autotest'))
+        self.assertEqual(digest(installed), self.release['executorSourceSha256'])
+        member = ROLE_FILES['se']
+        self.assertEqual((target / member).read_bytes(), self.source_files[member])
+        self.assertFalse(any((target / ROLE_FILES[role]).exists() for role in ('vr', 'semi-test')))
+
+    def test_installs_semi_test_with_one_edition_and_without_the_other_archive(self):
+        (self.components / self.roles['se']['artifact']['name']).unlink()
+        target = self.workspace / 'selected vr and semi test'
+        receipt = release_components.install(self.components, self.component_pin, target, ('vr', 'semi-test'))
+        self.assertEqual(set(receipt['roles']), {'vr', 'semi-test'})
+        self.assertEqual(receipt['executorSourceSha256'], self.release['executorSourceSha256'])
+        for role in receipt['roles']:
+            member = ROLE_FILES[role]
+            self.assertEqual((target / member).read_bytes(), self.source_files[member])
+        self.assertFalse((target / ROLE_FILES['se']).exists())
+
+    def test_refuses_incorrect_pins_and_invalid_roles_without_publishing(self):
+        target = self.workspace / 'absent'
+        wrong = '0' * 64
+        with self.assertRaises(ValueError):
+            release_components.build(self.distribution, wrong, target)
+        self.assertFalse(target.exists())
+        with self.assertRaises(ValueError):
+            release_components.install(self.components, wrong, target, ('se',))
+        self.assertFalse(target.exists())
+        for roles in ((), ('common',), ('no-such-role',), ('se', 'se'), ('semi-test',)):
+            with self.subTest(roles=roles):
+                with self.assertRaises(ValueError):
+                    release_components.install(self.components, self.component_pin, target, roles)
+                self.assertFalse(target.exists())
+        se = self.components / self.roles['se']['artifact']['name']
+        raw = se.read_bytes()
+        se.write_bytes(b'!' + raw[1:])
+        with self.assertRaises(ValueError):
+            release_components.install(self.components, self.component_pin, target, ('se',))
+        self.assertFalse(target.exists())
+
+    def test_refuses_occupied_destination_and_preserves_its_contents(self):
+        target = self.workspace / 'existing'
+        target.mkdir()
+        kept = target / 'unrelated.txt'
+        kept.write_bytes(b'Existing installation')
+        with self.assertRaises((ValueError, FileExistsError)):
+            release_components.install(self.components, self.component_pin, target, ('se',))
+        self.assertEqual(list(target.iterdir()), [kept])
+        self.assertEqual(kept.read_bytes(), b'Existing installation')
+
+    def test_refuses_rehashed_archive_with_wrong_member_bytes(self):
+        target = self.workspace / 'unpublished'
+        artifact = self.roles['se']['artifact']
+        path = self.components / artifact['name']
+        with ZipFile(path) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        entries[ROLE_FILES['se']] += b'\n'
+        with ZipFile(path, 'w', ZIP_DEFLATED) as archive:
+            for name, raw in entries.items():
+                archive.writestr(name, raw)
+        raw = path.read_bytes()
+        artifact.update(sha256=_sha(raw), size=len(raw))
+        manifest = json.dumps(self.manifest).encode('utf-8')
+        self.manifest_path.write_bytes(manifest)
+        with self.assertRaisesRegex(ValueError, 'Component archive contents differ'):
+            release_components.install(self.components, _sha(manifest), target, ('se',))
+        self.assertFalse(target.exists())

@@ -76,9 +76,14 @@ P = Paths()
 def configure(value, base=None):
     if value.get("schemaVersion") != SCHEMA:
         raise ConfigurationError("Configuration needs schemaVersion 1")
+    from .component_selection import require
     from .editions import target
     try:
         selected = target(value)
+        required_components = [selected['edition']]
+        if 'interactive_session' in value:
+            required_components.append('semi-test')
+        require(*required_components)
     except (ValueError, TypeError) as error:
         raise ConfigurationError(str(error)) from error
     required = REQUIRED - ({'openvr_paths'} if selected['edition'] == 'se' else set())

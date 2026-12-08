@@ -1,0 +1,18 @@
+{
+  "interactive_session": {
+    "channelConfig": "REPLACE/Private/command-channel.json",
+    "maximumSeconds": 360,
+    "sourceId": "operator.actions",
+    "allowedTools": ["inspect"],
+    "manageCommandEndpoint": true,
+    "agentInput": {
+      "binding": {
+        "provider": "REPLACE",
+        "conversationId": "REPLACE",
+        "agentId": "REPLACE"
+      },
+      "textSourceId": "player.text",
+      "voiceSourceId": "player.voice"
+    }
+  }
+}

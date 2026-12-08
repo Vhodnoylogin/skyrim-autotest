@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 from . import __version__
+from . import component_selection
 from .config import P, ConfigurationError, load, template
 
 def main(argv=None):
@@ -14,6 +15,8 @@ def main(argv=None):
     parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "owner-speech", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load", "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft", "finish-interactive"])
     args, rest = parser.parse_known_args(argv)
     try:
+        if args.command in ('asr-bridge', 'channel', 'finish-interactive', 'owner-speech', 'verify-owner-capture'):
+            component_selection.require('semi-test')
         if args.command == 'asr-bridge':
             from .asr_bridge import main as bridge_main
             return bridge_main(rest)
@@ -81,7 +84,7 @@ def main(argv=None):
             sub = argparse.ArgumentParser(prog="skyrim-autotest init")
             sub.add_argument("--directory", type=Path)
             sub.add_argument("--spec", type=Path, help='Deploy filled external configuration from a pinned setup specification')
-            sub.add_argument("--edition", choices=['vr', 'se'], default='vr')
+            sub.add_argument("--edition", choices=['vr', 'se'])
             options = sub.parse_args(rest)
             if options.spec:
                 if options.directory:
@@ -90,6 +93,8 @@ def main(argv=None):
                 return setup_main(['install', '--spec', str(options.spec)])
             if not options.directory:
                 raise ConfigurationError('init requires --spec or --directory')
+            options.edition = options.edition or component_selection.default_edition()
+            component_selection.require(options.edition)
             directory = options.directory.resolve()
             directory.mkdir(parents=True, exist_ok=True)
             with (directory / "config.json").open("x", encoding="utf-8") as stream:

@@ -1,5 +1,9 @@
 # Skyrim Autotest
 
+Choose Skyrim SE, Skyrim VR, or either game with supervised owner interaction.
+The three roles share the same executor and have separately installable
+resources. [Component layout and installation](docs/release-components.md)
+
 The unreleased **0.4.0.dev0** source candidate reconciles the privately retained
 runtime with this repository, preserving the agent guide, examples and existing
 source tests. Read [compatibility and qualification limits](docs/runtime-source-reconciliation.md)
