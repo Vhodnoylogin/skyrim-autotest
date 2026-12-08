@@ -63,6 +63,11 @@ class Blocked(RuntimeError):
 
 _devbench_fence = ContextVar('devbench_fence', default=None)
 _interactive_action = ContextVar('interactive_action', default=None)
+_progress_to_stderr = ContextVar('progress_to_stderr', default=False)
+
+
+def print_progress(message):
+    print(message, file=sys.stderr if _progress_to_stderr.get() else sys.stdout, flush=True)
 
 
 @contextmanager
@@ -433,7 +438,7 @@ class Session:
             self.state.update(phase=name, deadline=time.time() + seconds)
             self.save()
         self.log('phase', name=name, deadline=self.state['deadline'])
-        print(name, flush=True)
+        print_progress(name)
 
     def observe_game_exit(self, stage):
         """Diagnostic only: retain an exact owned handle, never alter recovery."""
@@ -2584,13 +2589,14 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog='skyrim-autotest', description=__doc__)
     subs = parser.add_subparsers(dest='command', required=True)
     for name in ('preflight', 'run'):
         item = subs.add_parser(name)
         item.add_argument('--profile', required=True)
         if name == 'run':
             item.add_argument('--scenario', type=Path, required=True)
+            item.add_argument('--json', action='store_true', help='Write the terminal JSON to stdout and progress to stderr')
             item.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
             item.add_argument('--fault', choices=['after-setup', 'after-ready', 'while-held'])
             item.add_argument('--driver-backend', choices=['file', 'devkit', 'none', 'hardware'])
@@ -2616,8 +2622,12 @@ def main(argv=None):
     elif args.command == 'run':
         from .run_inputs import validate
         input_pins = validate(read_json(args.expected_inputs)) if args.expected_inputs is not None else None
-        return run(args.profile, args.scenario, args.fault, args.restart_idle_mo2, driver_backend=args.driver_backend,
-                   input_backend=args.input_backend, input_pins=input_pins)
+        progress = _progress_to_stderr.set(args.json)
+        try:
+            return run(args.profile, args.scenario, args.fault, args.restart_idle_mo2, driver_backend=args.driver_backend,
+                       input_backend=args.input_backend, input_pins=input_pins)
+        finally:
+            _progress_to_stderr.reset(progress)
     elif args.command == 'guardian':
         guardian(args.directory, args.nonce)
     elif args.command == 'recover':

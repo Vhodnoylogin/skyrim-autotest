@@ -247,8 +247,10 @@ def _effect(backend, reference, selected, before_count):
 
 
 def _cue(session, message, **evidence):
+    from .runner import print_progress
+
     session.log('vr-hardware-pickup-cue', message=message, **evidence)
-    print(message, flush=True)
+    print_progress(message)
 
 
 def observe(backend, request):

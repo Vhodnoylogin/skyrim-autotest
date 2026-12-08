@@ -1,9 +1,12 @@
 # AI-agent instructions: Skyrim Autotest
 
 For an independent installation, start with docs/standalone.md. The same CLI
-works for SE and VR. A model with local terminal access can validate a JSON
-scenario, run it and read result.json. The optional human-input channel is a
-separate mode.
+works for SE and VR. Use player input to exercise controls, DevBench to set up
+the scene, and structured reads to collect world state. Supply the game profile
+and JSON scenario to the executor, which launches Skyrim, executes the scenario
+and closes the owned session. Use `run --json` for one terminal result on
+stdout and progress on stderr. Read the returned run directory for details.
+The optional semi-test pack adds an in-session human-input channel.
 
 For explicit VR Root Builder support read docs/root-builder.md. Pin the audited
 copy package, existing game/version cache and unique SKSEVR source bundle; use
@@ -17,19 +20,9 @@ rendered behavior, input consumption, equipment transactions or physics.
 If the operator has selected Polygon, follow its admission and never bypass it
 with a direct run or another runtime root.
 
-For an executor qualification through Polygon, follow `docs/executor-qualification.md`.
-Check the operator configuration and local inputs with `config-check --qualification --scenario <FILE>`.
-For an existing automatic draft, `review-draft --draft <FILE>` can separate fresh
-filesystem observations from a historical admission in a pinned installation receipt.
-Use the matching extracted package and `python run.py qualify-run --edition se|vr
---run-directory <ARCHIVE>` to verify the complete archive from each edition
-separately. This reads preserved files only. Keep `not-qualified` outcomes and
-their specific failed gates rather than inferring acceptance from `passed`.
-Pin important loose ESP/NIF inputs with `vfs_pins` in the operator config.
-Declare `absent: true` for a path that must stay unmapped in the owned profile.
-Review the combined `vfsPlan` in config-check. Use `compare-vfs` on two retained
-run directories to review sampled physical winners and hashes. Keep gameplay
-assertions about activated records or rendered geometry separate from that proof.
+The public workflow uses `config-check --scenario <FILE>`, `preflight`, and
+`run` with a local profile. The maintainer procedure is documented separately
+in `docs/executor-qualification.md`.
 
 For either Skyrim SE or VR, read docs/devbench-139.md and the distributed
 agent-kit/PROMPT.txt. Select the target explicitly (`init --edition se|vr`), keep

@@ -1,5 +1,5 @@
 """Admission, registered initialization and guardian failures have distinct evidence."""
-from contextlib import ExitStack, nullcontext, redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stderr, redirect_stdout
 from hashlib import sha256
 import io
 import json
@@ -166,6 +166,45 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(result['outcomes']['stages'][0]['lastPhase'], 'start-independent-guardian')
         self.assertEqual(result['guardianStartup']['status'], 'spawn_requested')
         self.assertEqual(self.receipts(), [])
+
+    @unittest.skipUnless(os.name == 'nt', 'public run CLI requires Windows')
+    def test_machine_run_reports_progress_separately_from_terminal_result(self):
+        from skyrim_autotest.vr_hardware_pickup import _cue
+
+        identity = {'pid': 17, 'birth': 6, 'path': 'python.exe'}
+
+        def progress_fixture():
+            _cue(Mock(), 'Controller pickup test cue')
+
+        with (
+            patch.object(runner.native, 'SessionMutex', return_value=nullcontext()),
+            patch.object(runner.native, 'identity', return_value=identity),
+            patch.object(runner.native, 'alive', return_value=True),
+            patch.object(runner, 'recover', side_effect=progress_fixture),
+            patch.object(runner, 'preflight', return_value={'profile': 'Source'}),
+            patch.object(guardian_startup.subprocess, 'Popen', side_effect=OSError('guardian unavailable')),
+            patch.object(runner.Session, 'setup') as setup,
+        ):
+            for flags in (['--json'], []):
+                with self.subTest(flags=flags), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                    code = cli.main(['--config', str(self.configuration), 'run', '--profile', 'Source',
+                                     '--scenario', str(self.scenario), *flags])
+                    self.assertEqual(code, 1)
+                    lines = out.getvalue().splitlines()
+                    if flags:
+                        self.assertEqual(len(lines), 1)
+                        self.assertIn('start-independent-guardian', err.getvalue())
+                        self.assertIn('Controller pickup test cue', err.getvalue())
+                    else:
+                        self.assertIn('start-independent-guardian', lines[:-1])
+                        self.assertIn('Controller pickup test cue', lines[:-1])
+                        self.assertEqual(err.getvalue(), '')
+                    terminal = json.loads(lines[-1])
+                    result = runner.read_json(Path(terminal['run']) / 'result.json')
+                    self.assertEqual(terminal['result'], 'failed')
+                    self.assertEqual(terminal['admissionId'], result['admissionId'])
+                    self.assertEqual(terminal['restored'], result['restored'])
+        setup.assert_not_called()
 
     def test_raw_and_semantic_replacements_fail_before_recovery(self):
         scenario = json.loads(self.scenario.read_bytes())

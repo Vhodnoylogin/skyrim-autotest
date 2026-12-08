@@ -5,9 +5,9 @@ same public workflow, with controls and providers appropriate to the edition.
 
 | Capability | What the executor does |
 | --- | --- |
-| Player control | Uses game input such as keyboard/mouse for SE or controller input for VR. |
-| Scene control | Uses DevBench to set up or change the scene through supported operations. |
-| World observations | Returns structured game data from DevBench and the configured observers. |
+| Player control | Sends game input such as keyboard/mouse in SE or controller input in VR. Use `platform` input operations appropriate to the edition. |
+| Scene control | Uses DevBench to set up or change the scene, for example through a supported `object.perform` operation or typed Papyrus call. |
+| World observations | Returns structured game data through `inspect`, `world.read` and configured observers. |
 | Session lifecycle | Prepares an isolated MO2 profile, launches Skyrim, runs the scenario, closes the owned game and restores the environment. |
 | Model integration | A model with a local command tool can write a JSON scenario, run it and read the structured results. |
 
@@ -41,6 +41,12 @@ for the game, the Bridge and provider settings, and [scenarios](scenarios.md)
 for startup policy, actions and assertions. A scenario can use a suitable
 starting or saved location. It requests a transfer only when needed.
 
+For VR, follow [SteamVR setup](vr-startup.md#prepare-the-configuration) to add
+`vr_process_custody` for your installed runtime before attempting a launch.
+For the virtual controller route, run `build-driver` with the VR configuration
+before preflight. Match `required_mods` to the mods needed by your scenario.
+Set `fixture_dir` when the scenario loads an external save pair.
+
 ## Run manually or give these commands to a model
 
 Provide the model with local terminal access, the selected profile, the
@@ -51,7 +57,7 @@ authorized the local run and finished the configuration above.
 ```powershell
 python C:/Tools/SkyrimAutotest/run.py --config C:/Autotest/se/config.json config-check --scenario C:/Autotest/se/se-world-smoke.json
 python C:/Tools/SkyrimAutotest/run.py --config C:/Autotest/se/config.json preflight --profile TestProfile
-python C:/Tools/SkyrimAutotest/run.py --config C:/Autotest/se/config.json run --profile TestProfile --scenario C:/Autotest/se/se-world-smoke.json
+python C:/Tools/SkyrimAutotest/run.py --config C:/Autotest/se/config.json run --json --profile TestProfile --scenario C:/Autotest/se/se-world-smoke.json
 ```
 
 For VR use the VR configuration and an input-route-compatible scenario.
@@ -61,18 +67,20 @@ relevant actions and expected world changes to a [scenario](scenarios.md).
 Direct scene preparation and player input have separate scenario operations.
 Mod-specific behaviors can use the [extension ABI](test-extension-abi.md).
 
-`config-check` returns JSON and does not start the game. `run` can print
-progress before its terminal JSON record. Exit code zero means the scenario
-passed and restoration succeeded. Read the named run directory's
-`result.json` for the scenario result, game status and restoration, and
-`steps.jsonl` for the returned data from individual actions. A refused
-operation may produce a diagnostic without a run directory. Use `status`
-with the same configuration to list completed results, or `recover` after an
-interruption to restore the owned environment.
+`config-check` returns JSON and does not start the game. With `run --json`,
+progress goes to stderr. Parse stdout as a single JSON document when the run
+completes or the command handles a refusal. Exit code 0 means the scenario
+passed and restoration succeeded. Code 1 means a registered run returned
+unsuccessfully, and code 2 indicates a refused command or invalid arguments.
+Argument errors use ordinary CLI usage diagnostics on stderr.
+When the response has a `run` directory, read its `result.json` for the
+scenario result, game status and restoration, and `steps.jsonl` for returned
+game data. An early refusal may have only a diagnostic. After interruption,
+use `status` to find completed results or `recover` to restore the owned
+environment with the same configuration.
 
-No AGPK project, Polygon, Codex account or model API key is required by
-Autotest for this workflow. The model runs in whichever host supplies local
-command access. The optional semi-test pack includes `docs/interactive-agent.md`
-for its additional command channel. Independent review, release qualification
-and delivery to a project chat are activities of the operator or their
-orchestrator. Local run results remain available to those systems.
+The model runs in whichever host supplies local command access. The optional
+semi-test pack includes `docs/interactive-agent.md` for its additional
+in-session command channel. This workflow runs entirely on the local PC with
+the game dependencies above. Independent review and report delivery belong to
+the operator or their orchestrator, which can read the local run results.

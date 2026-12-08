@@ -8,12 +8,30 @@ from . import __version__
 from . import component_selection
 from .config import P, ConfigurationError, load, template
 
+PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "config-check", "preflight", "run",
+                   "status", "recover", "build-driver", "queue", "channel", "asr-bridge",
+                   "owner-speech", "finish-interactive")
+MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
+                        "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
+                        "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft")
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="skyrim-autotest")
+    parser = argparse.ArgumentParser(prog="skyrim-autotest", add_help=False,
+                                     epilog="Local commands: " + ", ".join(PUBLIC_COMMANDS))
+    parser.add_argument("-h", "--help", action="store_true", help="Show command help")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
-    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "owner-speech", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load", "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft", "finish-interactive"])
+    parser.add_argument("command", nargs="?", metavar="COMMAND", choices=PUBLIC_COMMANDS + MAINTENANCE_COMMANDS)
     args, rest = parser.parse_known_args(argv)
+    if args.help:
+        if args.command in ("run", "preflight"):
+            from .runner import main as runner_main
+            return runner_main([args.command, "--help"])
+        parser.print_help()
+        return 0
+    if args.command is None:
+        parser.error("a command is required")
     try:
         if args.command in ('asr-bridge', 'channel', 'finish-interactive', 'owner-speech', 'verify-owner-capture'):
             component_selection.require('semi-test')

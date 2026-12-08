@@ -52,9 +52,10 @@ complete CLI sequence. In a wheel installation, use
    For mod-owned native bindings, read `docs/test-extension-abi.md`. Add the mod's
    pinned manifest and approved binding policy to the external configuration,
    then run `config-check --scenario PATH` on the exact scenario.
-6. Run config-check/preflight, then one authorized local run. Read the returned
-   observations, scenario result and restoration status. Choose the VR route
-   and its providers for the requested test.
+6. Run config-check/preflight, then one authorized local `run --json` as shown
+   in the standalone guide. Parse the result from stdout and read the returned
+   run directory for game observations and restoration status. Choose the VR
+   route and its providers for the requested test.
 7. Follow the local operator's scheduler if they use one. For a Polygon-managed
    installation, see the separate Dashboard contract.
 
