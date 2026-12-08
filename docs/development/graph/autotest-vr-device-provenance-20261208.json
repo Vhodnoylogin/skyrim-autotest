@@ -1,0 +1,40 @@
+{
+  "base": "1af408526bec06580049230d6236c80a279329d4",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-device-provenance-20261208",
+  "implementationPaths": [
+    ".gitattributes",
+    "docs/devbench-139.md",
+    "native/devbench/VRDeviceProvenance.inl",
+    "tests/native/vr_device_provenance_probe.cpp",
+    "tools/apply_devbench_139_vr_provenance.py",
+    "tools/build_distribution.py",
+    "tools/check_distribution.py"
+  ],
+  "obligations": [
+    "autotest-vr-device-provenance-20261208-admission"
+  ],
+  "planSha256": "7457dec33ce5c6702442d091cc8aa85751cae8fd6aa880119fc9b0a5d6784570",
+  "product": "skyrim-autotest",
+  "proofSha256": "ab4b718cbe2a79c998b37d2035924c2bfb7f2194b26153d12833e0a74093783a",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

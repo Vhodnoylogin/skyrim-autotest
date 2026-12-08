@@ -1,6 +1,7 @@
 * text=auto
 *.py text eol=lf
 *.h text eol=lf
+*.inl text eol=lf
 *.cpp text eol=lf
 *.md text eol=lf
 *.json text eol=lf

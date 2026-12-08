@@ -161,7 +161,7 @@ def main():
                  'InventoryMenuReadback.h', 'InventoryFocusEvidence.h', 'InventoryListEvidence.h',
                  'NPCPersistence.cpp', 'NPCPersistence.h',
                  'CharacterCollision.h',
-                 'PapyrusText.h', 'ModalPapyrusText.h'):
+                 'PapyrusText.h', 'ModalPapyrusText.h', 'VRDeviceProvenance.inl'):
         relative='native/devbench/'+name
         if hashlib.sha256((portable/relative).read_bytes()).hexdigest()!=manifest['sourceFiles'][relative]:
             raise RuntimeError('Native integration input missing or changed: '+relative)
@@ -177,6 +177,8 @@ def main():
            [sys.executable, str(portable/'tools/apply_devbench_136_se_combined.py'), '--help'])
     verify('portable-vr-devbench-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_arraydecode.py'), '--help'])
+    verify('portable-vr-provenance-recipe-unrelated-cwd',
+           [sys.executable, str(portable/'tools/apply_devbench_139_vr_provenance.py'), '--help'])
     verify('portable-capture-event-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_capture_events.py'), '--help'])
     for source in ('native/examples/OwnedSnapshotExample.cpp', 'native/photography/SEPhotographyObserver.cpp',

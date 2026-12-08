@@ -55,6 +55,42 @@ python tools/apply_devbench_136_se_combined.py --source '<build>/source' --devbe
 python tools/apply_devbench_136_se_combined.py --source '<build>/source' --devbench-version 1.39.0 --apply
 ```
 
+## Optional VR driver provenance
+
+For an evidence-only build on the exact 1.39.0 VR source, use the staging
+recipe below after the VR decoder and startup text repairs. It preserves the
+normal VR input and startup contracts. Use an independent external checkout
+and pin the resulting DLL separately.
+
+```powershell
+python tools/apply_devbench_139_vr_provenance.py --source '<build>/source'
+python tools/apply_devbench_139_vr_provenance.py --source '<build>/source' --apply
+```
+
+Check that `input { "action": "capabilities" }` reports
+`vrTrackedSet.provenance` with contract `devbench.input.vrProvenance/1`,
+`available: true`, `ready: true` and `readOnly: true`. The exact request
+has the three fields `device: "vrTrackedSet"`, `action: "observeProvenance"`
+and `nonce`, a caller-generated 32-character lowercase hexadecimal value.
+
+A successful reply echoes the nonce and reports the producer PID, a process
+sequence, a monotonic start/end bracket of at most 250 ms, the observed idle
+DevBench override generation, tracking origin and three role-specific
+observations. Each hand has a controller packet and pose from the same
+successful original OpenVR call. Device identity keys are salted hashes of
+driver-reported serial and tracking-system values. They can be compared
+within one host process. Correlate them with independently verified game
+process identity. An acquisition can refuse when either controller is
+unavailable, identities or tracking scope drift, or the override is busy.
+
+OpenVR can report software devices through the same original calls. Accept
+this reply as a bounded driver observation. Physical acceptance also
+requires independent SteamVR driver evidence and game-world effects within
+an owned session. The 250 ms bound is an acceptance check on returned reads.
+It cannot interrupt a blocked OpenVR call. Concurrent provenance requests
+can receive a busy refusal. The acquisition window does not certify a simultaneous
+three-device frame, input consumption or pixels presented in a headset.
+
 ## Build and record evidence
 
 Use the pinned Xmake 3.1.1 and x64 toolchain procedure in
