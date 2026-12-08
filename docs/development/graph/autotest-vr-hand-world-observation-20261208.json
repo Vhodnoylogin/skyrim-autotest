@@ -1,0 +1,39 @@
+{
+  "base": "b62e9b4b563b133e4274ae2048eafea00c50ca79",
+  "features": [
+    "autotest-typed-owned-world-observation"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-typed-owned-world-observation",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-hand-world-observation-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "skyrim_autotest/inspect_dependencies.py",
+    "skyrim_autotest/platform_mapping.py",
+    "skyrim_autotest/vr_hand_motion.py",
+    "skyrim_autotest/vr_hand_world.py",
+    "tests/test_vr_hand_world.py"
+  ],
+  "obligations": [
+    "autotest-vr-hand-world-observation-20261208-admission"
+  ],
+  "planSha256": "0ea15f37d5bbcf924acdc9ec2feb5656a8e0297cfd563c7c086143a526a711e1",
+  "product": "skyrim-autotest",
+  "proofSha256": "cbf8e270392d65934286854aef914a1bb308592d73f51c50149297628dddf84f",
+  "requirements": [
+    "autotest-typed-game-observations"
+  ],
+  "version": 1
+}

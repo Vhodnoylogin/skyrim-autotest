@@ -73,6 +73,8 @@ def operations():
         'controllerButton.hand', 'controllerButton.button', 'controllerButton.worldGeneration',
         'controllerButton.requestedHoldSeconds', 'controllerButton.pressObserved', 'controllerButton.releaseObserved',
         'controllerMotion.hand', 'controllerMotion.completed', 'controllerMotion.durationMs',
+        *(f'controllerMotion.worldObservation.{phase}DisplacementGameUnits.{role}'
+          for phase in ('endpoint', 'return') for role in ('left', 'right', 'head')),
     ])
     fields['world.read'].extend(['gameplay.completed', 'player.currentHealthPoints', 'inventory.open',
                                  'item.runtimeId', 'item.quantityItems', 'item.equipped',

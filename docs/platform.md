@@ -62,6 +62,22 @@ Use the world read tools or a mod-specific extension to check them.
 This action is available to CLI scenarios and to local supervised model
 sessions on the virtual route.
 
+Add `"observeWorld":true` to sample game geometry. This option needs a
+configured `inspect_dependencies.world_observer` with the exact
+read-only schema and DLL pins for DevBench and Skyrim World Observer.
+The executor holds the endpoint for 1500 ms and collects one native
+main-thread snapshot inside that interval, plus snapshots before and
+after playback. It uses the same loaded player, cell and native
+observation session throughout.
+
+`controllerMotion.worldObservation.endpointDisplacementGameUnits`
+and `returnDisplacementGameUnits` give distances from the baseline
+separately for `left`, `right` and `head`. Pick tolerances in the
+scenario for the moving hand, the other hand, and the headset. A late
+or stale sample fails the step. An endpoint reading measures position
+at the hold. Speed, contact and opponent health require their own
+observations.
+
 Candidate `controller.perform` action `exchange_grip` accepts `fromHand`,
 `toHand` (different physical left/right hands), an existing `referenceTag` and
 `settleSeconds` in0.1..2. It requires the exact native reference in the source

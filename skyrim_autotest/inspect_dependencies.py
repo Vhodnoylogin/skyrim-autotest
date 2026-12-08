@@ -43,7 +43,7 @@ def policy(value):
 
 
 def planned(scenario, configuration):
-    from . import vr_inventory, vr_weapon
+    from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_weapon
 
     dependencies = configuration.get('inspect_dependencies', {})
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
@@ -59,6 +59,9 @@ def planned(scenario, configuration):
     if vr_weapon.ACTION in controller_actions:
         vr_weapon.require_configuration(configuration)
         kinds.add(vr_inventory.KIND)
+    if any(vr_hand_motion.planned_observation(step) for step in steps):
+        vr_hand_world.require_configuration(configuration)
+        kinds.add(vr_hand_world.KIND)
     if not dependencies:
         return
     if unused := sorted(set(dependencies) - kinds):
@@ -126,15 +129,19 @@ def probe_request(kind, declaration):
 
 
 def _check_scenario_requests(state, providers):
+    from . import vr_hand_motion, vr_hand_world
     from .inspect_extension import _matches
     from .scenarios import resolve_args, uses_probe_reference
 
     scenario = state.get('scenario', {})
     for section in ('steps', 'postSteps'):
         for index, step in enumerate(scenario.get(section, ())):
-            if step.get('tool') != 'inspect':
+            if vr_hand_motion.planned_observation(step):
+                args = vr_hand_world.QUERY
+            elif step.get('tool') == 'inspect':
+                args = step.get('args', {})
+            else:
                 continue
-            args = step.get('args', {})
             kind = args.get('kind')
             if type(kind) is not str or kind not in providers or uses_probe_reference(args):
                 continue
