@@ -1,0 +1,43 @@
+{
+  "base": "e7197c347486f8b2bf4cfc3c7bcfd704c1982d8d",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-weapon-state-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "docs/vr-inventory-selection.md",
+    "native/vr-inventory/InventorySelection.cpp",
+    "native/vr-inventory/InventorySelection.h",
+    "skyrim_autotest/inspect_dependencies.py",
+    "skyrim_autotest/vr_button.py",
+    "skyrim_autotest/vr_inventory.py",
+    "skyrim_autotest/vr_weapon.py",
+    "tests/native/InventorySelectionTest.cpp",
+    "tests/test_vr_button.py"
+  ],
+  "obligations": [
+    "autotest-vr-weapon-state-20261208-admission"
+  ],
+  "planSha256": "f835272ac9303139d5c458b428180ec11a9ecd2c6dac95e31a6d68a538108c06",
+  "product": "skyrim-autotest",
+  "proofSha256": "871cf6ef043b8910641b14214b3c0abe0ebb062a3be290358e8f2abe7011b53b",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

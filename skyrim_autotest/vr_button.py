@@ -3,13 +3,13 @@
 import copy
 import time
 
-from . import hardware, native, vr_inventory, vr_pickup
+from . import hardware, native, vr_inventory, vr_pickup, vr_weapon
 from .readiness_state import OFFICIAL_BENIGN_MENUS, OFFICIAL_MENU_CONTRACT, menus_block_gameplay, world_loaded
 from .scenarios import result_type
 
 
 ACTION = 'press-vive-button'
-ACTIONS = (ACTION, *vr_inventory.ACTIONS)
+ACTIONS = (ACTION, *vr_inventory.ACTIONS, vr_weapon.ACTION)
 BUTTON_BITS = {'application-menu': 1, 'grip': 2, 'trigger': 33}
 _ROLES = ('hmd', 'left', 'right')
 _RELEASE_RESERVE = 4
@@ -17,7 +17,7 @@ _RELEASE_RESERVE = 4
 
 def validate(operation, request):
     if request.get('action') != ACTION:
-        return vr_inventory.validate(operation, request)
+        return vr_inventory.validate(operation, request) or vr_weapon.validate(operation, request)
     if (operation != 'controller.perform' or set(request) != {'action', 'hand', 'button', 'holdSeconds', 'expectedMenu'}
             or request['hand'] not in ('left', 'right') or not isinstance(request['button'], str)
             or request['button'] not in BUTTON_BITS or not result_type(request['holdSeconds'], 'number')
@@ -117,9 +117,16 @@ def perform(backend, request):
     inventory_action = request['action'] in vr_inventory.ACTIONS
     inventory_touch = request['action'] == vr_inventory.ACTION
     equip = request['action'] == vr_inventory.EQUIP_ACTION
+    ready_weapon = request['action'] == vr_weapon.ACTION
     if inventory_action:
         vr_inventory.require_configuration(state.get('configuration', {}), equip=equip)
-    button = 'trigger' if equip else request.get('button')
+    if ready_weapon:
+        vr_weapon.require_configuration(state.get('configuration', {}))
+    button = request.get('button')
+    if equip:
+        button = 'trigger'
+    elif ready_weapon:
+        button = 'application-menu'
     frame = copy.deepcopy(state.get('hardwareFrame'))
     owner = state.get('hardwareOwner')
     if (not isinstance(frame, dict) or not owner or frame.get('_owner') != owner
@@ -129,7 +136,7 @@ def perform(backend, request):
     active = Backend(session, backend.end - _RELEASE_RESERVE)
     controller = Control(session, deadline=active.end, release_deadline=backend.end)
     hand, hold = request['hand'], request['holdSeconds']
-    before_selection = None
+    before_observation = None
     with fence_devbench(session):
         baseline = guard_checkpoint(active)
         neutral_driver = controller.observe_neutral(owner, frame['_command'])
@@ -149,10 +156,13 @@ def perform(backend, request):
         _same_world(active, baseline)
         scene = active.call('inspect', {'kind': 'scene'})
         menus = active.call('menu', {'action': 'list', 'includeFlags': True})
-        expected_menu = vr_inventory.MENU if inventory_action else request['expectedMenu']
+        expected_menu = vr_inventory.MENU if inventory_action else request.get('expectedMenu')
         _ready(scene, menus, expected_menu)
         if inventory_action:
-            before_selection = vr_inventory.source(active, request, baseline)
+            before_observation = vr_inventory.source(active, request, baseline)
+        elif ready_weapon:
+            before_observation = vr_weapon.source(active, request, baseline)
+        if inventory_action or ready_weapon:
             _same_world(active, baseline)
         if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
             raise ValueError('Owned Skyrim VR foreground is required for a Vive button input')
@@ -177,7 +187,9 @@ def perform(backend, request):
                    'releaseObserved': True}
         if inventory_action:
             key = 'inventoryEquipment' if equip else 'inventorySelection'
-            result[key] = vr_inventory.confirm(backend, request, before_selection, baseline)
+            result[key] = vr_inventory.confirm(backend, request, before_observation, baseline)
+        elif ready_weapon:
+            result['weaponTransition'] = vr_weapon.confirm(backend, request, before_observation, baseline)
         if inventory_touch:
             result['controllerTouch'] = {**details, 'direction': request['direction'], 'touchObserved': True}
         else:

@@ -20,6 +20,25 @@ bindings determine the result. On stock Vive, the primary Application Menu
 shares the Tween and Ready Weapon actions. Use the hand and context configured
 for your test. Physical hardware sessions use their own input route.
 
+### Ready or sheathe an equipped VR weapon
+
+In unpaused owned VR gameplay, use this opt-in action with the actual
+primary physical controller, a positive `controlmapvr.txt` VFS pin and
+the optional VR observer (version 1.2 or later):
+
+```json
+{"operation":"controller.perform","request":{"action":"ready-vive-weapon","hand":"right","slot":"right","formId":"0x0001397E","targetState":"drawn","holdSeconds":2.5}}
+```
+
+Use `targetState:"sheathed"` to check sheathing. The initial native state
+must be settled and opposite. Supply the hold explicitly for the
+installed profile. The example duration is a diagnostic input. It does
+not define a threshold for Skyrim or a replacement UI.
+`weaponTransition` contains the native before and stable after equipment
+reads. A blocker such as Tween, even if it opened and closed during the
+pulse, fails the step. The executor polls only state after release and
+never repeats the button press.
+
 Candidate `controller.perform` action `exchange_grip` accepts `fromHand`,
 `toHand` (different physical left/right hands), an existing `referenceTag` and
 `settleSeconds` in0.1..2. It requires the exact native reference in the source

@@ -51,6 +51,14 @@ EQUIP_VFS = (
     {'path': 'Interface/InventoryMenu.swf', 'real': 'D:/fixture/SkyUI VR/Interface/InventoryMenu.swf',
      'sha256': '1f2ddb4698dc8903b053a7fa6e8d0ae3a2eb2e0c5d4cfaaef69dd8329ced2f37'},
 )
+READY = {'operation': 'controller.perform', 'request': {
+    'action': 'ready-vive-weapon', 'hand': 'right', 'slot': 'right', 'formId': FROM_FORM,
+    'targetState': 'drawn', 'holdSeconds': .5,
+}}
+READY_SCENARIO = {'schemaVersion': 1, 'name': 'Ready Weapon fixture', 'cell': 'QASmoke', 'steps': [
+    {'name': 'Observe the equipped weapon drawn', 'tool': 'platform', 'args': READY,
+     'assert': [{'path': 'weaponTransition.after.playerEquipment.settledDrawn', 'equals': True}]},
+]}
 
 
 class VrButtonTests(unittest.TestCase):
@@ -74,6 +82,7 @@ class VrButtonTests(unittest.TestCase):
         self.driver_calls = []
         self.menus = copy.deepcopy(MENUS)
         self.scene = {'playerLoaded': True, 'cell': {'editorId': 'RealmLorkhan'}}
+        self.inspect_player = None
         self.event_stream = []
         self.mode = 'normal'
         self.enterContext(patch('skyrim_autotest.runner.native.alive', return_value=True))
@@ -128,6 +137,8 @@ class VrButtonTests(unittest.TestCase):
         if route == 'api/health':
             return {'pid': GAME['pid']}
         if route == 'api/tool/inspect':
+            if args == {'kind': 'player'} and self.inspect_player:
+                return self.inspect_player()
             return self.scene
         if route == 'api/tool/menu':
             return self.menus
@@ -206,6 +217,44 @@ class VrButtonTests(unittest.TestCase):
             return value
 
         return self.inventory_fixture(overrides=fields)
+
+    def ready_fixture(self, *, slot='right', left_handed=False, before=('sheathed',),
+                      after=('wantToDraw', 'drawing', 'drawn'), provider=True,
+                      sidecar_overrides=None, player_overrides=None):
+        self.session.state['configuration']['vfs_pins'] = [dict(EQUIP_VFS[0])]
+
+        def sidecar(dispatched):
+            raw = {'worldPaused': False, 'inventory': {'open': False, 'selection': {'status': 'closed'}}}
+            if provider:
+                raw['viveReady'] = {'status': 'observed', 'leftHanded': left_handed,
+                                    'event': 'Tween Or Ready Weapon', 'key': 1}
+            if sidecar_overrides:
+                raw.update(sidecar_overrides(dispatched))
+            return raw
+
+        self.inventory_fixture(overrides=sidecar)
+        self.menus = {**MENUS, 'openMenus': ['HUD Menu'], 'blockedBy': []}
+        observations = {False: [], True: []}
+
+        def player():
+            dispatched = self.driver_sequence > 1
+            if dispatched:
+                self.assertFalse(hardware.active(self.session.state['hardwareFrame']))
+            states = after if dispatched else before
+            weapon_state = states[min(len(observations[dispatched]), len(states) - 1)]
+            raw = {'playerLoaded': True,
+                   'equipped': {'left': None, 'right': None, 'ammo': None,
+                                slot: {'formId': FROM_FORM, 'formType': 'WEAP'}},
+                   'hands': {'weaponState': weapon_state,
+                             'weaponDrawn': weapon_state in ('drawn', 'wantToSheathe', 'sheathing'),
+                             'weaponSettledDrawn': weapon_state == 'drawn'}}
+            if player_overrides:
+                player_overrides(raw, dispatched)
+            observations[dispatched].append(raw)
+            return copy.deepcopy(raw)
+
+        self.inspect_player = player
+        return observations
 
     def test_scenario_observes_press_and_release_with_no_pose_change(self):
         base = copy.deepcopy(self.session.state['hardwareFrame'])
@@ -566,3 +615,171 @@ class VrButtonTests(unittest.TestCase):
                        {'formId': FROM_FORM.lower()}, {'formId': '0x00000000'}, {'button': 'trigger'}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 platform.validate(dict(EQUIP, request=dict(EQUIP['request'], **fields)))
+
+    def test_ready_weapon_observes_both_settled_targets_with_the_primary_controller(self):
+        cases = (
+            ('drawn', False, 'right', 'left', 'sheathed', ('wantToDraw', 'drawing', 'drawn')),
+            ('sheathed', True, 'left', 'right', 'drawn', ('wantToSheathe', 'sheathing', 'sheathed')),
+        )
+        for target, left_handed, hand, slot, start, transition in cases:
+            with self.subTest(target=target, hand=hand, slot=slot):
+                self.driver_sequence = 1
+                self.driver_calls.clear()
+                observations = self.ready_fixture(slot=slot, left_handed=left_handed,
+                                                  before=(start,), after=transition)
+                args = dict(READY, request=dict(READY['request'], slot=slot, hand=hand, targetState=target))
+                result = self.dispatch(args)
+                self.assert_one_touch_and_neutral_release()
+                self.assertGreaterEqual(len(observations[False]), 2)
+                observed_states = [raw['hands']['weaponState'] for raw in observations[True]]
+                self.assertEqual(observed_states[:len(transition)], list(transition))
+                self.assertEqual(observed_states[-2:], [target, target])
+                self.assertGreater(len(observed_states), len(transition))
+                before, after = (result['weaponTransition'][key] for key in ('before', 'after'))
+                self.assertEqual(before['providerObservation'], observations[False][-1])
+                self.assertEqual(after['providerObservation'], observations[True][-1])
+                self.assertEqual(after['playerEquipment'][slot], {'formId': FROM_FORM, 'formType': 'WEAP'})
+                self.assertIs(after['playerEquipment']['settledDrawn'], target == 'drawn')
+                self.assertIs(after['playerEquipment']['settledSheathed'], target == 'sheathed')
+                self.assertEqual(result['controllerButton'], {
+                    'hand': hand, 'button': 'application-menu', 'requestedHoldSeconds': .5,
+                    'worldGeneration': 1, 'pressObserved': True, 'releaseObserved': True,
+                })
+                frame = self.driver_calls[1]['frame']
+                self.assertEqual(frame[hand]['controller'], dict(hardware.neutral()[hand]['controller'],
+                                                                 pressed=1 << 1))
+                other = 'left' if hand == 'right' else 'right'
+                self.assertEqual(frame[other]['controller'], hardware.neutral()[other]['controller'])
+                self.assertEqual(result['openVR']['release'][hand]['controller']['pressed'], 0)
+
+    def test_ready_weapon_rejects_unobserved_or_wrong_primary_route_before_press(self):
+        for mode in ('missing', 'wrong-hand', 'wrong-key'):
+            with self.subTest(mode=mode):
+                self.driver_calls.clear()
+                self.ready_fixture(provider=mode != 'missing', left_handed=mode == 'wrong-hand',
+                                   sidecar_overrides=(lambda dispatched: {'viveReady': {
+                                       'status': 'observed', 'leftHanded': False,
+                                       'event': 'Tween Or Ready Weapon', 'key': 2,
+                                   }}) if mode == 'wrong-key' else None)
+                with self.assertRaises(ValueError):
+                    self.dispatch(READY)
+                self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_ready_weapon_requires_opposite_settled_status_to_survive_both_pre_reads(self):
+        for before in (('drawing',), ('sheathed', 'wantToDraw'), ('drawn',)):
+            with self.subTest(before=before):
+                self.driver_calls.clear()
+                self.ready_fixture(before=before)
+                with self.assertRaises(ValueError):
+                    self.dispatch(READY)
+                self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_ready_weapon_rejects_nonweapons_and_a_weapon_in_the_wrong_slot(self):
+        cases = ({'right': {'formId': FROM_FORM, 'formType': 'SPEL'}},
+                 {'right': {'formId': TO_FORM, 'formType': 'WEAP'}},
+                 {'left': {'formId': FROM_FORM, 'formType': 'WEAP'}, 'right': None})
+        for changes in cases:
+            with self.subTest(changes=changes):
+                self.driver_calls.clear()
+                self.ready_fixture(player_overrides=lambda raw, dispatched: raw['equipped'].update(changes))
+                with self.assertRaises(ValueError):
+                    self.dispatch(READY)
+                self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_ready_weapon_never_replays_an_unchanged_or_wrong_direction_transition(self):
+        for after in (('sheathed',), ('sheathing', 'drawn'), ('drawn', 'sheathed')):
+            with self.subTest(after=after):
+                self.driver_sequence = 1
+                self.expiry = self.tick() + 5000
+                self.driver_calls.clear()
+                self.ready_fixture(after=after)
+                with self.assertRaises((ValueError, TimeoutError)):
+                    self.dispatch(READY)
+                self.assert_one_touch_and_neutral_release()
+
+    def test_ready_weapon_rejects_post_state_when_any_equipment_slot_changed(self):
+        for slot, form_type in (('right', 'WEAP'), ('left', 'WEAP'), ('ammo', 'AMMO')):
+            with self.subTest(slot=slot):
+                self.driver_sequence = 1
+                self.driver_calls.clear()
+
+                def change_slot(raw, dispatched):
+                    if dispatched:
+                        raw['equipped'][slot] = {'formId': TO_FORM, 'formType': form_type}
+
+                self.ready_fixture(after=('drawn',), player_overrides=change_slot)
+                with self.assertRaises(ValueError):
+                    self.dispatch(READY)
+                self.assert_one_touch_and_neutral_release()
+
+    def test_ready_weapon_rejects_a_tween_menu_event_even_if_closed_at_every_sample(self):
+        self.ready_fixture(after=('drawn',))
+
+        def transition(args, *, deadline=None):
+            result = self.driver(args, deadline=deadline)
+            if args['action'] == 'publish':
+                self.event_stream.extend([{'seq': 4, 'topic': 'menu',
+                                           'data': {'name': 'TweenMenu', 'opening': True}},
+                                          {'seq': 5, 'topic': 'menu',
+                                           'data': {'name': 'TweenMenu', 'opening': False}}])
+            return result
+
+        self.session.driver_tool = transition
+        with self.assertRaises(ValueError):
+            self.dispatch(READY)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_ready_weapon_rejects_a_tween_menu_visible_after_release(self):
+        self.ready_fixture(after=('drawn',))
+
+        def transition(args, *, deadline=None):
+            result = self.driver(args, deadline=deadline)
+            if args['action'] == 'release':
+                self.menus = copy.deepcopy(MENUS)
+            return result
+
+        self.session.driver_tool = transition
+        with self.assertRaises(ValueError):
+            self.dispatch(READY)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_ready_weapon_rejects_stale_post_sidecar_or_a_different_cell(self):
+        for invalid in ({'sampleId': 1}, {'worldCellFormId': '0x0001A26F'}):
+            with self.subTest(invalid=invalid):
+                self.driver_sequence = 1
+                self.driver_calls.clear()
+                self.ready_fixture(after=('drawn',),
+                                   sidecar_overrides=lambda dispatched: invalid if dispatched else {})
+                with self.assertRaises(ValueError):
+                    self.dispatch(READY)
+                self.assert_one_touch_and_neutral_release()
+
+    def test_ready_weapon_requires_the_loaded_provider_and_positive_control_map_pin(self):
+        self.ready_fixture()
+        config = self.session.state['configuration']
+        configuration = copy.deepcopy(config)
+        for missing in ('inspect_dependencies', 'vfs_pins'):
+            with self.subTest(missing=missing):
+                config.update(configuration)
+                config.pop(missing)
+                with self.assertRaises(ValueError):
+                    editions.validate_scenario(config, READY_SCENARIO, 'file', 'driver')
+                with self.assertRaises(ValueError):
+                    self.dispatch(READY)
+                self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_ready_weapon_accepts_only_exact_virtual_nonpolling_declarations(self):
+        self.ready_fixture()
+        config = self.session.state['configuration']
+        scenarios.validate(READY_SCENARIO)
+        editions.validate_scenario(config, READY_SCENARIO, 'file', 'driver')
+        with self.assertRaisesRegex(ValueError, 'virtual OpenVR file adapter'):
+            editions.validate_scenario(config, READY_SCENARIO, 'hardware', 'devbench')
+        polling = copy.deepcopy(READY_SCENARIO)
+        polling['steps'][0]['poll'] = True
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            scenarios.validate(polling)
+        for fields in ({'slot': 'primary'}, {'hand': 'secondary'}, {'holdSeconds': .1}, {'holdSeconds': 4.01},
+                       {'formId': FROM_FORM.lower()}, {'targetState': 'sheathing'}, {'button': 'trigger'}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                platform.validate(dict(READY, request=dict(READY['request'], **fields)))

@@ -32,18 +32,19 @@ inline std::optional<std::size_t> SelectedIndex(double index, std::size_t items)
     return value < items ? std::optional{value} : std::nullopt;
 }
 
-// Each controller must have exactly one unmodified, unlinked equip trigger.
-class EquipBindingCheck
+// A controller binding must be unique, unmodified, and unlinked in its context.
+class UniqueBindingCheck
 {
 public:
+    explicit constexpr UniqueBindingCheck(std::uint16_t expectedKey) noexcept : expectedKey_(expectedKey) {}
+
     constexpr void Observe(bool expectedEvent, std::uint16_t key, std::uint16_t modifier, bool linked) noexcept
     {
-        constexpr std::uint16_t trigger = 0x21;
         if (expectedEvent) {
-            valid_ = valid_ && !found_ && key == trigger &&
+            valid_ = valid_ && !found_ && key == expectedKey_ &&
                 (modifier == 0 || modifier == 0xffff) && !linked;
             found_ = true;
-        } else if (key == trigger) {
+        } else if (key == expectedKey_) {
             valid_ = false;
         }
     }
@@ -51,6 +52,7 @@ public:
     [[nodiscard]] constexpr bool Matches() const noexcept { return found_ && valid_; }
 
 private:
+    std::uint16_t expectedKey_;
     bool found_{};
     bool valid_{true};
 };

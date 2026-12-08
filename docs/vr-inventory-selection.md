@@ -113,3 +113,8 @@ menu. It requires the target slot to hold the exact weapon and the other
 slot to remain unchanged. `inventoryEquipment` preserves the native
 before/after reads. Closing the menu and drawing the weapon are separate
 actions. A delayed or unobserved effect fails the step without replay.
+
+Version 1.2 also reads `viveReady` from the loaded Gameplay mapping.
+It admits the stock unmodified primary Vive Application Menu button
+for `Tween Or Ready Weapon`. A game-side outcome is still required.
+[Ready weapon action](platform.md#ready-or-sheathe-an-equipped-vr-weapon)

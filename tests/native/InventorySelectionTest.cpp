@@ -22,32 +22,38 @@ int main()
         BeforeDeadline(deadline + std::chrono::milliseconds{1}, deadline)) {
         return 3;
     }
-    for (const std::uint16_t modifier : {0, 0xffff}) {
-        EquipBindingCheck primary;
-        primary.Observe(false, 0x20, 0, false);
-        if (primary.Matches()) {
-            return 4;
+    for (const std::uint16_t key : {1, 0x21}) {
+        const std::uint16_t otherKey = key == 1 ? 0x21 : 1;
+        for (const std::uint16_t modifier : {0, 0xffff}) {
+            UniqueBindingCheck primary{key};
+            primary.Observe(false, otherKey, 0, false);
+            if (primary.Matches()) {
+                return 4;
+            }
+            primary.Observe(true, key, modifier, false);
+            if (!primary.Matches()) {
+                return 5;
+            }
         }
-        primary.Observe(true, 0x21, modifier, false);
-        if (!primary.Matches()) {
-            return 5;
+        UniqueBindingCheck duplicate{key};
+        duplicate.Observe(true, key, 0, false);
+        duplicate.Observe(true, key, 0xffff, false);
+        UniqueBindingCheck conflictFirst{key};
+        conflictFirst.Observe(false, key, 0, false);
+        conflictFirst.Observe(true, key, 0, false);
+        UniqueBindingCheck conflictLast{key};
+        conflictLast.Observe(true, key, 0, false);
+        conflictLast.Observe(false, key, 1, true);
+        UniqueBindingCheck wrongKey{key};
+        wrongKey.Observe(true, otherKey, 0, false);
+        UniqueBindingCheck modified{key};
+        modified.Observe(true, key, 1, false);
+        UniqueBindingCheck linked{key};
+        linked.Observe(true, key, 0, true);
+        if (duplicate.Matches() || conflictFirst.Matches() || conflictLast.Matches() || wrongKey.Matches() ||
+            modified.Matches() || linked.Matches()) {
+            return 6;
         }
-    }
-    EquipBindingCheck duplicate;
-    duplicate.Observe(true, 0x21, 0, false);
-    duplicate.Observe(true, 0x21, 0xffff, false);
-    EquipBindingCheck otherEvent;
-    otherEvent.Observe(false, 0x21, 0, false);
-    otherEvent.Observe(true, 0x21, 0, false);
-    EquipBindingCheck wrongKey;
-    wrongKey.Observe(true, 0x20, 0, false);
-    EquipBindingCheck modified;
-    modified.Observe(true, 0x21, 1, false);
-    EquipBindingCheck linked;
-    linked.Observe(true, 0x21, 0, true);
-    if (duplicate.Matches() || otherEvent.Matches() || wrongKey.Matches() || modified.Matches() ||
-        linked.Matches()) {
-        return 6;
     }
     return 0;
 }

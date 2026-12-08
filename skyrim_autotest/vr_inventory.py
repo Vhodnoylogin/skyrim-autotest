@@ -12,10 +12,11 @@ MENU = 'InventoryMenu'
 _AXIS_Y = {'north': 1, 'south': -1}
 _OPPOSITE = {'left': 'right', 'right': 'left'}
 _FORM = re.compile(r'0x[0-9A-F]{8}')
-_ASSETS = {'interface/controls/pc/controlmapvr.txt', 'interface/inventorymenu.swf'}
+CONTROL_MAP = 'interface/controls/pc/controlmapvr.txt'
+_ASSETS = {CONTROL_MAP, 'interface/inventorymenu.swf'}
 
 
-def _form_id(value):
+def form_id(value):
     return isinstance(value, str) and _FORM.fullmatch(value) is not None and value != '0x00000000'
 
 
@@ -28,11 +29,11 @@ def validate(operation, request):
         raise ValueError('VR Inventory action requires one hand and a .25–.5 second lease')
     if action == EQUIP_ACTION:
         if (set(request) != {'action', 'hand', 'slot', 'holdSeconds', 'formId'}
-                or request['slot'] not in ('left', 'right') or not _form_id(request['formId'])):
+                or request['slot'] not in ('left', 'right') or not form_id(request['formId'])):
             raise ValueError('VR Inventory equip requires one target slot and an exact FormID')
     elif (set(request) != {'action', 'hand', 'direction', 'holdSeconds', 'fromFormId', 'toFormId'}
           or not isinstance(request['direction'], str) or request['direction'] not in _AXIS_Y
-          or not all(_form_id(request[key]) for key in ('fromFormId', 'toFormId'))
+          or not all(form_id(request[key]) for key in ('fromFormId', 'toFormId'))
           or request['fromFormId'] == request['toFormId']):
         raise ValueError('VR Inventory touch requires north/south and distinct FormIDs')
     return True
@@ -62,7 +63,7 @@ def _sample(backend, prior=None):
     if (not isinstance(inventory, dict) or raw.get('ok') is not True
             or raw.get('contract') != 'autotest.vr.inventory-selection/1'
             or raw.get('phase') != 'skse_ui_task' or inventory.get('open') is not True
-            or raw.get('worldPaused') is not True or not _form_id(raw.get('worldCellFormId'))
+            or raw.get('worldPaused') is not True or not form_id(raw.get('worldCellFormId'))
             or type(raw.get('sampleId')) is not int or raw['sampleId'] <= 0):
         raise ValueError('VR Inventory requires a current paused open menu observation')
     if prior is not None and (
@@ -74,7 +75,7 @@ def _sample(backend, prior=None):
 def _require_selected(raw, form, *, weapon=False):
     selection = raw['inventory'].get('selection')
     if (not isinstance(selection, dict) or selection.get('status') != 'selected'
-            or not _form_id(selection.get('formId'))):
+            or not form_id(selection.get('formId'))):
         raise ValueError('VR Inventory requires a current paused selected-row observation')
     if selection['formId'] != form:
         raise ValueError('Observed VR Inventory selection did not match the expected FormID')
@@ -85,7 +86,7 @@ def _require_selected(raw, form, *, weapon=False):
 def _equipment(raw):
     equipment, route = raw.get('equippedHands'), raw.get('viveEquip')
     if (not isinstance(equipment, dict) or equipment.get('status') != 'observed'
-            or any(hand not in equipment or (equipment[hand] is not None and not _form_id(equipment[hand]))
+            or any(hand not in equipment or (equipment[hand] is not None and not form_id(equipment[hand]))
                    for hand in _OPPOSITE)
             or not isinstance(route, dict) or route.get('status') != 'observed'
             or type(route.get('leftHanded')) is not bool):

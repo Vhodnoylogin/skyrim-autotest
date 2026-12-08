@@ -99,34 +99,58 @@ Json ReadEquippedHands(const RE::PlayerCharacter& player)
     return {{"status", "observed"}, {"left", slot(*left)}, {"right", slot(*right)}};
 }
 
-bool HasEquipTrigger(const RE::ControlMap::InputContext& context, RE::INPUT_DEVICE device,
-                     std::string_view expectedEvent)
+bool HasBinding(const RE::ControlMap::InputContext& context, RE::INPUT_DEVICE device,
+                std::string_view expectedEvent, std::uint16_t expectedKey)
 {
     const auto& mappings = context.deviceMappings[static_cast<std::size_t>(device)];
     if (mappings.size() > 256) {
         return false;
     }
-    EquipBindingCheck check;
+    UniqueBindingCheck check{expectedKey};
     for (const auto& mapping : mappings) {
         check.Observe(mapping.eventID == expectedEvent, mapping.inputKey, mapping.modifier, mapping.linked);
     }
     return check.Matches();
 }
 
-Json ReadViveEquip()
+std::optional<bool> ReadLeftHandedMode()
 {
     const auto* handedness = RE::GetINISetting("bLeftHandedMode:VRInput");
-    if (!handedness || handedness->GetType() != RE::Setting::Type::kBool) {
+    return handedness && handedness->GetType() == RE::Setting::Type::kBool ?
+        std::optional{handedness->GetBool()} : std::nullopt;
+}
+
+Json ReadViveEquip()
+{
+    constexpr std::uint16_t trigger = 0x21;
+    const auto leftHanded = ReadLeftHandedMode();
+    if (!leftHanded) {
         return Unavailable("left_handed_mode_unavailable");
     }
     const auto* controls = RE::ControlMap::GetSingleton();
     const auto* itemMenu = controls ? controls->controlMap[RE::ControlMap::InputContextID::kItemMenu] : nullptr;
     if (!itemMenu ||
-        !HasEquipTrigger(*itemMenu, RE::INPUT_DEVICE::kVivePrimary, "RightEquip") ||
-        !HasEquipTrigger(*itemMenu, RE::INPUT_DEVICE::kViveSecondary, "LeftEquip")) {
+        !HasBinding(*itemMenu, RE::INPUT_DEVICE::kVivePrimary, "RightEquip", trigger) ||
+        !HasBinding(*itemMenu, RE::INPUT_DEVICE::kViveSecondary, "LeftEquip", trigger)) {
         return Unavailable("item_menu_trigger_mapping_unavailable");
     }
-    return {{"status", "observed"}, {"leftHanded", handedness->GetBool()}};
+    return {{"status", "observed"}, {"leftHanded", *leftHanded}};
+}
+
+Json ReadViveReady()
+{
+    constexpr auto event = "Tween Or Ready Weapon";
+    constexpr std::uint16_t key = 1;
+    const auto leftHanded = ReadLeftHandedMode();
+    if (!leftHanded) {
+        return Unavailable("left_handed_mode_unavailable");
+    }
+    const auto* controls = RE::ControlMap::GetSingleton();
+    const auto* gameplay = controls ? controls->controlMap[RE::ControlMap::InputContextID::kGameplay] : nullptr;
+    if (!gameplay || !HasBinding(*gameplay, RE::INPUT_DEVICE::kVivePrimary, event, key)) {
+        return Unavailable("gameplay_ready_mapping_unavailable");
+    }
+    return {{"status", "observed"}, {"leftHanded", *leftHanded}, {"event", event}, {"key", key}};
 }
 
 Json Sample()
@@ -159,6 +183,11 @@ Json Sample()
         reply["viveEquip"] = ReadViveEquip();
     } catch (...) {
         reply["viveEquip"] = Unavailable("vive_equip_read_failed");
+    }
+    try {
+        reply["viveReady"] = ReadViveReady();
+    } catch (...) {
+        reply["viveReady"] = Unavailable("vive_ready_read_failed");
     }
     return reply;
 }
@@ -241,7 +270,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
 }
 
 SKSE_EXPORT constinit SKSE::PluginDeclaration SKSEPlugin_Version({
-    .Version = {1, 1, 0, 0},
+    .Version = {1, 2, 0, 0},
     .Name = "AutotestVRInventorySelection",
     .Author = "Skyrim Autotest",
     .StructCompatibility = SKSE::StructCompatibility::Independent,

@@ -43,7 +43,7 @@ def policy(value):
 
 
 def planned(scenario, configuration):
-    from . import vr_inventory
+    from . import vr_inventory, vr_weapon
 
     dependencies = configuration.get('inspect_dependencies', {})
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
@@ -55,6 +55,9 @@ def planned(scenario, configuration):
                           and step.get('args', {}).get('operation') == 'controller.perform']
     if any(action in vr_inventory.ACTIONS for action in controller_actions):
         vr_inventory.require_configuration(configuration, equip=vr_inventory.EQUIP_ACTION in controller_actions)
+        kinds.add(vr_inventory.KIND)
+    if vr_weapon.ACTION in controller_actions:
+        vr_weapon.require_configuration(configuration)
         kinds.add(vr_inventory.KIND)
     if not dependencies:
         return
