@@ -17,7 +17,8 @@ rendered pixels, hardware delivery or equipment transaction receipts. Offline
 file validation neither qualifies the provider nor authorizes a game run.
 For an owned live native14 read use docs/native14-live.md: operator-owned exact
 module pins, common bootstrap, endpoint/process/world guards and fresh frames.
-Never create another root or directly invoke run to bypass Polygon admission.
+Follow docs/standalone.md for local execution. If the operator has selected
+Polygon, follow its admission and never bypass it with a direct run or a new root.
 SE uses no VR adapter and does not support unqualified Root Builder/borrowed-profile
 paths. The explicit0.3.9 se_new_game_ui candidate requires the separately reviewed
 qualification described in docs/se-session-lifecycle.md; it is not the tested
@@ -145,5 +146,6 @@ Require original resolution/UI exclusion and inspected in-game camera/shape
 evidence before platform selection. Never upscale originals, waive native
 fallback degradation, reframe a changed comparison variant, replay uncertain
 spawn/capture/setters or change a queued subject order to pin tool revisions.
-Polygon owns all live qualification and photography; this developer chat is
-neither the subject executor nor a microphone/utterance relay.
+In the maintainer's shared test environment, Polygon coordinates scheduled live
+qualification and photography. A standalone installation uses the local operator's
+authorization.

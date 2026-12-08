@@ -4,6 +4,12 @@ Choose Skyrim SE, Skyrim VR, or either game with supervised owner interaction.
 The three roles share the same executor and have separately installable
 resources. [Component layout and installation](docs/release-components.md)
 
+[Run Skyrim Autotest on your own PC](docs/standalone.md) for the local setup
+and commands for operators and models. Both game editions include player input,
+scene control through DevBench, game observations, an automated game lifecycle
+and a model-neutral scenario interface. The optional semi-test component adds
+human interaction to the edition you install.
+
 The unreleased **0.4.0.dev0** source candidate reconciles the privately retained
 runtime with this repository, preserving the agent guide, examples and existing
 source tests. Read [compatibility and qualification limits](docs/runtime-source-reconciliation.md)
@@ -141,7 +147,7 @@ python -m skyrim_autotest init --directory C:/TestBench/config
 For the flat game use `init --edition se --directory C:/TestBench/se`; the
 default is `--edition vr`. Separate game targets need separate MO2/config/runtime
 directories and Bridge ports. SE skips OpenVR acquisition/configuration and the
-emulator. Follow [executor qualification](docs/executor-qualification.md)
+emulator. Follow [the standalone setup](docs/standalone.md)
 to prepare a current SE or VR configuration. For the frozen 0.3.7 build and
 its 21-step smoke, see the [historical SE setup](docs/se-qualified.md).
 

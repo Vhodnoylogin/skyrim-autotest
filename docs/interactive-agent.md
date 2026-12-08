@@ -27,8 +27,9 @@ binding and distinct source IDs for the chosen text and voice inputs.
 ```
 
 Initialize the external channel with `python -m skyrim_autotest.command_bus
---config PATH init`, without a session argument. Start an authorized run via the
-normal owner and Polygon workflow. The `interactive-ready` event gives the actual
+--config PATH init`, without a session argument. Start an authorized run using
+[the local CLI](standalone.md) or the installation's selected orchestrator.
+The `interactive-ready` event gives the actual
 `agentInput.sessionId`, its fixed agent binding and the separate executor session.
 The runner creates the pair once and closes routing when its hold ends.
 

@@ -4,27 +4,18 @@ Skyrim Autotest has a common executor and three selectable components.
 
 | Pack | Contents | Dependency |
 | --- | --- | --- |
-| `common` | Executor, session ownership, MO2 and DevBench transport, observation, save custody, recovery, ABI and evidence. Shared provider build resources stay here. | None |
+| `common` | Executor, session lifecycle, MO2 and DevBench transport, observation, recovery, extension ABI, local CLI and model integration guide. | None |
 | `se` | Flat-game examples, SE configuration, keyboard/mouse qualification and SE provider recipes. | `common` |
 | `vr` | VR examples, SteamVR/driver setup, controller and world observation scenarios. | `common` |
 | `semi-test` | Owner session setup, external text and speech integration, handoff and original capture workflows. | `common` and at least one of `se`, `vr` |
 
-The common archive retains the entire pinned Python executor. Some provider
-recipes and code depend on both editions' validation or evidence schemas.
-Each role installs only its selected resources while preserving exact
-executor source identity. The canonical portable, wheel and agent kit
-remain available for Polygon and historical archive replay.
+Each installation includes the [same five core capabilities](standalone.md).
+Select one or both game editions. The semi-test pack extends the selected
+edition with human interaction. Each role installs its selected resources with
+the common executor. The complete portable ZIP and wheel offer a single
+download for a standalone installation.
 
-## Build and install
-
-Produce the usual release first. Build the four archives under a separate
-output folder from its verified canonical manifest.
-
-```text
-python tools/build_distribution.py --output <canonical-directory>
-python tools/release_components.py build --distribution <canonical-directory> --manifest-sha256 <canonical-manifest-sha256> --output <component-directory>
-python tools/release_components.py verify --directory <component-directory> --manifest-sha256 <components-json-sha256>
-```
+## Install
 
 Keep the trusted hash of `components.json` with the release. An SE-only
 installation downloads the manifest, `common` and `se`. For VR, download
@@ -32,19 +23,29 @@ installation downloads the manifest, `common` and `se`. For VR, download
 The complete tool set can be assembled in a single directory by selecting
 all three functional roles.
 
+Verify the downloaded common ZIP against its published hash, then extract it
+into a temporary setup directory. Use the installer from that extraction with
+the still-packed downloads. For example, to install VR with human interaction:
+
 ```text
-python tools/release_components.py install --directory <download-directory> --manifest-sha256 <components-json-sha256> --output <new-executor-directory> --with vr --with semi-test
+python <common-extraction>/tools/release_components.py install --directory <download-directory> --manifest-sha256 <components-json-sha256> --output <new-executor-directory> --with vr --with semi-test
 python <new-executor-directory>/run.py init --directory <new-configuration-directory>
 ```
 
 Assembly checks the selected archives and writes their installed selection
 only after verifying every projected file. Install each revision into a
-fresh directory. Configure game files, MO2, SKSE, DevBench, drivers, the
-operator endpoint and runtime paths separately. Version and hash those
-inputs in the normal setup. An assembled directory grants no game launch
-authority.
+fresh directory. Follow the [standalone guide](standalone.md) to configure your
+game dependencies. The human-input channel is configured separately when used.
 
-## Acceptance by role
+## Maintainer build and acceptance
+
+Create the canonical release first, then build and verify the four archives.
+
+```text
+python tools/build_distribution.py --output <canonical-directory>
+python tools/release_components.py build --distribution <canonical-directory> --manifest-sha256 <canonical-manifest-sha256> --output <component-directory>
+python tools/release_components.py verify --directory <component-directory> --manifest-sha256 <components-json-sha256>
+```
 
 - **SE** exercises an isolated native cycle, input, observed effects, saves,
   exit and restoration. Qualify the exact release executor with the SE

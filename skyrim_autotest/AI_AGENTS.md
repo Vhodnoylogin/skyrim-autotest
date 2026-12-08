@@ -1,5 +1,10 @@
 # AI-agent instructions: Skyrim Autotest
 
+For an independent installation, start with docs/standalone.md. The same CLI
+works for SE and VR. A model with local terminal access can validate a JSON
+scenario, run it and read result.json. The optional human-input channel is a
+separate mode.
+
 For explicit VR Root Builder support read docs/root-builder.md. Pin the audited
 copy package, existing game/version cache and unique SKSEVR source bundle; use
 only cold-owned MO2. Never copy the loader manually to bypass preflight, change
@@ -9,7 +14,8 @@ For native14 read docs/native14.md and docs/native14-live.md: validate actual
 availability masks, exact endpoint/module pins and the owned ready game. Offline
 validation, command receipts and diagnostic history do not prove gameplay,
 rendered behavior, input consumption, equipment transactions or physics.
-Never use direct run or another runtime root to bypass Polygon admission.
+If the operator has selected Polygon, follow its admission and never bypass it
+with a direct run or another runtime root.
 
 For an executor qualification through Polygon, follow `docs/executor-qualification.md`.
 Check the operator configuration and local inputs with `config-check --qualification --scenario <FILE>`.

@@ -67,13 +67,11 @@ When executor admission is refused before registration, use the technical
 receipt linked as admission.receipt. It has a request ID and no run verdict.
 Do not use it to advance subject testing, declare a mod failure, or notify the
 originating chat that its test started.
-Do not change subject expectations
-to turn failure into success. After factual test end, verified restoration and
-finished evidence collection, produce the final report and give the exact origin
-the report plus evidence. A pre-subject launch failure is an unlaunched mod test;
-no premature completion notification or command to its source chat. Within the
-owner's project Polygon operates, mod chats analyze/fix, Dashboard orchestrates,
-and the executor-development chat repairs shared tooling.
+Do not change subject expectations to turn failure into success. Use the local
+results to summarize what ran, what was observed, and whether the environment
+was restored. Any independent review or delivery to a chat belongs to the
+operator or their chosen orchestration. For a Polygon-managed installation,
+follow its scheduling and reporting procedure.
 
 In headset-assisted mode the operator owns one listener, uses chat as the main
 channel and brief voice exceptionally. Do not replay buffered commands or use

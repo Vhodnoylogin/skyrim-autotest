@@ -6,6 +6,10 @@ Windows file/process/command access; no particular AI vendor or chat API is used
 Python3.11+ is acquired separately. This kit contains our source and instructions,
 not Skyrim, MO2, SKSE, DevBench, drivers, models or private saves.
 
+Read `docs/standalone.md` in the distribution for the configuration and the
+complete CLI sequence. In a wheel installation, use
+`python -m skyrim_autotest` in the same commands.
+
 1. Read `PROMPT.txt` and `AGENTS.md`. Establish the actual requested scope.
 2. Choose **SE** (Skyrim Special Edition/AE executable) or **VR** explicitly:
 
@@ -30,7 +34,8 @@ not Skyrim, MO2, SKSE, DevBench, drivers, models or private saves.
    If VR uses Root Builder, read `docs/root-builder.md`: opt into the audited
    cold-owned lifecycle with exact source bundle/cache pins. A loader missing
    before autobuild is different from a missing source bundle. Never deploy it
-   manually or clear an uncertain Polygon reservation as a workaround.
+   manually as a workaround. For a managed installation, leave reservations
+   to its scheduler.
 4. Describe relevant mod behavior in `test-plan.example.json`, save the edited
    plan externally, then run:
 
@@ -47,13 +52,11 @@ not Skyrim, MO2, SKSE, DevBench, drivers, models or private saves.
    For mod-owned native bindings, read `docs/test-extension-abi.md`. Add the mod's
    pinned manifest and approved binding policy to the external configuration,
    then run `config-check --scenario PATH` on the exact scenario.
-6. Run config-check/preflight, then one authorized run, inspect the final evidence
-   and verified restoration. VR additionally needs the pinned external owned
-   physical adapter. Changing between targets does not waive any safety check.
-7. In this owner's project Polygon operates game sessions and mod chats analyze
-   their results. Read the separate Dashboard contract if that orchestration is
-   present. Other machines can use the standalone executor; no chat addresses or
-   machine-specific paths are embedded in this kit.
+6. Run config-check/preflight, then one authorized local run. Read the returned
+   observations, scenario result and restoration status. Choose the VR route
+   and its providers for the requested test.
+7. Follow the local operator's scheduler if they use one. For a Polygon-managed
+   installation, see the separate Dashboard contract.
 
 Full command reference, supported boundaries and recovery are in README and docs.
 Source/offline tests do not establish live acceptance of a new game/provider build.

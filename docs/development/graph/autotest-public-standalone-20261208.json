@@ -1,0 +1,47 @@
+{
+  "base": "a0fc5fc89e2bb4a7e081ba013bf6911fc970d8d6",
+  "features": [
+    "autotest-live-owner-interaction-acceptance",
+    "skyrim-autotest-owned-mo2-startup"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-live-owner-interaction-acceptance",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-owned-mo2-startup",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-public-standalone-20261208",
+  "implementationPaths": [
+    "AGENTS.md",
+    "README.md",
+    "agent-kit/PROMPT.txt",
+    "agent-kit/START-HERE.md",
+    "docs/interactive-agent.md",
+    "docs/release-components.md",
+    "docs/standalone.md",
+    "skyrim_autotest/AI_AGENTS.md"
+  ],
+  "obligations": [
+    "autotest-public-standalone-20261208-admission"
+  ],
+  "planSha256": "c0f7a4386f336b5091f4e3507607a99864392eda1513036c9169d3567020452f",
+  "product": "skyrim-autotest",
+  "proofSha256": "3afe8127f14833fb155d21fe686ab8930a3952a54afd1764591e1cda8f71b89c",
+  "requirements": [
+    "autotest-isolated-lifecycle",
+    "autotest-owned-live-interaction"
+  ],
+  "version": 1
+}
