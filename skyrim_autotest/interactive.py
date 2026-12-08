@@ -337,21 +337,35 @@ def _command_target(run_id):
 
 
 def _observe_scene(session, action_id, deadline):
+    from .initial_world import guard_checkpoint
+    from .platform import Backend
     from .readiness_state import world_loaded
     from .restart_budget import digest
-    from .runner import fence_devbench, trace_interactive_action
+    from .runner import devbench_endpoint, fence_devbench, trace_interactive_action
 
-    generation = session.state.get('ownedWorldGeneration')
-    if type(generation) is not int or generation < 1:
-        raise InteractiveError('Routed observation requires an owned world generation')
-    game = dict(session.state['game'])
+    run_id = session.state['id']
+    game = session.state.get('game')
+    if not game or not native.alive(game):
+        raise InteractiveError('Routed observation requires a live owned game')
+    backend = Backend(session, deadline)
     with fence_devbench(session) as port, trace_interactive_action(session, action_id):
-        scene = session.tool('inspect', {'kind': 'scene'}, timeout=deadline - time.monotonic(), deadline=deadline)
+        backend.remaining()
+        before = guard_checkpoint(backend)
+        scene = backend.call('inspect', {'kind': 'scene'})
+        backend.remaining()
+        after = guard_checkpoint(backend)
+        devbench_endpoint(session)
+        if (after != dict(before, cursor=after['cursor']) or after['cursor'] < before['cursor']
+                or session.state['id'] != run_id or not native.alive(after['game'])):
+            raise InteractiveError('Routed observation lost its original owned world or game')
+        backend.remaining()
     if (not world_loaded(scene) or not isinstance(scene['cell'].get('formId'), str)
             or not re.fullmatch(r'0x[0-9a-fA-F]{8}', scene['cell']['formId'])):
         raise InteractiveError('Routed observation did not identify a loaded game scene')
-    return {'outcome': 'scene-observed', 'runId': session.state['id'], 'game': game, 'port': port,
-            'worldGeneration': generation, 'sceneSha256': digest(scene), 'scene': scene}
+    return {'outcome': 'scene-observed', 'runId': run_id, 'game': after['game'], 'port': port,
+            'worldGeneration': after['worldGeneration'], 'sceneSha256': digest(scene), 'scene': scene,
+            'worldEvidence': {'transitionKey': before['transitionKey'], 'cursorBefore': before['cursor'],
+                              'cursorAfter': after['cursor']}}
 
 
 def _perform_routed(session, action_id, request, deadline, settings, verify_source):

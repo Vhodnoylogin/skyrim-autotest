@@ -286,8 +286,14 @@ class Backend:
         try:
             events = Events(Backend(self.s,min(self.end,time.monotonic()+3)),transition['cursor'], transition_key=key)
             batch = events.read()
-            if any(lifecycle(event) in ('preLoadGame','postLoadGame','newGame') for event in batch):
-                raise ValueError('Later world transition invalidates current world lifecycle')
+            for event in batch:
+                if event['topic'] != 'lifecycle':
+                    continue
+                name = lifecycle(event)
+                if type(name) is not str or not name:
+                    raise ValueError('Malformed native world lifecycle event')
+                if name in ('preLoadGame', 'postLoadGame', 'newGame'):
+                    raise ValueError('Later world transition invalidates current world lifecycle')
         except Exception:
             transition['worldInvalidated'] = True
             self.s.save()

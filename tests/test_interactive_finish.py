@@ -158,7 +158,9 @@ class InteractiveFinishTests(unittest.TestCase):
         self.settings['agentInput'] = {'binding': {'provider': 'codex', 'conversationId': 'owner-chat',
                                                    'agentId': 'agent'},
                                        'textSourceId': 'player.text', 'voiceSourceId': 'player.voice'}
-        self.state.update(ownedWorldGeneration=1, port=9888)
+        self.state.update(ownedWorldGeneration=1, port=9888, initialWorldTransition={
+            'completed': True, 'afterGame': copy.deepcopy(self.game), 'worldGeneration': 1, 'cursor': 2,
+        })
         session = runner.Session.__new__(runner.Session)
         session.state, session.dir, session.lock = self.state, self.directory, threading.RLock()
         session.heartbeat_failed, session.observe_game_exit = threading.Event(), Mock()
@@ -188,6 +190,8 @@ class InteractiveFinishTests(unittest.TestCase):
     def test_durable_text_and_final_voice_join_raw_native_observations_and_reply_receipts(self):
         sources, reads, results = [], [], []
         scene = {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}
+        traveled = {'playerLoaded': True, 'cell': {'editorId': 'WhiterunOrigin', 'formId': '0x0001A26F'}}
+        travel = {'seq': 3, 'topic': 'scene.cellLoaded', 'data': {'cell': 'WhiterunOrigin'}}
 
         def event(kind, detail):
             if kind == 'interactive-ready':
@@ -197,7 +201,11 @@ class InteractiveFinishTests(unittest.TestCase):
             if kind == 'interactive-observation-completed':
                 source = sources[-1]
                 state = self.bus.action_status(self.input_session, source['id'], self.agent)
-                self.assertEqual(state['result']['scene'], scene)
+                self.assertEqual(state['result']['scene'], scene if not results else traveled)
+                self.assertEqual(state['result']['worldEvidence'], {
+                    'transitionKey': 'initialWorldTransition', 'cursorBefore': 2,
+                    'cursorAfter': 2 if not results else 3,
+                })
                 self.assertEqual(state['state'], 'completed')
                 self.assertTrue(state['observed'])
                 channel = 'response' if source['kind'] == 'text' else 'speech'
@@ -229,12 +237,14 @@ class InteractiveFinishTests(unittest.TestCase):
             self.assertEqual(port, self.state['port'])
             if route == 'api/health':
                 return {'pid': self.game['pid']}
+            if route == 'api/events?since=2':
+                return {'headSeq': 3, 'events': [travel]} if len(reads) == 2 else {'headSeq': 2, 'events': []}
             self.assertEqual((route, args), ('api/tool/inspect', {'kind': 'scene'}))
             reads.append(route)
             if len(reads) == 1:
                 self.assertEqual(bridge.once()['forwarded'], 1)
                 self.assertEqual(self.bus.status(self.input_session)['commands'], {'delivered': 1, 'received': 1})
-            return scene
+            return scene if len(reads) == 1 else traveled
 
         with patch.object(interactive.native, 'alive', side_effect=self.alive), patch.object(runner, 'request', side_effect=endpoint):
             result = interactive.run(session, self.settings)
@@ -246,6 +256,13 @@ class InteractiveFinishTests(unittest.TestCase):
         self.assertEqual([row['interactiveActionId'] for row in observations], [row['actionId'] for row in results])
         self.assertEqual(len({row['clientRequestId'] for row in observations}), 2)
         self.assertEqual([row['port'] for row in observations], [9888, 9888])
+        for observation, after in zip(observations, (2, 3), strict=True):
+            action_id = observation['interactiveActionId']
+            bracket = [row for row in rows if row.get('interactiveActionId') == action_id and
+                       row['kind'] in ('owned-save-lifecycle-envelope', 'tool')]
+            self.assertEqual([row['kind'] for row in bracket],
+                             ['owned-save-lifecycle-envelope', 'tool', 'owned-save-lifecycle-envelope'])
+            self.assertEqual([bracket[0]['envelope']['headSeq'], bracket[2]['envelope']['headSeq']], [2, after])
         self.assertEqual([row['source']['digest'] for row in results], [source['digest'] for source in sources])
         self.assertEqual(sources[1]['metadata']['audioSha256'], original_voice['audioSha256'])
         end, = [row for row in rows if row['kind'] == 'interactive-route-closed']
@@ -257,27 +274,96 @@ class InteractiveFinishTests(unittest.TestCase):
     def test_late_native_response_never_commits_an_observation(self):
         source = []
         ticks = [100.0]
+        reads = []
 
         def event(kind, _):
             if kind == 'interactive-ready':
                 self.bus.submit(self.input_session, 'player.text', 'slow', 'text', 'Where am I')
                 source.append(self.route_next())
+            if kind == 'interactive-observation-completed':
+                self.fail('A late routed scene response was published')
 
         session = self.routed_fixture(event)
 
         def endpoint(port, route, args=None, timeout=None):
             if route == 'api/health':
                 return {'pid': self.game['pid']}
-            ticks[0] += 3
+            if route == 'api/events?since=2':
+                if reads:
+                    ticks[0] += 3
+                return {'headSeq': 2, 'events': []}
+            self.assertEqual((route, args), ('api/tool/inspect', {'kind': 'scene'}))
+            reads.append(route)
             return {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}
 
         with patch.object(interactive.native, 'alive', side_effect=self.alive), patch.object(runner, 'request', side_effect=endpoint), \
                 patch.object(interactive.time, 'monotonic', side_effect=lambda: ticks[0]):
-            with self.assertRaisesRegex(interactive.InteractiveError, 'returned after its deadline'):
+            with self.assertRaisesRegex(interactive.InteractiveError, 'deadline exhausted'):
                 interactive.run(session, self.settings)
         status = self.bus.action_status(self.input_session, source[0]['id'], self.agent)
         self.assertFalse(status['observed'])
         self.assertEqual(status['state'], 'uncertain')
         journal = (self.directory / 'steps.jsonl').read_text(encoding='utf-8')
         self.assertIn('clientRequestId', journal)
+        self.assertNotIn('interactive-observation-completed', journal)
+
+    def test_routed_scene_withholds_observation_for_invalid_native_lifecycle(self):
+        pre = {'seq': 3, 'topic': 'lifecycle', 'data': {'event': 'preLoadGame'}}
+        post = {'seq': 4, 'topic': 'lifecycle', 'data': {'event': 'postLoadGame'}}
+        cases = {
+            'already loading': (True, [pre], 'world lifecycle', 0),
+            'same-cell load': (False, [pre, post], 'world lifecycle', 1),
+            'new game': (False, [dict(pre, data={'event': 'newGame'})], 'world lifecycle', 1),
+            'malformed lifecycle': (False, [dict(pre, data={})], 'Malformed native world lifecycle', 1),
+            'missing event': (False, [post], 'lifecycle event gap', 1),
+            'exited process': (False, None, 'lost its original owned world or game', 1),
+        }
+        for label, (before, invalid, message, expected_reads) in cases.items():
+            with self.subTest(label=label):
+                fixture = InteractiveFinishTests()
+                fixture.setUp()
+                try:
+                    self.assert_routed_lifecycle_refusal(fixture, before, invalid, message, expected_reads)
+                finally:
+                    fixture.doCleanups()
+
+    def assert_routed_lifecycle_refusal(self, fixture, before, invalid, message, expected_reads):
+        sources, reads = [], []
+        process_live = True
+
+        def event(kind, _):
+            if kind == 'interactive-ready':
+                fixture.bus.submit(fixture.input_session, 'player.text', 'ask', 'text', 'Where am I?')
+                sources.append(fixture.route_next())
+            if kind == 'interactive-observation-completed':
+                self.fail('A routed scene response lacked valid lifecycle evidence')
+
+        session = fixture.routed_fixture(event)
+
+        def endpoint(port, route, args=None, timeout=None):
+            nonlocal process_live
+            if route == 'api/health':
+                return {'pid': fixture.game['pid']}
+            if route == 'api/events?since=2':
+                if invalid is None and reads:
+                    process_live = False
+                rows = invalid if invalid and (before or reads) else []
+                return {'headSeq': rows[-1]['seq'] if rows else 2, 'events': rows}
+            self.assertEqual((route, args), ('api/tool/inspect', {'kind': 'scene'}))
+            reads.append(route)
+            return {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}
+
+        with patch.object(interactive.native, 'alive', side_effect=lambda identity: process_live and fixture.alive(identity)), \
+                patch.object(runner, 'request', side_effect=endpoint):
+            with self.assertRaisesRegex(interactive.InteractiveError, message):
+                interactive.run(session, fixture.settings)
+        source, = sources
+        status = fixture.bus.action_status(fixture.input_session, source['id'], fixture.agent)
+        self.assertFalse(status['observed'])
+        self.assertEqual(status['state'], 'uncertain')
+        self.assertEqual(status['replies'], [])
+        self.assertEqual(session.state['initialWorldTransition'].get('worldInvalidated', False), invalid is not None)
+        self.assertEqual(len(reads), expected_reads)
+        journal = (fixture.directory / 'steps.jsonl').read_text(encoding='utf-8')
+        self.assertIn('owned-save-lifecycle-envelope', journal)
         self.assertNotIn('interactive-observation-completed', journal)

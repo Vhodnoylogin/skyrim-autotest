@@ -1,0 +1,37 @@
+{
+  "base": "b65ea3f46a0282c0f399e5792069b068a3848994",
+  "features": [
+    "autotest-routed-player-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-routed-player-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-routed-scene-lifecycle-20261208",
+  "implementationPaths": [
+    "docs/interactive-agent.md",
+    "skyrim_autotest/interactive.py",
+    "skyrim_autotest/platform.py",
+    "tests/test_interactive_finish.py"
+  ],
+  "obligations": [
+    "autotest-routed-scene-lifecycle-20261208-admission"
+  ],
+  "planSha256": "73ec5431c0b68e99949f1c332e2123f35ebed5b2c72d56c5ceba3ba0588d6e0c",
+  "product": "skyrim-autotest",
+  "proofSha256": "9e8a39721a001d21657984ec1ac3b6c62f4043a327ca6dea18bff68b086a9d97",
+  "requirements": [
+    "autotest-owned-live-interaction"
+  ],
+  "version": 1
+}

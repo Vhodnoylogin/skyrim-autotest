@@ -210,7 +210,14 @@ window. Review an uncertain result before requesting further captures.
 
 The run journal links `interactive-source-bound`, the original `inspect` record
 with `interactiveActionId` and `clientRequestId`, and
-`interactive-observation-completed`. The close record retains up to 256 linked
+`interactive-observation-completed`. A routed scene result includes the
+transition key and the native event cursors bracketing its sample in
+`worldEvidence`. Ordinary cell travel can advance the cursor in the same
+world. A save load, a new game, a gap in the event stream, loss of the owned
+process, or an expired action deadline prevents a linked observation. An
+active probe still follows its own reference validity rules.
+
+The close record retains up to 256 linked
 actions with output status and any receipt references already recorded, with an
 explicit completeness flag. Let the output adapter record its receipt before
 finishing if that receipt is required in the run archive. Private human input
