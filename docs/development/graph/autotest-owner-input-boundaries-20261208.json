@@ -1,0 +1,44 @@
+{
+  "base": "9a36770fd8ab0dc023d8ce5eefc0a691f6a6676b",
+  "features": [
+    "autotest-owner-scene-handoff-and-original-png",
+    "autotest-routed-player-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-owner-scene-handoff-and-original-png",
+        "kind": "feature"
+      },
+      {
+        "id": "autotest-routed-player-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-owner-input-boundaries-20261208",
+  "implementationPaths": [
+    "docs/interactive-agent.md",
+    "skyrim_autotest/command_bus.py",
+    "skyrim_autotest/owner_scene.py",
+    "tests/test_asr_bridge.py",
+    "tests/test_interactive_owner_scene.py",
+    "tests/test_routed_commands.py"
+  ],
+  "obligations": [
+    "autotest-owner-input-boundaries-20261208-admission"
+  ],
+  "planSha256": "35e0d8df76eabc5c54a1775cb34cf56c150e3fb2fc1ac1fef2d1ab890cc7c731",
+  "product": "skyrim-autotest",
+  "proofSha256": "39ce522888be7f86ae1752aea08ebf52e20c76731121d6e612c91b48e4ea2cb0",
+  "requirements": [
+    "autotest-owned-live-interaction"
+  ],
+  "version": 1
+}

@@ -55,6 +55,19 @@ class InteractiveOwnerSceneTests(unittest.TestCase):
         self.file_present, self.cross_cell, self.attempt_movement = True, False, True
         self.image = png()
         self.created_image = None
+        self.focus_observations = []
+        self.change_world_during_focus = False
+        self.focus_calls = 0
+
+    def focus(self, game, *, activate):
+        self.assertEqual(game, self.game)
+        self.assertIs(activate, False)
+        self.focus_calls += 1
+        if self.change_world_during_focus:
+            self.state['ownedWorldGeneration'] += 1
+        if self.focus_observations:
+            return self.focus_observations.pop(0)
+        return {'focused': True, 'requested': False, 'foreground': {'pid': game['pid']}}
 
     def submit(self, identifier):
         self.bus.submit(self.fixture.input_session, 'player.text', identifier, 'text',
@@ -78,7 +91,7 @@ class InteractiveOwnerSceneTests(unittest.TestCase):
 
     def on_event(self, kind, detail):
         if kind == 'interactive-ready':
-            self.issue('handoff', HANDOFF)
+            self.issue('initial-handoff' if self.focus_observations else 'handoff', HANDOFF)
         if kind == 'interactive-action-rejected':
             self.assertEqual(detail['commandId'], self.links['move']['actionId'])
             self.complete('move')
@@ -90,6 +103,16 @@ class InteractiveOwnerSceneTests(unittest.TestCase):
         if kind == 'interactive-observation-completed':
             identifier = detail['source']['sourceEventId']
             self.observations[identifier] = detail
+            if identifier == 'initial-handoff':
+                self.assertNotIn('ownerSceneHandoff', self.state)
+                self.assertTrue(self.state['interactiveSession']['ready'])
+                self.assertEqual(detail['result']['outcome'], 'owner-focus-required')
+                source = self.sources[identifier]
+                self.bus.reply_action(self.fixture.input_session, source['id'], source['claimId'],
+                                      self.fixture.agent, 'response', 'Focus Skyrim and request handoff again.')
+                self.complete(identifier)
+                self.issue('handoff', HANDOFF)
+                return
             self.complete(identifier)
             if identifier == 'handoff':
                 self.assertTrue(self.state['interactiveSession']['ready'])
@@ -178,8 +201,7 @@ class InteractiveOwnerSceneTests(unittest.TestCase):
                     'basis': 'unique loaded module path and stable disk image'}
 
         with (patch.object(interactive.native, 'alive', side_effect=self.fixture.alive),
-              patch.object(interactive.native, 'focus_owned', return_value={'focused': True, 'requested': False,
-                           'foreground': {'pid': self.game['pid']}}),
+              patch.object(interactive.native, 'focus_owned', side_effect=self.focus),
               patch.object(inspect_extension, '_module', side_effect=mapped_module),
               patch.object(runner, 'request', side_effect=self.endpoint)):
             return interactive.run(self.session, self.settings)
@@ -189,6 +211,47 @@ class InteractiveOwnerSceneTests(unittest.TestCase):
 
     def journal(self):
         return [json.loads(row) for row in (self.fixture.directory / 'steps.jsonl').read_text(encoding='utf-8').splitlines()]
+
+    def foreign_focus(self):
+        return {'focused': False, 'requested': False, 'reason': 'observe-only',
+                'targetWindow': 111, 'foreground': {'pid': self.game['pid'] + 1, 'hwnd': 222}}
+
+    def test_known_foreground_refusal_keeps_hold_and_can_be_answered(self):
+        self.focus_observations = [self.foreign_focus()]
+        self.assertEqual(self.execute()['reason'], 'owner-finished')
+        refusal = self.status('initial-handoff')
+        self.assertEqual(refusal['state'], 'completed')
+        self.assertTrue(refusal['observed'])
+        self.assertIs(refusal['result']['executed'], False)
+        self.assertEqual(refusal['result']['actionId'], self.links['initial-handoff']['actionId'])
+        self.assertEqual(refusal['result']['focus'], self.foreign_focus())
+        self.assertEqual(refusal['result']['game'], self.game)
+        self.assertEqual(refusal['result']['worldGeneration'], 1)
+        self.assertEqual([(reply['channel'], reply['state']) for reply in refusal['replies']],
+                         [('response', 'pending')])
+        self.assertEqual(self.focus_calls, 2)
+        self.assertEqual(self.status('handoff')['result']['outcome'], 'owner-controls-ready')
+        self.assertEqual(self.status('screenshot')['result']['outcome'], 'original-png-verified')
+        self.assertEqual(len(self.capture_requests), 1)
+
+    def test_stale_foreground_refusal_is_not_observed(self):
+        self.focus_observations = [self.foreign_focus()]
+        self.change_world_during_focus = True
+        with self.assertRaisesRegex(interactive.InteractiveError, 'world|World'):
+            self.execute()
+        result = self.status('initial-handoff')
+        self.assertFalse(result['observed'])
+        self.assertEqual(result['state'], 'uncertain')
+        self.assertNotIn('ownerSceneHandoff', self.state)
+        self.assertEqual(self.capture_requests, [])
+
+    def test_missing_visible_window_is_not_a_confirmed_foreground_refusal(self):
+        self.focus_observations = [{'focused': False, 'requested': False, 'reason': 'no-owned-visible-window'}]
+        with self.assertRaisesRegex(interactive.InteractiveError, 'must have foreground'):
+            self.execute()
+        self.assertFalse(self.status('initial-handoff')['observed'])
+        self.assertNotIn('ownerSceneHandoff', self.state)
+        self.assertEqual(self.capture_requests, [])
 
     def test_handoff_blocks_automation_but_keeps_original_capture_inspect_and_finish(self):
         self.assertEqual(self.execute()['reason'], 'owner-finished')

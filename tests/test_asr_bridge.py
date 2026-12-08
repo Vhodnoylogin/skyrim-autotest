@@ -87,3 +87,17 @@ class ListenerBridgeTests(unittest.TestCase):
         del row['admissionError']
         source.write_text(json.dumps(row) + '\n', encoding='utf-8')
         self.assertEqual(self.forwarder(source).once()['forwarded'], 1)
+
+    def test_closed_owned_route_does_not_advance_final_utterance_cursor(self):
+        self.session_id = 'player-owned'
+        action_session = 'game-owned'
+        executor = dict(self.binding, agentId='executor')
+        self.bus.open_interactive_route(self.session_id, action_session, executor, {
+            'binding': self.binding, 'textSourceId': 'operator.text', 'voiceSourceId': 'operator.voice',
+        }, maximum_seconds=60)
+        bridge = self.forwarder(self.produce())
+        self.bus.close_interactive_route(action_session, executor, self.bus.identity())
+        with self.assertRaisesRegex(asr_bridge.BridgeError, 'cursor retained'):
+            bridge.once()
+        self.assertEqual(json.loads((self.root / 'cursor.json').read_bytes())['cursor'], 0)
+        self.assertIsNone(self.bus.next(self.session_id, self.binding)['command'])

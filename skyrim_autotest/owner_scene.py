@@ -93,10 +93,21 @@ def handoff(backend, action_id, verify_source):
     edition = session.state['configuration'].get('game_edition', 'vr')
     control, neutral = _neutral_input(backend, edition)
     focus = native.focus_owned(world['game'], activate=False)
-    if focus.get('focused') is not True or owned_world(backend) != world:
-        raise ValueError('The original owned game must have foreground for player takeover')
+    if owned_world(backend) != world:
+        raise ValueError('The original owned world changed before player takeover')
     verify_source()
     backend.remaining()
+    foreground = focus.get('foreground', {})
+    foreground_pid = foreground.get('pid')
+    if focus.get('focused') is not True or foreground_pid != world['game']['pid']:
+        if (focus.get('focused') is False and focus.get('requested') is False
+                and focus.get('reason') == 'observe-only'
+                and type(focus.get('targetWindow')) is int and focus['targetWindow'] > 0
+                and type(foreground.get('hwnd')) is int and foreground['hwnd'] > 0
+                and type(foreground_pid) is int and 0 < foreground_pid != world['game']['pid']):
+            return {'outcome': 'owner-focus-required', **world, 'actionId': action_id, 'edition': edition,
+                    'cell': cell, 'executed': False, 'focus': focus}
+        raise ValueError('The original owned game must have foreground for player takeover')
     record = {'outcome': 'owner-controls-ready', **world, 'actionId': action_id, 'edition': edition,
               'controlScope': control, 'automationInputPaused': True, 'scene': scene, 'cell': cell,
               'focus': focus, 'neutralInput': neutral}

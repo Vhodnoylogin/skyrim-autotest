@@ -152,6 +152,22 @@ class RoutedCommandsTests(unittest.TestCase):
             self.complete_action(action)
         self.assertFalse(self.status(source)['observed'])
 
+    def test_new_player_events_refuse_closed_or_expired_routes_without_losing_original_receipt(self):
+        original = self.submit('text.original')
+        self.now = 1060.0
+        with self.assertRaisesRegex(BusError, 'closed or expired'):
+            self.submit('text.at-deadline')
+        self.assertEqual(self.submit('text.original'), {**original, 'duplicate': True})
+
+        self.now = 1010.0
+        self.bus.close_interactive_route(self.actions, self.executor, self.bus.identity())
+        with self.assertRaisesRegex(BusError, 'closed or expired'):
+            self.submit('voice.after-close', kind='asr.final', source='operator.voice')
+        self.assertEqual(self.submit('text.original'), {**original, 'duplicate': True})
+        with self.assertRaisesRegex(BusError, 'different immutable content'):
+            self.submit('text.original', 'Modified event')
+        self.assertEqual(self.bus.status(self.inputs)['commands'], {'received': 1})
+
     def test_agent_can_discover_and_call_route_action_over_stdio(self):
         bridge = StdioBridge(self.bus)
 

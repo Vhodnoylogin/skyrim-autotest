@@ -37,6 +37,9 @@ The runner creates the pair once and closes routing when its hold ends.
    start [ASRBridge](voice-v2.md) with the exact input session and configured
    voice source. It forwards final utterances while the agent is busy. Keep
    transcripts, audio and the channel database in private external storage.
+   Once the owned input route closes or expires, it refuses new events.
+   An identical retry of a previously accepted event still returns its original
+   command ID. A refused new utterance does not advance the forwarding cursor.
 2. The agent claims the input with `next` and records `delivered` using the
    exact command ID and claim. After interpreting it, use `route-action`
    with `sessionId`, `commandId`, `claimId`, `binding` and the following
@@ -166,6 +169,12 @@ refused after handoff for the rest of this hold. The owner's ordinary game input
 is independent from the automation queue. In virtual VR the handoff covers only
 the executor's synthetic axes/buttons. Physical headset and controller takeover
 requires separate device qualification.
+
+If the executor confirms that another window has foreground while the same owned
+scene remains ready, it returns `owner-focus-required` with `executed: false`.
+The agent can send a linked reply asking the owner to focus Skyrim. The hold
+stays open, and a fresh owner command can request handoff after focus changes.
+The executor neither activates the window nor replays the refused request.
 
 For capture, add `capture` to `allowedTools` and set `ownerScene.capture` to an
 exact provider policy.

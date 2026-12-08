@@ -443,6 +443,9 @@ class CommandBus:
                 raise _conflict("Bind a specific agent before accepting commands")
             if expected_json is not None and session["binding"] != expected_json:
                 raise _conflict("Session binding changed before ingress; expectedBinding does not match")
+            route = con.execute("SELECT expires FROM interactive_routes WHERE input_session=?", (sessionId,)).fetchone()
+            if route is not None and (route["expires"] == 0 or route["expires"] <= self.clock()):
+                raise _conflict("Player input route is closed or expired; no new command was accepted")
             row = self._insert_command(con, session, sourceId, sourceEventId, digest, kind, text, priority, metadata_json)
             result = {"command": self._command(row), "duplicate": False, "acknowledged": True}
         return result
