@@ -783,7 +783,13 @@ def vr_startup_summary(state, vfs_refusals=None):
         return None
     proof = admission.get('proof', {}) if isinstance(admission, dict) else {}
     outcome = dispatch.get('outcome') if isinstance(dispatch, dict) else None
-    return {'roomProofRecorded': isinstance(proof, dict) and proof.get('calibrationState') == 201,
+    hardware = state.get('driverBackend') == 'hardware'
+    hardware_summary = {}
+    if hardware:
+        from .vr_hardware import review
+        hardware_summary = review(state)
+    return {'roomProofRecorded': not hardware and isinstance(proof, dict) and proof.get('calibrationState') == 201,
+            **hardware_summary,
             'skseDispatch': outcome if outcome in ('unknown', 'not-sent', 'response-observed', 'operation-readback') else 'not-reserved',
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True,
             **_predispatch_fields(state, dispatch, vfs_refusals)}

@@ -50,6 +50,16 @@ def validate_mo2_loader(text, configuration):
     return {'binary': str(binary), 'workingDirectory': str(cwd), 'arguments': ''}
 
 
+def input_route(configuration, driver_backend=None, input_backend=None):
+    hardware = 'vr_hardware' in configuration
+    default = 'hardware' if hardware else ('file' if target(configuration)['edition'] == 'vr' else 'none')
+    driver = default if driver_backend is None else driver_backend
+    control = ('driver' if driver == 'file' else 'devbench') if input_backend is None else input_backend
+    if hardware != (driver == 'hardware') or (hardware and control != 'devbench'):
+        raise ValueError('Installed hardware selection must match vr_hardware and DevBench input')
+    return driver, control
+
+
 def validate_scenario(configuration, scenario, driver_backend, input_backend):
     edition = target(configuration)['edition']
     if ('vrMoveHold' in configuration.get('interactive_session', {})
@@ -85,6 +95,17 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('vr_grip_fixture_transition requires the VR file driver and an explicit '
                              'New Game mobility probe with physicalGrab:true and a named gameplay cell without a pinned save')
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
+    if driver_backend == 'hardware':
+        from .restart_budget import plan as restart_plan
+        if restart_plan(scenario)['maximum']:
+            raise ValueError('Installed hardware routing requires a cold attempt with no warm restart')
+        if ('controller_start_positions_metres' in configuration
+                or scenario.get('allowBackgroundVR') or scenario.get('activationHandStartupFixture')
+                or scenario.get('kind') == 'vr-hand-probe'
+                or any(s.get('tool') == 'driver' or
+                       (s.get('tool') == 'platform' and s.get('args', {}).get('operation') == 'controller.perform')
+                       for s in steps)):
+            raise ValueError('Synthetic controller fixtures require the legacy virtual VR route')
     from .owned_saves import uses_owned_saves
     if uses_owned_saves(scenario):
         if configuration.get('allow_owned_save_load') is not True:

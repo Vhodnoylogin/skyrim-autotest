@@ -222,13 +222,20 @@ def _refresh_target(state, original, token, reservation, deadline, *, request, n
     return proof, (before.get('capabilities'), after.get('capabilities'))
 
 
-def _authorize_send(session, original, token, reservation, deadline, *, request, native, room_check, profile_check):
+def record_vr_proof(dispatch, scope, proof, observed_at):
+    prefix = 'dispatch' + scope
+    dispatch.update({prefix + 'Proof': proof, prefix + 'ProofSha256': proof['recordSha256'],
+                     prefix + 'ObservedAt': observed_at})
+
+
+def _authorize_send(session, original, token, reservation, deadline, *,
+                    request, native, room_check, profile_check, hardware_check):
     state = session.state
     with session.lock:
         restart, dispatch = _reserved_dispatch(state, reservation)
         if dispatch.get('outcome') != 'unknown' or 'prelaunchTarget' in dispatch:
             raise Refused('Bridge launch authorization already used or closed; never replay')
-    proof, vfs, vfs_refusal, room, profile, reason = None, None, None, None, None, None
+    proof = vfs = vfs_refusal = room = hardware = profile = reason = None
     gate = 'ownership'
     try:
         if state.get('phase', '').startswith('stop-and-restore'):
@@ -254,6 +261,13 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
                 raise Refused('Managed Root Builder copied profile verification is unavailable before SKSE')
             profile_check()
             profile = managed_profile_archive.dispatch_receipt(state, proof)
+        if hardware_check is not None or state.get('driverBackend') == 'hardware':
+            from .vr_hardware import require_proof
+            gate = 'steamvr-hardware'
+            if (state.get('driverBackend') != 'hardware' or hardware_check is None
+                    or room_check is not None or restart):
+                raise Refused('Installed hardware launch requires a fresh cold-runtime scene and driver fence')
+            hardware = require_proof(state, hardware_check())
     except TRANSPORT_ERRORS as error:
         if gate == 'bridge-vfs' and isinstance(error, launch_vfs.VfsRefused):
             vfs_refusal = error.proof
@@ -282,8 +296,9 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
         if profile is not None:
             dispatch['prelaunchManagedProfile'] = profile
         if room is not None:
-            dispatch.update(dispatchRoomProof=room, dispatchRoomProofSha256=room['recordSha256'],
-                            dispatchRoomObservedAt=time.time())
+            record_vr_proof(dispatch, 'Room', room, time.time())
+        if hardware is not None:
+            record_vr_proof(dispatch, 'Hardware', hardware, time.time())
         _save_dispatch(session, restart, dispatch)
     if proof is not None:
         session.log('skse-predispatch-bridge-verified', **proof)
@@ -300,10 +315,10 @@ def _authorize_send(session, original, token, reservation, deadline, *, request,
 
 
 def send_once(session, send, timeout, token, reservation, deadline, *, bridge, request, native,
-              room_check=None, profile_check=None):
+              room_check=None, profile_check=None, hardware_check=None):
     """Call the launch transport once and reconcile uncertain replies with GET only."""
     dispatch = _authorize_send(session, bridge, token, reservation, deadline, request=request, native=native,
-                               room_check=room_check, profile_check=profile_check)
+                               room_check=room_check, profile_check=profile_check, hardware_check=hardware_check)
     state = session.state
     with session.lock:
         restart, current = _reserved_dispatch(state, reservation)

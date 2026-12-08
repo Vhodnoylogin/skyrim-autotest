@@ -89,15 +89,17 @@ def root_builder_files(configuration, source, edition, *, require_idle=True):
         original = data / 'Backup/openvr_api.dll'
         if not original.is_file() or original.stat().st_size >= 2000000:
             raise Blocked('Explicit Root Builder needs its pinned game/version stock OpenVR backup')
-    elif edition == 'vr':
+    elif edition == 'vr' and 'vr_hardware' not in configuration:
         originals = [path for path in (mo2 / 'plugins/data/RootBuilder').rglob('openvr_api.dll')
                      if path.parent.name == 'Backup' and path.stat().st_size < 2000000]
         if len(originals) != 1:
             raise Blocked('Need exactly one verified stock openvr_api.dll in Root Builder backup')
         original = originals[0]
         data = original.parent.parent
-    elif (configuration.get('root_builder_passive') or (mo2 / 'plugins/data/RootBuilder').exists()
-          or (mo2 / 'plugins/rootbuilder').exists() or any((mod / 'Root').is_dir() for mod in Path(configuration['mods']).iterdir())):
+    elif edition == 'se' and (
+            configuration.get('root_builder_passive') or (mo2 / 'plugins/data/RootBuilder').exists()
+            or (mo2 / 'plugins/rootbuilder').exists()
+            or any((mod / 'Root').is_dir() for mod in Path(configuration['mods']).iterdir())):
         if not configuration.get('root_builder_passive'):
             raise Blocked('SE Root Builder integration is not qualified; no Root Builder files will be modified')
         from . import root_builder_passive

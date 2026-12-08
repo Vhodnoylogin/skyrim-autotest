@@ -110,3 +110,40 @@ under the original deadline. Confirmed absence discards the pending plan and
 starts custody discovery again. The journal records the absence separately
 from exit evidence. A reused PID or a process already under custody still
 requires its original identity and exit proof.
+
+## Installed hardware route
+
+An owned hardware test uses the installed SteamVR driver and the existing
+SteamVR configuration. Set `vr_hardware` alongside `vr_process_custody` in
+the frozen VR runner config. Set `driver` to the provider directory name
+for that stand. Pin the lowercase SHA-256 of the three installed files.
+
+| Field | File |
+| --- | --- |
+| `driverSha256` | `SteamVR/drivers/<driver>/bin/win64/driver_<driver>.dll` |
+| `runtimeApiSha256` | `SteamVR/bin/win64/openvr_api.dll` |
+| `openvrApiSha256` | `SkyrimVR/openvr_api.dll` |
+
+`config-check --scenario`, standalone preflight, and Polygon's ordinary
+worker use the same configuration. Use a normal `steps` scenario, an
+explicit `startMode: "new-game"` or a pinned save, and a typed world read.
+Use the existing virtual full-cycle fixture for the legacy qualification.
+The `file`, `devkit`, and `none` routes retain their existing meanings.
+
+Start with SteamVR closed. Room calibration must already be set up. The
+executor waits for owned SteamVR producers, the mapped driver, an idle
+scene, a connected HMD and calibrated Chaperone before one registered SKSE
+launch. Skyrim must load the pinned OpenVR API, and SteamVR must report
+the exact owned Skyrim process as the scene. This route leaves installed
+driver and routing files in place during preparation, saves the SteamVR
+settings preimage for recovery, and blocks synthetic tracked-set commands.
+An in-game calibration prompt may still require a separate assisted session.
+
+The report distinguishes driver and game OpenVR admission from physical
+control evidence. The driver mapping and connected HMD are separate reads.
+Physical controller qualification additionally requires device correlation
+and an actual input effect in the same owned world. At shutdown, a foreign
+scene prevents quitting SteamVR. The executor retains any definite
+pre-close refusal and can recheck it under normal recovery.
+
+Background observations use the [pinned OpenVR 1.26.7 definitions](https://github.com/ValveSoftware/openvr/tree/v1.26.7/headers).

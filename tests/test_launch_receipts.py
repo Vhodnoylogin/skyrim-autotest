@@ -148,6 +148,43 @@ class BridgeReceiptTests(unittest.TestCase):
             self.send_once(send)
         self.assertEqual(previous, {'ordinal': 1})
 
+    def test_installed_hardware_requires_last_cold_scene_gate_before_post(self):
+        state = self.session.state
+        state['configuration']['game_edition'] = 'vr'
+        state['driverBackend'] = 'hardware'
+        state['vrSkseDispatch'] = state.pop('seSkseDispatch')
+        self.bridge['ping']['game'] = 'SkyrimVR'
+        send = Mock()
+        with self.assertRaisesRegex(receipts.Refused, 'fresh cold-runtime scene'):
+            self.send_once(send)
+        self.assertEqual(state['vrSkseDispatch']['predispatchRefusal'], 'steamvr-hardware')
+        self.assertEqual(state['vrSkseDispatch']['outcome'], 'not-sent')
+        send.assert_not_called()
+
+    def test_installed_hardware_keeps_last_scene_proof_and_posts_once(self):
+        state = self.session.state
+        state['configuration']['game_edition'] = 'vr'
+        state['driverBackend'] = 'hardware'
+        state['vrSkseDispatch'] = state.pop('seSkseDispatch')
+        self.bridge['ping']['game'] = 'SkyrimVR'
+        proof = {'recordSha256': 'a' * 64}
+
+        def report(timeout):
+            self.assertEqual(state['vrSkseDispatch']['dispatchHardwareProof'], proof)
+            self.assertEqual(state['vrSkseDispatch']['dispatchHardwareProofSha256'], proof['recordSha256'])
+            self.assertNotIn('dispatchRoomProof', state['vrSkseDispatch'])
+            return self.result
+
+        send, hardware_check = Mock(side_effect=report), Mock(return_value=proof)
+        with patch('skyrim_autotest.vr_hardware.require_proof', return_value=proof) as require:
+            result = receipts.send_once(self.session, send, 30., 'test-token', self.reservation, 103.,
+                                        bridge=self.bridge, request=self.get, native=self.native,
+                                        hardware_check=hardware_check)
+            require.assert_called_once_with(state, proof)
+        hardware_check.assert_called_once_with()
+        send.assert_called_once()
+        self.assertEqual(result, (self.result, 'response-observed'))
+
     def test_direct_reply_is_left_for_the_existing_lineage_validation(self):
         send = Mock(return_value=self.result)
         self.assertEqual(self.send_once(send), (self.result, 'response-observed'))

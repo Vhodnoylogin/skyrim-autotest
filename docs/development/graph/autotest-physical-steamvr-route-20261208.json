@@ -1,0 +1,46 @@
+{
+  "base": "0812dd9037331dd8bcabe89ac6d5bafa8be9f827",
+  "features": [
+    "skyrim-autotest-owned-mo2-startup"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-owned-mo2-startup",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-physical-steamvr-route-20261208",
+  "implementationPaths": [
+    "docs/vr-startup.md",
+    "skyrim_autotest/cli.py",
+    "skyrim_autotest/config.py",
+    "skyrim_autotest/editions.py",
+    "skyrim_autotest/launch_receipts.py",
+    "skyrim_autotest/profile_inputs.py",
+    "skyrim_autotest/raw_openvr.py",
+    "skyrim_autotest/run_review.py",
+    "skyrim_autotest/runner.py",
+    "skyrim_autotest/vr_hardware.py",
+    "skyrim_autotest/vr_startup.py",
+    "tests/test_launch_receipts.py",
+    "tests/test_vr_hardware.py"
+  ],
+  "obligations": [
+    "autotest-physical-steamvr-route-20261208-admission"
+  ],
+  "planSha256": "5818da7c25e7a848a4e30b54c68241b488a0777c1610b7866df79a37f8ab8959",
+  "product": "skyrim-autotest",
+  "proofSha256": "c7c09eb4c6d79c4b228cb8e798e574e2a23cfb343f5278f55136eff9ca5622b5",
+  "requirements": [
+    "autotest-isolated-lifecycle"
+  ],
+  "version": 1
+}

@@ -329,7 +329,7 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
         if caps.get('profileSelect') != 'nativeQt':
             raise Blocked('Reusable profiles require native Bridge profile selection')
     vrpaths = runtime = config = vive_profile = None
-    vr_custody = vr_startup_info = None
+    vr_custody = vr_startup_info = hw_route = None
     root_contract, passive_contract, original, rbdata = profile_inputs.root_builder_files(configuration, source, selected['edition'])
     if vr:
         from . import vr_startup
@@ -341,9 +341,17 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
                 vr_custody, vr_startup_info = vr_startup.preflight(P.value['vr_process_custody'], runtime, paths)
             except (RuntimeError, OSError, ValueError) as error:
                 raise Blocked('SteamVR preflight: ' + str(error), admission_code='steamvr') from error
-        vive_profile = runtime / 'drivers/htc/resources/input/vive_controller_profile.json'
-        if not vive_profile.is_file():
-            raise Blocked('The adapter requires the installed SteamVR Vive input profile', admission_code='steamvr')
+        if 'vr_hardware' in configuration:
+            from .vr_hardware import configured_route
+            try:
+                hw_route = configured_route(configuration, vrpaths)
+            except (OSError, ValueError) as error:
+                raise Blocked('Installed hardware SteamVR preflight: ' + str(error),
+                              admission_code='steamvr') from error
+        else:
+            vive_profile = runtime / 'drivers/htc/resources/input/vive_controller_profile.json'
+            if not vive_profile.is_file():
+                raise Blocked('The adapter requires the installed SteamVR Vive input profile', admission_code='steamvr')
     composition = P.value.get('copied_profile_mods')
     documents = profile_inputs.order_documents(source, require_all=qualification or composition is not None)
     enabled, required, effective = profile_inputs.selected_mods(configuration, documents['modlist.txt'])
@@ -371,6 +379,7 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
             'steamClientRestart': steam_client,
             'runtime': str(runtime) if runtime else None, 'settings': str(config) if config else None,
             'vrProcessCustody': vr_custody, 'vrStartup': vr_startup_info,
+            **({'vrHardware': hw_route} if hw_route is not None else {}),
             'viveInputProfile': str(vive_profile) if vive_profile else None, 'viveInputProfileHash': sha(vive_profile) if vive_profile else None,
             'idleMO2': native.identity(idle_mo2[0]['pid']) if idle_mo2 else None,
             'vrpaths': str(vrpaths) if vrpaths else None, 'stockOpenVR': str(original) if original else None, 'stockOpenVRHash': sha(original) if original else None,
@@ -848,6 +857,10 @@ class Session:
             raise Blocked('Executor heartbeat failed; refusing further test actions')
         if self.state.get('postStepsActive') and changes_reference_world(name, args):
             self.invalidate_probe_reference('potential world-changing request: ' + name)
+        if (self.state.get('driverBackend') == 'hardware' and name == 'input'
+                and args.get('device') == 'vrTrackedSet'
+                and args.get('action', 'status') not in ('capabilities', 'status', 'observe', 'observeProvenance', 'reachStatus')):
+            raise Blocked('Installed hardware routing permits only read-only tracked-set observations')
         if name == 'driver':
             if self.state.get('configuration', {}).get('game_edition', 'vr') == 'se':
                 raise Blocked('VR driver commands are unavailable in a Skyrim SE attempt')
@@ -976,8 +989,13 @@ class Session:
         from . import profile_inputs
         from .editions import target
         vr = target(P.snapshot())['edition'] == 'vr'
+        hardware = vr and self.state['driverBackend'] == 'hardware'
+        if hardware:
+            from .vr_hardware import recheck_route
+            recheck_route(self.state, before_setup=True)
         manifest = verified_driver_build() if vr and self.state['driverBackend'] == 'file' else None
-        driver_archive = stock_driver_archive(download='qualificationDriverArchiveSha256' not in self.state) if vr else None
+        driver_archive = (stock_driver_archive(download='qualificationDriverArchiveSha256' not in self.state)
+                          if vr and not hardware else None)
         self.phase('snapshot', 180)
         info = self.state['preflight']
         source_profile = P.profiles / info['profile']
@@ -1166,6 +1184,10 @@ class Session:
         if not vr:
             self.log('configured', gameEdition='se', profile=profile_name, vrResourcesTouched=False)
             return
+        if hardware:
+            route = recheck_route(self.state, before_setup=True)
+            self.log('vr-hardware-configured', route=route, profile=profile_name)
+            return
         runtime = Path(info['runtime'])
         driver = runtime / 'drivers/null'
         # Disable autobuild's redirect case: registered SKSE is already game-root based.
@@ -1334,7 +1356,11 @@ class Session:
         if vr:
             self.phase('start-steamvr', 90)
             try:
-                startup = vr_startup.Admission(self, native)
+                if self.state.get('driverBackend') == 'hardware':
+                    from .vr_hardware import Admission
+                    startup = Admission(self, native)
+                else:
+                    startup = vr_startup.Admission(self, native)
                 self.spawn([str(Path(self.state['preflight']['runtime']) / 'bin/win64/vrstartup.exe')], 'vr')
                 startup.ready()
             except (RuntimeError, OSError, ValueError) as error:
@@ -1361,8 +1387,11 @@ class Session:
             try:
                 return launch_receipts.send_once(self, send, timeout, token, correlation, deadline,
                                                  bridge=bridge, request=request, native=native,
-                                                 room_check=startup.confirm_dispatch_room if startup else None,
-                                                 profile_check=profile_check)
+                                                 room_check=(startup.confirm_dispatch_room if startup and
+                                                             self.state.get('driverBackend') != 'hardware' else None),
+                                                 profile_check=profile_check,
+                                                 **({'hardware_check': startup.confirm_dispatch}
+                                                    if startup and self.state.get('driverBackend') == 'hardware' else {}))
             except launch_lineage.Refused as error:
                 raise Blocked('Skyrim SKSE dispatch: ' + str(error)) from error
 
@@ -1423,6 +1452,8 @@ class Session:
                     except Exception as error:
                         focus = {'available': False, 'error': str(error)}
                     self.log('se-startup-focus-observed', observation=focus)
+                if vr and self.state.get('driverBackend') == 'hardware':
+                    startup.confirm_game(accepted['game'], time.monotonic() + 15)
                 self.complete_startup_admission(selected)
                 if self.state.get('configuration', {}).get('crash_capture'):
                     from .crash_capture import start as start_crash_capture
@@ -1641,7 +1672,11 @@ class Session:
             self.guard_shutdown()
             if role == 'vr' and self.state.get('configuration', {}).get('vr_process_custody'):
                 from . import vr_process_custody
-                vr_process_custody.shutdown(self, native, time)
+                process_api = native
+                if self.state.get('driverBackend') == 'hardware':
+                    from .vr_hardware import CloseGuard
+                    process_api = CloseGuard(self, native)
+                vr_process_custody.shutdown(self, process_api, time)
                 continue
             owned = [p['identity'] for p in self.state['owned'] if p['role'] == role and native.alive(p['identity'])]
             for ident in owned:
@@ -1896,6 +1931,7 @@ class Session:
         result.update((key, self.state[key]) for key in (
             'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
+            'vrHardwareGameOpenVR',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
             'seInventoryActions', 'vrDriverQualification', 'vrMotionAttempts', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
@@ -2304,10 +2340,9 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             if not file.is_file() or sha(file) != fixture[ext + 'Sha256']:
                 raise Blocked('Missing or changed authorized fixture: ' + str(file))
     admission.stage = 'edition_and_backend'
-    from .editions import target, validate_initial_world, validate_scenario
+    from .editions import input_route, target, validate_initial_world, validate_scenario
     selected = target(P.snapshot())
-    driver_backend = driver_backend or ('file' if selected['edition'] == 'vr' else 'none')
-    input_backend = input_backend or ('driver' if driver_backend == 'file' else 'devbench')
+    driver_backend, input_backend = input_route(P.snapshot(), driver_backend, input_backend)
     validate_scenario(P.snapshot(), scenario, driver_backend, input_backend)
     validate_initial_world(scenario)
     photography_config = P.value.get('photography', {})
@@ -2558,8 +2593,8 @@ def main(argv=None):
             item.add_argument('--scenario', type=Path, required=True)
             item.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
             item.add_argument('--fault', choices=['after-setup', 'after-ready', 'while-held'])
-            item.add_argument('--driver-backend', choices=['file', 'devkit', 'none'])
-            item.add_argument('--input-backend', choices=['driver', 'devbench'], help='Compare injection with the same staged driver; default is physical driver control')
+            item.add_argument('--driver-backend', choices=['file', 'devkit', 'none', 'hardware'])
+            item.add_argument('--input-backend', choices=['driver', 'devbench'], help='Compare injection with the same staged driver; default for legacy VR is the virtual file driver')
         item.add_argument('--restart-idle-mo2', action='store_true', help='Gracefully restart an idle MO2 and reopen it with its original settings after the test')
     subs.add_parser('recover')
     subs.add_parser('status')

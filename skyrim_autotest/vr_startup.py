@@ -1,4 +1,4 @@
-"""Admit SKSE only after the owned SteamVR Room Setup scene has connected."""
+"""Bound startup and one-shot dispatch for the owned SteamVR runtime."""
 import copy
 import json
 import math
@@ -51,6 +51,9 @@ def require_configuration(configuration, preflight_info=None):
 
 
 class Admission:
+    scope = 'Room'
+    pending_context = 'SteamVR Room Setup'
+
     def __init__(self, session, native, clock=time):
         info = session.state['preflight']
         self.session, self.native, self.clock = session, native, clock
@@ -59,10 +62,13 @@ class Admission:
         self.armed = clock.time()
         self.deadline = clock.monotonic() + (self.wall_deadline - self.armed)
         self.remaining()
-        self.monitor = LogTail(info['vrStartup']['monitorLog'])
-        self.server = LogTail(info['vrStartup']['serverLog'])
         self.identities = None
         self.pending_observation = None
+        self._arm(info)
+
+    def _arm(self, info):
+        self.monitor = LogTail(info['vrStartup']['monitorLog'])
+        self.server = LogTail(info['vrStartup']['serverLog'])
 
     def remaining(self):
         left = min(self.deadline - self.clock.monotonic(), self.wall_deadline - self.clock.time())
@@ -146,7 +152,7 @@ class Admission:
                 return proof
             if self.pending_observation != last_state:
                 last_state = self.pending_observation
-                self.session.log('vr-room-startup-pending', observation=last_state)
+                self.session.log('vr-' + self.scope.lower() + '-startup-pending', observation=last_state)
             self.clock.sleep(min(.1, self.remaining()))
 
     def ready(self):
@@ -154,12 +160,15 @@ class Admission:
         self.session.state['vrStartupAdmission'] = {'proof': proof, 'armedAt': self.armed,
                                                      'originalDeadline': self.wall_deadline}
         self.session.save()
-        self.session.log('vr-room-startup-admitted', proof=proof, gameplayReady=False)
+        self.session.log('vr-' + self.scope.lower() + '-startup-admitted', proof=proof, gameplayReady=False)
 
     def confirm_dispatch_room(self):
+        return self.confirm_dispatch()
+
+    def confirm_dispatch(self):
         proof = self.sample()
         if proof is None:
-            raise Refused('SteamVR Room Setup became unavailable before registered SKSE dispatch')
+            raise Refused(self.pending_context + ' became unavailable before registered SKSE dispatch')
         return proof
 
     def dispatch(self, send, game_directory, *, correlation=None, verify_payload=None):
@@ -172,7 +181,9 @@ class Admission:
         if verify_payload is not None:
             verify_payload()
         at = self.clock.time()
-        intent = {'at': at, 'outcome': 'unknown', 'roomProofSha256': proof['recordSha256']}
+        hardware = state.get('driverBackend') == 'hardware'
+        scope = 'Hardware' if hardware else 'Room'
+        intent = {'at': at, 'outcome': 'unknown', scope.lower() + 'ProofSha256': proof['recordSha256']}
         if correlation is not None:
             intent['correlation'] = correlation
             intent['prelaunchTargetRequired'] = True
@@ -183,8 +194,7 @@ class Admission:
         self.session.save()
         try:
             proof = self.wait()
-            intent.update(dispatchRoomProof=copy.deepcopy(proof), dispatchRoomProofSha256=proof['recordSha256'],
-                          dispatchRoomObservedAt=self.clock.time())
+            launch_receipts.record_vr_proof(intent, scope, copy.deepcopy(proof), self.clock.time())
             self.session.save()
             timeout = min(30, self.remaining())
         except (OSError, RuntimeError, ValueError) as error:
@@ -194,7 +204,7 @@ class Admission:
         try:
             response = send(timeout)
         except launch_receipts.DispatchNotSent as error:
-            intent.update(outcome='not-sent', reason=str(error), predispatchRefusal='steamvr-room')
+            intent.update(outcome='not-sent', reason=str(error), predispatchRefusal='steamvr-hardware' if hardware else 'steamvr-room')
             self.session.save()
             raise Refused(str(error)) from error
         # Ambiguous transport errors leave the durable intent unknown.

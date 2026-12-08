@@ -140,13 +140,15 @@ def main(argv=None):
                 scenario_bytes = options.scenario.read_bytes()
                 scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
                 from .scenarios import validate
-                from .editions import target, validate_initial_world, validate_scenario
+                from .editions import input_route, validate_initial_world, validate_scenario
                 from .restart_budget import plan
                 from .test_extension import describe_plan, prepare as prepare_extensions
                 validate(scenario)
-                edition = target(value)['edition']
-                se_fixture_budget = validate_scenario(value, scenario, 'none' if edition == 'se' else 'file',
-                                                      'devbench' if edition == 'se' else 'driver')
+                driver, control = input_route(value)
+                se_fixture_budget = validate_scenario(value, scenario, driver, control)
+                if driver == 'hardware':
+                    from .vr_hardware import configured_route
+                    result['vrHardware'] = configured_route(value, value['openvr_paths'])
                 validate_initial_world(scenario)
                 result.update(scenarioValid=True, reservedRestarts=plan(scenario)['maximum'])
                 if se_fixture_budget is not None:
