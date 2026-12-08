@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "cell": "QASmoke",
+  "steps": [
+    {
+      "name": "world loaded (tool selftest only)",
+      "tool": "inspect",
+      "args": {
+        "kind": "scene"
+      },
+      "assert": [
+        {
+          "path": "playerLoaded",
+          "equals": true
+        },
+        {
+          "path": "cell.editorId",
+          "equals": "QASmoke"
+        }
+      ]
+    }
+  ]
+}

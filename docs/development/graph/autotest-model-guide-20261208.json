@@ -1,0 +1,39 @@
+{
+  "base": "e6d7789c8257b8d9ba725dac2df9875f7bffb7a5",
+  "features": [
+    "skyrim-autotest-owned-mo2-startup"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-owned-mo2-startup",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-model-guide-20261208",
+  "implementationPaths": [
+    "docs/standalone.md",
+    "skyrim_autotest/AI_AGENTS.md",
+    "skyrim_autotest/cli.py",
+    "skyrim_autotest/examples/se-world-smoke.json",
+    "skyrim_autotest/model_guide.py",
+    "tests/test_model_guide.py"
+  ],
+  "obligations": [
+    "autotest-model-guide-20261208-admission"
+  ],
+  "planSha256": "74a2fbe19583c2fa74480c3f3cb73538ea4ce74ee461fa89db56f570647e9a37",
+  "product": "skyrim-autotest",
+  "proofSha256": "5a54dfca59353bf282d0f8e6c39796f6aa9aa9e52dc63e02ccbecf6abae8b293",
+  "requirements": [
+    "autotest-isolated-lifecycle"
+  ],
+  "version": 1
+}

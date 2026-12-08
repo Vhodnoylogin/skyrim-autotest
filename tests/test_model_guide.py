@@ -1,0 +1,83 @@
+"""Exercise the public offline model guide using the normal command parser."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from skyrim_autotest import cli, component_selection, scenarios
+
+
+class ModelGuideTests(unittest.TestCase):
+    def invoke(self, *args, roles=None):
+        stdout = io.StringIO()
+        with (patch.object(component_selection, 'selected', return_value=roles),
+              patch.object(cli, 'load', side_effect=AssertionError('guide read external configuration')),
+              redirect_stdout(stdout)):
+            code = cli.main(list(args))
+        return code, stdout.getvalue()
+
+    def read_guide(self, *args, roles=None):
+        code, result = self.invoke('guide', '--json', *args, roles=roles)
+        self.assertEqual(code, 0, result)
+        return json.loads(result)
+
+    def test_se_only_guide_lists_actual_interface(self):
+        guide = self.read_guide(roles=('se',))
+        self.assertEqual(guide['contract'], 'skyrim-autotest-guide/1')
+        self.assertEqual(guide['scope'], 'installed-interface')
+        self.assertEqual(guide['edition'], 'se')
+        self.assertEqual(guide['installedComponents'], ['common', 'se'])
+        self.assertIn('run', guide['commands'])
+        self.assertNotIn('owner-text', guide['commands'])
+        self.assertNotIn('prepare-vr', guide['commands'])
+        self.assertNotIn('controller.perform', guide['platform']['writeOperations'])
+        self.assertIn('inventory-open', guide['platform']['seGameplayActions'])
+        names = {row['file'] for row in guide['examples']}
+        self.assertIn('se-world-smoke.json', names)
+        self.assertNotIn('startup.json', names)
+
+    def test_vr_semi_test_guide_lists_inventory_route(self):
+        guide = self.read_guide(roles=('vr', 'semi-test'))
+        self.assertEqual(guide['installedComponents'], ['common', 'vr', 'semi-test'])
+        self.assertIn('owner-text', guide['commands'])
+        self.assertIn('prepare-vr', guide['commands'])
+        self.assertIn('touch-vive-tween-inventory', guide['platform']['controllerActions'])
+        names = {row['file'] for row in guide['examples']}
+        self.assertIn('vr-vive-inventory-menu.scenario.json', names)
+        self.assertNotIn('se-world-smoke.json', names)
+        self.assertNotIn('vr-hand-probe.json', names)
+        self.assertNotIn('test-extension-load-order.manifest.json', names)
+
+    def test_export_returns_real_source_valid_scenario(self):
+        value = self.read_guide('--edition', 'vr', '--example', 'vr-vive-inventory-menu.scenario.json')
+        scenarios.validate(value)
+        actions = {step['args']['request'].get('action') for step in value['steps']}
+        self.assertIn('accept-vive-tween-inventory', actions)
+        observed = {rule['path'] for step in value['steps'] for rule in step['assert']}
+        self.assertIn('tweenInventory.beforeFrame', observed)
+
+    def test_export_refuses_paths_missing_components_and_other_edition(self):
+        for edition, name in (('vr', 'startup.json'), ('se', '../se-world-smoke.json'),
+                              ('se', 'vr-vive-inventory-menu.scenario.json')):
+            with self.subTest(edition=edition, name=name):
+                code, output = self.invoke('guide', '--json', '--edition', edition, '--example', name, roles=('se',))
+                self.assertEqual(code, 2)
+                self.assertEqual(json.loads(output)['result'], 'blocked')
+
+    def test_plain_guide_and_se_init_preserve_existing_content(self):
+        code, result = self.invoke('guide', roles=('se',))
+        self.assertEqual(code, 0)
+        self.assertIn('Skyrim Autotest', result)
+        with tempfile.TemporaryDirectory() as temp:
+            code, result = self.invoke('init', '--edition', 'se', '--directory', temp, roles=('se',))
+            self.assertEqual(code, 0, result)
+            smoke = json.loads((Path(temp) / 'se-world-smoke.json').read_bytes())
+        self.assertEqual(smoke, self.read_guide('--example', 'se-world-smoke.json', roles=('se',)))
+
+
+if __name__ == '__main__':
+    unittest.main()

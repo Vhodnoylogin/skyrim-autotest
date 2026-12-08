@@ -50,9 +50,22 @@ Set `fixture_dir` when the scenario loads an external save pair.
 ## Run manually or give these commands to a model
 
 Provide the model with local terminal access, the selected profile, the
-external configuration and the behavior to check. Use the same commands when
-operating the tool yourself. These examples assume that the operator has
-authorized the local run and finished the configuration above.
+external configuration and the behavior to check. The JSON guide lists the
+selected edition's installed commands, platform operation names and bundled
+scenarios with source-valid syntax. Fetch a scenario by its listed file name.
+
+```powershell
+python C:/Tools/SkyrimAutotest/run.py guide --json --edition se
+python C:/Tools/SkyrimAutotest/run.py guide --json --edition se --example se-world-smoke.json |
+    Set-Content -Encoding UTF8 -Path C:/Autotest/se/se-world-smoke.json
+```
+
+Each example is emitted as a scenario document. Its assertions identify the
+result paths used by that scenario. The JSON guide describes the installed
+interface. Check the selected configuration, providers and profile before
+running. Use the same commands when operating the tool yourself. These
+examples assume that the operator has authorized the local run and finished
+the configuration above.
 
 ```powershell
 python C:/Tools/SkyrimAutotest/run.py --config C:/Autotest/se/config.json config-check --scenario C:/Autotest/se/se-world-smoke.json

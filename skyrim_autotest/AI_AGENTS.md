@@ -8,6 +8,11 @@ and closes the owned session. Use `run --json` for one terminal result on
 stdout and progress on stderr. Read the returned run directory for details.
 The optional semi-test pack adds an in-session human-input channel.
 
+Use `guide --json --edition se` or `guide --json --edition vr` to discover
+the installed interface. Add `--example <listed file>` to export a scenario
+with concrete requests and result paths, then use `config-check` with the
+intended external configuration.
+
 For explicit VR Root Builder support read docs/root-builder.md. Pin the audited
 copy package, existing game/version cache and unique SKSEVR source bundle; use
 only cold-owned MO2. Never copy the loader manually to bypass preflight, change

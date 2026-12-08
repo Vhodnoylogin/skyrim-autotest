@@ -14,6 +14,46 @@ PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "prepare-vr", "config-che
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
                         "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
                         "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft")
+_SEMI_TEST_COMMANDS = {
+    'asr-bridge', 'channel', 'attach-interactive', 'finish-interactive', 'owner-text',
+    'owner-speech', 'verify-owner-capture',
+}
+_VR_COMMANDS = {'prepare-vr', 'build-driver'}
+
+
+def _guide_parser():
+    parser = argparse.ArgumentParser(prog='skyrim-autotest guide',
+                                     description='Print the model guide or export the installed scenario interface.')
+    parser.add_argument('--json', action='store_true', help='Print the offline JSON guide')
+    parser.add_argument('--edition', choices=component_selection.EDITIONS, help='Choose an installed edition')
+    parser.add_argument('--example', help='Export a named bundled scenario as JSON')
+    return parser
+
+
+def _guide(argv, configuration):
+    options = _guide_parser().parse_args(argv)
+    if not options.json:
+        if options.edition or options.example is not None:
+            raise ConfigurationError('guide --edition and --example require --json')
+        from importlib.resources import files
+        print(files("skyrim_autotest").joinpath("AI_AGENTS.md").read_text(encoding="utf-8"))
+        return 0
+    if configuration is not None:
+        raise ConfigurationError('The JSON guide does not use --config')
+    from . import model_guide
+    components = component_selection.selected() or component_selection.OPTIONAL
+    edition = options.edition or ('vr' if 'vr' in components else 'se')
+    if edition not in components:
+        raise ConfigurationError('Missing installed Skyrim Autotest component: ' + edition)
+    if options.example is None:
+        commands = [name for name in PUBLIC_COMMANDS
+                    if ('semi-test' in components or name not in _SEMI_TEST_COMMANDS)
+                    and (edition == 'vr' or name not in _VR_COMMANDS)]
+        result = model_guide.catalogue(edition, components, commands)
+    else:
+        result = model_guide.example(edition, options.example)
+    print(json.dumps(result, indent=2))
+    return 0
 
 
 def _vr_preparation_parser():
@@ -39,13 +79,15 @@ def main(argv=None):
         if args.command == "prepare-vr":
             _vr_preparation_parser().print_help()
             return 0
+        if args.command == "guide":
+            _guide_parser().print_help()
+            return 0
         parser.print_help()
         return 0
     if args.command is None:
         parser.error("a command is required")
     try:
-        if args.command in ('asr-bridge', 'channel', 'attach-interactive', 'finish-interactive', 'owner-text',
-                            'owner-speech', 'verify-owner-capture'):
+        if args.command in _SEMI_TEST_COMMANDS:
             component_selection.require('semi-test')
         if args.command == 'asr-bridge':
             from .asr_bridge import main as bridge_main
@@ -117,9 +159,7 @@ def main(argv=None):
             print(json.dumps(comparison, indent=2))
             return 0 if comparison['status'] == 'verified' else 2
         if args.command == "guide":
-            from importlib.resources import files
-            print(files("skyrim_autotest").joinpath("AI_AGENTS.md").read_text(encoding="utf-8"))
-            return 0
+            return _guide(rest, args.config)
         if args.command == "init":
             sub = argparse.ArgumentParser(prog="skyrim-autotest init")
             sub.add_argument("--directory", type=Path)
@@ -146,13 +186,6 @@ def main(argv=None):
                     continue
                 with (directory / file.name).open("xb") as stream:
                     stream.write(file.read_bytes())
-            if options.edition == 'se':
-                with (directory / 'se-world-smoke.json').open('x', encoding='utf-8') as stream:
-                    json.dump({'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [
-                        {'name': 'world loaded (tool selftest only)', 'tool': 'inspect',
-                         'args': {'kind': 'scene'}, 'assert': [
-                             {'path': 'playerLoaded', 'equals': True},
-                             {'path': 'cell.editorId', 'equals': 'QASmoke'}]}]}, stream, indent=2)
             instruction = "Replace the local paths. Supply a hash-pinned save fixture when the scenario requires one."
             if options.edition == 'vr':
                 instruction += " Generate the SteamVR configuration fragment with prepare-vr."
