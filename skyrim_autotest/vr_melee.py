@@ -37,9 +37,11 @@ def validate(operation, request):
         return False
     if (operation != 'controller.perform'
             or set(request) != {'action', 'hand', 'slot', 'formId', 'actorTag', 'offsetMetres', 'durationMs'}
-            or request['slot'] not in ('left', 'right') or not vr_inventory.form_id(request['formId'])
+            or not vr_inventory.form_id(request['formId'])
             or not isinstance(request['actorTag'], str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', request['actorTag'])):
         raise ValueError('Virtual Vive swing requires an exact equipped weapon, slot and disposable fixture tag')
+    if request['slot'] != 'right':
+        raise ValueError('Virtual Vive swing requires the logical primary slot (right)')
     return vr_hand_motion.validate(operation, _motion(request))
 
 

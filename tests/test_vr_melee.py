@@ -4,11 +4,12 @@ import copy
 import hashlib
 import json
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 import test_vr_hand_world as hand_fixture
-from skyrim_autotest import editions, inspect_dependencies, inspect_extension, owned_saves, runner, scenarios, test_extension
+from skyrim_autotest import editions, inspect_dependencies, inspect_extension, owned_saves, platform, runner, scenarios, test_extension
 from skyrim_autotest.restart_budget import digest
 
 
@@ -108,8 +109,9 @@ class VrMeleeTests(unittest.TestCase):
             if args == {'kind': 'player'}:
                 state = 'sheathed' if self.mode == 'sheathed' else 'drawn'
                 equipped = BASE if self.mode == 'wrong-weapon' else WEAPON
-                return {'playerLoaded': True, 'equipped': {'left': None, 'right': {'formId': equipped,
-                        'formType': 'WEAP'}, 'ammo': None}, 'hands': {'weaponState': state,
+                slots = {'left': None, 'right': None, 'ammo': None}
+                slots['left' if self.mode == 'off-hand-only' else 'right'] = {'formId': equipped, 'formType': 'WEAP'}
+                return {'playerLoaded': True, 'equipped': slots, 'hands': {'weaponState': state,
                         'weaponSettledDrawn': state == 'drawn'}}
             if args == {'kind': INVENTORY}:
                 self.last_inventory_sample += 1
@@ -117,7 +119,7 @@ class VrMeleeTests(unittest.TestCase):
                         'worldPaused': False, 'worldCellFormId': CELL, 'sampleId': self.last_inventory_sample,
                         'inventory': {'open': False, 'selection': {'status': 'closed'}},
                         'viveReady': {'status': 'observed', 'event': 'Tween Or Ready Weapon', 'key': 1,
-                                      'leftHanded': self.mode == 'wrong-primary'}}
+                                      'leftHanded': self.mode == 'left-handed'}}
             if args.get('kind') == hand_fixture.KIND and 'refs' in args:
                 self.assertEqual(args, TARGET_QUERY)
                 return self.target_world()
@@ -139,7 +141,8 @@ class VrMeleeTests(unittest.TestCase):
         if playback and not self.transport.stopped:
             elapsed = round((self.transport.clock - playback['started']) * 1000)
             if 300 <= elapsed < 1800:
-                raw['vrPicking']['nodes']['rightWand']['world']['translation'][0] += 15
+                wand = 'leftWand' if self.mode == 'left-handed' else 'rightWand'
+                raw['vrPicking']['nodes'][wand]['world']['translation'][0] += 15
         incarnation = self.target['incarnation']
         foreign_handle = self.mode == 'wrong-handle' or self.mode == 'post-health-handle' and len(self.health_replies) >= 3
         handle = 99 if foreign_handle else incarnation['runtimeHandle']
@@ -227,13 +230,34 @@ class VrMeleeTests(unittest.TestCase):
         self.assertNotIn('vrMeleeAttempt', self.target)
 
     def test_invalid_weapon_or_observed_primary_hand_refuses_before_attempt(self):
-        for mode in ('sheathed', 'wrong-primary', 'wrong-weapon'):
+        for mode in ('sheathed', 'left-handed', 'wrong-weapon'):
             with self.subTest(mode=mode):
                 self.mode = mode
                 with self.assertRaises((ValueError, runner.Blocked)):
                     self.execute()
                 self.assert_submissions(0)
                 self.assertNotIn('vrMeleeAttempt', self.target)
+
+    def test_off_hand_slot_refuses_before_swing_in_scenario_and_runtime(self):
+        self.mode = 'off-hand-only'
+        args = self.scenario['steps'][0]['args']
+        args['request']['slot'] = 'left'
+        with self.assertRaisesRegex(ValueError, 'logical primary slot'):
+            scenarios.validate(self.scenario)
+        with self.assertRaisesRegex(ValueError, 'logical primary slot'):
+            platform.execute(self.session, args, time.monotonic() + 19)
+        self.assert_submissions(0)
+        self.assertNotIn('vrMeleeAttempt', self.target)
+
+    def test_left_handed_primary_controller_keeps_logical_right_slot(self):
+        self.mode = 'left-handed'
+        self.scenario['steps'][0]['args']['request']['hand'] = 'left'
+        result = self.execute()
+        world = result['controllerMotion']['worldObservation']
+        self.assertEqual(world['endpointDisplacementGameUnits']['left'], 15)
+        primary = result['meleeObservation']['before']['weapon']['playerEquipment']['right']
+        self.assertEqual(primary, {'formId': WEAPON, 'formType': 'WEAP'})
+        self.assert_submissions(1)
 
     def test_uncertain_response_persists_attempt_and_refuses_replay(self):
         self.transport.mode = 'lost-start-ack'

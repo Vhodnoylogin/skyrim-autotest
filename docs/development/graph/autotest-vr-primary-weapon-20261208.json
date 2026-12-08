@@ -1,0 +1,36 @@
+{
+  "base": "1cb57f6c0745cd48e110f1affe0d167cc8950b89",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-primary-weapon-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "skyrim_autotest/vr_melee.py",
+    "tests/test_vr_melee.py"
+  ],
+  "obligations": [
+    "autotest-vr-primary-weapon-20261208-admission"
+  ],
+  "planSha256": "bb4221356e08f1c9e2f8ecade6d3f76cd91502eec63674b4012fe78754f293dd",
+  "product": "skyrim-autotest",
+  "proofSha256": "68982f0737318203512cf20de64c6702a620026b2a638e74573660d56928d904",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

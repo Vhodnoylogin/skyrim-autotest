@@ -82,8 +82,9 @@ observations.
 
 Prepare a nonpersistent NPC in the same scenario through a
 [`fixture-npc` extension](test-extension-observations.md#world-observer-geometry).
-Use its tag, the actual primary controller, and the exact weapon and
-slot in the settled drawn state:
+Use its tag, the physical primary controller, and the exact drawn
+weapon in the logical `right` slot. In left-handed play, use
+`hand:"left"` with `slot:"right"`:
 
 ```json
 {"operation":"controller.perform","request":{"action":"swing-vive-weapon","hand":"right","slot":"right","formId":"0x0001397E","actorTag":"MeleeTarget","offsetMetres":[-0.3,0,-0.1],"durationMs":400}}
