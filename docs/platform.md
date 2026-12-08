@@ -1,7 +1,8 @@
 # Semantic platform backend
 
 The optional [VR Inventory selection observer](vr-inventory-selection.md)
-provides a native FormID read for the currently selected Skyrim VR row.
+provides a native FormID read for the currently selected Skyrim VR row and
+supports one guarded virtual trackpad touch with an observed row change.
 
 ## Virtual Vive button input
 

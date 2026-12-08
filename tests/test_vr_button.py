@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import editions, hardware, platform, runner, scenarios
+from skyrim_autotest import editions, hardware, inspect_dependencies, platform, runner, scenarios
 from skyrim_autotest.readiness_state import OFFICIAL_MENU_CONTRACT
 
 
@@ -22,6 +22,19 @@ MENUS = {'openMenus': ['HUD Menu', 'TweenMenu'], 'messageBoxOpen': False,
 SCENARIO = {'schemaVersion': 1, 'name': 'Controller button fixture', 'cell': 'RealmLorkhan', 'steps': [
     {'name': 'Confirm input in the owned menu', 'tool': 'platform', 'args': ACTION,
      'assert': [{'path': 'controllerButton.releaseObserved', 'equals': True}]},
+]}
+INVENTORY_KIND = 'autotest_vr_inventory_selection'
+INVENTORY_CELL = '0x00032AE7'
+FROM_FORM = '0x0001397E'
+TO_FORM = '0x00012EB7'
+OTHER_FORM = '0x00013982'
+TOUCH = {'operation': 'controller.perform', 'request': {
+    'action': 'touch-vive-inventory', 'hand': 'left', 'direction': 'north', 'holdSeconds': .25,
+    'fromFormId': FROM_FORM, 'toFormId': TO_FORM,
+}}
+TOUCH_SCENARIO = {'schemaVersion': 1, 'name': 'Inventory selection fixture', 'cell': 'QASmoke', 'steps': [
+    {'name': 'Read a changed inventory selection after the controller touch', 'tool': 'platform', 'args': TOUCH,
+     'assert': [{'path': 'inventorySelection.after.inventory.selection.formId', 'equals': TO_FORM}]},
 ]}
 
 
@@ -45,11 +58,13 @@ class VrButtonTests(unittest.TestCase):
         self.expiry = int(self.clock * 1000) + 5000
         self.driver_calls = []
         self.menus = copy.deepcopy(MENUS)
+        self.scene = {'playerLoaded': True, 'cell': {'editorId': 'RealmLorkhan'}}
+        self.event_stream = []
         self.mode = 'normal'
         self.enterContext(patch('skyrim_autotest.runner.native.alive', return_value=True))
         self.focus = self.enterContext(patch('skyrim_autotest.vr_button.native.focus_owned', return_value={'focused': True}))
         self.enterContext(patch('skyrim_autotest.runner.request', side_effect=self.request))
-        self.enterContext(patch('skyrim_autotest.owned_saves.Events.read', return_value=[]))
+        self.enterContext(patch('skyrim_autotest.owned_saves.Events.read', autospec=True, side_effect=self.read_events))
         self.enterContext(patch('skyrim_autotest.hardware.tick_ms', side_effect=self.tick))
         self.enterContext(patch('skyrim_autotest.vr_button.time.monotonic', side_effect=lambda: self.clock))
         self.enterContext(patch('skyrim_autotest.vr_button.time.sleep', side_effect=self.advance))
@@ -59,6 +74,12 @@ class VrButtonTests(unittest.TestCase):
 
     def tick(self):
         return int(round(self.clock * 1000))
+
+    def read_events(self, events):
+        fresh = [row for row in self.event_stream if row['seq'] > events.cursor]
+        if fresh:
+            events.cursor = fresh[-1]['seq']
+        return copy.deepcopy(fresh)
 
     def driver(self, args, *, deadline=None):
         action = args['action']
@@ -92,7 +113,7 @@ class VrButtonTests(unittest.TestCase):
         if route == 'api/health':
             return {'pid': GAME['pid']}
         if route == 'api/tool/inspect':
-            return {'playerLoaded': True, 'cell': {'editorId': 'RealmLorkhan'}}
+            return self.scene
         if route == 'api/tool/menu':
             return self.menus
         self.assertEqual((route, args), ('api/tool/input', {'device': 'vrTrackedSet', 'action': 'observe'}))
@@ -113,6 +134,46 @@ class VrButtonTests(unittest.TestCase):
 
     def dispatch(self, args=ACTION, timeout=8):
         return self.session.tool('platform', args, deadline=time.monotonic() + timeout)
+
+    def inventory_fixture(self, *, before=(FROM_FORM,), after=(TO_FORM,), overrides=None):
+        self.menus = {**MENUS, 'openMenus': ['HUD Menu', 'InventoryMenu'],
+                      'blockedBy': [{'name': 'InventoryMenu'}]}
+        self.scene = {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': INVENTORY_CELL}}
+        self.session.state['configuration']['inspect_dependencies'] = inspect_dependencies.policy({
+            INVENTORY_KIND: {
+                'inputSchemaSha256': '840cb0f58caa3a7e2c7256a22e961f064f3f02c1e42b4f456c08e4c99747bc02',
+                'modules': {'autotestvrinventoryselection.dll': 'a' * 64, 'devbench.dll': 'b' * 64},
+                'probe': {'args': {}, 'equals': {'ok': True, 'contract': 'autotest.vr.inventory-selection/1',
+                                                  'phase': 'skse_ui_task'}},
+            },
+        })
+        observations = {False: [], True: []}
+
+        def observe(session, args, deadline):
+            self.assertIs(session, self.session)
+            self.assertEqual(args, {'kind': INVENTORY_KIND})
+            self.assertGreater(deadline, self.clock)
+            dispatched = self.driver_sequence > 1
+            if dispatched:
+                self.assertFalse(hardware.active(self.session.state['hardwareFrame']))
+            forms = after if dispatched else before
+            form_id = forms[min(len(observations[dispatched]), len(forms) - 1)]
+            raw = {'ok': True, 'contract': 'autotest.vr.inventory-selection/1', 'phase': 'skse_ui_task',
+                   'sampleId': sum(len(samples) for samples in observations.values()) + 1,
+                   'worldCellFormId': INVENTORY_CELL, 'worldPaused': True,
+                   'inventory': {'open': True, 'selection': {'status': 'selected', 'formId': form_id,
+                                                            'formType': 'WEAP'}}}
+            if overrides:
+                raw.update(overrides(dispatched))
+            observations[dispatched].append(raw)
+            return copy.deepcopy(raw)
+
+        self.enterContext(patch.object(inspect_dependencies, 'observe', side_effect=observe))
+        return observations
+
+    def assert_one_touch_and_neutral_release(self):
+        self.assertEqual([row['action'] for row in self.driver_calls], ['status', 'publish', 'release'])
+        self.assertFalse(hardware.active(self.session.state['hardwareFrame']))
 
     def test_scenario_observes_press_and_release_with_no_pose_change(self):
         base = copy.deepcopy(self.session.state['hardwareFrame'])
@@ -198,3 +259,128 @@ class VrButtonTests(unittest.TestCase):
         for fields in ({'button': 'system'}, {'holdSeconds': True}, {'expectedMenu': 'Console'}, {'hand': 'primary'}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 platform.validate(dict(ACTION, request=dict(ACTION['request'], **fields)))
+
+    def test_inventory_touch_requires_a_fresh_changed_selection_after_neutral_release(self):
+        observations = self.inventory_fixture()
+        before_frame = copy.deepcopy(self.session.state['hardwareFrame'])
+        result = self.dispatch(TOUCH)
+        self.assertEqual(result['controllerTouch'], {
+            'hand': 'left', 'direction': 'north', 'requestedHoldSeconds': .25,
+            'worldGeneration': 1, 'touchObserved': True, 'releaseObserved': True,
+        })
+        self.assertGreaterEqual(len(observations[False]), 2)
+        self.assertEqual(observations[True][-1]['inventory']['selection']['formId'], TO_FORM)
+        self.assertEqual(result['inventorySelection'], {'before': observations[False][-1],
+                                                        'after': observations[True][-1]})
+        self.assert_one_touch_and_neutral_release()
+        issued = self.driver_calls[1]['frame']
+        self.assertEqual(issued['left']['controller'],
+                         {'pressed': 0, 'touched': 1 << 32, 'axes': [[0, 1], [0, 0], [0, 0], [0, 0], [0, 0]]})
+        self.assertEqual(issued['right'], before_frame['right'])
+        self.assertEqual(result['openVR']['press']['left']['controller']['touched'], 1 << 32)
+        self.assertEqual(result['openVR']['release']['left']['controller']['touched'], 0)
+        self.assertTrue(result['driver']['release'])
+
+    def test_inventory_touch_south_moves_only_the_selected_trackpad_axis(self):
+        self.inventory_fixture()
+        args = dict(TOUCH, request=dict(TOUCH['request'], hand='right', direction='south', holdSeconds=.5))
+        self.dispatch(args)
+        self.assert_one_touch_and_neutral_release()
+        pulse = self.driver_calls[1]['frame']
+        self.assertEqual(pulse['right']['controller']['axes'], [[0, -1], [0, 0], [0, 0], [0, 0], [0, 0]])
+        self.assertEqual(pulse['right']['controller']['pressed'], 0)
+        self.assertEqual(pulse['right']['controller']['touched'], 1 << 32)
+        self.assertEqual(pulse['left']['controller'], hardware.neutral()['left']['controller'])
+
+    def test_inventory_touch_refuses_selection_change_before_dispatch(self):
+        self.inventory_fixture(before=(FROM_FORM, OTHER_FORM))
+        with self.assertRaises(ValueError):
+            self.dispatch(TOUCH)
+        self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_inventory_touch_refuses_an_unpaused_menu_before_dispatch(self):
+        self.inventory_fixture(overrides=lambda dispatched: {'worldPaused': False})
+        with self.assertRaises(ValueError):
+            self.dispatch(TOUCH)
+        self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+
+    def test_inventory_touch_refuses_stale_target_even_after_the_driver_released(self):
+        self.inventory_fixture(overrides=lambda dispatched: {'sampleId': 2} if dispatched else {})
+        with self.assertRaises((ValueError, TimeoutError)):
+            self.dispatch(TOUCH)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_inventory_touch_refuses_wrong_target_and_does_not_retry(self):
+        self.inventory_fixture(after=(OTHER_FORM,))
+        with self.assertRaises((ValueError, TimeoutError)):
+            self.dispatch(TOUCH)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_inventory_touch_refuses_unchanged_selection_without_retry(self):
+        observations = self.inventory_fixture(after=(FROM_FORM,))
+        with self.assertRaises((ValueError, TimeoutError)):
+            self.dispatch(TOUCH)
+        self.assertGreaterEqual(len(observations[True]), 1)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_inventory_touch_refuses_other_cell_even_with_target_selection(self):
+        self.inventory_fixture(overrides=lambda dispatched: {'worldCellFormId': '0x0001A26F'} if dispatched else {})
+        with self.assertRaises((ValueError, TimeoutError)):
+            self.dispatch(TOUCH)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_inventory_touch_refuses_a_menu_close_and_reopen_between_samples(self):
+        self.inventory_fixture()
+
+        def transition(args, *, deadline=None):
+            result = self.driver(args, deadline=deadline)
+            if args['action'] == 'publish':
+                self.event_stream.extend([{'seq': 4, 'topic': 'menu',
+                                           'data': {'name': 'InventoryMenu', 'opening': False}},
+                                          {'seq': 5, 'topic': 'menu',
+                                           'data': {'name': 'InventoryMenu', 'opening': True}}])
+            return result
+
+        self.session.driver_tool = transition
+        with self.assertRaises(ValueError):
+            self.dispatch(TOUCH)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_inventory_touch_refuses_a_new_world_between_samples(self):
+        self.inventory_fixture()
+
+        def transition(args, *, deadline=None):
+            result = self.driver(args, deadline=deadline)
+            if args['action'] == 'publish':
+                self.event_stream.append({'seq': 4, 'topic': 'lifecycle', 'data': {'event': 'newGame'}})
+            return result
+
+        self.session.driver_tool = transition
+        with self.assertRaises(ValueError):
+            self.dispatch(TOUCH)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_inventory_touch_needs_the_configured_dependency_before_dispatch(self):
+        with self.assertRaises(ValueError):
+            inspect_dependencies.planned(TOUCH_SCENARIO, self.session.state['configuration'])
+        with self.assertRaises(ValueError):
+            self.dispatch(TOUCH)
+        self.assertNotIn('publish', [row['action'] for row in self.driver_calls])
+        self.inventory_fixture()
+        inspect_dependencies.planned(TOUCH_SCENARIO, self.session.state['configuration'])
+
+    def test_inventory_touch_is_virtual_only_and_cannot_poll_or_select_the_same_row(self):
+        self.inventory_fixture()
+        config = self.session.state['configuration']
+        scenarios.validate(TOUCH_SCENARIO)
+        editions.validate_scenario(config, TOUCH_SCENARIO, 'file', 'driver')
+        with self.assertRaisesRegex(ValueError, 'virtual OpenVR file adapter'):
+            editions.validate_scenario(config, TOUCH_SCENARIO, 'hardware', 'devbench')
+        polling = copy.deepcopy(TOUCH_SCENARIO)
+        polling['steps'][0]['poll'] = True
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            scenarios.validate(polling)
+        for fields in ({'direction': 'right'}, {'holdSeconds': .75}, {'fromFormId': TO_FORM},
+                       {'toFormId': TO_FORM.lower()}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                platform.validate(dict(TOUCH, request=dict(TOUCH['request'], **fields)))

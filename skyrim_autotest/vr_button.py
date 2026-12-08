@@ -3,12 +3,13 @@
 import copy
 import time
 
-from . import hardware, native, vr_pickup
+from . import hardware, native, vr_inventory, vr_pickup
 from .readiness_state import OFFICIAL_BENIGN_MENUS, OFFICIAL_MENU_CONTRACT, menus_block_gameplay, world_loaded
 from .scenarios import result_type
 
 
 ACTION = 'press-vive-button'
+ACTIONS = (ACTION, vr_inventory.ACTION)
 BUTTON_BITS = {'application-menu': 1, 'grip': 2, 'trigger': 33}
 _ROLES = ('hmd', 'left', 'right')
 _RELEASE_RESERVE = 4
@@ -16,7 +17,7 @@ _RELEASE_RESERVE = 4
 
 def validate(operation, request):
     if request.get('action') != ACTION:
-        return False
+        return vr_inventory.validate(operation, request)
     if (operation != 'controller.perform' or set(request) != {'action', 'hand', 'button', 'holdSeconds', 'expectedMenu'}
             or request['hand'] not in ('left', 'right') or not isinstance(request['button'], str)
             or request['button'] not in BUTTON_BITS or not result_type(request['holdSeconds'], 'number')
@@ -113,6 +114,9 @@ def perform(backend, request):
     state = session.state
     require_backend(state.get('configuration', {}).get('game_edition', 'vr'),
                     state.get('driverBackend'), state.get('inputBackend'))
+    inventory_touch = request['action'] == vr_inventory.ACTION
+    if inventory_touch:
+        vr_inventory.require_dependency(state.get('configuration', {}).get('inspect_dependencies', {}))
     frame = copy.deepcopy(state.get('hardwareFrame'))
     owner = state.get('hardwareOwner')
     if (not isinstance(frame, dict) or not owner or frame.get('_owner') != owner
@@ -121,7 +125,8 @@ def perform(backend, request):
 
     active = Backend(session, backend.end - _RELEASE_RESERVE)
     controller = Control(session, deadline=active.end, release_deadline=backend.end)
-    hand, bit, hold = request['hand'], BUTTON_BITS[request['button']], request['holdSeconds']
+    hand, hold = request['hand'], request['holdSeconds']
+    before_selection = None
     with fence_devbench(session):
         baseline = guard_checkpoint(active)
         neutral_driver = controller.observe_neutral(owner, frame['_command'])
@@ -129,14 +134,23 @@ def perform(backend, request):
         if not vr_pickup.input_matches(neutral, frame, hand):
             raise ValueError('Both OpenVR controllers must be neutral before a Vive button input')
         pulse = copy.deepcopy(frame)
-        pulse[hand]['controller']['pressed'] = 1 << bit
-        if bit == BUTTON_BITS['trigger']:
-            pulse[hand]['controller']['axes'][1] = [1, 0]
+        controls = pulse[hand]['controller']
+        if inventory_touch:
+            vr_inventory.set_touch(controls, request['direction'])
+        else:
+            bit = BUTTON_BITS[request['button']]
+            controls['pressed'] = 1 << bit
+            if bit == BUTTON_BITS['trigger']:
+                controls['axes'][1] = [1, 0]
 
         _same_world(active, baseline)
         scene = active.call('inspect', {'kind': 'scene'})
         menus = active.call('menu', {'action': 'list', 'includeFlags': True})
-        _ready(scene, menus, request['expectedMenu'])
+        expected_menu = vr_inventory.MENU if inventory_touch else request['expectedMenu']
+        _ready(scene, menus, expected_menu)
+        if inventory_touch:
+            before_selection = vr_inventory.source(active, request, baseline)
+            _same_world(active, baseline)
         if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
             raise ValueError('Owned Skyrim VR foreground is required for a Vive button input')
         if active.remaining() <= hold:
@@ -152,11 +166,16 @@ def perform(backend, request):
             time.sleep(max(0, min(active.remaining(), (expiry - hardware.tick_ms()) / 1000)))
         released = _edge(backend, frame, pressed, pulse, hand, frame['originCode'], identities)
         _same_world(backend, baseline)
+        result = {
+            'driver': {'baseline': neutral_driver, 'press': issued, 'release': controller.release_receipt},
+            'openVR': {'baseline': neutral, 'press': pressed, 'release': released},
+        }
+        details = {'hand': hand, 'requestedHoldSeconds': hold, 'worldGeneration': baseline['worldGeneration'],
+                   'releaseObserved': True}
+        if inventory_touch:
+            result['inventorySelection'] = vr_inventory.confirm(backend, request, before_selection, baseline)
+            result['controllerTouch'] = {**details, 'direction': request['direction'], 'touchObserved': True}
+        else:
+            result['controllerButton'] = {**details, 'button': request['button'], 'pressObserved': True}
         backend.remaining()
-    return {
-        'controllerButton': {'hand': hand, 'button': request['button'], 'requestedHoldSeconds': hold,
-                             'worldGeneration': baseline['worldGeneration'], 'pressObserved': True,
-                             'releaseObserved': True},
-        'driver': {'baseline': neutral_driver, 'press': issued, 'release': controller.release_receipt},
-        'openVR': {'baseline': neutral, 'press': pressed, 'release': released},
-    }
+        return result

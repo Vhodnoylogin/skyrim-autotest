@@ -13,7 +13,7 @@ from . import player_equipment, vr_button
 READS = {'state.read', 'player.read', 'world.read', 'menu.read'}
 ACTIONS = {
     'input.perform': {'save_game', 'load_game', 'restart_game'},
-    'controller.perform': {vr_button.ACTION, 'pose_and_grip', 'reach_and_grip_reference', 'release_reference', 'release_all','release_hand','pose_hand_at_body_slot','grip_and_withdraw_from_body_slot'},
+    'controller.perform': {*vr_button.ACTIONS, 'pose_and_grip', 'reach_and_grip_reference', 'release_reference', 'release_all','release_hand','pose_hand_at_body_slot','grip_and_withdraw_from_body_slot'},
     'object.perform': {'create_fixture_reference', 'place_fixture_reference_in_hand', 'tag_held_reference',
                        'set_fixture_inventory_quantity', 'set_fixture_health', 'save_game'},
 }
@@ -630,7 +630,7 @@ class Backend:
     def controller(self, req):
         action = req['action']
         from . import grip_exchange
-        if action == vr_button.ACTION:
+        if action in vr_button.ACTIONS:
             return vr_button.perform(self, req)
         if action == grip_exchange.ACTION:return grip_exchange.perform(self,req)
         if action in ('pose_hand_at_body_slot','grip_and_withdraw_from_body_slot'):

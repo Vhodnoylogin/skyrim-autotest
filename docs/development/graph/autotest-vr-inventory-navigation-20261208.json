@@ -1,0 +1,41 @@
+{
+  "base": "cf8857713945324a6153d9d244a6fe9e7f65f732",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-inventory-navigation-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "docs/vr-inventory-selection.md",
+    "skyrim_autotest/editions.py",
+    "skyrim_autotest/inspect_dependencies.py",
+    "skyrim_autotest/platform.py",
+    "skyrim_autotest/vr_button.py",
+    "skyrim_autotest/vr_inventory.py",
+    "tests/test_vr_button.py"
+  ],
+  "obligations": [
+    "autotest-vr-inventory-navigation-20261208-admission"
+  ],
+  "planSha256": "64bd0360d953ff52a0dd9094811012f4f4cf9da19c6c698d376ca70e2cc24e2f",
+  "product": "skyrim-autotest",
+  "proofSha256": "9ae15279b30279210ef46b15899eb11e356ebabdfb3a8f4706e72489cab3ece6",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

@@ -43,12 +43,19 @@ def policy(value):
 
 
 def planned(scenario, configuration):
+    from . import vr_inventory
+
     dependencies = configuration.get('inspect_dependencies', {})
-    if not dependencies:
-        return
-    kinds = {args.get('kind') for section in ('steps', 'postSteps') for step in scenario.get(section, [])
+    steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
+    kinds = {args.get('kind') for step in steps
              if step.get('tool') == 'inspect' and isinstance(args := step.get('args'), dict)
              and type(args.get('kind')) is str}
+    if any(step.get('tool') == 'platform' and step.get('args', {}).get('operation') == 'controller.perform'
+           and step['args'].get('request', {}).get('action') == vr_inventory.ACTION for step in steps):
+        vr_inventory.require_dependency(dependencies)
+        kinds.add(vr_inventory.KIND)
+    if not dependencies:
+        return
     if unused := sorted(set(dependencies) - kinds):
         raise ValueError('Unused inspect dependencies in this scenario: ' + ', '.join(unused))
     from .engine_hit_witness import planned as planned_hits
