@@ -18,23 +18,22 @@ Polygon attempt, including real controller and world assertions.
 
 ## Prepare the configuration
 
-The chosen `openvr_paths` entry supplies the registered runtime and its exact
-log directory. Provide `vr_process_custody` with mode `exact-steamvr-children-v1`,
-the `moduleSha256` of your actual Autotest `skyrim_autotest/vr_process_custody.py`,
-the absolute `runtime` directory, and the eight lowercase SHA-256 image pins
-listed by that module's `IMAGES` catalogue. For the pinned paths and hashes
-without calling any running program, run this from an extracted Autotest
-package, replacing `<registered SteamVR runtime>` with the actual directory:
+Use `prepare-vr` to generate the SteamVR policy from the same OpenVR paths
+file used by the game configuration. The default is the Windows user
+registration. Supply the explicit path for a different installation.
 
 ```powershell
-python -c "import json,pathlib,sys; from skyrim_autotest import vr_process_custody as c; p=pathlib.Path(sys.argv[1]).resolve(strict=True); print(json.dumps({'mode':c.MODE,'moduleSha256':c.digest(c.__file__),'runtime':str(p),'images':{n:c.digest(p/t[0]) for n,t in c.IMAGES.items()}},indent=2))" '<registered SteamVR runtime>'
+python C:/Tools/SkyrimAutotest/run.py prepare-vr --openvr-paths "$env:LOCALAPPDATA/openvr/openvrpaths.vrpath"
 ```
 
-Use the JSON output as the `vr_process_custody` object and retain it with the
-other operator pins. `config-check` validates its structure and source pin.
-`preflight` checks the real runtime images and registered launch context.
-Offline templates can be prepared before runtime selection. A VR launch
-requires the populated configuration and the verified preflight paths.
+Copy the `vr_process_custody` field from the JSON output into your VR
+`config.json`. The command reads the registered runtime and log directory,
+hashes the eight SteamVR images and Autotest custody module, and prints the
+configuration fragment. It leaves your registration and configuration files
+untouched. Repeat preparation after a SteamVR update changes those images.
+`config-check` accepts a configuration under construction. VR `preflight`
+requires the policy and rechecks the actual registered paths and image hashes
+before launch.
 
 For full-cycle qualification, put the pinned upstream null-driver ZIP in
 `<autotest-runtime>/dependencies/driver-dedb8ab.zip` alongside the

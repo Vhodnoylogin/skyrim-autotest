@@ -31,8 +31,7 @@ def registered_runtime(path):
     return paths, Path(paths['runtime'][0])
 
 
-def preflight(policy, runtime, openvr_paths):
-    contract = custody.preflight(policy, runtime)
+def _startup_logs(openvr_paths):
     candidates = openvr_paths.get('log')
     if (not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], str)
             or not Path(candidates[0]).is_absolute()):
@@ -40,14 +39,38 @@ def preflight(policy, runtime, openvr_paths):
     directory = Path(candidates[0]).resolve()
     if not directory.is_dir():
         raise Refused('OpenVR log directory does not exist for SteamVR startup admission')
-    return contract, {'monitorLog': str(directory / 'vrmonitor.txt'), 'serverLog': str(directory / 'vrserver.txt')}
+    return {'monitorLog': str(directory / 'vrmonitor.txt'), 'serverLog': str(directory / 'vrserver.txt')}
+
+
+def prepare_process_custody(openvr_registration):
+    """Read the installed SteamVR inputs for the existing startup configuration schema."""
+    from .runner import Blocked
+
+    try:
+        paths, runtime = registered_runtime(openvr_registration)
+        _startup_logs(paths)
+        runtime = runtime.resolve()
+        return custody.configuration({
+            'mode': custody.MODE,
+            'moduleSha256': custody.digest(custody.__file__),
+            'runtime': str(runtime),
+            'images': {name: custody.digest(runtime / relative) for name, (relative, _) in custody.IMAGES.items()},
+        })
+    except (OSError, ValueError, Refused) as error:
+        raise Blocked('SteamVR preparation: ' + str(error), admission_code='steamvr') from error
+
+
+def preflight(policy, runtime, openvr_paths):
+    return custody.preflight(policy, runtime), _startup_logs(openvr_paths)
 
 
 def require_configuration(configuration, preflight_info=None):
     from .runner import Blocked
-    if not configuration.get('vr_process_custody') or (
-            preflight_info is not None and not preflight_info.get('vrStartup')):
-        raise Blocked('VR launch requires pinned SteamVR custody and Room Setup startup evidence')
+    if not configuration.get('vr_process_custody'):
+        raise Blocked('VR launch requires pinned SteamVR custody. Use prepare-vr to generate vr_process_custody.',
+                      admission_code='missing_steamvr_custody')
+    if preflight_info is not None and not preflight_info.get('vrStartup'):
+        raise Blocked('VR launch requires Room Setup startup evidence from preflight', admission_code='steamvr')
 
 
 class Admission:

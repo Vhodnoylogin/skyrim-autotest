@@ -1,12 +1,17 @@
 import copy
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from datetime import datetime
+import hashlib
+import io
+import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import process_exit, runner, vr_startup
+from skyrim_autotest import cli, config, process_exit, runner, vr_startup
 
 
 class Clock:
@@ -134,6 +139,90 @@ class StartupTests(unittest.TestCase):
             vr_startup.require_configuration({'game_edition': 'vr'})
         with self.assertRaisesRegex(runner.Blocked, 'startup evidence'):
             vr_startup.require_configuration({'vr_process_custody': {'present': True}}, {})
+
+
+class PublicSteamVRPreparationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name).resolve()
+        self.registration = self.folder / 'openvrpaths.vrpath'
+        self.runtime = self.folder / 'Steam library' / 'SteamVR'
+        self.logs = self.folder / 'logs'
+        self.logs.mkdir()
+        settings = self.folder / 'settings'
+        settings.mkdir()
+        self.paths = {'runtime': [str(self.runtime)], 'config': [str(settings)], 'log': [str(self.logs)]}
+        self.registration.write_text(json.dumps(self.paths), encoding='utf-8-sig')
+        self.images = {}
+        for name, (relative, _) in vr_startup.custody.IMAGES.items():
+            image = self.runtime / relative
+            image.parent.mkdir(parents=True, exist_ok=True)
+            image.write_bytes(f'Synthetic image {name}'.encode())
+            self.images[name] = image
+
+    def prepare(self):
+        with patch.object(runner.native, 'processes', side_effect=AssertionError('process discovery not allowed')), \
+             patch.object(runner.subprocess, 'Popen', side_effect=AssertionError('launch not allowed')), \
+             redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+            code = cli.main(['prepare-vr', '--openvr-paths', str(self.registration)])
+        self.assertEqual(stderr.getvalue(), '')
+        return code, json.loads(stdout.getvalue())
+
+    def test_command_generates_only_the_existing_policy_and_preflight_rehashes(self):
+        before = {path: path.read_bytes() for path in [self.registration, *self.images.values()]}
+        code, result = self.prepare()
+        self.assertEqual(code, 0)
+        self.assertEqual(set(result), {'vr_process_custody'})
+        policy = result['vr_process_custody']
+        expected = {name: hashlib.sha256(before[path]).hexdigest() for name, path in self.images.items()}
+        self.assertEqual(policy, {'mode': 'exact-steamvr-children-v1', 'images': expected,
+                                  'runtime': str(self.runtime),
+                                  'moduleSha256': hashlib.sha256(Path(vr_startup.custody.__file__).read_bytes()).hexdigest()})
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertEqual(list(self.logs.iterdir()), [])
+        _, logs = vr_startup.preflight(policy, self.runtime, self.paths)
+        self.assertEqual(logs['monitorLog'], str(self.logs / 'vrmonitor.txt'))
+        self.images['vrmonitor.exe'].write_bytes(b'changed image')
+        with self.assertRaisesRegex(ValueError, 'SteamVR runtime image changed'):
+            vr_startup.preflight(policy, self.runtime, self.paths)
+
+    def test_command_refuses_incomplete_or_unsupported_registration_without_partial_policy(self):
+        for change, reason in (({'log': [str(self.folder / 'missing')]}, 'log directory'),
+                               ({'external_drivers': [str(self.folder / 'custom')]}, 'External SteamVR drivers'),
+                               ({'runtime': ['relative']}, 'absolute runtime')):
+            self.registration.write_text(json.dumps({**self.paths, **change}), encoding='utf-8')
+            with self.subTest(change=change):
+                code, result = self.prepare()
+                self.assertEqual(code, 2)
+                self.assertEqual(result['result'], 'blocked')
+                self.assertIn(reason, result['reason'])
+                self.assertNotIn('vr_process_custody', result)
+        self.registration.write_text(json.dumps(self.paths), encoding='utf-8')
+        self.images['vrmonitor.exe'].unlink()
+        code, result = self.prepare()
+        self.assertEqual(code, 2)
+        self.assertIn('vrmonitor.exe', result['reason'])
+        self.assertNotIn('vr_process_custody', result)
+
+    @unittest.skipUnless(os.name == 'nt', 'Public preflight CLI requires Windows')
+    def test_unconfigured_vr_is_editable_but_preflight_reports_how_to_prepare(self):
+        value = config.template('vr')
+        value.update({name: str(self.folder / name) for name in config.REQUIRED})
+        value['openvr_paths'] = str(self.registration)
+        path = self.folder / 'config.json'
+        path.write_text(json.dumps(value), encoding='utf-8')
+        with patch.object(config.P, 'value', config.P.snapshot()), patch.object(runner, 'ROOT'), \
+             patch.object(runner, 'RUNS'), patch.object(runner.native, 'SessionMutex', return_value=nullcontext()), \
+             patch.object(runner.native, 'processes', side_effect=AssertionError('startup policy missing')):
+            with redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(cli.main(['--config', str(path), 'config-check']), 0)
+            self.assertTrue(json.loads(stdout.getvalue())['configurationValid'])
+            with redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(cli.main(['--config', str(path), 'preflight', '--profile', 'Source']), 2)
+            failure = json.loads(stdout.getvalue())['admission']['failure']
+            self.assertEqual(failure['code'], 'missing_steamvr_custody')
+            self.assertIn('prepare-vr', failure['reason'])
 
 
 class RetainedExitTimestampTests(unittest.TestCase):

@@ -301,6 +301,10 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
     configuration = P.snapshot()
     selected = target(configuration)
     vr = selected['edition'] == 'vr'
+    if vr:
+        from . import vr_startup
+
+        vr_startup.require_configuration(configuration)
     source, loader_contract = profile_inputs.launch_files(configuration, profile, selected)
     verify_staged_sources(P.staged_plugins)
     busy = [p for p in native.processes() if p['name'].lower() in VR_ACTIVE_NAMES | GAME_NAMES | {'modorganizer.exe'}]
@@ -337,15 +341,13 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
     vr_custody = vr_startup_info = hw_route = None
     root_contract, passive_contract, original, rbdata = profile_inputs.root_builder_files(configuration, source, selected['edition'])
     if vr:
-        from . import vr_startup
         vrpaths = P.openvr_paths
-        paths, runtime = vr_startup.registered_runtime(vrpaths)
+        try:
+            paths, runtime = vr_startup.registered_runtime(vrpaths)
+            vr_custody, vr_startup_info = vr_startup.preflight(configuration['vr_process_custody'], runtime, paths)
+        except (RuntimeError, OSError, ValueError) as error:
+            raise Blocked('SteamVR preflight: ' + str(error), admission_code='steamvr') from error
         config = Path(paths['config'][0]) / 'steamvr.vrsettings'
-        if P.value.get('vr_process_custody'):
-            try:
-                vr_custody, vr_startup_info = vr_startup.preflight(P.value['vr_process_custody'], runtime, paths)
-            except (RuntimeError, OSError, ValueError) as error:
-                raise Blocked('SteamVR preflight: ' + str(error), admission_code='steamvr') from error
         if 'vr_hardware' in configuration:
             from .vr_hardware import configured_route
             try:

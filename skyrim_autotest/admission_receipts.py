@@ -44,6 +44,7 @@ REASONS = {
     'mo2_busy': 'MO2 still owns an active or launched process',
     'missing_required_mods': 'Required mods are disabled or missing in the source profile',
     'root_builder': 'The configured Root Builder policy could not be verified',
+    'missing_steamvr_custody': 'VR requires vr_process_custody. Run prepare-vr and add its output to the VR configuration',
     'steamvr': 'The configured SteamVR runtime or input profile could not be verified',
     'runner_alive': 'A prior runner is still alive and keeps ownership',
     'missing_initial_world': 'Declare a gameplay cell, pinned save or explicit New Game',

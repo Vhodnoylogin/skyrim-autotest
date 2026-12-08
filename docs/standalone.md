@@ -41,8 +41,8 @@ for the game, the Bridge and provider settings, and [scenarios](scenarios.md)
 for startup policy, actions and assertions. A scenario can use a suitable
 starting or saved location. It requests a transfer only when needed.
 
-For VR, follow [SteamVR setup](vr-startup.md#prepare-the-configuration) to add
-`vr_process_custody` for your installed runtime before attempting a launch.
+For VR, run `prepare-vr` to generate the `vr_process_custody` configuration
+field from your installed runtime. Add it before preflight. [SteamVR setup](vr-startup.md#prepare-the-configuration)
 For the virtual controller route, run `build-driver` with the VR configuration
 before preflight. Match `required_mods` to the mods needed by your scenario.
 Set `fixture_dir` when the scenario loads an external save pair.

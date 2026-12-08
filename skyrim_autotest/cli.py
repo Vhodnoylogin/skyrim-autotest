@@ -8,12 +8,20 @@ from . import __version__
 from . import component_selection
 from .config import P, ConfigurationError, load, template
 
-PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "config-check", "preflight", "run",
+PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run",
                    "status", "recover", "build-driver", "queue", "channel", "asr-bridge",
                    "owner-speech", "finish-interactive")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
                         "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
                         "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft")
+
+
+def _vr_preparation_parser():
+    parser = argparse.ArgumentParser(prog="skyrim-autotest prepare-vr",
+                                     description="Print a VR configuration fragment for the registered SteamVR installation.")
+    parser.add_argument("--openvr-paths", type=Path, default=Path(template("vr")["openvr_paths"]),
+                        help="OpenVR paths file used by the target VR configuration (defaults to the Windows user registration)")
+    return parser
 
 
 def main(argv=None):
@@ -28,6 +36,9 @@ def main(argv=None):
         if args.command in ("run", "preflight"):
             from .runner import main as runner_main
             return runner_main([args.command, "--help"])
+        if args.command == "prepare-vr":
+            _vr_preparation_parser().print_help()
+            return 0
         parser.print_help()
         return 0
     if args.command is None:
@@ -131,9 +142,22 @@ def main(argv=None):
                          'args': {'kind': 'scene'}, 'assert': [
                              {'path': 'playerLoaded', 'equals': True},
                              {'path': 'cell.editorId', 'equals': 'QASmoke'}]}]}, stream, indent=2)
-            print(json.dumps({"configuration": str(directory / "config.json"), "instruction": "Replace paths and supply hash-pinned authorized fixture before running"}))
+            instruction = "Replace the local paths. Supply a hash-pinned save fixture when the scenario requires one."
+            if options.edition == 'vr':
+                instruction += " Generate the SteamVR configuration fragment with prepare-vr."
+            print(json.dumps({"configuration": str(directory / "config.json"), "instruction": instruction}))
             return 0
         from . import runner, native
+        if args.command == "prepare-vr":
+            from .vr_startup import prepare_process_custody
+
+            component_selection.require('vr')
+            if args.config is not None:
+                raise ConfigurationError('Use prepare-vr --openvr-paths PATH to select the OpenVR registration')
+            options = _vr_preparation_parser().parse_args(rest)
+            policy = prepare_process_custody(options.openvr_paths)
+            print(json.dumps({'vr_process_custody': policy}, indent=2))
+            return 0
         if args.command == "guardian":
             if len(rest) not in (1, 2):
                 raise ConfigurationError("Guardian needs a run directory and optional startup nonce")

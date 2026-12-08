@@ -1,0 +1,41 @@
+{
+  "base": "c1d6ea70fb709ae2e926e8f1eff8f0eca3693ef0",
+  "features": [
+    "skyrim-autotest-owned-mo2-startup"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      },
+      {
+        "id": "skyrim-autotest-owned-mo2-startup",
+        "kind": "feature"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-public-vr-first-setup-20261208",
+  "implementationPaths": [
+    "docs/standalone.md",
+    "docs/vr-startup.md",
+    "skyrim_autotest/admission_receipts.py",
+    "skyrim_autotest/cli.py",
+    "skyrim_autotest/runner.py",
+    "skyrim_autotest/vr_startup.py",
+    "tests/test_root_builder_runner.py",
+    "tests/test_vr_startup.py"
+  ],
+  "obligations": [
+    "autotest-public-vr-first-setup-20261208-admission"
+  ],
+  "planSha256": "33e824472f3afc5133957cecae3713059e53b63f949dc08bff111136bfe1a7fa",
+  "product": "skyrim-autotest",
+  "proofSha256": "723fad2796c4d3059342ad4560d6f3eadf5eb9af9a04deccbfdeb06edb4d3e5b",
+  "requirements": [
+    "autotest-isolated-lifecycle"
+  ],
+  "version": 1
+}

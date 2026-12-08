@@ -42,8 +42,15 @@ class RootBuilderRunnerTests(unittest.TestCase):
         settings = self.root / 'steamvr-config'
         settings.mkdir()
         (settings / 'steamvr.vrsettings').write_text('{}')
+        logs = self.root / 'steamvr-logs'
+        logs.mkdir()
+        for name, (relative, _) in vr_startup.custody.IMAGES.items():
+            image = runtime / relative
+            image.parent.mkdir(parents=True, exist_ok=True)
+            image.write_bytes(f'synthetic SteamVR image: {name}'.encode())
         Path(self.value['openvr_paths']).write_text(json.dumps({
-            'runtime': [str(runtime)], 'config': [str(settings)], 'external_drivers': []}))
+            'runtime': [str(runtime)], 'config': [str(settings)], 'log': [str(logs)], 'external_drivers': []}))
+        self.value['vr_process_custody'] = vr_startup.prepare_process_custody(self.value['openvr_paths'])
         (self.fixture.data / 'Backup/openvr_api.dll').write_bytes(b'synthetic stock OpenVR')
         (self.fixture.profile / 'plugins.txt').write_text('*synthetic.esm\n')
         self.fixture.ini.write_text('[General]\nselected_profile=@ByteArray(Source)\n' + self.fixture.ini.read_text())
