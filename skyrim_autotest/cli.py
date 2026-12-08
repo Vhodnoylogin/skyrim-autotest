@@ -11,7 +11,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="skyrim-autotest")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
-    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load", "verify-photo", "compare-vfs", "review-draft", "finish-interactive"])
+    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load", "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft", "finish-interactive"])
     args, rest = parser.parse_known_args(argv)
     try:
         if args.command == 'asr-bridge':
@@ -52,6 +52,9 @@ def main(argv=None):
         if args.command == 'verify-photo':
             from .photo_archive import main as verify_photo
             return verify_photo(rest)
+        if args.command == 'verify-owner-capture':
+            from .owner_capture_archive import main as verify_owner_capture
+            return verify_owner_capture(rest)
         if args.command == 'review-draft':
             from .draft_readiness import main as review_draft
             return review_draft(rest)

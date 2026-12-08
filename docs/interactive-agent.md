@@ -208,6 +208,21 @@ A failed or uncertain capture retains a diagnostic receipt and keeps the
 owner's session available for observation or finish within the original
 window. Review an uncertain result before requesting further captures.
 
+After the run closes, replay the original PNG with the action ID returned for
+that capture.
+
+```text
+python run.py verify-owner-capture --run-directory <archived-run> --action-id <capture-action-id>
+```
+
+Keep the original `state.json`, `result.json`, `steps.jsonl` and `evidence/`
+directory. The verifier matches the handoff, strict DevBench declaration,
+provider ready/saved events, collected PNG and original command completion.
+It returns exit 2 if the evidence is missing or disagrees. Archives made before
+the strict declaration was retained cannot supply the new proof. The verdict
+covers capture provenance. Visual quality, physical input and speech
+delivery require their own evidence.
+
 The run journal links `interactive-source-bound`, the original `inspect` record
 with `interactiveActionId` and `clientRequestId`, and
 `interactive-observation-completed`. A routed scene result includes the

@@ -171,6 +171,8 @@ def capture(backend, action_id, settings, verify_source):
             save('preparing', rendererMode=_open_shaders_sdr(backend))
         modules = {name: inspect_extension._module(backend, world['game'], {'basename': name, 'sha256': sha})
                    for name, sha in module_pins(settings).items()}
+        session.log('interactive-owner-capture-admitted', actionId=action_id, world=world, descriptor=descriptor,
+                    providerModules=modules, capturePolicy=config)
         _, cell = _scene(backend)
         intent = capture_events.begin(backend, checkpoint, cell)
         args = {'kind': config['provider'], 'allowNative': False, 'excludeUi': True, 'allowTimeScale': False,

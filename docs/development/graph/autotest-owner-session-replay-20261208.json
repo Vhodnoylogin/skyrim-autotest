@@ -1,0 +1,38 @@
+{
+  "base": "354c5b8197d3b767163ed4d5ba7fe34150e6a4f6",
+  "features": [
+    "autotest-owner-scene-handoff-and-original-png"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-owner-scene-handoff-and-original-png",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-owner-session-replay-20261208",
+  "implementationPaths": [
+    "docs/interactive-agent.md",
+    "skyrim_autotest/cli.py",
+    "skyrim_autotest/owner_capture_archive.py",
+    "skyrim_autotest/owner_scene.py",
+    "tests/test_owner_capture_archive.py"
+  ],
+  "obligations": [
+    "autotest-owner-session-replay-20261208-admission"
+  ],
+  "planSha256": "878d983672293c05b05436d081522049edf825e6f5721f98333be70c61764e89",
+  "product": "skyrim-autotest",
+  "proofSha256": "bdffc312d2f8a7952faf0e78a6c11af5409da19046237754f5e77712a81471d5",
+  "requirements": [
+    "autotest-owned-live-interaction"
+  ],
+  "version": 1
+}
