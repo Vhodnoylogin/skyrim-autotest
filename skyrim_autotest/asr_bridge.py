@@ -67,7 +67,8 @@ def _row(value, sequence):
 
 
 class ASRBridge:
-    def __init__(self, channel_config, source, state, session, source_id, after=None, client=None):
+    def __init__(self, channel_config, source, state, session, source_id, after=None, client=None,
+                 *, expected_binding=None, expected_channel=None):
         self.channel, self.source, self.path = [external_path(value, name) for value, name in
             ((channel_config, 'channel configuration'), (source, 'ASR source'), (state, 'own cursor'))]
         self.lock = external_path(str(self.path) + '.lock', 'own cursor lock')
@@ -81,6 +82,8 @@ class ASRBridge:
             if not isinstance(value, str) or not 1 <= len(value) <= 200 or any(ord(c) < 33 or ord(c) == 127 for c in value):
                 raise BridgeError('Exact session and source IDs are required')
         self.session, self.source_id, self.after = session, source_id, after
+        self.expected_binding = binding_value(expected_binding) if expected_binding is not None else None
+        self.expected_channel = expected_channel
         self.client = client or CommandHTTPClient(self.channel, timeout=3)
         self.state, self.state_sha = None, None
 
@@ -168,6 +171,8 @@ class ASRBridge:
                     raise ReceiverUnavailable('Operator session is not bound yet; durable cursor retained')
                 raise BridgeError('Pinned operator binding disappeared; forwarding stopped')
             binding = binding_value(status['binding'])
+            if self.expected_binding is not None and binding != self.expected_binding:
+                raise BridgeError('Receiver differs from the attached model binding; source forwarding stopped')
             if self.state['binding'] is not None and self.state['binding'] != binding:
                 raise BridgeError('Operator session binding changed; source forwarding stopped')
             if self.state['binding'] is None: self.state['binding'] = binding; self._save()
@@ -179,10 +184,12 @@ class ASRBridge:
                 'kind': 'asr.final', 'text': row['text'], 'metadata': {'queueNamespace': self.state['namespace'],
                     'seq': row['seq'], 'utteranceId': row['utteranceId'], 'audioSha256': row['audioSha256'], 'revision': 2},
                 'expectedBinding': self.state['binding']}
+            if self.expected_channel is not None:
+                request['expectedChannel'] = self.expected_channel
             ack = self._receive('submit', request)
             command = ack.get('command', {}) if isinstance(ack, dict) else None
             if (not isinstance(command, dict) or ack.get('acknowledged') is not True or
-                    any(command.get(key) != request[key] for key in request if key != 'expectedBinding') or
+                    any(command.get(key) != request[key] for key in request if key not in ('expectedBinding', 'expectedChannel')) or
                     command.get('binding') != request['expectedBinding']):
                 raise BridgeError('Receiver ACK does not match this immutable final utterance/session; cursor retained')
             self.state.update(cursor=row['seq'], anchor=_pin(raw[:offsets[row['seq']]]))
@@ -192,12 +199,33 @@ class ASRBridge:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for field in ('channel-config', 'source', 'state', 'session', 'source-id'): parser.add_argument('--' + field, required=True)
+    for field in ('source', 'state'):
+        parser.add_argument('--' + field, required=True)
+    for field in ('channel-config', 'session', 'source-id'):
+        parser.add_argument('--' + field)
+    parser.add_argument('--run-directory', type=Path, help='Use the exact active paired run and voice source')
     parser.add_argument('--after', type=int)
     mode = parser.add_mutually_exclusive_group(required=True); mode.add_argument('--once', action='store_true'); mode.add_argument('--serve', action='store_true')
     args = parser.parse_args(argv)
+    explicit = (args.channel_config, args.session, args.source_id)
+    if (args.run_directory and any(value is not None for value in explicit)
+            or not args.run_directory and any(value is None for value in explicit)):
+        parser.error('Use either --run-directory or all of --channel-config, --session and --source-id')
     try:
-        bridge = ASRBridge(args.channel_config, args.source, args.state, args.session, args.source_id, args.after)
+        attached = {}
+        if args.run_directory:
+            from .owner_attach import describe
+
+            try:
+                attached = describe(args.run_directory, check_http=True)
+            except ValueError as error:
+                raise BridgeError(str(error)) from error
+            agent = attached['agentInput']
+            explicit = (attached['channelConfig'], agent['sessionId'], agent['voiceSourceId'])
+        config, session, source = explicit
+        bridge = ASRBridge(config, args.source, args.state, session, source, args.after,
+                           expected_binding=attached.get('agentInput', {}).get('binding'),
+                           expected_channel=attached.get('channelIdentity'))
         with locked(bridge.lock):
             unavailable = False
             while True:

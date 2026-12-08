@@ -33,6 +33,19 @@ The `interactive-ready` event gives the actual
 `agentInput.sessionId`, its fixed agent binding and the separate executor session.
 The runner creates the pair once and closes routing when its hold ends.
 
+When the run is ready, read the model binding, player session and source
+IDs directly from its run directory.
+
+```text
+python run.py attach-interactive --run-directory <runtime/runs/run-id> --check-http
+```
+
+Use the returned `channelConfig` with the local MCP client and
+`agentInput` for its input session. The command reads this run's open
+paired route and expiry. With `--check-http` it also checks the local
+authenticated listener used by ASR. Omit that option for a local SQLite
+MCP client when no listener is needed.
+
 1. Submit text to the agent input session with `kind` set to `text`, the
    configured text source and a durable, unique `sourceEventId`. For speech,
    start [ASRBridge](voice-v2.md) with the exact input session and configured
@@ -68,6 +81,15 @@ OPERATION --json-file ARGUMENTS.json`. The authenticated loopback and stdio MCP
 transports expose the same operations. `action-status` lists queued replies and
 their provider receipt references separately from the native observation.
 
+The ASR forwarder can use the same run directory directly. Keep the
+final utterance stream and cursor explicit. Choose `--after` for a new
+cursor after reviewing the source sequence. This example assumes a new,
+empty source and cursor.
+
+```text
+python run.py asr-bridge --run-directory <runtime/runs/run-id> --source <private/heard.jsonl> --state <private/forwarder.json> --after 0 --serve
+```
+
 ### External Windows speech output
 
 List the exact SAPI device and voice tokens without playing sound.
@@ -76,12 +98,11 @@ List the exact SAPI device and voice tokens without playing sound.
 python run.py owner-speech devices
 ```
 
-For one authorized spoken reply, use the input session from `interactive-ready`,
-a private external JSON file with its exact `agentInput.binding`, and the
+For one authorized spoken reply, use the active run directory and the
 explicit output and voice token IDs.
 
 ```text
-python run.py --config <command-channel.json> owner-speech deliver --session-id <player-session> --binding <binding.json> --receipt-directory <private-receipts> --output-token "<output-id>" --voice-token "<voice-id>" --wait-seconds 20
+python run.py owner-speech deliver --run-directory <runtime/runs/run-id> --receipt-directory <private-receipts> --output-token "<output-id>" --voice-token "<voice-id>" --wait-seconds 20
 ```
 
 The consumer takes the first linked speech reply for an observed action. It
@@ -91,6 +112,8 @@ intent, the terminal provider stream and a receipt whose SHA-256 is named by
 uncertainty blocks the item for review. The receipt covers Windows playback to
 the configured endpoint. Confirm audibility with the owner; send text replies
 through the separately bound response host.
+The explicit `--config`, `--session-id` and `--binding` form remains
+available for callers with the exact session parameters.
 [Windows SAPI speech interface](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms723602(v=vs.85))
 
 ## Optional SE movement

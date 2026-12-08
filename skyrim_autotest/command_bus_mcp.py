@@ -61,6 +61,11 @@ def _property(name):
         return {"type": "object", "properties": {key: {"type": "string", "minLength": 1, "maxLength": 200}
                 for key in ("provider", "conversationId", "agentId")},
                 "required": ["provider", "conversationId", "agentId"], "additionalProperties": False}
+    if name == "expectedChannel":
+        return {"type": "object", "properties": {"schemaVersion": {"const": 1},
+                "channelId": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+                "databaseLocationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+                "required": ["schemaVersion", "channelId", "databaseLocationSha256"], "additionalProperties": False}
     if name in ("afterId", "limit"):
         return {"type": "integer", "minimum": 0 if name == "afterId" else 1,
                 **({"maximum": 500} if name == "limit" else {})}

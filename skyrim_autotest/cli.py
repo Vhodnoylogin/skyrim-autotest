@@ -10,7 +10,7 @@ from .config import P, ConfigurationError, load, template
 
 PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run",
                    "status", "recover", "build-driver", "queue", "channel", "asr-bridge",
-                   "owner-speech", "finish-interactive")
+                   "owner-speech", "attach-interactive", "finish-interactive")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
                         "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
                         "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft")
@@ -44,7 +44,8 @@ def main(argv=None):
     if args.command is None:
         parser.error("a command is required")
     try:
-        if args.command in ('asr-bridge', 'channel', 'finish-interactive', 'owner-speech', 'verify-owner-capture'):
+        if args.command in ('asr-bridge', 'channel', 'attach-interactive', 'finish-interactive',
+                            'owner-speech', 'verify-owner-capture'):
             component_selection.require('semi-test')
         if args.command == 'asr-bridge':
             from .asr_bridge import main as bridge_main
@@ -72,6 +73,11 @@ def main(argv=None):
         if args.command == 'finish-interactive':
             from .interactive import finish_main
             return finish_main(rest)
+        if args.command == 'attach-interactive':
+            from .owner_attach import main as attach_main
+            if args.config is not None:
+                raise ConfigurationError('The attached run supplies its own exact channel configuration')
+            return attach_main(rest)
         if args.command == 'verify-motion':
             from .motion_archive import main as verify_motion
             return verify_motion(rest)

@@ -214,8 +214,9 @@ def main(argv=None, *, channel_config=None):
     commands = parser.add_subparsers(dest='operation', required=True)
     commands.add_parser('devices', help='List exact Windows SAPI output/voice token IDs without playing audio')
     playback = commands.add_parser('deliver', help='Deliver one completed linked speech reply from an owned session')
-    playback.add_argument('--session-id', required=True)
-    playback.add_argument('--binding', type=Path, required=True, help='UTF-8 JSON with the exact agent binding')
+    playback.add_argument('--session-id')
+    playback.add_argument('--binding', type=Path, help='UTF-8 JSON with the exact agent binding')
+    playback.add_argument('--run-directory', type=Path, help='Use the exact active paired run')
     playback.add_argument('--receipt-directory', type=Path, required=True)
     playback.add_argument('--output-token', required=True)
     playback.add_argument('--voice-token', required=True)
@@ -225,17 +226,47 @@ def main(argv=None, *, channel_config=None):
         if options.operation == 'devices':
             value = devices()
         else:
-            if channel_config is None:
-                raise ValueError('Use --config <external command-channel JSON> for speech delivery')
             if os.name != 'nt':
                 raise ValueError('Speech delivery requires Windows SAPI')
+            explicit = (channel_config, options.session_id, options.binding)
+            if options.run_directory:
+                if any(value is not None for value in explicit):
+                    raise ValueError('Use --run-directory without --config, --session-id or --binding')
+                from .owner_attach import describe
+
+                attached = describe(options.run_directory)
+                channel_config = attached['channelConfig']
+                session_id = attached['agentInput']['sessionId']
+                binding = attached['agentInput']['binding']
+
+                def guard():
+                    current = describe(options.run_directory)
+                    if any(current[key] != attached[key] for key in
+                           ('runId', 'channelConfig', 'channelIdentity', 'agentInput')):
+                        raise ValueError('The original attached owner speech route changed')
+                    return min(attached['expiresAtUnixSeconds'], current['expiresAtUnixSeconds'])
+
+                def play(text, output, voice, timeout):
+                    limit = guard() - time.time()
+                    if limit <= .25:
+                        raise ValueError('The original attached owner speech route is expiring')
+                    return speak_windows(text, output, voice, min(timeout, limit - .25))
+            else:
+                if any(value is None for value in explicit):
+                    raise ValueError('Use --config, --session-id and --binding or the exact --run-directory')
+                session_id = options.session_id
+                binding = strict_json(external_path(options.binding, 'agent binding').read_text(encoding='utf-8-sig'))
+                play = guard = None
             args = load_config(channel_config)
-            binding = strict_json(external_path(options.binding, 'agent binding').read_text(encoding='utf-8-sig'))
             bus = CommandBus(args['database'], args['claimTimeoutSeconds'])
             end = time.monotonic() + options.wait_seconds
             while True:
-                value = deliver(bus, options.session_id, binding, options.receipt_directory,
-                                options.output_token, options.voice_token)
+                if guard is not None:
+                    guard()
+                    if bus.identity() != attached['channelIdentity']:
+                        raise ValueError('The speech database differs from the attached command channel')
+                value = deliver(bus, session_id, binding, options.receipt_directory,
+                                options.output_token, options.voice_token, speak=play)
                 remaining = end - time.monotonic()
                 if value['status'] != 'waiting' or remaining <= 0:
                     break

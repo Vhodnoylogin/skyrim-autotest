@@ -431,8 +431,8 @@ def _perform_routed(session, action_id, request, deadline, settings, verify_sour
             'keyboardNeutral': True, 'receiptSha256': digest(receipt)}
 
 
-def request_owner_finish(directory):
-    """Queue one structured finish for an exact, already-owned interactive hold."""
+def _active_owner_hold(directory):
+    """Read the original runtime's admitted interactive hold and live identities."""
     from .qualification_run import _bytes
     from .qualification_steps import _decode
     from .process_exit import _identity
@@ -475,11 +475,19 @@ def request_owner_finish(directory):
     channel = load_config(channel_path)
     if not Path(channel['database']).is_file():
         raise InteractiveError('The admitted operator command database is unavailable')
+    return state, metadata, channel, owner, game
+
+
+def request_owner_finish(directory):
+    """Queue one structured finish for an exact, already-owned interactive hold."""
+    state, metadata, channel, _, _ = _active_owner_hold(directory)
+    run_id = state['id']
+    session_id, binding = _command_target(run_id)
     try:
         bus = CommandBus(channel['database'], channel['claimTimeoutSeconds'])
         response = bus.submit(session_id, 'operator.actions', 'owner.finish.' + run_id, 'text',
                               _json({'schemaVersion': 1, 'operation': 'finish'}), expectedBinding=binding,
-                              expectedChannel=channel_identity)
+                              expectedChannel=metadata['channelIdentity'])
     except sqlite3.Error as error:
         raise InteractiveError('The admitted operator command database could not accept the request') from error
     command = response['command']
@@ -557,12 +565,15 @@ def run(session, settings):
         'channelConfig': settings['channelConfig'], 'channelIdentity': bus.identity(), 'maximumSeconds': settings['maximumSeconds'],
         'ready': True, 'liveQualified': False, 'timeoutPolicy': settings.get('timeoutPolicy', 'stop')}
     if agent is not None:
+        from .restart_budget import digest
+
         actions = ['inspect-scene']
         if allow_move:
             actions.append('se-move-hold')
         if allow_vr_move:
             actions.append('vr-move-hold')
         metadata['agentInput'] = {**agent, 'sessionId': input_session, 'actions': actions + list(owner_actions)}
+        metadata['channelConfigurationSha256'] = digest(channel)
     if endpoint_metadata is not None:
         metadata['commandEndpoint'] = endpoint_metadata
     session.state['interactiveSession'] = metadata

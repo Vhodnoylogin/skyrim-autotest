@@ -240,6 +240,43 @@ def strict_json(data):
         raise BusError("Malformed JSON") from exc
 
 
+def _channel_identity(database, con):
+    row = con.execute("SELECT value FROM channel_metadata WHERE key='channelId'").fetchone()
+    if row is None or not isinstance(row["value"], str) or not re.fullmatch(r"[0-9a-f]{32}", row["value"]):
+        raise BusError("Command channel identity is invalid")
+    location = os.path.normcase(str(database.resolve()))
+    return {"schemaVersion": 1, "channelId": row["value"],
+            "databaseLocationSha256": hashlib.sha256(location.encode('utf-8')).hexdigest()}
+
+
+def read_interactive_route(database, channel, input_session, action_session, agent, action_binding):
+    """Read only the exact bound pair in one SQLite snapshot."""
+    path = external_path(database, 'database')
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=3)) as con:
+        con.row_factory = sqlite3.Row
+        con.execute('BEGIN')
+        version = con.execute('PRAGMA user_version').fetchone()[0]
+        application = con.execute('PRAGMA application_id').fetchone()[0]
+        if (version, application) != (1, APPLICATION_ID) or _channel_identity(path, con) != channel:
+            raise BusError('The original command channel changed before attachment')
+        route = con.execute('''SELECT r.*, player.binding AS player_binding, executor.binding AS executor_binding
+                               FROM interactive_routes r
+                               JOIN sessions player ON player.id=r.input_session
+                               JOIN sessions executor ON executor.id=r.action_session
+                               WHERE r.input_session=? AND r.action_session=?''',
+                            (input_session, action_session)).fetchone()
+        if (route is None or route['player_binding'] != _json(binding_value(agent['binding']))
+                or route['executor_binding'] != _json(binding_value(action_binding))
+                or route['text_source'] != agent['textSourceId'] or route['voice_source'] != agent['voiceSourceId']):
+            raise BusError('The original paired interactive route or binding changed')
+        expires = route['expires']
+        if type(expires) not in (int, float) or not math.isfinite(expires) or expires <= time.time():
+            raise BusError('The paired interactive route is closed or expired')
+        permissions = con.execute('SELECT action_kind FROM interactive_action_permissions WHERE action_session=?',
+                                  (action_session,)).fetchall()
+        return expires, {'inspect-scene', *(entry['action_kind'] for entry in permissions)}
+
+
 class CommandBus:
     """One external SQLite database; connections are never shared across threads."""
 
@@ -890,12 +927,7 @@ class CommandBus:
                     "nextAfterId": rows[-1]["id"] if rows else afterId}
 
     def _identity(self, con):
-        row = con.execute("SELECT value FROM channel_metadata WHERE key='channelId'").fetchone()
-        if row is None or not isinstance(row["value"], str) or not re.fullmatch(r"[0-9a-f]{32}", row["value"]):
-            raise BusError("Command channel identity is invalid")
-        location = os.path.normcase(str(self.database.resolve()))
-        return {"schemaVersion": 1, "channelId": row["value"],
-                "databaseLocationSha256": hashlib.sha256(location.encode('utf-8')).hexdigest()}
+        return _channel_identity(self.database, con)
 
     def identity(self):
         """Read the durable channel identity without changing session/queue state."""
@@ -918,7 +950,8 @@ OPERATIONS = {
     "identity": ("identity", (), ()),
     "sessions": ("create_session", ("sessionId",), ()),
     "bind": ("bind", ("sessionId", "binding"), ()),
-    "submit": ("submit", ("sessionId", "sourceId", "sourceEventId", "kind", "text"), ("priority", "metadata", "expectedBinding")),
+    "submit": ("submit", ("sessionId", "sourceId", "sourceEventId", "kind", "text"),
+               ("priority", "metadata", "expectedBinding", "expectedChannel")),
     "route-action": ("route_action", ("sessionId", "commandId", "claimId", "binding", "action"), ()),
     "action-status": ("action_status", ("sessionId", "commandId", "binding"), ()),
     "reply-action": ("reply_action", ("sessionId", "commandId", "claimId", "binding", "channel", "text"), ()),
