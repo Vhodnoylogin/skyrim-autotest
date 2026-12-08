@@ -67,6 +67,31 @@ OPERATION --json-file ARGUMENTS.json`. The authenticated loopback and stdio MCP
 transports expose the same operations. `action-status` lists queued replies and
 their provider receipt references separately from the native observation.
 
+### External Windows speech output
+
+List the exact SAPI device and voice tokens without playing sound.
+
+```text
+python run.py owner-speech devices
+```
+
+For one authorized spoken reply, use the input session from `interactive-ready`,
+a private external JSON file with its exact `agentInput.binding`, and the
+explicit output and voice token IDs.
+
+```text
+python run.py --config <command-channel.json> owner-speech deliver --session-id <player-session> --binding <binding.json> --receipt-directory <private-receipts> --output-token "<output-id>" --voice-token "<voice-id>" --wait-seconds 20
+```
+
+The consumer takes the first linked speech reply for an observed action. It
+reserves that output before invoking SAPI. A completed playback has an immutable
+intent, the terminal provider stream and a receipt whose SHA-256 is named by
+`receiptRef`. Keep these files with the private command evidence. Playback
+uncertainty blocks the item for review. The receipt covers Windows playback to
+the configured endpoint. Confirm audibility with the owner; send text replies
+through the separately bound response host.
+[Windows SAPI speech interface](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms723602(v=vs.85))
+
 ## Optional SE movement
 
 For an SE profile with the [fenced movement provider](platform.md), add

@@ -11,12 +11,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="skyrim-autotest")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
-    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load", "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft", "finish-interactive"])
+    parser.add_argument("command", choices=["init", "setup", "doctor", "channel", "asr-bridge", "owner-speech", "config-check", "preflight", "run", "status", "recover", "queue", "build-driver", "guardian", "guide", "review-plan", "validate-native14", "qualify-run", "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load", "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft", "finish-interactive"])
     args, rest = parser.parse_known_args(argv)
     try:
         if args.command == 'asr-bridge':
             from .asr_bridge import main as bridge_main
             return bridge_main(rest)
+        if args.command == 'owner-speech':
+            from .owner_speech import main as owner_speech
+            return owner_speech(rest, channel_config=args.config)
         if args.command in ('setup', 'doctor'):
             from .setup import main as setup_main
             return setup_main(['install' if args.command == 'setup' else 'doctor', *rest])

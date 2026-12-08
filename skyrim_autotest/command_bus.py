@@ -771,18 +771,23 @@ class CommandBus:
                 raise BusError("Command does not exist in this session", "not_found", 404)
             return self._enqueue_outbox(con, sessionId, "speech", sourceEventId, text, commandId)
 
-    def outbox_next(self, sessionId, channel, consumerId):
+    def outbox_next(self, sessionId, channel, consumerId, *, linkedBinding=None):
         _identifier(consumerId, "consumerId")
         if channel not in ("speech", "response"):
             raise BusError("channel must be speech or response")
         with self._transaction() as con:
-            self._session(con, sessionId)
+            self._session(con, sessionId, linkedBinding)
             self._expire(con, "outbox", sessionId, channel)
             row = con.execute("SELECT * FROM outbox WHERE session_id=? AND channel=? AND state!='completed' ORDER BY seq LIMIT 1", (sessionId, channel)).fetchone()
             if row is None:
                 return {"item": None, "blocked": None}
             if row["state"] != "pending":
                 return {"item": None, "blocked": {"id": row["id"], "state": row["state"]}}
+            if linkedBinding is not None:
+                link = self._linked(con, row['command_id'])
+                if (link is None or row['source_event_id'] != 'action-reply.' + link['action_id']
+                        or link['state'] != 'completed' or link['observed'] != 1):
+                    return {"item": None, "blocked": {"id": row["id"], "state": "not-linked-observed"}}
             claim = uuid.uuid4().hex
             con.execute("UPDATE outbox SET state='claimed',claim_id=?,consumer_id=?,claim_until=? WHERE id=?",
                         (claim, consumerId, self.clock() + self.claim_timeout, row["id"]))
@@ -847,13 +852,18 @@ class CommandBus:
             raise _conflict("Expired outbox claim is uncertain and requires reconciliation")
         return {"outboxId": outboxId, "claimUntil": until}
 
-    def outbox_reconcile(self, sessionId, outboxId, disposition, note):
+    def outbox_reconcile(self, sessionId, outboxId, disposition, note, *, claimId=None, consumerId=None):
         _text(note, "note", 4096)
         if disposition not in ("uncertain", "not_delivered", "completed", "abandoned"):
             raise BusError("Invalid outbox disposition")
         with self._transaction() as con:
-            self._session(con, sessionId)
-            row = con.execute("SELECT * FROM outbox WHERE id=? AND session_id=?", (outboxId, sessionId)).fetchone()
+            if claimId is not None or consumerId is not None:
+                if claimId is None or consumerId is None or disposition != "uncertain":
+                    raise BusError("An outbox consumer can only report uncertainty on its exact claim")
+                row = self._claimed_outbox(con, sessionId, outboxId, claimId, consumerId)
+            else:
+                self._session(con, sessionId)
+                row = con.execute("SELECT * FROM outbox WHERE id=? AND session_id=?", (outboxId, sessionId)).fetchone()
             if row is None:
                 raise BusError("Outbox item does not exist in this session", "not_found", 404)
             if disposition == "uncertain":

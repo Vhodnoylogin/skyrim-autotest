@@ -1,0 +1,38 @@
+{
+  "base": "a9e436c0c6b286e483c2247afafaa4390ebd4cdc",
+  "features": [
+    "autotest-live-owner-interaction-acceptance"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-live-owner-interaction-acceptance",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-routed-owner-reply-20261208",
+  "implementationPaths": [
+    "docs/interactive-agent.md",
+    "skyrim_autotest/cli.py",
+    "skyrim_autotest/command_bus.py",
+    "skyrim_autotest/owner_speech.py",
+    "tests/test_owner_speech.py"
+  ],
+  "obligations": [
+    "autotest-routed-owner-reply-20261208-admission"
+  ],
+  "planSha256": "21e90756d16dd211f5fec7518ca2cc98e91706a7231d5b029c22e8f744f527dc",
+  "product": "skyrim-autotest",
+  "proofSha256": "a1c231c1742ccdd678cd49886e6ea5a5deadd48481f689282d1805e11618669f",
+  "requirements": [
+    "autotest-owned-live-interaction"
+  ],
+  "version": 1
+}
