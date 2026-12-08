@@ -1,5 +1,21 @@
 # Semantic platform backend
 
+## Virtual Vive button input
+
+In an owned VR file-driver session, `controller.perform` can issue one
+`press-vive-button` action. Supply `hand` (`left` or `right`), `button`
+(`application-menu`, `grip` or `trigger`), `holdSeconds` from 0.25 to 2,
+and `expectedMenu`. Set `expectedMenu` to `null` for ordinary gameplay or
+name the exact currently open menu, for example `TweenMenu`.
+
+The action starts from the current neutral frame and keeps the head and hand
+poses. Success requires driver acknowledgement, matching control observations
+in the game process and a verified neutral release. Use a separate
+`menu.read` or `world.read` step to check the actual result. Skyrim's loaded
+bindings determine the result. On stock Vive, the primary Application Menu
+shares the Tween and Ready Weapon actions. Use the hand and context configured
+for your test. Physical hardware sessions use their own input route.
+
 Candidate `controller.perform` action `exchange_grip` accepts `fromHand`,
 `toHand` (different physical left/right hands), an existing `referenceTag` and
 `settleSeconds` in0.1..2. It requires the exact native reference in the source

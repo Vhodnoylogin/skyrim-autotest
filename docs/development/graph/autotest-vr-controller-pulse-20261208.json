@@ -1,0 +1,39 @@
+{
+  "base": "fabc515e59f1cbb1bfef5af51081a97e527b57ef",
+  "features": [
+    "autotest-player-game-input"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-player-game-input",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-vr-controller-pulse-20261208",
+  "implementationPaths": [
+    "docs/platform.md",
+    "skyrim_autotest/editions.py",
+    "skyrim_autotest/platform.py",
+    "skyrim_autotest/platform_mapping.py",
+    "skyrim_autotest/vr_button.py",
+    "tests/test_vr_button.py"
+  ],
+  "obligations": [
+    "autotest-vr-controller-pulse-20261208-admission"
+  ],
+  "planSha256": "3b38503417bf20a1c47ac09c1c5233b5895a5545ae1f53c0912658dc47d91820",
+  "product": "skyrim-autotest",
+  "proofSha256": "014fb87fe39f4a4a2b8eba32bf6a2510e49738c0f659b29e48d620b79114b63d",
+  "requirements": [
+    "autotest-player-like-controls"
+  ],
+  "version": 1
+}

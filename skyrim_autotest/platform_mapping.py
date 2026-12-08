@@ -69,6 +69,10 @@ def operations():
                                    'wait.before.gameHour', 'wait.after.gameHour',
                                    'wait.before.cellFormId', 'wait.after.cellFormId'])
     fields['world.read'].extend(['calendar.daysPassed', 'calendar.gameHour', 'calendar.cellFormId'])
+    fields['controller.perform'].extend([
+        'controllerButton.hand', 'controllerButton.button', 'controllerButton.worldGeneration',
+        'controllerButton.requestedHoldSeconds', 'controllerButton.pressObserved', 'controllerButton.releaseObserved',
+    ])
     fields['world.read'].extend(['gameplay.completed', 'player.currentHealthPoints', 'inventory.open',
                                  'item.runtimeId', 'item.quantityItems', 'item.equipped',
                                  'equipment.right', 'equipment.left', 'equipment.ammo'])

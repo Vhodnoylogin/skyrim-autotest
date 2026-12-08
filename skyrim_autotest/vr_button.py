@@ -1,0 +1,162 @@
+"""One bounded device-level button input via the owned virtual OpenVR adapter."""
+
+import copy
+import time
+
+from . import hardware, native, vr_pickup
+from .readiness_state import OFFICIAL_BENIGN_MENUS, OFFICIAL_MENU_CONTRACT, menus_block_gameplay, world_loaded
+from .scenarios import result_type
+
+
+ACTION = 'press-vive-button'
+BUTTON_BITS = {'application-menu': 1, 'grip': 2, 'trigger': 33}
+_ROLES = ('hmd', 'left', 'right')
+_RELEASE_RESERVE = 4
+
+
+def validate(operation, request):
+    if request.get('action') != ACTION:
+        return False
+    if (operation != 'controller.perform' or set(request) != {'action', 'hand', 'button', 'holdSeconds', 'expectedMenu'}
+            or request['hand'] not in ('left', 'right') or not isinstance(request['button'], str)
+            or request['button'] not in BUTTON_BITS or not result_type(request['holdSeconds'], 'number')
+            or not .25 <= request['holdSeconds'] <= 2):
+        raise ValueError('Vive button input requires one hand, supported button and a .25–2 second lease')
+    menu = request['expectedMenu']
+    if menu is not None and (
+            not isinstance(menu, str) or not 1 <= len(menu) <= 128 or not menu.isprintable()
+            or menu != menu.strip() or menu in OFFICIAL_BENIGN_MENUS | {'Console', 'MessageBoxMenu'}):
+        raise ValueError('Vive button input requires null for gameplay or one exact interactive menu name')
+    return True
+
+
+def require_backend(edition, driver, input_backend):
+    if (edition, driver, input_backend) != ('vr', 'file', 'driver'):
+        raise ValueError('Vive button input requires the owned VR virtual OpenVR file adapter')
+
+
+def _ready(scene, menus, expected):
+    if not world_loaded(scene):
+        raise ValueError('Vive button input requires a loaded gameplay world')
+    if expected is not None:
+        names = menus.get('openMenus') if isinstance(menus, dict) else None
+        if (not isinstance(names, list) or names.count(expected) != 1
+                or any(not isinstance(name, str) for name in names)):
+            raise ValueError('Requested Vive button menu is not the exact open menu')
+        key = 'blockedBy' if menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT else 'menuStates'
+        rows = menus.get(key)
+        if (not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)
+                or sum(row.get('name') == expected for row in rows) != 1):
+            raise ValueError('Requested Vive button menu has no exact native observation')
+        if key == 'menuStates' and any(row.get('available') is not True
+                                      for row in rows if row.get('name') == expected):
+            raise ValueError('Requested Vive button menu is unavailable')
+        menus = {**menus, 'openMenus': [name for name in names if name != expected],
+                 key: [row for row in rows if row.get('name') != expected]}
+    if menus_block_gameplay(menus):
+        raise ValueError('Vive button input is blocked by a different or unknown menu')
+
+
+def _sample(backend, origin, identities=None):
+    reply = backend.call('input', {'device': 'vrTrackedSet', 'action': 'observe'})
+    frame = reply.get('frame') if isinstance(reply, dict) else None
+    if (not isinstance(frame, dict) or reply.get('source') != 'physical_openvr'
+            or reply.get('device') != 'vrTrackedSet' or reply.get('action') != 'observe'
+            or type(frame.get('originCode')) is not int or frame['originCode'] != origin):
+        raise ValueError('Game-context OpenVR input is unavailable')
+    devices = []
+    for role in _ROLES:
+        row = frame.get(role)
+        if (not isinstance(row, dict) or any(row.get(key) is not True for key in ('available', 'connected', 'valid'))
+                or row.get('trackingResult') != 200 or type(row.get('index')) is not int
+                or not 0 <= row['index'] < 64):
+            raise ValueError('Owned OpenVR device role is unavailable')
+        devices.append(row['index'])
+        if role != 'hmd':
+            state = row.get('controller')
+            packet = state.get('packetNumber') if isinstance(state, dict) else None
+            if type(packet) is not int or not 0 <= packet < 2**32:
+                raise ValueError('Owned OpenVR controller packet is unavailable')
+    if len(set(devices)) != 3 or (identities is not None and devices != identities):
+        raise ValueError('OpenVR device identity changed during the Vive button input')
+    return frame, devices
+
+
+def _edge(backend, expected, previous, allowed, hand, origin, identities):
+    previous_packet = previous[hand]['controller']['packetNumber']
+    while True:
+        frame, _ = _sample(backend, origin, identities)
+        backend.remaining()
+        if (vr_pickup.input_matches(frame, expected, hand)
+                and frame[hand]['controller']['packetNumber'] != previous_packet):
+            return frame
+        if not any(vr_pickup.input_matches(frame, control, hand) for control in (allowed, expected)):
+            raise ValueError('Unexpected OpenVR controls during the Vive button input')
+        backend.pause(min(.025, backend.remaining()))
+
+
+def _same_world(backend, baseline):
+    from .initial_world import guard_checkpoint
+
+    current = guard_checkpoint(backend)
+    if current != dict(baseline, cursor=current['cursor']) or current['cursor'] < baseline['cursor']:
+        raise ValueError('Owned world changed during the Vive button input')
+
+
+def perform(backend, request):
+    from .initial_world import guard_checkpoint
+    from .platform import Backend
+    from .runner import fence_devbench
+    from .vr_control import Control
+
+    session = backend.s
+    state = session.state
+    require_backend(state.get('configuration', {}).get('game_edition', 'vr'),
+                    state.get('driverBackend'), state.get('inputBackend'))
+    frame = copy.deepcopy(state.get('hardwareFrame'))
+    owner = state.get('hardwareOwner')
+    if (not isinstance(frame, dict) or not owner or frame.get('_owner') != owner
+            or not frame.get('_command') or hardware.active(frame)):
+        raise ValueError('Vive button input requires the current owned neutral driver frame')
+
+    active = Backend(session, backend.end - _RELEASE_RESERVE)
+    controller = Control(session, deadline=active.end, release_deadline=backend.end)
+    hand, bit, hold = request['hand'], BUTTON_BITS[request['button']], request['holdSeconds']
+    with fence_devbench(session):
+        baseline = guard_checkpoint(active)
+        neutral_driver = controller.observe_neutral(owner, frame['_command'])
+        neutral, identities = _sample(active, frame['originCode'])
+        if not vr_pickup.input_matches(neutral, frame, hand):
+            raise ValueError('Both OpenVR controllers must be neutral before a Vive button input')
+        pulse = copy.deepcopy(frame)
+        pulse[hand]['controller']['pressed'] = 1 << bit
+        if bit == BUTTON_BITS['trigger']:
+            pulse[hand]['controller']['axes'][1] = [1, 0]
+
+        _same_world(active, baseline)
+        scene = active.call('inspect', {'kind': 'scene'})
+        menus = active.call('menu', {'action': 'list', 'includeFlags': True})
+        _ready(scene, menus, request['expectedMenu'])
+        if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
+            raise ValueError('Owned Skyrim VR foreground is required for a Vive button input')
+        if active.remaining() <= hold:
+            raise TimeoutError('Vive button lease no longer fits before neutral cleanup')
+        if state.get('hardwareFrame', {}).get('_command') != frame['_command']:
+            raise ValueError('Neutral OpenVR command changed before the Vive button input')
+
+        with controller.scope():
+            issued = controller.publish(pulse, hold)
+            expiry = issued['initialPublication']['expiresTickMs']
+            held = Backend(session, min(active.end, time.monotonic() + (expiry - hardware.tick_ms()) / 1000))
+            pressed = _edge(held, pulse, neutral, frame, hand, frame['originCode'], identities)
+            time.sleep(max(0, min(active.remaining(), (expiry - hardware.tick_ms()) / 1000)))
+        released = _edge(backend, frame, pressed, pulse, hand, frame['originCode'], identities)
+        _same_world(backend, baseline)
+        backend.remaining()
+    return {
+        'controllerButton': {'hand': hand, 'button': request['button'], 'requestedHoldSeconds': hold,
+                             'worldGeneration': baseline['worldGeneration'], 'pressObserved': True,
+                             'releaseObserved': True},
+        'driver': {'baseline': neutral_driver, 'press': issued, 'release': controller.release_receipt},
+        'openVR': {'baseline': neutral, 'press': pressed, 'release': released},
+    }
