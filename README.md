@@ -305,6 +305,10 @@ separate (`queue accept <id> --note <decision>`). Submission pins the scenario
 hash, and changed scenarios require a new order. No journal or dashboard service
 is required.
 
+## Dashboard
+
+[Use the local SE and VR launch board](docs/launch-dashboard.md).
+
 ## Build and checks
 
 ```powershell

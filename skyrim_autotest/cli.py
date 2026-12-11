@@ -9,7 +9,7 @@ from . import component_selection
 from .config import P, ConfigurationError, load, template
 
 PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run",
-                   "status", "recover", "build-driver", "queue", "channel", "asr-bridge",
+                   "status", "recover", "build-driver", "queue", "channel", "dashboard", "asr-bridge",
                    "owner-speech", "owner-text", "attach-interactive", "finish-interactive")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
                         "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
@@ -72,6 +72,11 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
     parser.add_argument("command", nargs="?", metavar="COMMAND", choices=PUBLIC_COMMANDS + MAINTENANCE_COMMANDS)
     args, rest = parser.parse_known_args(argv)
+    if args.command == 'dashboard':
+        if args.config is not None:
+            parser.error('Dashboard uses --db')
+        from .dashboard import main as dashboard_main
+        return dashboard_main([*rest, "--help"] if args.help else rest)
     if args.help:
         if args.command in ("run", "preflight"):
             from .runner import main as runner_main

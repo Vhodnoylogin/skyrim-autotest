@@ -1,0 +1,465 @@
+{
+  "architecture": {
+    "edges": [
+      {
+        "relation": "addresses",
+        "source_id": "autotest-cli",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "board-closure",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "board-command",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "board-display",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "board-open",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "board-operate",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "board-rank",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "board-read",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "cli-main",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "cli-response-post",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "queue-rank-post",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "queue-storage",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "allocates",
+        "source_id": "dashboard-req",
+        "target_id": "dashboard-design"
+      },
+      {
+        "relation": "calls",
+        "source_id": "board-command",
+        "target_id": "board-display"
+      },
+      {
+        "relation": "calls",
+        "source_id": "board-command",
+        "target_id": "board-operate"
+      },
+      {
+        "relation": "calls",
+        "source_id": "board-operate",
+        "target_id": "board-open"
+      },
+      {
+        "relation": "calls",
+        "source_id": "board-operate",
+        "target_id": "board-read"
+      },
+      {
+        "relation": "calls",
+        "source_id": "board-read",
+        "target_id": "board-rank"
+      },
+      {
+        "relation": "calls",
+        "source_id": "cli-main",
+        "target_id": "board-command"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "autotest-cli",
+        "target_id": "cli-main"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "queue-storage",
+        "target_id": "board-command"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "queue-storage",
+        "target_id": "board-display"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "queue-storage",
+        "target_id": "board-open"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "queue-storage",
+        "target_id": "board-operate"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "queue-storage",
+        "target_id": "board-rank"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "queue-storage",
+        "target_id": "board-read"
+      },
+      {
+        "relation": "declares",
+        "source_id": "skyrim-autotest",
+        "target_id": "dashboard-req"
+      },
+      {
+        "relation": "decomposes-into",
+        "source_id": "dashboard-design",
+        "target_id": "autotest-cli"
+      },
+      {
+        "relation": "decomposes-into",
+        "source_id": "dashboard-design",
+        "target_id": "queue-storage"
+      },
+      {
+        "relation": "designed-as",
+        "source_id": "skyrim-autotest",
+        "target_id": "dashboard-design"
+      },
+      {
+        "relation": "exposes-contract",
+        "source_id": "autotest-cli",
+        "target_id": "cli-response-post"
+      },
+      {
+        "relation": "exposes-contract",
+        "source_id": "queue-storage",
+        "target_id": "board-closure"
+      },
+      {
+        "relation": "exposes-contract",
+        "source_id": "queue-storage",
+        "target_id": "queue-rank-post"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "board-command",
+        "target_id": "board-closure"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "board-display",
+        "target_id": "board-closure"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "board-open",
+        "target_id": "board-closure"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "board-operate",
+        "target_id": "board-closure"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "board-rank",
+        "target_id": "queue-rank-post"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "board-read",
+        "target_id": "board-closure"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "cli-main",
+        "target_id": "cli-response-post"
+      },
+      {
+        "relation": "uses-module",
+        "source_id": "autotest-cli",
+        "target_id": "queue-storage"
+      }
+    ],
+    "judgments": [
+      {
+        "id": "board-command-scope",
+        "node": "board-command",
+        "premises": []
+      },
+      {
+        "id": "board-display-scope",
+        "node": "board-display",
+        "premises": []
+      },
+      {
+        "id": "board-open-scope",
+        "node": "board-open",
+        "premises": []
+      },
+      {
+        "id": "board-operate-scope",
+        "node": "board-operate",
+        "premises": []
+      },
+      {
+        "id": "board-read-scope",
+        "node": "board-read",
+        "premises": []
+      },
+      {
+        "id": "dashboard-observable",
+        "node": "dashboard-req",
+        "obligation": "autotest-dashboard-admission-20261211-obligation",
+        "premises": [
+          "rank-contract",
+          "response-contract"
+        ]
+      },
+      {
+        "id": "rank-computation",
+        "node": "board-rank",
+        "premises": []
+      },
+      {
+        "id": "rank-contract",
+        "node": "queue-rank-post",
+        "premises": [
+          "rank-computation"
+        ]
+      },
+      {
+        "id": "response-contract",
+        "node": "cli-response-post",
+        "premises": [
+          "response-observation"
+        ]
+      },
+      {
+        "id": "response-observation",
+        "node": "cli-main",
+        "premises": [
+          "board-response-refinement"
+        ]
+      }
+    ],
+    "nodes": [
+      {
+        "id": "autotest-cli",
+        "kind": "module",
+        "title": "Public installer commands"
+      },
+      {
+        "id": "board-closure",
+        "kind": "module-contract",
+        "title": "Serialize notice changes and display the current board"
+      },
+      {
+        "id": "board-command",
+        "kind": "function",
+        "locator": {
+          "path": "skyrim_autotest/dashboard.py",
+          "symbol": "main"
+        },
+        "title": "Run only a board operation"
+      },
+      {
+        "id": "board-display",
+        "kind": "function",
+        "locator": {
+          "path": "skyrim_autotest/dashboard.py",
+          "symbol": "render"
+        },
+        "title": "Display the requester, build, edition, and admission"
+      },
+      {
+        "id": "board-open",
+        "kind": "function",
+        "locator": {
+          "path": "skyrim_autotest/dashboard.py",
+          "symbol": "_connect"
+        },
+        "title": "Open the single shared SQLite board"
+      },
+      {
+        "id": "board-operate",
+        "kind": "function",
+        "locator": {
+          "path": "skyrim_autotest/dashboard.py",
+          "symbol": "operate"
+        },
+        "title": "Post, list, or close a serialized notice"
+      },
+      {
+        "id": "board-rank",
+        "kind": "function",
+        "locator": {
+          "path": "skyrim_autotest/dashboard.py",
+          "symbol": "admission_status"
+        },
+        "title": "Classify a persisted request rank"
+      },
+      {
+        "id": "board-read",
+        "kind": "function",
+        "locator": {
+          "path": "skyrim_autotest/dashboard.py",
+          "symbol": "_snapshot"
+        },
+        "title": "Project immutable notices in order"
+      },
+      {
+        "id": "cli-main",
+        "kind": "function",
+        "locator": {
+          "path": "skyrim_autotest/cli.py",
+          "symbol": "main"
+        },
+        "title": "Expose Dashboard without live configuration"
+      },
+      {
+        "id": "cli-response-post",
+        "kind": "module-contract",
+        "title": "Return the board's current state for the requested notice"
+      },
+      {
+        "id": "dashboard-design",
+        "kind": "architecture",
+        "title": "Standalone request board"
+      },
+      {
+        "entry": "autotest-dashboard-admission-20261211-requirement",
+        "id": "dashboard-req",
+        "kind": "requirement",
+        "title": "Return ready only for the oldest open launch request"
+      },
+      {
+        "id": "queue-rank-post",
+        "kind": "module-contract",
+        "title": "Classify the count of earlier open notices"
+      },
+      {
+        "id": "queue-storage",
+        "kind": "module",
+        "title": "Shared local launch notices"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product",
+        "title": "Skyrim Autotest"
+      }
+    ],
+    "product": "skyrim-autotest"
+  },
+  "base": "db08e33a5415aa743b9664c32a40124c53d3d65f",
+  "features": [
+    "autotest-dashboard-launch-board"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "autotest-dashboard-launch-board",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "autotest-dashboard-admission-20261211",
+  "implementationPaths": [
+    "README.md",
+    "docs/launch-dashboard.md",
+    "skyrim_autotest/cli.py",
+    "skyrim_autotest/dashboard.py",
+    "tests/test_dashboard_admission.py"
+  ],
+  "obligations": [
+    "autotest-dashboard-admission-20261211-obligation"
+  ],
+  "planSha256": "bc6dc5f273470810bbe92b5344be555b316f4236eb67cb2019041335657698a1",
+  "product": "skyrim-autotest",
+  "proofSha256": "e1baf231966f647cd99ac225967a9cbf2e1f52d57e3950dd22cd0a91854f7c6f",
+  "requirements": [
+    "autotest-dashboard-admission-20261211-requirement"
+  ],
+  "tests": {
+    "edges": [
+      {
+        "relation": "declares-test",
+        "source_id": "skyrim-autotest",
+        "target_id": "autotest-dashboard-queue-rank-oracle"
+      },
+      {
+        "relation": "tests-function",
+        "source_id": "autotest-dashboard-queue-rank-oracle",
+        "target_id": "board-rank"
+      },
+      {
+        "relation": "verifies",
+        "source_id": "autotest-dashboard-queue-rank-oracle",
+        "target_id": "dashboard-req"
+      }
+    ],
+    "nodes": [
+      {
+        "binding": {
+          "assertionLines": [
+            16,
+            18,
+            20
+          ],
+          "controlSourceSha256": [
+            "a67927ed769342e24752e790e30a4cd9653f918aed003e5ac70571b4be6bd6d2",
+            "eb9f61f8f9c691c2748d99196170d7348edb82dbfb5ca26d096018125fc72e10",
+            "766f405b1d3be1c8417ea0e063bed05981a921c69a7b93d6863b6f1db2e8f94c"
+          ],
+          "definitionSha256": "97bf19463af0a41b4f39bb4ccbeebeefe914b4dd4f7fdd7a193223c52ef5d11b",
+          "functionSource": {
+            "path": "skyrim_autotest/dashboard.py",
+            "sha256": "33459410b92e635c30b197bd524d1c65dcae79a85cb0aa4a4f857eaa0a5960fa",
+            "symbol": "admission_status"
+          },
+          "testSource": {
+            "path": "tests/test_dashboard_admission.py",
+            "sha256": "26e55f498489f2d6d2fbe0a02fc32800cf41e3f91b6ff0609fc30ef06b3bf18e",
+            "symbol": "test_dashboard_admission"
+          }
+        },
+        "id": "autotest-dashboard-queue-rank-oracle",
+        "kind": "test",
+        "obligation": "autotest-dashboard-admission-20261211-obligation"
+      }
+    ]
+  },
+  "version": 3
+}
