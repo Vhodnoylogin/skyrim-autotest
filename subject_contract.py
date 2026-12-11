@@ -10,6 +10,7 @@ import math
 import re
 
 INTERFACE = "polygon-actions/1"
+EDITIONS = frozenset(("se", "vr"))
 MAX_SUBJECT_STEPS = 512
 OPERATIONS = {
     "state.read": set(), "player.read": set(), "world.read": {"request"},
@@ -38,8 +39,12 @@ def build_hashes(order):
 
 
 def validate(plan):
-    if not isinstance(plan, dict) or set(plan) != {"interface", "fixture", "steps"} or plan["interface"] != INTERFACE:
-        raise ValueError("Subject plan needs polygon-actions/1, fixture and steps only")
+    required = {"interface", "fixture", "steps"}
+    if (not isinstance(plan, dict) or not required <= plan.keys() or set(plan) - required - {"edition"}
+            or plan["interface"] != INTERFACE):
+        raise ValueError("Subject plan needs polygon-actions/1, fixture and steps, with optional edition")
+    if "edition" in plan and (not isinstance(plan["edition"], str) or plan["edition"] not in EDITIONS):
+        raise ValueError("Subject edition must be se or vr")
     fixture = plan["fixture"]
     if not isinstance(fixture, dict) or not fixture or set(fixture) - {"cell", "save", "startMode"}:
         raise ValueError("Declare a subject fixture cell, pinned save, or explicit New Game")

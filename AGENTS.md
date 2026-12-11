@@ -49,9 +49,10 @@ mode returns raw evidence and prescribed mechanical assertions; subject mod
 diagnosis stays in the originating mod chat. Assisted interpretation is permitted
 by the owner, but final diagnosis/fixes still stay in the mod chat.
 
-Standard/manual workflow: mod chats prepare/validate/submit complete file-backed
-orders without messaging Polygon. The owner then asks Polygon to start testing;
-only that finite batch is released. Heartbeat discovery is not launch permission.
+Standard workflow: mod chats prepare and submit complete file-backed orders.
+The operator verifies the owner's finite batch or durable standing authorization;
+see README.md. The standing dispatcher handles eligible new solo automatic
+orders through the shared queue. Preserve queued entries while the bench is busy.
 Old wake messages never create orders. Origin notifications require factual test
 start, ended attempt, restoration, collected evidence and report-ready validation.
 Before-test aborts/withdrawals remain file/board records, never app/ledger messages

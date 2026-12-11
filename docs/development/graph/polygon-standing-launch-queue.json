@@ -1,0 +1,47 @@
+{
+  "base": "2726034d3a8c727b423df3148ec548b4665389e2",
+  "features": [
+    "polygon-standing-launch-queue-feature"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "polygon-standing-launch-queue-feature",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-poligon-dashboard",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "polygon-standing-launch-queue",
+  "implementationPaths": [
+    "AGENTS.md",
+    "README.md",
+    "edition_platform.py",
+    "polygon.py",
+    "queue_dispatch.py",
+    "queue_service.py",
+    "shared_sessions.py",
+    "standing_launch.py",
+    "subject_contract.py",
+    "test_edition_platform.py",
+    "test_queue_dispatch.py",
+    "test_standing_busy.py",
+    "test_standing_launch.py",
+    "tooling_retries.py"
+  ],
+  "obligations": [
+    "polygon-standing-launch-queue-obligation"
+  ],
+  "planSha256": "3a913aaf49c37cc7ebbbe44bae312539f09f95918a7bc1a3d719106bfe2c6653",
+  "product": "skyrim-poligon-dashboard",
+  "proofSha256": "ff7708d59dad3afdab9a1a38696cb18e8bcee6b16e093c5d9d5979469d3a1b21",
+  "requirements": [
+    "polygon-standing-launch-queue-requirement"
+  ],
+  "version": 1
+}

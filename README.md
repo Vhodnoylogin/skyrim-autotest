@@ -8,10 +8,10 @@ durable multi-chat queue, read-only board and evidence return outbox.
 
 There are three workflows, separate from automatic/assisted execution modes:
 
-- **Standard/manual**: the owner asks mod chats to prepare complete file-backed
-  orders. They submit to the durable board without messaging Polygon. When all
-  orders are ready, the owner asks Polygon to start testing; it releases that
-  finite batch. Heartbeat discovery alone never starts an unreleased standard order.
+- **Standard**: mod chats submit complete file-backed orders to the durable
+  board. The owner can release an exact finite batch or enable
+  [standing launch authorization](#standing-launch-authorization) for future
+  ordinary automatic orders. Both run through Polygon's shared bench.
 - **Full cycle**: only an explicit owner start for a particular mod/task authorizes
   fix/build/install -> file-backed order -> Polygon collection -> origin analysis
   -> bounded continuation. The mod chat sends a short mode-start notice referencing
@@ -31,8 +31,7 @@ before installing or operating any full-cycle order. An owner-authorized cycle
 uses file-backed preparation grants/acknowledgments read by the origin; no
 preparatory app or ledger notifications are sent to originating chats. Standard preparation also waits while a cycle/game owns the live installation.
 
-These replace the earlier blanket wake/automatic-queue authorization. Result
-notifications to the exact origin require factual testing start, ended testing,
+Result notifications to the exact origin require factual testing start, ended testing,
 restoration and a collected/verified final report. Pre-test refusals/withdrawals
 remain on the board/in files without origin messages or fake delivered receipts. Authorized execution covers reversible test launches
 and idle MO2 restart, not public publication, destroying saves or taking over a
@@ -207,6 +206,43 @@ start for any subsequent attempt. Assisted orders still await actual owner readi
 Existing queued schemaVersion1 orders become standard orders awaiting start;
 their ids/content/evidence are preserved. Board fields expose workflow and
 awaitingOwnerStart without changing the stored queue states.
+
+## Standing launch authorization
+
+An operator records the owner's direct standing authorization using the same
+verified chat evidence as `batch-release`. Keep the policy JSON and quoted source
+outside Git, as direct files under `<SESSION-ROOT>/local/skyrim-polygon/owner-authority/`.
+The schema is `schemaVersion` 1, a unique safe `id`, `enabled` (`true` or `false`),
+and the usual `ownerAuthorization` object. `ownerAuthorization.path` may be relative
+to the policy file. The object uses `threadId`, `messageId`, `quote`, `path`,
+`sha256`, and `verifiedBy`.
+
+```text
+python <repository>/polygon.py --root <SESSION-ROOT> standing-launch-enable <approval.json>
+python <repository>/polygon.py --root <SESSION-ROOT> standing-launch-status
+python <repository>/polygon.py --root <SESSION-ROOT> dispatch-standing
+python <repository>/polygon.py --root <SESSION-ROOT> standing-launch-disable <revocation.json>
+python <repository>/queue_service.py --root <SESSION-ROOT> --interval 10
+```
+
+When enabled, new solo schemaVersion2 automatic standard submissions need no
+per-order batch release. The local dispatcher waits for the shared bench and an
+eligible platform, checks the next order in queue order, then claims it under
+Polygon's single-owner transaction. Existing pending orders still require their
+exact batch release. A later enable begins a new generation for future submissions.
+Established batch, grouped, assisted, full-cycle, and reviewed operator-platform
+operations keep their individual authorization and admission steps.
+
+Run `queue_service.py` as a single background process in the operator's interactive
+Windows session. `--once` checks one dispatch tick. It records the last outcome at
+`local/skyrim-polygon/standing-dispatch-status.json`. An unavailable operation or
+platform leaves its order queued and lets the next ready order advance. Use
+`subjectPlan.edition` (`se` or `vr`) to request an edition. The operator configures
+`platforms.<edition>` with exact absolute `executor` and `platformManifest` paths.
+The manifest pins the qualified runner and observed platform operations. An
+unspecified edition uses the established host default. Explicit edition selection
+is supported for ordinary first attempts, with a separate review for replay or
+shared sessions.
 
 ## Temporary profile lifecycle
 

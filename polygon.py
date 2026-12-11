@@ -26,8 +26,10 @@ HERE = Path(__file__).resolve().parent
 # The journal compatibility entrypoint uses runpy rather than a package import.
 sys.path.insert(0, str(HERE))
 import subject_contract
+import edition_platform
 import exit_evidence
 import delivery_receipt
+import standing_launch
 from shared_sessions import SharedSessions
 from tooling_retries import ToolingRetries
 from autotest_workflow import AutotestWorkflow
@@ -37,6 +39,7 @@ SAFE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 SHA = re.compile(r"[0-9a-f]{64}")
 READ_KINDS = {"state", "player", "refs", "scene", "vm", "world_observer"}
 CHECK_INTERRUPTION_KINDS = ("tool_execution_failed", "deadline_exceeded", "evidence_unavailable")
+STANDING_BUSY_EXIT = 76
 
 
 class DeliveryReviewRequired(ValueError):
@@ -546,10 +549,35 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
         else:
             raise ValueError("Decision changeKind must be mod or scenario")
 
-    def check_launch_authorization(self, order, *, connection=None):
+    def standing_launch_status(self, connection=None):
+        return standing_launch.status(self, connection)
+
+    @staticmethod
+    def explicit_release(con, job):
+        return con.execute("SELECT id FROM released_orders WHERE id=?", (job,)).fetchone() is not None
+
+    def queue_eligible(self, con, order, policy):
+        return (order.get("cycle") is not None or self.explicit_release(con, order["id"])
+                or standing_launch.authorized(con, order, policy))
+
+    def queue_candidates(self, con, mode="automatic", *, slot=None, standing_only=False):
+        policy = self.standing_launch_status(con) if standing_only else None
+        for candidate in con.execute("SELECT * FROM jobs WHERE mode=? AND status='queued' ORDER BY submitted,id", (mode,)):
+            if slot and (slot["status"] == "blocked" or slot["order_id"] != candidate["id"]):
+                continue
+            if con.execute('SELECT id FROM operator_platform_bindings WHERE order_id=?', (candidate['id'],)).fetchone():
+                continue  # Only reviewed atomic execute-bound admits these orders.
+            order = json.loads(candidate["request"])
+            if standing_only:
+                if standing_launch.authorized(con, order, policy) and not self.explicit_release(con, candidate["id"]):
+                    yield candidate
+            elif order.get("cycle") is not None or self.explicit_release(con, candidate["id"]):
+                yield candidate
+
+    def check_launch_authorization(self, order, *, connection=None, standing=False):
         if connection is None:
             with self.connect() as con:
-                return self.check_launch_authorization(order, connection=con)
+                return self.check_launch_authorization(order, connection=con, standing=standing)
         con = connection
         if con.execute("SELECT id FROM pipeline_holds").fetchone():
             raise ValueError("Shared tooling/recovery pipeline is held for owner review")
@@ -560,13 +588,15 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             self.validate_cycle(con, order)
         else:
             row = con.execute("SELECT authorization FROM releases JOIN released_orders ON releases.id=release_id WHERE released_orders.id=?", (order["id"],)).fetchone()
-            if not row:
-                raise ValueError("Standard order awaits the owner's manual batch start")
-            approval = json.loads(row["authorization"])
-            evidence = approval["ownerAuthorization"]
-            deadline = approval.get("deadlineUtc")
-            if (deadline is not None and time.time() >= deadline) or digest(evidence["path"]) != evidence["sha256"]:
-                raise ValueError("Manual batch start expired or provenance changed")
+            if row:
+                approval = json.loads(row["authorization"])
+                evidence = approval["ownerAuthorization"]
+                deadline = approval.get("deadlineUtc")
+                if (deadline is not None and time.time() >= deadline) or digest(evidence["path"]) != evidence["sha256"]:
+                    raise ValueError("Manual batch start expired or provenance changed")
+            elif (not standing or self.explicit_release(con, order["id"]) or not standing_launch.authorized(
+                    con, order, self.standing_launch_status(con))):
+                raise ValueError("Standard order awaits the owner's manual batch start or valid standing authorization")
         self.validate_profile_selection(order)
 
     @staticmethod
@@ -722,7 +752,7 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             raise ValueError("Unknown order: " + job)
         return dict(row)
 
-    def claim(self, mode="automatic", job=None):
+    def claim(self, mode="automatic", job=None, *, standing_only=False, expected_order=None, preflight_waiting=()):
         with self.connect() as con:
             con.execute("BEGIN IMMEDIATE")
             if con.execute("SELECT id FROM pipeline_holds").fetchone():
@@ -734,23 +764,22 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                     return None
                 row = con.execute("SELECT * FROM jobs WHERE id=? AND mode=? AND status='waiting_player'", (job, mode)).fetchone()
             else:
-                row = None
                 slot = con.execute("SELECT * FROM cycle_slots WHERE status IN ('reserved','blocked')").fetchone()
-                for candidate in con.execute("SELECT * FROM jobs WHERE mode=? AND status='queued' ORDER BY submitted,id", (mode,)).fetchall():
-                    if slot and (slot["status"] == "blocked" or slot["order_id"] != candidate["id"]):
-                        continue
-                    request = json.loads(candidate["request"])
-                    if con.execute('SELECT id FROM operator_platform_bindings WHERE order_id=?',(candidate['id'],)).fetchone():
-                        continue  # Only reviewed atomic execute-bound admits these orders.
-                    if request.get("cycle") is not None or con.execute("SELECT id FROM released_orders WHERE id=?", (candidate["id"],)).fetchone():
-                        row = candidate
-                        break
-            if not row:
+                if standing_only and (slot or standing_launch.other_work_has_priority(self, con)):
+                    return None
+                candidates = self.queue_candidates(con, mode, slot=slot, standing_only=standing_only)
+                if standing_only:
+                    for waiting in preflight_waiting:
+                        candidate = next(candidates, None)
+                        if candidate is None or candidate["id"] != waiting:
+                            return None
+                row = next(candidates, None)
+            if not row or (expected_order is not None and row["id"] != expected_order):
                 return None
             if con.execute("SELECT order_id FROM session_members WHERE order_id=?", (row["id"],)).fetchone():
                 return None
             con.execute("UPDATE jobs SET status='running',note='' WHERE id=?", (row["id"],))
-            self.event(con, row["id"], "running")
+            self.event(con, row["id"], "running", "standing authorization" if standing_only else "")
             return dict(row)
 
     def evidence_dir(self, job):
@@ -1182,17 +1211,22 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             raise ValueError("Platform attempt/order provenance changed")
         return plan
 
-    def prepare_platform(self, order, attempt_id=None):
-        """Freeze a qualified platform separately, after claim and before side effects."""
-        platform_key = attempt_id or order["id"]
-        folder = self.local / "retry-attempts" / platform_key if attempt_id else self.evidence_dir(platform_key)
-        with self.connect() as con:
-            existing = con.execute("SELECT id FROM platform_attempts WHERE id=?", (platform_key,)).fetchone()
-        if existing:
-            return self.verify_platform(order, attempt_id=attempt_id)
+    def preview_standing_platform(self, order):
+        """Check the subject's current platform without claiming or freezing the order."""
+        self.verify_inputs(order)
+        return self._platform_plan_candidate(order, detached=True)
+
+    def _platform_plan_candidate(self, order, attempt_id=None, *, detached=False):
         import order_platform
+        edition = order["subjectPlan"].get("edition")
+        if edition is not None and attempt_id is not None:
+            raise ValueError("Explicit-edition subject orders require a separately reviewed retry route")
         selection = order_platform.find(self, order, attempt_id)
-        manifest_path = Path(selection["manifestPath"] if selection else required_string(self.host(), "platformManifest")).resolve()
+        host = {} if selection else self.host()
+        catalog_selection = edition_platform.select(host, edition) if edition is not None and not selection else None
+        entries = selection or catalog_selection or host
+        manifest_key = "manifestPath" if selection else "platformManifest"
+        manifest_path = Path(required_string(entries, manifest_key)).resolve()
         pins = []
         def pin_file(path, expected=None):
             path = Path(path).resolve()
@@ -1218,8 +1252,8 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             raise ValueError("Platform must pin its installed providers")
         for tool in tools:
             pin_file(manifest_path.parent / required_string(tool, "path"), required_string(tool, "sha256"))
-        if selection:
-            executor, validate = Path(selection["executor"]), None
+        if selection or catalog_selection or detached:
+            executor, validate = Path(required_string(entries, "executor")).resolve(), None
         else:
             executor, validate = self.executor()
         for p in sorted((executor / "skyrim_autotest").rglob("*")):
@@ -1240,12 +1274,16 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
         config_path = (manifest_path.parent / required_string(manifest, "config")).resolve()
         pin_file(config_path)
         scenario = subject_contract.compile_plan(order["subjectPlan"], manifest["operations"])
-        if selection:
+        if catalog_selection or detached:
+            config = edition_platform.load_config(executor, config_path, scenario)
+        elif selection:
             config = order_platform.isolated_config(executor, config_path, scenario)
         else:
             from skyrim_autotest.config import load
             config = load(config_path)
             validate(scenario)
+        if edition is not None and config.get("game_edition") != edition:
+            raise ValueError("Qualified runner configuration does not match requested edition")
         if qualification.get("configurationSha256") != subject_contract.identity(config):
             raise ValueError("Platform configuration lacks qualification")
         if selection:
@@ -1272,12 +1310,28 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             if admission:
                 pin_file(admission['path'], admission['sha256'])
                 plan['operatorAdmission'] = admission
+        if catalog_selection:
+            plan["editionSelection"] = catalog_selection
+        return plan
+
+    def prepare_platform(self, order, attempt_id=None):
+        """Freeze a qualified platform separately, after claim and before side effects."""
+        platform_key = attempt_id or order["id"]
+        folder = self.local / "retry-attempts" / platform_key if attempt_id else self.evidence_dir(platform_key)
+        with self.connect() as con:
+            existing = con.execute("SELECT id FROM platform_attempts WHERE id=?", (platform_key,)).fetchone()
+        if existing:
+            return self.verify_platform(order, attempt_id=attempt_id)
+        plan = self._platform_plan_candidate(order, attempt_id)
         canonical = json.dumps(plan, ensure_ascii=False, sort_keys=True)
         with self.connect() as con:
             con.execute("BEGIN IMMEDIATE")
             table = "retry_attempts" if attempt_id else "jobs"
-            if con.execute("SELECT status FROM " + table + " WHERE id=?", (platform_key,)).fetchone()[0] not in ("running", "session_waiting"):
+            row = con.execute("SELECT status FROM " + table + " WHERE id=?", (platform_key,)).fetchone()
+            if not row or row[0] not in ("running", "session_waiting"):
                 raise ValueError("Platform preparation needs the claimed attempt")
+            if order["subjectPlan"].get("edition") is not None and row[0] != "running":
+                raise ValueError("Explicit-edition subject orders require an ordinary solo attempt")
             con.execute("INSERT OR IGNORE INTO platform_attempts VALUES(?,?,?)", (platform_key, canonical, subject_contract.identity(plan)))
         plan = self.verify_platform(order, require_file=False, attempt_id=attempt_id)
         write(folder / "platform-plan.json", plan)
@@ -1288,6 +1342,9 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
         folder = self.local / "retry-attempts" / attempt_id if attempt_id else self.evidence_dir(order["id"])
         if require_file and read(folder / "platform-plan.json") != plan:
             raise ValueError("Retained platform plan file changed")
+        edition = order["subjectPlan"].get("edition")
+        if edition is not None and plan["configuration"].get("game_edition") != edition:
+            raise ValueError("Frozen platform configuration does not match requested edition")
         if plan.get("operatorSelection"):
             import order_platform
             selection = order_platform.find(self, order, attempt_id)
@@ -1295,6 +1352,11 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                 raise ValueError("Operator platform selection changed after preparation")
             if plan.get('operatorAdmission') and order_platform.admission(self, order['id']) != plan['operatorAdmission']:
                 raise ValueError('Atomic admission provenance changed')
+        elif edition is not None:
+            selected = edition_platform.select(self.host(), edition)
+            if (selected != plan.get("editionSelection") or selected["executor"] != plan["executor"]
+                    or selected["platformManifest"] != plan["manifestPath"]):
+                raise ValueError("Edition platform selection changed after preparation")
         else:
             if str(Path(self.host()["executor"]).resolve()) != plan["executor"]:
                 raise ValueError("Platform executor selection changed after preparation")
@@ -1539,13 +1601,96 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             return {"status": "idle_or_busy"}
         return self.execute_claimed(row)
 
-    def execute_claimed(self, row):
+    @staticmethod
+    def standing_claim(con, job):
+        event = con.execute("SELECT seq,note FROM events WHERE id=? AND status='running' "
+                            "ORDER BY seq DESC LIMIT 1", (job,)).fetchone()
+        return event["seq"] if event and event["note"] == "standing authorization" else None
+
+    def defer_standing_busy(self, row, claim, order, folder):
+        witness_path = folder / f"standing-busy-{claim}.json"
+        try:
+            if self.matching_runs(order):
+                return None
+            witness = read(witness_path)
+            if digest(witness["receipt"]["path"]) != witness["receipt"]["sha256"]:
+                return None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        with self.connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            current = con.execute("SELECT request,status,packet FROM jobs WHERE id=?", (row["id"],)).fetchone()
+            attempt = con.execute("SELECT started FROM attempts WHERE id=?", (row["id"],)).fetchone()
+            if (not current or current["status"] != "running" or current["packet"] is not None
+                    or current["request"] != row["request"] or self.standing_claim(con, row["id"]) != claim
+                    or not attempt or witness.get("claim") != claim or witness.get("orderId") != row["id"]
+                    or witness.get("attemptStarted") != attempt["started"]):
+                return None
+            self.event(con, row["id"], "standing_wait", json.dumps(witness, sort_keys=True))
+            con.execute("DELETE FROM attempts WHERE id=? AND started=?", (row["id"], attempt["started"]))
+            con.execute("UPDATE jobs SET status='queued',note=? WHERE id=?",
+                        ("Waiting for the shared game or MO2 session", row["id"]))
+        return {"id": row["id"], "status": "waiting_for_bench", "reason": witness["code"]}
+
+    @staticmethod
+    def record_standing_busy(error, runner, order, config, folder, claim, started):
+        details = getattr(error, "admission", None)
+        if not isinstance(details, dict) or getattr(error, "run_directory", None) is not None:
+            return False
+        failure = details.get("failure", {})
+        if not isinstance(failure, dict):
+            return False
+        stage, code = details.get("stage"), failure.get("code")
+        native_busy = isinstance(error, getattr(getattr(runner, "native", None), "Busy", ()))
+        typed_block = isinstance(error, getattr(runner, "Blocked", ()))
+        if not ((native_busy and code == "session_busy" and stage in ("prior_recovery", "session_lock"))
+                or (typed_block and stage == "preflight" and code in ("foreign_session", "foreign_mo2", "mo2_busy")
+                    and getattr(error, "admission_code", None) == code)):
+            return False
+        receipt_id = details.get("requestId", "")
+        if not isinstance(receipt_id, str) or not re.fullmatch(r"[0-9a-f]{32}", receipt_id):
+            return False
+        receipt_directory = Path(config["runtime"]).resolve() / "admission-receipts"
+        path = receipt_directory / (receipt_id + ".json")
+        emitted = details.get("receipt")
+        try:
+            if (not isinstance(emitted, str) or Path(emitted) != path or path.resolve() != path
+                    or not path.is_file() or path.stat().st_size > 16384):
+                return False
+            raw = path.read_bytes()
+            receipt = json.loads(raw)
+        except (OSError, ValueError):
+            return False
+        if (not isinstance(receipt, dict) or receipt.get("schemaVersion") != 1 or receipt.get("requestId") != receipt_id
+                or receipt.get("orderId") != order["id"] or receipt.get("command") != "run"
+                or receipt.get("edition") != config.get("game_edition", "vr")
+                or receipt.get("stage") != stage or receipt.get("failure") != failure
+                or failure.get("exceptionType") != type(error).__name__
+                or receipt.get("scenarioSha256") != digest(folder / "scenario.json")
+                or receipt.get("profileSha256") != hashlib.sha256(order["profile"].encode("utf-8")).hexdigest()
+                or any(receipt.get(key) is not False for key in ("runRegistered", "gameLaunchDispatched", "subjectStarted"))
+                or not all(type(receipt.get(key)) in (float, int) for key in ("startedAt", "finishedAt"))
+                or not started <= receipt["startedAt"] <= receipt["finishedAt"] <= time.time()):
+            return False
+        write(folder / f"standing-busy-{claim}.json", {
+            "claim": claim, "orderId": order["id"], "attemptStarted": started, "code": code,
+            "receipt": {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()},
+        })
+        return True
+
+    def execute_claimed(self, row, *, standing=False):
         order = json.loads(row["request"])
         folder = self.evidence_dir(row["id"])
         folder.mkdir(parents=True, exist_ok=True)
         write(folder / "request.json", order)
         try:
-            self.check_launch_authorization(order)
+            self.check_launch_authorization(order, **({"standing": True} if standing else {}))
+            claim = None
+            if standing:
+                with self.connect() as con:
+                    claim = self.standing_claim(con, row["id"])
+                if claim is None:
+                    raise ValueError("The standing dispatch claim is unavailable")
             self.verify_inputs(order)
             if order.get("schemaVersion") == 2:
                 plan = self.prepare_platform(order)
@@ -1556,8 +1701,13 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
             write(folder / "config.json", config)
             write(folder / "scenario.json", scenario)
             with (folder / "executor.log").open("w", encoding="utf-8") as log:
-                child = subprocess.run([sys.executable, str(HERE / "polygon.py"), "--root", str(self.root), "_execute", row["id"]],
-                                       stdout=log, stderr=subprocess.STDOUT, shell=False)
+                args = [sys.executable, str(HERE / "polygon.py"), "--root", str(self.root), "_execute", row["id"]]
+                if claim is not None:
+                    args.extend(["--standing-claim", str(claim)])
+                child = subprocess.run(args, stdout=log, stderr=subprocess.STDOUT, shell=False)
+            if claim is not None and child.returncode == STANDING_BUSY_EXIT:
+                if waiting := self.defer_standing_busy(row, claim, order, folder):
+                    return waiting
             self.reconcile()
             if self.get(row["id"])["status"] == "running":
                 # No complete restoration evidence: leave active barrier in place.
@@ -1570,17 +1720,21 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                 return {"id": row["id"], "status": "running", "reason": "Execution may have started: recover before releasing active barrier", "error": str(error)}
             return self.finish(row["id"], "blocked", str(error))
 
-    def child_execute(self, job):
+    def child_execute(self, job, *, standing_claim=None):
         with self.connect() as con:
+            con.execute("BEGIN IMMEDIATE")
             if con.execute("SELECT id FROM qualifications WHERE status IN ('prepared','running')").fetchone():
                 raise ValueError("Exclusive qualification lease blocks ordinary child dispatch")
-        row = self.get(job)
-        if row["status"] != "running" or row["mode"] != "automatic":
-            raise ValueError("No automatic claim")
-        with self.connect() as con:
-            con.execute("INSERT INTO attempts(id,started) VALUES(?,?)", (job, time.time()))
-        order = json.loads(row["request"])
-        self.check_launch_authorization(order)
+            row = con.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+            if not row or row["status"] != "running" or row["mode"] != "automatic":
+                raise ValueError("No automatic claim")
+            if self.standing_claim(con, job) != standing_claim:
+                raise ValueError("The exact standing dispatch claim is required")
+            order = json.loads(row["request"])
+            self.check_launch_authorization(order, connection=con,
+                                            **({"standing": True} if standing_claim is not None else {}))
+            started = time.time()
+            con.execute("INSERT INTO attempts(id,started) VALUES(?,?)", (job, started))
         self.verify_inputs(order)
         if order.get("schemaVersion") == 2:
             plan = self.verify_platform(order)
@@ -1589,18 +1743,28 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
         for pin in read(self.evidence_dir(job) / "executor-pins.json"):
             if digest(pin["path"]) != pin["sha256"]:
                 raise ValueError("Executor changed after claim")
-        if order.get("schemaVersion") == 2 and plan.get("operatorSelection"):
+        if order.get("schemaVersion") == 2:
             import order_platform
-            if not plan.get('operatorAdmission') or order_platform.admission(self, order['id']) != plan['operatorAdmission']:
+            if plan.get("operatorSelection") and (not plan.get('operatorAdmission')
+                    or order_platform.admission(self, order['id']) != plan['operatorAdmission']):
                 raise ValueError('Exact atomic operator admission is required before native dispatch')
             runner = order_platform.activate(plan["executor"])
         else:
             self.executor()
             from skyrim_autotest import runner
         from skyrim_autotest.config import load
-        runner.configure(load(self.evidence_dir(job) / "config.json"))
-        return runner.run(self.source_profile(order, runner), self.evidence_dir(job) / "scenario.json",
-                          restart_idle_mo2=True, order={"id": job, "owner": order["sourceChat"]})
+        folder = self.evidence_dir(job)
+        config = load(folder / "config.json")
+        runner.configure(config)
+        profile = self.source_profile(order, runner)
+        try:
+            return runner.run(profile, folder / "scenario.json", restart_idle_mo2=True,
+                              order={"id": job, "owner": order["sourceChat"]})
+        except Exception as error:
+            if (standing_claim is not None
+                    and self.record_standing_busy(error, runner, order, config, folder, standing_claim, started)):
+                return STANDING_BUSY_EXIT
+            raise
 
     def recover_active(self):
         with self.connect() as con:
@@ -1852,6 +2016,7 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
     def board(self):
         with self.connect() as con:
             rows = con.execute("SELECT * FROM jobs ORDER BY submitted DESC").fetchall()
+            policy = self.standing_launch_status(con)
             result = []
             for row in rows:
                 item = {k: row[k] for k in ("id", "mode", "subject", "origin", "status", "submitted", "note", "packet", "delivery")}
@@ -1866,7 +2031,8 @@ class Polygon(SharedSessions, ToolingRetries, AutotestWorkflow, PostStartContinu
                 item["platformPlanSha256"] = plan[0] if plan else None
                 item["workflow"] = "full-cycle" if cycle is not None else "autotest" if self.autotest_approval(con, row["id"]) else "standard"
                 item["cycleId"] = cycle["id"] if isinstance(cycle, dict) else None
-                item["awaitingOwnerStart"] = row["mode"] == "automatic" and row["status"] == "queued" and cycle is None and not con.execute("SELECT id FROM released_orders WHERE id=?", (row["id"],)).fetchone()
+                item["awaitingOwnerStart"] = (row["mode"] == "automatic" and row["status"] == "queued"
+                                              and cycle is None and not self.queue_eligible(con, request, policy))
                 decision = con.execute("SELECT * FROM notification_results WHERE id=?", (row["id"],)).fetchone()
                 item["notificationEligibility"] = decision["eligibility"] if decision else "awaiting_final_report"
                 item["testOutcome"] = None
@@ -1934,6 +2100,11 @@ def main(argv=None):
     register.add_argument("authorization", type=Path)
     batch = sub.add_parser("batch-release", help="Verified owner batch start or explicit one-shot mod autotest request")
     batch.add_argument("authorization", type=Path)
+    for name in ("standing-launch-enable", "standing-launch-disable"):
+        sub.add_parser(name, help="Record a verified durable owner decision for new standard orders").add_argument(
+            "authorization", type=Path)
+    sub.add_parser("standing-launch-status")
+    sub.add_parser("dispatch-standing", help="Dispatch one standing-authorized standard order if the bench is ready")
     ticket = sub.add_parser("slot-request")
     ticket.add_argument("request", type=Path)
     for name in ("slots", "slot-next"):
@@ -1973,6 +2144,8 @@ def main(argv=None):
             source.add_argument('--note', help='JSON exact-target app receipt passed inline')
         elif name == 'assisted-finish':
             item.add_argument("--note", required=True)
+        elif name == '_execute':
+            item.add_argument("--standing-claim", type=int)
     server = sub.add_parser("serve")
     server.add_argument("--port", type=int, default=8934)
     voice = sub.add_parser("voice-start")
@@ -2028,6 +2201,12 @@ def main(argv=None):
         elif args.command == "_execute-session": return polygon.child_shared(args.id)
         elif args.command == "cycle-register": result = polygon.register_cycle(args.authorization)
         elif args.command == "batch-release": result = polygon.release_batch(args.authorization)
+        elif args.command in ("standing-launch-enable", "standing-launch-disable"):
+            result = standing_launch.set_policy(polygon, args.authorization, args.command == "standing-launch-enable")
+        elif args.command == "standing-launch-status": result = polygon.standing_launch_status()
+        elif args.command == "dispatch-standing":
+            from queue_dispatch import dispatch_standing
+            result = dispatch_standing(polygon)
         elif args.command == "slot-request": result = polygon.request_slot(args.request)
         elif args.command == "slots": result = polygon.slots()
         elif args.command == "slot-next": result = polygon.grant_slot()
@@ -2055,7 +2234,7 @@ def main(argv=None):
             row = polygon.get(args.id)
             if row["mode"] != "assisted" or row["status"] != "running": raise ValueError("No active assisted session")
             result = polygon.finish(args.id, "collected", args.note)
-        elif args.command == "_execute": return polygon.child_execute(args.id)
+        elif args.command == "_execute": return polygon.child_execute(args.id, standing_claim=args.standing_claim)
         elif args.command == "serve": return polygon.serve(args.port)
         elif args.command == "voice-start": result = polygon.voice_start(args.device)
         elif args.command == "note": result = polygon.note(args.id, args.category, args.text)

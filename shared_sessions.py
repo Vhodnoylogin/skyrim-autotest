@@ -72,6 +72,8 @@ class SharedSessions:
                     raise ValueError('Explicit operator selection supports solo attempts only')
                 if order.get('cycle'):
                     raise ValueError('Cycle installation slots are single-order; use separate sessions until shared slot preparation is supported')
+                if order.get('subjectPlan', {}).get('edition') is not None:
+                    raise ValueError('Explicit game edition is supported only for solo attempts')
                 orders.append(order)
             self.compatible_orders(orders)
             con.execute('INSERT INTO game_sessions(id,request,status) VALUES(?,?,?)', (request['id'], canonical, 'queued'))

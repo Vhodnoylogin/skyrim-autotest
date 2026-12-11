@@ -73,6 +73,8 @@ class ToolingRetries:
         if ticket.get('kind') == 'post-start-tooling':
             self.continuation_authority(ticket, authority)
         order = json.loads(self.get(ticket['orderId'])['request'])
+        if order.get('subjectPlan', {}).get('edition') is not None:
+            raise ValueError('Explicit-edition subject orders require a separately reviewed retry route')
         if order.get('cycle'):
             self.continuation_cycle_review(ticket, order)
         if str(self.checked_pin(ticket['platform'])) != str(Path(self.host()['platformManifest']).resolve()):
