@@ -19,10 +19,12 @@ from types import SimpleNamespace
 def processes():
  rows=[{'name':'python.exe','pid':os.getpid()}]
  if os.environ.get('OFFLINE_FOREIGN_GAME'): rows.append({'name':'SkyrimVR.exe','pid':100})
- if os.environ.get('OFFLINE_UNKNOWN_PID'): rows.append({'name':'python.exe','pid':int(os.environ['OFFLINE_UNKNOWN_PID'])})
+ if os.environ.get('OFFLINE_UNKNOWN_PID'):
+  rows.append({'name':os.environ.get('OFFLINE_UNKNOWN_NAME','python.exe'),'pid':int(os.environ['OFFLINE_UNKNOWN_PID'])})
  return rows
 native=SimpleNamespace(processes=processes, identity=lambda pid: {'pid':pid,'birth':1,'path':'offline-worker'} if pid==os.getpid() else None, alive=lambda ident:bool(os.environ.get('OFFLINE_NATIVE_ALIVE')), SessionMutex=nullcontext)
 GAME_NAMES={'skyrimvr.exe','skyrimse.exe','sksevr_loader.exe','skse64_loader.exe'}
+VR_ACTIVE_NAMES={'vrserver.exe','vrwebhelper.exe'}
 P=SimpleNamespace()
 def configure(config):
  global C
@@ -60,6 +62,19 @@ def run(profile,scenario_file,**kwargs):
  state={'id':'offline','runner':native.identity(os.getpid()),'order':kwargs['order'],'done':True,'restored':True,'restoreErrors':[],
   'profileArchive':str(archive),'testProfile':str(run/'removed-profile'),
   'owned':[{'role':'game','identity':game}],'game':game,'ownedGameRestartCount':0}
+ if scenario.get('offlineVRRetirement'):
+  vr={'pid':23276,'birth':50,'path':'C:/SteamVR/vrwebhelper.exe'}
+  proof={'schemaVersion':1,'status':'exited','handleRetained':True,'identityVerified':True,
+         'identity':vr,'expectedIdentity':vr}
+  retirement={'identity':vr,'reason':'exact-exit','proof':proof,
+              'initialExitObservation':proof,'confirmationExitObservation':proof}
+  state['owned'].append({'role':'vr','identity':vr})
+  state['vrProcessCustody']={'retired':[retirement]}
+  event={'kind':'vr-exact-identity-retired','retirement':retirement,'replacementNotOwned':True}
+  if scenario['offlineVRRetirement']=='mismatch':
+   event['retirement']={**retirement,'identity':{**vr,'birth':51}}
+  if scenario['offlineVRRetirement']!='missing-journal':
+   (run/'steps.jsonl').write_text(json.dumps(event)+'\\n')
  (run/'state.json').write_text(json.dumps(state))
  checks=[{'name':'tool-check','result':'failed' if scenario.get('failCheck') else 'passed'}]
  checks.extend({'name':step['name'],'result':'observed'} for step in scenario['steps'] if step.get('observe'))
@@ -657,6 +672,45 @@ print(json.dumps({'configurationValid': True, 'scenarioValid': True, 'reservedRe
         with patch.dict(os.environ, {'OFFLINE_UNKNOWN_PID': str(worker['pid'])}):
             with self.assertRaisesRegex(ValueError, 'identity is unknown'):
                 self.release()
+
+    def vr_exit_fixture(self, retirement='valid'):
+        self.scenario['offlineVRRetirement'] = retirement
+        m.write(self.root/'scenario.json', self.scenario)
+        return self.release_fixture()
+
+    def test_release_uses_pinned_vr_retirement_when_foreign_service_reuses_pid(self):
+        packet = self.vr_exit_fixture()
+        with patch.dict(os.environ, {'OFFLINE_UNKNOWN_PID': '23276', 'OFFLINE_UNKNOWN_NAME': 'steamservice.exe'}):
+            self.assertEqual(self.release()['status'], 'released')
+        self.assertEqual(self.p.qualification_collect('candidate-one'), packet)
+        self.assertFalse(self.p.pipeline_status()['holds'])
+
+    def test_release_refuses_potential_current_vr_or_mo2_at_retired_pid(self):
+        self.vr_exit_fixture()
+        for name in ('vrwebhelper.exe', 'vrserver.exe', 'ModOrganizer.exe'):
+            with self.subTest(name=name), patch.dict(os.environ, {'OFFLINE_UNKNOWN_PID': '23276',
+                                                                  'OFFLINE_UNKNOWN_NAME': name}):
+                with self.assertRaisesRegex(ValueError, 'identity is unknown'):
+                    self.release()
+        self.assertEqual(self.p.qualification_show('candidate-one')['status'], 'recorded')
+
+    def test_release_refuses_retirement_without_original_journal(self):
+        self.vr_exit_fixture('missing-journal')
+        with patch.dict(os.environ, {'OFFLINE_UNKNOWN_PID': '23276', 'OFFLINE_UNKNOWN_NAME': 'steamservice.exe'}):
+            with self.assertRaisesRegex(ValueError, 'identity is unknown'):
+                self.release()
+
+    def test_release_refuses_retirement_for_different_journal_birth(self):
+        self.vr_exit_fixture('mismatch')
+        with patch.dict(os.environ, {'OFFLINE_UNKNOWN_PID': '23276', 'OFFLINE_UNKNOWN_NAME': 'steamservice.exe'}):
+            with self.assertRaisesRegex(ValueError, 'identity is unknown'):
+                self.release()
+
+    def test_release_refuses_changed_retirement_journal(self):
+        packet = self.vr_exit_fixture()
+        (Path(packet['runDirectory'])/'steps.jsonl').write_text('{}\n')
+        with self.assertRaisesRegex(ValueError, 'evidence changed'):
+            self.release()
 
     def test_release_refuses_changed_archive_or_packet_hash(self):
         packet = self.release_fixture()

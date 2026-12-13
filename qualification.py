@@ -4,7 +4,7 @@ import hashlib
 import importlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import sqlite3
 import subprocess
 import sys
@@ -16,6 +16,32 @@ import qualification_full_cycle as full_cycle
 def api():
     import polygon
     return polygon
+
+
+def retained_vr_exit(state, ident, steps):
+    """Verify a named VR lifetime ended before its numeric PID was reused."""
+    records = [record for record in state.get('vrProcessCustody', {}).get('retired', ())
+               if record.get('identity') == ident]
+    if len(records) != 1 or records[0].get('reason') != 'exact-exit':
+        return False
+    retirement = records[0]
+    proof = retirement.get('proof')
+    confirmations = [retirement.get('initialExitObservation'), retirement.get('confirmationExitObservation')]
+    if proof != confirmations[1] or not all(
+            isinstance(sample, dict) and sample.get('schemaVersion') == 1
+            and sample.get('status') == 'exited' and sample.get('handleRetained') is True
+            and sample.get('identityVerified') is True and sample.get('identity') == ident
+            and sample.get('expectedIdentity') == ident
+            for sample in confirmations):
+        return False
+    matches = []
+    with steps.open(encoding='utf-8') as stream:
+        for line in stream:
+            event = json.loads(line)
+            if event.get('kind') == 'vr-exact-identity-retired' and event['retirement'].get('identity') == ident:
+                matches.append(event)
+    return (len(matches) == 1 and matches[0]['retirement'] == retirement
+            and matches[0].get('replacementNotOwned') is True)
 
 
 def inventory(root):
@@ -755,17 +781,30 @@ class Qualifications:
                               WHERE j.status='queued' AND json_extract(b.request,'$.qualificationId')=?""",
                            (identity,)).fetchone():
                 raise ValueError('An exact operator-bound order still requires this reservation for atomic admission')
-            identities = [worker] + [checked_identity(p['identity']) for p in state.get('owned', [])]
-            if any(runner.native.alive(ident) for ident in identities):
+            owned = [('worker', worker)] + [(p['role'], checked_identity(p['identity'])) for p in state.get('owned', [])]
+            if any(runner.native.alive(ident) for _, ident in owned):
                 raise ValueError('Exact worker/owned native process is still alive')
             processes = runner.native.processes()
             if not isinstance(processes, list) or not processes:
                 raise ValueError('Native process inventory is unavailable')
-            if any(any(p.get('pid') == ident['pid'] for p in processes)
-                   and runner.native.identity(ident['pid']) is None for ident in identities):
-                raise ValueError('Listed worker/owned PID identity is unknown; retain reservation')
             if any(p['name'].lower() in runner.GAME_NAMES for p in processes):
                 raise ValueError('Current game/loader blocks reservation completion')
+            steps_file = (run / 'steps.jsonl').resolve()
+            protected_names = runner.GAME_NAMES | getattr(runner, 'VR_ACTIVE_NAMES', set()) | {'modorganizer.exe'}
+            for role, ident in owned:
+                listed = [p['name'].casefold() for p in processes if p.get('pid') == ident['pid']]
+                if not listed:
+                    continue
+                current_identity = runner.native.identity(ident['pid'])
+                if current_identity == ident:
+                    raise ValueError('Exact worker/owned native process is still alive')
+                if current_identity is not None:
+                    continue
+                if (role == 'vr' and len(listed) == 1 and listed[0]
+                        and listed[0] not in protected_names | {PureWindowsPath(ident['path']).name.casefold()}
+                        and steps_file in pinned_paths and retained_vr_exit(state, ident, steps_file)):
+                    continue
+                raise ValueError('Listed worker/owned PID identity is unknown; retain reservation')
             runtimes = {Path(plan['configuration']['runtime'])}
             if self.host().get('runnerConfig'):
                 runtimes.add(Path(m.read(self.host()['runnerConfig'])['runtime']))
