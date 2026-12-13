@@ -12,7 +12,7 @@ The guardian is an independent process; recover handles abandoned sessions after
 """
 from __future__ import annotations
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import copy
 import hashlib
@@ -595,18 +595,21 @@ class Session:
 
     def spawn(self, command, role, cwd=None):
         use_vr_custody = role == 'vr' and self.state.get('configuration', {}).get('vr_process_custody')
-        if use_vr_custody:
-            from . import vr_process_custody
-            vr_process_custody.verify_startup_image(self, command[0])
-        self.state['launchIntents'][role] = {'at': time.time(), 'directory': str(Path(command[0]).parent)}
-        self.save()
-        flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-        process = subprocess.Popen(command, cwd=cwd, creationflags=flags,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if use_vr_custody:
-            vr_process_custody.seed(self, process.pid, native)
-        else:
-            self.own(process.pid, role)
+        # Discovery shares this lock. The launch intent and its exact root
+        # must become visible to it together.
+        with self.lock if use_vr_custody else nullcontext():
+            if use_vr_custody:
+                from . import vr_process_custody
+                vr_process_custody.verify_startup_image(self, command[0])
+            self.state['launchIntents'][role] = {'at': time.time(), 'directory': str(Path(command[0]).parent)}
+            self.save()
+            flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+            process = subprocess.Popen(command, cwd=cwd, creationflags=flags,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if use_vr_custody:
+                vr_process_custody.seed(self, process.pid, native)
+            else:
+                self.own(process.pid, role)
         return process
 
     def heartbeat(self):

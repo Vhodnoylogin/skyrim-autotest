@@ -200,7 +200,7 @@ class CustodyTests(unittest.TestCase):
         image = self.runtime / custody.IMAGES['vrstartup.exe'][0]
         original = image.read_bytes()
         image.write_bytes(b'updated after preflight')
-        session = SimpleNamespace(state=state, save=Mock())
+        session = SimpleNamespace(state=state, save=Mock(), lock=threading.RLock())
         with patch.object(runner.subprocess, 'Popen') as popen, \
              patch.object(custody, 'seed') as seed:
             with self.assertRaises(custody.Refused):
@@ -215,6 +215,39 @@ class CustodyTests(unittest.TestCase):
             session.save.assert_called_once()
             seed.assert_called_once()
             self.assertIn('vr', state['launchIntents'])
+
+    def test_discovery_cannot_observe_startup_before_root_is_seeded(self):
+        self.use_current_images()
+        state = self.session.state
+        state['launchIntents'].clear()
+        image = self.runtime / custody.IMAGES['vrstartup.exe'][0]
+        session = SimpleNamespace(state=state, save=Mock(), lock=threading.RLock())
+        observations = []
+        attempted = threading.Event()
+        seeded = threading.Event()
+
+        def observe():
+            acquired = session.lock.acquire(blocking=False)
+            observations.append(acquired)
+            if acquired:
+                session.lock.release()
+            attempted.set()
+            with session.lock:
+                observations.append(seeded.is_set())
+
+        observer = threading.Thread(target=observe)
+
+        def start(*args, **kwargs):
+            self.assertIn('vr', state['launchIntents'])
+            observer.start()
+            self.assertTrue(attempted.wait(2))
+            return SimpleNamespace(pid=1340)
+
+        with patch.object(runner.subprocess, 'Popen', side_effect=start), \
+             patch.object(custody, 'seed', side_effect=lambda *_: seeded.set()):
+            runner.Session.spawn(session, [str(image)], 'vr')
+        observer.join(2)
+        self.assertEqual(observations, [False, True])
 
     def test_wrong_image_with_known_name_refused(self):
         self.native.ids[29648]['path'] = str(self.runtime/'wrong/vrwebhelper.exe')
