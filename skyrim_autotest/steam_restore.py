@@ -82,12 +82,34 @@ def preflight(configuration):
 
 def idle_inventory(ident):
     """Reject any current game/VR or non-helper descendant; no name-only takeover."""
+    previous_rows, resampled = {}, {}
+    for attempt in range(3):
+        inventory, unavailable = _idle_snapshot(ident, previous_rows)
+        if inventory is not None:
+            if resampled:
+                inventory['resampledHelpers'] = list(resampled.values())
+            return inventory
+        resampled.update(unavailable)
+        if attempt < 2:
+            time.sleep(.05)
+    pids = ', '.join(str(pid) for pid in sorted(unavailable))
+    raise RuntimeError(f'Steam helper identity unavailable after bounded resampling (PIDs {pids})')
+
+
+def _idle_snapshot(ident, previous_rows):
     items = native.processes()
     if any(row['name'].lower() in VR_GAME_NAMES for row in items):
         raise RuntimeError('Game/VR still running before graceful Steam shutdown')
     if running_apps():
         raise RuntimeError('Steam reports running applications; shutdown refused')
+    if not native.alive(ident):
+        raise RuntimeError('Steam identity changed during idle inventory')
+    if any(row['pid'] in previous_rows and row != previous_rows[row['pid']] for row in items):
+        raise RuntimeError('Steam helper process row changed during resampling')
+
     descendants = {ident['pid']: ident}
+    unavailable = {}
+    parent_pids = {row['parent'] for row in items}
     remaining = list(items)
     evidence = []
     while True:
@@ -95,23 +117,43 @@ def idle_inventory(ident):
         for row in remaining[:]:
             if row['pid'] == ident['pid'] or row['parent'] not in descendants:
                 continue
-            child = native.identity(row['pid'])
             parent = descendants[row['parent']]
-            if not child or not native.alive(parent) or child['birth'] < parent['birth']:
-                raise RuntimeError('Steam descendant ancestry unavailable or reused')
+            child = native.identity(row['pid'])
+            if not native.alive(parent):
+                raise RuntimeError(f'Steam helper parent is no longer verified (PID {row["parent"]})')
+            remaining.remove(row)
+            if child is None:
+                if row['name'].lower() not in HELPERS or row['pid'] in parent_pids:
+                    raise RuntimeError(f'Steam descendant identity cannot be resampled (PID {row["pid"]})')
+                # Only a complete fresh snapshot may account for this leaf.
+                unavailable[row['pid']] = row
+                continue
+            if child['birth'] < parent['birth']:
+                raise RuntimeError(f'Steam descendant predates its observed parent (PID {row["pid"]})')
             path = Path(child['path']).resolve()
             if path.name.lower() not in HELPERS or not path.is_relative_to(Path(ident['path']).resolve().parent):
                 raise RuntimeError('Non-helper Steam descendant; graceful shutdown refused')
             descendants[row['pid']] = child
             evidence.append({'identity': child, 'parent': parent})
-            remaining.remove(row)
             changed = True
         if not changed:
             break
     if not native.alive(ident):
         raise RuntimeError('Steam identity changed during idle inventory')
+    # A helper can gain a child between snapshots and then disappear. An
+    # orphaned live row must not fall out of the verified Steam tree silently.
+    orphaned = previous_rows.keys() - descendants.keys() - unavailable.keys()
+    if any(row['pid'] in orphaned or row['parent'] in orphaned for row in items):
+        raise RuntimeError('Steam helper or descendant remains outside the verified ancestry')
+    if unavailable:
+        # Track the whole inspected tree so a vanished intermediate helper
+        # cannot hide a surviving descendant in the next snapshot.
+        previous_rows.update((row['pid'], row) for row in items
+                             if row['pid'] in descendants or row['pid'] in unavailable)
+        previous_rows.pop(ident['pid'], None)
+        return None, unavailable
     return {'helpers': evidence, 'runningAppHints': [], 'processCount': len(items),
-            'basis': 'Current process/ancestry and registry snapshots; later external launches remain unobserved; shutdown is graceful only'}
+            'basis': 'Current process/ancestry and registry snapshots; later external launches remain unobserved; shutdown is graceful only'}, {}
 
 
 def launch(command):

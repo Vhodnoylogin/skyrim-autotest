@@ -205,6 +205,56 @@ class IdleClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'running applications'):self.inventory(apps=['1234'])
         with self.assertRaisesRegex(RuntimeError,'Game/VR'):self.inventory(extra=[{'pid':99,'parent':1,'name':'vrserver.exe'}])
 
+    def test_disappearing_helper_leaf_requires_a_fresh_complete_inventory(self):
+        root = {'pid': 10, 'parent': 1, 'name': 'steam.exe'}
+        leaf = {'pid': 11, 'parent': 10, 'name': 'steamwebhelper.exe'}
+        with patch.object(native, 'processes', side_effect=[[root, leaf], [root]]) as processes, \
+             patch.object(native, 'identity', return_value=None), \
+             patch.object(native, 'alive', return_value=True), \
+             patch.object(steam, 'running_apps', return_value=[]) as apps, \
+             patch.object(steam.time, 'sleep'):
+            result = steam.idle_inventory(self.parent)
+        self.assertEqual(result['helpers'], [])
+        self.assertEqual(result['resampledHelpers'], [leaf])
+        self.assertEqual(processes.call_count, 2)
+        self.assertEqual(apps.call_count, 2)
+
+    def test_missing_helper_remains_a_blocker_when_unresolved_or_a_parent(self):
+        root = {'pid': 10, 'parent': 1, 'name': 'steam.exe'}
+        leaf = {'pid': 11, 'parent': 10, 'name': 'steamwebhelper.exe'}
+        child = {'pid': 12, 'parent': 11, 'name': 'steamwebhelper.exe'}
+        cases = [
+            ([[root, leaf]] * 3, 3),
+            ([[root, leaf, child]], 1),
+            ([[root, leaf], [root, child]], 2),
+            ([[root, leaf], [root, dict(leaf, parent=1)]], 2),
+            ([[root, leaf], [root, {'pid': 13, 'parent': 1, 'name': 'vrserver.exe'}]], 2),
+        ]
+        for snapshots, expected in cases:
+            with self.subTest(snapshots=snapshots), \
+                 patch.object(native, 'processes', side_effect=snapshots) as processes, \
+                 patch.object(native, 'identity', return_value=None), \
+                 patch.object(native, 'alive', return_value=True), \
+                 patch.object(steam, 'running_apps', return_value=[]), \
+                 patch.object(steam.time, 'sleep'):
+                with self.assertRaises(RuntimeError):
+                    steam.idle_inventory(self.parent)
+                self.assertEqual(processes.call_count, expected)
+
+    def test_resampling_refuses_a_surviving_child_of_a_vanished_verified_parent(self):
+        root = {'pid': 10, 'parent': 1, 'name': 'steam.exe'}
+        helper = {'pid': 11, 'parent': 10, 'name': 'steamwebhelper.exe'}
+        leaf = {'pid': 12, 'parent': 11, 'name': 'steamwebhelper.exe'}
+        orphan = {'pid': 13, 'parent': 11, 'name': 'other.exe'}
+        with patch.object(native, 'processes', side_effect=[[root, helper, leaf], [root, orphan]]) as processes, \
+             patch.object(native, 'identity', side_effect={11: self.helper}.get), \
+             patch.object(native, 'alive', return_value=True), \
+             patch.object(steam, 'running_apps', return_value=[]), \
+             patch.object(steam.time, 'sleep'), \
+             self.assertRaisesRegex(RuntimeError, 'outside the verified ancestry'):
+            steam.idle_inventory(self.parent)
+        self.assertEqual(processes.call_count, 2)
+
     def test_opt_out_preflight_needs_no_steam_or_registry(self):
         with patch.object(steam,'clients') as clients:self.assertIsNone(steam.preflight({}))
         clients.assert_not_called()
