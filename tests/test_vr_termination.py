@@ -80,6 +80,15 @@ class VrTerminationTests(unittest.TestCase):
         self.session.state['gracefulGameExit'] = record
         return record
 
+    def test_menu_policy_cannot_pass_on_an_unconfirmed_window_fallback(self):
+        state = self.session.state
+        state['configuration']['vr_shutdown'] = 'main-menu-v1'
+        self.cleanup([{**self.zero, 'stage': 'owned-processes-ended'}])
+        self.assertEqual(state['result'], 'failed')
+        self.assertEqual(state['scenarioResult'], 'passed')
+        self.assertIn('main-menu exit was not confirmed', state['reason'])
+        self.assertNotIn('gameTermination', state)
+
     def test_controlled_zero_exit_reaches_the_archive_gate_through_cleanup_and_report(self):
         self.controlled_quit()
         verified = {**self.zero, 'stage': 'graceful-game-exit-observed'}

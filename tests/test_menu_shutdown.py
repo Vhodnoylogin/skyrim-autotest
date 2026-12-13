@@ -231,8 +231,9 @@ class MenuExitSession:
         if name == 'gfx':
             if args['op'] == 'get':
                 prop = args['path'].rsplit('.', 1)[-1]
-                values = {'strCurrentState': self.menu_state, 'length': 1, 'entryList': [QUIT],
-                          'selectedEntry': QUIT if self.quit_selected else None}
+                quit_entry = self.state.get('fixtureQuitEntry', QUIT)
+                values = {'strCurrentState': self.menu_state, 'length': 1, 'entryList': [quit_entry],
+                          'selectedEntry': quit_entry if self.quit_selected else None}
                 return {'ok': True, 'truncated': False, 'value': deepcopy(values[prop])}
             if args['op'] == 'set':
                 self.quit_selected = True
@@ -282,6 +283,25 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
 
     def record(self):
         return self.session.state['gracefulGameExit']
+
+    def test_vr_menu_quit_uses_the_stock_vr_index_and_retained_exit(self):
+        self.session.state['configuration'] = {'game_edition': 'vr', 'vr_shutdown': 'main-menu-v1'}
+        self.session.state['fixtureQuitEntry'] = {**QUIT, 'index': 7}
+        self.session.occupied = False
+        self.assertTrue(menu_shutdown.request_and_wait(self.session))
+        self.assertEqual(self.record()['desktopConfirmationBefore']['selected']['index'], 7)
+        self.assertTrue(self.record()['mainMenuOpenedObserved'])
+        self.assertTrue(game_shutdown._observed_vr_menu_quit(self.session.state, GAME))
+        self.record()['desktopConfirmationBefore']['selected']['index'] = 9
+        self.assertFalse(game_shutdown._observed_vr_menu_quit(self.session.state, GAME))
+
+    def test_vr_rejects_a_desktop_se_quit_entry_without_confirming(self):
+        self.session.state['configuration'] = {'game_edition': 'vr', 'vr_shutdown': 'main-menu-v1'}
+        self.session.occupied = False
+        self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        self.assertIn('Unique enabled stock QUIT', self.record()['error']['message'])
+        self.assertNotIn('desktopQuit', self.record())
+        self.assertTrue(self.session.alive)
 
     def test_native_turn_crosses_the_yaw_wrap_before_two_empty_reads_and_one_quit(self):
         self.native_admission()

@@ -1621,6 +1621,11 @@ class Session:
                 termination = classify_exit(self) if self.state.get('game') else None
             else:
                 termination = vr_exit(self.state)
+                if (termination is None and self.state.get('configuration', {}).get('vr_shutdown') == 'main-menu-v1'
+                        and self.state.get('result') == 'passed'):
+                    self.state.update(scenarioResult=scenario['result'], scenarioReason=scenario['reason'],
+                                      result='failed', reason='Owned VR main-menu exit was not confirmed')
+                    self.save()
             if termination is not None:
                 if termination['kind'] != 'normal_close' and (not se or self.state.get('result') == 'passed'):
                     self.state.setdefault('scenarioResult', scenario['result'])
@@ -1664,14 +1669,10 @@ class Session:
                 request_and_wait(self, seconds=30, route='window-close')
             elif not self.state.get('port'):
                 self.log('devbench-quit-unavailable', reason='Startup had no admitted DevBench endpoint')
-            elif se:
-                if configuration.get('se_shutdown') == 'main-menu-v1':
-                    from .menu_shutdown import request_and_wait
-                    request_and_wait(self)
-                else:
-                    from .game_shutdown import request_and_wait
-                    request_and_wait(self)
-            elif configuration.get('vr_shutdown') == 'console-qqq-grace-v1':
+            elif 'main-menu-v1' in (configuration.get('se_shutdown'), configuration.get('vr_shutdown')):
+                from .menu_shutdown import request_and_wait
+                request_and_wait(self)
+            elif se or configuration.get('vr_shutdown') == 'console-qqq-grace-v1':
                 from .game_shutdown import request_and_wait
                 request_and_wait(self)
             else:

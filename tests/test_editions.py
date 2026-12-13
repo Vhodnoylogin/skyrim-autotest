@@ -169,11 +169,12 @@ class EditionTests(unittest.TestCase):
         vr = config.template('vr')
         vr.update({key: str(self.root / key) for key in config.REQUIRED})
         self.assertNotIn('vr_shutdown', config.configure(vr))
-        policy = 'console-qqq-grace-v1'
-        self.assertEqual(config.configure(dict(vr, vr_shutdown=policy))['vr_shutdown'], policy)
-        for value in (dict(self.value, vr_shutdown=policy), dict(vr, vr_shutdown=True)):
+        for policy in ('console-qqq-grace-v1', 'main-menu-v1'):
+            self.assertEqual(config.configure(dict(vr, vr_shutdown=policy))['vr_shutdown'], policy)
             with self.assertRaisesRegex(config.ConfigurationError, 'vr_shutdown'):
-                config.configure(value)
+                config.configure(dict(self.value, vr_shutdown=policy))
+        with self.assertRaisesRegex(config.ConfigurationError, 'vr_shutdown'):
+            config.configure(dict(vr, vr_shutdown=True))
 
     def test_se_rejects_foreign_vr_session_and_ambiguous_root_builder(self):
         with patch.object(runner.native, 'processes', return_value=[{'name': 'SkyrimVR.exe', 'pid': 1}]):

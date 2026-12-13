@@ -293,7 +293,8 @@ def qualify_readiness(session):
     from .runner import request, Blocked
     descriptor = request(session.state['port'], 'api/tools', timeout=3)
     shutdown_api = None
-    if session.state.get('configuration', {}).get('se_shutdown') == 'main-menu-v1':
+    config = session.state.get('configuration', {})
+    if 'main-menu-v1' in (config.get('se_shutdown'), config.get('vr_shutdown')):
         try:
             shutdown_api = validate_menu_shutdown_descriptor(descriptor)
         except ValueError as error:

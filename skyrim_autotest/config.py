@@ -231,8 +231,9 @@ def configure(value, base=None):
             if not camera_pin or not any(PureWindowsPath(plugin['destination']) == camera_destination
                                          and plugin['sha256'] == camera_pin for plugin in plugins):
                 raise ConfigurationError('SE menu exit with se_look requires a pinned staged camera observer DLL')
-    if 'vr_shutdown' in result and (selected['edition'] != 'vr' or result['vr_shutdown'] != 'console-qqq-grace-v1'):
-        raise ConfigurationError('vr_shutdown requires VR console-qqq-grace-v1')
+    if 'vr_shutdown' in result and (
+            selected['edition'] != 'vr' or result['vr_shutdown'] not in ('console-qqq-grace-v1', 'main-menu-v1')):
+        raise ConfigurationError('vr_shutdown requires VR console-qqq-grace-v1 or main-menu-v1')
     if 'vr_grip_fixture_transition' in result:
         from .fixture_anchor import TRANSITION_RECIPE
         if (selected['edition'] != 'vr' or result['vr_grip_fixture_transition'] != TRANSITION_RECIPE):

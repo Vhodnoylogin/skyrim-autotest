@@ -1,4 +1,4 @@
-"""Owned SE world teardown, then the identified stock main-menu QUIT flow.
+"""Owned game world teardown, then the identified stock main-menu QUIT flow.
 
 Every mutation has a durable, non-replayable intent. This helper never closes a
 window or terminates a process; the caller retains its guarded fallback.
@@ -13,6 +13,7 @@ from . import game_shutdown as exit_observation
 from . import startup_ui
 
 CONTRACT = startup_ui.CONTRACT
+QUIT_INDEX = {'se': 9, 'vr': 7}
 
 
 def release_crosshair(call, mutate, record, session, remaining):
@@ -92,7 +93,8 @@ def release_crosshair(call, mutate, record, session, remaining):
     raise ValueError('SKSE crosshair strong reference remains; world teardown not requested')
 
 
-def selection(snapshot, state, selected=False):
+def selection(snapshot, state, selected=False, *, edition='se'):
+    quit_index = QUIT_INDEX[edition]
     if (not isinstance(snapshot, dict) or snapshot.get('contract') != CONTRACT
             or snapshot.get('menu') != 'Main Menu' or snapshot.get('state') != state):
         raise ValueError('Identified main-menu state unavailable for owned exit')
@@ -104,12 +106,12 @@ def selection(snapshot, state, selected=False):
                 or type(row.get('index')) is not int or not isinstance(row.get('text'), str)
                 or type(row.get('disabled')) is not bool):
             raise ValueError('Malformed native main-menu entry')
-    matches = [r for r in rows if r['text'] == '$QUIT' and r['index'] == 9 and not r['disabled']]
+    matches = [r for r in rows if r['text'] == '$QUIT' and r['index'] == quit_index and not r['disabled']]
     if len(matches) != 1:
         raise ValueError('Unique enabled stock QUIT entry unavailable')
     current = snapshot.get('selected')
     if selected and (not isinstance(current, dict) or type(current.get('index')) is not int
-                     or current['index'] != 9 or current.get('text') != '$QUIT'
+                     or current['index'] != quit_index or current.get('text') != '$QUIT'
                      or current.get('disabled') is not False):
         raise ValueError('Main-menu confirmation does not belong to QUIT')
     return matches[0]
@@ -118,8 +120,9 @@ def selection(snapshot, state, selected=False):
 def request_and_wait(session, seconds=45):
     if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 < seconds <= 60:
         raise ValueError('Menu exit needs a finite original bound in (0,60]seconds')
-    if session.state.get('configuration', {}).get('game_edition') != 'se':
-        raise ValueError('Native main-menu exit is SE-only')
+    edition = session.state.get('configuration', {}).get('game_edition')
+    if edition not in QUIT_INDEX:
+        raise ValueError('Native main-menu exit requires an explicit game edition')
     game = exit_observation._identity(session.state.get('game'))
     record = session.state.get('gracefulGameExit')
     if record is not None and (not isinstance(record, dict) or record.get('game') != game
@@ -248,40 +251,44 @@ def request_and_wait(session, seconds=45):
                         break
                     time.sleep(min(.2, remaining()))
             else:
-                if standard:
-                    raise ValueError('Standard SE exit requires a newly observed owned transition to Main Menu')
+                if standard or edition == 'vr':
+                    raise ValueError('Selected exit contract requires a newly observed owned transition to Main Menu')
                 record['mainMenuAlreadyOpen'] = True
                 session.save()
             # Movie animation can settle without repeating the world transition.
             while True:
                 before = snapshot()
                 if before.get('state') == 'Main':
-                    selection(before, 'Main')
+                    selection(before, 'Main', edition=edition)
                     break
                 if before.get('state') == 'MainConfirm':
                     raise ValueError('Unexpected existing confirmation; no exit selection')
                 time.sleep(min(.2, remaining()))
             record['selectionBefore'] = copy.deepcopy(before)
-            entry = selection(before, 'Main')
+            entry = selection(before, 'Main', edition=edition)
             packet = {'op': 'set', 'menu': 'Main Menu', 'path': startup_ui.MOVIE + '.MainList.selectedIndex', 'value': entry['position']}
             answer = mutate('quitSelectionSet', 'gfx', packet)
             if not isinstance(answer, dict) or answer.get('ok') is not True:
                 raise ValueError('QUIT selection write unavailable; no replay')
-            selection(snapshot(), 'Main', selected=True)
+            selection(snapshot(), 'Main', selected=True, edition=edition)
             answer = mutate('quitSelection', 'gfx', startup_ui.invocation_packet('select-quit'))
             if (not isinstance(answer, dict) or answer.get('ok') is not True):
                 raise ValueError('QUIT selection completion unavailable; no replay')
             while True:
                 before = snapshot()
                 if before.get('state') == 'MainConfirm':
-                    selection(before, 'MainConfirm', selected=True)
+                    selection(before, 'MainConfirm', selected=True, edition=edition)
                     break
                 time.sleep(min(.2, remaining()))
             record['desktopConfirmationBefore'] = copy.deepcopy(before)
             # The process may exit before its HTTP acknowledgement. The exact
             # durable desktop intent and retained exit handle are separate proof.
             try:
-                answer = mutate('desktopQuit', 'gfx', startup_ui.invocation_packet('confirm-quit'), desktop=True)
+                def guard_confirmation():
+                    selection(snapshot(), 'MainConfirm', selected=True, edition=edition)
+
+                answer = mutate('desktopQuit', 'gfx', startup_ui.invocation_packet('confirm-quit'), desktop=True,
+                                guard=guard_confirmation if edition == 'vr' else None)
                 if (not isinstance(answer, dict) or answer.get('ok') is not True):
                     raise ValueError('Desktop quit acknowledgement unavailable; no replay')
             except Exception as error:

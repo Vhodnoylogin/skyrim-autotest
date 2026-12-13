@@ -85,6 +85,14 @@ VR. It preserves the existing guarded fallback after the grace and the
 default VR route when the setting is absent. See [per-run review](run-review.md)
 for the observations used to qualify this route.
 
+Optional `"vr_shutdown": "main-menu-v1"` uses DevBench's built-in GFx
+interface to observe the return to the stock VR Main Menu, select and confirm
+the identified `$QUIT` entry, then wait for the owned process to exit. The
+executor does not submit a console quit under this policy. A passing run
+requires the menu intent and a retained-handle exit code of zero inside the
+original grace period. If it cannot confirm that path, the existing guarded
+cleanup can still restore the environment and the run reports a failure.
+
 Optional `"vr_grip_fixture_transition": "qasmoke-marker-moveto-v1"` prepares
 the QASmoke grip fixture with one native marker transfer. Use it with the VR
 file driver and a `vr-mobility-probe` that declares `physicalGrab: true`,

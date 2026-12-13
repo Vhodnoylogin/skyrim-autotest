@@ -186,8 +186,32 @@ def _observed_console_quit(state, game):
             and start < deadline <= start + 30 and start <= finish <= deadline)
 
 
+def _observed_vr_menu_quit(state, game):
+    from . import menu_shutdown, startup_ui
+
+    record = state.get('gracefulGameExit')
+    if (not isinstance(record, dict) or record.get('game') != game or record.get('command') != 'menu-main-quit'
+            or record.get('requestAttempted') is not True or record.get('observedGone') is not True
+            or record.get('status') != 'observed-gone' or record.get('mainMenuOpenedObserved') is not True):
+        return False
+    intent = record.get('desktopQuit')
+    if (not isinstance(intent, dict) or intent.get('game') != game or intent.get('requestAttempted') is not True
+            or intent.get('arguments') != startup_ui.invocation_packet('confirm-quit')):
+        return False
+    start, deadline, finish = (record.get(key) for key in
+                               ('startedMonotonic', 'deadlineMonotonic', 'waitFinishedMonotonic'))
+    if (not all(type(value) in (int, float) and 0 <= value < 2**53 for value in (start, deadline, finish))
+            or not start < deadline <= start + 60 or not start <= finish <= deadline):
+        return False
+    try:
+        menu_shutdown.selection(record.get('desktopConfirmationBefore'), 'MainConfirm', selected=True, edition='vr')
+    except ValueError:
+        return False
+    return True
+
+
 def vr_exit(state):
-    """Classify a retained nonzero exit or a confirmed opt-in VR console quit."""
+    """Classify a retained nonzero exit or an observed opt-in VR quit."""
     config = state.get('configuration', {})
     if config.get('game_edition', 'vr') != 'vr':
         return None
@@ -201,7 +225,11 @@ def vr_exit(state):
         return None
     forced = state.get('forcedGameStop') is True
     if terminal['exitCode'] == 0:
-        if forced or config.get('vr_shutdown') != 'console-qqq-grace-v1' or not _observed_console_quit(state, game):
+        policy = config.get('vr_shutdown')
+        if forced or not (
+            policy == 'console-qqq-grace-v1' and _observed_console_quit(state, game)
+            or policy == 'main-menu-v1' and _observed_vr_menu_quit(state, game)
+        ):
             return None
         first = first_exit_observation(observations, game)
         if first is None or first.get('stage') != 'graceful-game-exit-observed':
