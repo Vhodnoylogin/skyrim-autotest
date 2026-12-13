@@ -35,6 +35,22 @@ untouched. Repeat preparation after a SteamVR update changes those images.
 requires the policy and rechecks the actual registered paths and image hashes
 before launch.
 
+To inspect an update against an existing configuration, select the installed
+SteamVR build ID explicitly and generate a separate review:
+
+```powershell
+python C:/Tools/SkyrimAutotest/run.py prepare-vr --review-from C:/Tests/previous.json --expected-build 27305959 --openvr-paths "$env:LOCALAPPDATA/openvr/openvrpaths.vrpath"
+```
+
+Run the review with Skyrim, SKSE and SteamVR closed. Autotest matches
+Steam app 250820 and the requested build to the registered Steam library,
+checks the Windows Authenticode trust result and Valve signer of each
+changed image, and rechecks the files and process inventory before returning.
+The report lists the previous and replacement hashes and pins the manifest
+observed during review. Save it beside the old configuration, then copy only
+its proposed custody field to a new configuration. Normal preflight
+checks the image hashes again and refuses subsequent executable changes.
+
 For full-cycle qualification, put the pinned upstream null-driver ZIP in
 `<autotest-runtime>/dependencies/driver-dedb8ab.zip` alongside the
 `driver-build` directory. The ZIP supplies SteamVR's stock driver

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "product": "skyrim-autotest",
+  "requirement": "autotest-vr-steamvr-build-pin-renewal",
+  "features": [
+    "skyrim-autotest-owned-mo2-startup",
+    "autotest-native-edition-release-acceptance"
+  ],
+  "dependentFeature": "claw-vr-extension-feature",
+  "contract": {
+    "entryPoint": "skyrim_autotest/cli.py:main",
+    "review": "skyrim_autotest/vr_pin_review.py:review",
+    "admission": "skyrim_autotest/vr_process_custody.py:preflight",
+    "postcondition": "Only a stable cold installation with the requested build and trusted changed images produces replacement pins. Preflight still verifies the explicit image pins."
+  },
+  "tests": {
+    "locator": "tests/test_vr_pin_review.py:SteamVRPinReviewTests",
+    "expected": "Return a new custody policy and an old/new report. Preserve the previous inputs.",
+    "violations": [
+      "A foreign, duplicate or changing manifest",
+      "An untrusted image or a changed signature input",
+      "A different registered installation or a live runtime",
+      "A further image update after review"
+    ]
+  }
+}

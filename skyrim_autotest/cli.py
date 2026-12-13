@@ -61,6 +61,10 @@ def _vr_preparation_parser():
                                      description="Print a VR configuration fragment for the registered SteamVR installation.")
     parser.add_argument("--openvr-paths", type=Path, default=Path(template("vr")["openvr_paths"]),
                         help="OpenVR paths file used by the target VR configuration (defaults to the Windows user registration)")
+    parser.add_argument("--review-from", type=Path,
+                        help="Review replacements for the custody pins in this existing VR configuration")
+    parser.add_argument("--expected-build", metavar="ID",
+                        help="SteamVR build ID to review with --review-from")
     return parser
 
 
@@ -204,8 +208,17 @@ def main(argv=None):
             if args.config is not None:
                 raise ConfigurationError('Use prepare-vr --openvr-paths PATH to select the OpenVR registration')
             options = _vr_preparation_parser().parse_args(rest)
-            policy = prepare_process_custody(options.openvr_paths)
-            print(json.dumps({'vr_process_custody': policy}, indent=2))
+            if (options.review_from is None) != (options.expected_build is None):
+                raise ConfigurationError('--review-from and --expected-build must be supplied together')
+            if options.review_from is None:
+                result = {'vr_process_custody': prepare_process_custody(options.openvr_paths)}
+            else:
+                from .vr_pin_review import review
+
+                if os.name != 'nt':
+                    raise ConfigurationError('SteamVR signature review requires Windows')
+                result = review(options.review_from, options.openvr_paths, options.expected_build)
+            print(json.dumps(result, indent=2))
             return 0
         if args.command == "guardian":
             if len(rest) not in (1, 2):
