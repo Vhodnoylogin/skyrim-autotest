@@ -1,4 +1,4 @@
-"""Opt-in exact SteamVR child custody; no path-prefix or historical-parent adoption."""
+"""Exact SteamVR child custody using the images admitted for this run."""
 from __future__ import annotations
 import copy
 import hashlib
@@ -11,6 +11,7 @@ import time
 from . import process_exit
 
 MODE = 'exact-steamvr-children-v1'
+CURRENT_MODE = 'current-steamvr-children-v1'
 RETAINED_PARENT = 'same-handle-original-parent-exit'
 IMAGES = {
     'vrstartup.exe': ('bin/win64/vrstartup.exe', 'producer'),
@@ -52,7 +53,9 @@ def identity(value):
     return value
 
 
-def configuration(value):
+def configuration(value, *, require_source=True):
+    if value == {'mode': CURRENT_MODE}:
+        return dict(value)
     if (not isinstance(value, dict) or set(value) != {'mode', 'moduleSha256', 'runtime', 'images'} or
             value['mode'] != MODE or not isinstance(value['runtime'], str) or
             not Path(value['runtime']).is_absolute() or not isinstance(value['images'], dict) or
@@ -61,21 +64,27 @@ def configuration(value):
     hashes = [value['moduleSha256'], *value['images'].values()]
     if any(not isinstance(item, str) or not re.fullmatch('[0-9a-f]{64}', item) for item in hashes):
         raise ValueError('Every custody source/runtime image needs lowercase SHA256')
-    if digest(__file__) != value['moduleSha256']:
+    if require_source and digest(__file__) != value['moduleSha256']:
         raise ValueError('SteamVR custody module differs from the persisted source pin')
     return copy.deepcopy(value)
 
 
 def preflight(value, runtime):
     policy = configuration(value)
-    if normalized(runtime) != normalized(policy['runtime']):
+    runtime = Path(runtime).resolve()
+    exact = policy['mode'] == MODE
+    if exact and normalized(runtime) != normalized(policy['runtime']):
         raise ValueError('SteamVR custody runtime differs from OpenVR registration')
+    images = {}
     for name, (relative, _) in IMAGES.items():
-        path = Path(runtime) / relative
-        if not path.is_file() or digest(path) != policy['images'][name]:
+        path = runtime / relative
+        if not path.is_file():
+            raise ValueError('SteamVR runtime image missing: ' + str(path))
+        images[name] = digest(path)
+        if exact and images[name] != policy['images'][name]:
             raise ValueError('SteamVR runtime image changed: ' + str(path))
-    return {'mode': MODE, 'moduleSha256': policy['moduleSha256'], 'runtime': str(Path(runtime).resolve()),
-            'imageSha256': copy.deepcopy(policy['images'])}
+    return {'mode': policy['mode'], 'moduleSha256': digest(__file__), 'runtime': str(runtime),
+            'imageSha256': images}
 
 
 def catalogue(policy):
@@ -327,7 +336,28 @@ def plan(rows, identities, owned, members, intent, policy, *, original_exit=None
 
 
 def _policy(session):
-    return session.state.get('configuration', {}).get('vr_process_custody')
+    declared = session.state.get('configuration', {}).get('vr_process_custody')
+    if declared != {'mode': CURRENT_MODE}:
+        return declared
+
+    snapshot = session.state.get('preflight', {}).get('vrProcessCustody')
+    if (not isinstance(snapshot, dict) or set(snapshot) != {'mode', 'moduleSha256', 'runtime', 'imageSha256'}
+            or snapshot['mode'] != CURRENT_MODE):
+        raise Refused('preflight', 'Original SteamVR image snapshot unavailable')
+    try:
+        return configuration({'mode': MODE, 'moduleSha256': snapshot['moduleSha256'],
+                              'runtime': snapshot['runtime'], 'images': snapshot['imageSha256']},
+                             require_source=False)
+    except ValueError as error:
+        raise Refused('preflight', 'Invalid original SteamVR image snapshot') from error
+
+
+def verify_startup_image(session, executable):
+    """Refuse a changed startup executable before dispatching the native process."""
+    policy = _policy(session)
+    if (normalized(executable) != catalogue(policy)['vrstartup.exe']
+            or digest(executable) != policy['images']['vrstartup.exe']):
+        raise Refused('prelaunch', 'SteamVR startup image changed after preflight', current=str(executable))
 
 
 def _members(session):

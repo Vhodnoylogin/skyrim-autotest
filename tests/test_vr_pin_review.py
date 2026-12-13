@@ -37,7 +37,7 @@ class SteamVRPinReviewTests(unittest.TestCase):
                          '"LauncherPath" "D:\\\\A\\\"B\\\\Steam.exe" '
                          '"InstalledDepots" { "250821" { "manifest" "99" } "appid" "17" } }')
         self.manifest.write_text(self.appstate, encoding='utf-8')
-        self.previous = vr_startup.prepare_process_custody(self.registration)
+        self.previous = vr_startup.prepare_process_custody(self.registration, exact=True)
         self.config.write_text(json.dumps({'vr_process_custody': self.previous}), encoding='utf-8')
         self.changed = self.images['vrstartup.exe']
         self.changed.write_bytes(b'new image')

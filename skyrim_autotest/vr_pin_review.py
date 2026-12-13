@@ -148,7 +148,9 @@ def review(previous_config, openvr_registration, expected_build):
     previous_document = json.loads(previous_bytes.decode('utf-8-sig'))
     if not isinstance(previous_document, dict):
         raise ValueError('Previous VR configuration must contain vr_process_custody')
-    previous = custody.configuration(previous_document.get('vr_process_custody'))
+    previous = custody.configuration(previous_document.get('vr_process_custody'), require_source=False)
+    if previous['mode'] != custody.MODE:
+        raise ValueError('SteamVR update review requires a previous exact custody policy')
 
     _require_cold()
     registration_digest = custody.digest(openvr_registration)
@@ -177,7 +179,7 @@ def review(previous_config, openvr_registration, expected_build):
             or custody.digest(openvr_registration) != registration_digest
             or previous_config.read_bytes() != previous_bytes):
         raise ValueError('SteamVR review inputs changed during verification; review the new inputs separately')
-    policy = {**previous, 'runtime': str(runtime), 'images': images}
+    policy = {**previous, 'moduleSha256': custody.digest(custody.__file__), 'runtime': str(runtime), 'images': images}
     return {'vr_process_custody': policy,
             'steamvrReview': {'appId': APP_ID, 'buildId': expected_build, 'manifestSha256': manifest_digest,
                               'openvrPathsSha256': registration_digest,

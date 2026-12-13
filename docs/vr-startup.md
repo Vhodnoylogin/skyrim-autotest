@@ -27,16 +27,18 @@ python C:/Tools/SkyrimAutotest/run.py prepare-vr --openvr-paths "$env:LOCALAPPDA
 ```
 
 Copy the `vr_process_custody` field from the JSON output into your VR
-`config.json`. The command reads the registered runtime and log directory,
-hashes the eight SteamVR images and Autotest custody module, and prints the
-configuration fragment. It leaves your registration and configuration files
-untouched. Repeat preparation after a SteamVR update changes those images.
-`config-check` accepts a configuration under construction. VR `preflight`
-requires the policy and rechecks the actual registered paths and image hashes
-before launch.
+`config.json`. The default field is `{"mode":"current-steamvr-children-v1"}`.
+Use it in place of the older hash catalogue for ordinary runs. The command checks
+the registered runtime and log directory and leaves your files untouched.
+Before each VR run, Autotest records the current SteamVR image hashes and uses
+that snapshot for launch, child process admission and recovery. A completed
+SteamVR update between runs needs no configuration change. If the startup
+executable changes after preflight, Autotest refuses to launch it. Child
+processes must still match the admitted images and owned process lineage.
 
-To inspect an update against an existing configuration, select the installed
-SteamVR build ID explicitly and generate a separate review:
+For exact replay, use `prepare-vr --exact` to generate a policy that requires
+the same registered runtime path and image hashes in later runs. To review an
+update against an existing exact policy, select the installed SteamVR build ID:
 
 ```powershell
 python C:/Tools/SkyrimAutotest/run.py prepare-vr --review-from C:/Tests/previous.json --expected-build 27305959 --openvr-paths "$env:LOCALAPPDATA/openvr/openvrpaths.vrpath"
@@ -47,9 +49,9 @@ Steam app 250820 and the requested build to the registered Steam library,
 checks the Windows Authenticode trust result and Valve signer of each
 changed image, and rechecks the files and process inventory before returning.
 The report lists the previous and replacement hashes and pins the manifest
-observed during review. Save it beside the old configuration, then copy only
-its proposed custody field to a new configuration. Normal preflight
-checks the image hashes again and refuses subsequent executable changes.
+observed during review. Save it beside the old configuration, then copy its
+proposed custody field to the exact replay configuration. Exact replay
+preflight checks those hashes again and refuses subsequent executable changes.
 
 For full-cycle qualification, put the pinned upstream null-driver ZIP in
 `<autotest-runtime>/dependencies/driver-dedb8ab.zip` alongside the

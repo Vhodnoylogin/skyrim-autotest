@@ -21,7 +21,7 @@ New SE and VR sessions require DevBench 1.39.0 or later. Use the
 [DevBench 1.39 candidate recipe](docs/devbench-139.md) to prepare the matching
 provider. Pin the actual DLL and verify the capabilities in your scenario.
 The [cold VR startup recipe](docs/vr-startup.md) describes the owned SteamVR
-Room Setup admission, runtime pins and recovery evidence.
+Room Setup admission, per-run image checks and recovery.
 The [per-run review](docs/run-review.md) records executor behavior and highlights
 possible improvements from launch, tool and cleanup observations.
 

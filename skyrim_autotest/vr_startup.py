@@ -42,20 +42,23 @@ def _startup_logs(openvr_paths):
     return {'monitorLog': str(directory / 'vrmonitor.txt'), 'serverLog': str(directory / 'vrserver.txt')}
 
 
-def prepare_process_custody(openvr_registration):
-    """Read the installed SteamVR inputs for the existing startup configuration schema."""
+def prepare_process_custody(openvr_registration, *, exact=False):
+    """Check the registered runtime and print the requested startup policy."""
     from .runner import Blocked
 
     try:
         paths, runtime = registered_runtime(openvr_registration)
         _startup_logs(paths)
-        runtime = runtime.resolve()
-        return custody.configuration({
+        policy = {'mode': custody.CURRENT_MODE}
+        snapshot = custody.preflight(policy, runtime)
+        if not exact:
+            return policy
+        return {
             'mode': custody.MODE,
-            'moduleSha256': custody.digest(custody.__file__),
-            'runtime': str(runtime),
-            'images': {name: custody.digest(runtime / relative) for name, (relative, _) in custody.IMAGES.items()},
-        })
+            'moduleSha256': snapshot['moduleSha256'],
+            'runtime': snapshot['runtime'],
+            'images': snapshot['imageSha256'],
+        }
     except (OSError, ValueError, Refused) as error:
         raise Blocked('SteamVR preparation: ' + str(error), admission_code='steamvr') from error
 
@@ -67,7 +70,7 @@ def preflight(policy, runtime, openvr_paths):
 def require_configuration(configuration, preflight_info=None):
     from .runner import Blocked
     if not configuration.get('vr_process_custody'):
-        raise Blocked('VR launch requires pinned SteamVR custody. Use prepare-vr to generate vr_process_custody.',
+        raise Blocked('VR launch requires SteamVR process custody. Use prepare-vr to generate vr_process_custody.',
                       admission_code='missing_steamvr_custody')
     if preflight_info is not None and not preflight_info.get('vrStartup'):
         raise Blocked('VR launch requires Room Setup startup evidence from preflight', admission_code='steamvr')

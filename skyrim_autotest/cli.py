@@ -61,8 +61,10 @@ def _vr_preparation_parser():
                                      description="Print a VR configuration fragment for the registered SteamVR installation.")
     parser.add_argument("--openvr-paths", type=Path, default=Path(template("vr")["openvr_paths"]),
                         help="OpenVR paths file used by the target VR configuration (defaults to the Windows user registration)")
-    parser.add_argument("--review-from", type=Path,
-                        help="Review replacements for the custody pins in this existing VR configuration")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--exact", action="store_true", help="Pin this installation for exact replay")
+    mode.add_argument("--review-from", type=Path,
+                      help="Review replacements for the custody pins in this existing VR configuration")
     parser.add_argument("--expected-build", metavar="ID",
                         help="SteamVR build ID to review with --review-from")
     return parser
@@ -211,7 +213,7 @@ def main(argv=None):
             if (options.review_from is None) != (options.expected_build is None):
                 raise ConfigurationError('--review-from and --expected-build must be supplied together')
             if options.review_from is None:
-                result = {'vr_process_custody': prepare_process_custody(options.openvr_paths)}
+                result = {'vr_process_custody': prepare_process_custody(options.openvr_paths, exact=options.exact)}
             else:
                 from .vr_pin_review import review
 

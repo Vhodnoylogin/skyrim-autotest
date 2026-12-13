@@ -135,7 +135,7 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(self.gate.pending_observation['state'], 'owned-identity-pending')
 
     def test_vr_launch_rejects_missing_pins_but_can_plan_without_launching(self):
-        with self.assertRaisesRegex(runner.Blocked, 'requires pinned SteamVR custody'):
+        with self.assertRaisesRegex(runner.Blocked, 'requires SteamVR process custody'):
             vr_startup.require_configuration({'game_edition': 'vr'})
         with self.assertRaisesRegex(runner.Blocked, 'startup evidence'):
             vr_startup.require_configuration({'vr_process_custody': {'present': True}}, {})
@@ -161,17 +161,37 @@ class PublicSteamVRPreparationTests(unittest.TestCase):
             image.write_bytes(f'Synthetic image {name}'.encode())
             self.images[name] = image
 
-    def prepare(self):
+    def prepare(self, *options):
         with patch.object(runner.native, 'processes', side_effect=AssertionError('process discovery not allowed')), \
              patch.object(runner.subprocess, 'Popen', side_effect=AssertionError('launch not allowed')), \
              redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
-            code = cli.main(['prepare-vr', '--openvr-paths', str(self.registration)])
+            code = cli.main(['prepare-vr', '--openvr-paths', str(self.registration), *options])
         self.assertEqual(stderr.getvalue(), '')
         return code, json.loads(stdout.getvalue())
 
-    def test_command_generates_only_the_existing_policy_and_preflight_rehashes(self):
+    def test_default_policy_accepts_the_registered_images_for_each_run(self):
         before = {path: path.read_bytes() for path in [self.registration, *self.images.values()]}
         code, result = self.prepare()
+        self.assertEqual(code, 0)
+        policy = {'mode': vr_startup.custody.CURRENT_MODE}
+        self.assertEqual(result, {'vr_process_custody': policy})
+        first, logs = vr_startup.preflight(policy, self.runtime, self.paths)
+        self.assertEqual(first['mode'], vr_startup.custody.CURRENT_MODE)
+        self.assertEqual(logs['monitorLog'], str(self.logs / 'vrmonitor.txt'))
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertEqual(list(self.logs.iterdir()), [])
+
+        name = 'vrmonitor.exe'
+        self.images[name].write_bytes(b'changed installed image')
+        second, _ = vr_startup.preflight(policy, self.runtime, self.paths)
+        self.assertEqual(first['imageSha256'][name], hashlib.sha256(before[self.images[name]]).hexdigest())
+        self.assertEqual(second['imageSha256'][name], hashlib.sha256(b'changed installed image').hexdigest())
+        self.assertEqual({key: value for key, value in first['imageSha256'].items() if key != name},
+                         {key: value for key, value in second['imageSha256'].items() if key != name})
+
+    def test_explicit_replay_policy_refuses_a_changed_installation(self):
+        before = {path: path.read_bytes() for path in [self.registration, *self.images.values()]}
+        code, result = self.prepare('--exact')
         self.assertEqual(code, 0)
         self.assertEqual(set(result), {'vr_process_custody'})
         policy = result['vr_process_custody']

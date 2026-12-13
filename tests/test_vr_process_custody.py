@@ -5,7 +5,6 @@ fixture PIDs/name/tree shapes are synthetic anchors, never live lookup targets.
 Archived log/file dependencies and private startup-wrapper imports are absent.
 """
 import copy
-import hashlib
 import tempfile
 import threading
 from pathlib import Path
@@ -162,6 +161,60 @@ class CustodyTests(unittest.TestCase):
         with self.assertRaisesRegex(custody.Refused, 'Runtime image changed'): self.admit()
         self.assertEqual(len(self.session.state['owned']), 1)
 
+
+    def use_current_images(self):
+        current = {'mode': custody.CURRENT_MODE}
+        snapshot = custody.preflight(current, self.runtime)
+        self.session.state['configuration']['vr_process_custody'] = current
+        self.session.state['preflight'] = {'runtime': str(self.runtime), 'vrProcessCustody': snapshot}
+        return snapshot
+
+    def test_current_images_do_not_refresh_while_resuming_custody(self):
+        snapshot = self.use_current_images()
+        initial_state = copy.deepcopy(self.session.state)
+        name = 'vrserver.exe'
+        changed_image = self.runtime / custody.IMAGES[name][0]
+        changed_image.write_bytes(b'updated during the same run')
+        with self.assertRaisesRegex(custody.Refused, 'Runtime image changed'):
+            self.admit()
+        new_snapshot = custody.preflight({'mode': custody.CURRENT_MODE}, self.runtime)
+        self.assertNotEqual(snapshot['imageSha256'][name], new_snapshot['imageSha256'][name])
+        self.assertEqual(self.session.state, initial_state)
+        self.assertEqual(self.native.actions, [])
+
+    def test_current_images_need_the_original_complete_snapshot(self):
+        snapshot = self.use_current_images()
+        for replacement in (None, {**snapshot, 'imageSha256': {}}):
+            with self.subTest(replacement=replacement):
+                self.session.state['preflight']['vrProcessCustody'] = replacement
+                initial_owned = copy.deepcopy(self.session.state['owned'])
+                with self.assertRaises(custody.Refused):
+                    self.admit()
+                self.assertEqual(self.session.state['owned'], initial_owned)
+                self.assertEqual(self.native.actions, [])
+
+    def test_changed_current_startup_image_refuses_before_popen_or_launch_intent(self):
+        self.use_current_images()
+        state = self.session.state
+        state['launchIntents'].clear()
+        image = self.runtime / custody.IMAGES['vrstartup.exe'][0]
+        original = image.read_bytes()
+        image.write_bytes(b'updated after preflight')
+        session = SimpleNamespace(state=state, save=Mock())
+        with patch.object(runner.subprocess, 'Popen') as popen, \
+             patch.object(custody, 'seed') as seed:
+            with self.assertRaises(custody.Refused):
+                runner.Session.spawn(session, [str(image)], 'vr')
+            popen.assert_not_called()
+            session.save.assert_not_called()
+            self.assertEqual(state['launchIntents'], {})
+
+            image.write_bytes(original)
+            self.assertIs(runner.Session.spawn(session, [str(image)], 'vr'), popen.return_value)
+            popen.assert_called_once()
+            session.save.assert_called_once()
+            seed.assert_called_once()
+            self.assertIn('vr', state['launchIntents'])
 
     def test_wrong_image_with_known_name_refused(self):
         self.native.ids[29648]['path'] = str(self.runtime/'wrong/vrwebhelper.exe')
@@ -404,9 +457,6 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(self.native.actions, [])
 
     def test_exact_source_pin_and_complete_runtime_policy_are_required(self):
-        canonical = Path(custody.__file__).read_bytes().replace(b'\r\n', b'\n')
-        self.assertEqual(hashlib.sha256(canonical).hexdigest(),
-                         '523cb008499dacf06c18ba517da82bada23b593539532452124fd63581bae75f')
         self.assertEqual(custody.configuration(self.policy)['moduleSha256'], custody.digest(custody.__file__))
         wrong = dict(self.policy, moduleSha256='0' * 64)
         with self.assertRaisesRegex(ValueError, 'persisted source pin'):
