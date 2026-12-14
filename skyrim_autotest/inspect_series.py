@@ -17,12 +17,11 @@ def reserve(export):
 MATCHED_ASSERTION = {'path': 'result.convergence.status', 'equals': 'matched'}
 
 
-def sampling_for_step(step):
-    """Keep the compiled step intact and bind its polling to one owned series."""
+def subject_witness(step):
+    """Bind typed native result identities to the frozen subject request."""
     args = step['args']
-    polling = step.get('poll') is True
-    if not polling and 'subjectSampling' not in args:
-        return args.get('sampling')
+    if step.get('poll') is not True and 'subjectSampling' not in args:
+        return None
     policy = args.get('subjectSampling')
     if (type(policy) is not dict or set(policy) != {'samples', 'intervalSeconds', 'identityPaths'}
             or 'sampling' in args or 'requireEvidence' in step or 'effectWitness' in args):
@@ -33,19 +32,27 @@ def sampling_for_step(step):
             or any(type(key) is not str or key not in request or type(request[key]) not in (int, str)
                    or request[key] == '' for key in identity.values())):
         raise ValueError('Subject sampling identity must bind typed result paths to exact request fields')
-    if not polling:
-        return None
+    paths = sorted(identity)
+    return {'identityPaths': paths, 'requireEvidence': [
+        {'path': path, 'equals': request[identity[path]]} for path in paths]}
+
+
+def sampling_for_step(step):
+    """Keep the compiled step intact and bind its polling to one owned series."""
+    args = step['args']
+    witness = subject_witness(step)
+    if step.get('poll') is not True:
+        return args.get('sampling')
+    policy = args['subjectSampling']
     rules = []
     for rule in step.get('assert', ()):
         path = rule.get('path', '')
         if type(path) is not str or not path.startswith('result.'):
             raise ValueError('Subject sampling assertions must refer to typed extension result paths')
         rules.append({**rule, 'path': path.removeprefix('result.')})
-    paths = sorted(identity)
     return {'samples': policy['samples'], 'intervalSeconds': policy['intervalSeconds'],
-            'until': {'assert': rules, 'identityPaths': paths, 'consecutiveSamples': 1},
-            'witness': {'identityPaths': paths, 'requireEvidence': [
-                {'path': path, 'equals': request[identity[path]]} for path in paths]}}
+            'until': {'assert': rules, 'identityPaths': witness['identityPaths'], 'consecutiveSamples': 1},
+            'witness': witness}
 
 
 def subject_failure(reply, step):
@@ -90,14 +97,17 @@ def validate(sampling, timeout, reserve_seconds=0, *, result_types=None):
     if 'until' in sampling:
         _validate_until(sampling['until'], count, result_types)
     if 'witness' in sampling:
-        witness = sampling['witness']
-        if type(witness) is not dict or set(witness) != {'identityPaths', 'requireEvidence'}:
-            raise ValueError('Extension sample witness requires identityPaths and requireEvidence')
-        paths, rules = witness['identityPaths'], witness['requireEvidence']
-        if not _valid_paths(paths) or type(rules) is not list or len(rules) > 16 or not (paths or rules):
-            raise ValueError('Extension sample witness needs a bound on observation or identity')
-        _check_identity_types(paths, result_types)
-        _validate_comparisons(rules, result_types)
+        validate_witness(sampling['witness'], result_types)
+
+
+def validate_witness(witness, result_types):
+    if type(witness) is not dict or set(witness) != {'identityPaths', 'requireEvidence'}:
+        raise ValueError('Extension sample witness requires identityPaths and requireEvidence')
+    paths, rules = witness['identityPaths'], witness['requireEvidence']
+    if not _valid_paths(paths) or type(rules) is not list or len(rules) > 16 or not (paths or rules):
+        raise ValueError('Extension sample witness needs a bound on observation or identity')
+    _check_identity_types(paths, result_types)
+    _validate_comparisons(rules, result_types)
 
 
 def _validate_until(until, count, result_types):

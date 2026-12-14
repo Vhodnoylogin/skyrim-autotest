@@ -13,6 +13,48 @@ READ_ONLY_SUBJECT_CALLS = frozenset({
     ('CLAWDistributionNative', 'GetCoatPatternStatus'),
     ('CLAWDistributionNative', 'GetCoatSurfaceAuditChunks'),
 })
+_STOCK_PAPYRUS_GETTERS = {('Actor', 'GetRace'): 'Race', ('GlobalVariable', 'GetValue'): 'float'}
+
+
+def _form_id(value):
+    return (type(value) is str and re.fullmatch(r'0x[0-9a-fA-F]{1,8}', value) is not None
+            and int(value, 16) > 0)
+
+
+def _stock_papyrus_reply_type(step):
+    if (step.get('tool') != 'papyrus' or step.get('poll') is not True
+            or step.get('guardWorld') is not True):
+        return None
+    args = step.get('args', {})
+    target = args.get('self')
+    if (args.get('action') != 'call' or args.get('args') != []
+            or set(args) - {'action', 'script', 'function', 'args', 'self', 'timeoutMs'}
+            or type(target) is not dict or set(target) != {'form'} or not _form_id(target['form'])):
+        return None
+    timeout = args.get('timeoutMs', 1000)
+    if type(timeout) is not int or not 1 <= timeout <= 12000:
+        return None
+    signature = (args.get('script'), args.get('function'))
+    if all(type(part) is str for part in signature):
+        return _STOCK_PAPYRUS_GETTERS.get(signature)
+    return None
+
+
+def _incomplete_stock_papyrus_reply(step, reply):
+    expected = _stock_papyrus_reply_type(step)
+    if expected is None:
+        return None
+    if type(reply) is not dict or reply.get('called') is not True:
+        return 'called'
+    if reply.get('returnedType') != expected:
+        return 'returnedType'
+    value = reply.get('returned')
+    if expected == 'Race':
+        if type(value) is not dict or not _form_id(value.get('formId')):
+            return 'returned.formId'
+    elif not result_type(value, 'number'):
+        return 'returned'
+    return None
 
 
 def validate(scenario):
@@ -116,8 +158,10 @@ def validate(scenario):
                 from .platform import READS
                 readonly = step.get('args', {}).get('operation') in READS
             if step['tool'] == 'papyrus':
-                readonly = (args.get('action') == 'call' and
-                            (args.get('script'), args.get('function')) in READ_ONLY_SUBJECT_CALLS)
+                signature = (args.get('script'), args.get('function'))
+                readonly = (_stock_papyrus_reply_type(step) is not None or
+                            (args.get('action') == 'call' and all(type(part) is str for part in signature)
+                             and signature in READ_ONLY_SUBJECT_CALLS))
             if step['tool'] == 'native14':
                 if (set(step.get('args', {})) & {'tag', 'baseline', 'haptics'} or
                         step.get('args', {}).get('transition', 'same-context') != 'same-context'):
@@ -318,6 +362,9 @@ def _execute_step(session, step, evidence):
             evidence.received(result)
             if guard_world:
                 world = _poll_checkpoint(session, end, world)
+            missing = _incomplete_stock_papyrus_reply(step, result)
+            if missing is not None:
+                raise ObservationUnavailable(missing, 'Stock Papyrus getter did not return a typed observation')
         except Exception as error:
             from .runner import ToolError
             if isinstance(error, ToolError):
@@ -403,9 +450,20 @@ def first_unsatisfied(value, rules):
 
 
 def first_step_failure(value, step):
-    if step.get('tool') == 'test-extension' and step.get('poll') is True:
-        from .inspect_series import subject_failure
-        return subject_failure(value, step)
+    if step.get('tool') == 'test-extension':
+        from . import inspect_series
+        from .scenario_evidence import ObservationUnavailable
+        if step.get('poll') is True:
+            return inspect_series.subject_failure(value, step)
+        if 'subjectSampling' in step.get('args', {}):
+            raw = value.get('result') if type(value) is dict else None
+            try:
+                inspect_series.project_witness(raw, None, inspect_series.subject_witness(step))
+            except ObservationUnavailable as error:
+                return 'evidence_unavailable', error.path
+    missing = _incomplete_stock_papyrus_reply(step, value)
+    if missing is not None:
+        return 'evidence_unavailable', missing
     missing = first_unsatisfied(value, step.get('requireEvidence', []))
     if missing is not None:
         return 'evidence_unavailable', missing[1]

@@ -147,7 +147,8 @@ class InspectExtensionTests(unittest.TestCase):
         self.module_paths = [MODULE]
         self.image = copy.deepcopy(IMAGE)
 
-    def prepare_session(self, repetitions=1, *, sampling=None, timeout=5, edition='se', probe=False):
+    def prepare_session(self, repetitions=1, *, sampling=None, subject_sampling=None,
+                        timeout=5, edition='se', probe=False):
         manifest = {'abiVersion': 1, 'id': 'example.inspection', 'version': '1.0.0',
                     'editions': ['se', 'vr'], 'exports': {'snapshot': self.export}}
         raw = json.dumps(manifest).encode('utf-8')
@@ -168,6 +169,8 @@ class InspectExtensionTests(unittest.TestCase):
             steps[0]['args']['sampling'] = sampling
             steps[0]['assert'] = ([inspect_series.MATCHED_ASSERTION.copy()] if 'until' in sampling else
                                   [{'path': 'result.complete', 'equals': True}])
+        if subject_sampling is not None:
+            steps[0]['args']['subjectSampling'] = subject_sampling
         self.scenario = ({'schemaVersion': 1, 'kind': 'vr-mobility-probe', 'physicalGrab': True,
                           'cell': 'RealmLorkhan', 'postSteps': steps}
                          if probe else {'schemaVersion': 1, 'steps': steps})
@@ -247,6 +250,46 @@ class InspectExtensionTests(unittest.TestCase):
         self.capabilities.update(schemaVersion=2, contract=contract)
         self.snapshots = [{**owned_snapshot(i, clock), 'schemaVersion': 2, 'contract': contract}
                           for i, clock in enumerate(times, 1)]
+
+    def prepare_mapped_read(self, response_form, result_type='string'):
+        self.use_owned_series([1000])
+        path = 'subject.form'
+        if result_type is not None:
+            self.export['resultTypes'][path] = result_type
+        self.export['inputSchema']['properties']['targetForm'] = {'type': 'string'}
+        self.export['inputs'].append('targetForm')
+        self.request = {'targetForm': '0x14'}
+        self.snapshots[0]['subject']['form'] = response_form
+        return self.prepare_session(subject_sampling={
+            'samples': 4, 'intervalSeconds': .2, 'identityPaths': {path: 'targetForm'}})
+
+    def test_mapped_single_read_retains_the_requested_subject(self):
+        session = self.prepare_mapped_read('0x14')
+        operation, = test_extension.describe_plan(session.state['testExtensionPlan'])['operations']
+        self.assertEqual(operation['sampleWitnessSteps'][0]['witness']['identityPaths'], ['subject.form'])
+        self.run_scenario(session)
+        result = json.loads((self.directory / 'step-000.json').read_text())
+        self.assertEqual(result['result']['subject']['form'], '0x14')
+        self.assertEqual(result['evidence']['provider']['witness']['identity'], {'subject.form': '0x14'})
+        self.assertEqual(sum(call.args[1].get('action') == 'snapshot'
+                             for call in session.tool.call_args_list), 1)
+
+    def test_mapped_single_read_rejects_a_different_subject_even_if_the_assertion_matches(self):
+        session = self.prepare_mapped_read('0x15')
+        with self.assertRaisesRegex(ValueError, 'subject.form'):
+            self.run_scenario(session)
+        self.assertEqual(session.state['scenarioStepFailure']['kind'], 'evidence_unavailable')
+        self.assertFalse((self.directory / 'step-000.json').exists())
+        self.assertEqual(sum(call.args[1].get('action') == 'snapshot'
+                             for call in session.tool.call_args_list), 1)
+
+    def test_mapped_single_read_refuses_undeclared_or_incompatible_identity_fields(self):
+        for declared_type in (None, 'integer'):
+            with self.subTest(declared_type=declared_type):
+                self.directory = Path(self.temporary.name) / str(declared_type)
+                self.directory.mkdir()
+                with self.assertRaisesRegex(ValueError, 'declared .*type'):
+                    self.prepare_mapped_read('0x14', declared_type)
 
     def test_series_retains_individual_nonce_bound_snapshots_and_producer_timing(self):
         self.use_owned_series([1000, 2200, 4900])

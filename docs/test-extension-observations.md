@@ -347,8 +347,10 @@ from those original samples. The schedule must fit the subject timeout.
 
 The manifest must declare each identity and comparison field. Missing fields,
 unsupported comparisons and mutation routes fail preparation. A nonpolling
-mapped read uses a single snapshot. The operator pins the mapping and provider
-for each test profile and verifies runtime delivery separately.
+mapped read uses one snapshot and still requires every declared identity to
+match the request. The returned evidence retains the matched identities. The
+operator pins the mapping and provider for each test profile and verifies
+runtime delivery separately.
 
 ## Per-sample identity and phase
 

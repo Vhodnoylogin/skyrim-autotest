@@ -165,6 +165,14 @@ started are never automatically repeated. All attempts share the original step
 deadline; a late positive result still fails. Assertions are based on returned
 data, never inferred from requested actions.
 
+Stock Papyrus reads `Actor.GetRace` and `GlobalVariable.GetValue` can also
+poll with `guardWorld:true`. Use `action:"call"`, `args:[]` and a literal
+`self:{"form":"0x00000014"}` with the FormID of the actual actor or global.
+The full reply is retained, including advisory `blockedBy` menus. The
+executor counts a read only after the same-world check and a typed
+`called:true` result. An unavailable reply stops the step. A valid value
+that never matches the assertion reaches the assertion deadline.
+
 The built-in `vr-hand-probe` has a separate test-cell readiness wait after its
 one-time `coc` command. Only that `inspect kind:scene` wait may repeat HTTP
 500/502/503/504 responses from `api/tool/inspect`, or a structured scene read

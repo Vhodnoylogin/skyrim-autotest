@@ -329,6 +329,59 @@ class ScenarioEvidenceTests(unittest.TestCase):
         self.assertEqual(receipt['requestAttempts'], 20)
         self.assertFalse((self.session.dir / 'step-000.json').exists())
 
+    def use_stock_papyrus_poll(self, script, function, form, assertion):
+        self.step.update(tool='papyrus', poll=True, guardWorld=True, timeout=3,
+                         args={'action': 'call', 'script': script, 'function': function,
+                               'args': [], 'self': {'form': form}, 'timeoutMs': 1000})
+        self.step['assert'] = [assertion]
+        return {'schemaVersion': 1, 'steps': [self.step]}
+
+    def test_stock_race_poll_keeps_advisory_menu_and_waits_for_the_typed_race(self):
+        scenario = self.use_stock_papyrus_poll('Actor', 'GetRace', '0x00000014',
+                                              {'path': 'returned.formId', 'equals': '0x00013746'})
+        scenarios.validate(scenario)
+        blocked = [{'name': 'Tutorial Menu'}]
+        wolf = {'called': True, 'returnedType': 'Race', 'returned': {'formId': '0x000CDD84'}, 'blockedBy': blocked}
+        human = {**wolf, 'returned': {'formId': '0x00013746'}}
+        with patch.object(scenarios, '_poll_checkpoint', return_value={'cursor': 1}) as guard:
+            self.execute_poll(wolf, human)
+        self.assertEqual(guard.call_count, 4)
+        self.assertEqual(self.assert_poll_summary(2, 50_000_000, 1_100_000_000)['status'], 'passed')
+        self.assertEqual(runner.read_json(self.session.dir / 'step-000.json'), human)
+
+    def test_stock_global_poll_rejects_matching_values_without_a_typed_call_receipt(self):
+        scenario = self.use_stock_papyrus_poll('GlobalVariable', 'GetValue', '0x0002BA19',
+                                              {'path': 'returned', 'equals': 0})
+        scenarios.validate(scenario)
+        for i, bad in enumerate(({'called': False, 'returnedType': 'float', 'returned': 0},
+                                 {'called': True, 'returnedType': 'int', 'returned': 0},
+                                 {'called': True, 'returnedType': 'float', 'returned': False})):
+            with self.subTest(bad=bad):
+                self.session = self.make_session(f'global-{i}')
+                with (patch.object(scenarios, '_poll_checkpoint', return_value={'cursor': 1}),
+                      self.assertRaisesRegex(ValueError, 'Stock Papyrus')):
+                    self.execute_poll(bad)
+                receipt = self.assert_poll_summary(0, None, None)
+                self.assertEqual(receipt['failure']['kind'], 'evidence_unavailable')
+                self.assertEqual(receipt['requestAttempts'], 1)
+                self.assertEqual(receipt['lastReply']['result'], bad)
+
+    def test_stock_papyrus_poll_requires_a_guard_and_a_literal_member_target(self):
+        scenario = self.use_stock_papyrus_poll('Actor', 'GetRace', '0x14',
+                                              {'path': 'returned.formId', 'type': 'string'})
+        scenarios.validate(scenario)
+        original = self.step['args']
+        for change in ({'function': 'SetRace'}, {'args': [1]}, {'self': {'form': '14'}},
+                       {'self': {'form': '0x0'}}, {'self': {'form': '0x14', 'ref': '0x15'}}):
+            with self.subTest(change=change):
+                self.step['args'] = {**original, **change}
+                with self.assertRaisesRegex(ValueError, 'Polling is limited'):
+                    scenarios.validate(scenario)
+        self.step['args'] = original
+        self.step['guardWorld'] = False
+        with self.assertRaisesRegex(ValueError, 'Polling is limited'):
+            scenarios.validate(scenario)
+
     def test_poll_tool_error_is_retained_without_counting_as_an_observation(self):
         self.step.update(poll=True, timeout=5, **{'assert': [{'path': 'value', 'equals': 2}]})
         response_error = {'isError': True, 'message': 'No transport evidence'}

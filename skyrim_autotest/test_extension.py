@@ -254,9 +254,13 @@ def prepare(configuration, scenario):
         if export is None:
             raise ValueError(f'Extension {key} does not export {args["operation"]}')
         sampling = inspect_series.sampling_for_step(step)
+        subject_witness = None
         if 'sampling' in args or 'subjectSampling' in args:
             if export['kind'] != inspect_extension.KIND or export['responseContract'] != 'owned-snapshot-v2':
                 raise ValueError('Extension sampling requires a read-only owned-snapshot-v2 inspect export')
+            if sampling is None and 'subjectSampling' in args:
+                subject_witness = inspect_series.subject_witness(step)
+                inspect_series.validate_witness(subject_witness, export['resultTypes'])
         if sampling is not None or 'sampling' in args:
             inspect_series.validate(sampling, step['timeout'], inspect_series.reserve(export),
                                     result_types=export['resultTypes'])
@@ -306,6 +310,8 @@ def prepare(configuration, scenario):
                 record['convergence'] = sampling
             if sampling and 'witness' in sampling:
                 record['sampleWitness'] = sampling['witness']
+            if subject_witness is not None:
+                record['subjectWitness'] = subject_witness
         if effect is not None:
             record[effect_witness.FIELD] = effect
         steps[slot] = record
@@ -344,8 +350,9 @@ def describe_plan(plan):
         item['steps'].append(record['step'])
         if 'convergence' in record:
             item.setdefault('convergenceSteps', []).append({'step': record['step'], 'sampling': record['convergence']})
-        if 'sampleWitness' in record:
-            item.setdefault('sampleWitnessSteps', []).append({'step': record['step'], 'witness': record['sampleWitness']})
+        witness = record.get('sampleWitness', record.get('subjectWitness'))
+        if witness is not None:
+            item.setdefault('sampleWitnessSteps', []).append({'step': record['step'], 'witness': witness})
         if effect_witness.FIELD in record:
             item.setdefault('effectWitnessSteps', []).append({'step': record['step'], **record[effect_witness.FIELD]})
     return {'abiVersion': ABI_VERSION, 'planSha256': digest(plan), 'liveAdmission': 'pending',
@@ -625,6 +632,8 @@ def _execute(session, step, deadline, port):
         raise ValueError('Owned world changed during extension call; never replay')
     if cursor is not None and export['responseContract'] == 'world-observer-v1':
         cursor['observerLifecycleSequence'] = inspect_extension.confirm_observer_epoch(state, cursor)
+    if 'subjectWitness' in record:
+        evidence['provider']['witness'] = inspect_series.project_witness(result, None, record['subjectWitness'])
     result = {'extension': identity, 'result': result,
               'evidence': {**evidence, 'elapsedMs': int((time.monotonic() - started) * 1000)}}
     if cursor is not None:
