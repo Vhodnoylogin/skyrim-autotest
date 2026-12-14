@@ -8,7 +8,7 @@ from . import __version__
 from . import component_selection
 from .config import P, ConfigurationError, load, template
 
-PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run",
+PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
                    "status", "recover", "build-driver", "queue", "channel", "dashboard", "asr-bridge",
                    "owner-speech", "owner-text", "attach-interactive", "finish-interactive")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
@@ -83,6 +83,11 @@ def main(argv=None):
             parser.error('Dashboard uses --db')
         from .dashboard import main as dashboard_main
         return dashboard_main([*rest, "--help"] if args.help else rest)
+    if args.command == 'review-shutdown':
+        if args.config is not None:
+            parser.error('Shutdown review uses --run-directory')
+        from .subject_shutdown import main as review_shutdown
+        return review_shutdown([*rest, "--help"] if args.help else rest)
     if args.help:
         if args.command in ("run", "preflight"):
             from .runner import main as runner_main

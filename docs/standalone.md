@@ -92,6 +92,28 @@ game data. An early refusal may have only a diagnostic. After interruption,
 use `status` to find completed results or `recover` to restore the owned
 environment with the same configuration.
 
+### Check a shutdown crash
+
+Review an existing run and Windows minidump without opening the game. Use
+one `--subject-module DLL=SHA256` argument for each native DLL owned by the
+tested mod. The run must have admitted that exact image through
+`inspect_dependencies` for the review to link an exception to the DLL. Omit
+the argument for a mod without native DLLs.
+
+```powershell
+python C:/Tools/SkyrimAutotest/run.py review-shutdown --run-directory C:/Autotest/se/runtime/runs/<id> --subject-mod MyMod --subject-module MyMod.dll=<admitted-sha256> --dump C:/Evidence/SkyrimSE.exe.1234.dmp
+```
+
+Without `--dump`, the command reads the existing file for the exact game
+process in the current user's Windows CrashDumps directory. The JSON reports
+the scenario verdict, native exit and restoration alongside the attribution.
+`fault-in-declared-subject-image` identifies a fault instruction inside an
+admitted image whose ownership the operator declared. Only list DLLs owned
+by the tested mod. `undetermined` covers missing evidence, game or
+provider addresses, and effects that precede the crash. `no-shutdown-crash`
+records a verified zero exit. The command leaves the original run and any
+explicit clean-exit assertion intact.
+
 The model runs in whichever host supplies local command access. The optional
 semi-test pack includes `docs/interactive-agent.md` for its additional
 in-session command channel. This workflow runs entirely on the local PC with
