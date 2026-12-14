@@ -119,6 +119,16 @@ an absent world object. Every tool request, including health and legacy tools,
 shares the enclosing step's absolute deadline; an exhausted health check cannot
 be followed by a mutation.
 
+Set `"guardWorld": true` on an ordinary read-only polling step that must stay
+in its current owned world. The executor reads the original DevBench event
+stream around each poll, keeping its cursor as traffic accumulates. A missing
+range, reset, changed owned process or load/New Game interrupts the step
+without accepting that observation. Use the option only after gameplay
+readiness and for polls that expect the same world throughout. It shares the
+step deadline and preserves the original event envelopes in the journal.
+The provider must still retain every event between reads. Extension sampling
+already has separate world checks.
+
 Use optional `requireEvidence` when a provider can return a valid reply without
 observing the domain needed by a subject assertion. It accepts 1 to 16 rules
 with the same syntax and paths up to 256 characters. For example, put

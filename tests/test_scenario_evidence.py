@@ -183,6 +183,79 @@ class ScenarioEvidenceTests(unittest.TestCase):
         self.assertEqual(receipt['status'], 'passed')
         self.assertEqual(runner.read_json(self.session.dir / 'step-000.json'), reply)
 
+    def guarded_poll(self, envelopes, replies, pid=42):
+        game = {'pid': 42, 'birth': 1234}
+        self.session.state.update(game=game, ownedWorldGeneration=1, gameplayBootstrap={'completed': True},
+                                  initialWorldTransition={'completed': True, 'afterGame': game,
+                                                          'worldGeneration': 1, 'cursor': 73})
+        self.step.update(guardWorld=True, poll=True, timeout=5, **{'assert': [{'path': 'value', 'equals': 2}]})
+        scenario = {'schemaVersion': 1, 'steps': [self.step]}
+        scenarios.validate(scenario)
+        def transport(port, route, args=None, **options):
+            self.assertGreater(options['timeout'], 0)
+            if route == 'api/health':
+                return {'pid': pid}
+            if route.startswith('api/events?since='):
+                return envelopes.pop(0)
+            self.assertEqual(route, 'api/tool/inspect')
+            return replies.pop(0)
+        with (patch.object(runner, 'request', side_effect=transport),
+              patch.object(runner.native, 'alive', return_value=True),
+              patch.object(scenarios.time, 'sleep')):
+            scenarios.execute(self.session, scenario)
+
+    def test_guarded_poll_advances_more_than_one_native_ring(self):
+        cursor = 73
+        batches = []
+        for count in (20, 240, 240, 166):
+            head = cursor + count
+            batches.append({'headSeq': head, 'events': [
+                {'seq': seq, 'topic': 'menu', 'data': {'name': 'WSActivateRollover'}}
+                for seq in range(cursor + 1, head + 1)]})
+            cursor = head
+        replies = [{'value': 1}, {'value': 2}]
+        self.guarded_poll(batches, replies)
+        self.assertEqual(batches, [])
+        self.assertEqual(replies, [])
+        self.assertEqual(self.session.state['initialWorldTransition']['cursor'], 739)
+        raw = [row for row in self.journal(self.session) if row['kind'] == 'owned-save-lifecycle-envelope']
+        self.assertEqual([row['cursorRequested'] for row in raw], [73, 93, 333, 573])
+        self.assertEqual([row['scenarioStep']['requestAttempt'] for row in raw], [1, 1, 2, 2])
+        receipt, = self.receipts()
+        self.assertEqual(receipt['status'], 'passed')
+        self.assertEqual(receipt['pollSummary']['successfulObservations'], 2)
+
+    def test_guarded_poll_refuses_gap_reset_transition_and_foreign_game(self):
+        initial = {'headSeq': 73, 'events': []}
+        for reason, envelopes, pid, dispatched in [
+            ('gap', [{'headSeq': 484, 'events': [{'seq': 484, 'topic': 'menu'}]}], 42, False),
+            ('reset', [{'headSeq': 72, 'events': []}], 42, False),
+            ('load', [initial, {'headSeq': 74, 'events': [
+                {'seq': 74, 'topic': 'lifecycle', 'data': {'event': 'postLoadGame'}}]}], 42, True),
+            ('foreign', [], 7, False),
+        ]:
+            with self.subTest(reason=reason):
+                self.session = self.make_session(reason)
+                replies = [{'value': 2}]
+                with self.assertRaisesRegex(ValueError, ': world'):
+                    self.guarded_poll(envelopes, replies, pid)
+                self.assertEqual(replies, [] if dispatched else [{'value': 2}])
+                receipt, = self.receipts()
+                self.assertEqual(receipt['failure']['kind'], 'evidence_unavailable')
+                self.assertEqual(receipt['pollSummary']['successfulObservations'], 0)
+                self.assertEqual(receipt['status'], 'failed')
+                if reason != 'foreign':
+                    self.assertTrue(self.session.state['initialWorldTransition']['worldInvalidated'])
+
+    def test_world_guard_requires_a_read_only_poll(self):
+        scenario = {'schemaVersion': 1, 'steps': [self.step]}
+        self.step['guardWorld'] = True
+        with self.assertRaisesRegex(ValueError, 'guardWorld requires'):
+            scenarios.validate(scenario)
+        self.step.update(poll=True, tool='console')
+        with self.assertRaisesRegex(ValueError, 'Polling is limited'):
+            scenarios.validate(scenario)
+
     def test_available_snapshot_with_unobserved_domain_is_inconclusive(self):
         prerequisite = {'path': 'observability.renderedPixelsVerified', 'equals': True}
         self.step.update(requireEvidence=[prerequisite], **{'assert': [{'path': 'value', 'equals': 1}]})

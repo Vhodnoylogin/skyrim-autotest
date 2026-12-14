@@ -78,6 +78,9 @@ def validate(scenario):
         timeout = step.get('timeout', 20)
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 180:
             raise ValueError('Step timeout must be finite and within (0, 180]')
+        if 'guardWorld' in step and (type(step['guardWorld']) is not bool
+                                     or step.get('poll') is not True or step['tool'] == 'test-extension'):
+            raise ValueError('guardWorld requires an ordinary read-only polling step')
         rules = step.get('assert', [])
         if not isinstance(rules, list):
             raise ValueError('Step assertions must be a list')
@@ -259,6 +262,8 @@ def _execute_step(session, step, evidence):
         require_inspect_dependencies(session, end)
     result = None
     unsatisfied = None
+    world = None
+    guard_world = step.get('guardWorld') is True
 
     def record_check(status, **metadata):
         check_record = {'name': name, 'result': status, 'observation': result, **metadata}
@@ -290,6 +295,9 @@ def _execute_step(session, step, evidence):
             raise TimeoutError('Step deadline exceeded: ' + name)
         evidence.attempt += 1
         try:
+            if guard_world:
+                world = _poll_checkpoint(session, end, world)
+                remaining = end - time.monotonic()
             if uses_probe_reference(step.get('args', {})):
                 session.validate_probe_reference(timeout=min(remaining, 3))
                 remaining = end - time.monotonic()
@@ -308,6 +316,8 @@ def _execute_step(session, step, evidence):
                 else:
                     result = session.tool(step['tool'], args, timeout=min(remaining, 12), deadline=end)
             evidence.received(result)
+            if guard_world:
+                world = _poll_checkpoint(session, end, world)
         except Exception as error:
             from .runner import ToolError
             if isinstance(error, ToolError):
@@ -348,6 +358,35 @@ def _execute_step(session, step, evidence):
         time.sleep(min(1, max(0, end - time.monotonic())))
     evidence.complete(result, bool(step.get('assert')))
     record_check('passed' if step.get('assert') else 'observed')
+
+
+def _poll_checkpoint(session, deadline, previous):
+    from .initial_world import guard_checkpoint
+    from .platform import Backend
+    from .runner import fence_devbench, native, request
+    from .scenario_evidence import ObservationUnavailable
+
+    backend = Backend(session, deadline)
+    try:
+        with fence_devbench(session) as port:
+            game = session.state.get('game')
+            health = request(port, 'api/health', timeout=min(3, backend.remaining()))
+            if (not isinstance(game, dict) or not game.get('birth') or not native.alive(game)
+                    or not isinstance(health, dict) or health.get('pid') != game.get('pid')):
+                raise ValueError('World event listener does not match the owned game')
+            current = guard_checkpoint(backend)
+            if not native.alive(game):
+                raise ValueError('Owned game exited during world event check')
+        if previous is not None and (
+                current['cursor'] < previous['cursor']
+                or any(current[key] != previous[key] for key in ('game', 'port', 'worldGeneration', 'transitionKey'))):
+            raise ValueError('Owned world changed during polling')
+        backend.remaining()
+    except TimeoutError:
+        raise
+    except (OSError, RuntimeError, ValueError) as error:
+        raise ObservationUnavailable('world', str(error)) from error
+    return current
 
 
 def first_unsatisfied(value, rules):
