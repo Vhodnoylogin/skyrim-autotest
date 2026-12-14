@@ -78,6 +78,15 @@ records. An unavailable or ambiguous receipt leaves shutdown and restoration
 deferred. An abandoned attempt uses a separate bounded readback during cleanup
 to establish exact live or closed custody, without resuming scenario work.
 
+An initial owned SE dispatch may instead produce a terminal Bridge busy
+refusal before the loader starts. Recovery accepts this specific refusal
+from Bridge 2.3.8 and 2.3.9. The predispatch target, original journal and
+both live observations must agree on a single version and manager identity.
+The two observations must also show the same build fingerprint, an idle
+manager and the original retained operation. Recovery records
+`bridge-refused-before-start` without dispatching SKSE again. A version
+change or missing proof leaves this recovery path unavailable.
+
 The inspected Bridge source is the local MO2 API Bridge 2.3.7 candidate,
 commit `4822d6ea33648a249f84abadc86299ed4055688f` in
 `Vhodnoylogin/MO2-ApI-Bridge`. Use this revision in a separate checkout and

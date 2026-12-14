@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import run_outcomes, runner, scenarios
+from skyrim_autotest import run_outcomes, runner, scenarios, semantic_companion
 from skyrim_autotest.restart_budget import digest, step_identity
 
 
@@ -310,6 +310,39 @@ class ScenarioEvidenceTests(unittest.TestCase):
         observation = {**self.step, 'observe': True, 'assert': [], 'requireEvidence': [prerequisite]}
         with self.assertRaisesRegex(ValueError, 'Observation-only'):
             scenarios.validate({'schemaVersion': 1, 'steps': [observation]})
+
+    def test_contains_uses_json_equality_in_both_interpreters(self):
+        cases = [
+            ([True], 1, False),
+            ([0], False, False),
+            ([{'values': [False]}], {'values': [0]}, False),
+            ([{'values': [1]}], {'values': [1.0]}, True),
+            ([False, True], True, True),
+            ('surface readback', 'face', True),
+            ({'surface': False}, 'surface', True),
+            ({'surface': False}, 'face', False),
+        ]
+        for actual, expected, passed in cases:
+            with self.subTest(actual=actual, expected=expected):
+                for interpreter in (scenarios, semantic_companion):
+                    self.assertIs(interpreter.check(actual, {'contains': expected}), passed)
+
+    def test_poll_rejects_non_boolean_flags_before_execution(self):
+        scenario = {'schemaVersion': 1, 'steps': [self.step]}
+        scenarios.validate(scenario)
+        for flag in (True, False):
+            self.step['poll'] = flag
+            scenarios.validate(scenario)
+        for bad in (0, 1, 0.0, 'false', 'true', None, [], {}):
+            with self.subTest(flag=bad), self.assertRaisesRegex(ValueError, 'poll'):
+                self.step['poll'] = bad
+                scenarios.validate(scenario)
+
+    def test_poll_skips_numerical_alias_of_required_boolean(self):
+        self.step.update(poll=True, timeout=5, requireEvidence=[{'path': 'flags', 'contains': True}])
+        self.execute_poll({'flags': [1], 'value': 2}, {'flags': [True], 'value': 3})
+        self.assert_poll_summary(2, 50_000_000, 1_100_000_000)
+        self.assertEqual(runner.read_json(self.session.dir / 'step-000.json')['value'], 3)
 
     def test_empty_claw_readbacks_count_as_observations_at_assertion_timeout(self):
         self.step.update({

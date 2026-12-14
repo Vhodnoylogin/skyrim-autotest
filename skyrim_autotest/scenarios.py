@@ -120,6 +120,8 @@ def validate(scenario):
         timeout = step.get('timeout', 20)
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 180:
             raise ValueError('Step timeout must be finite and within (0, 180]')
+        if 'poll' in step and type(step['poll']) is not bool:
+            raise ValueError('Step poll must be boolean')
         if 'guardWorld' in step and (type(step['guardWorld']) is not bool
                                      or step.get('poll') is not True or step['tool'] == 'test-extension'):
             raise ValueError('guardWorld requires an ordinary read-only polling step')
@@ -203,6 +205,8 @@ def check(value, rule):
     if 'equals' in rule:
         return json_equal(actual, rule['equals'])
     if 'contains' in rule:
+        if isinstance(actual, list):
+            return any(json_equal(item, rule['contains']) for item in actual)
         return rule['contains'] in actual
     if 'min' in rule:
         return type(actual) in (int, float) and math.isfinite(actual) and actual >= rule['min']

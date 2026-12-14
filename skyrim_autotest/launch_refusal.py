@@ -11,7 +11,7 @@ from .scenarios import json_equal
 
 
 OUTCOME = 'bridge-refused-before-start'
-VERSION = '2.3.8'
+SUPPORTED_VERSIONS = ('2.3.8', '2.3.9')
 _REPLY_FIELDS = {'op', 'reason', 'applied', 'busy', 'running', 'blocked', 'why'}
 
 
@@ -33,7 +33,8 @@ def _scope(state, dispatch):
         and target['manager'] == manager and launch_lineage._path(manager['path']) == cfg['mo2_exe']
         and target['operationId'] == reservation['operationId']
         and target['bridgePort'] == cfg['bridgePort']
-        and target['bridgeVersion'] == context['bridgeVersion'] == VERSION
+        and target['bridgeVersion'] in SUPPORTED_VERSIONS
+        and target['bridgeVersion'] == context['bridgeVersion']
         and context['profile'] == reservation['profile'] == cfg['profile']
         and context['profilesPath'] == cfg['profiles'] and context['modsPath'] == cfg['mods']
         and context['mo2Pid'] == launch_lineage._identity(manager)['pid']
@@ -160,7 +161,8 @@ def valid(state, dispatch):
 
 def observe(session, dispatch, deadline, *, read, token, native):
     state = session.state
-    if (dispatch['outcome'] != 'response-observed' or dispatch.get('prelaunchTarget', {}).get('bridgeVersion') != VERSION):
+    if (dispatch['outcome'] != 'response-observed'
+            or dispatch.get('prelaunchTarget', {}).get('bridgeVersion') not in SUPPORTED_VERSIONS):
         return None
     reservation, target = _scope(state, dispatch)
     original = _original(session, target)

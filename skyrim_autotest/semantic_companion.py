@@ -59,7 +59,10 @@ def check(value, rule):
     actual = field(value, rule.get('path', ''))
     if 'type' in rule: return result_type(actual, rule['type'])
     if 'equals' in rule: return json_equal(actual, rule['equals'])
-    if 'contains' in rule: return rule['contains'] in actual
+    if 'contains' in rule:
+        if isinstance(actual, list):
+            return any(json_equal(item, rule['contains']) for item in actual)
+        return rule['contains'] in actual
     if 'min' in rule: return type(actual) in (int, float) and math.isfinite(actual) and actual >= rule['min']
     if 'max' in rule: return type(actual) in (int, float) and math.isfinite(actual) and actual <= rule['max']
     if 'exists' in rule: return (actual is not None) == rule['exists']

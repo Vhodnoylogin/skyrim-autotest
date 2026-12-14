@@ -105,15 +105,20 @@ Raw memory samples are separate from the atomic world observations.
 
 A generic scenario contains `name` and nonempty `steps`. Each step needs `name`,
 `tool`, `args` (object), a finite `timeout` in (0,180] seconds (default20), and
-`assert` rules. `observe:true` allows an explicit observation-only non-polling
+`assert` rules. Omit `poll` for a single attempt or set it to the JSON boolean
+`true` or `false`. Strings and numeric flags fail scenario validation.
+`observe:true` allows an explicit observation-only non-polling
 step; the whole scenario still needs at least one non-driver assertion.
 
 Each assertion has a dotted JSON `path` (numeric list indexes allowed) and exactly
-one of `equals`, `contains`, `min`, `max`, or `exists`. Bounds require finite
+one of `equals`, `contains`, `min`, `max`, `type`, or `exists`. Bounds require finite
 numbers, not booleans. A missing path fails; `exists` checks a present field's
 non-nullness. Engine tolerances must be explicit in the test's chosen bounds.
-Equality compares JSON booleans separately from numbers, including nested arrays
-and objects; numeric1 and1.0 remain equal. `exists:false` retains the established
+Array membership (`contains`) and `equals` compare JSON booleans separately
+from numbers, including in nested arrays and objects. For example, `[1]`
+contains `1.0` and fails a check for `true`. On strings `contains` checks a
+substring. On objects it checks a key. These rules apply to evidence prerequisites
+and subject assertions. `exists:false` retains the established
 present-but-null contract; it does not assert that a missing provider/path means
 an absent world object. Every tool request, including health and legacy tools,
 shares the enclosing step's absolute deadline; an exhausted health check cannot

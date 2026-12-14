@@ -97,16 +97,16 @@ class LaunchRecoveryTests(unittest.TestCase):
         self.native.terminate.assert_not_called()
         return answer
 
-    def prepare_busy_refusal(self):
+    def prepare_busy_refusal(self, version='2.3.8'):
         self.closed = True
         state = self.session.state
         dispatch = state['seSkseDispatch']
-        self.session_reply.update(bridgeVersion='2.3.8', bridgeBuildSha256='b' * 64, mutation=None)
+        self.session_reply.update(bridgeVersion=version, bridgeBuildSha256='b' * 64, mutation=None)
         self.ping.update(busy=None, busyKnown=True, mainThread='ok')
         cfg, context = launch_lineage.verify_context(state, {'session': self.session_reply, 'ping': self.ping},
                                                      self.manager, native=self.native)
         target = {'runId': state['id'], 'bridgePort': cfg['bridgePort'], 'manager': self.manager,
-                  'context': context, 'bridgeVersion': '2.3.8', 'operationId': self.tags['operationId'],
+                  'context': context, 'bridgeVersion': version, 'operationId': self.tags['operationId'],
                   'observedAt': dispatch['at'] + .1}
         dispatch.update(outcome='response-observed', prelaunchTarget=target, prelaunchTargetRequired=True)
         body = {'op': 'run', 'applied': False, 'busy': True, 'reason': 'busy', 'blocked': 'launch', 'why': 'busy',
@@ -158,9 +158,41 @@ class LaunchRecoveryTests(unittest.TestCase):
         proof['readback']['observations'][1]['bridgeProcesses']['launchedByMO2'] = [24]
         self.assertTrue(launch_lineage.recovery_uncertainty(state)['restorationDeferred'])
 
+    def test_bridge_239_refusal_binds_both_samples_and_rejects_foreign_proof(self):
+        self.prepare_busy_refusal('2.3.9')
+        self.write_refusal_journal()
+        self.assertTrue(self.recover())
+        state = self.session.state
+        dispatch = state['seSkseDispatch']
+        self.assertEqual(dispatch['outcome'], launch_refusal.OUTCOME)
+        self.assertIsNone(launch_lineage.recovery_uncertainty(state))
+        samples = dispatch['refusalProof']['readback']['observations']
+        self.assertEqual([row['context']['bridgeVersion'] for row in samples], ['2.3.9', '2.3.9'])
+        for sample in samples:
+            for field, value in [('bridgeVersion', '2.3.8'), ('instanceId', 'foreign')]:
+                with self.subTest(field=field), patch.dict(sample['context'], {field: value}):
+                    self.assertFalse(launch_refusal.valid(state, dispatch))
+        with patch.dict(samples[1], bridgeBuildSha256='c' * 64):
+            self.assertFalse(launch_refusal.valid(state, dispatch))
+        with patch.dict(dispatch['prelaunchTarget'], bridgeVersion='2.3.8'):
+            self.assertFalse(launch_refusal.valid(state, dispatch))
+
+    def test_unrecognized_bridge_versions_cannot_prove_a_busy_refusal(self):
+        for version in ('2.3.7', '2.3.10', '2.4.9', '2.3.9-dev'):
+            with self.subTest(version=version):
+                self.prepare_busy_refusal(version)
+                self.write_refusal_journal()
+                dispatch = self.session.state['seSkseDispatch']
+                proof = launch_refusal.observe(self.session, dispatch, time.monotonic() + 8,
+                                               read=self.request, token=self.token, native=self.native)
+                self.assertIsNone(proof)
+                self.assertEqual(self.routes, [])
+
     def test_busy_refusal_keeps_the_fence_on_conflicting_original_or_current_evidence(self):
         controls = {
             'duplicate-original': lambda: self.refusal_rows.append(self.refusal_rows[-1]),
+            'journal-version': lambda: self.refusal_rows[1].update(bridgeVersion='2.3.9'),
+            'current-version': lambda: self.session_reply.update(bridgeVersion='2.3.9'),
             'wrong-boot': lambda: self.refusal_status.update(serverBootId='new-boot'),
             'wrong-operation': lambda: self.refusal_status.update(operationId='other'),
             'not-terminal': lambda: self.refusal_status.update(terminal=False),
