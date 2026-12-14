@@ -96,12 +96,36 @@ def idle_inventory(ident):
     raise RuntimeError(f'Steam helper identity unavailable after bounded resampling (PIDs {pids})')
 
 
-def _idle_snapshot(ident, previous_rows):
-    items = native.processes()
+def _require_idle(items):
     if any(row['name'].lower() in VR_GAME_NAMES for row in items):
         raise RuntimeError('Game/VR still running before graceful Steam shutdown')
     if running_apps():
         raise RuntimeError('Steam reports running applications; shutdown refused')
+
+
+def _verify_excluded_edges(items, descendants, edges):
+    # Toolhelp retains the numeric creator PID even after its reuse. Confirm
+    # the same rows and live identities before relying on their birth order.
+    fresh = native.processes()
+    _require_idle(fresh)
+    before, after = (
+        {row['pid']: row for row in snapshot
+         if row['pid'] in descendants or row['parent'] in descendants}
+        for snapshot in (items, fresh)
+    )
+    if before != after:
+        raise RuntimeError('Steam process rows changed while checking reused parent PIDs')
+    identities = [*descendants.values(), *(edge['identity'] for edge in edges)]
+    for ident in identities:
+        row = before.get(ident['pid'])
+        if (row is None or Path(ident['path']).name.casefold() != row['name'].casefold()
+                or not native.alive(ident)):
+            raise RuntimeError(f'Steam ancestry identity changed while checking PID {ident["pid"]}')
+
+
+def _idle_snapshot(ident, previous_rows):
+    items = native.processes()
+    _require_idle(items)
     if not native.alive(ident):
         raise RuntimeError('Steam identity changed during idle inventory')
     if any(row['pid'] in previous_rows and row != previous_rows[row['pid']] for row in items):
@@ -112,6 +136,7 @@ def _idle_snapshot(ident, previous_rows):
     parent_pids = {row['parent'] for row in items}
     remaining = list(items)
     evidence = []
+    excluded = []
     while True:
         changed = False
         for row in remaining[:]:
@@ -129,7 +154,9 @@ def _idle_snapshot(ident, previous_rows):
                 unavailable[row['pid']] = row
                 continue
             if child['birth'] < parent['birth']:
-                raise RuntimeError(f'Steam descendant predates its observed parent (PID {row["pid"]})')
+                excluded.append({'identity': child, 'parent': parent, 'row': row,
+                                 'reason': 'child-predates-current-parent'})
+                continue
             path = Path(child['path']).resolve()
             if path.name.lower() not in HELPERS or not path.is_relative_to(Path(ident['path']).resolve().parent):
                 raise RuntimeError('Non-helper Steam descendant; graceful shutdown refused')
@@ -152,8 +179,12 @@ def _idle_snapshot(ident, previous_rows):
                              if row['pid'] in descendants or row['pid'] in unavailable)
         previous_rows.pop(ident['pid'], None)
         return None, unavailable
-    return {'helpers': evidence, 'runningAppHints': [], 'processCount': len(items),
-            'basis': 'Current process/ancestry and registry snapshots; later external launches remain unobserved; shutdown is graceful only'}, {}
+    inventory = {'helpers': evidence, 'runningAppHints': [], 'processCount': len(items),
+                 'basis': 'Current process/ancestry and registry snapshots; later external launches remain unobserved; shutdown is graceful only'}
+    if excluded:
+        _verify_excluded_edges(items, descendants, excluded)
+        inventory['excludedParentEdges'] = excluded
+    return inventory, {}
 
 
 def launch(command):

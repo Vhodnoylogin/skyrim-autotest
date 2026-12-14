@@ -195,11 +195,55 @@ class IdleClientTests(unittest.TestCase):
              patch.object(native,'alive',return_value=True),patch.object(steam,'running_apps',return_value=apps or []):
             return steam.idle_inventory(self.parent)
 
-    def test_helper_requires_exact_directory_and_current_parent_birth(self):
+    def test_helper_requires_exact_directory_and_executable(self):
         self.assertEqual(len(self.inventory()['helpers']),1)
-        for child in [dict(self.helper,birth=99),dict(self.helper,path=str(self.exe.parent/'unrelated-game.exe')),
+        for child in [dict(self.helper,path=str(self.exe.parent/'unrelated-game.exe')),
                       dict(self.helper,path=str(Path('C:/Elsewhere/steamwebhelper.exe').resolve()))]:
             with self.subTest(child=child),self.assertRaises(RuntimeError):self.inventory(child)
+
+    def reuse_inventory(self, *, child_birth=99, second_rows=None, alive=None, apps=None):
+        root = {'pid': 10, 'parent': 1, 'name': 'steam.exe'}
+        helper = {'pid': 11, 'parent': 10, 'name': 'steamwebhelper.exe'}
+        child = {'pid': 12, 'parent': 11, 'name': 'vctip.exe'}
+        rows = [root, helper, child]
+        foreign = {'pid': 12, 'birth': child_birth, 'path': str(self.exe.parent.parent/'VS/vctip.exe')}
+        identities = {11: self.helper, 12: foreign if child_birth is not None else None}
+        with patch.object(native, 'processes', side_effect=[rows, second_rows(rows) if second_rows else rows]), \
+             patch.object(native, 'identity', side_effect=identities.get), \
+             patch.object(native, 'alive', side_effect=alive, return_value=True), \
+             patch.object(steam, 'running_apps', return_value=[], side_effect=apps):
+            return steam.idle_inventory(self.parent)
+
+    def test_stable_child_older_than_reused_helper_pid_is_excluded_with_evidence(self):
+        result = self.reuse_inventory()
+        self.assertEqual(result['helpers'], [{'identity': self.helper, 'parent': self.parent}])
+        edge, = result['excludedParentEdges']
+        self.assertEqual(edge['parent'], self.helper)
+        self.assertEqual(edge['row'], {'pid': 12, 'parent': 11, 'name': 'vctip.exe'})
+        self.assertEqual(edge['identity']['birth'], 99)
+
+    def test_genuine_or_unidentified_non_helper_descendant_still_refuses(self):
+        for birth in (101, 102, None):
+            with self.subTest(birth=birth), self.assertRaisesRegex(RuntimeError, 'descendant'):
+                self.reuse_inventory(child_birth=birth)
+
+    def test_reused_pid_exclusion_requires_stable_rows_and_native_identities(self):
+        helper_alive = iter((True, False))
+        with self.assertRaisesRegex(RuntimeError, 'changed'):
+            self.reuse_inventory(alive=lambda ident: ident['pid'] != 11 or next(helper_alive))
+        with self.assertRaisesRegex(RuntimeError, 'changed'):
+            self.reuse_inventory(alive=lambda ident: ident['pid'] != 12)
+        with self.assertRaisesRegex(RuntimeError, 'changed'):
+            self.reuse_inventory(second_rows=lambda rows: [rows[0], dict(rows[1], parent=1), rows[2]])
+        with self.assertRaisesRegex(RuntimeError, 'changed'):
+            self.reuse_inventory(second_rows=lambda rows: [*rows, {'pid': 13, 'parent': 11, 'name': 'other.exe'}])
+
+    def test_new_running_app_or_vr_process_blocks_exclusion(self):
+        with self.assertRaisesRegex(RuntimeError, 'running applications'):
+            self.reuse_inventory(apps=[[], ['1234']])
+        with self.assertRaisesRegex(RuntimeError, 'Game/VR'):
+            self.reuse_inventory(
+                second_rows=lambda rows: [*rows, {'pid': 13, 'parent': 1, 'name': 'vrserver.exe'}])
 
     def test_running_app_or_any_game_vr_blocks_graceful_request(self):
         with self.assertRaisesRegex(RuntimeError,'running applications'):self.inventory(apps=['1234'])
