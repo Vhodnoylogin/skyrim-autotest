@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from skyrim_autotest import launch_vfs, plugin_order, provider_plan
 
-from test_bridge_vfs import CONTEXT, PROFILE_DIR, UNWANTED, absence_pins, missing_row, observation
+from test_bridge_vfs import CONTEXT, ENTRIES, PROFILE_DIR, UNWANTED, absence_pins, missing_row, observation
 
 
 class LaunchVfsPlanTests(unittest.TestCase):
@@ -104,6 +104,62 @@ class LaunchVfsPlanTests(unittest.TestCase):
 
 
 class LaunchVfsArchiveTests(unittest.TestCase):
+    def byte_limit_fixture(self):
+        run = '20261214-164042-50e2c2'
+        state = {'id': run, 'testProfile': PROFILE_DIR, 'configuration': {'vfs_pins': ENTRIES}}
+        target = {'runId': run, 'operationId': 'reservation-byte-limit', 'bridgePort': 8910,
+                  'context': CONTEXT, 'observedAt': time.time() - 1}
+        reply = observation()
+        limited = deepcopy(reply)
+        limited['complete'] = False
+        limited['files'][1].update(status='byte-limit', sha256=None)
+        parts = [{**deepcopy(reply), 'count': 1, 'files': [row]} for row in reply['files']]
+        return state, target, limited, parts
+
+    def capture_limits(self, state, target, responses):
+        request = Mock(side_effect=responses)
+        proof = launch_vfs.capture(state, target, {'vfsBatchVerification': True},
+                                   token='test-only', deadline=time.monotonic() + 5, request=request)
+        return proof, request
+
+    def test_byte_limited_proof_requires_every_verified_batch_in_two_passes(self):
+        state, target, limited, parts = self.byte_limit_fixture()
+        proof, request = self.capture_limits(state, target, [limited, *parts, *parts])
+        self.assertEqual(proof['schemaVersion'], 3)
+        self.assertEqual([call.args[2]['paths'] for call in request.call_args_list],
+                         [[entry['path'] for entry in ENTRIES]] + [[entry['path']] for entry in ENTRIES] * 2)
+        self.assertTrue(all(call.args[2]['expectedServerBootId'] == CONTEXT['serverBootId']
+                            and call.args[2]['expectedInstance'] == CONTEXT['instanceId']
+                            and call.args[2]['expectedProfile'] == CONTEXT['profile']
+                            for call in request.call_args_list))
+        launch_vfs.require_proof(proof, state=state, target=target)
+        for changes in ({'batches': proof['batches'][:-1]}, {'batches': proof['batches'][::-1]},
+                        {'batches': [proof['batches'][0]] * 2}, {'schemaVersion': 1},
+                        {'operationId': 'foreign-reservation'}):
+            with self.subTest(changes=changes.keys()), self.assertRaises(ValueError):
+                launch_vfs.require_proof({**proof, **changes}, state=state, target=target)
+
+    def test_batched_launch_refuses_drift_and_nonsplittable_failures(self):
+        state, target, limited, parts = self.byte_limit_fixture()
+        new_generation = deepcopy(parts[1])
+        for sample in new_generation['snapshot']['observations'].values():
+            sample['bridgeMutation']['generation'] += 1
+        new_winner = deepcopy(parts[0])
+        new_winner['files'][0].update(winner='Other', origins=['Other'])
+        new_hash = deepcopy(parts[0])
+        new_hash['files'][0]['sha256'] = 'b' * 64
+        singleton = {**parts[1], 'complete': False, 'files': [limited['files'][1]]}
+        other_failure = deepcopy(limited)
+        other_failure['files'][0].update(status='time-limit', sha256=None)
+        for replies, reason in (
+                ([limited, parts[0], new_generation], 'generation changed'),
+                ([limited, *parts, new_winner], 'winner changed'),
+                ([limited, *parts, new_hash], 'SHA-256 differs'),
+                ([limited, parts[0], singleton], 'byte limit prevented'),
+                ([other_failure], 'did not verify a loose file')):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                self.capture_limits(state, target, replies)
+
     def test_expanded_observation_requires_bound_capacity_in_success_and_refusal(self):
         entries = absence_pins(152)
         run = '20261124-100432-f1e6d9'

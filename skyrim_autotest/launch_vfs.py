@@ -113,6 +113,8 @@ def capture(state, target, capabilities, *, token, deadline, request):
     except bridge_vfs.UnexpectedFiles as error:
         proof = {**_scope(target, entries, capabilities), 'snapshot': error.snapshot, 'files': error.files}
         raise VfsRefused(str(error), proof) from error
+    batched = 'batches' in observed
+    snapshot = observed['byteLimitedObservation' if batched else 'observation']['snapshot']
     order = state['configuration'].get('plugin_order_pins')
     if order is not None:
         timeout = min(5, bridge_vfs._remaining(deadline))
@@ -123,26 +125,28 @@ def capture(state, target, capabilities, *, token, deadline, request):
             suffix = f' (HTTP {status})' if type(status) is int and 100 <= status <= 599 else ''
             raise ValueError('MO2 plugin roster read failed' + suffix) from None
         bridge_vfs._remaining(deadline)
-        observed['pluginOrder'] = plugin_order.from_bridge(reply, order, observed['observation']['snapshot'])
-    return {**_scope(target, entries, capabilities), **observed}
+        observed['pluginOrder'] = plugin_order.from_bridge(reply, order, snapshot)
+    return {**_scope(target, entries, capabilities, batched=batched), **observed}
 
 
-def _scope(target, entries, capabilities):
+def _scope(target, entries, capabilities, *, batched=False):
     proof = {'schemaVersion': 1, **{key: target[key] for key in ('runId', 'operationId', 'bridgePort')},
              'observedAt': time.time(), 'planSha256': digest(entries)}
-    if len(entries) > bridge_vfs.LEGACY_MAX_PATHS:
-        proof.update(schemaVersion=2, vfsBatchPathLimit=bridge_vfs.require_capability(capabilities, count=len(entries)))
+    if batched or len(entries) > bridge_vfs.LEGACY_MAX_PATHS:
+        proof.update(schemaVersion=3 if batched else 2,
+                     vfsBatchPathLimit=bridge_vfs.require_capability(capabilities, count=len(entries)))
     return proof
 
 
-def _require_scope(proof, *, state, target, payload):
+def _require_scope(proof, *, state, target, payload, batched=False):
     entries = plan(state)
     keys = {'schemaVersion', 'runId', 'operationId', 'bridgePort', 'observedAt', 'planSha256'} | payload
-    extended = len(entries) > bridge_vfs.LEGACY_MAX_PATHS
+    extended = batched or len(entries) > bridge_vfs.LEGACY_MAX_PATHS
     if extended:
         keys.add('vfsBatchPathLimit')
     if (not entries or not isinstance(proof, dict) or proof.keys() != keys
-            or type(proof['schemaVersion']) is not int or proof['schemaVersion'] != (2 if extended else 1)
+            or type(proof['schemaVersion']) is not int
+            or proof['schemaVersion'] != (3 if batched else 2 if extended else 1)
             or proof['runId'] != state['id']
             or any(proof[key] != target[key] for key in ('runId', 'operationId', 'bridgePort'))
             or type(proof['observedAt']) not in (int, float) or not math.isfinite(proof['observedAt'])
@@ -157,16 +161,22 @@ def _require_scope(proof, *, state, target, payload):
 def require_proof(proof, *, state, target):
     """Validate a retained admissible sample without a live Bridge."""
     order = state['configuration'].get('plugin_order_pins')
-    payload = {'entries', 'observation'}
+    batched = isinstance(proof, dict) and proof.get('schemaVersion') == 3
+    payload = {'entries', 'byteLimitedObservation', 'batches'} if batched else {'entries', 'observation'}
     if order is not None:
         payload.add('pluginOrder')
-    entries = _require_scope(proof, state=state, target=target, payload=payload)
+    entries = _require_scope(proof, state=state, target=target, payload=payload, batched=batched)
     if digest(proof['entries']) != proof['planSha256']:
         raise ValueError('Predispatch VFS proof differs from the frozen plan or reserved SKSE operation')
-    bridge_vfs.validate_reply(reply=proof['observation'], context=target['context'],
-                              profile_dir=_profile_directory(state, target), entries=entries)
+    context = {'context': target['context'], 'profile_dir': _profile_directory(state, target), 'entries': entries}
+    if batched:
+        original = proof['byteLimitedObservation']
+        bridge_vfs.validate_batches(**context, origin=original, batches=proof['batches'])
+    else:
+        original = proof['observation']
+        bridge_vfs.validate_reply(**context, reply=original)
     if order is not None:
-        plugin_order.require_proof(proof['pluginOrder'], order, proof['observation']['snapshot'])
+        plugin_order.require_proof(proof['pluginOrder'], order, original['snapshot'])
 
 
 def require_refusal(proof, *, state, target):

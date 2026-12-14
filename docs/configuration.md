@@ -210,6 +210,14 @@ An advertised limit can be lower, so larger plans require matching Bridge
 capacity in the exact test instance. `config-check` reports
 `vfsPlan.minimumBridgePathLimit` for plans above the legacy threshold.
 
+When Bridge returns a coherent batch byte-limit response, Autotest splits
+the read into smaller batches within the same launch deadline. It checks the
+same profile, mod and plugin order and mutation generation throughout. Each
+batch must verify all its paths twice against the frozen pins, with stable
+winners. The run retains the original limit response and both successful
+passes. A single file that exceeds the Bridge limit refuses launch. This
+records sampled consistency. External changes between reads can go unseen.
+
 Use `{"path":"SKSE/Plugins/Example/optional.xml","absent":true}` to require a
 path to be unmapped in the sampled MO2 profile. A staged destination or needed
 standard SKSE provider DLL cannot also be declared absent. A usable absence

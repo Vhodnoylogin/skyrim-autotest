@@ -1,4 +1,4 @@
-"""Verify one bounded, read-only MO2 VFS observation before SKSE dispatch."""
+"""Verify bounded, read-only MO2 VFS observations before SKSE dispatch."""
 import copy
 from http.client import HTTPException
 import json
@@ -28,6 +28,10 @@ class UnexpectedFiles(ValueError):
         self.snapshot = copy.deepcopy(snapshot)
         self.files = copy.deepcopy(files)
         super().__init__('Bridge VFS found a path required to be absent: ' + files[0]['path'])
+
+
+class ByteLimit(ValueError):
+    """Only an otherwise matching, incomplete byte-limited response may be split."""
 
 
 def _part(value):
@@ -229,13 +233,24 @@ def _validated_reply(reply, expected, target, profile_dir):
         if reply['complete'] != all(row['status'] in ('verified', 'not-found') for row in reply['files']):
             raise ValueError('Bridge VFS response has a contradictory completion flag')
         raise UnexpectedFiles(reply['snapshot'], conflicts)
+    limited = None
     for row, entry in zip(reply['files'], expected, strict=True):
         if entry.get('absent') is True:
             _absent(row)
+        elif row['status'] == 'byte-limit':
+            _origins(row, entry['path'])
+            if (row['archive'] is not None or row['sha256'] is not None
+                    or _absolute_path(row['real']) != entry['real']):
+                raise ValueError('Bridge VFS byte-limit row differs from the pin for ' + entry['path'])
+            limited = limited or entry['path']
         else:
             _winner(row, entry)
+    if limited is not None and reply['complete'] is False:
+        raise ByteLimit('Bridge VFS byte limit prevented verification of ' + limited)
     if reply['complete'] is not True:
         raise ValueError('Bridge VFS did not complete the exact requested observation')
+    if limited is not None:
+        raise ValueError('Bridge VFS response has a contradictory completion flag')
     return {'entries': expected, 'observation': copy.deepcopy(reply)}
 
 
@@ -270,13 +285,7 @@ def require_capability(capabilities, *, count=0):
     return require_capacity(capabilities.get(PATH_LIMIT_CAPABILITY, LEGACY_MAX_PATHS), count)
 
 
-def verify(*, context, profile_dir, entries, capabilities, request, port, token, deadline):
-    """Read Bridge VFS once under the original owned launch deadline."""
-    if type(port) is not int or not 0 < port <= 65535 or type(token) is not str or not token:
-        raise ValueError('Exact owned Bridge VFS endpoint or credential unavailable')
-    expected = normalize_entries(entries)
-    require_capability(capabilities, count=len(expected))
-    target, directory = _target(context, profile_dir)
+def _read(expected, target, request, port, token, deadline):
     body = {'paths': [entry['path'] for entry in expected], **target}
     timeout = _remaining(deadline)
     try:
@@ -288,10 +297,104 @@ def verify(*, context, profile_dir, entries, capabilities, request, port, token,
         suffix = f' (HTTP {status})' if type(status) is int and 100 <= status <= 599 else ''
         raise OSError('Bridge VFS read-only request failed' + suffix) from None
     _remaining(deadline)
+    return reply
+
+
+def _same_mapping(reply, origin, offset):
+    if reply['snapshot'] != origin['snapshot']:
+        raise ValueError('Bridge VFS profile, order or mutation generation changed between batches')
+    rows = origin['files'][offset:offset + reply['count']]
+    for row, original in zip(reply['files'], rows, strict=True):
+        mapping = ('winner', 'origins', 'real', 'archive')
+        if any(row[key] != original[key] for key in mapping):
+            raise ValueError('Bridge VFS winner changed between batches for ' + row['path'])
+
+
+def _require_limit(reply, expected, target, directory):
     try:
-        proof = _validated_reply(reply, expected, target, directory)
-    except UnexpectedFiles:
+        _validated_reply(reply, expected, target, directory)
+    except ByteLimit:
+        return
+    raise ValueError('Bridge VFS split proof lacks an original byte-limited response')
+
+
+def validate_batches(*, context, profile_dir, entries, origin, batches):
+    """Recheck complete, consecutive coverage and the exact second pass."""
+    expected = normalize_entries(entries)
+    target, directory = _target(context, profile_dir)
+    _require_limit(origin, expected, target, directory)
+    if type(batches) is not list or not 2 <= len(batches) <= len(expected):
+        raise ValueError('Bridge VFS split proof needs two or more bounded batches')
+    _bounded({'byteLimitedObservation': origin, 'batches': batches})
+    offset = 0
+    for batch in batches:
+        if (type(batch) is not dict or batch.keys() != {'observation', 'recheck'}
+                or type(batch['observation']) is not dict
+                or type(batch['observation'].get('count')) is not int
+                or not 0 < batch['observation']['count'] <= len(expected) - offset):
+            raise ValueError('Bridge VFS split proof has invalid batch coverage')
+        before, after = batch['observation'], batch['recheck']
+        count = before['count']
+        pins = expected[offset:offset + count]
+        for reply in (before, after):
+            _validated_reply(reply, pins, target, directory)
+            _same_mapping(reply, origin, offset)
+        if before != after:
+            raise ValueError('Bridge VFS second pass differs from the first batch')
+        offset += count
+    if offset != len(expected):
+        raise ValueError('Bridge VFS split proof omitted requested paths')
+
+
+def verify(*, context, profile_dir, entries, capabilities, request, port, token, deadline):
+    """Split a verified byte-budget refusal into smaller read-only requests."""
+    if type(port) is not int or not 0 < port <= 65535 or type(token) is not str or not token:
+        raise ValueError('Exact owned Bridge VFS endpoint or credential unavailable')
+    expected = normalize_entries(entries)
+    require_capability(capabilities, count=len(expected))
+    target, directory = _target(context, profile_dir)
+
+    def read(pins):
+        return _read(pins, target, request, port, token, deadline)
+
+    origin = read(expected)
+    try:
+        proof = _validated_reply(origin, expected, target, directory)
+    except ByteLimit:
+        if len(expected) == 1:
+            raise
+    else:
         _remaining(deadline)
-        raise
+        return proof
+
+    accepted = []
+
+    def split(start, stop):
+        midpoint = (start + stop) // 2
+        for first, last in ((start, midpoint), (midpoint, stop)):
+            pins = expected[first:last]
+            reply = read(pins)
+            try:
+                _validated_reply(reply, pins, target, directory)
+            except ByteLimit:
+                _same_mapping(reply, origin, first)
+                if len(pins) == 1:
+                    raise
+                split(first, last)
+            else:
+                _same_mapping(reply, origin, first)
+                accepted.append((first, pins, copy.deepcopy(reply)))
+
+    origin = copy.deepcopy(origin)
+    split(0, len(expected))
+    batches = []
+    for offset, pins, original in accepted:
+        reply = read(pins)
+        _validated_reply(reply, pins, target, directory)
+        _same_mapping(reply, origin, offset)
+        if reply != original:
+            raise ValueError('Bridge VFS second pass differs from the first batch')
+        batches.append({'observation': original, 'recheck': copy.deepcopy(reply)})
+    _bounded({'byteLimitedObservation': origin, 'batches': batches})
     _remaining(deadline)
-    return proof
+    return {'entries': expected, 'byteLimitedObservation': origin, 'batches': batches}

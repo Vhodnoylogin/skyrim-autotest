@@ -458,6 +458,42 @@ class SELaunchBindingTests(unittest.TestCase):
             self.session.launch()
         self.assertEqual([route for route in self.calls if route in ('vfs/verify', 'run')], ['vfs/verify', 'run'])
 
+    def test_byte_limited_vfs_persists_both_passes_before_the_only_skse_request(self):
+        complete = observation()
+        self.configuration['vfs_pins'] = [
+            {key: row[key] for key in ('path', 'real', 'sha256')} for row in complete['files']]
+        self.state['testProfile'] = str(Path(self.configuration['profiles']) / self.profile)
+        complete['profile'] = self.profile
+        for boundary in complete['snapshot']['observations'].values():
+            boundary.update(serverBootId=self.boot, instanceId=self.instance, profile=self.profile,
+                            profilePath=self.state['testProfile'])
+        limited = copy.deepcopy(complete)
+        limited['complete'] = False
+        limited['files'][1].update(status='byte-limit', sha256=None)
+        parts = [{**complete, 'count': 1, 'files': [row]} for row in complete['files']]
+        replies = iter([limited, *parts, *parts])
+
+        def request(port, route, body=None, *, token=None, timeout=12):
+            if route == 'vfs/verify':
+                self.calls.append(route)
+                reply = next(replies)
+                self.assertEqual(body['paths'], [row['path'] for row in reply['files']])
+                return reply
+            if route == 'run':
+                dispatch = json.loads((self.session.dir / 'state.json').read_bytes())['seSkseDispatch']
+                proof = dispatch['prelaunchVfs']
+                self.assertEqual(proof['operationId'], body['operationId'])
+                self.assertEqual(proof['schemaVersion'], 3)
+                self.assertEqual(proof['byteLimitedObservation'], limited)
+                self.assertEqual(proof['batches'], [
+                    {'observation': reply, 'recheck': reply} for reply in parts])
+            return self.request(port, route, body, token=token, timeout=timeout)
+
+        with patch.object(runner, 'request', side_effect=request):
+            self.session.launch()
+        self.assertEqual([route for route in self.calls if route in ('vfs/verify', 'run')],
+                         ['vfs/verify'] * 5 + ['run'])
+
     def test_same_byte_vfs_file_from_a_different_winner_stops_skse(self):
         target = self.stage_provider()
         other = self.session.dir / 'other' / target.name
