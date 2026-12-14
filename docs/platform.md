@@ -47,6 +47,23 @@ example requires Inventory as the sole blocker. The game may retain Tween
 in the stack, in which case the operator can inspect the original menu
 readback. The exact touch response and stack behavior require live checks.
 
+### Open the stock Vive Magic menu
+
+Open Tween with the same observed Application Menu input. The Magic route uses
+one west trackpad touch and a separate trigger pulse.
+
+```json
+{"operation":"controller.perform","request":{"action":"touch-vive-tween-magic","hand":"right","holdSeconds":0.25}}
+{"operation":"controller.perform","request":{"action":"accept-vive-tween-magic","hand":"right","holdSeconds":0.25}}
+```
+
+The actions use the same stock Tween movie and Vive control map pins. Check
+`tweenMagic.afterFrame: 3` after the touch and `tweenMagic.beforeFrame: 3`
+on confirmation. Then poll `menu.read` for `MagicMenu`. That read checks
+the menu result separately from the observed and released input. Selecting
+or activating a power needs its own input and game readback. Verify this
+route in Skyrim VR for the installed bindings before selecting it in Polygon.
+
 ### Ready or sheathe an equipped VR weapon
 
 In unpaused owned VR gameplay, use this opt-in action with the actual

@@ -120,7 +120,7 @@ def perform(backend, request):
     equip = request['action'] == vr_inventory.EQUIP_ACTION
     ready_weapon = request['action'] == vr_weapon.ACTION
     tween_action = request['action'] in vr_tween.ACTIONS
-    tween_touch = request['action'] == vr_tween.TOUCH
+    tween_touch = request['action'] in vr_tween.TOUCH_ACTIONS
     if inventory_action:
         vr_inventory.require_configuration(state.get('configuration', {}), equip=equip)
     if ready_weapon:
@@ -128,7 +128,7 @@ def perform(backend, request):
     if tween_action:
         vr_tween.require_configuration(state.get('configuration', {}))
     button = request.get('button')
-    if equip or request['action'] == vr_tween.ACCEPT:
+    if equip or request['action'] in vr_tween.ACCEPT_ACTIONS:
         button = 'trigger'
     elif ready_weapon:
         button = 'application-menu'
@@ -153,7 +153,7 @@ def perform(backend, request):
         if inventory_touch:
             vr_inventory.set_touch(controls, request['direction'])
         elif tween_touch:
-            vr_tween.set_touch(controls)
+            vr_tween.set_touch(controls, request['action'])
         else:
             bit = BUTTON_BITS[button]
             controls['pressed'] = 1 << bit
@@ -204,14 +204,15 @@ def perform(backend, request):
         elif ready_weapon:
             result['weaponTransition'] = vr_weapon.confirm(backend, request, before_observation, baseline)
         elif tween_action:
-            result['tweenInventory'] = {'beforeFrame': before_observation}
+            key = vr_tween.receipt_key(request['action'])
+            result[key] = {'beforeFrame': before_observation}
             if tween_touch:
                 _ready(backend.call('inspect', {'kind': 'scene'}),
                        backend.call('menu', {'action': 'list', 'includeFlags': True}), vr_tween.MENU)
-                result['tweenInventory']['afterFrame'] = vr_tween.observe_highlight(
-                    backend, before_observation, baseline)
+                result[key]['afterFrame'] = vr_tween.observe_highlight(
+                    backend, request['action'], before_observation, baseline)
         if inventory_touch or tween_touch:
-            direction = 'east' if tween_touch else request['direction']
+            direction = vr_tween.direction(request['action']) if tween_touch else request['direction']
             result['controllerTouch'] = {**details, 'direction': direction, 'touchObserved': True}
         else:
             result['controllerButton'] = {**details, 'button': button, 'pressObserved': True}

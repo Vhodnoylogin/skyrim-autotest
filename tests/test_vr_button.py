@@ -232,6 +232,40 @@ class VrButtonTests(unittest.TestCase):
             self.dispatch(args)
         self.assertEqual([row['action'] for row in self.driver_calls], ['status'])
 
+    def test_tween_magic_touch_uses_west_and_requires_the_magic_highlight(self):
+        args = self.tween_fixture(vr_tween.TOUCH_MAGIC, before=4.0, after=3.0)
+        result = self.dispatch(args)
+        self.assertEqual(result['tweenMagic'], {'beforeFrame': 4, 'afterFrame': 3})
+        self.assertEqual(result['controllerTouch']['direction'], 'west')
+        ctrl = self.driver_calls[1]['frame']['right']['controller']
+        self.assertEqual((ctrl['pressed'], ctrl['touched'], ctrl['axes'][0]), (0, 1 << 32, [-1, 0]))
+        self.assert_one_touch_and_neutral_release()
+
+    def test_tween_magic_refuses_wrong_or_already_highlighted_options(self):
+        for action, frame, message in (
+            (vr_tween.ACCEPT_MAGIC, 4, 'fresh Magic highlight'),
+            (vr_tween.TOUCH_MAGIC, 3, 'already highlighted'),
+        ):
+            with self.subTest(action=action):
+                args = self.tween_fixture(action, before=frame)
+                with self.assertRaisesRegex(ValueError, message):
+                    self.dispatch(args)
+        self.assertEqual([row['action'] for row in self.driver_calls], ['status', 'status'])
+
+    def test_tween_magic_touch_releases_before_refusing_a_different_highlight(self):
+        args = self.tween_fixture(vr_tween.TOUCH_MAGIC, after=4.0)
+        with self.assertRaisesRegex(ValueError, 'highlighted a different Tween option'):
+            self.dispatch(args)
+        self.assert_one_touch_and_neutral_release()
+
+    def test_tween_magic_accept_uses_one_trigger_for_a_fresh_magic_highlight(self):
+        args = self.tween_fixture(vr_tween.ACCEPT_MAGIC, before=3.0)
+        result = self.dispatch(args)
+        self.assertEqual(result['tweenMagic'], {'beforeFrame': 3})
+        self.assertEqual(result['controllerButton']['button'], 'trigger')
+        self.assertTrue(result['controllerButton']['releaseObserved'])
+        self.assert_one_touch_and_neutral_release()
+
     def test_tween_accept_uses_trigger_for_current_inventory_highlight(self):
         args = self.tween_fixture(vr_tween.ACCEPT, before=4.0)
         result = self.dispatch(args)
