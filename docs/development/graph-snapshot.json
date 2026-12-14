@@ -2999,6 +2999,16 @@
       "relation": "observed-on",
       "source_id": "skyrim-autotest-reported-checkpoint-20261214",
       "target_id": "skyrim-autotest-owned-mo2-startup"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "autotest-bridge-refusal-and-typed-contains-offline-20261215",
+      "target_id": "skyrim-autotest-owned-mo2-startup"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "autotest-bridge-refusal-and-typed-contains-offline-20261215",
+      "target_id": "autotest-typed-owned-world-observation"
     }
   ],
   "nodes": [
@@ -5834,6 +5844,16 @@
         "artifact": "85cbd8e048f27fc91e0650cf0c7fc68c5666a25b76e20d063517ff3c358470d0",
         "locator": "owner-relayed-chat-summary/2026-12-14/sha256-of-summary",
         "commit": "fa291f80bfe68cbd85aac370b21d9a229d9110f4"
+      }
+    },
+    {
+      "id": "autotest-bridge-refusal-and-typed-contains-offline-20261215",
+      "kind": "observation",
+      "payload": {
+        "title": "Offline SE busy refusal replay for matching Bridge 2.3.8 and 2.3.9, identity and version drift controls, Boolean poll validation and typed array membership in both interpreters. Source suite passed 2368 tests with three Windows symlink skips.",
+        "artifact": "82322ba26e32c753570111d3ba895f0e6271fbda0868883aaa58363995bbf1b3",
+        "locator": "local/claw-consumer-20261215/source-suite.log",
+        "commit": "736d1960592562d9bdbf09f647b63ab691e3b04e"
       }
     }
   ],
