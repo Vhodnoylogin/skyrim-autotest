@@ -14,9 +14,21 @@ python run.py dashboard --db $board list --json
 
 The board shows the requester, build, game edition and place in the queue.
 `ready` at position 0 is the scheduling turn. `queued` means wait for the
-older requests. SE and VR share the same queue. The board performs no game
-launch. The normal executor checks the runtime and profile when invoked to
-start the game.
+older requests. SE and VR share the same queue. The Dashboard command exits
+after reading or updating SQLite. A caller starts the executor separately.
+Check the JSON state even when the Dashboard command returns exit code 0.
+On a standalone shared stand, pass the same notice to the executor so it can
+check the request and game edition before native preparation and again while
+it holds the exclusive session lock.
+
+```powershell
+python run.py --config C:/Autotest/se/config.json run --json --profile 'TEST SE' --scenario C:/Autotest/se/test.json --board-db $board --board-id se-001 --board-requester 'CLAW'
+```
+
+If the notice is still queued, the command returns exit code 2 and a JSON
+refusal with `admission.failure.code` set to `launch_queued` and the current
+position. Wait for the notice to reach position 0 before trying again. Use the
+same board path for every participating caller on that PC.
 
 Close your request after cancellation or once the stand has been restored:
 
@@ -27,3 +39,16 @@ python run.py dashboard --db $board close --id se-001 --requester 'CLAW'
 The next request advances. A replay with the original ID and identical fields
 returns its current state, including `closed`. Use a new ID for a new attempt.
 The same commands are available through the installed `skyrim-autotest` CLI.
+
+Use the separate reset script only on a direct instruction from the owner.
+Run it from the portable directory or from the environment with the wheel
+installed.
+
+```powershell
+python -m skyrim_autotest.dashboard_reset --db $board --confirm
+```
+
+Reset closes all open notices in one transaction and prints their IDs. It
+keeps notice history and refuses to run while a Skyrim Autotest run or recovery
+holds the Windows session mutex. Use the executor's `recover` command to
+restore an interrupted run before closing its notice.
