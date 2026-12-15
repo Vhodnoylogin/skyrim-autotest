@@ -423,6 +423,23 @@ class VrButtonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unexpected OpenVR controls'):
             self.dispatch(args)
 
+    def test_explicit_foreground_recovery_precedes_one_press(self):
+        self.session.state['configuration']['allow_background_physical_vr'] = False
+        self.focus.side_effect = [{'focused': False}, {'focused': True}, {'focused': True}]
+        self.session.pause_focus_input = Mock(return_value=False)
+        self.session.resume_focus_input = Mock()
+        self.dispatch()
+        self.session.resume_focus_input.assert_called_once()
+        self.assertEqual([r['action'] for r in self.driver_calls], ['status', 'publish', 'release'])
+        self.assertEqual(self.focus.call_args_list[-1].kwargs, {'activate': False})
+
+    def test_focus_lost_again_refuses_press(self):
+        self.session.state['configuration']['allow_background_physical_vr'] = False
+        self.focus.side_effect = [{'focused': True}, {'focused': False}]
+        with self.assertRaisesRegex(ValueError, 'foreground'):
+            self.dispatch()
+        self.assertEqual([r['action'] for r in self.driver_calls], ['status'])
+
     def test_application_menu_and_grip_change_only_the_button_bit(self):
         for button, bit in (('application-menu', 1), ('grip', 2)):
             with self.subTest(button=button):

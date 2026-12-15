@@ -146,13 +146,23 @@ def perform(backend, request):
         button = 'trigger'
     elif ready_weapon:
         button = 'application-menu'
-    frame = copy.deepcopy(state.get('hardwareFrame'))
-    owner = state.get('hardwareOwner')
-    if (not isinstance(frame, dict) or not owner or frame.get('_owner') != owner
-            or not frame.get('_command') or hardware.active(frame)):
-        raise ValueError('Vive button input requires the current owned neutral driver frame')
+    def owned_neutral():
+        frame = copy.deepcopy(state.get('hardwareFrame'))
+        owner = state.get('hardwareOwner')
+        if (not isinstance(frame, dict) or not owner or frame.get('_owner') != owner
+                or not frame.get('_command') or hardware.active(frame)):
+            raise ValueError('Vive button input requires the current owned neutral driver frame')
+        return owner, frame
 
+    owner, frame = owned_neutral()
     active = Backend(session, backend.end - _RELEASE_RESERVE)
+    if state['configuration'].get('allow_background_physical_vr') is False:
+        from .vr_probe import ensure_owned_focus
+        ensure_owned_focus(session, {}, 'platform-vive-button-focus', deadline=active.end)
+        # A neutral pause republishes the command. Never reuse the previous token.
+        current_owner, frame = owned_neutral()
+        if current_owner != owner:
+            raise ValueError('Vive controller owner changed during focus recovery')
     controller = Control(session, deadline=active.end, release_deadline=backend.end)
     hand, hold = request['hand'], request['holdSeconds']
     before_observation = None
