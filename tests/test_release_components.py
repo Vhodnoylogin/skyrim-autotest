@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -23,6 +24,23 @@ ROLE_FILES = {
 
 def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+class NativeRecipeTests(unittest.TestCase):
+    def test_portable_observer_recipe_supplies_all_target_sources(self):
+        root = Path(__file__).resolve().parents[1]
+        project = (root / 'tools/native/owned_snapshot_example.xmake.lua').read_text(encoding='utf8')
+        recipe = (root / 'docs/owned-snapshot-example.md').read_text(encoding='utf8')
+        inputs = recipe.split('$files = @(', 1)[1].split(')', 1)[0]
+        copied = set(re.findall(r"'([^']+)'", inputs))
+        sources = set(re.findall(r'"((?:native|tests/native)/[^"]+\.cpp)"', project))
+        self.assertIn('native/observation/VRSaveMappingObserver.cpp', sources)
+        self.assertIn('tests/native/vr_save_mapping_observer.cpp', sources)
+        self.assertFalse(sources - copied, sorted(sources - copied))
+        for name in copied:
+            with self.subTest(name=name):
+                self.assertTrue((root / name).is_file())
+                self.assertIn(release_components._role(name), {'common', 'vr'})
 
 
 class ReleaseComponentsTests(unittest.TestCase):

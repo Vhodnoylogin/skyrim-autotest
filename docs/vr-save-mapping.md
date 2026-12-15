@@ -24,6 +24,15 @@ goes into its archive during ordinary restoration.
 
 ## Build the provider
 
+For a portable installation, follow the [standalone observer recipe](owned-snapshot-example.md).
+It builds both AutotestExampleObserver.dll and AutotestVRSaveMapping.dll
+in the same external build directory. Run the native checks there, then use
+the [offline configuration example](standalone.md#check-the-bundled-vr-full-cycle-offline)
+with your separately prepared VR DevBench host. The 1.36 SDK supplies build
+headers and API code. The game still requires DevBench 1.39 or newer.
+
+### Alternative build inside the SDK checkout
+
 In an external build directory, acquire [official DevBench 1.36](https://github.com/alandtse/devbench/tree/cb0c0a9898f656e6df9697570026e7ef2705c44f)
 at commit `cb0c0a9898f656e6df9697570026e7ef2705c44f` and initialize its
 recursive submodules. The CommonLibVR source must be pinned to

@@ -19,8 +19,10 @@ local function snapshot_target(name, kind, source, direct_pump)
         add_defines("_WINSOCKAPI_")
         add_includedirs(path.join(sdk, "include"), "native/examples")
         add_files(path.join(sdk, "include/DevBenchAPI.cpp"), source)
-        if direct_pump then
+        if direct_pump or name == "vr-save-mapping-check" then
             add_includedirs("native/observation")
+        end
+        if direct_pump then
             add_headerfiles("native/observation/SEDirectPump.h", "native/observation/SEDirectPumpImage.h",
                 "native/observation/SEPumpPermit.h")
             add_syslinks("advapi32", "user32")
@@ -36,6 +38,9 @@ snapshot_target("se-camera-check", "binary", "tests/native/se_camera_observer.cp
 snapshot_target("owned-snapshot-check", "binary", "tests/native/owned_snapshot_example.cpp", true)
 snapshot_target("AutotestTimedActionExample", "shared", "native/examples/OwnedTimedActionExample.cpp")
 snapshot_target("owned-timed-action-check", "binary", "tests/native/owned_timed_action_example.cpp")
+
+snapshot_target("AutotestVRSaveMapping", "shared", "native/observation/VRSaveMappingObserver.cpp")
+snapshot_target("vr-save-mapping-check", "binary", "tests/native/vr_save_mapping_observer.cpp")
 
 target("owned-vr-pump-check")
     set_kind("binary")

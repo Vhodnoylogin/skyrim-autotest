@@ -76,6 +76,12 @@ foreach ($dir in @('native/examples', 'native/observation', 'tests/native')) {
 }
 $files = @(
     'native/examples/OwnedSnapshotExample.cpp'
+    'native/examples/OwnedTimedActionExample.cpp'
+    'native/examples/OwnedTimedActionState.h'
+    'native/observation/VRSaveMappingObserver.cpp'
+    'tests/native/vr_save_mapping_observer.cpp'
+    'tests/native/owned_vr_pump.cpp'
+    'tests/native/owned_timed_action_example.cpp'
     'native/examples/ExampleEngineRuntime.h'
     'native/observation/OwnedSnapshotProvider.h'
     'native/observation/SKSETaskThread.h'
@@ -103,14 +109,35 @@ $env:AUTOTEST_DEV_BENCH_SDK = $sdk
 Remove-Item Env:SkyrimPluginTargets, Env:COMMONLIB_PREBUILT, Env:COMMONLIB_PREBUILT_DIR, Env:GITHUB_ACTIONS -ErrorAction SilentlyContinue
 Set-Location -LiteralPath $build
 xmake f -c -y -m releasedbg -a x64 --skyrim_se=y --skyrim_ae=y --skyrim_vr=y --skse_patch_safety=y --rex_ini=y --skse_xbyak=y --rex_json=n --rex_toml=n --tests=n
-xmake build -y -j 6 AutotestExampleObserver
-xmake build -y -j 6 AutotestSELocomotionObserver
-xmake build -y -j 6 AutotestSELookObserver
-xmake build -y -j 6 AutotestSECameraObserver
-xmake build -y -j 6 owned-snapshot-check
-xmake build -y -j 6 se-camera-check
+if ($LASTEXITCODE -ne 0) { throw 'Xmake configuration failed' }
+if ((Get-FileHash ./xmake-requires.lock).Hash -ne (Get-FileHash "$autotest/tools/native/owned_snapshot_example.lock").Hash) {
+    throw 'Unexpected dependency lock change'
+}
+function Build-ObserverTarget([string]$Name) {
+    xmake build -y -j 6 $Name
+    if ($LASTEXITCODE -ne 0) { throw "Build failed for $Name" }
+}
+Build-ObserverTarget AutotestExampleObserver
+Build-ObserverTarget owned-snapshot-check
 & './build/windows/x64/releasedbg/owned-snapshot-check.exe'
+if ($LASTEXITCODE -ne 0) { throw 'Snapshot check failed' }
+
+# For VR save/load
+Build-ObserverTarget AutotestVRSaveMapping
+Build-ObserverTarget vr-save-mapping-check
+& './build/windows/x64/releasedbg/vr-save-mapping-check.exe'
+if ($LASTEXITCODE -ne 0) { throw 'VR mapping check failed' }
+```
+
+For the optional SE movement, look and camera observers, continue in the same shell.
+
+```powershell
+Build-ObserverTarget AutotestSELocomotionObserver
+Build-ObserverTarget AutotestSELookObserver
+Build-ObserverTarget AutotestSECameraObserver
+Build-ObserverTarget se-camera-check
 & './build/windows/x64/releasedbg/se-camera-check.exe'
+if ($LASTEXITCODE -ne 0) { throw 'SE camera check failed' }
 ```
 
 Use a temporary shell for these environment settings. The [standalone Xmake

@@ -99,11 +99,30 @@ clear deployment/prebuilt SDK variables as described there. Build the
 decoder controls, the stock native suite and the host. Run the actual native
 suite and preserve DLL/PDB hashes, source receipts, logs and compiler identity.
 
-The upstream dependency lock is unchanged between 1.36.0 and 1.39.0.
-If Xmake 3.1.1 requires the previously observed key migration on Windows x64,
-review the exact change to the suffixes `31fecfc4 → f56260b5` and
-`9c36f0a9 → 09c8c173`. Keep the official lock and record the before/after
-digests. The dependency versions and repository commits must remain the same.
+On Windows x64 with Xmake 3.1.1, prepare the lock **before** the first
+configuration. An unmodified upstream lock can cause Xmake to select newer
+packages and repository revisions. Use a clean external v1.39.0 checkout.
+Run this from its root after staging the source repairs, with the deployment
+and prebuilt variables cleared. Keep the original and resulting hashes.
+
+```powershell
+$lockPath = (Resolve-Path ./xmake-requires.lock).Path
+$original = [IO.File]::ReadAllText($lockPath)
+if (!$original.Contains('#31fecfc4') -or !$original.Contains('#9c36f0a9')) {
+    throw 'Expected the official Windows lock before Xmake configuration'
+}
+[IO.File]::Copy($lockPath, (Join-Path $PWD '../official.lock'), $false)
+Get-FileHash ../official.lock
+$expected = $original.Replace('#31fecfc4','#f56260b5').Replace('#9c36f0a9','#09c8c173')
+[IO.File]::WriteAllText($lockPath, $expected)
+xmake f -c -y -m releasedbg -a x64 --skyrim_se=y --skyrim_ae=y --skyrim_vr=y --skse_patch_safety=y --rex_ini=y --skse_xbyak=y --rex_json=n --rex_toml=n --tests=n
+if ($LASTEXITCODE -ne 0) { throw 'Configuration failed' }
+$actual = [IO.File]::ReadAllText($lockPath)
+if ($actual.Replace("`r`n","`n").TrimEnd("`n") -cne $expected.Replace("`r`n","`n").TrimEnd("`n")) {
+    throw 'Unexpected dependency changes. Review the lock before building.'
+}
+Get-FileHash -LiteralPath $lockPath
+```
 
 The VR character-creation guard compares the native modal body, button order
 and cancel index to the exact Papyrus settings. The decoder-only build returned
