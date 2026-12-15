@@ -73,9 +73,12 @@ requires `SkyrimSE.exe`, `skse64_loader.exe`, a registered SKSE entry with that
 exact loader/game working directory and no hidden arguments. No `openvr_paths`,
 SteamVR, VRIK or HIGGS are required for data-only SE tests. Runtime discovery uses
 the `devbench/se` mirror instead of `devbench/vr`; explicit runtime paths win.
-SE preflight rejects Root Builder installations/root mods, borrowed/reusable MO2
-profiles and VR-control configuration until those combinations are qualified.
-SE New Game UI remains a candidate. Opt in with `se_new_game_ui:true` in the
+The tested SE route uses a cold portable MO2 instance and a disposable
+profile. If Root Builder is present, the explicit `root_builder_passive`
+policy (`se-passive-5.1.1`) requires exact plugin, executable and settings
+checks. This route does not deploy root mods. Keep VR controls out of SE.
+The SE New Game UI requires the corresponding DevBench menu provider.
+Opt in with `se_new_game_ui:true` in the
 platform configuration. An explicit scenario `startMode:"new-game"` can omit
 `cell` and use the actual starting world. Earlier cell-only scenarios can keep
 their declaration with the same platform opt-in. A pinned save requires the

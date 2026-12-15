@@ -15,10 +15,22 @@ The optional semi-test pack adds human handoff, text and voice to the same
 executor. The features available in a particular scenario depend on its Skyrim
 runtime, input route and native providers.
 
+## What has been tested
+
+The 7dc53d8 automatic runs used Skyrim SE 1.7.104.0 with SKSE64 2.3.1
+and Skyrim VR 1.4.15 with SKSEVR 2.0.12. Both exercised isolated startup,
+movement, pickup, save/load, exit and restoration. SE also exercised aim,
+inventory, equipment and combat. VR used virtual controllers and tested
+HIGGS grip and release. The VR run did not exercise inventory, equipment,
+weapon draw, combat or a physical headset. Separate interactive runs
+verified agent replies, pausing automatic input and saving original PNGs.
+Returning control by a real player and audible replies remain unconfirmed.
+
 ## Install and configure
 
 Install Windows Python 3.11+, your edition of Skyrim and SKSE, Mod Organizer 2,
-MO2 API Bridge and a matching DevBench 1.39.0+ build. MO2 API Bridge must support
+MO2 API Bridge, the edition-specific Address Library and a matching
+DevBench 1.39.0+ build. MO2 API Bridge must support
 guarded launch and operation readback. VR also needs SteamVR and the configured
 input backend. Install additional observers or mods only when the scenario needs
 them. See the distribution's `dependencies.json`, [the DevBench guide](devbench-139.md),

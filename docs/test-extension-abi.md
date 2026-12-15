@@ -74,7 +74,12 @@ Copy the manifest to the external operator inputs, resolve its absolute path,
 and hash the exact copied bytes. For example, in PowerShell:
 
 ```powershell
-$extensionManifest = (Resolve-Path -LiteralPath 'D:/Skyrim VR Modding/Builds/test-extension-example/test-extension-load-order.manifest.json').Path
+# Run from the extracted portable directory.
+$inputs = Join-Path $env:LOCALAPPDATA 'Skyrim Autotest/example-inputs'
+New-Item -ItemType Directory -Path $inputs -Force | Out-Null
+$manifest = 'test-extension-load-order.manifest.json'
+$extensionManifest = Join-Path $inputs $manifest
+[IO.File]::Copy((Resolve-Path "skyrim_autotest/examples/$manifest").Path, $extensionManifest, $false)
 (Get-FileHash -LiteralPath $extensionManifest -Algorithm SHA256).Hash.ToLowerInvariant()
 ```
 

@@ -11,15 +11,39 @@
       "id": "msvc",
       "source": "https://visualstudio.microsoft.com/downloads/",
       "component": "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-      "requiredFor": "driver rebuild"
+      "requiredFor": "native plugin or driver rebuilds"
+    },
+    {
+      "id": "skyrim-se",
+      "editions": ["se"],
+      "observedVersion": "1.7.104.0",
+      "source": "https://store.steampowered.com/app/489830/Skyrim_Special_Edition/"
+    },
+    {
+      "id": "skse64",
+      "editions": ["se"],
+      "observedVersion": "2.3.1",
+      "source": "https://www.nexusmods.com/skyrimspecialedition/mods/30379?file_id=795992&tab=files"
+    },
+    {
+      "id": "address-library",
+      "editions": ["se"],
+      "source": "https://www.nexusmods.com/skyrimspecialedition/mods/32444?file_id=795954&tab=files"
+    },
+    {
+      "id": "vr-address-library",
+      "editions": ["vr"],
+      "source": "https://www.nexusmods.com/skyrimspecialedition/mods/58101"
     },
     {
       "id": "skyrim-vr",
+      "editions": ["vr"],
       "observedVersion": "1.4.15.0",
       "source": "https://store.steampowered.com/app/611670/Skyrim_VR/"
     },
     {
       "id": "sksevr",
+      "editions": ["vr"],
       "observedVersion": "2.0.12",
       "source": "https://skse.silverlock.org/"
     },
@@ -32,12 +56,13 @@
     },
     {
       "id": "root-builder",
+      "requiredFor": "profiles with Root Builder installed",
       "observedVersion": "5.1.1",
       "source": "https://www.nexusmods.com/skyrimspecialedition/mods/31720",
       "sha256": null,
       "auditedInstalledTreeSha256": "b1c2ae18837b625016a125d7e8897d6f7b73016bef6d64ddd398c7643b898e9f",
       "treeHashRecipe": "skyrim_autotest.root_builder.plugin_fingerprint(installed plugins/rootbuilder directory); excludes generated __pycache__ and .pyc; this is an installed-tree identity, not an archive hash",
-      "supportedMode": "Explicit cold-owned VR copy-5.1.1 only; see docs/root-builder.md; source/offline tested, new live qualification required"
+      "supportedMode": "Explicit cold-owned VR copy-5.1.1 or portable SE se-passive-5.1.1. See docs/configuration.md."
     },
     {
       "id": "mo2-api-bridge",
@@ -49,6 +74,7 @@
     },
     {
       "id": "steamvr",
+      "editions": ["vr"],
       "source": "https://store.steampowered.com/app/250820/SteamVR/",
       "observedVersion": null,
       "note": "Discover actual installed runtime from openvrpaths.vrpath; record per-run hashes."
@@ -173,12 +199,13 @@
       "note": "Development workspace/helper only. Does not launch Skyrim and is not required by this stdlib executor; do not auto-install AI hooks."
     }
   ],
-  "fixtureDependencies": "VRIK/HIGGS and dependencies of each subject are separately pinned by the test configuration. Supply an authorized hash-pinned ESS/SKSE pair; no private fixture/save distributed.",
+  "fixtureDependencies": "VRIK/HIGGS and dependencies of each subject are separately pinned by the test configuration. For save-based startup supply an authorized hash-pinned ESS/SKSE pair; no private fixture/save distributed.",
   "targets": {
     "vr": {
       "gameVersion": "1.4.15",
       "skseVersion": "2.0.12",
-      "physicalDriverRequired": true
+      "physicalDriverRequired": true,
+      "liveQualification": "7dc53d8 virtual OpenVR file route only (20261216-021049-c3ffb9)"
     },
     "se": {
       "gameVersionObserved": "1.7.104.0",
@@ -187,9 +214,9 @@
       "skseSource": "https://www.nexusmods.com/skyrimspecialedition/mods/30379?file_id=795992&tab=files",
       "addressLibraryVersion": "13",
       "addressLibrarySource": "https://www.nexusmods.com/skyrimspecialedition/mods/32444?file_id=795954&tab=files",
-      "acquisitionStatus": "Matching SKSE/Address Library not yet acquired in inspected SE installation",
+      "acquisitionStatus": "SKSE64 loaded and Address Library required in the tested profile. Match the installed runtime.",
       "physicalDriverRequired": false,
-      "liveQualification": "pending"
+      "liveQualification": "7dc53d8 keyboard and mouse (20261216-020819-42ddea)"
     }
   },
   "devbenchCurrentCompatibilityCandidate": {
