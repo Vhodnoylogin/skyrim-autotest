@@ -68,6 +68,15 @@ def _frame(backend):
     return int(value)
 
 
+def sample_touch(backend, expiry, tick):
+    """Diagnostic only. A fresh highlight after neutral is still mandatory."""
+    start = tick()
+    frame = _frame(backend)
+    end = tick()
+    return {'frame': frame, 'startTickMs': start, 'endTickMs': end,
+            'withinLease': start <= end < expiry}
+
+
 def _require_continuity(events):
     for event in events.read():
         if event['topic'] == 'scene.cellLoaded' or lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'):

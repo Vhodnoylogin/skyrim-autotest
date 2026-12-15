@@ -230,6 +230,24 @@ class VrButtonTests(unittest.TestCase):
         self.assertEqual((ctrl['pressed'], ctrl['touched'], ctrl['axes'][0]), (0, 1 << 32, [1, 0]))
         self.assert_one_touch_and_neutral_release()
 
+    def test_transient_highlight_during_touch_cannot_confirm_selection(self):
+        args = self.tween_fixture(vr_tween.TOUCH)
+        args['request']['holdSeconds'] = .5
+        self.gfx = lambda: {'ok': True, 'truncated': False, 'value': 4 if self.driver_sequence == 2 else 1}
+        with self.assertRaises(TimeoutError):
+            self.dispatch(args)
+        self.assert_one_touch_and_neutral_release()
+        samples = [c.kwargs['sample'] for c in self.session.log.call_args_list
+                   if c.args and c.args[0] == 'vive-tween-touch-sample']
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(samples[0]['frame'], 4)
+        self.assertTrue(samples[0]['withinLease'])
+
+    def test_touch_response_at_expiry_is_not_a_held_sample(self):
+        with patch.object(vr_tween, '_frame', return_value=4):
+            sample = vr_tween.sample_touch(None, 400, iter([300, 400]).__next__)
+        self.assertFalse(sample['withinLease'])
+
     def test_tween_previous_highlight_refuses_second_touch(self):
         args = self.tween_fixture(vr_tween.TOUCH, before=4)
         with self.assertRaisesRegex(ValueError, 'already highlighted'):

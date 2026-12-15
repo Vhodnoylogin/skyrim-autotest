@@ -208,13 +208,19 @@ def perform(backend, request):
         if state.get('hardwareFrame', {}).get('_command') != frame['_command']:
             raise ValueError('Neutral OpenVR command changed before the Vive button input')
 
+        touch_sample = None
         with controller.scope():
             issued = controller.publish(pulse, hold)
             expiry = issued['initialPublication']['expiresTickMs']
             held = Backend(session, min(active.end, time.monotonic() + (expiry - hardware.tick_ms()) / 1000))
             pressed = _edge(held, pulse, neutral, frame, hand, frame['originCode'], identities)
+            if tween_touch and expiry - hardware.tick_ms() >= 200:
+                touch_sample = vr_tween.sample_touch(held, expiry, hardware.tick_ms)
             time.sleep(max(0, min(active.remaining(), (expiry - hardware.tick_ms()) / 1000)))
         released = _edge(backend, frame, pressed, pulse, hand, frame['originCode'], identities)
+        if tween_touch:
+            session.log('vive-tween-touch-sample', action=request['action'], hand=hand,
+                        sample=touch_sample, expiresTickMs=expiry)
         _same_world(backend, baseline)
         result = {
             'driver': {'baseline': neutral_driver, 'press': issued, 'release': controller.release_receipt},
