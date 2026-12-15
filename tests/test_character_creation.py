@@ -68,6 +68,40 @@ class CharacterTests(unittest.TestCase):
     def test_actual_ok_cancel_confirmation_uses_exact_live_labels(self):
         session=CharacterSession(stock_confirmation=True); self.invoke(session)
         self.assertTrue(session.state['characterCreationCompleted'])
+    def test_russian_legacy_settings_require_one_exact_encoding(self):
+        def legacy(value):
+            return value.encode('utf8').decode('cp1251')
+        body = 'Закончить и выбрать имя персонажа?'
+        modal = dict(bodyText=body, buttons=['OK', 'Отмена'], cancelIndex=-1)
+        settings = dict(sRSMConfirm=legacy(body), sOK='OK', sCancel=legacy('Отмена'))
+        matches = bootstrap._character_confirmation
+        self.assertTrue(matches(settings, modal))
+        self.assertTrue(matches(dict(sRSMConfirm=body, sOK='OK', sCancel='Отмена'), modal))
+        for change in (dict(cancelIndex=-1.0), dict(cancelIndex=True), dict(buttons=['Отмена', 'OK']),
+                       dict(buttons=['OK', legacy('Отмена')]), dict(bodyText=legacy(body)),
+                       dict(bodyText=body + ' '), dict(bodyText='Загрузить?'), dict(buttons=[])):
+            with self.subTest(change=change):
+                self.assertFalse(matches(settings, dict(modal, **change)))
+        self.assertFalse(matches(dict(sRSMConfirm=body, sYes='Да', sNo='Нет'),
+                                 dict(bodyText=body, buttons=['Да', 'Нет'], cancelIndex=True)))
+        self.assertFalse(matches(dict(sRSMConfirm=body, sOK='OK', sCancel='OK'),
+                                 dict(modal, buttons=['OK', 'OK'])))
+
+    def test_changed_second_read_does_not_send_answer(self):
+        session = CharacterSession()
+        original, reads = session.tool, []
+        def intercept(tool, args):
+            result = original(tool, args)
+            if tool == 'menu' and args.get('action') == 'describe':
+                reads.append(result)
+                if len(reads) == 2:
+                    result['bodyText'] = 'Different choice'
+            return result
+        session.tool = intercept
+        with self.assertRaisesRegex(AssertionError, 'changed before answer'):
+            self.invoke(session)
+        self.assertFalse(any(a['action']=='accept' for t,a in session.calls if t=='menu'))
+
     def test_hidden_vr_keyboard_uses_identified_frontend_once_after_confirmation(self):
         session=CharacterSession(stock_confirmation=True,hidden=True); self.invoke(session)
         self.assertTrue(session.state['characterCreationCompleted'])

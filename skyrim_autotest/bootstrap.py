@@ -232,6 +232,31 @@ def new_game_transition(closed, loading, loaded, scene):
                and event.get('data', {}).get('cell') == current for event in loaded)
 
 
+def _character_confirmation(settings, modal):
+    """Match the entire stock prompt in a single transport encoding."""
+    index, buttons = modal.get('cancelIndex'), modal.get('buttons')
+    if type(index) is not int or not isinstance(buttons, list) or len(buttons) != 2:
+        return False
+    labels = {1: ('sYes', 'sNo'), -1: ('sOK', 'sCancel')}.get(index)
+    if labels is None:
+        return False
+    shown = (modal.get('bodyText'), *buttons)
+    for prompt in ('sRSMConfirm', 'sRSMFinishedWarning'):
+        expected = tuple(settings.get(key) for key in (prompt, *labels))
+        if not all(isinstance(s, str) and s and '\ufffd' not in s for s in expected) or expected[1] == expected[2]:
+            continue
+        if shown == expected:
+            return True
+        # SE can expose UTF-8 settings through a Windows-1251 Papyrus string.
+        # Both codecs are strict. Never repair individual fields or discard bytes.
+        try:
+            if shown == tuple(s.encode('cp1251').decode('utf-8') for s in expected):
+                return True
+        except UnicodeError:
+            continue
+    return False
+
+
 def complete_character_creation(session):
     """Finish the identified character menu, preserving its current appearance."""
     from .api_contract import validate_description
@@ -284,15 +309,8 @@ def complete_character_creation(session):
         if menus.get('messageBoxOpen'):
             modal = session.tool('menu', {'action': 'describe'})
             session.log('character-creation-confirmation', result=modal)
-            candidates = [settings[key] for key in ('sRSMConfirm', 'sRSMFinishedWarning')
-                          if isinstance(settings[key], str) and settings[key]]
-            cancel = modal.get('cancelIndex')
-            known_buttons = ((settings['sYes'], settings['sNo'], 1),
-                             (settings['sOK'], settings['sCancel'], -1))
-            matched_buttons = any(all(isinstance(x, str) and x for x in (yes, no))
-                                  and modal.get('buttons') == [yes, no] and cancel == index
-                                  for yes, no, index in known_buttons)
-            if modal.get('bodyText') not in candidates or not matched_buttons:
+            if (menus['messageBoxOpen'] is not True or menu not in menus.get('openMenus', [])
+                    or not _character_confirmation(settings, modal)):
                 raise AssertionError('Unclassified character confirmation; no answer sent')
             fresh = session.tool('menu', {'action': 'describe'})
             if fresh != modal:
