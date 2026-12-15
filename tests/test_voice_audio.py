@@ -1,4 +1,6 @@
 from array import array
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -256,6 +258,37 @@ class VoiceAudioTests(unittest.TestCase):
         capture_mock.assert_not_called()
         self.assertEqual(lock.read_text(), '{"pid":1234}')
         self.assertFalse((self.root / 'unused').exists())
+
+    def test_replay_distinguishes_silence_incomplete_wake_and_accepted(self):
+        cfg = self.root / 'asr.json'
+        cfg.write_text(json.dumps({'cli': str(cfg), 'model': str(cfg)}), encoding='utf8')
+
+        def recognize(command, **kwargs):
+            target = Path(command[command.index('-of') + 1]).with_suffix('.asr.json')
+            target.write_text(json.dumps({'transcription': [{'text': 'Check location'}]}), encoding='utf8')
+            return subprocess.CompletedProcess(command, 0)
+
+        for name, blocks, wake, endpoints, rejected, count in (
+            ('silent', pcm() * 15, 'check', {}, {}, 0),
+            ('cut', pcm(500) * 5, 'check', {'capture_interrupted': 1}, {}, 0),
+            ('closed', pcm(500) * 5 + pcm() * 15, 'other', {'pause': 1}, {'wake_required': 1}, 0),
+            ('open', pcm(500) * 5 + pcm() * 15, 'check', {'pause': 1}, {}, 1),
+        ):
+            with self.subTest(name=name):
+                wav = self.root / (name + '.wav')
+                with wave.open(str(wav), 'wb') as stream:
+                    stream.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
+                    stream.writeframes(blocks)
+                output = io.StringIO()
+                with patch('skyrim_autotest.voice_listener.subprocess.run', side_effect=recognize), redirect_stdout(output):
+                    code = main(['--asr-config', str(cfg), '--session', str(self.root / name),
+                                 '--replay-wav', str(wav), '--wake', wake, '--pause', '0.5'])
+                self.assertEqual(code, 0, output.getvalue())
+                result = json.loads(output.getvalue())
+                self.assertEqual((result['audioEndpoints'], result['rejections'], result['records']),
+                                 (endpoints, rejected, count))
+                self.assertFalse(result['liveQualified'])
+                self.assertNotIn('Check location', output.getvalue())
 
     def test_no_resample_in_replay(self):
         file = self.root / 'wrong.wav'

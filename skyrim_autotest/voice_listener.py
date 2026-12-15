@@ -51,6 +51,8 @@ class Session:
         self.mutex = threading.Lock()
         self.pending = queue.Queue(maximum_pending)
         self.seq = 0
+        self.audio_counts = {}
+        self.rejections = {}
         self.until = self.woke = 0
         self.error = None
         self.worker = threading.Thread(target=self._worker, daemon=True)
@@ -124,6 +126,8 @@ class Session:
                 stream.flush()
                 os.fsync(stream.fileno())
         if event['event'] == 'audio.final':
+            reason = event['endpointReason']
+            self.audio_counts[reason] = self.audio_counts.get(reason, 0) + 1
             # Metadata is durable before admission; full spool never silently drops.
             atomic(self.folder / (event['utteranceId'] + '.audio.json'), event)
             if event['audioComplete']:
@@ -178,9 +182,20 @@ class Session:
                 if self.control_deadline is not None and now >= self.control_deadline:
                     self.control_deadline = None
             controlled = self.control_deadline is not None and now < self.control_deadline
-            accepted = (self.error is None and bool(text) and not re.fullmatch(r'[\s\[(].*[\])\s]', text)
-                        and fresh and (not self.wake or controlled
-                            or now < self.until and now - self.woke < self.conversation))
+            rejection = None
+            if self.error is not None:
+                rejection = 'listener_error'
+            elif not text:
+                rejection = 'empty_transcript'
+            elif re.fullmatch(r'[\s\[(].*[\])\s]', text):
+                rejection = 'non_speech'
+            elif not fresh:
+                rejection = 'before_control'
+            elif self.wake and not controlled and not (now < self.until and now - self.woke < self.conversation):
+                rejection = 'wake_required'
+            accepted = rejection is None
+            if rejection:
+                self.rejections[rejection] = self.rejections.get(rejection, 0) + 1
             if accepted and not controlled:
                 self.until = now + self.window
             ended = time.time()
@@ -320,7 +335,8 @@ def main(argv=None):
             if session.error:
                 raise ValueError(session.error)
             print(json.dumps({'status': 'replayed', 'heard': str(session.heard),
-                              'records': len(records(session.heard)), 'liveQualified': False}))
+                              'records': len(records(session.heard)), 'liveQualified': False,
+                              'audioEndpoints': session.audio_counts, 'rejections': session.rejections}))
         if args.replay_wav:
             run()
         else:

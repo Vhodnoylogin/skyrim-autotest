@@ -48,7 +48,7 @@ MCP client when no listener is needed.
 
 1. Submit text to the agent input session with `kind` set to `text`, the
    configured text source and a durable, unique `sourceEventId`. For speech,
-   start [ASRBridge](voice-v2.md) with the exact input session and configured
+   start [ASRBridge](#asr-input-from-the-run-directory) with the exact input session and configured
    voice source. It forwards final utterances while the agent is busy. Keep
    transcripts, audio and the channel database in private external storage.
    Once the owned input route closes or expires, it refuses new events.
@@ -104,6 +104,57 @@ intent and receipt. An uncertain output requires review. Repeating
 receive for an already delivered reply returns its receipt reference.
 The receipt records a flushed terminal write. Confirm that the player
 read the reply during an operator test.
+
+### Check voice input without starting Skyrim
+
+Use the portable directory with the semi-test component or a Python environment
+with the wheel installed. Supply a local whisper.cpp CLI with JSON output
+support and a matching model. Create a private UTF-8 file outside the install
+and any Git checkout, for example `C:/Autotest/voice/asr.json`.
+
+```json
+{"cli":"C:/Whisper/whisper-cli.exe","model":"C:/Whisper/ggml-small.bin","language":"en"}
+```
+
+Use a PCM16 mono 16000 Hz WAV with the phrase "Check location" followed by
+two seconds of silence. Use a new session directory for each replay.
+
+```powershell
+python -X utf8 -m skyrim_autotest.voice_listener --asr-config C:/Autotest/voice/asr.json --session C:/Autotest/voice/replay-01 --replay-wav C:/Autotest/voice/check.wav --wake check
+```
+
+Expect one accepted record in `heard.jsonl`, one `pause` in `audioEndpoints`
+and empty `rejections`. Check the actual transcript. A successful replay
+with zero records means no command was accepted.
+
+| Result | What to check |
+| --- | --- |
+| Empty endpoints | No speech crossed the configured threshold. |
+| `capture_interrupted` | Recording ended before the pause. Include more trailing silence (default pause 1.6 seconds). |
+| `utterance_limit` | Split the recording into shorter phrases with pauses. |
+| `wake_required` | Check recognition of your wake word and the conversation window. |
+| `empty_transcript` or `non_speech` | Review the audio, language and transcription. |
+| `before_control` | The audio predates the current control period. Give a fresh command. |
+
+Replay does not open a microphone or send the transcript to the game.
+Keep audio and logs private. Never forward a replay directory to a live game.
+
+### Live microphone input
+
+With permission, list device names first. The first command below only lists
+inputs. The second records audio and transcripts until you stop it with Ctrl+C.
+Choose one unique device name fragment. Use the same shared lock path for all
+listeners on this PC and a fresh session directory. Never bypass a busy lock.
+
+```powershell
+python -X utf8 -m skyrim_autotest.microphone_probe
+python -X utf8 -m skyrim_autotest.voice_listener --asr-config C:/Autotest/voice/asr.json --session C:/Autotest/voice/live-01 --device "Your microphone" --listen-lock C:/Autotest/voice/listen.lock --wake check
+```
+
+The wake word opens a conversation window. Later utterances can be accepted
+without repeating it. Use the live session's `heard.jsonl` below. Keep the
+listener health port disabled unless needed. It is separate from the agent
+channel and MO2 Bridge. Stop recording when the supervised test ends.
 
 ### ASR input from the run directory
 
