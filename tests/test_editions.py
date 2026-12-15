@@ -355,6 +355,28 @@ class EditionTests(unittest.TestCase):
         manifest = runner.read_json(directory / 'evidence/manifest.json')
         self.assertFalse(any(p.get('kind') == 'steamvr-log' for p in manifest))
 
+    def test_dual_install_templates_isolate_runtime_and_select_actual_bridge(self):
+        with patch.dict('os.environ', {'LOCALAPPDATA': str(self.root)}):
+            for edition, extra, port in [('se', [], 8930), ('vr', ['--bridge-port', '8931'], 8931)]:
+                directory = self.root / edition
+                args = ['init', '--edition', edition, '--directory', str(directory)]
+                self.assertEqual(cli.main(args + extra), 0)
+                path = directory / 'config.json'
+                settings = json.loads(path.read_bytes())
+                self.assertEqual(Path(settings['runtime']), self.root / 'Skyrim Autotest' / edition)
+                self.assertEqual(settings['bridge_port'], port)
+                self.assertEqual(cli.main(args + ['--bridge-port', '9000']), 2)
+                self.assertEqual(json.loads(path.read_bytes()), settings)
+
+    def test_invalid_bridge_override_never_writes_template(self):
+        directory = self.root / 'invalid'
+        for port in ['0', '65536']:
+            self.assertEqual(cli.main(['init', '--directory', str(directory), '--bridge-port', port]), 2)
+            self.assertFalse(directory.exists())
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.main(['init', '--spec', 'external.json', '--bridge-port', '8931']), 2)
+        self.assertIn('setup specification', output.getvalue())
+
     def test_se_init_does_not_supply_vr_probe_examples(self):
         dest = self.root / 'init'
         self.assertEqual(cli.main(['init', '--edition', 'se', '--directory', str(dest)]), 0)

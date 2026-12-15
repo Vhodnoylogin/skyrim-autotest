@@ -179,10 +179,13 @@ def main(argv=None):
         if args.command == "init":
             sub = argparse.ArgumentParser(prog="skyrim-autotest init")
             sub.add_argument("--directory", type=Path)
+            sub.add_argument("--bridge-port", type=int, help="MO2 API Bridge port for the new template (1-65535)")
             sub.add_argument("--spec", type=Path, help='Deploy filled external configuration from a pinned setup specification')
             sub.add_argument("--edition", choices=['vr', 'se'])
             options = sub.parse_args(rest)
             if options.spec:
+                if options.bridge_port is not None:
+                    raise ConfigurationError('Set bridge_port in the setup specification instead')
                 if options.directory:
                     raise ConfigurationError('Choose either --spec or the legacy --directory template')
                 from .setup import main as setup_main
@@ -191,10 +194,15 @@ def main(argv=None):
                 raise ConfigurationError('init requires --spec or --directory')
             options.edition = options.edition or component_selection.default_edition()
             component_selection.require(options.edition)
+            settings = template(options.edition)
+            if options.bridge_port is not None:
+                if not 1 <= options.bridge_port <= 65535:
+                    raise ConfigurationError('--bridge-port must be in [1, 65535]')
+                settings['bridge_port'] = options.bridge_port
             directory = options.directory.resolve()
             directory.mkdir(parents=True, exist_ok=True)
             with (directory / "config.json").open("x", encoding="utf-8") as stream:
-                json.dump(template(options.edition), stream, indent=2)
+                json.dump(settings, stream, indent=2)
             from importlib.resources import files
             examples = files("skyrim_autotest").joinpath("examples")
             for file in examples.iterdir():
@@ -202,7 +210,7 @@ def main(argv=None):
                     continue
                 with (directory / file.name).open("xb") as stream:
                     stream.write(file.read_bytes())
-            instruction = "Replace the local paths. Supply a hash-pinned save fixture when the scenario requires one."
+            instruction = "Replace the local paths and confirm the MO2 API Bridge port. Supply a hash-pinned save fixture when the scenario requires one."
             if options.edition == 'vr':
                 instruction += " Generate the SteamVR configuration fragment with prepare-vr."
             print(json.dumps({"configuration": str(directory / "config.json"), "instruction": instruction}))

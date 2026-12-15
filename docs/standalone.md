@@ -37,8 +37,16 @@ Generate an external configuration for each installed edition.
 ```powershell
 $tool = 'C:/Tools/SkyrimAutotest/run.py'
 python $tool init --edition se --directory C:/Autotest/se
-python $tool init --edition vr --directory C:/Autotest/vr
+python $tool init --edition vr --directory C:/Autotest/vr --bridge-port 8931
 ```
+
+The example assumes SE listens on 8930 and VR on 8931. Use the actual port
+of the matching MO2 API Bridge. For a single installation using the Bridge
+default, omit `--bridge-port` (8930). This flag only writes the Autotest
+configuration. It never changes MO2. New templates keep session files in
+`%LOCALAPPDATA%/Skyrim Autotest/se` or `.../vr`. Existing configurations
+keep their paths. Finish any pending recovery with the original configuration
+before moving a runtime.
 
 Fill in the local paths in `config.json`. Register the matching SKSE loader in
 MO2. Give each edition its own runtime directory and MO2 Bridge port. Select
