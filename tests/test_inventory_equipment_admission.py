@@ -31,7 +31,7 @@ class InventoryEquipmentAdmissionTests(unittest.TestCase):
             'type': 'object', 'properties': {'action': {'type': 'string', 'enum': ['capabilities', 'tapUi']}}}}
         self.health = {'ok': True, 'pid': GAME['pid'], 'port': PORT, 'exe': 'SkyrimSE.exe', 'vr': False}
 
-    def qualify(self, steps, *, tools=None, response=None, movie_sample=False):
+    def qualify(self, steps, *, post_steps=(), tools=None, response=None, movie_sample=False):
         if tools is None:
             tools = [self.readback, self.input]
         if response is None:
@@ -39,7 +39,7 @@ class InventoryEquipmentAdmissionTests(unittest.TestCase):
         with (patch('skyrim_autotest.fixture_actors.native.alive', return_value=True),
               patch('skyrim_autotest.platform.Backend.guard_world') as world,
               patch('skyrim_autotest.runner.request', side_effect=response) as transport):
-            qualify_inventory_equipment(self.session, {'steps': steps})
+            qualify_inventory_equipment(self.session, {'steps': steps, 'postSteps': post_steps})
         if not movie_sample:
             self.session.tool.assert_not_called()
         return transport, world
@@ -47,13 +47,83 @@ class InventoryEquipmentAdmissionTests(unittest.TestCase):
     def test_old_scenarios_do_not_contact_the_registry_or_create_admission_evidence(self):
         transport, world = self.qualify([
             platform_step('input.perform', domain='se-gameplay', action='equip', mechanism='papyrus-native'),
-            platform_step('menu.read', menu='InventoryMenu', inventorySelection=True),
+            platform_step('menu.read', menu='InventoryMenu'),
+            platform_step('input.perform', domain='se-gameplay', action='inventory-open'),
             platform_step('input.perform', domain='unrelated', action='inventory-equip-selected'),
         ])
         transport.assert_not_called()
         world.assert_not_called()
         self.session.phase.assert_not_called()
         self.session.save.assert_not_called()
+        self.assertNotIn('inventoryEquipmentCapability', self.session.state)
+
+    def test_selection_only_requires_inventory_registry_without_input(self):
+        step = platform_step('menu.read', menu='InventoryMenu', inventorySelection=True)
+        with self.assertRaisesRegex(Blocked, 'tool-not-registered'):
+            self.qualify([step], tools=[])
+        self.assertEqual(self.session.state['inventoryEquipmentCapability']['tool'], 'inventory_menu')
+        selection = dict(self.readback, inputSchema={'type': 'object', 'properties': {}})
+        self.qualify([step], tools=[selection])
+        receipt = self.session.state['inventoryEquipmentCapability']
+        self.assertEqual(receipt['requested'], ['inventory-selection-read'])
+        self.assertEqual(set(receipt['tools']), {'inventory_menu'})
+
+    def test_post_steps_require_declared_count_and_navigation_fields(self):
+        step = platform_step('menu.read', menu='InventoryMenu', inventorySelection=True,
+                             itemFormId='0x0001397E', navigation=True)
+        with self.assertRaisesRegex(Blocked, 'navigation'):
+            self.qualify([], post_steps=[step], tools=[self.readback])
+        props = self.readback['inputSchema']['properties']
+        props['navigation'] = {'type': 'boolean', 'enum': [False]}
+        with self.assertRaisesRegex(Blocked, 'navigation'):
+            self.qualify([], post_steps=[step], tools=[self.readback])
+        props['navigation']['enum'].append(True)
+        item_id = props.pop('itemFormId')
+        with self.assertRaisesRegex(Blocked, 'itemFormId'):
+            self.qualify([], post_steps=[step], tools=[self.readback])
+        props['itemFormId'] = item_id
+        self.qualify([], post_steps=[step], tools=[self.readback])
+
+    def test_required_field_must_be_sent_by_every_read(self):
+        self.readback['inputSchema']['required'] = ['itemFormId']
+        selection = platform_step('menu.read', menu='InventoryMenu', inventorySelection=True)
+        count = platform_step('menu.read', menu='InventoryMenu', inventorySelection=True,
+                              itemFormId='0x0001397E')
+        self.qualify([count], tools=[self.readback])
+        with self.assertRaisesRegex(Blocked, 'required'):
+            self.qualify([count], post_steps=[selection], tools=[self.readback])
+
+    def test_native_inventory_actions_require_tap_ui_without_equipment_for_open_or_consume(self):
+        open_step = platform_step('input.perform', domain='se-gameplay', action='inventory-open',
+                                  nativeUi=True, actionId='open')
+        consume_step = platform_step('input.perform', domain='se-gameplay', action='inventory-consume-selected',
+                                     itemFormId='0x00064B2E', actionId='consume')
+        del self.readback['inputSchema']['properties']['equipment']
+        with self.assertRaisesRegex(Blocked, 'input: tool-not-registered'):
+            self.qualify([open_step], post_steps=[consume_step], tools=[self.readback])
+        self.qualify([open_step], post_steps=[consume_step])
+        receipt = self.session.state['inventoryEquipmentCapability']
+        self.assertEqual(receipt['requested'], ['inventory-consume-selected', 'inventory-open'])
+        self.assertEqual(receipt['tools']['input']['action'], 'tapUi')
+        consume_step['args']['request']['skyUi'] = True
+        with self.assertRaisesRegex(Blocked, 'navigation'):
+            self.qualify([consume_step])
+
+    def test_native_navigation_requires_navigation_field(self):
+        navigate = platform_step('input.perform', domain='se-gameplay', action='inventory-navigate-skyui',
+                                 itemFormId='0x0001397E', actionId='navigate')
+        with self.assertRaisesRegex(Blocked, 'navigation'):
+            self.qualify([navigate])
+        self.readback['inputSchema']['properties']['navigation'] = {'type': 'boolean'}
+        self.qualify([navigate])
+
+    def test_vr_selection_does_not_use_the_se_admission(self):
+        self.session.state['configuration']['game_edition'] = 'vr'
+        transport, world = self.qualify([
+            platform_step('menu.read', menu='InventoryMenu', inventorySelection=True),
+        ])
+        transport.assert_not_called()
+        world.assert_not_called()
         self.assertNotIn('inventoryEquipmentCapability', self.session.state)
 
     def test_read_only_request_does_not_require_input_or_inventory_descriptor_version(self):

@@ -1,7 +1,8 @@
 """Local Skyrim launch board."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -16,13 +17,23 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS notices (
     CHECK (edition IN ('se', 'vr'))
 )"""
 
+
+class LaunchQueued(ValueError):
+    def __init__(self, position):
+        self.position = position
+        super().__init__(f'Launch request is queued at position {position}. Wait for your turn.')
+
+
 def admission_status(ahead):
     return 'ready' if ahead == 0 else 'queued'
 
-def _connect(path):
+def _connect(path, *, create=True):
     path = Path(path).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path, timeout=10)
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(path, timeout=10)
+    else:
+        connection = sqlite3.connect(path.resolve().as_uri() + '?mode=rw', uri=True, timeout=10)
     connection.row_factory = sqlite3.Row
     try:
         with connection:
@@ -34,7 +45,7 @@ def _connect(path):
             existing_object = connection.execute(
                 "SELECT 1 FROM sqlite_schema LIMIT 1"
             ).fetchone()
-            if application_id or version or existing_object is not None:
+            if not create or application_id or version or existing_object is not None:
                 raise ValueError('Invalid Autotest board file')
             connection.execute(SCHEMA)
             connection.execute(f'PRAGMA application_id = {APPLICATION_ID}')
@@ -43,6 +54,20 @@ def _connect(path):
     except (ValueError, sqlite3.Error):
         connection.close()
         raise
+
+@contextmanager
+def exclusive_session():
+    if os.name != 'nt':
+        yield
+        return
+    from .native import Busy, SessionMutex
+
+    try:
+        with SessionMutex():
+            yield
+    except Busy as error:
+        raise ValueError('The Skyrim test session is busy. Wait for restoration before changing the queue.') from error
+
 
 def _snapshot(connection):
     rows = connection.execute(
@@ -64,7 +89,8 @@ def operate(database, action, *, id=None, requester=None, build=None, edition=No
             raise ValueError('Invalid requester or build')
     if action == 'post' and edition not in ('se', 'vr'):
         raise ValueError('The game edition must be se or vr')
-    with closing(_connect(database)) as connection, connection:
+    guard = exclusive_session() if action == 'close' else nullcontext()
+    with guard, closing(_connect(database, create=action != 'close')) as connection, connection:
         if action == 'list':
             return {'schemaVersion': 1, 'notices': _snapshot(connection)}
         connection.execute('BEGIN IMMEDIATE')
@@ -90,6 +116,19 @@ def operate(database, action, *, id=None, requester=None, build=None, edition=No
         else:
             result = next(row for row in _snapshot(connection) if row['id'] == id)
         return {'schemaVersion': 1, 'request': result}
+
+def require_turn(database, id, requester, edition):
+    try:
+        with closing(_connect(database, create=False)) as connection:
+            notice = next((row for row in _snapshot(connection) if row['id'] == id), None)
+    except (OSError, sqlite3.Error) as error:
+        raise ValueError('Cannot read the specified launch board: ' + str(error)) from error
+    if notice is None or notice['requester'] != requester or notice['edition'] != edition:
+        raise ValueError('No matching open launch request for this requester and edition')
+    if notice['status'] != 'ready':
+        raise LaunchQueued(notice['position'])
+    return notice
+
 
 def render(notices):
     if not notices:

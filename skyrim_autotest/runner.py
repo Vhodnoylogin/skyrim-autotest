@@ -1943,7 +1943,7 @@ class Session:
         (self.dir / 'report.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
         result = {k: self.state.get(k) for k in ('id', 'result', 'reason', 'restored', 'checks', 'restoreErrors', 'preflight', 'collectionComplete', 'collectionErrors','heartbeatHealth','guardianRecovery','interactiveSession','interactiveArtifacts','interactiveActorFixtures','ownerSceneHandoff','ownerSceneCaptures','gameProcessObservations','gameProcessObservationError','crashCapture','crashCaptureStopError','gameTermination','gracefulGameExit','forcedGameStop')}
         result.update((key, self.state[key]) for key in (
-            'scenarioResult', 'scenarioReason', 'devbenchStartup', 'devbenchStartupFailure',
+            'scenarioResult', 'scenarioReason', 'launchNotice', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
             'vrHardwareGameOpenVR', 'vrHardwarePickup',
             'inspectDependencyAdmission', 'inspectDependencyFailure', 'inventoryEquipmentCapability', 'executionStages', 'manualRecovery',
@@ -2287,12 +2287,12 @@ def guardian_command(directory, nonce=None):
 
 
 def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, driver_backend=None, input_backend=None,
-        *, input_pins=None):
+        *, input_pins=None, launch_notice=None):
     from .admission_receipts import Admission
     admission = Admission(P.snapshot(), profile, 'run', order)
     try:
         return _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend,
-                    input_pins)
+                    input_pins, launch_notice)
     except (Exception, KeyboardInterrupt) as error:
         directory = admission.registered_or_uncertain_directory()
         if directory is None:
@@ -2303,7 +2303,7 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
 
 
 def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend,
-         input_pins=None):
+         input_pins=None, launch_notice=None):
     from . import executor_sources, run_inputs
 
     package = Path(__file__).parent
@@ -2356,6 +2356,10 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     admission.stage = 'edition_and_backend'
     from .editions import input_route, target, validate_initial_world, validate_scenario
     selected = target(P.snapshot())
+    if launch_notice is not None:
+        from .dashboard import require_turn
+        admission.stage = 'launch_board'
+        require_turn(*launch_notice, selected['edition'])
     driver_backend, input_backend = input_route(P.snapshot(), driver_backend, input_backend)
     validate_scenario(P.snapshot(), scenario, driver_backend, input_backend)
     validate_initial_world(scenario)
@@ -2403,6 +2407,9 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     admission.stage = 'session_lock'
     with ExitStack() as stack:
         stack.enter_context(native.SessionMutex())
+        if launch_notice is not None:
+            admission.stage = 'launch_board'
+            admission.data['launchNotice'] = require_turn(*launch_notice, selected['edition'])
         admission.stage = 'command_endpoint'
         endpoint = stack.enter_context(managed_endpoint(P.value.get('interactive_session')))
         admission.stage = 'preflight'
@@ -2444,6 +2451,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             state['qualificationDriverArchiveSha256'] = DRIVER_ZIP_HASH
         state['driverBackend'] = driver_backend
         state['inputBackend'] = input_backend
+        if launch_notice is not None:
+            state['launchNotice'] = admission.data['launchNotice']
         if order:
             state['order'] = order
         session = Session(directory, state)
@@ -2607,6 +2616,9 @@ def main(argv=None):
             item.add_argument('--scenario', type=Path, required=True)
             item.add_argument('--json', action='store_true', help='Write the terminal JSON to stdout and progress to stderr')
             item.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
+            item.add_argument('--board-db', type=Path, help='Require an eligible request on this standalone launch board')
+            item.add_argument('--board-id', help='Existing launch request ID')
+            item.add_argument('--board-requester', help='Requester that posted the launch request')
             item.add_argument('--fault', choices=['after-setup', 'after-ready', 'while-held'])
             item.add_argument('--driver-backend', choices=['file', 'devkit', 'none', 'hardware'])
             item.add_argument('--input-backend', choices=['driver', 'devbench'], help='Compare injection with the same staged driver; default for legacy VR is the virtual file driver')
@@ -2629,12 +2641,17 @@ def main(argv=None):
             raise
         print(json.dumps(result, indent=2))
     elif args.command == 'run':
+        launch_notice = (args.board_db, args.board_id, args.board_requester)
+        if any(value is None for value in launch_notice):
+            if any(value is not None for value in launch_notice):
+                parser.error('--board-db, --board-id and --board-requester must be supplied together')
+            launch_notice = None
         from .run_inputs import validate
         input_pins = validate(read_json(args.expected_inputs)) if args.expected_inputs is not None else None
         progress = _progress_to_stderr.set(args.json)
         try:
             return run(args.profile, args.scenario, args.fault, args.restart_idle_mo2, driver_backend=args.driver_backend,
-                       input_backend=args.input_backend, input_pins=input_pins)
+                       input_backend=args.input_backend, input_pins=input_pins, launch_notice=launch_notice)
         finally:
             _progress_to_stderr.reset(progress)
     elif args.command == 'guardian':

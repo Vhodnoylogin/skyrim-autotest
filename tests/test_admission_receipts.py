@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import (cli, config, guardian_startup, qualification_inputs, qualification_modules,
+from skyrim_autotest import (cli, config, dashboard, guardian_startup, qualification_inputs, qualification_modules,
                              qualification_run, queue, run_inputs, runner)
 
 
@@ -44,6 +44,42 @@ class AdmissionTests(unittest.TestCase):
             self.assertEqual(cli.main(['--config', str(self.configuration), 'config-check',
                                        '--scenario', str(self.scenario)]), 0)
         return json.loads(stdout.getvalue())['runInputPins']
+
+    def test_launch_board_refuses_the_queued_edition_before_native_work(self):
+        board = self.root / 'board.sqlite3'
+        dashboard.operate(board, 'post', id='vr-first', requester='Other', build='v1', edition='vr')
+        dashboard.operate(board, 'post', id='se-second', requester='Model', build='v2', edition='se')
+
+        with patch.object(runner, 'recover') as recover, patch.object(runner.native, 'SessionMutex') as mutex:
+            with self.assertRaises(dashboard.LaunchQueued):
+                runner.run('Source', self.scenario, launch_notice=(board, 'se-second', 'Model'))
+            recover.assert_not_called()
+            mutex.assert_not_called()
+
+        receipt, = self.receipts()
+        recorded = runner.read_json(receipt)
+        self.assertEqual(recorded['stage'], 'launch_board')
+        self.assertEqual(recorded['failure']['code'], 'launch_queued')
+        self.assertEqual(recorded['failure']['position'], 1)
+        self.assertFalse(recorded['gameLaunchDispatched'])
+
+    def test_launch_board_rechecks_open_notice_under_session_mutex(self):
+        board = self.root / 'board.sqlite3'
+        dashboard.operate(board, 'post', id='request', requester='Model', build='v2', edition='se')
+
+        def cancel_during_recovery():
+            dashboard.operate(board, 'close', id='request', requester='Model')
+
+        with patch.object(runner, 'recover', side_effect=cancel_during_recovery), \
+             patch.object(runner.native, 'SessionMutex', side_effect=nullcontext) as mutex, \
+             patch.object(runner, 'preflight') as preflight:
+            with self.assertRaisesRegex(ValueError, 'No matching open launch request'):
+                runner.run('Source', self.scenario, launch_notice=(board, 'request', 'Model'))
+            self.assertEqual(mutex.call_count, 2 if os.name == 'nt' else 1)
+            preflight.assert_not_called()
+
+        receipt, = self.receipts()
+        self.assertEqual(runner.read_json(receipt)['stage'], 'launch_board')
 
     def test_two_invalid_json_requests_create_distinct_receipts_without_recovery(self):
         raw = b'{"cell": malformed}'

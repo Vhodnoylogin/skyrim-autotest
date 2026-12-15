@@ -19,6 +19,7 @@ STAGES = {
     'restart_plan': 'A stable restart plan could not be derived',
     'fixture_pins': 'The authorized ESS or SKSE fixture is missing or changed',
     'edition_and_backend': 'The selected edition, startup world or input backend is incompatible with this scenario',
+    'launch_board': 'The launch board has no eligible request for the given ID, requester and edition',
     'extension_inputs': 'The declared test extension inputs could not be verified',
     'provider_plan': 'The selected DLL providers require inconsistent module fingerprints',
     'qualification_inputs': 'The full-cycle qualification inputs could not be verified',
@@ -64,11 +65,14 @@ BRIDGE_ROUTES = {'procs', 'ping', 'session', 'profiles/capabilities'}
 
 def failure(stage, error):
     from . import native
+    from .dashboard import LaunchQueued
     from .runner import Blocked, HTTPResponseError, ToolError
     from .run_inputs import InputMismatch
 
     result = {'code': stage, 'reason': STAGES[stage], 'exceptionType': type(error).__name__}
-    if isinstance(error, InputMismatch):
+    if isinstance(error, LaunchQueued):
+        result.update(code='launch_queued', reason=str(error), position=error.position)
+    elif isinstance(error, InputMismatch):
         result.update(inputField=error.field, expectedSha256=error.expected, observedSha256=error.observed)
     elif isinstance(error, HTTPResponseError):
         result.update(code='http_failure', reason='A required endpoint returned an HTTP error', httpStatus=error.status)

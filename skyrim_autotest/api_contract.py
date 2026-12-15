@@ -107,27 +107,52 @@ def qualify_declared_capabilities(session):
         raise Blocked(str(error)) from error
 
 
-def _inventory_equipment_requests(scenario):
-    from .se_gameplay import INVENTORY_EQUIPMENT_ACTIONS
+def _inventory_requests(scenario, edition):
+    from .inventory_movie import input_action
+    from .se_gameplay import INVENTORY_EQUIPMENT_ACTIONS, INVENTORY_TRANSITIONS
 
-    requested = set()
+    requested, read_fields, common_fields = set(), set(), None
+    require_input = False
     for section in ('steps', 'postSteps'):
         for step in scenario.get(section, []):
             if step.get('tool') != 'platform':
                 continue
             args = step.get('args', {})
             operation, request = args.get('operation'), args.get('request', {})
-            action = request.get('action')
-            if (operation == 'input.perform' and request.get('domain') == 'se-gameplay'
-                    and action in INVENTORY_EQUIPMENT_ACTIONS):
+            action = input_action(step)
+            fields = set()
+            if action:
                 requested.add(action)
-            elif (operation == 'menu.read' and request.get('menu') == 'InventoryMenu'
-                  and request.get('inventoryEquipment') is True):
-                requested.add('inventory-equipment-read')
-    return requested
+                require_input = True
+                if action not in INVENTORY_TRANSITIONS:
+                    fields.add('itemFormId')
+                if action in INVENTORY_EQUIPMENT_ACTIONS:
+                    fields.add('equipment')
+                if action == 'inventory-navigate-skyui':
+                    fields.add('navigation')
+                elif request.get('skyUi') is True:
+                    # Activation requests navigation in its before samples only.
+                    read_fields.add('navigation')
+            elif operation == 'menu.read' and request.get('menu') == 'InventoryMenu':
+                if request.get('inventoryEquipment') is True:
+                    requested.add('inventory-equipment-read')
+                    fields.update(('equipment', 'itemFormId'))
+                elif edition == 'se' and request.get('inventorySelection') is True:
+                    requested.add('inventory-selection-read')
+                else:
+                    continue
+                if 'itemFormId' in request:
+                    fields.add('itemFormId')
+                if request.get('navigation') is True:
+                    fields.add('navigation')
+            else:
+                continue
+            read_fields.update(fields)
+            common_fields = fields if common_fields is None else common_fields & fields
+    return requested, read_fields, common_fields, require_input
 
 
-def _inventory_equipment_schema(registry, require_input, *, require_asset=False):
+def _inventory_equipment_schema(registry, read_fields, common_fields, require_input):
     """Return bounded evidence and an explicit diagnosis for the exact registry."""
     from .restart_budget import digest
 
@@ -149,19 +174,19 @@ def _inventory_equipment_schema(registry, require_input, *, require_asset=False)
         if not isinstance(fields, dict):
             mismatches.append('inputSchema')
         elif name == 'inventory_menu':
-            equipment, item_id = fields.get('equipment'), fields.get('itemFormId')
-            if (not isinstance(equipment, dict) or equipment.get('type') != 'boolean'
-                    or equipment.get('const', True) is not True or ('enum' in equipment and
-                        (not isinstance(equipment['enum'], list) or not any(v is True for v in equipment['enum'])))):
-                mismatches.append('equipment')
-            if not isinstance(item_id, dict) or item_id.get('type') != 'string':
-                mismatches.append('itemFormId')
-            if require_asset:
-                asset = fields.get('assetIdentity')
-                if (not isinstance(asset, dict) or asset.get('type') != 'boolean' or asset.get('const', True) is not True
-                        or ('enum' in asset and (not isinstance(asset['enum'], list)
-                                                or not any(value is True for value in asset['enum'])))):
-                    mismatches.append('assetIdentity')
+            required = schema.get('required', [])
+            if (not isinstance(required, list) or any(type(field) is not str for field in required)
+                    or not common_fields.issuperset(required)):
+                mismatches.append('required')
+            for field in sorted(read_fields):
+                definition = fields.get(field)
+                kind = 'string' if field == 'itemFormId' else 'boolean'
+                if not isinstance(definition, dict) or definition.get('type') != kind:
+                    mismatches.append(field)
+                elif kind == 'boolean' and (definition.get('const', True) is not True
+                        or ('enum' in definition and (not isinstance(definition['enum'], list)
+                            or not any(value is True for value in definition['enum'])))):
+                    mismatches.append(field)
         else:
             action = fields.get('action')
             if (not isinstance(action, dict) or action.get('type') != 'string'
@@ -187,20 +212,22 @@ def _inventory_equipment_schema(registry, require_input, *, require_asset=False)
 
 
 def qualify_inventory_equipment(session, scenario):
-    """Check the owned registry before any scenario step relying on native equip UI."""
+    """Check the owned registry before any declared SE native Inventory step."""
     from . import inventory_movie
     from .fixture_actors import _owned
     from .platform import Backend
     from .runner import Blocked, HTTPResponseError, ToolError, request
-    from .se_gameplay import INVENTORY_EQUIPMENT_ACTIONS
 
     state = session.state
-    movie = state.get('configuration', {}).get('inventory_movie')
-    requested = _inventory_equipment_requests(scenario)
-    movie_actions = {action for section in ('steps', 'postSteps') for step in scenario.get(section, ())
-                     if (action := inventory_movie.input_action(step))} if movie is not None else set()
-    if not requested and not movie_actions:
+    configuration = state.get('configuration', {})
+    edition = configuration.get('game_edition')
+    movie = configuration.get('inventory_movie')
+    requested, read_fields, common_fields, require_input = _inventory_requests(scenario, edition)
+    if not requested:
         return
+    if movie is not None:
+        read_fields.add('assetIdentity')
+        common_fields = {'assetIdentity'}  # Also checked by a standalone read of the closed movie.
 
     session.phase('qualify-inventory-equipment', 8)
     backend = Backend(session, time.monotonic() + 7)
@@ -208,11 +235,10 @@ def qualify_inventory_equipment(session, scenario):
     generation = state.get('ownedWorldGeneration')
     run_id = state.get('id')
     evidence = {'schemaVersion': 1, 'stage': 'before-scenario', 'runId': run_id, 'game': game,
-                'port': port, 'worldGeneration': generation, 'requested': sorted(requested | movie_actions)}
+                'port': port, 'worldGeneration': generation, 'requested': sorted(requested)}
     outcome = 'owned-world-unverified'
     try:
-        if (state.get('configuration', {}).get('game_edition') != 'se'
-                or type(port) is not int or not 0 < port <= 65535):
+        if edition != 'se' or type(port) is not int or not 0 < port <= 65535:
             raise CapabilityError('Inventory equipment qualification requires the owned SE endpoint')
         _owned(backend, game)
         outcome = 'registry-unavailable'
@@ -230,8 +256,7 @@ def qualify_inventory_equipment(session, scenario):
         if state.get('port') != port or state.get('ownedWorldGeneration') != generation or state.get('id') != run_id:
             raise CapabilityError('Inventory equipment world changed during discovery')
         outcome = 'invalid-registry'
-        evidence.update(_inventory_equipment_schema(registry, bool(requested & INVENTORY_EQUIPMENT_ACTIONS or movie_actions),
-                                                    require_asset=movie is not None))
+        evidence.update(_inventory_equipment_schema(registry, read_fields, common_fields, require_input))
         if movie is not None and evidence['outcome'] == 'schema-compatible':
             outcome = 'inventory-movie-unverified'
             raw_asset = backend.call('inventory_menu', {'assetIdentity': True})

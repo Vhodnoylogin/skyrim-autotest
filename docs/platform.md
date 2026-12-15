@@ -340,14 +340,18 @@ must return matching native menu identities; `menu.pausesGame` and
 flags available. Use `menu.flagsAvailable` to check availability. Omit the
 selector for the existing unfiltered menu response.
 
-The two flags belong to the menu. For a DevBench 1.36 build containing the
+The two flags belong to the menu. For a DevBench provider exposing the
 [native Inventory probe](devbench-136-inventory-menu.md), use
 `{"menu":"InventoryMenu","inventorySelection":true}`. One bounded UI task
 returns `menu.worldPaused` from `RE::UI::GameIsPaused()` and reports
 `menu.selection.status` as `closed`, `unavailable`, or `selected`. A selected
 entry has its actual `menu.selection.formId`. A consumption test still needs
-ordinary input and an observed inventory change. Qualify the mapping and its
-exact provider together before use in a subject order.
+ordinary input and an observed inventory change. Before running an SE scenario,
+the executor checks the owned endpoint for the read-only Inventory tool and the
+fields used by the declared native reads and actions in both steps and post-steps.
+Native Inventory inputs also require the registered `tapUi` action. A missing
+tool or incompatible schema stops admission before the scenario dispatches.
+The DevBench version floor applies independently of these capabilities.
 
 Add `itemFormId` to this read to get `menu.item.formId`, `menu.item.count`, and
 `menu.item.formType` for that exact player inventory form. Alchemy items expose
