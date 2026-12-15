@@ -3039,6 +3039,71 @@
       "relation": "reports",
       "source_id": "at-typed-read-integration-20261215",
       "target_id": "at-relocated-se-vr-inputs-20261215"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "at-test-se-photo-1215",
+      "target_id": "skyrim-autotest-owned-mo2-startup"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "at-test-se-photo-1215",
+      "target_id": "autotest-owner-scene-handoff-and-original-png"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "at-test-se-photo-1215",
+      "target_id": "skyrim-autotest-retained-process-exit"
+    },
+    {
+      "relation": "affects",
+      "source_id": "at-se-devbench-feature-probe-1215",
+      "target_id": "skyrim-autotest-owned-mo2-startup"
+    },
+    {
+      "relation": "reports",
+      "source_id": "at-test-se-photo-1215",
+      "target_id": "at-se-devbench-feature-probe-1215"
+    },
+    {
+      "relation": "affects",
+      "source_id": "at-se-screenshot-isolation-1215",
+      "target_id": "autotest-owner-scene-handoff-and-original-png"
+    },
+    {
+      "relation": "reports",
+      "source_id": "at-test-se-photo-1215",
+      "target_id": "at-se-screenshot-isolation-1215"
+    },
+    {
+      "relation": "affects",
+      "source_id": "at-se-exit-crosshair-1215",
+      "target_id": "skyrim-autotest-retained-process-exit"
+    },
+    {
+      "relation": "reports",
+      "source_id": "at-test-se-photo-1215",
+      "target_id": "at-se-exit-crosshair-1215"
+    },
+    {
+      "relation": "affects",
+      "source_id": "at-vr-mirror-stale-1215",
+      "target_id": "autotest-owner-scene-handoff-and-original-png"
+    },
+    {
+      "relation": "reports",
+      "source_id": "at-test-se-photo-1215",
+      "target_id": "at-vr-mirror-stale-1215"
+    },
+    {
+      "relation": "affects",
+      "source_id": "at-se-ru-confirmation-1215",
+      "target_id": "skyrim-autotest-owned-mo2-startup"
+    },
+    {
+      "relation": "reports",
+      "source_id": "at-test-se-photo-1215",
+      "target_id": "at-se-ru-confirmation-1215"
     }
   ],
   "nodes": [
@@ -5910,6 +5975,56 @@
       "payload": {
         "title": "Requalify TEST SE and VR after relocation. Verify actual DevBench, required profile mods, provider hashes and paths before running subjects.",
         "state": "open"
+      }
+    },
+    {
+      "id": "at-test-se-photo-1215",
+      "kind": "observation",
+      "payload": {
+        "title": "SE test. Added conditional photometry ranking of reviewed pairs (68 offline photo tests). Matched localized character prompt settings with a reversible tuple and strict cancel button (11 tests). Run 87dcf7 passed character creation but exited during ObjectReference description. Run e9912a completed LP actions with the 1.39 variant, menu exit blocked by crosshair, 0xC0000005 and restored.",
+        "commit": "111331820ca614a72f69b15cd7c6a0650866ad15",
+        "artifact": "d74684db85d9d782d27fdd9c6ec3d10fbebd54bc544626c41f4333c581f15803",
+        "locator": "Local/chats/claw/acceptance-1215/skyrim-autotest.json"
+      }
+    },
+    {
+      "id": "at-se-devbench-feature-probe-1215",
+      "kind": "issue",
+      "payload": {
+        "title": "Official 1.41 in 630abf lacks inventory_menu and relative look, detect edition capabilities before dependent steps. Investigate 87dcf7 ObjectReference describe disconnect without attributing DLL fault without stack.",
+        "state": "open"
+      }
+    },
+    {
+      "id": "at-se-screenshot-isolation-1215",
+      "kind": "issue",
+      "payload": {
+        "title": "Native capture in 074128 overwrote ScreenShot0.png despite outDir. Exact old file recovered, inventory restored. Require isolated source path before capture, verify nested session output and refusal controls.",
+        "state": "open"
+      }
+    },
+    {
+      "id": "at-se-exit-crosshair-1215",
+      "kind": "issue",
+      "payload": {
+        "title": "In e9912a SKSE still reported a target after bounded rotation. Preserve clear sight line before exit, require menu Quit and zero return.",
+        "state": "open"
+      }
+    },
+    {
+      "id": "at-vr-mirror-stale-1215",
+      "kind": "issue",
+      "payload": {
+        "title": "Prior streams mix frames despite changing RGB and valid tracking. Require per-eye fresh view evidence and reject reused bands on a controlled change.",
+        "state": "open"
+      }
+    },
+    {
+      "id": "at-se-ru-confirmation-1215",
+      "kind": "issue",
+      "payload": {
+        "title": "Localized Papyrus settings differed from exact UI prompt. Input refused in 925f91 and worked in 87dcf7 with tuple normalization.",
+        "state": "resolved"
       }
     }
   ],
