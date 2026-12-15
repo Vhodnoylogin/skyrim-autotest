@@ -107,6 +107,32 @@ actor identity, pose, framing and resolution. The output reports the historical
 run result separately. Visual content still needs inspection. Older native
 fallbacks and archives missing the strict SE contract return exit code 2.
 
+## Select a comparison for visual review
+
+Capture the same ordered baseline and variant at each candidate location with
+its own comparison group. Use the same pose and framing within each group.
+Keep an unobstructed wall behind the subject and try a different location
+if the lighting clips the subject. Leave the full originals in the archive.
+
+For each original use its SHA-256 as the filename of its reviewed, full-size
+black-and-white silhouette PNG, with the subject white. Store the masks in
+`<runtime>/review-masks/<sha256>.png` beside `<runtime>/runs`. Use opaque
+8-bit RGB or greyscale PNG. From the executor directory run
+
+```powershell
+python -B -m skyrim_autotest.photo_selection --pair "D:/Test/runtime/runs/RUN-ID" wall-a --pair "D:/Test/runtime/runs/RUN-ID" wall-b
+```
+
+The selector verifies the original SE archive for each pair. It rejects failed
+runs, groups other than two captures, changed originals and insufficient masks.
+The score penalizes clipping, low subject detail, poor separation, colour cast,
+high background edge density and background motion outside both silhouettes.
+The worse frame determines the pair score. The command reports original hashes,
+mask hashes and reasons. Exit 2 means no suitable pair. This is an offline
+shortlist. Check the full images for occlusion, inappropriate content,
+particles, light direction and visible change before using them. Two frames
+cannot rule out intermittent effects. VR mirror pixels lack this SE proof.
+
 ## Start a new comparison after an owned load
 
 Restore the normal camera before `load_game` or `restart_game` and use a new comparison group
