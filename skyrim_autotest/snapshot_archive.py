@@ -193,7 +193,7 @@ def verify(directory, section, index):
         _require(type(run_id) is str and _RUN_ID.fullmatch(run_id) and state.get('done') is True
                  and state.get('scenarioHash') == scenario_hash and json_equal(state.get('scenario'), scenario),
                  'Snapshot series requires a finalized run with its original scenario')
-        validate(scenario)
+        validate(scenario, state.get('configuration'))
         _require(section in ('steps', 'postSteps') and type(index) is int
                  and 0 <= index < len(scenario.get(section, ())), 'Select a declared snapshot series step')
         step = scenario[section][index]

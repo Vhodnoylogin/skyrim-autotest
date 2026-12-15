@@ -344,14 +344,17 @@ class ScenarioEvidenceTests(unittest.TestCase):
         self.assert_poll_summary(2, 50_000_000, 1_100_000_000)
         self.assertEqual(runner.read_json(self.session.dir / 'step-000.json')['value'], 3)
 
-    def test_empty_claw_readbacks_count_as_observations_at_assertion_timeout(self):
+    def test_empty_subject_readbacks_count_as_observations_at_assertion_timeout(self):
         self.step.update({
             'poll': True, 'timeout': 21, 'tool': 'papyrus',
-            'args': {'action': 'call', 'script': 'CLAWDistributionNative',
-                     'function': 'GetCoatSurfaceAuditChunks', 'args': [{'form': '0xFF000D03'}]},
+            'args': {'action': 'call', 'script': 'ExampleNative',
+                     'function': 'ReadParts', 'args': [{'form': '0xFF000D03'}]},
             'assert': [{'path': 'returned', 'contains': 'surface'}],
         })
-        scenarios.validate({'schemaVersion': 1, 'steps': [self.step]})
+        doc = {'schemaVersion': 1, 'script': 'ExampleNative', 'editions': ['vr'], 'reads': {'ReadParts': 'string[]'}}
+        config = {'subject_reads': {'document': doc, 'sha256': digest(doc), 'actors': ['0xFF000D03']}}
+        self.session.state['configuration'] = config
+        scenarios.validate({'schemaVersion': 1, 'steps': [self.step]}, config)
         reply = {'called': True, 'returned': [], 'returnedType': 'string[]'}
         with self.assertRaisesRegex(TimeoutError, 'Step deadline exceeded'):
             self.execute_poll(*[reply] * 20)
@@ -361,6 +364,39 @@ class ScenarioEvidenceTests(unittest.TestCase):
         self.assertEqual(receipt['lastReply']['result'], reply)
         self.assertEqual(receipt['requestAttempts'], 20)
         self.assertFalse((self.session.dir / 'step-000.json').exists())
+
+    def test_registered_actor_read_is_required_at_every_boundary(self):
+        from skyrim_autotest.qualification_steps import read_step_receipt
+
+        doc = {'schemaVersion': 1, 'script': 'ExampleNative', 'editions': ['vr'], 'reads': {'Score': 'int'}}
+        config = {'subject_reads': {'document': doc, 'sha256': digest(doc), 'actors': ['0x14']}}
+        self.step.update(poll=True, tool='papyrus',
+                         args={'action': 'call', 'script': 'ExampleNative',
+                               'function': 'Score', 'args': [{'form': '0x14'}]},
+                         **{'assert': [{'path': 'called', 'equals': True}]})
+        scenario = {'schemaVersion': 1, 'steps': [self.step]}
+        post = {'schemaVersion': 1, 'kind': 'vr-hand-probe', 'cell': 'QASmoke', 'postSteps': [self.step]}
+        for sample in (scenario, post):
+            scenarios.validate(sample, config)
+            with self.assertRaisesRegex(ValueError, 'read-only'):
+                scenarios.validate(dict(sample, **config))
+        with patch.object(self.session, 'tool') as dispatch, self.assertRaisesRegex(ValueError, 'registered'):
+            scenarios.execute(self.session, scenario)
+        dispatch.assert_not_called()
+        self.session = self.make_session('authorized')
+        self.session.state['configuration'] = config
+        reply = {'called': True, 'returnedType': 'Int', 'returned': 1}
+        self.execute_poll(reply)
+        path, = self.session.dir.glob('scenario-step-*.receipt.json')
+        args = (self.session.dir, path, 'steps', 0, self.step, self.session.state['id'])
+        self.assertEqual(read_step_receipt(*args, configuration=config)['raw'], reply)
+        with self.assertRaisesRegex(ValueError, 'subject_reads'):
+            read_step_receipt(*args)
+        self.session = self.make_session('bad-return')
+        self.session.state['configuration'] = config
+        with self.assertRaisesRegex(ValueError, 'Registered Papyrus'):
+            self.execute_poll(dict(reply, returned=True))
+        self.assertEqual(self.session.state['scenarioStepFailure']['kind'], 'evidence_unavailable')
 
     def use_stock_papyrus_poll(self, script, function, form, assertion):
         self.step.update(tool='papyrus', poll=True, guardWorld=True, timeout=3,

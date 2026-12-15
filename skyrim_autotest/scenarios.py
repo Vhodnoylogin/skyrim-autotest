@@ -5,14 +5,16 @@ import json
 import math
 import re
 
+# The held executor ships as one self-contained script. Reuse its pure
+# predicates here so the same observations always receive the same verdict.
+from . import subject_reads
+from .semantic_companion import (
+    OPERATORS as _ASSERTION_OPERATORS, RESULT_TYPES, check, evaluate, field,
+    json_equal, result_type, schema_one, validate_assertion as _validate_assertion,
+)
+
 VR_PROBE_KINDS = ('vr-hand-probe', 'vr-mobility-probe')
 
-READ_ONLY_SUBJECT_CALLS = frozenset({
-    ('CLAWDistributionNative', 'GetStatus'),
-    ('CLAWDistributionNative', 'GetAppliedCoatPattern'),
-    ('CLAWDistributionNative', 'GetCoatPatternStatus'),
-    ('CLAWDistributionNative', 'GetCoatSurfaceAuditChunks'),
-})
 _STOCK_PAPYRUS_GETTERS = {('Actor', 'GetRace'): 'Race', ('GlobalVariable', 'GetValue'): 'float'}
 
 
@@ -40,9 +42,13 @@ def _stock_papyrus_reply_type(step):
     return None
 
 
-def _incomplete_stock_papyrus_reply(step, reply):
+def _incomplete_papyrus_reply(step, reply, configuration):
     expected = _stock_papyrus_reply_type(step)
     if expected is None:
+        if step.get('tool') == 'papyrus' and step.get('poll') is True:
+            if subject_reads.resolve_read(step, configuration) is None:
+                return 'subject_reads'
+            return subject_reads.missing_reply(step, reply, configuration)
         return None
     if type(reply) is not dict or reply.get('called') is not True:
         return 'called'
@@ -57,9 +63,10 @@ def _incomplete_stock_papyrus_reply(step, reply):
     return None
 
 
-def validate(scenario):
+def validate(scenario, configuration=None):
     """Reject malformed or observation-only tests before launching or mutating files."""
-    if not isinstance(scenario, dict) or type(scenario.get('schemaVersion')) is not int or scenario['schemaVersion'] != 1:
+    subject_reads.validate_config(configuration)
+    if not isinstance(scenario, dict) or not schema_one(scenario.get('schemaVersion')):
         raise ValueError('Unsupported scenario schema')
     if 'cell' in scenario and (not isinstance(scenario['cell'], str) or not re.fullmatch(r'[A-Za-z0-9_]+', scenario['cell'])):
         raise ValueError('Initial cell needs a safe editor id')
@@ -90,7 +97,7 @@ def validate(scenario):
     if kind in VR_PROBE_KINDS and scenario.get('steps', []) != []:
         raise ValueError(kind + ' cannot execute declarative steps before the probe; use postSteps')
     if post_steps:
-        validate({'schemaVersion': 1, 'steps': post_steps})
+        validate({'schemaVersion': 1, 'steps': post_steps}, configuration)
     if kind == 'vr-mobility-probe':
         if not re.fullmatch(r'[A-Za-z0-9_]+', scenario.get('cell', '')):
             raise ValueError('Mobility probe needs a safe cell editor id')
@@ -118,7 +125,7 @@ def validate(scenario):
             raise ValueError('Step args must be an object')
         validate_refs(step.get('args', {}))
         timeout = step.get('timeout', 20)
-        if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 180:
+        if not result_type(timeout, 'number') or not 0 < timeout <= 180:
             raise ValueError('Step timeout must be finite and within (0, 180]')
         if 'poll' in step and type(step['poll']) is not bool:
             raise ValueError('Step poll must be boolean')
@@ -160,10 +167,8 @@ def validate(scenario):
                 from .platform import READS
                 readonly = step.get('args', {}).get('operation') in READS
             if step['tool'] == 'papyrus':
-                signature = (args.get('script'), args.get('function'))
-                readonly = (_stock_papyrus_reply_type(step) is not None or
-                            (args.get('action') == 'call' and all(type(part) is str for part in signature)
-                             and signature in READ_ONLY_SUBJECT_CALLS))
+                readonly = (_stock_papyrus_reply_type(step) is not None
+                            or subject_reads.resolve_read(step, configuration) is not None)
             if step['tool'] == 'native14':
                 if (set(step.get('args', {})) & {'tag', 'baseline', 'haptics'} or
                         step.get('args', {}).get('transition', 'same-context') != 'same-context'):
@@ -173,84 +178,6 @@ def validate(scenario):
                 raise ValueError('Polling is limited to known read-only inspection/status tools')
     if not assertion_count:
         raise ValueError('Observation-only or driver-publication-only scenario cannot establish a passing test')
-
-
-_ASSERTION_OPERATORS = {'equals', 'contains', 'min', 'max', 'exists', 'type'}
-
-
-def _validate_assertion(rule):
-    if not isinstance(rule, dict):
-        raise ValueError('Each assertion must be an object')
-    if len(_ASSERTION_OPERATORS.intersection(rule)) != 1 or not isinstance(rule.get('path', ''), str):
-        raise ValueError('Assertion needs exactly one operator and a string path')
-    if 'exists' in rule and type(rule['exists']) is not bool:
-        raise ValueError('exists assertion needs a boolean')
-    if 'type' in rule and (type(rule['type']) is not str or rule['type'] not in RESULT_TYPES):
-        raise ValueError('Unsupported returned JSON type assertion')
-    for operator in ('min', 'max'):
-        if operator in rule and not result_type(rule[operator], 'number'):
-            raise ValueError(operator + ' assertion needs a finite number')
-
-
-def field(value, path):
-    for part in path.split('.') if path else []:
-        value = value[int(part)] if isinstance(value, list) else value[part]
-    return value
-
-
-def check(value, rule):
-    actual = field(value, rule.get('path', ''))
-    if 'type' in rule:
-        return result_type(actual, rule['type'])
-    if 'equals' in rule:
-        return json_equal(actual, rule['equals'])
-    if 'contains' in rule:
-        if isinstance(actual, list):
-            return any(json_equal(item, rule['contains']) for item in actual)
-        return rule['contains'] in actual
-    if 'min' in rule:
-        return type(actual) in (int, float) and math.isfinite(actual) and actual >= rule['min']
-    if 'max' in rule:
-        return type(actual) in (int, float) and math.isfinite(actual) and actual <= rule['max']
-    if 'exists' in rule:
-        return (actual is not None) == rule['exists']
-    raise ValueError('Assertion needs equals, contains, min, max, exists or type')
-
-
-RESULT_TYPES = frozenset(('null', 'boolean', 'integer', 'number', 'string', 'array', 'object',
-                          'boolean[]', 'integer[]', 'number[]', 'string[]'))
-
-
-def result_type(value, expected):
-    """JSON return types, not Papyrus declaration or mutation-effect evidence."""
-    if type(expected) is not str or expected not in RESULT_TYPES:
-        raise ValueError('Unsupported returned JSON type assertion')
-    if expected.endswith('[]'):
-        return type(value) is list and all(result_type(item, expected[:-2]) for item in value)
-    if expected == 'number':
-        if type(value) not in (int, float):
-            return False
-        try:
-            return math.isfinite(value)
-        except OverflowError:
-            return False
-    return type(value) is {'null': type(None), 'boolean': bool, 'integer': int, 'string': str,
-                           'array': list, 'object': dict}[expected]
-
-
-def json_equal(actual, expected):
-    """JSON booleans are distinct from numbers, also inside containers."""
-    if type(actual) is bool or type(expected) is bool:
-        return type(actual) is type(expected) and actual == expected
-    if isinstance(actual, dict) or isinstance(expected, dict):
-        return (isinstance(actual, dict) and isinstance(expected, dict)
-                and actual.keys() == expected.keys()
-                and all(json_equal(actual[key], expected[key]) for key in actual))
-    if isinstance(actual, list) or isinstance(expected, list):
-        return (isinstance(actual, list) and isinstance(expected, list)
-                and len(actual) == len(expected)
-                and all(json_equal(a, e) for a, e in zip(actual, expected)))
-    return actual == expected
 
 
 def retryable_observer_read(step, error):
@@ -304,7 +231,11 @@ def _execute_step(session, step, evidence):
     timeout = float(step.get('timeout', 20))
     session.phase('scenario: ' + name, timeout + 15)
     end = time.monotonic() + timeout
-    inspect_dependencies = session.state.get('configuration', {}).get('inspect_dependencies')
+    configuration = session.state.get('configuration', {})
+    if step.get('tool') == 'papyrus' and step.get('poll') is True:
+        if _stock_papyrus_reply_type(step) is None and subject_reads.resolve_read(step, configuration) is None:
+            raise ValueError('Papyrus polling requires a registered read')
+    inspect_dependencies = configuration.get('inspect_dependencies')
     if inspect_dependencies:
         from .inspect_dependencies import require as require_inspect_dependencies
         require_inspect_dependencies(session, end)
@@ -366,9 +297,10 @@ def _execute_step(session, step, evidence):
             evidence.received(result)
             if guard_world:
                 world = _poll_checkpoint(session, end, world)
-            missing = _incomplete_stock_papyrus_reply(step, result)
+            missing = _incomplete_papyrus_reply(step, result, configuration)
             if missing is not None:
-                raise ObservationUnavailable(missing, 'Stock Papyrus getter did not return a typed observation')
+                kind = 'Stock' if _stock_papyrus_reply_type(step) else 'Registered'
+                raise ObservationUnavailable(missing, kind + ' Papyrus getter did not return a typed observation')
         except Exception as error:
             from .runner import ToolError
             if isinstance(error, ToolError):
@@ -396,7 +328,7 @@ def _execute_step(session, step, evidence):
             fail('Step response arrived after deadline', 'deadline_exceeded')
             raise TimeoutError('Step response arrived after deadline: ' + name)
         evidence.observe_poll()
-        unsatisfied = first_step_failure(result, step)
+        unsatisfied = _assertion_failure(result, step)
         if unsatisfied is None:
             break
         if not step.get('poll') or step['tool'] == 'test-extension':
@@ -443,17 +375,27 @@ def _poll_checkpoint(session, deadline, previous):
 def first_unsatisfied(value, rules):
     for rule in rules:
         path = rule.get('path', '')
-        try:
-            if ('min' in rule or 'max' in rule) and not result_type(field(value, path), 'number'):
-                return 'evidence_unavailable', path
-            if not check(value, rule):
-                return 'assertion_failed', path
-        except (KeyError, IndexError, TypeError, ValueError):
-            return 'evidence_unavailable', path
+        _, available, passed = evaluate(value, rule)
+        if not passed:
+            return ('assertion_failed' if available else 'evidence_unavailable'), path
     return None
 
 
-def first_step_failure(value, step):
+def retryable_observation(value, step, configuration=None):
+    """Only complete observations can reach assertion retry in the live loop."""
+    return (step.get('poll') is True
+            and _incomplete_papyrus_reply(step, value, configuration) is None
+            and _assertion_failure(value, step) is not None)
+
+
+def first_step_failure(value, step, configuration=None):
+    missing = _incomplete_papyrus_reply(step, value, configuration)
+    if missing is not None:
+        return 'evidence_unavailable', missing
+    return _assertion_failure(value, step)
+
+
+def _assertion_failure(value, step):
     if step.get('tool') == 'test-extension':
         from . import inspect_series
         from .scenario_evidence import ObservationUnavailable
@@ -465,9 +407,6 @@ def first_step_failure(value, step):
                 inspect_series.project_witness(raw, None, inspect_series.subject_witness(step))
             except ObservationUnavailable as error:
                 return 'evidence_unavailable', error.path
-    missing = _incomplete_stock_papyrus_reply(step, value)
-    if missing is not None:
-        return 'evidence_unavailable', missing
     missing = first_unsatisfied(value, step.get('requireEvidence', []))
     if missing is not None:
         return 'evidence_unavailable', missing[1]

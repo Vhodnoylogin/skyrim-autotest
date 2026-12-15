@@ -1,5 +1,6 @@
 """Explicit external configuration; no project or machine-specific path provider."""
 from __future__ import annotations
+from copy import deepcopy
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -67,14 +68,17 @@ class Paths:
             return Path(value) if key in PATH_KEYS and value else value
         raise ConfigurationError("Configure required field: " + key)
     def snapshot(self):
-        return dict(self.value)
+        result = dict(self.value)
+        if 'subject_reads' in result:
+            result['subject_reads'] = deepcopy(result['subject_reads'])
+        return result
 
 PATH_KEYS = {"runtime", "mo2", "mo2_exe", "mo2_ini", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs", "fixture_dir", "steam_exe", "root_builder_data"}
 REQUIRED = {"runtime", "mo2", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs"}
 P = Paths()
 
 def configure(value, base=None):
-    if value.get("schemaVersion") != SCHEMA:
+    if type(value) is not dict or type(value.get("schemaVersion")) is not int or value["schemaVersion"] != SCHEMA:
         raise ConfigurationError("Configuration needs schemaVersion 1")
     from .component_selection import require
     from .editions import target
@@ -90,7 +94,7 @@ def configure(value, base=None):
     missing = sorted(k for k in required if not value.get(k))
     if missing:
         raise ConfigurationError("Missing configuration fields: " + ", ".join(missing))
-    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "vfs_pins", "plugin_order_pins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "vr_grip_fixture_transition", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "vr_save_mapping", "se_motion", "se_look", "inventory_movie", "vr_hardware", "vr_hardware_pickup"}
+    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "vfs_pins", "plugin_order_pins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "vr_grip_fixture_transition", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "subject_reads", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "vr_save_mapping", "se_motion", "se_look", "inventory_movie", "vr_hardware", "vr_hardware_pickup"}
     if unknown:
         raise ConfigurationError("Unknown configuration fields: " + ", ".join(sorted(unknown)))
     plugins = validate_staged_rows(value.get('staged_plugins', []))
@@ -161,6 +165,13 @@ def configure(value, base=None):
         if (motion_pins and motion_pins['devbench.dll'] != host
                 or 'engine_hit_witness' in result and result['engine_hit_witness']['devbenchSha256'] != host):
             raise ConfigurationError('SE gameplay aim and the other SE input witnesses require the same DevBench pin')
+    if 'subject_reads' in result:
+        from .subject_reads import validate_config
+        try:
+            result['subject_reads'] = deepcopy(result['subject_reads'])
+            validate_config(result)
+        except (TypeError, ValueError) as error:
+            raise ConfigurationError(str(error)) from error
     if 'test_extensions' in result:
         from .test_extension import pin_paths
         try:
@@ -454,7 +465,7 @@ def configure(value, base=None):
     if any(runtime == Path(result[k]) or runtime.is_relative_to(Path(result[k])) for k in ("game", "mods", "profiles", "overwrite", "mo2")):
         raise ConfigurationError("Runtime data must be outside live MO2/game directories")
     P.value = result
-    return result
+    return P.snapshot()
 
 def load(path):
     path = Path(path).resolve()

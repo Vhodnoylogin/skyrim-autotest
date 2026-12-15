@@ -15,7 +15,6 @@ from pathlib import Path
 import time
 
 INTERFACE = 'held-semantic-plan/1'
-OPERATORS = frozenset(('equals', 'contains', 'min', 'max', 'exists', 'type'))
 READS = frozenset(('state.read', 'player.read', 'world.read', 'menu.read'))
 
 
@@ -24,61 +23,108 @@ def canonical_hash(value):
         separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
+OPERATORS = frozenset(('equals', 'contains', 'min', 'max', 'exists', 'type'))
+
+
+def validate_assertion(rule):
+    if not isinstance(rule, dict):
+        raise ValueError('Each assertion must be an object')
+    if len(OPERATORS.intersection(rule)) != 1 or not isinstance(rule.get('path', ''), str):
+        raise ValueError('Assertion needs exactly one operator and a string path')
+    if 'exists' in rule and type(rule['exists']) is not bool:
+        raise ValueError('exists assertion needs a boolean')
+    if 'type' in rule and (type(rule['type']) is not str or rule['type'] not in RESULT_TYPES):
+        raise ValueError('Unsupported returned JSON type assertion')
+    for operator in ('min', 'max'):
+        if operator in rule and not result_type(rule[operator], 'number'):
+            raise ValueError(operator + ' assertion needs a finite number')
+
+
 def field(value, path):
     for part in path.split('.') if path else []:
         value = value[int(part)] if isinstance(value, list) else value[part]
     return value
 
 
-def json_equal(actual, expected):
-    if type(actual) is bool or type(expected) is bool:
-        return type(actual) is type(expected) and actual == expected
-    if isinstance(actual, dict) or isinstance(expected, dict):
-        return (isinstance(actual, dict) and isinstance(expected, dict) and actual.keys() == expected.keys() and
-                all(json_equal(actual[key], expected[key]) for key in actual))
-    if isinstance(actual, list) or isinstance(expected, list):
-        return (isinstance(actual, list) and isinstance(expected, list) and len(actual) == len(expected) and
-                all(json_equal(a, b) for a, b in zip(actual, expected)))
-    return actual == expected
-
-
-def result_type(value, expected):
-    types = {'null': type(None), 'boolean': bool, 'integer': int, 'string': str, 'array': list, 'object': dict}
-    if expected.endswith('[]'):
-        return type(value) is list and all(result_type(item, expected[:-2]) for item in value)
-    if expected == 'number':
-        if type(value) not in (int, float): return False
-        try: return math.isfinite(value)
-        except OverflowError: return False
-    if expected not in types: raise ValueError('Unsupported native result type assertion')
-    return type(value) is types[expected]
-
-
 def check(value, rule):
-    """The native scenarios.check JSON semantics, including Bool/number identity."""
-    actual = field(value, rule.get('path', ''))
-    if 'type' in rule: return result_type(actual, rule['type'])
-    if 'equals' in rule: return json_equal(actual, rule['equals'])
+    return _matches(field(value, rule.get('path', '')), rule)
+
+
+def _matches(actual, rule):
+    if 'type' in rule:
+        return result_type(actual, rule['type'])
+    if 'equals' in rule:
+        return json_equal(actual, rule['equals'])
     if 'contains' in rule:
         if isinstance(actual, list):
             return any(json_equal(item, rule['contains']) for item in actual)
         return rule['contains'] in actual
-    if 'min' in rule: return type(actual) in (int, float) and math.isfinite(actual) and actual >= rule['min']
-    if 'max' in rule: return type(actual) in (int, float) and math.isfinite(actual) and actual <= rule['max']
-    if 'exists' in rule: return (actual is not None) == rule['exists']
-    raise ValueError('Assertion requires one supported native operator')
+    if 'min' in rule:
+        return result_type(actual, 'number') and actual >= rule['min']
+    if 'max' in rule:
+        return result_type(actual, 'number') and actual <= rule['max']
+    if 'exists' in rule:
+        return (actual is not None) == rule['exists']
+    raise ValueError('Assertion needs equals, contains, min, max, exists or type')
+
+
+RESULT_TYPES = frozenset(('null', 'boolean', 'integer', 'number', 'string', 'array', 'object',
+                          'boolean[]', 'integer[]', 'number[]', 'string[]'))
+
+
+def result_type(value, expected):
+    """JSON return types, not Papyrus declaration or mutation-effect evidence."""
+    if type(expected) is not str or expected not in RESULT_TYPES:
+        raise ValueError('Unsupported returned JSON type assertion')
+    if expected.endswith('[]'):
+        return type(value) is list and all(result_type(item, expected[:-2]) for item in value)
+    if expected == 'number':
+        if type(value) not in (int, float):
+            return False
+        try:
+            return math.isfinite(value)
+        except OverflowError:
+            return False
+    return type(value) is {'null': type(None), 'boolean': bool, 'integer': int, 'string': str,
+                           'array': list, 'object': dict}[expected]
+
+
+def json_equal(actual, expected):
+    """JSON booleans are distinct from numbers, also inside containers."""
+    if type(actual) is bool or type(expected) is bool:
+        return type(actual) is type(expected) and actual == expected
+    if isinstance(actual, dict) or isinstance(expected, dict):
+        return (isinstance(actual, dict) and isinstance(expected, dict)
+                and actual.keys() == expected.keys()
+                and all(json_equal(actual[key], expected[key]) for key in actual))
+    if isinstance(actual, list) or isinstance(expected, list):
+        return (isinstance(actual, list) and isinstance(expected, list)
+                and len(actual) == len(expected)
+                and all(json_equal(a, e) for a, e in zip(actual, expected)))
+    return actual == expected
+
+
+
+def evaluate(value, rule):
+    """Keep missing evidence separate from an observed mismatch in both runners."""
+    try:
+        actual = field(value, rule.get('path', ''))
+        if ('min' in rule or 'max' in rule) and not result_type(actual, 'number'):
+            return actual, False, False
+        return actual, True, _matches(actual, rule)
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        return None, False, False
+
+
+def schema_one(value):
+    return type(value) is int and value == 1
 
 
 def assertion_results(value, rules):
     results = []
     for index, rule in enumerate(rules):
         operator = next(key for key in OPERATORS if key in rule)
-        try:
-            actual = field(value, rule.get('path', ''))
-            passed = check(value, rule)
-            available = True
-        except (KeyError, IndexError, TypeError):
-            actual, passed, available = None, False, False
+        actual, available, passed = evaluate(value, rule)
         results.append({'index': index, 'rule': copy.deepcopy(rule), 'actual': copy.deepcopy(actual),
             'expected': copy.deepcopy(rule[operator]), 'available': available, 'passed': bool(passed)})
     return results
@@ -98,7 +144,7 @@ def readonly(step):
 
 def validate_spec(spec):
     required = {'schemaVersion', 'interface', 'subjectOrderSha256', 'originalTesting', 'scenario', 'bounds', 'provenance'}
-    if type(spec) is not dict or set(spec) != required or spec['schemaVersion'] != 1 or spec['interface'] != INTERFACE:
+    if type(spec) is not dict or set(spec) != required or not schema_one(spec['schemaVersion']) or spec['interface'] != INTERFACE:
         raise ValueError('Exact held semantic spec required')
     if not isinstance(spec['subjectOrderSha256'], str) or len(spec['subjectOrderSha256']) != 64 or any(c not in '0123456789abcdef' for c in spec['subjectOrderSha256']):
         raise ValueError('Original canonical semantic order hash required')
@@ -108,7 +154,7 @@ def validate_spec(spec):
             type(bounds['maximumCommands']) is not int or not 1 <= bounds['maximumCommands'] <= 2048):
         raise ValueError('Finite held plan window and command bound required')
     scenario = spec['scenario']
-    if (type(scenario) is not dict or scenario.get('schemaVersion') != 1 or
+    if (type(scenario) is not dict or not schema_one(scenario.get('schemaVersion')) or
             set(scenario) - {'schemaVersion', 'steps', 'cell', 'startMode', 'fixture'} or
             type(scenario.get('steps')) is not list or not 1 <= len(scenario['steps']) <= 512):
         raise ValueError('Only an operator-compiled generic native scenario is supported')
@@ -142,7 +188,7 @@ def validate_spec(spec):
             if args.get('action') != 'call' or args.get('function') not in allowed.get(args.get('script'), set()):
                 raise ValueError('Raw Papyrus is limited to the existing native read allowlist')
         timeout = step.get('timeout', 20)
-        if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 180:
+        if not result_type(timeout, 'number') or not 0 < timeout <= 180:
             raise ValueError('Original step deadline must be finite in (0,180]')
         for flag in ('poll', 'observe'):
             if flag in step and type(step[flag]) is not bool: raise ValueError('Step flags require Booleans')
@@ -151,13 +197,9 @@ def validate_spec(spec):
         if type(rules) is not list or (not rules and (step.get('observe') is not True or step.get('poll'))):
             raise ValueError('Every step requires assertions or explicit non-polling observation')
         for rule in rules:
-            if type(rule) is not dict or len(set(rule) & OPERATORS) != 1 or set(rule) - OPERATORS - {'path'} or not isinstance(rule.get('path', ''), str):
+            validate_assertion(rule)
+            if set(rule) - OPERATORS - {'path'}:
                 raise ValueError('Exact native assertion path and one operator required')
-            if 'exists' in rule and type(rule['exists']) is not bool: raise ValueError('Exists requires a Boolean')
-            if 'type' in rule: result_type(None, rule['type'])
-            for operator in ('min', 'max'):
-                if operator in rule and (type(rule[operator]) not in (int, float) or not math.isfinite(rule[operator])):
-                    raise ValueError('Numeric assertions require finite actual units')
     testing = spec['originalTesting']
     if (len(set(names)) != len(names) or type(testing) is not dict or set(testing) != {'start', 'checks'} or
             type(testing['checks']) is not list or [row.get('name') for row in testing['checks']] != names or

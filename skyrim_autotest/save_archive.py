@@ -439,7 +439,7 @@ def verify(directory, section, index, readback_index=None):
                  and json_equal(scenario, state['scenario']) and scenario_hash == state['scenarioHash'],
                  'Archive lacks a final run state bound to the exact original scenario and game process')
         output.update(runId=run_id, edition=edition, scenarioSha256=scenario_hash)
-        validate(scenario)
+        validate(scenario, state.get('configuration'))
         tag, slots = _slots(directory, scenario, section, index, run_id, readback_index)
         _require('owned_saves.py' in state['executorHashes'], 'Run has no owned-save executor source pin')
         restarting = _declared(slots[1]['declared'], 'restart_game') is not None

@@ -9,7 +9,7 @@ import re
 import stat
 
 from .restart_budget import digest, step_identity
-from .scenarios import VR_PROBE_KINDS, first_step_failure, validate
+from .scenarios import VR_PROBE_KINDS, first_step_failure, retryable_observation, validate
 from . import inventory_events
 
 
@@ -72,7 +72,7 @@ class IncompleteStepReceipt(ValueError):
     """A receipt identifies the declared step but has no completed result."""
 
 
-def read_step_receipt(directory, path, section, index, step, run_id, *, response_limit=_JSON_LIMIT):
+def read_step_receipt(directory, path, section, index, step, run_id, *, response_limit=_JSON_LIMIT, configuration=None):
     match = _RECEIPT.fullmatch(path.name)
     if match is None or match.group(1, 2) != (section, f'{index:03d}'):
         raise ValueError('Unexpected qualification receipt filename: ' + path.name)
@@ -105,7 +105,7 @@ def read_step_receipt(directory, path, section, index, step, run_id, *, response
     raw, raw_hash = _read_json(directory / response['file'], response_limit)
     if raw_hash != response['sha256']:
         raise ValueError('Qualification response byte hash differs: ' + response['file'])
-    failure = first_step_failure(raw, step)
+    failure = first_step_failure(raw, step, configuration)
     if failure is not None:
         raise ValueError(f'Qualification response fails {failure[0]} at {failure[1]}: {path.name}')
     return {'declared': step, 'raw': raw, 'rawDigest': digest(raw),
@@ -118,7 +118,7 @@ def read_step_receipt(directory, path, section, index, step, run_id, *, response
                       'response': response}}
 
 
-def _read_receipts(directory, section, steps, run_id):
+def _read_receipts(directory, section, steps, run_id, configuration=None):
     receipts, identifiers, used_responses = {}, set(), set()
     for path in directory.glob('scenario-step-*.receipt.json'):
         match = _RECEIPT.fullmatch(path.name)
@@ -129,7 +129,7 @@ def _read_receipts(directory, section, steps, run_id):
         if (observed_section != section or index_text != f'{index:03d}' or index >= len(steps)
                 or index in receipts or identifier in identifiers):
             raise ValueError('Duplicate or unexpected qualification receipt slot: ' + path.name)
-        slot = read_step_receipt(directory, path, section, index, steps[index], run_id)
+        slot = read_step_receipt(directory, path, section, index, steps[index], run_id, configuration=configuration)
         name = slot['proof']['response']['file']
         if name in used_responses:
             raise ValueError('Qualification receipt does not name its own flat response: ' + path.name)
@@ -353,7 +353,7 @@ def _verify_extension_endpoint(slot, native_line, native_row, returned, context)
     slot['proof']['journal']['port'] = port
 
 
-def _verify_journal_result(slot, example_context=None):
+def _verify_journal_result(slot, example_context=None, configuration=None):
     proof, final = slot['proof'], slot['proof']['requestAttempts']
     if len(slot['seenAttempts']) != final or len(slot['returned']) != final:
         raise ValueError('Qualification journal does not corroborate every declared attempt')
@@ -364,7 +364,7 @@ def _verify_journal_result(slot, example_context=None):
         if any(digest(row.get('args')) != expected_args or 'result' not in row for _, row in slot['returned'].values()):
             raise ValueError('Qualification journal request does not match the declared tool arguments')
         if (digest(returned['result']) != slot['rawDigest']
-                or any(first_step_failure(slot['returned'][index][1]['result'], slot['declared']) is None
+                or any(not retryable_observation(slot['returned'][index][1]['result'], slot['declared'], configuration)
                        for index in range(1, final))):
             raise ValueError('Qualification journal tool response does not match the declared attempt outcome')
         proof['journal'] = {'returnedLine': line}
@@ -481,7 +481,8 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
 
     if type(run_id) is not str or not run_id or (scenario_sha256 is not None and not _is_digest(scenario_sha256)):
         raise ValueError('Invalid qualification run identity or scenario hash')
-    validate(scenario)
+    configuration = (qualification_state or {}).get('configuration')
+    validate(scenario, configuration)
     section = 'postSteps' if scenario.get('kind') in VR_PROBE_KINDS else 'steps'
     steps = scenario.get(section, [])
     if not steps:
@@ -490,7 +491,7 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
         raise ValueError('Qualification evidence root must be a regular directory')
-    slots = _read_receipts(directory, section, steps, run_id)
+    slots = _read_receipts(directory, section, steps, run_id, configuration)
     timing = span(scenario)
     timed_slots = []
     if timing is not None:
@@ -562,7 +563,7 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
         if 'timed' in slot:
             _verify_timed_step(slot, context, run_id, scenario_sha256)
         else:
-            _verify_journal_result(slot, context)
+            _verify_journal_result(slot, context, configuration)
         if 'inventoryAction' in slot:
             from .qualification_inventory import verify_pulses
             action, pin = slot['inventoryAction'], inventory_movie['sha256']

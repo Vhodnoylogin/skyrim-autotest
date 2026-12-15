@@ -1,5 +1,50 @@
 # Configuration contract (schemaVersion 1)
 
+## Product-owned polling declarations
+
+Only the operator's frozen configuration can authorize repeated global Papyrus
+reads of an actor. No product read is available by default. Review the native
+implementation and include this field alongside the usual configuration keys.
+
+```json
+{
+  "subject_reads": {
+    "document": {
+      "schemaVersion": 1,
+      "editions": [
+        "se",
+        "vr"
+      ],
+      "script": "ExampleNative",
+      "reads": {
+        "Score": "int"
+      }
+    },
+    "sha256": "da048dd9b1cc3233cac25b05d1f4220b9e9d94dc9ae86e0f983775c2782a1dd8",
+    "actors": [
+      "0x00000014"
+    ]
+  }
+}
+```
+
+The owning mod supplies the document. Pin its canonical UTF-8 JSON with
+`skyrim_autotest.restart_budget.digest`. The digest detects changes. It cannot
+establish that a script has no side effects. Authorize only reviewed getters
+and specific actor form IDs for this run. One document declares 1–32 distinct
+global functions of one Actor returning bool, int, float, string or their
+one-dimensional arrays. The actor list contains 1–64 unique nonzero forms.
+
+Use literal `args: [{"form":"0x14"}]` with action `call`, the exact script and
+function, no self, and optional timeoutMs from 1 to 12000. Enable guardWorld
+for evidence that must stay in one world. No polling permission comes from a
+scenario or a response. Both the live reader and archive reader require a
+successful call, declared return type and matching value. An empty typed array
+is a reading and may still fail an assertion. Existing scenarios which polled
+a hardcoded mod getter require the reviewed declaration at migration. Historical
+archives retain their original executor and configuration.
+
+
 Optional `native14_live` pins the actual modules/expected absence and freshness
 policy for executor-local read-only native14 steps. It is VR-only and requires
 separate live qualification; see [owned native14 reads](native14-live.md).

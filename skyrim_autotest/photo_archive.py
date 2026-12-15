@@ -569,7 +569,7 @@ def verify(directory, group, section='steps'):
                  'Archive lacks a final run state bound to this exact SE scenario and process')
         photography.name(group)
         _require(section in ('steps', 'postSteps'), 'Unsupported photo scenario section')
-        validate(scenario)
+        validate(scenario, state.get('configuration'))
         configuration = state.get('configuration', {})
         settings = configuration.get('photography', {})
         policy = settings.get('seReadback')

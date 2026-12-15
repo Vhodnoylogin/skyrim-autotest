@@ -265,7 +265,7 @@ def main(argv=None):
                 from .editions import input_route, validate_initial_world, validate_scenario
                 from .restart_budget import plan
                 from .test_extension import describe_plan, prepare as prepare_extensions
-                validate(scenario)
+                validate(scenario, value)
                 driver, control = input_route(value)
                 se_fixture_budget = validate_scenario(value, scenario, driver, control)
                 if driver == 'hardware':

@@ -2337,7 +2337,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
 
     admission.stage = 'scenario_validate'
     from .scenarios import validate
-    validate(scenario)
+    validate(scenario, P.value)
     admission.stage = 'boundary_plan'
     from . import boundary_collection
     if 'boundary_collection' in P.value:

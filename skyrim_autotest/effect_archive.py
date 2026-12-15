@@ -535,7 +535,7 @@ def verify(directory, section, index):
         _require(type(run_id) is str and _RUN_ID.fullmatch(run_id) and state.get('done') is True
                  and state.get('scenarioHash') == scenario_hash and json_equal(state.get('scenario'), scenario),
                  'Effect archive lacks a finalized run with the original scenario')
-        validate(scenario)
+        validate(scenario, state.get('configuration'))
         _require(section in ('steps', 'postSteps') and type(index) is int and 2 <= index < len(scenario.get(section, ()))
                  and effect_witness.FIELD in scenario[section][index]['args'], 'Select a declared effectWitness readback step')
         output.update(runId=run_id, scenarioSha256=scenario_hash, section=section, index=index)

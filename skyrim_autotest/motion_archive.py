@@ -113,12 +113,12 @@ def verify(directory):
                  and scenario_sha == state.get('scenarioHash') and json_equal(scenario, state.get('scenario')),
                  'Archive lacks a final SE state bound to the original scenario')
         output.update(runId=run_id, scenarioSha256=scenario_sha)
-        validate(scenario)
+        validate(scenario, state.get('configuration'))
         _require(se_motion.planned(scenario, state['configuration']), 'No declared SE movement holds in the archived scenario')
         _require(all(json_equal(state[key], result.get(key)) for key in ('seMotionCapability', 'seMotionAttempts')),
                  'Final result differs from archived SE motion state')
         source = _archived_source_proof(directory, state['executorHashes'])
-        slots = qualification_steps._read_receipts(directory, 'steps', scenario['steps'], run_id)
+        slots = qualification_steps._read_receipts(directory, 'steps', scenario['steps'], run_id, state['configuration'])
         selected = [slot for slot in slots if witness.tracks_step(slot)]
         for slot in selected:
             slot['motionRows'] = []
@@ -126,7 +126,7 @@ def verify(directory):
         journal_sha = qualification_steps._read_journal(directory / 'steps.jsonl', slots, se_admissions=admissions,
                                                         motion_lifecycle=lifecycle_rows)
         for slot in selected:
-            qualification_steps._verify_journal_result(slot)
+            qualification_steps._verify_journal_result(slot, configuration=state['configuration'])
         initial_line, initial = _initial_world(state, scenario, lifecycle_rows)
         cell = initial['scene']['cell']['formId']
         modules = _images(state, initial)
