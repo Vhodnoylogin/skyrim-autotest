@@ -87,12 +87,16 @@ def _combined_core(tools, main):
             hit._patch(main, main, (*hit.MAIN_EDITS, *MAIN_EDITS, *look.MAIN_EDITS), 'main.cpp'))
 
 
-def prepare(path, version='1.36.0'):
+def prepare(path, version='1.36.0', *, location_utf8=False):
+    if location_utf8 and version != '1.39.0':
+        raise ValueError('SE location UTF-8 requires DevBench 1.39.0')
     commit, _ = decoder.RELEASES[version]
     source, inputs, outputs, _, _ = hit.prepare(path, commit)
     decoder_hashes = _decoder_inputs(source, commit)
     tools, main = (source / 'src' / name for name in ('Tools.cpp', 'main.cpp'))
     outputs[tools], outputs[main] = _combined_core(inputs[tools], inputs[main])
+    if location_utf8:
+        outputs[tools] = decoder.scene_location_utf8(outputs[tools])
     keyboard, papyrus = (source / 'src' / name for name in ('KeyboardInput.cpp', 'Papyrus.cpp'))
     for target in (keyboard, papyrus):
         if target.is_symlink() or not target.resolve().is_relative_to(source):
@@ -118,7 +122,7 @@ def prepare(path, version='1.36.0'):
         'schemaVersion': 1, 'composition': f'devbench-{release_family}-se-combined', 'source': str(source),
         'devBenchCommit': commit, 'submodules': hit.SUBMODULES, 'npcSourceBase': NPC_BASE,
         'features': ['npc_persistence', 'inventory_menu', 'input.tapUi', 'input.fencedHold', 'se_look_input', 'engine_hits',
-                     'papyrus.Game.GetGameSettingString.utf8'],
+                     'papyrus.Game.GetGameSettingString.utf8'] + (['scene.location.name.utf8'] if location_utf8 else []),
         'buildPerformed': False, 'gameValidated': False, 'installedFilesChanged': False,
         'decoderSha256': decoder_hashes,
         'beforeSha256': {p.relative_to(source).as_posix(): decoder.digest(data) for p, data in inputs.items()},
@@ -130,9 +134,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--devbench-version', choices=decoder.RELEASES, default='1.36.0')
+    parser.add_argument('--location-utf8', action='store_true',
+                        help='DevBench 1.39 only: use UTF-8 for inspect scene location names')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
-    plan = prepare(args.source, args.devbench_version)
+    plan = prepare(args.source, args.devbench_version, location_utf8=args.location_utf8)
     result = hit.stage(plan) if args.apply else {
         **plan[4], 'reviewOnly': True, 'writesPerformed': False, 'receipt': str(plan[3]),
     }

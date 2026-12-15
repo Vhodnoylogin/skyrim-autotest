@@ -55,6 +55,22 @@ python tools/apply_devbench_136_se_combined.py --source '<build>/source' --devbe
 python tools/apply_devbench_136_se_combined.py --source '<build>/source' --devbench-version 1.39.0 --apply
 ```
 
+## Optional UTF-8 scene location names
+
+Use this build option only for a profile whose game location names are
+known to be UTF-8. On a Windows-1251 host, the default ANSI conversion
+can corrupt localized names already encoded in UTF-8. For VR add
+`--location-utf8` to **both** the review and apply commands with
+`--vr-modal-text`. For SE add it to the two **combined** commands after
+the regular decoder step. Build a new host and update its DLL pins.
+
+This changes only `inspect` → `scene` → `location.name`. The provider
+passes valid UTF-8 through and retains the original conversion for invalid
+UTF-8. A legacy name can also happen to be valid UTF-8, so keep the default
+for ANSI or unknown inputs. Compare the same location form ID with a trusted
+localized label. Cell names, actor names and other forms keep their existing
+conversion. Autotest preserves the returned JSON in its original journal.
+
 ## Optional VR driver provenance
 
 For an evidence-only build on the exact 1.39.0 VR source, use the staging

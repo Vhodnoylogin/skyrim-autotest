@@ -107,8 +107,29 @@ def verify_checkout(source, devbench_commit=DEV_BENCH):
             raise ValueError('Official checkout/submodule changed: ' + path)
 
 
-def prepare(path, version='1.36.0', *, vr_papyrus=False, vr_modal_text=False):
+def scene_location_utf8(data):
+    """Explicit provider contract for inspect scene.location.name only."""
+    source = canonical(data)
+    name_site = b'if (const char* n = a_form->GetName(); n && *n)\n\t\t\t\t'
+    edits = (
+        (b'json IdentifyForm(const RE::TESForm* a_form)',
+         b'json IdentifyForm(const RE::TESForm* a_form, bool locationUtf8 = false)'),
+        (name_site + b'j["name"] = FromGame(n);',
+         name_site + b'j["name"] = locationUtf8 && ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, n, -1, nullptr, 0) > 0\n'
+         b'\t\t\t\t\t? std::string(n) : FromGame(n);'),
+        (b'j["location"] = IdentifyForm(loc);', b'j["location"] = IdentifyForm(loc, true);'),
+    )
+    for before, after in edits:
+        if source.count(before) != 1:
+            raise ValueError('Expected one DevBench 1.39 scene location source site')
+        source = source.replace(before, after)
+    return original_eol(source, data)
+
+
+def prepare(path, version='1.36.0', *, vr_papyrus=False, vr_modal_text=False, location_utf8=False):
     """Read and validate every source/output precondition before any file write."""
+    if location_utf8 and not vr_modal_text:
+        raise ValueError('VR location UTF-8 requires --vr-modal-text')
     if vr_papyrus and vr_modal_text:
         raise ValueError('Select one VR Papyrus composition')
     if (vr_papyrus or vr_modal_text) and version != '1.39.0':
@@ -118,6 +139,8 @@ def prepare(path, version='1.36.0', *, vr_papyrus=False, vr_modal_text=False):
     verify_checkout(source, commit)
     inputs = {}
     source_files = (TYPEINFO, 'xmake.lua') + (('src/Papyrus.cpp',) if vr_papyrus or vr_modal_text else ())
+    if location_utf8:
+        source_files += ('src/Tools.cpp',)
     for relative in source_files:
         target = source / relative
         if target.is_symlink() or not target.resolve().is_relative_to(source):
@@ -145,6 +168,10 @@ def prepare(path, version='1.36.0', *, vr_papyrus=False, vr_modal_text=False):
             outputs[papyrus] = scalar
             outputs[source / 'src/PapyrusText.h'] = papyrus_text.header_bytes()
             composition = 'vr-papyrus'
+    if location_utf8:
+        tools = source / 'src/Tools.cpp'
+        outputs[tools] = scene_location_utf8(inputs[tools])
+        composition += '-location-utf8'
     backup = source.parent / 'TypeInfo-before.cpp'
     release_family = version.rsplit('.', 1)[0].replace('.', '')
     receipt = source.parent / f'devbench-{release_family}-{composition}.json'
@@ -211,9 +238,10 @@ def checkpoint(receipt, state, *, initial=False):
         temporary.replace(receipt)
 
 
-def apply(path, version='1.36.0', *, vr_papyrus=False, vr_modal_text=False):
-    source, inputs, outputs, receipt = prepare(path, version, vr_papyrus=vr_papyrus, vr_modal_text=vr_modal_text)
-    # Recheck immediately before the first write, including both captured files.
+def apply(path, version='1.36.0', *, vr_papyrus=False, vr_modal_text=False, location_utf8=False):
+    source, inputs, outputs, receipt = prepare(
+        path, version, vr_papyrus=vr_papyrus, vr_modal_text=vr_modal_text, location_utf8=location_utf8)
+    # Recheck immediately before the first write, including all captured files.
     if any(target.read_bytes() != before for target, before in inputs.items()):
         raise ValueError('Source changed after preparation; nothing written')
     result = {'sourceCommit': RELEASES[version][0], 'submodules': SUBMODULES,
@@ -287,14 +315,16 @@ def main():
                             help='also repair the scalar Game.GetGameSettingString producer for VR 1.39.0')
     vr_variant.add_argument('--vr-modal-text', action='store_true',
                             help='also repair VR 1.39.0 Game settings and approved MessageBoxMenu text returns')
+    parser.add_argument('--location-utf8', action='store_true',
+                        help='DevBench 1.39 only: use UTF-8 for inspect scene location names')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     if args.apply:
         result = apply(args.source, args.devbench_version, vr_papyrus=args.vr_papyrus,
-                       vr_modal_text=args.vr_modal_text)
+                       vr_modal_text=args.vr_modal_text, location_utf8=args.location_utf8)
     else:
         source, _, outputs, receipt = prepare(args.source, args.devbench_version, vr_papyrus=args.vr_papyrus,
-                                              vr_modal_text=args.vr_modal_text)
+                                              vr_modal_text=args.vr_modal_text, location_utf8=args.location_utf8)
         result = {'source': str(source), 'reviewOnly': True, 'writesPerformed': False,
                   'plannedFiles': [str(path) for path in outputs], 'receipt': str(receipt)}
     print(json.dumps(result, indent=2))
