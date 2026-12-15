@@ -1172,6 +1172,9 @@ class Session:
         if P.value.get('copied_profile_mods') is not None:
             from .copied_profile import apply as apply_copied_profile
             apply_copied_profile(self, P.snapshot(), source_order=source_order)
+        if 'vr_virtual_calibration' in P.value:
+            from . import virtual_calibration
+            virtual_calibration.apply(self, P.snapshot(), source_profile, test_profile)
         prefs = test_profile / 'SkyrimPrefs.ini'
         if prefs.exists():
             text = prefs.read_text(encoding='utf-8-sig')

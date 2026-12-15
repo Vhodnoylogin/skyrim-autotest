@@ -190,3 +190,26 @@ was retired and the player's inventory gained one item. Leaving the 3D
 streaming range alone cannot satisfy the effect. The report keeps this
 result separate from exit and recovery. A controller model name and rendered
 headset pixels require separate evidence.
+
+### Reuse an in-game calibration for the virtual player
+
+For a disposable virtual VR session whose source profile lacks both calibration
+keys, you can explicitly supply a copy of a previously calibrated virtual
+profile's SkyrimPrefs.ini. Keep this input outside the installation and runtime.
+Compute its SHA-256 with PowerShell `Get-FileHash` and use lowercase hex.
+
+```json
+{
+  "vr_virtual_calibration": {
+    "source": "C:/Autotest/fixtures/virtual/SkyrimPrefs.ini",
+    "sha256": "<64 lowercase hexadecimal characters>"
+  }
+}
+```
+
+The executor reads only the completed flag and character height offset from
+the donor's VR section. It checks the digest again before writing the disposable
+copy. Existing calibration keys, ambiguous settings, hardware and reusable
+profiles are refused. Leave this option out when testing the first-run dialog.
+The recorded preparation is distinct from observing successful gameplay and
+does not calibrate SteamVR, the room or a physical headset.

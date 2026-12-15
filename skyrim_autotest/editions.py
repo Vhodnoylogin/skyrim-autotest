@@ -62,6 +62,8 @@ def input_route(configuration, driver_backend=None, input_backend=None):
 
 def validate_scenario(configuration, scenario, driver_backend, input_backend):
     edition = target(configuration)['edition']
+    if 'vr_virtual_calibration' in configuration and (edition, driver_backend, input_backend) != ('vr', 'file', 'driver'):
+        raise ValueError('In-game calibration template requires virtual VR input')
     if ('vrMoveHold' in configuration.get('interactive_session', {})
             and (edition, driver_backend, input_backend) != ('vr', 'file', 'driver')):
         raise ValueError('vrMoveHold requires the Skyrim VR virtual OpenVR file adapter')
