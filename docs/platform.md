@@ -12,6 +12,15 @@ In an owned VR file-driver session, `controller.perform` can issue one
 and `expectedMenu`. Set `expectedMenu` to `null` for ordinary gameplay or
 name the exact currently open menu, for example `TweenMenu`.
 
+For an optional game-side input trace, add `"recordEngineInput": true`
+to the button request. Use only in an isolated session with an idle DevBench
+recorder. The recorder can include unrelated input and scene activity during
+this step. Keep the trace private. The response includes
+`engineInputRecording` with the relative evidence path, correlation ID,
+input event count and limit flag. Check the raw events and the resulting
+game state separately. An event count alone cannot establish which handler
+consumed a button. A failed step may still have a trace in the run directory.
+
 The action starts from the current neutral frame and keeps the head and hand
 poses. Success requires driver acknowledgement, matching control observations
 in the game process and a verified neutral release. Use a separate

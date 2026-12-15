@@ -458,6 +458,18 @@ class VrButtonTests(unittest.TestCase):
             self.dispatch()
         self.assertEqual([r['action'] for r in self.driver_calls], ['status'])
 
+    def test_engine_input_diagnostics_are_opt_in_and_do_not_replace_openvr_edges(self):
+        args = dict(ACTION, request=dict(ACTION['request'], recordEngineInput=True))
+        platform.validate(args)
+        with patch('skyrim_autotest.input_activity.button_activity') as record:
+            record.return_value.__enter__.return_value = {'inputEventCount': 0}
+            result = self.dispatch(args)
+        self.assertEqual(result['engineInputRecording']['inputEventCount'], 0)
+        self.assertTrue(result['controllerButton']['releaseObserved'])
+        args['request']['recordEngineInput'] = 1
+        with self.assertRaises(ValueError):
+            platform.validate(args)
+
     def test_application_menu_and_grip_change_only_the_button_bit(self):
         for button, bit in (('application-menu', 1), ('grip', 2)):
             with self.subTest(button=button):

@@ -44,4 +44,46 @@ class InputActivityTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError,'not idle'):input_activity.start(session)
         self.assertEqual(calls,[{'action':'status'}])
 
+
+    def test_vive_recording_uses_unique_files_and_does_not_stop_foreign_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = Session()
+            session.dir = root/'run'
+            session.dir.mkdir()
+            config = SimpleNamespace(game=root/'game', overwrite=root/'overwrite', mods=root/'mods')
+            relative = 'SKSE/Plugins/devbench/recordings/recording_123.json'
+            path = config.overwrite/relative
+            path.parent.mkdir(parents=True)
+            calls = []
+            active = {}
+            def tool(name, args, **kwargs):
+                self.assertEqual(name, 'record')
+                calls.append(args['action'])
+                if args['action'] == 'start':
+                    active.update(recording=True, correlationId=args['correlationId'])
+                if args['action'] == 'stop':
+                    meta = dict(format='devbench-recording-3', correlationId=active['correlationId'])
+                    path.write_text(json.dumps(dict(meta=meta, activityEvents=[dict(kind='input')])))
+                    active.clear()
+                    return dict(path='Data/'+relative, meta=meta, limitReached=False)
+                return active.copy() or dict(state='idle', recording=False)
+            session.tool = tool
+            backend = SimpleNamespace(s=session, call=tool)
+            with patch.object(input_activity.runner, 'P', config):
+                with input_activity.button_activity(backend) as first:
+                    pass
+                self.assertEqual(first['inputEventCount'], 1)
+                self.assertTrue((session.dir/first['path']).is_file())
+                self.assertFalse(path.exists())
+                with self.assertRaisesRegex(RuntimeError, 'input refused'):
+                    with input_activity.button_activity(backend) as second:
+                        raise RuntimeError('input refused')
+                self.assertNotEqual(first['path'], second['path'])
+                with self.assertRaisesRegex(ValueError, 'no stop sent'):
+                    with input_activity.button_activity(backend):
+                        active.update(correlationId='foreign')
+                self.assertEqual(calls.count('stop'), 2)
+                self.assertEqual(calls[-1], 'status')
+
 if __name__=='__main__':unittest.main()

@@ -19,7 +19,9 @@ def validate(operation, request):
     if request.get('action') != ACTION:
         return (vr_inventory.validate(operation, request) or vr_weapon.validate(operation, request)
                 or vr_tween.validate(operation, request))
-    if (operation != 'controller.perform' or set(request) != {'action', 'hand', 'button', 'holdSeconds', 'expectedMenu'}
+    if (operation != 'controller.perform' or set(request) - {'recordEngineInput'} != {
+            'action', 'hand', 'button', 'holdSeconds', 'expectedMenu'}
+            or type(request.get('recordEngineInput', False)) is not bool
             or request['hand'] not in ('left', 'right') or not isinstance(request['button'], str)
             or request['button'] not in BUTTON_BITS or not result_type(request['holdSeconds'], 'number')
             or not .25 <= request['holdSeconds'] <= 2):
@@ -120,6 +122,16 @@ def _same_world(backend, baseline):
 
 
 def perform(backend, request):
+    if request.get('recordEngineInput') is not True:
+        return _perform(backend, request)
+    from .input_activity import button_activity
+    with button_activity(backend) as summary:
+        result = _perform(backend, request)
+    result['engineInputRecording'] = summary
+    return result
+
+
+def _perform(backend, request):
     from .initial_world import guard_checkpoint
     from .platform import Backend
     from .runner import fence_devbench
