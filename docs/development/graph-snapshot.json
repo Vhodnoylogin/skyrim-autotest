@@ -3009,6 +3009,36 @@
       "relation": "observed-on",
       "source_id": "autotest-bridge-refusal-and-typed-contains-offline-20261215",
       "target_id": "autotest-typed-owned-world-observation"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "at-typed-read-integration-20261215",
+      "target_id": "autotest-typed-owned-world-observation"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "at-typed-read-integration-20261215",
+      "target_id": "autotest-native-test-extension-abi1"
+    },
+    {
+      "relation": "affects",
+      "source_id": "at-actor-read-permission-20261215",
+      "target_id": "autotest-typed-owned-world-observation"
+    },
+    {
+      "relation": "reports",
+      "source_id": "at-typed-read-integration-20261215",
+      "target_id": "at-actor-read-permission-20261215"
+    },
+    {
+      "relation": "affects",
+      "source_id": "at-relocated-se-vr-inputs-20261215",
+      "target_id": "autotest-native-edition-release-acceptance"
+    },
+    {
+      "relation": "reports",
+      "source_id": "at-typed-read-integration-20261215",
+      "target_id": "at-relocated-se-vr-inputs-20261215"
     }
   ],
   "nodes": [
@@ -5854,6 +5884,32 @@
         "artifact": "82322ba26e32c753570111d3ba895f0e6271fbda0868883aaa58363995bbf1b3",
         "locator": "local/claw-consumer-20261215/source-suite.log",
         "commit": "736d1960592562d9bdbf09f647b63ab691e3b04e"
+      }
+    },
+    {
+      "id": "at-typed-read-integration-20261215",
+      "kind": "observation",
+      "payload": {
+        "title": "Native and held typed observation predicates now agree on empty typed arrays, schema aliases and missing evidence. Frozen operator actor policy controls product polling and archived attempts. Ran 2385 tests, three skipped. No game was launched.",
+        "commit": "752d83f550f416a994f7a6aa914ec3cf1304160d",
+        "artifact": "be708bf084811fe0a846b291ed2e43b399702da84489facf1b12d94f38360880",
+        "locator": "Local/chats/claw/delivery-20261215/skyrim-autotest.json"
+      }
+    },
+    {
+      "id": "at-actor-read-permission-20261215",
+      "kind": "issue",
+      "payload": {
+        "title": "Move the named product read list out of the runner. Reject out-of-scope actors and invalid typed attempts.",
+        "state": "resolved"
+      }
+    },
+    {
+      "id": "at-relocated-se-vr-inputs-20261215",
+      "kind": "issue",
+      "payload": {
+        "title": "Requalify TEST SE and VR after relocation. Verify actual DevBench, required profile mods, provider hashes and paths before running subjects.",
+        "state": "open"
       }
     }
   ],
