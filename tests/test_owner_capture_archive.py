@@ -11,6 +11,22 @@ from skyrim_autotest import cli, inspect_extension, interactive, mapped_images, 
 import test_interactive_owner_scene as scene_fixture
 
 
+class ProviderPathTests(unittest.TestCase):
+    def test_windows_generic_separators_only(self):
+        matches = owner_capture_archive._provider_path_matches
+        expected = r'D:\Games With Spaces\interactive-captures\owner\original\a.png'
+        generic = expected.replace('\\', '/')
+        for reported in (expected, generic, expected.replace('\\', '/', 2)):
+            self.assertTrue(matches(reported, expected))
+        for reported in (None, 123, generic[3:], generic.replace('D:', 'E:'),
+                         generic.replace('/owner/', '/owner/../owner/'),
+                         generic.replace('/owner/', '/other/'),
+                         generic.replace('/original/', '//original/'),
+                         generic.replace('a.png', 'b.png'), generic + ':stream'):
+            self.assertFalse(matches(reported, expected))
+        self.assertFalse(matches(r'/tmp/owner\original/a.png', '/tmp/owner/original/a.png'))
+
+
 class OwnerCaptureArchiveTests(unittest.TestCase):
     def setUp(self):
         fixture = scene_fixture.InteractiveOwnerSceneTests()

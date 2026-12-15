@@ -150,7 +150,7 @@ class InteractiveOwnerSceneTests(unittest.TestCase):
         receipt = {'kind': 'screenshot', 'requestId': request_id, 'readyBy': 'event', 'runId': args['runId'],
                    'cellFormID': int(CELL, 16), 'checkpointId': checkpoint, 'ok': True, 'provider': 'openshaders',
                    'uiExcluded': True, 'inconclusive': False, 'degraded': [], 'sceneMismatch': False,
-                   'file': self.created_image.name, 'path': str(self.created_image), 'bytes': len(self.image),
+                   'file': self.created_image.name, 'path': self.created_image.as_posix(), 'bytes': len(self.image),
                    'width': 1, 'height': 1}
         self.native_events = [event(3, 'capture.ready', {'requestId': request_id, 'renderFrame': 14,
                               'ok': True, 'uiExcluded': True, 'width': 1, 'height': 1}),

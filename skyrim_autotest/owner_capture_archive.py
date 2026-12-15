@@ -103,6 +103,16 @@ def _scene_read(rows, first, last, cell, port):
              'Original scene or menu readback does not bind the capture cell')
 
 
+def _provider_path_matches(reported, expected):
+    # DevBench writes Windows paths in generic format. Only translate
+    # separators; resolving against the replay machine could hide a substitution.
+    if type(reported) is not str:
+        return False
+    if PureWindowsPath(expected).is_absolute():
+        reported = reported.replace('/', '\\')
+    return reported == expected
+
+
 def _originals(directory, checkpoint, entry, receipt):
     collected = directory / 'evidence'
     capture_artifact._directory(collected)
@@ -115,7 +125,8 @@ def _originals(directory, checkpoint, entry, receipt):
     expected_image = str(path / 'owner' / 'original' / (checkpoint + '.png'))
     expected_receipt = str(path / (checkpoint + '.receipt.json'))
     _require(path.is_absolute() and path.name == 'interactive-captures'
-             and source == receipt['path'] == expected_image and receipt['file'] == checkpoint + '.png',
+             and source == expected_image and _provider_path_matches(receipt['path'], expected_image)
+             and receipt['file'] == checkpoint + '.png',
              'Provider output path differs from the admitted original PNG')
     all_data = {}
     for key, suffix, original in (('receipt', '.receipt.json', expected_receipt), ('original', '.png', expected_image)):
