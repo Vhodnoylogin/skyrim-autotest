@@ -84,15 +84,29 @@ def _sample(backend, origin, identities=None):
     return frame, devices
 
 
+def _button_matches(frame, command, hand):
+    if vr_pickup.input_matches(frame, command, hand):
+        return True
+    # OpenVR can mirror Application Menu press as touch on the same button.
+    # Keep the raw observation and require exact neutral on release.
+    controls = command[hand]['controller']
+    mask = 1 << BUTTON_BITS['application-menu']
+    if controls['pressed'] != mask or controls['touched'] != 0:
+        return False
+    mirrored = copy.deepcopy(command)
+    mirrored[hand]['controller']['touched'] = mask
+    return vr_pickup.input_matches(frame, mirrored, hand)
+
+
 def _edge(backend, expected, previous, allowed, hand, origin, identities):
     previous_packet = previous[hand]['controller']['packetNumber']
     while True:
         frame, _ = _sample(backend, origin, identities)
         backend.remaining()
-        if (vr_pickup.input_matches(frame, expected, hand)
+        if (_button_matches(frame, expected, hand)
                 and frame[hand]['controller']['packetNumber'] != previous_packet):
             return frame
-        if not any(vr_pickup.input_matches(frame, control, hand) for control in (allowed, expected)):
+        if not any(_button_matches(frame, control, hand) for control in (allowed, expected)):
             raise ValueError('Unexpected OpenVR controls during the Vive button input')
         backend.pause(min(.025, backend.remaining()))
 

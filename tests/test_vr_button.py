@@ -157,7 +157,11 @@ class VrButtonTests(unittest.TestCase):
             if role != 'hmd':
                 frame[role]['controller']['packetNumber'] = self.driver_sequence
         if self.driver_sequence == 2:
-            if self.mode == 'no-press':
+            if self.mode == 'menu-touch':
+                frame['right']['controller']['touched'] = 2
+            elif self.mode == 'other-touch':
+                frame['right']['controller']['touched'] = 6
+            elif self.mode == 'no-press':
                 hardware.release(frame)
             elif self.mode == 'wrong-route':
                 frame['right']['index'] = 9
@@ -404,6 +408,20 @@ class VrButtonTests(unittest.TestCase):
             self.assertEqual(self.session.state['hardwareFrame'][role]['matrix'], base[role]['matrix'])
         self.assertFalse(hardware.active(self.session.state['hardwareFrame']))
         self.focus.assert_called_once_with(GAME, activate=False)
+
+    def test_openvr_menu_touch_preserves_raw_sample_and_neutral_release(self):
+        self.mode = 'menu-touch'
+        args = dict(ACTION, request=dict(ACTION['request'], hand='right', button='application-menu'))
+        result = self.dispatch(args)
+        self.assertEqual(self.driver_calls[1]['frame']['right']['controller']['touched'], 0)
+        self.assertEqual(result['openVR']['press']['right']['controller']['touched'], 2)
+        self.assertEqual(result['openVR']['release']['right']['controller']['touched'], 0)
+
+    def test_unrelated_touch_during_menu_press_still_fails(self):
+        self.mode = 'other-touch'
+        args = dict(ACTION, request=dict(ACTION['request'], hand='right', button='application-menu'))
+        with self.assertRaisesRegex(ValueError, 'Unexpected OpenVR controls'):
+            self.dispatch(args)
 
     def test_application_menu_and_grip_change_only_the_button_bit(self):
         for button, bit in (('application-menu', 1), ('grip', 2)):
