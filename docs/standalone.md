@@ -62,6 +62,65 @@ headset and controllers, use the installed hardware route. Match
 `required_mods` to the scenario. Set `fixture_dir` when it uses an external
 save pair. [SteamVR setup](vr-startup.md#prepare-the-configuration)
 
+### Check the bundled VR full cycle offline
+
+For a first check, export `startup.json` with `guide --json --edition vr --example startup.json`
+and pass it to `config-check` as shown below for SE. The larger
+`vr-full-cycle.scenario.json` exercises save/load and an independent extension.
+It requires extra inputs even for static validation.
+
+Use the portable VR installation (including its tools) and PowerShell 7.
+Prepare three trusted VR binaries in one external directory using the
+[DevBench 1.39+ recipe](devbench-139.md), [save mapping build](vr-save-mapping.md)
+and [snapshot example build](owned-snapshot-example.md). Check their origin
+before use. The hashes below identify your files. They cannot establish
+compatibility. Set these paths to your installation, provider folder and a
+**new** output directory. Run the block once per new directory.
+
+```powershell
+$root = 'C:/Tools/SkyrimAutotest'
+$plugins = 'C:/TestBuilds/vr'
+$out = 'C:/Autotest/vr-example'
+```
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$tool = Join-Path $root 'run.py'
+function Invoke-AutotestPython {
+    python -I -B @args
+    if ($LASTEXITCODE -ne 0) { throw "Python exited with $LASTEXITCODE" }
+}
+if (Test-Path -LiteralPath $out) { throw 'Choose a new directory' }
+Invoke-AutotestPython $tool init --edition vr --directory $out --bridge-port 8931 | Out-Null
+Invoke-AutotestPython "$root/tools/prepare_owned_snapshot_example.py" --edition vr `
+    --dll "$plugins/AutotestExampleObserver.dll" --output "$out/snapshot"
+$config = Get-Content -Raw "$out/config.json" | ConvertFrom-Json -AsHashtable
+$fragment = Get-Content -Raw "$out/snapshot/example.config-fragment.json" | ConvertFrom-Json -AsHashtable
+$config.test_extensions = $fragment.test_extensions
+$config.staged_plugins = @($fragment.staged_plugins)
+$config.allow_owned_save_load = $true
+$config.vr_save_mapping = @{}
+foreach ($file in 'devbench.dll','AutotestVRSaveMapping.dll') {
+    $path = (Get-Item -LiteralPath "$plugins/$file").FullName
+    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $key = if ($file -eq 'devbench.dll') { 'devbenchSha256' } else { 'providerSha256' }
+    $config.vr_save_mapping[$key] = $hash
+    $config.staged_plugins += @{source=$path; destination="SKSE/Plugins/$file"; sha256=$hash}
+}
+$config | ConvertTo-Json -Depth 32 | Set-Content -Encoding utf8 "$out/example-config.json"
+Invoke-AutotestPython $tool guide --json --edition vr --example vr-full-cycle.scenario.json |
+    Set-Content -Encoding utf8 "$out/cycle.json"
+Invoke-AutotestPython $tool --config "$out/example-config.json" config-check --scenario "$out/cycle.json"
+```
+
+Expect `configurationValid` and `scenarioValid` to be true. This checks the
+declaration only. The new file still contains placeholder paths. For live
+use complete the [VR setup](vr-startup.md), including the driver, Realm of
+Lorkhan, VRIK, HIGGS and World Observer described in the
+[VR scenario prerequisites](executor-qualification.md#skyrim-vr). Preserve
+other providers when merging settings. Check the actual MO2 Bridge port and
+use preflight before running. No timing extension is required by this example.
+
 ## Run manually or give these commands to a model
 
 Give the model local terminal access, the external configuration, the test
