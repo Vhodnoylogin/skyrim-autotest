@@ -239,8 +239,8 @@ scenario steps before the hold. When the owner asks to take over, route
 
 The executor verifies ready gameplay and the owned foreground window, then records
 the handoff before replying. It keeps the session available for scene reads,
-the optional screenshot and `finish-interactive`. Automated movement is refused
-after handoff for the rest of this hold. The owner's ordinary game input is
+the optional screenshot and `finish-interactive`. By default, automated movement
+is refused after handoff for the rest of this hold. The owner's ordinary game input is
 independent from the automation queue.
 
 - SE and virtual VR confirm neutral synthetic input before handoff.
@@ -324,3 +324,33 @@ original platform and native records under the same interaction ID, and
 identifies the complete motion receipt in `seMotionAttempts` or `vrMotionAttempts`
 by ID and SHA-256.
 See [offline and native acceptance](validation.md) for evidence scope.
+
+
+### Return control to automation in the same session
+
+For SE with `seMoveHold` or virtual VR with `vrMoveHold`, set
+`"ownerScene": {"returnHotkey": "ctrl-shift-f10"}` in `interactive_session`.
+Keep the existing `platform` and `inspect` permissions and agent binding.
+The setting is optional. Omit it if the chord conflicts with other software.
+It does not enable synthetic input on a physical headset.
+
+After takeover, stop player input and release your controls. In the original
+game cell, close menus, keep Skyrim in front and wait for any action to finish.
+Hold Ctrl+Shift+F10 for about one second, then release all three keys. The
+executor samples the local Windows chord while idle. It checks foreground,
+owned world, scene and neutral synthetic controls. This is a local input
+gesture, not proof of who pressed the keys or physical device inactivity.
+
+Wait for `interactive-owner-returned` in `steps.jsonl` and
+`interactiveSession.ownerReturn` in the run state. A refused gesture leaves
+the player in control. If focus was lost or the chord was missed, release
+all keys and try a fresh gesture. No automatic input is sent by returning.
+Send a **new** movement request. Even an action linked later to a player
+command already in the queue at return is refused. The cutoff uses the local
+queue's receipt order, not audio capture time. Do not forward buffered speech
+from the previous control period.
+
+Each hold supports one handoff and one return. Original owner captures must
+finish before return. The original handoff remains in the archive. An
+uncertain action cannot be cleared by the hotkey. Use `finish-interactive`
+to end the session when resumption is unavailable.

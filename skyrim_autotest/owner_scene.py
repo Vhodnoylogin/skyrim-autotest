@@ -16,8 +16,10 @@ _ROOT = 'interactive-captures'
 
 
 def policy(value):
-    if type(value) is not dict or set(value) - {'capture'}:
-        raise ValueError('ownerScene accepts an optional exact capture policy')
+    if type(value) is not dict or set(value) - {'capture', 'returnHotkey'}:
+        raise ValueError('Unknown ownerScene setting')
+    if 'returnHotkey' in value and value['returnHotkey'] != 'ctrl-shift-f10':
+        raise ValueError('Only ctrl-shift-f10 is supported for owner return')
     if 'capture' not in value:
         return value
     capture = value['capture']

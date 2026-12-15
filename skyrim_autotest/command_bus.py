@@ -612,6 +612,21 @@ class CommandBus:
                       'sourceEventId': source['source_event_id'], 'kind': source['kind'], 'digest': source['digest']}
         return provenance, min(route['expires'], source['claim_until'])
 
+    def owner_input_sequence(self, session_id, binding, channel, command_id=None):
+        """Read the player input order, independent of when the model routes an action."""
+        with self._transaction() as con:
+            if self._identity(con) != channel:
+                raise _conflict('Interactive channel changed during owner return')
+            self._session(con, session_id, binding)
+            if command_id is None:
+                return con.execute('SELECT coalesce(max(seq),0) FROM commands WHERE session_id=?',
+                                   (session_id,)).fetchone()[0]
+            row = con.execute('SELECT seq FROM commands WHERE session_id=? AND id=?',
+                              (session_id, command_id)).fetchone()
+            if row is None:
+                raise _conflict('Owner return requires an original input on this session')
+            return row[0]
+
     def routed_source(self, session_id, action_id, claim_id, binding, channel):
         with self._transaction() as con:
             command = self._claimed(con, session_id, action_id, claim_id, binding)

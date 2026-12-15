@@ -65,6 +65,8 @@ def validate(settings):
         if 'agentInput' not in settings or 'platform' not in allowed:
             raise InteractiveError('ownerScene requires agentInput and the explicit platform allowlist')
         result['ownerScene'] = policy(settings['ownerScene'])
+        if 'returnHotkey' in result['ownerScene'] and not (settings.get('seMoveHold') or 'vrMoveHold' in settings):
+            raise InteractiveError('Owner return requires an admitted SE or virtual VR movement route')
     if ('capture' in allowed) != ('capture' in result.get('ownerScene', {})):
         raise InteractiveError('Original PNG requires both the capture allowlist and the pinned ownerScene capture policy')
     if settings.get('timeoutPolicy', 'stop') not in ('stop', 'preserve-manual'):
@@ -104,13 +106,14 @@ def _request(text, settings, session):
         if policy is not None:
             if not settings.get(policy):
                 raise InteractiveError('This edition-specific movement is not admitted for this interactive route')
-            if session.state.get('ownerSceneHandoff'):
+            if session.state.get('ownerSceneHandoff') and not session.state.get('interactiveSession', {}).get('ownerReturn'):
                 raise InteractiveError('Player has control in this hold; automated movement is paused')
         if kind == 'owner-handoff':
             if 'ownerScene' not in settings or session.state.get('ownerSceneHandoff'):
                 raise InteractiveError('Owner handoff is unavailable or was already committed')
         if kind == 'capture-original-png':
-            if 'capture' not in settings.get('ownerScene', {}) or not session.state.get('ownerSceneHandoff'):
+            if (session.state.get('interactiveSession', {}).get('ownerReturn')
+                    or 'capture' not in settings.get('ownerScene', {}) or not session.state.get('ownerSceneHandoff')):
                 raise InteractiveError('Original PNG requires owner takeover and a pinned capture provider')
         return value
     if value.get('operation') == 'fixture-create':
@@ -580,6 +583,8 @@ def run(session, settings):
     session.phase('interactive-session', settings['maximumSeconds'] + 5)
     session.observe_game_exit('interactive-ready')
     session.log('interactive-ready', **metadata)
+    from .owner_return import ReturnGesture
+    gesture = ReturnGesture() if settings.get('ownerScene', {}).get('returnHotkey') else None
     command, keyboard_owned, completed_normally = None, False, False
     try:
         while True:
@@ -599,8 +604,12 @@ def run(session, settings):
                 raise InteractiveError('Interactive delivery is active or uncertain; explicit review is required')
             command = delivery['command']
             if command is None:
+                if gesture is not None:
+                    gesture.poll(session, bus, metadata, end)
                 time.sleep(min(.1, max(0, end - time.monotonic())))
                 continue
+            if gesture is not None:
+                gesture.reset()
             provenance = None
             try:
                 if command['sourceId'] != settings['sourceId'] or command['kind'] != 'text':
@@ -609,6 +618,10 @@ def run(session, settings):
                 if agent is not None and request['operation'] != 'finish':
                     provenance, source_until = bus.routed_source(session_id, command['id'], command['claimId'], binding,
                                                                 metadata['channelIdentity'])
+                if (provenance and metadata.get('ownerReturn')
+                        and request.get('args', {}).get('operation') == 'input.perform'):
+                    from .owner_return import require_new_input
+                    require_new_input(bus, metadata, provenance)
                 if metadata.get('mutationsPaused'):
                     from .manual_timeout import read_only
                     if not read_only(request):

@@ -218,6 +218,51 @@ class InteractiveOwnerSceneTests(unittest.TestCase):
         return {'focused': False, 'requested': False, 'reason': 'observe-only',
                 'targetWindow': 111, 'foreground': {'pid': self.game['pid'] + 1, 'hwnd': 222}}
 
+    def test_return_fences_old_player_input_even_when_routed_after_return(self):
+        from skyrim_autotest import owner_return
+        self.settings['ownerScene']['returnHotkey'] = 'ctrl-shift-f10'
+        self.settings['maximumSeconds'] = 50
+        actual = interactive._perform_routed
+        moves = []
+
+        def dispatch(session, action_id, request, deadline, settings, verify):
+            if request == self.movement:
+                moves.append(action_id)
+                return {'outcome': 'fixture-action'}
+            return actual(session, action_id, request, deadline, settings, verify)
+
+        def event(kind, detail):
+            if kind == 'interactive-ready':
+                self.issue('handoff', HANDOFF)
+            elif kind == 'interactive-observation-completed':
+                key = detail['source']['sourceEventId']
+                self.complete(key)
+                if key == 'handoff':
+                    self.submit('stale')
+                else:
+                    self.assertEqual(key, 'fresh')
+                    interactive.request_owner_finish(self.fixture.directory)
+            elif kind == 'interactive-owner-returned':
+                self.route('stale', self.movement)
+            elif kind == 'interactive-action-rejected':
+                self.assertEqual(detail['commandId'], self.links['stale']['actionId'])
+                self.complete('stale')
+                self.issue('fresh', self.movement)
+            elif kind == 'interactive-owner-return-refused':
+                self.fail(detail)
+
+        self.session = self.fixture.routed_fixture(event)
+        keys = [(False,) * 3] + [(True,) * 3] * 9 + [(False,) * 3] * 2
+        with (patch.object(owner_return, '_keys', side_effect=keys),
+              patch.object(interactive, '_perform_routed', side_effect=dispatch)):
+            self.assertEqual(self.execute()['reason'], 'owner-finished')
+        self.assertEqual(moves, [self.links['fresh']['actionId']])
+        receipt = self.state['interactiveSession']['ownerReturn']
+        self.assertEqual(receipt['handoffActionId'], self.links['handoff']['actionId'])
+        self.assertEqual(receipt['throughSequence'], self.sources['stale']['sequence'])
+        self.assertFalse(self.status('stale')['observed'])
+        self.assertTrue(self.status('fresh')['observed'])
+
     def test_known_foreground_refusal_keeps_hold_and_can_be_answered(self):
         self.focus_observations = [self.foreign_focus()]
         self.assertEqual(self.execute()['reason'], 'owner-finished')
