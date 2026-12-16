@@ -1,7 +1,9 @@
 # Operator qualification series
 
-Use this developer-only route on a stand with Skyrim Polygon and the
-terminal-attempts operator API (Dashboard 2dc9b64 or compatible).
+The complete [Polygon operator](../tools/polygon/README.md) ships in this source tree.
+No separate repository, chat or daemon is required. The optional --dashboard
+override selects an installed operator directory. Always reuse the existing
+--root and its queue.sqlite3. Do not post standalone notices on that stand.
 Standalone installations use the [local board](launch-dashboard.md)
 without Polygon.
 
@@ -10,7 +12,7 @@ the entire series, supply a fresh single-start request and its pinned
 inputs. Keep the order, executor, runtime and original authority available.
 
 ```powershell
-python -B tools/polygon_series.py --root C:/TestStand --dashboard C:/TestStand/Polygon --request C:/Cases/vr/request.json --attempts 3
+python -B tools/polygon_series.py --root C:/TestStand --request C:/Cases/vr/request.json --attempts 3
 ```
 
 The script uses the selected Polygon queue. It checks competing work again

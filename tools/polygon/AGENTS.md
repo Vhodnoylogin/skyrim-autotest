@@ -1,4 +1,12 @@
-# Skyrim-Poligon-Dashboard development
+# Skyrim Autotest integrated Polygon operator
+
+This directory contains the historical project qualification tools and tests.
+Use the parent repository's [operator entrypoint](../../docs/operator-series.md).
+The public Dashboard is a passive [script and database](../../docs/launch-dashboard.md).
+The legacy multi-chat workflows below are preserved for existing installations.
+They do not require creating a chat or starting a service for normal use.
+
+## Historical Skyrim-Poligon-Dashboard development
 
 Read README.md before editing. This is a chat service and dashboard, not a game mod.
 For a proven tooling fault after factual subject start read docs/post-start-continuations.md.

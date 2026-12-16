@@ -166,14 +166,20 @@ def execute(board, path, limit=3, *, idle_check):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--dashboard', type=Path, required=True)
+    parser.add_argument('--dashboard', type=Path, default=Path(__file__).resolve().with_name('polygon'),
+                        help='Operator modules (default: bundled tools/polygon). Does not select a queue.')
     parser.add_argument('--request', type=Path, required=True)
     parser.add_argument('--attempts', type=int, default=3)
     args = parser.parse_args()
+    if not (args.dashboard / 'polygon.py').is_file():
+        parser.error('Missing Polygon operator modules')
     sys.path.insert(0, str(args.dashboard.resolve()))
     import polygon
     from skyrim_autotest import native
-    board = polygon.Polygon(args.root.resolve())
+    root = args.root.resolve()
+    if not (root / 'local/skyrim-polygon/queue.sqlite3').is_file():
+        parser.error('Missing shared Polygon queue. Check --root before submitting.')
+    board = polygon.Polygon(root)
 
     def idle():
         names = {'skyrimse.exe', 'skyrimvr.exe', 'skse64_loader.exe', 'sksevr_loader.exe',

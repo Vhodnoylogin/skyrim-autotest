@@ -1,5 +1,11 @@
 # Skyrim Autotest
 
+[Dashboard](docs/launch-dashboard.md) is a local FIFO board for SE and VR.
+It reports who is waiting, the build, edition and readiness. Only the executor
+starts the game. Emergency reset requires direct owner instruction.
+For an existing qualification stand use the [bundled Polygon operator](docs/operator-series.md)
+with its existing root. Never create a second queue for the same stand.
+
 Choose Skyrim SE, Skyrim VR, or either game with supervised owner interaction.
 The three roles share the same executor and have separately installable
 resources. [Component layout and installation](docs/release-components.md)
