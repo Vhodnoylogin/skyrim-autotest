@@ -56,10 +56,24 @@ int main(){
     f.tick=GetTickCount64();f.lease=500;
     {std::ofstream file(directory/"frame.txt");Write(file,f);}
     auto accepted=autotest::Read();if(!accepted.valid||accepted.devices[2].pressed!=4)return 25;
-    autotest::Applied(accepted,0,true);autotest::Applied(accepted,1,true);autotest::Applied(accepted,2,true);
+    autotest::Applied(accepted,0,true);autotest::Applied(accepted,1,true);
+    // A concurrent reader without FILE_SHARE_DELETE prevents replacement of mask 3 by 7.
+    auto file=(directory/"ack.txt").string();
+    auto reader=CreateFileA(file.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,
+                            OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(reader==INVALID_HANDLE_VALUE)return 36;
+    autotest::Applied(accepted,2,true);
+    auto originalTick=autotest::Shared().ackTick;
+    if(!autotest::Shared().ackPending)return 38;
+    CloseHandle(reader);
+    Sleep(32);
+    // The next frame tick may publish the missing receipt, never a fresh input lease.
+    auto same=autotest::Read();
+    if(!same.valid||same.seq!=accepted.seq||same.tick!=accepted.tick||same.lease!=accepted.lease)return 37;
+    autotest::Applied(same,0,true);
     {std::ifstream ack(directory/"ack.txt");std::string magic,instance,owner,command;unsigned int version,roles,errors,isExpired;
      unsigned long long seq,at,until;ack>>magic>>version>>instance>>owner>>seq>>command>>at>>until>>roles>>errors>>isExpired;
-     if(!ack||magic!="SKYRIM_AUTOTEST_ACK"||version!=2||owner!=f.owner||seq!=77||command!=f.command||roles!=7||errors||isExpired)return 26;}
+     if(!ack||magic!="SKYRIM_AUTOTEST_ACK"||version!=2||owner!=f.owner||seq!=77||command!=f.command||roles!=7||errors||isExpired||at!=originalTick||until!=f.tick+f.lease||autotest::Shared().ackPending)return 26;}
     {std::ofstream truncated(directory/"frame.txt");truncated<<"SKYRIM_AUTOTEST 2 ";}
     if(autotest::Read().devices[2].pressed!=4)return 27;
     Sleep(600);expired=autotest::Read();

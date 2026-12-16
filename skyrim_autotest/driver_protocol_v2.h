@@ -30,7 +30,8 @@ struct State {
     Clock::time_point expires{};
     std::unordered_map<std::string,Seen> seen;
     unsigned int applied=0,errors=0;
-    bool expiryWritten=false;
+    bool expiryWritten=false,ackPending=false;
+    unsigned long long ackTick=0;
 };
 inline State& Shared() { static State value;return value; }
 inline std::string Directory() {
@@ -55,14 +56,18 @@ inline std::string Instance() {
     ULARGE_INTEGER birth;birth.LowPart=created.dwLowDateTime;birth.HighPart=created.dwHighDateTime;
     return std::to_string(GetCurrentProcessId())+"-"+std::to_string(birth.QuadPart);
 }
-inline void Ack(const State& state,bool expired=false) {
+inline void Ack(State& state,bool expired=false,bool retry=false) {
     const auto& f=state.cached;if(f.owner.empty())return;
+    // Save the observation time, not the time of a later successful rename.
+    if(!retry)state.ackTick=GetTickCount64();
+    state.ackPending=!expired;
     auto path=Directory()+"ack.txt",temp=Directory()+"ack.tmp";
     {std::ofstream out(temp,std::ios::trunc);if(!out)return;
      out<<"SKYRIM_AUTOTEST_ACK 2 "<<Instance()<<' '<<f.owner<<' '<<f.seq<<' '<<f.command<<' '
-        <<GetTickCount64()<<' '<<f.tick+f.lease<<' '<<(expired?0:state.applied)<<' '
-        <<state.errors<<' '<<(expired?1:0)<<'\n';if(!out)return;}
-    MoveFileExA(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
+        <<state.ackTick<<' '<<f.tick+f.lease<<' '<<(expired?0:state.applied)<<' '
+        <<state.errors<<' '<<(expired?1:0)<<'\n';out.close();if(!out)return;}
+    if(MoveFileExA(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+        state.ackPending=false;
 }
 inline bool Parse(std::istream& in,Frame& f) {
     std::string magic;unsigned int version=0;
@@ -115,6 +120,7 @@ inline void Applied(const Frame& frame,int role,bool successful){
     auto before=state.applied;auto errors=state.errors;
     if(successful)state.applied|=1U<<role;else state.errors|=1U<<role;
     if(before!=state.applied||errors!=state.errors)Ack(state);
+    else if(state.ackPending)Ack(state,false,true);
 }
 inline vr::DriverPose_t PoseFor(const Frame& frame,int role){
     const auto& d=frame.devices[role];vr::DriverPose_t pose={};

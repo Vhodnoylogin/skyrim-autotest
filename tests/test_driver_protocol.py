@@ -25,6 +25,17 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(path.read_text().split()[:2],['SKYRIM_AUTOTEST','2'])
         self.assertEqual(b['expiresTickMs'],6000)
 
+    def test_reader_rejects_oversized_ack_and_accepts_next_complete_publication(self):
+        path, frame = self.fixture()
+        hardware.publish(frame)
+        self.ack(path, frame, mask=3)
+        ack = path.with_name('ack.txt')
+        self.assertFalse(hardware.acknowledgement(frame)['acknowledgedByDriver'])
+        ack.write_bytes(ack.read_bytes() + b' ' * 1025)
+        self.assertIn('Oversized', hardware.acknowledgement(frame)['unavailableReason'])
+        self.ack(path, frame)
+        self.assertTrue(hardware.acknowledgement(frame)['acknowledgedByDriver'])
+
     def test_ack_requires_exact_owner_command_sequence_freshness_and_all_component_roles(self):
         path,frame=self.fixture();hardware.publish(frame)
         self.ack(path,frame);self.assertTrue(hardware.acknowledgement(frame)['acknowledgedByDriver'])

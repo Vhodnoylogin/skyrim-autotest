@@ -122,9 +122,11 @@ def acknowledgement(frame):
     result={'acknowledgedByDriver':False,'gameConsumptionProven':False,'protocolVersion':2}
     path=PATH.with_name('ack.txt')
     try:
-        if path.stat().st_size>1024:raise ValueError('Oversized driver acknowledgement')
-        raw=path.read_text(encoding='ascii')
-        if len(raw)>1024:raise ValueError('Growing driver acknowledgement exceeds bound')
+        with path.open('rb') as stream:
+            data = stream.read(1025)
+        if len(data) > 1024:
+            raise ValueError('Oversized driver acknowledgement')
+        raw = data.decode('ascii')
         fields=raw.split()
         result.update(rawAcknowledgement=raw,observedTickMs=tick_ms())
         if len(fields)!=11 or fields[:2]!=['SKYRIM_AUTOTEST_ACK','2']:
