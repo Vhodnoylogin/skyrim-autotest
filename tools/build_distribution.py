@@ -12,8 +12,19 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = '0.4.0.dev0'
 INFO = 'skyrim_autotest-' + VERSION + '.dist-info'
 
+def package_member(regular, clean, supported):
+    return 1 if (regular == 1 and clean == 1 and supported == 1) else 0
+
+
 def package_files():
-    return sorted(p for p in (ROOT / 'skyrim_autotest').rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix in ('.py', '.h', '.json', '.md'))
+    return sorted(
+        p for p in (ROOT / 'skyrim_autotest').rglob('*')
+        if package_member(
+            p.is_file(),
+            '__pycache__' not in p.parts,
+            p.suffix in ('.py', '.h', '.json', '.md'),
+        ) == 1
+    )
 
 def write_archive(path, entries):
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
@@ -31,7 +42,8 @@ def main():
     if output.is_relative_to(ROOT) or any((p / '.git').exists() for p in [output, *output.parents]):
         raise ValueError('Build output must be outside Git and this distribution')
     output.mkdir(parents=True, exist_ok=True)
-    entries = {str(p.relative_to(ROOT)).replace('\\','/'): p.read_bytes() for p in package_files()}
+    wheel_entries = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in package_files()}
+    entries = dict(wheel_entries)
     for name in ('README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE', 'dependencies.json', 'run.py', 'skyrim-autotest.cmd', 'pyproject.toml'):
         entries[name] = (ROOT / name).read_bytes()
     for name in ('tests/fixtures/vr13b-exit-observations.json', 'tools/native/devbench_136_arraydecode.xmake.lua',
@@ -58,7 +70,7 @@ def main():
         kit_entries[name] = (ROOT / 'agent-kit' / name).read_bytes()
     kit = output / ('skyrim-autotest-' + VERSION + '-agent-kit.zip')
     write_archive(kit, kit_entries)
-    wheel_entries = {str(p.relative_to(ROOT)).replace('\\','/'): p.read_bytes() for p in package_files()}
+    # wheel_entries already holds the pristine package map built above.
     wheel_entries[INFO+'/METADATA'] = ('Metadata-Version: 2.1\nName: skyrim-autotest\nVersion: '+VERSION+'\nSummary: Bounded Skyrim SE and VR tests with independent recovery\nRequires-Python: >=3.11\nLicense: MIT\n\n').encode()
     wheel_entries[INFO+'/WHEEL'] = b'Wheel-Version: 1.0\nGenerator: skyrim-autotest-stdlib-builder\nRoot-Is-Purelib: true\nTag: py3-none-any\n'
     wheel_entries[INFO+'/entry_points.txt'] = b'[console_scripts]\nskyrim-autotest = skyrim_autotest.cli:main\n'

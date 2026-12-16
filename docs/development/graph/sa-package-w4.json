@@ -1,0 +1,289 @@
+{
+  "architecture": {
+    "edges": [
+      {
+        "relation": "addresses",
+        "source_id": "sa-build",
+        "target_id": "sa-package-membership"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "sa-files",
+        "target_id": "sa-package-membership"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "sa-member-contract",
+        "target_id": "sa-package-membership"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "sa-member-filter",
+        "target_id": "sa-package-membership"
+      },
+      {
+        "relation": "addresses",
+        "source_id": "sa-package-reader",
+        "target_id": "sa-package-membership"
+      },
+      {
+        "relation": "allocates",
+        "source_id": "sa-package-membership",
+        "target_id": "sa-package-design"
+      },
+      {
+        "relation": "calls",
+        "source_id": "sa-build",
+        "target_id": "sa-files"
+      },
+      {
+        "relation": "calls",
+        "source_id": "sa-files",
+        "target_id": "sa-member-filter"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "sa-package-reader",
+        "target_id": "sa-build"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "sa-package-reader",
+        "target_id": "sa-files"
+      },
+      {
+        "relation": "contains-function",
+        "source_id": "sa-package-reader",
+        "target_id": "sa-member-filter"
+      },
+      {
+        "relation": "declares",
+        "source_id": "skyrim-autotest",
+        "target_id": "sa-package-membership"
+      },
+      {
+        "relation": "decomposes-into",
+        "source_id": "sa-package-design",
+        "target_id": "sa-package-reader"
+      },
+      {
+        "relation": "designed-as",
+        "source_id": "skyrim-autotest",
+        "target_id": "sa-package-design"
+      },
+      {
+        "relation": "exposes-contract",
+        "source_id": "sa-package-reader",
+        "target_id": "sa-member-contract"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "sa-build",
+        "target_id": "sa-member-contract"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "sa-files",
+        "target_id": "sa-member-contract"
+      },
+      {
+        "relation": "implements-contract",
+        "source_id": "sa-member-filter",
+        "target_id": "sa-member-contract"
+      }
+    ],
+    "judgments": [
+      {
+        "id": "sa-build-law",
+        "node": "sa-build",
+        "premises": [
+          "sa-files-law"
+        ]
+      },
+      {
+        "id": "sa-contract-law",
+        "node": "sa-member-contract",
+        "premises": [
+          "sa-build-law"
+        ]
+      },
+      {
+        "id": "sa-files-law",
+        "node": "sa-files",
+        "premises": [
+          "sa-filter-law"
+        ]
+      },
+      {
+        "id": "sa-filter-law",
+        "node": "sa-member-filter",
+        "premises": [
+          "admit",
+          "exclude"
+        ]
+      },
+      {
+        "id": "sa-membership-law",
+        "node": "sa-package-membership",
+        "obligation": "sa-package-check",
+        "premises": [
+          "sa-contract-law"
+        ]
+      }
+    ],
+    "nodes": [
+      {
+        "id": "sa-build",
+        "kind": "function",
+        "locator": {
+          "path": "tools/build_distribution.py",
+          "symbol": "main"
+        },
+        "title": "Reuse the captured package map"
+      },
+      {
+        "id": "sa-files",
+        "kind": "function",
+        "locator": {
+          "path": "tools/build_distribution.py",
+          "symbol": "package_files"
+        },
+        "title": "Filter the package traversal"
+      },
+      {
+        "id": "sa-member-contract",
+        "kind": "module-contract",
+        "title": "Admit only regular supported files outside cache directories"
+      },
+      {
+        "id": "sa-member-filter",
+        "kind": "function",
+        "locator": {
+          "path": "tools/build_distribution.py",
+          "symbol": "package_member"
+        },
+        "title": "Decide membership"
+      },
+      {
+        "id": "sa-package-design",
+        "kind": "architecture",
+        "title": "Per-invocation package snapshot"
+      },
+      {
+        "entry": "sa-package-membership",
+        "id": "sa-package-membership",
+        "kind": "requirement",
+        "title": "Exact inclusion of package members"
+      },
+      {
+        "id": "sa-package-reader",
+        "kind": "module",
+        "title": "Collect immutable package bytes"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product",
+        "title": "Skyrim Autotest"
+      }
+    ],
+    "product": "skyrim-autotest"
+  },
+  "base": "122e955d232612d1046a3c4fe3364855e3b0f41d",
+  "features": [
+    "sa-distribution-snapshot"
+  ],
+  "graph": {
+    "edges": [],
+    "nodes": [
+      {
+        "id": "sa-distribution-snapshot",
+        "kind": "feature"
+      },
+      {
+        "id": "skyrim-autotest",
+        "kind": "product"
+      }
+    ],
+    "removeEdges": []
+  },
+  "id": "sa-package-w4",
+  "implementationPaths": [
+    "tests/test_sa_package_filter.py",
+    "tools/build_distribution.py"
+  ],
+  "obligations": [
+    "sa-package-check"
+  ],
+  "planSha256": "c45a39e40e2bf12798344ced5e790ab0b3240c42c5e4bb90d7ac6dbae6e90478",
+  "product": "skyrim-autotest",
+  "proofSha256": "405d9d4523feb87a397df057e38689799b9db4918cb48e43cfe7daa6198b89fe",
+  "requirements": [
+    "sa-package-membership"
+  ],
+  "tests": {
+    "edges": [
+      {
+        "relation": "declares-test",
+        "source_id": "skyrim-autotest",
+        "target_id": "sa-package-filter"
+      },
+      {
+        "relation": "tests-function",
+        "source_id": "sa-package-filter",
+        "target_id": "sa-member-filter"
+      },
+      {
+        "relation": "verifies",
+        "source_id": "sa-package-filter",
+        "target_id": "sa-package-membership"
+      }
+    ],
+    "nodes": [
+      {
+        "binding": {
+          "assertionLines": [
+            5,
+            7,
+            9,
+            11,
+            13,
+            15,
+            17,
+            19,
+            21,
+            23,
+            25
+          ],
+          "controlSourceSha256": [
+            "578481f48b705cee086e9e0344c11f5d6bdf71801565167f210b2f369300764f",
+            "de55122baef222766910ee3840685d81be7a81d37ae1aed34abf7dda42246912",
+            "fbeffbb7d5100998d501b2f98a1976836a3f0026562773ce96915b03e5e334a1",
+            "e5f302db0c878f97516d1f8ab86bead53b8550588c12bc24db0fef700481f4fe",
+            "d54a229a473f8b0f0a3a886f4755510b1c7e892922bd5bdcc7f7fbd20e71eb46",
+            "a637d0f52dae72e052f127f5f83a6523c059a0b65237ffbecd8a43b57062bd64",
+            "6a1722de564ad2d538cc55a28258f3f43ee8855a7f993165989dae521fc58bb5",
+            "8e809e7493496a61ba9109a24b1597a31ac22573857a2911a433d95f40044c58",
+            "52b48f2e6caa274816116b10292d650d7e411454f74d51e3f8c297e8b66464b2",
+            "2751aeec1aaa4c826a3dd153987357d1966a4cdb4f6487bb098473996d5581f3",
+            "1cb350b2d47ab0779d373dea8ec003a83c334be1aec834f2a7946462e527541c"
+          ],
+          "definitionSha256": "7810c4b9de524d9d1d3aec932bf5d0a1204d3d546e9a3f91f6fd113a8d6f5116",
+          "functionSource": {
+            "path": "tools/build_distribution.py",
+            "sha256": "d95f0ccfe37d759721ef20583788621097eae1248c32bf627c7e79bbdf5dd80a",
+            "symbol": "package_member"
+          },
+          "testSource": {
+            "path": "tests/test_sa_package_filter.py",
+            "sha256": "c44785c7e3f288d2b7e680d20ca1d8d8b828841a48f0b326c532a4a9bdec6887",
+            "symbol": "test_sa_package_filter"
+          }
+        },
+        "id": "sa-package-filter",
+        "kind": "test",
+        "obligation": "sa-package-check"
+      }
+    ]
+  },
+  "version": 3
+}
