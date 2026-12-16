@@ -119,7 +119,23 @@ class SnapshotArchiveTests(unittest.TestCase):
             return {name: mapped_image('C:/Synthetic/' + name, pin, ordinal=index)
                     for index, (name, pin) in enumerate(pins.items(), 1)}
 
-        with (patch.object(runner, 'request', side_effect=events), patch.object(test_extension.native, 'alive', return_value=True),
+        # Model the fixture's sampling interval without depending on host load.
+        # test_inspect_extension separately exercises late samples and missed slots.
+        from skyrim_autotest import platform
+        now = time.monotonic()
+
+        def advance(_backend, seconds):
+            nonlocal now
+            now += seconds
+
+        def timestamp():
+            nonlocal now
+            now += .0001
+            return int(now * 1e9)
+
+        with (patch.object(time, 'monotonic', lambda: now), patch.object(time, 'monotonic_ns', timestamp),
+              patch.object(platform.Backend, 'pause', advance),
+              patch.object(runner, 'request', side_effect=events), patch.object(test_extension.native, 'alive', return_value=True),
               patch('skyrim_autotest.vr_probe.execute'),
               patch.object(inspect_extension, '_module',
                            return_value=mapped_image('C:/Synthetic/ExampleState.dll', IMAGE['sha256'])),

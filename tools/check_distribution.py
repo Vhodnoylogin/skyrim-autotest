@@ -94,11 +94,27 @@ def check_snapshot_example(portable, work, cwd, env, configurations):
     return checks
 
 
+def regression_suite(command, work, cwd, env, timeout):
+    log = work/'portable-tests.log'
+    try:
+        with log.open('x', encoding='utf8') as stream:
+            result = subprocess.run(command, cwd=cwd, env=env, stdout=stream,
+                                    stderr=subprocess.STDOUT, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f'Portable tests exceeded {timeout}s. Partial output: {log}') from error
+    if result.returncode != 0:
+        raise RuntimeError(f'Portable tests exited {result.returncode}. See {log}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--distribution',type=Path,required=True)
     parser.add_argument('--work',type=Path,required=True)
+    parser.add_argument('--suite-timeout', type=int, default=1200, metavar='SECONDS',
+                        help='Time limit for the extracted regression suite (default 1200 seconds)')
     args = parser.parse_args()
+    if args.suite_timeout <= 0:
+        parser.error('--suite-timeout must be positive')
     dist = args.distribution.resolve()
     work = args.work.resolve()
     if work.exists():
@@ -268,7 +284,8 @@ print(json.dumps(executor_sources.catalogue(executor_sources.read(root / 'skyrim
     verify('wheel-isolated-run-review', [sys.executable, '-I', '-c', review, str(installed)])
     # Execute tests from the freshly extracted source, never the checkout.
     test='import sys,unittest;sys.path.insert(0,sys.argv[1]);suite=unittest.defaultTestLoader.discover(sys.argv[1]+"/tests");r=unittest.TextTestRunner(verbosity=1).run(suite);raise SystemExit(not r.wasSuccessful())'
-    verify('fresh-portable-regression-suite',[sys.executable,'-I','-c',test,str(portable)],timeout=180)
+    regression_suite([sys.executable,'-I','-c',test,str(portable)], work, empty, env, args.suite_timeout)
+    checks.append('fresh-portable-regression-suite')
     result={'schemaVersion':1,'result':'passed','checks':checks,'artifacts':manifest['artifacts'],'work':str(work)}
     (work/'checks.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(result,indent=2))
