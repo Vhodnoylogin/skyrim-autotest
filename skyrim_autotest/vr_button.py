@@ -107,11 +107,11 @@ def _sample(backend, origin, identities=None):
 def _button_matches(frame, command, hand):
     if vr_pickup.input_matches(frame, command, hand):
         return True
-    # OpenVR can mirror Application Menu press as touch on the same button.
+    # OpenVR can mirror Application Menu or Grip as touch on the same button.
     # Keep the raw observation and require exact neutral on release.
     controls = command[hand]['controller']
-    mask = 1 << BUTTON_BITS['application-menu']
-    if controls['pressed'] != mask or controls['touched'] != 0:
+    mask = controls['pressed']
+    if mask not in (1 << BUTTON_BITS['application-menu'], 1 << BUTTON_BITS['grip']) or controls['touched'] != 0:
         return False
     mirrored = copy.deepcopy(command)
     mirrored[hand]['controller']['touched'] = mask
