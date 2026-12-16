@@ -116,7 +116,7 @@ class VrButtonTests(unittest.TestCase):
         if action == 'publish':
             self.driver_sequence += 1
             frame = copy.deepcopy(args['frame'])
-            frame['_command'] = 'c' * 32
+            frame['_command'] = ('c' if self.driver_sequence == 2 else 'e') * 32
             state['hardwareFrame'] = frame
             self.expiry = self.tick() + int(args['holdSeconds'] * 1000)
         if action == 'release':
@@ -247,6 +247,28 @@ class VrButtonTests(unittest.TestCase):
         with patch.object(vr_tween, '_frame', return_value=4):
             sample = vr_tween.sample_touch(None, 400, iter([300, 400]).__next__)
         self.assertFalse(sample['withinLease'])
+
+    def test_tween_swipe_observes_center_and_direction_without_click(self):
+        for action, direction, value, target in ((vr_tween.SWIPE, 'east', 1, 4),
+                                                  (vr_tween.SWIPE_MAGIC, 'west', -1, 3)):
+            with self.subTest(action=action):
+                self.driver_sequence = 1
+                self.driver_calls.clear()
+                args = self.tween_fixture(action)
+                self.gfx = lambda: {'ok': True, 'truncated': False, 'value': 1 if self.driver_sequence < 3 else target}
+                result = self.dispatch(args)
+                self.assertEqual(result['controllerTouch']['direction'], direction)
+                for phase, x in [('center', 0), ('press', value)]:
+                    ctrl = result['openVR'][phase]['right']['controller']
+                    self.assertEqual((ctrl['pressed'], ctrl['touched'], ctrl['axes'][0]), (0, 1 << 32, [x, 0]))
+                self.assertEqual([c['action'] for c in self.driver_calls],
+                                 ['status', 'publish', 'status', 'publish', 'release'])
+
+    def test_changed_tween_at_center_stops_before_second_publication(self):
+        args = self.tween_fixture(vr_tween.SWIPE, after=3)
+        with self.assertRaisesRegex(ValueError, 'changed at the center'):
+            self.dispatch(args)
+        self.assert_one_touch_and_neutral_release()
 
     def test_tween_previous_highlight_refuses_second_touch(self):
         args = self.tween_fixture(vr_tween.TOUCH, before=4)

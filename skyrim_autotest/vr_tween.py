@@ -11,7 +11,10 @@ TOUCH = 'touch-vive-tween-inventory'
 ACCEPT = 'accept-vive-tween-inventory'
 TOUCH_MAGIC = 'touch-vive-tween-magic'
 ACCEPT_MAGIC = 'accept-vive-tween-magic'
-TOUCH_ACTIONS = (TOUCH, TOUCH_MAGIC)
+SWIPE = 'swipe-vive-tween-inventory'
+SWIPE_MAGIC = 'swipe-vive-tween-magic'
+SWIPE_ACTIONS = (SWIPE, SWIPE_MAGIC)
+TOUCH_ACTIONS = (TOUCH, TOUCH_MAGIC, *SWIPE_ACTIONS)
 ACCEPT_ACTIONS = (ACCEPT, ACCEPT_MAGIC)
 ACTIONS = (*TOUCH_ACTIONS, *ACCEPT_ACTIONS)
 MOVIE = 'interface/tweenmenu.swf'
@@ -25,11 +28,11 @@ _SELECTION = '_root.TweenMenu_mc.Selections_mc._currentframe'
 
 def _selection(action):
     # The pinned movie maps LEFT to Magic (3) and RIGHT to Inventory (4).
-    return ('Magic', 3) if action in (TOUCH_MAGIC, ACCEPT_MAGIC) else ('Inventory', 4)
+    return ('Magic', 3) if action in (TOUCH_MAGIC, ACCEPT_MAGIC, SWIPE_MAGIC) else ('Inventory', 4)
 
 
 def direction(action):
-    return 'west' if action == TOUCH_MAGIC else 'east'
+    return 'west' if action in (TOUCH_MAGIC, SWIPE_MAGIC) else 'east'
 
 
 def receipt_key(action):
@@ -40,7 +43,8 @@ def receipt_key(action):
 def validate(operation, request):
     if request.get('action') not in ACTIONS:
         return False
-    if (operation != 'controller.perform' or set(request) != {'action', 'hand', 'holdSeconds'}
+    if (operation != 'controller.perform' or set(request) - {'recordEngineInput'} != {'action', 'hand', 'holdSeconds'}
+            or type(request.get('recordEngineInput', False)) is not bool
             or request['hand'] not in ('left', 'right') or not result_type(request['holdSeconds'], 'number')
             or not .25 <= request['holdSeconds'] <= .5):
         raise ValueError('Vive Tween input requires one hand and a .25–.5 second lease')

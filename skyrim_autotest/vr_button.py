@@ -221,11 +221,35 @@ def _perform(backend, request):
             raise ValueError('Neutral OpenVR command changed before the Vive button input')
 
         touch_sample = None
+        center_receipt = None
+        previous, allowed = neutral, frame
         with controller.scope():
+            if request['action'] in vr_tween.SWIPE_ACTIONS:
+                # Keep contact while moving from the center to the rim. Never retry a lost edge.
+                if active.remaining() <= hold + .5:
+                    raise TimeoutError('Vive swipe needs a separate center contact window')
+                center = copy.deepcopy(pulse)
+                center[hand]['controller']['axes'][0] = [0, 0]
+                center_receipt = controller.publish(center, .5)
+                until = center_receipt['initialPublication']['expiresTickMs']
+                contact = Backend(session, min(active.end, time.monotonic() + (until - hardware.tick_ms()) / 1000))
+                previous = _edge(contact, center, neutral, frame, hand, frame['originCode'], identities)
+                allowed = center
+                _same_world(contact, baseline)
+                if vr_tween.source(contact, request, baseline) != before_observation:
+                    raise ValueError('Tween selection changed at the center of a Vive swipe')
+                if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
+                    raise ValueError('Foreground lost during Vive swipe')
+                controller.confirm_current(contact.end)
+                contact.remaining()
+                if hardware.tick_ms() >= until:
+                    raise TimeoutError('Vive swipe lost center contact')
             issued = controller.publish(pulse, hold)
+            if center_receipt and issued['initialPublication']['publishedTickMs'] >= until:
+                raise ValueError('Vive swipe publications do not overlap')
             expiry = issued['initialPublication']['expiresTickMs']
             held = Backend(session, min(active.end, time.monotonic() + (expiry - hardware.tick_ms()) / 1000))
-            pressed = _edge(held, pulse, neutral, frame, hand, frame['originCode'], identities)
+            pressed = _edge(held, pulse, previous, allowed, hand, frame['originCode'], identities)
             if tween_touch and expiry - hardware.tick_ms() >= 200:
                 touch_sample = vr_tween.sample_touch(held, expiry, hardware.tick_ms)
             time.sleep(max(0, min(active.remaining(), (expiry - hardware.tick_ms()) / 1000)))
@@ -238,6 +262,9 @@ def _perform(backend, request):
             'driver': {'baseline': neutral_driver, 'press': issued, 'release': controller.release_receipt},
             'openVR': {'baseline': neutral, 'press': pressed, 'release': released},
         }
+        if center_receipt:
+            result['driver']['center'] = center_receipt
+            result['openVR']['center'] = previous
         details = {'hand': hand, 'requestedHoldSeconds': hold, 'worldGeneration': baseline['worldGeneration'],
                    'releaseObserved': True}
         if inventory_action:

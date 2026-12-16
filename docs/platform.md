@@ -40,6 +40,15 @@ Use the following operations to highlight Inventory and confirm that selection.
 {"operation":"controller.perform","request":{"action":"accept-vive-tween-inventory","hand":"right","holdSeconds":0.25}}
 ```
 
+For a center-to-edge gesture, use `swipe-vive-tween-inventory` or
+`swipe-vive-tween-magic` instead of the corresponding touch. The executor
+checks the center contact, then sends the direction without a click.
+The center has its own 0.5-second lease. The edge uses `holdSeconds`.
+Both contacts require matching OpenVR samples. The selection must still
+match after release. These experimental actions are also available with
+`recordEngineInput` for an isolated test. A driver observation alone
+does not qualify a menu selection.
+
 The touch sends the east trackpad touch without clicking. It requires a
 different initial highlight and returns only after neutral release and
 an observed Inventory highlight. The confirm reads that highlight again
