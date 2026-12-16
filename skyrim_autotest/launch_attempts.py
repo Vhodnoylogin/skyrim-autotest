@@ -1,0 +1,54 @@
+"""Retry only failed startup, never a subject step. The board itself never runs a game."""
+from pathlib import Path
+import time
+
+
+def retryable(state):
+    if (state.get('done') is not True or state.get('restored') is not True
+            or state.get('restoreErrors') or state.get('result') not in ('blocked', 'failed')
+            or state.get('checks') or state.get('scenarioResult') or state.get('activeScenarioStep')
+            or state.get('ownedGameRestartCount', 0) != 0 or state.get('fault')):
+        return False
+    stages = state.get('executionStages')
+    if not isinstance(stages, list) or len(stages) < 2:
+        return False
+    return (all(isinstance(row, dict) for row in stages)
+            and all(row.get('name') in ('initialization', 'setup', 'launch')
+                    and row.get('status') == 'completed' for row in stages[:-2])
+            and stages[-2].get('name') in ('launch', 'readiness')
+            and stages[-2].get('status') in ('blocked', 'failed')
+            and stages[-1].get('name') == 'cleanup' and stages[-1].get('status') == 'completed')
+
+
+def validate_limit(limit):
+    if type(limit) is not int or not 1 <= limit <= 5:
+        raise ValueError('Launch attempts must be an integer from 1 through 5')
+
+
+def run_on_board(notice, edition, scenario, once, attempts=3):
+    """Caller supplies one complete, independently archived attempt per invocation."""
+    from . import dashboard, native
+    validate_limit(attempts)
+    db, identity, requester = notice
+    dashboard.require_turn(*notice, edition)
+    history = []
+    # SessionMutex is recursive for the owning Windows thread. Recheck after acquiring it.
+    with native.SessionMutex():
+        dashboard.require_turn(*notice, edition)
+        try:
+            original = Path(scenario).read_bytes()
+            for index in range(attempts):
+                if index:
+                    time.sleep(2)
+                    dashboard.require_turn(*notice, edition)
+                    if Path(scenario).read_bytes() != original:
+                        raise ValueError('Scenario changed between launch attempts')
+                terminal, state = once()
+                history.append(terminal)
+                if not retryable(state):
+                    break
+        finally:
+            # Ending this notice never clears another request. Native recovery and
+            # preflight are still mandatory for the next caller, including on error.
+            dashboard.operate(db, 'close', id=identity, requester=requester)
+    return dict(history[-1], launchAttempts=history, launchNoticeClosed=True)

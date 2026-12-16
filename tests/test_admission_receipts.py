@@ -45,6 +45,32 @@ class AdmissionTests(unittest.TestCase):
                                        '--scenario', str(self.scenario)]), 0)
         return json.loads(stdout.getvalue())['runInputPins']
 
+    def test_cli_board_exhaustion_returns_one_report_and_advances_other_edition(self):
+        board = self.root / 'launch.sqlite3'
+        dashboard.operate(board, 'post', id='first', requester='Model', build='v1', edition='se')
+        dashboard.operate(board, 'post', id='second', requester='Other', build='v2', edition='vr')
+        calls = []
+
+        def fake_run(*args, terminal_sink, **kwargs):
+            calls.append(kwargs['launch_notice'])
+            terminal_sink({'result': 'blocked', 'run': str(len(calls)), 'restored': True},
+                          {'done': True, 'restored': True, 'result': 'blocked',
+                           'executionStages': [{'name': 'launch', 'status': 'blocked'},
+                                               {'name': 'cleanup', 'status': 'completed'}]})
+            return 1
+
+        with patch.object(runner, 'run', side_effect=fake_run), patch.object(runner.native, 'SessionMutex'), \
+             patch('skyrim_autotest.launch_attempts.time.sleep'), redirect_stdout(io.StringIO()) as out:
+            code = cli.main(['--config', str(self.configuration), 'run', '--json', '--profile', 'Source',
+                             '--scenario', str(self.scenario), '--board-db', str(board), '--board-id', 'first',
+                             '--board-requester', 'Model', '--launch-attempts', '2'])
+        self.assertEqual(code, 1)
+        report = json.loads(out.getvalue())
+        self.assertTrue(report['launchNoticeClosed'])
+        self.assertEqual([a['run'] for a in report['launchAttempts']], ['1', '2'])
+        self.assertEqual(calls, [(board, 'first', 'Model')] * 2)
+        self.assertEqual(dashboard.require_turn(board, 'second', 'Other', 'vr')['position'], 0)
+
     def test_launch_board_refuses_the_queued_edition_before_native_work(self):
         board = self.root / 'board.sqlite3'
         dashboard.operate(board, 'post', id='vr-first', requester='Other', build='v1', edition='vr')

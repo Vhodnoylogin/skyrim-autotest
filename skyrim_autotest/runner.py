@@ -2290,12 +2290,12 @@ def guardian_command(directory, nonce=None):
 
 
 def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, driver_backend=None, input_backend=None,
-        *, input_pins=None, launch_notice=None):
+        *, input_pins=None, launch_notice=None, terminal_sink=None):
     from .admission_receipts import Admission
     admission = Admission(P.snapshot(), profile, 'run', order)
     try:
         return _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend,
-                    input_pins, launch_notice)
+                    input_pins, launch_notice, terminal_sink)
     except (Exception, KeyboardInterrupt) as error:
         directory = admission.registered_or_uncertain_directory()
         if directory is None:
@@ -2306,7 +2306,7 @@ def run(profile, scenario_file, fault=None, restart_idle_mo2=False, order=None, 
 
 
 def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driver_backend, input_backend,
-         input_pins=None, launch_notice=None):
+         input_pins=None, launch_notice=None, terminal_sink=None):
     from . import executor_sources, run_inputs
 
     package = Path(__file__).parent
@@ -2604,8 +2604,12 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             session.save()
             session.report()
             session.reopen_mo2()
-        print(json.dumps({'run': str(directory), 'admissionId': state['admissionId'], 'result': session.state['result'],
-                          'restored': session.state['restored'], 'reason': session.state.get('reason', '')}), flush=True)
+        terminal = {'run': str(directory), 'admissionId': state['admissionId'], 'result': session.state['result'],
+                    'restored': session.state['restored'], 'reason': session.state.get('reason', '')}
+        if terminal_sink is None:
+            print(json.dumps(terminal), flush=True)
+        else:
+            terminal_sink(terminal, session.state)
         return 0 if session.state['result'] == 'passed' and session.state['restored'] else 1
 
 
@@ -2620,6 +2624,8 @@ def main(argv=None):
             item.add_argument('--json', action='store_true', help='Write the terminal JSON to stdout and progress to stderr')
             item.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
             item.add_argument('--board-db', type=Path, help='Require an eligible request on this standalone launch board')
+            item.add_argument('--launch-attempts', type=int, choices=range(1, 6),
+                              help='Board launch attempts including the first (default 3)')
             item.add_argument('--board-id', help='Existing launch request ID')
             item.add_argument('--board-requester', help='Requester that posted the launch request')
             item.add_argument('--fault', choices=['after-setup', 'after-ready', 'while-held'])
@@ -2649,10 +2655,36 @@ def main(argv=None):
             if any(value is not None for value in launch_notice):
                 parser.error('--board-db, --board-id and --board-requester must be supplied together')
             launch_notice = None
+        if args.launch_attempts is not None and launch_notice is None:
+            parser.error('--launch-attempts requires a board request')
         from .run_inputs import validate
         input_pins = validate(read_json(args.expected_inputs)) if args.expected_inputs is not None else None
         progress = _progress_to_stderr.set(args.json)
         try:
+            if launch_notice is not None:
+                from .launch_attempts import run_on_board
+                from .editions import target
+
+                def once():
+                    rows = []
+                    run(args.profile, args.scenario, args.fault, args.restart_idle_mo2,
+                        driver_backend=args.driver_backend, input_backend=args.input_backend,
+                        input_pins=input_pins, launch_notice=launch_notice,
+                        terminal_sink=lambda result, state: rows.append((result, state)))
+                    return rows[0]
+
+                try:
+                    result = run_on_board(launch_notice, target(P.snapshot())['edition'], args.scenario,
+                                          once, args.launch_attempts or 3)
+                except (ValueError, OSError) as error:
+                    if not hasattr(error, 'admission') and not hasattr(error, 'run_directory'):
+                        from .admission_receipts import Admission
+                        notice_admission = Admission(P.snapshot(), args.profile, 'run')
+                        notice_admission.stage = 'launch_board'
+                        notice_admission.refuse(error)
+                    raise
+                print(json.dumps(result), flush=True)
+                return 0 if result['result'] == 'passed' and result['restored'] else 1
             return run(args.profile, args.scenario, args.fault, args.restart_idle_mo2, driver_backend=args.driver_backend,
                        input_backend=args.input_backend, input_pins=input_pins, launch_notice=launch_notice)
         finally:

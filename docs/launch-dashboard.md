@@ -30,7 +30,18 @@ refusal with `admission.failure.code` set to `launch_queued` and the current
 position. Wait for the notice to reach position 0 before trying again. Use the
 same board path for every participating caller on that PC.
 
-Close your request after cancellation or once the stand has been restored:
+The standalone run command makes up to three attempts including the first.
+Use `--launch-attempts 1` to disable retries or choose a limit from 1 to 5.
+Only startup or readiness failures before subject checks qualify for another
+attempt, and only after complete cleanup and restoration. Each attempt starts
+from the original scenario and creates its own run directory. A failed assertion,
+manual interruption or incomplete cleanup ends the series immediately.
+
+A caller that acquired its turn closes its own notice on completion, even
+when no game started. The final JSON includes `launchAttempts` and
+`launchNoticeClosed`. A waiting request stays queued. Closing a notice does
+not bypass native process and recovery checks. For cancellation before launch,
+close the notice explicitly:
 
 ```powershell
 python run.py dashboard --db $board close --id se-001 --requester 'CLAW'
