@@ -254,3 +254,21 @@ redispatch of the same qualification after release.
 Artifacts: `local/skyrim-polygon/qualifications/<id>/`; plan is also immutable in
 the qualifications SQLite table. `qualification-show` and `pipeline-status` expose
 the admission/lease status. This protocol changes no global host configuration.
+
+## Bounded operator series
+
+An operator can register a series member with `register_qualification(path,
+series=True)`. Check other ready work before each attempt. The caller must
+supply authority covering the whole series. Each registration still has a
+unique ID, one possible dispatch and a fresh accounting reference. The caller
+runs the qualification and requests technical release. The queue does not
+launch games automatically.
+
+For terminal `blocked` use the original outcome in the technical review.
+A restored failure before game dispatch additionally requires an explicit
+integer `reviewedActualGameStarts` of zero, original dispatch and worker
+records, no game intent or game identity, no scenario checks, no live owned
+process, a verified archive and complete evidence. A release never turns an
+attempt into successful qualification. A prepared series member rejected
+before dispatch may be closed with `cancel_unused_series` using the existing
+prepared-abandon audit. The transaction rolls back on contradictory history.

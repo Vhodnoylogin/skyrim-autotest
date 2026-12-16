@@ -46,7 +46,7 @@ def run(profile,scenario_file,**kwargs):
   import qualification
   qualification.time=SimpleNamespace(time=lambda:1e12)
  try:
-  request(1,'run')
+  if not scenario.get('zeroStart'): request(1,'run')
  except Exception as error:
   if C.get('offlineDispatchError'):
    exception_type=type(error)
@@ -75,13 +75,19 @@ def run(profile,scenario_file,**kwargs):
    event['retirement']={**retirement,'identity':{**vr,'birth':51}}
   if scenario['offlineVRRetirement']!='missing-journal':
    (run/'steps.jsonl').write_text(json.dumps(event)+'\\n')
+ if scenario.get('zeroStart'):
+  state.update(owned=[],game=None,launchIntents={'vr':{}})
+  if scenario.get('ambiguousIntent'): state['launchIntents']['game']={}
  (run/'state.json').write_text(json.dumps(state))
  checks=[{'name':'tool-check','result':'failed' if scenario.get('failCheck') else 'passed'}]
  checks.extend({'name':step['name'],'result':'observed'} for step in scenario['steps'] if step.get('observe'))
  outcome='failed' if scenario.get('failExecution') else 'passed'
+ if scenario.get('blocked') or scenario.get('zeroStart'):
+  outcome='blocked'
+  checks=[]
  (run/'result.json').write_text(json.dumps({'id':'offline','restored':True,'restoreErrors':[],'result':outcome,'checks':checks,
   'collectionComplete':not scenario.get('incompleteCollection')}))
- return scenario.get('returncode',int(outcome=='failed'))
+ return scenario.get('returncode',int(outcome!='passed'))
 '''
 
 
@@ -753,6 +759,46 @@ print(json.dumps({'configurationValid': True, 'scenarioValid': True, 'reservedRe
         self.assertEqual(self.p.qualification_collect('candidate-one'), packet)
         with self.assertRaisesRegex(ValueError, 'only once'):
             self.p.qualification_run('candidate-one')
+
+    def test_series_does_not_steal_a_foreign_hold(self):
+        m.write(self.path, self.request)
+        with self.p.connect() as con:
+            con.execute("INSERT INTO pipeline_holds VALUES('foreign','fixture')")
+        with self.assertRaisesRegex(ValueError, 'Competing work'):
+            self.p.register_qualification(self.path, series=True)
+        self.assertEqual([h['id'] for h in self.p.pipeline_status()['holds']], ['foreign'])
+
+    def test_blocked_one_start_releases_with_matching_review(self):
+        self.scenario.update(blocked=True)
+        m.write(self.root/'scenario.json', self.scenario)
+        packet = self.release_fixture()
+        self.set_reviewed_outcome('blocked')
+        self.assertEqual(self.release()['status'], 'released')
+        self.assertEqual(self.p.qualification_collect('candidate-one'), packet)
+
+    def test_zero_start_requires_exact_review_and_keeps_outcome(self):
+        self.scenario.update(zeroStart=True)
+        m.write(self.root/'scenario.json', self.scenario)
+        packet = self.release_fixture()
+        self.assertEqual(packet['actualGameStarts'], 0)
+        self.set_reviewed_outcome('blocked')
+        with self.assertRaisesRegex(ValueError, 'zero-start'):
+            self.release()
+        self.review.update(reviewedActualGameStarts=0)
+        m.write(self.review_path, self.review)
+        self.assertEqual(self.release()['status'], 'released')
+        self.assertEqual(self.p.qualification_collect('candidate-one'), packet)
+        self.assertFalse(self.p.pipeline_status()['holds'])
+
+    def test_zero_start_with_game_intent_remains_uncertain(self):
+        self.scenario.update(zeroStart=True, ambiguousIntent=True)
+        m.write(self.root/'scenario.json', self.scenario)
+        self.release_fixture()
+        self.review.update(reviewedActualGameStarts=0)
+        self.set_reviewed_outcome('blocked')
+        with self.assertRaisesRegex(ValueError, 'zero-start'):
+            self.release()
+        self.assertTrue(self.p.pipeline_status()['holds'])
 
     def test_reviewed_native_pass_can_release_with_a_failed_assertion(self):
         self.scenario['failCheck'] = True

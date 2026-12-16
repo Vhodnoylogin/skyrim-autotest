@@ -128,7 +128,7 @@ class Qualifications:
             m.owner_evidence(plan, Path(plan['requestPath']))
         return plan
 
-    def register_qualification(self, path):
+    def register_qualification(self, path, *, series=False):
         m = api()
         path = Path(path).resolve()
         request = m.read(path)
@@ -281,6 +281,9 @@ class Qualifications:
         request.update(requestPath=str(path), orderData=order, configuration=config,
                        scenario=scenario, configPath=str(config_path), scenarioPath=str(scenario_path),
                        executorPins=inventory(request['executor']), pins=pins)
+        request.pop('operatorSeries', None)
+        if series:
+            request['operatorSeries'] = True
         canonical = json.dumps(request, sort_keys=True)
         with self.connect() as con:
             con.execute('BEGIN IMMEDIATE')
@@ -292,11 +295,51 @@ class Qualifications:
             if (self.qualification_busy(con) or self.qualification_unsettled(con)
                     or con.execute('SELECT id FROM jobs WHERE id=?', (order['id'],)).fetchone()):
                 raise ValueError('Recover existing owner or qualification first; do not reuse mod orders')
+            if series:
+                from standing_launch import other_work_has_priority
+                if (con.execute('SELECT 1 FROM pipeline_holds').fetchone()
+                        or other_work_has_priority(self, con) or list(self.queue_candidates(con))):
+                    raise ValueError('Competing work precedes this launch series')
+                for candidate in self.queue_candidates(con, standing_only=True):
+                    try:
+                        self.preview_standing_platform(json.loads(candidate['request']))
+                    except (ValueError, OSError, TypeError, KeyError):
+                        continue
+                    raise ValueError('A ready standing order precedes this launch series')
             con.execute("INSERT INTO qualifications VALUES(?,?,'prepared',NULL,NULL)", (request['id'], canonical))
             con.execute('INSERT INTO pipeline_holds VALUES(?,?)',
                         ('qualification-' + request['id'], 'Exclusive qualification lease; retain after completion until owner-reviewed clearance'))
             self.event(con, request['id'], 'qualification_prepared')
         return {'id': request['id'], 'status': 'prepared', 'holdId': 'qualification-' + request['id']}
+
+    def cancel_unused_series(self, identity, review_path):
+        """Only an undispatched, prepared series member can finish this way."""
+        from qualification_terminal import settled_abandonment
+        m = api()
+        review_path = Path(review_path).resolve()
+        review = m.read(review_path)
+        with self.connect() as con:
+            con.execute('BEGIN IMMEDIATE')
+            row = con.execute('SELECT * FROM qualifications WHERE id=?', (identity,)).fetchone()
+            if not row or row['status'] != 'prepared' or row['packet'] or row['expires'] is not None:
+                raise ValueError('Only an unused prepared reservation can be cancelled')
+            plan = json.loads(row['request'])
+            if plan.get('operatorSeries') is not True or review.get('ownerAuthorization') != plan['ownerAuthorization']:
+                raise ValueError('Not the authorized operator series')
+            hold = 'qualification-' + identity
+            baseline = plan['cumulativeActualGameStartsBefore']
+            event = dict(id=identity, status='abandoned', actualGameStarts=0,
+                         cumulativeActualGameStartsBefore=baseline, cumulativeActualGameStartsAfter=baseline,
+                         review=dict(path=str(review_path), sha256=m.digest(review_path)), reviewed=review,
+                         globalProviderQualified=False, launchAuthorityGranted=False)
+            if con.execute('DELETE FROM pipeline_holds WHERE id=?', (hold,)).rowcount != 1:
+                raise ValueError('Missing own reservation')
+            con.execute("UPDATE qualifications SET status='abandoned' WHERE id=?", (identity,))
+            self.event(con, identity, 'qualification_prepared_abandoned', json.dumps(event, sort_keys=True))
+            final = con.execute('SELECT * FROM qualifications WHERE id=?', (identity,)).fetchone()
+            if not settled_abandonment(self, con, final):
+                raise ValueError('Prepared abandonment not established')
+        return event
 
     def qualification_unsettled(self, con, ignore=None):
         from qualification_terminal import settled_abandonment
@@ -700,7 +743,7 @@ class Qualifications:
         reviewed_outcome = 'passed' if legacy_success_review else review['reviewedExecutionOutcome']
         if (review.get('schemaVersion') != 1 or review.get('kind') != 'tool-qualification-release'
                 or review.get('qualificationId') != identity or
-                reviewed_outcome not in ('passed', 'failed') or
+                reviewed_outcome not in ('passed', 'failed', 'blocked') or
                 (legacy_success_review and review.get('successfulResultReviewed') is not True) or
                 (not legacy_success_review and 'successfulResultReviewed' in review) or
                 any(review.get(key) is not True for key in ('collectionReviewed', 'nativeCompletionReviewed',
@@ -722,9 +765,9 @@ class Qualifications:
         plan = self.qualification_verify(row, authority=False)  # completion need not extend expired launch authority
         if (row['status'] != 'recorded' or packet.get('kind') != 'tool-qualification-result'
                 or packet.get('id') != identity or type(packet.get('actualGameStarts')) is not int
-                or packet['actualGameStarts'] != 1 or packet.get('restored') is not True
+                or packet['actualGameStarts'] not in (0, 1) or packet.get('restored') is not True
                 or packet.get('collectionFinished') is not True or packet.get('collectionFindings')):
-            raise ValueError('Only a recorded, fully collected/restored single-start qualification can finish')
+            raise ValueError('Only a recorded, fully collected/restored zero- or single-start qualification can finish')
         if legacy_success_review and not self.qualification_successful_result(plan, packet):
             raise ValueError('Legacy successful-result review requires factually successful qualification')
         if packet.get('executionOutcome') != reviewed_outcome:
@@ -753,8 +796,27 @@ class Qualifications:
                 or state.get('done') is not True or state.get('restored') is not True or state.get('restoreErrors')
                 or result.get('restored') is not True or result.get('restoreErrors') or result.get('result') != reviewed_outcome
                 or self.collection_findings(run, pinned_paths)
-                or self.native_game_starts(state) != 1):
+                or (packet['actualGameStarts'] == 1 and self.native_game_starts(state) != 1)):
             raise ValueError('Native worker/run/result ownership or restoration differs')
+        def verify_zero():
+            if packet['actualGameStarts'] != 0:
+                return
+            intents = state.get('launchIntents')
+            if (reviewed_outcome not in ('failed', 'blocked') or legacy_success_review
+                    or review.get('reviewedActualGameStarts') != 0
+                    or type(review.get('reviewedActualGameStarts')) is not int
+                    or not isinstance(intents, dict) or set(intents) - {'mo2', 'vr'}
+                    or 'vrSkseDispatch' in state or state.get('game') is not None
+                    or state.get('ownedGameRestartCount', 0) != 0
+                    or not isinstance(state.get('owned'), list)
+                    or any(p.get('role') not in ('mo2', 'vr') for p in state['owned'])
+                    or (folder / 'launch-intent.json').exists()
+                    or (folder / 'launch-intent.json').resolve() in pinned_paths
+                    or (folder / 'dispatch-intent.json').resolve() not in pinned_paths
+                    or state.get('id') != run.name or result.get('id') != run.name
+                    or state.get('checks') or result.get('checks') or state.get('scenarioResult')):
+                raise ValueError('Contradictory or unreviewed zero-start qualification')
+        verify_zero()
         archive = (run / 'test-profile').resolve()
         current_archive = [{'path': str(p), 'sha256': m.digest(p)}
                            for p in sorted(archive.rglob('*')) if p.is_file()]
@@ -813,6 +875,7 @@ class Qualifications:
                     if m.read(state_file).get('done') is not True:
                         raise ValueError('Unfinished native session retains reservation')
             self.qualification_collect(identity)
+            verify_zero()
             if m.digest(review_path) != json.loads(canonical)['sha256']:
                 raise ValueError('Technical review changed')
             con.execute('DELETE FROM pipeline_holds WHERE id=?', ('qualification-' + identity,))
