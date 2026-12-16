@@ -110,6 +110,24 @@ class StartupTests(unittest.TestCase):
         self.assertNotIn('vrSkseDispatch', self.state)
         self.assertNotIn('game', self.state['launchIntents'])
 
+    def test_reconnect_timeout_retains_room_pid_and_underlying_deadline(self):
+        self.srv.read.return_value += (
+            'Sun Nov 22 2026 13:42:24.550 [Info] - Process 13: steamvr_room_setup disconnected\n')
+        send = Mock()
+        with self.assertRaisesRegex(vr_startup.Refused, 'Room Setup PID 13 disconnected.*startup deadline expired'):
+            self.gate.dispatch(send, self.runtime / 'game')
+        send.assert_not_called()
+        self.assertNotIn('game', self.state['launchIntents'])
+        self.assertNotIn('vrSkseDispatch', self.state)
+
+    def test_pending_room_does_not_mask_an_earlier_custody_failure(self):
+        self.srv.read.return_value += (
+            'Sun Nov 22 2026 13:42:24.550 [Info] - Process 13: steamvr_room_setup disconnected\n')
+        original = self.gate.sample
+        with patch.object(self.gate, 'sample', side_effect=[original(), vr_startup.Refused('changed PID')]):
+            with self.assertRaisesRegex(vr_startup.Refused, '^changed PID$'):
+                self.gate.ready()
+
     def test_compositor_alone_times_out_under_the_original_deadline(self):
         self.mon.read.return_value = ''
         self.srv.read.return_value = ''

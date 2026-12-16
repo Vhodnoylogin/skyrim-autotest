@@ -172,14 +172,22 @@ class Admission:
 
     def wait(self):
         last_state = None
-        while True:
-            proof = self.sample()
-            if proof is not None:
-                return proof
-            if self.pending_observation != last_state:
-                last_state = self.pending_observation
-                self.session.log('vr-' + self.scope.lower() + '-startup-pending', observation=last_state)
-            self.clock.sleep(min(.1, self.remaining()))
+        try:
+            while True:
+                proof = self.sample()
+                if proof is not None:
+                    return proof
+                if self.pending_observation != last_state:
+                    last_state = self.pending_observation
+                    self.session.log('vr-' + self.scope.lower() + '-startup-pending', observation=last_state)
+                self.clock.sleep(min(.1, self.remaining()))
+        except Refused as error:
+            # Process discovery can exhaust the same deadline before remaining().
+            if (last_state and last_state.get('state') == 'room-reconnect-pending'
+                    and (self.clock.monotonic() >= self.deadline or self.clock.time() >= self.wall_deadline)):
+                raise Refused(f"Last SteamVR observation before deadline: Room Setup PID "
+                              f"{last_state['roomPid']} disconnected, reconnect not observed. {error}") from error
+            raise
 
     def ready(self):
         proof = self.wait()
