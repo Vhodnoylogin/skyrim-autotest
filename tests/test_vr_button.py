@@ -284,6 +284,23 @@ class VrButtonTests(unittest.TestCase):
         self.assertEqual([c['action'] for c in self.driver_calls],
                          ['status', 'publish', 'status', 'publish', 'release'])
 
+    def test_child_grip_requires_prior_swipe_and_unbroken_menu_history(self):
+        args = dict(ACTION, request=dict(ACTION['request'], button='grip', expectedMenu='InventoryMenu'))
+        self.menus['openMenus'].append('InventoryMenu')
+        self.menus['blockedBy'].append({'name': 'InventoryMenu'})
+        self.event_stream = [{'seq': 4, 'topic': 'menu', 'data': {'name': 'InventoryMenu', 'opening': True}}]
+        with self.assertRaisesRegex(ValueError, 'unknown menu'):
+            self.dispatch(args)
+        anchor = {'game': GAME, 'cursor': 3, 'transitionKey': 'initialWorldTransition',
+                  'port': 9876, 'worldGeneration': 1}
+        self.session._vive_swipe = (vr_tween.SWIPE, anchor, 'InventoryMenu')
+        self.assertTrue(self.dispatch(args)['controllerButton']['releaseObserved'])
+        self.event_stream.extend([{'seq': n, 'topic': 'menu', 'data': {'name': 'InventoryMenu', 'opening': opening}}
+                                  for n, opening in ((5, False), (6, True))])
+        with self.assertRaisesRegex(ValueError, 'Unexpected menu change'):
+            self.dispatch(args)
+        self.assertEqual(sum(c['action'] == 'publish' for c in self.driver_calls), 1)
+
     def test_swipe_will_not_credit_a_missing_or_repeated_event(self):
         menus = copy.deepcopy(MENUS)
         menus['openMenus'].append('InventoryMenu')

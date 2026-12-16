@@ -61,6 +61,24 @@ def _ready(scene, menus, expected):
         raise ValueError('Vive button input is blocked by a different or unknown menu')
 
 
+def _child_menu(backend, baseline, menus, expected):
+    """Permit the retained parent only for a directly observed, uninterrupted swipe."""
+    prior = getattr(backend.s, '_vive_swipe', None)
+    if not prior or not isinstance(menus, dict) or vr_tween.MENU not in menus.get('openMenus', []):
+        return menus
+    action, anchor, target = prior
+    if target != expected or menus.get('messageBoxOpen') is not False:
+        return menus
+    if baseline != dict(anchor, cursor=baseline['cursor']) or baseline['cursor'] < anchor['cursor']:
+        raise ValueError('Vive swipe belongs to a different world')
+    transition = vr_tween.swipe_transition(backend, action, anchor, menus, None)
+    if not transition or not transition['tweenOpen'] or transition['messageBoxOpen']:
+        raise ValueError('Missing uninterrupted Vive child menu')
+    key = 'blockedBy' if menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT else 'menuStates'
+    return {**menus, 'openMenus': [n for n in menus['openMenus'] if n != vr_tween.MENU],
+            key: [r for r in menus[key] if r['name'] != vr_tween.MENU]}
+
+
 def _sample(backend, origin, identities=None):
     reply = backend.call('input', {'device': 'vrTrackedSet', 'action': 'observe'})
     frame = reply.get('frame') if isinstance(reply, dict) else None
@@ -204,6 +222,8 @@ def _perform(backend, request):
             expected_menu = vr_inventory.MENU
         elif tween_action:
             expected_menu = vr_tween.MENU
+        if inventory_action or button == 'grip':
+            menus = _child_menu(active, baseline, menus, expected_menu)
         _ready(scene, menus, expected_menu)
         if inventory_action:
             before_observation = vr_inventory.source(active, request, baseline)
@@ -212,6 +232,7 @@ def _perform(backend, request):
         if inventory_action or ready_weapon or tween_action:
             _same_world(active, baseline)
         if tween_action:
+            session._vive_swipe = None
             before_observation = vr_tween.source(active, request, baseline)
         if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
             raise ValueError('Owned Skyrim VR foreground is required for a Vive button input')
@@ -285,6 +306,8 @@ def _perform(backend, request):
                 if transition:
                     _same_world(backend, baseline)
                     result[key].update(transition)
+                    if transition['tweenOpen'] and not transition['messageBoxOpen']:
+                        session._vive_swipe = (request['action'], baseline, transition['targetMenu'])
                 else:
                     _ready(scene, menus, vr_tween.MENU)
                     result[key]['afterFrame'] = vr_tween.observe_highlight(

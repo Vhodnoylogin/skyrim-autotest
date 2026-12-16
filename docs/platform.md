@@ -63,6 +63,14 @@ from your own Skyrim VR archive and project those exact bytes into the
 test profile to obtain a loose-file pin. See the
 [player-input Inventory scenario](../skyrim_autotest/examples/vr-vive-inventory-menu.scenario.json).
 
+The [direct swipe example](../skyrim_autotest/examples/vr-vive-inventory-swipe.scenario.json)
+opens the child menu without another trigger. Preserve the active profile's
+Inventory movie, particularly when using SkyUI VR. A stock Inventory movie
+over an active SkyUI installation can cause error 5. A retained Tween parent
+is accepted for the child grip only when the same session observed the swipe
+and the event stream confirms uninterrupted child ownership. Other dialogs,
+menu reopens and world changes still block input.
+
 Use the observed menu stack for follow-up input. The closing step in the
 example requires Inventory as the sole blocker. The game may retain Tween
 in the stack, in which case the operator can inspect the original menu
