@@ -167,7 +167,8 @@ def main():
            [sys.executable, str(portable/'tools/apply_devbench_139_vr_provenance.py'), '--help'])
     verify('portable-capture-event-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_capture_events.py'), '--help'])
-    for source in ('native/examples/OwnedSnapshotExample.cpp', 'native/photography/SEPhotographyObserver.cpp',
+    for source in ('tools/polygon/board.html', 'tools/polygon/LICENSE', 'tools/polygon/host-config.example.json',
+                   'tools/polygon/polygon.py', 'tools/polygon_series.py', 'native/examples/OwnedSnapshotExample.cpp', 'native/photography/SEPhotographyObserver.cpp',
                    'native/observation/OwnedSnapshotProvider.h', 'native/observation/SKSETaskThread.h',
                    'native/observation/SEGameWindow.h', 'native/observation/SEDirectPump.h',
                    'native/observation/SEDirectPumpImage.h', 'native/observation/SEPumpPermit.h',

@@ -45,6 +45,12 @@ def main():
         for p in (ROOT/folder).rglob('*'):
             if p.is_file() and '__pycache__' not in p.parts and p.suffix in suffixes:
                 entries[str(p.relative_to(ROOT)).replace('\\','/')] = p.read_bytes()
+    # Keep operator assets with the Python modules. Never include live stand data.
+    for name in ('tools/polygon/board.html', 'tools/polygon/LICENSE', 'tools/polygon/README.md',
+                 'tools/polygon/host-config.example.json', 'docs/polygon-archive.txt'):
+        entries[name] = (ROOT / name).read_bytes()
+    for guide in (ROOT / 'tools/polygon/docs').glob('*.md'):
+        entries[guide.relative_to(ROOT).as_posix()] = guide.read_bytes()
     portable = output / ('skyrim-autotest-' + VERSION + '-portable.zip')
     write_archive(portable, entries)
     kit_entries = dict(entries)

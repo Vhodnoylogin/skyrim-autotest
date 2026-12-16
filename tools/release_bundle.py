@@ -59,7 +59,8 @@ def _safe_name(name):
 
 def _source_name(name):
     path = PurePosixPath(name)
-    return (name == 'LICENSE' or path.suffix in _SOURCE_SUFFIXES
+    return (name in {'LICENSE', 'tools/polygon/LICENSE', 'tools/polygon/board.html'}
+            or path.suffix in _SOURCE_SUFFIXES
             or (path.suffix == '.inl' and path.parts[0] == 'native'))
 
 

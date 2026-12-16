@@ -18,6 +18,13 @@ def _sha(data):
 
 
 class ReleaseBundleTests(unittest.TestCase):
+    def test_operator_assets_are_scoped_to_known_names(self):
+        from tools.release_bundle import _source_name
+        for name in ('board.html', 'LICENSE'):
+            self.assertTrue(_source_name('tools/polygon/' + name))
+            self.assertFalse(_source_name('other/' + name))
+        self.assertFalse(_source_name('tools/polygon/other.html'))
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
