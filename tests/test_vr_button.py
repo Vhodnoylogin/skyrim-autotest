@@ -264,6 +264,36 @@ class VrButtonTests(unittest.TestCase):
                 self.assertEqual([c['action'] for c in self.driver_calls],
                                  ['status', 'publish', 'status', 'publish', 'release'])
 
+    def test_swipe_opens_inventory_and_reads_but_never_answers_message(self):
+        args = self.tween_fixture(vr_tween.SWIPE)
+        def gfx():
+            if self.driver_sequence == 3:
+                for n, name in enumerate(('InventoryMenu', 'MessageBoxMenu'), 4):
+                    self.menus['openMenus'].append(name)
+                    self.menus['blockedBy'].append({'name': name})
+                    self.event_stream.append({'seq': n, 'topic': 'menu', 'data': {'name': name, 'opening': True}})
+                self.menus['messageBoxOpen'] = True
+                return {'ok': True, 'truncated': False, 'value': 4}
+            return {'ok': True, 'truncated': False, 'value': 1}
+        self.gfx = gfx
+        result = self.dispatch(args)['tweenInventory']
+        self.assertTrue(result['targetOpened'])
+        self.assertTrue(result['messageBoxOpen'])
+        self.assertEqual(result['contactFrame'], 4)
+        self.assertNotIn('afterFrame', result)
+        self.assertEqual([c['action'] for c in self.driver_calls],
+                         ['status', 'publish', 'status', 'publish', 'release'])
+
+    def test_swipe_will_not_credit_a_missing_or_repeated_event(self):
+        menus = copy.deepcopy(MENUS)
+        menus['openMenus'].append('InventoryMenu')
+        menus['blockedBy'].append({'name': 'InventoryMenu'})
+        event = {'seq': 4, 'topic': 'menu', 'data': {'name': 'InventoryMenu', 'opening': True}}
+        for events in ([], [event, dict(event, seq=5)], [dict(event, topic='scene.cellLoaded')]):
+            self.event_stream = events
+            with self.assertRaises(ValueError):
+                vr_tween.swipe_transition(Mock(), vr_tween.SWIPE, {'cursor': 3, 'transitionKey': 'w'}, menus, None)
+
     def test_changed_tween_at_center_stops_before_second_publication(self):
         args = self.tween_fixture(vr_tween.SWIPE, after=3)
         with self.assertRaisesRegex(ValueError, 'changed at the center'):

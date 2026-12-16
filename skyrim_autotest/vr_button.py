@@ -276,10 +276,21 @@ def _perform(backend, request):
             key = vr_tween.receipt_key(request['action'])
             result[key] = {'beforeFrame': before_observation}
             if tween_touch:
-                _ready(backend.call('inspect', {'kind': 'scene'}),
-                       backend.call('menu', {'action': 'list', 'includeFlags': True}), vr_tween.MENU)
-                result[key]['afterFrame'] = vr_tween.observe_highlight(
-                    backend, request['action'], before_observation, baseline)
+                scene = backend.call('inspect', {'kind': 'scene'})
+                menus = backend.call('menu', {'action': 'list', 'includeFlags': True})
+                if not world_loaded(scene):
+                    raise ValueError('World unavailable after Vive touch')
+                transition = (vr_tween.swipe_transition(backend, request['action'], baseline, menus, touch_sample)
+                              if center_receipt else None)
+                if transition:
+                    _same_world(backend, baseline)
+                    result[key].update(transition)
+                else:
+                    _ready(scene, menus, vr_tween.MENU)
+                    result[key]['afterFrame'] = vr_tween.observe_highlight(
+                        backend, request['action'], before_observation, baseline)
+                    if center_receipt:
+                        result[key]['targetOpened'] = False
         if inventory_touch or tween_touch:
             direction = vr_tween.direction(request['action']) if tween_touch else request['direction']
             result['controllerTouch'] = {**details, 'direction': direction, 'touchObserved': True}

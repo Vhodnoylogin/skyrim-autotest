@@ -44,8 +44,11 @@ For a center-to-edge gesture, use `swipe-vive-tween-inventory` or
 `swipe-vive-tween-magic` instead of the corresponding touch. The executor
 checks the center contact, then sends the direction without a click.
 The center has its own 0.5-second lease. The edge uses `holdSeconds`.
-Both contacts require matching OpenVR samples. The selection must still
-match after release. These experimental actions are also available with
+Both contacts require matching OpenVR samples. Inspect `targetOpened` after
+release. If true, the native menu list and event sequence confirmed direct
+opening. Do not send Accept. Check `messageBoxOpen` and `tweenOpen` before
+continuing. A dialog is described without answering. If false, only the
+highlight was observed and its frame must still match after release. These experimental actions are also available with
 `recordEngineInput` for an isolated test. A driver observation alone
 does not qualify a menu selection.
 

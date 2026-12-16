@@ -105,6 +105,57 @@ def source(backend, request, anchor):
     return frame
 
 
+def swipe_transition(backend, action, anchor, menus, sample):
+    """A swipe can open its target directly. Observe it without pressing Accept."""
+    from .readiness_state import OFFICIAL_MENU_CONTRACT
+    target = _selection(action)[0] + 'Menu'
+    names = menus.get('openMenus') if isinstance(menus, dict) else None
+    if not isinstance(names, list) or target not in names:
+        return None
+    if (any(not isinstance(n, str) for n in names) or len(names) != len(set(names))
+            or set(names) - OFFICIAL_BENIGN_MENUS - {MENU, target, 'MessageBoxMenu'}
+            or menus.get('messageBoxOpen') is not ('MessageBoxMenu' in names)):
+        raise ValueError('Unexpected menu during Vive swipe transition')
+    official = menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT
+    rows = menus.get('blockedBy' if official else 'menuStates')
+    if not isinstance(rows, list) or any(not isinstance(row, dict) or not isinstance(row.get("name"), str) for row in rows):
+        raise ValueError('Vive swipe requires native menu observations')
+    blockers = [row.get('name') for row in rows if row.get('name') not in OFFICIAL_BENIGN_MENUS]
+    if (len(blockers) != len(set(blockers)) or set(blockers) != set(names) - OFFICIAL_BENIGN_MENUS
+            or not official and any(row.get('available') is not True for row in rows if row.get('name') == target)):
+        raise ValueError('Vive swipe native menu observations disagree')
+    opened = modal = closed = False
+    for event in Events(backend, anchor['cursor'], transition_key=anchor['transitionKey']).read():
+        if event['topic'] == 'scene.cellLoaded' or lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'):
+            raise ValueError('World changed during Vive swipe')
+        if event['topic'] != 'menu':
+            continue
+        data = event.get('data')
+        if not isinstance(data, dict):
+            raise ValueError('Missing menu data during Vive swipe')
+        name, opening = data.get('name'), data.get('opening')
+        if not isinstance(name, str) or type(opening) is not bool:
+            raise ValueError('Malformed menu event during Vive swipe')
+        if name in OFFICIAL_BENIGN_MENUS or (name == 'WSActivateRollover' and not opening):
+            continue
+        if name == target and opening and not opened:
+            opened = True
+        elif name == 'MessageBoxMenu' and opened and opening and not modal:
+            modal = True
+        elif name == MENU and not opening and not closed:
+            closed = True
+        else:
+            raise ValueError('Unexpected menu change during Vive swipe')
+    if not opened or modal != menus['messageBoxOpen'] or closed != (MENU not in names):
+        raise ValueError('Vive swipe requires matching menu transitions')
+    observation = dict(targetOpened=True, targetMenu=target, tweenOpen=not closed, messageBoxOpen=modal)
+    if sample and sample['withinLease']:
+        observation['contactFrame'] = sample['frame']
+    if modal:
+        observation['messageBox'] = backend.call('menu', {'action': 'describe'})
+    return observation
+
+
 def observe_highlight(backend, action, before, anchor):
     _, target_frame = _selection(action)
     events = Events(backend, anchor['cursor'], transition_key=anchor['transitionKey'])
