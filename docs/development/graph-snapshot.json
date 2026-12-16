@@ -3104,6 +3104,31 @@
       "relation": "reports",
       "source_id": "at-test-se-photo-1215",
       "target_id": "at-se-ru-confirmation-1215"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "at-se-inventory-admission-history-20261215",
+      "target_id": "skyrim-autotest-owned-mo2-startup"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "at-se-inventory-admission-history-20261215",
+      "target_id": "autotest-player-game-input"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "at-bbd320a-paired-history-20261215",
+      "target_id": "autotest-native-edition-release-acceptance"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "at-bbd320a-paired-history-20261215",
+      "target_id": "autotest-paired-release-packet-custody"
+    },
+    {
+      "relation": "reports",
+      "source_id": "at-se-inventory-admission-history-20261215",
+      "target_id": "at-se-devbench-feature-probe-1215"
     }
   ],
   "nodes": [
@@ -6025,6 +6050,26 @@
       "payload": {
         "title": "Localized Papyrus settings differed from exact UI prompt. Input refused in 925f91 and worked in 87dcf7 with tuple normalization.",
         "state": "resolved"
+      }
+    },
+    {
+      "id": "at-se-inventory-admission-history-20261215",
+      "kind": "observation",
+      "payload": {
+        "title": "Historical SE Inventory admission only. Three baseline failures, 15 corrected cases and 153 focused tests passed. Rechecked 598 files and reran 15 cases. No live qualification. Requirement autotest-player-like-controls.",
+        "commit": "a240da77edccd805f401223ab1884c7391ea75ae",
+        "artifact": "7b82fe5c3c1e7e6f5f9ab105e8d0f90cf5f427e6166108e58aac9609b98a63b8",
+        "locator": "chats/skyrim-autotest/rc-se-inventory-admission-20261215.md"
+      }
+    },
+    {
+      "id": "at-bbd320a-paired-history-20261215",
+      "kind": "observation",
+      "payload": {
+        "title": "Original stand only, timed full cycles SE 20261215-223655-eb4508 and virtual VR 20261215-223340-0ebb5f. Restored and exit 0. Historical selectors only. Requirement autotest-independent-edition-release.",
+        "commit": "bbd320a08caf2c60988bafb10e69bff9c6c10222",
+        "artifact": "3044de4070256e511f2fad321fb8749bd8651b5da8cc391b9eb0dca53249ab10",
+        "locator": "knowledge/product-evidence/autotest-bbd320a-native-paired-20261215.json"
       }
     }
   ],
