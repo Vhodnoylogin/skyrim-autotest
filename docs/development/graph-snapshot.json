@@ -3129,6 +3129,11 @@
       "relation": "reports",
       "source_id": "at-se-inventory-admission-history-20261215",
       "target_id": "at-se-devbench-feature-probe-1215"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "task-797446f5e926454aa7a668869a231582-39e79b0e",
+      "target_id": "autotest-timed-full-cycle-draft-inputs"
     }
   ],
   "nodes": [
@@ -6070,6 +6075,16 @@
         "commit": "bbd320a08caf2c60988bafb10e69bff9c6c10222",
         "artifact": "3044de4070256e511f2fad321fb8749bd8651b5da8cc391b9eb0dca53249ab10",
         "locator": "knowledge/product-evidence/autotest-bbd320a-native-paired-20261215.json"
+      }
+    },
+    {
+      "id": "task-797446f5e926454aa7a668869a231582-39e79b0e",
+      "kind": "observation",
+      "payload": {
+        "title": "Proposed 19 feature links and 57 W4 evidence contracts. Lean and Z3 checked abstract gates only. Review knowledge/product-plans/w4-coverage-1220/README.md before historical reconciliation and product model binding. No authority change.",
+        "commit": "7fd4c0c4e4f008cb74e10cd9443e67e6c346285d",
+        "artifact": "4d6f8be89eeb6e5c0f8569b30c21bbc2d406cf9c2ec2472bfa63ae9c25002ae5",
+        "locator": "workspace/task-797446f5e926454aa7a668869a231582"
       }
     }
   ],
