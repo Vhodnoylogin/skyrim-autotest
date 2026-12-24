@@ -447,18 +447,20 @@ def _menu_snapshot(rows, first, last, remembered=None, *, menu_state, selected=F
     from .scenarios import json_equal
 
     gets = [(i, row) for i, row in rows if first < i < last and row.get('kind') == 'tool'
-            and row.get('tool') == 'gfx' and row.get('args', {}).get('op') == 'get']
-    original = iter(gets[-5:])
+            and row.get('tool') == 'gfx' and row.get('args', {}).get('op') in ('get', 'batch')]
+    batch = bool(gets and gets[-1][1]['args']['op'] == 'batch')
+    gets = gets[-2:] if batch else gets[-5:]
+    original = iter(gets)
     def reply(name, args):
         _, row = next(original, (None, {}))
-        if row.get('tool') != name or row.get('args') != args:
+        if row.get('tool') != name or not json_equal(row.get('args'), args):
             raise ValueError('Standard SE exit native menu snapshot is incomplete or has unexpected fields')
         return row['result']
-    snapshot = startup_ui.snapshot_call(reply)
+    snapshot = startup_ui.snapshot_call(reply, batch=batch)
     entry = selection(snapshot, menu_state, selected=selected)
     if remembered is not None and not json_equal(snapshot, remembered):
         raise ValueError('Standard SE exit native menu readback differs from the recorded exact QUIT selection')
-    return entry, [i for i, _ in gets[-5:]]
+    return entry, [i for i, _ in gets]
 
 
 def verify(directory, state, result, terminal):

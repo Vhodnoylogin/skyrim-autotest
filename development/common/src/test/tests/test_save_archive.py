@@ -39,7 +39,7 @@ def step(action, tag):
             'assert': [{'path': field, 'equals': True}]}
 
 
-def create_archive(root, edition='se', *, with_readback=False, restart_model=None):
+def create_archive(root, edition='se', *, with_readback=False, restart_model=None, strict=False):
     """Run the actual Python entrypoints with an entirely modeled DevBench transport."""
     scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [
         step('save_game', 'fixture-a'), step('save_game', 'fixture-b'),
@@ -70,6 +70,9 @@ def create_archive(root, edition='se', *, with_readback=False, restart_model=Non
              'ownedWorldGeneration': 1, 'configuration': configured,
              'scenario': scenario, 'scenarioHash': runner.sha(root / 'scenario.json'), 'checks': []}
     state['ownedGameRestartBudget'] = restart_budget.plan(scenario)
+    clean = {'status': 'clean', 'missingCount': 0, 'missingPlugins': []}
+    if strict:
+        state['devbenchFeatures'] = {'game': game.copy(), 'port': state['port'], 'savePlugins': True}
     clock = type('Clock', (), {'monotonic': lambda _: next(ticks)})()
     ticks = iter(range(1000))
     events = []
@@ -129,10 +132,17 @@ def create_archive(root, edition='se', *, with_readback=False, restart_model=Non
             stem = args['filter']
             if not (target / (stem + '.ess')).is_file():
                 raise AssertionError(args)
+            if strict:
+                if args != dict(action='list', filter=stem, limit=2, checkPlugins=True):
+                    raise AssertionError(args)
+                return dict(dir=str(target), count=1, returned=1, truncated=False,
+                            saves=[dict(name=stem, pluginCheck=clean)])
             return {'dir': str(target), 'count': 1, 'returned': 1, 'truncated': False,
                     'metaAvailable': True, 'saves': [{'name': stem, 'meta': {}}]}
         elif route == 'api/tool/game' and args['action'] == 'load':
-            direct = not (edition == 'se' and stream() is replacement)
+            direct = not strict and not (edition == 'se' and stream() is replacement)
+            if strict and args != dict(action='load', name=args['name'], requirePlugins=True):
+                raise AssertionError(args)
             if ('dir' in args) is not direct or args.get('dir', str(target)) != str(target) or not (
                     target / (args['name'] + '.ess')).is_file():
                 raise AssertionError(args)
@@ -142,7 +152,8 @@ def create_archive(root, edition='se', *, with_readback=False, restart_model=Non
             event('scene.cellLoaded', {'cell': 'QASmoke'})
         else:
             raise AssertionError((route, args))
-        return {'action': args['action'], 'queued': True, 'name': args['name']}
+        return {'action': args['action'], 'queued': True, 'name': args['name'],
+                **({'pluginCheck': clean} if strict and args['action'] == 'load' else {})}
 
     def ready(session, cell, _, *, lifecycle_poll, deadline):
         if cell != CELL['editorId']:
@@ -284,6 +295,21 @@ class ArchiveTestCase(unittest.TestCase):
 
 
 class SaveArchiveTests(ArchiveTestCase):
+    def test_two_strict_loads_require_the_original_clean_list_and_queued_receipt(self):
+        root = self.directory / 'strict'
+        root.mkdir()
+        create_archive(root, strict=True)
+        for index in (2, 4):
+            proof = save_archive.verify(root, 'steps', index)
+            self.assertEqual(proof['status'], 'verified', proof)
+        self.journal = root / 'steps.jsonl'
+        def damage(rows):
+            listing = next(row for row in rows if row.get('args', {}).get('checkPlugins'))
+            listing['result']['saves'][0]['pluginCheck']['status'] = 'unknown'
+        self.mutate_journal(damage)
+        self.assertEqual(save_archive.verify(root, 'steps', 2)['status'], 'unverified')
+        self.assertEqual(save_archive.verify(root, 'steps', 4)['status'], 'verified')
+
     def test_second_load_begins_in_the_latest_world_and_retains_both_pairs(self):
         first = save_archive.verify(self.directory, 'steps', 2)
         second = save_archive.verify(self.directory, 'steps', 4)

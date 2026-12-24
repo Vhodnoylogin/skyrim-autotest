@@ -196,6 +196,10 @@ def start(backend,before_launch=None):
             s.save()
             s.log('devbench-startup-admitted', restartOrdinal=ordinal, game=game, port=accepted['port'],
                   evidence=accepted['evidence'], gameplayReady=False)
+            if 'devbenchFeatures' in state:
+                from .api_contract import discover
+                discover(s, timeout=min(3, b.remaining()))
+                s.save()
             if se:
                 from .owned_saves import BoundSession
                 from .se_startup import wait_main_menu

@@ -91,6 +91,34 @@ class NewGameTests(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'probe needs a safe cell'):
                 scenarios.validate(dict(scenario, kind=kind, steps=[]))
 
+    def test_vr_batch_reads_three_frames_and_only_writes_through_papyrus(self):
+        class Batched(Session):
+            def tool(self, name, args, **kwargs):
+                if name != 'gfx':
+                    return super().tool(name, args, **kwargs)
+                self.calls.append((name, args))
+                def value(v): return {'ok': True, 'truncated': False, 'value': v}
+                if args['op'] == 'get':
+                    return value(self.mode)
+                entry = {'index': 1.0, 'text': '$NEW', 'disabled': False}
+                selected = dict(entry, index=self.selected)
+                return {'ok': True, 'results': list(map(value, (1.0, [entry], selected, self.mode)))}
+
+        for index in (1, 7):
+            s = Batched(selected=index)
+            s.state['devbenchFeatures'] = {'game': None, 'port': 1, 'gfxBatch': True}
+            with patch.object(runner, 'request', return_value={'events': []}), patch.object(bootstrap, 'wait_new_game_transition') as wait:
+                if index == 1:
+                    bootstrap.start_new_game(s, 'QASmoke')
+                    wait.assert_called_once()
+                else:
+                    with self.assertRaises(ValueError):
+                        bootstrap.start_new_game(s, 'QASmoke')
+                    wait.assert_not_called()
+            self.assertEqual([a['op'] for n, a in s.calls if n == 'gfx'], ['get', 'batch'] * (3 if index == 1 else 2))
+            self.assertEqual([a['function'] for n, a in s.calls if n == 'papyrus' and 'function' in a],
+                             ['SetInt', 'InvokeInt', 'InvokeBool'] if index == 1 else ['SetInt'])
+
     def test_wrong_selection_never_confirms_or_starts_new_world(self):
         session = Session(selected=7)
         with self.assertRaisesRegex(AssertionError, 'selection changed'):

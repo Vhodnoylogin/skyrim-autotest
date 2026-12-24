@@ -28,6 +28,36 @@ class FakeSession:
     def log(self,*args,**kwargs):pass
 
 class FixtureModalTests(unittest.TestCase):
+    def test_native_vr_notification_batches_only_typed_reads_and_rechecks_the_target(self):
+        from skyrim_autotest.vr_probe import accept_known_vr_modal
+        class Batch(FakeSession):
+            def tool(self, name, args):
+                if name == 'papyrus':
+                    raise AssertionError('Undeclared fallback')
+                if name != 'gfx':
+                    return super().tool(name, args)
+                self.packet = args
+                values = [self.body, 1.0, self.buttons[0], 'Button0', False]
+                results = [dict(ok=True, truncated=False, value=v) for v in values]
+                if self.failed:
+                    results[-1]['truncated'] = True
+                return dict(ok=True, results=results)
+
+        for failed in (False, True):
+            s = Batch('Подтверждение', ['Принять'])
+            s.failed = failed
+            s.state['devbenchFeatures'] = {'gfxBatch': True}
+            modal = dict(bodyText=s.body, buttons=s.buttons)
+            with patch('skyrim_autotest.vr_probe.log_modal_queue', return_value={'available': False}):
+                if failed:
+                    with self.assertRaises(ValueError):
+                        accept_known_vr_modal(s, modal, set())
+                else:
+                    accept_known_vr_modal(s, modal, set())
+            self.assertEqual((s.packet['menu'], s.packet['op']), ('MessageBoxMenu', 'batch'))
+            self.assertEqual([p['op'] for p in s.packet['ops']], ['get'] * 5)
+            self.assertEqual(len(s.accepts), int(not failed))
+
     def test_native_answer_may_target_one_exact_box_behind_proved_closed_stale_view(self):
         class Stale(FakeSession):
             def tool(self,name,args):

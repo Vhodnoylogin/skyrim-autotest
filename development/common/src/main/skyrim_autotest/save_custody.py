@@ -55,7 +55,7 @@ def _signature(info):
             info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _windows_read_fd(path):
+def _windows_read_fd(path, share_read):
     import ctypes
     from ctypes import wintypes
     import msvcrt
@@ -68,10 +68,12 @@ def _windows_read_fd(path):
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.GetFileType.argtypes = [wintypes.HANDLE]
     kernel.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-    # GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.
-    handle = create(str(path), 0x80000000, 1, None, 3, 0x00200000, None)
+    # GENERIC_READ, optional FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.
+    handle = create(str(path), 0x80000000, int(share_read), None, 3, 0x00200000, None)
     if handle == ctypes.c_void_p(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
+        error = ctypes.WinError(ctypes.get_last_error())
+        error.filename = str(path)
+        raise error
     try:
         attributes = (wintypes.DWORD * 2)()
         if (kernel.GetFileType(handle) != 1
@@ -85,9 +87,9 @@ def _windows_read_fd(path):
 
 
 @contextmanager
-def _open_regular(path):
+def _open_regular(path, *, share_read=True):
     if os.name == 'nt':
-        fd = _windows_read_fd(path)
+        fd = _windows_read_fd(path, share_read)
     else:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:

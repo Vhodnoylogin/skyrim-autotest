@@ -50,9 +50,33 @@ policy for executor-local read-only native14 steps. It is VR-only and requires
 separate live qualification; see [owned native14 reads](native14-live.md).
 
 Optional `vr_save_mapping` enables a game-process read of the MO2 local-save
-alias without an initial ESS. Use `allow_owned_save_load: true` and pin the
-DevBench host and `AutotestVRSaveMapping.dll`. See the [VR save mapping
-contract](vr-save-mapping.md) for exact fields, build and qualification.
+alias without an initial ESS. Enable `allow_owned_save_load: true` and select
+either the existing two-DLL verification or the explicit DevBench files route.
+See [save mapping and compatibility](vr-save-mapping.md) for the exact pins.
+
+### DevBench 1.43 inputs
+
+The running listener advertises its contracts in `/api/tools`. With `gfx.batch`
+Autotest reads a group of fields from one movie on one UI task. Menu state,
+the selected item, labels and button state are still checked before a write.
+Changing a selection and confirming it remain separate, single-attempt calls.
+An incomplete frame stops the action. Older registries retain their original
+individual reads. The listener is checked again after a game restart.
+
+For a host advertising both save plugin options, Autotest requests
+`game.list(filter=<stem>,limit=2,checkPlugins=true)` before each pinned
+or attempt-owned load. It expects the default folder, one exact match and
+a clean list. It then sends `game.load(name=<stem>,requirePlugins=true)`
+without a directory override. A missing plugin, unreadable header, ambiguous
+name or contradictory acknowledgement stops the operation. Check the logged
+`pluginCheck` and restore the needed plugins in the test profile before a
+new run. Never retry a refused load with relaxed flags. The clean result
+only concerns the plugin roster. The executor still checks the save pair,
+native lifecycle events and destination world. Legacy providers that advertise
+neither option retain the earlier load protocol. If just one option is present
+or either field rejects `true`, the executor refuses the load.
+
+### Inventory
 
 SE `inventory_movie` pins the expected Inventory SWF with a single lowercase
 `sha256`. For full SE qualification use an Inventory provider that accepts

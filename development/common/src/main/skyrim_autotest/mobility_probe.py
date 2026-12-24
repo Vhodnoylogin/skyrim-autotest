@@ -264,11 +264,7 @@ def execute(session, scenario):
         if not passed and required:
             failed.append(name)
 
-    def papyrus(script, function, args=None, target=None):
-        value = {'action': 'call', 'script': script, 'function': function, 'args': args or []}
-        if target:
-            value['self'] = {'form': target}
-        return session.tool('papyrus', value)['returned']
+    papyrus = vr_probe.papyrus_call(session)
 
     def position():
         return [papyrus('ObjectReference', 'GetPosition' + axis, target='0x14') for axis in 'XYZ']

@@ -48,15 +48,6 @@ def _regular(info):
     return stat.S_ISREG(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400
 
 
-def _object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError('Duplicate runtime discovery field')
-        result[key] = value
-    return result
-
-
 def _runtime(path, launched, now):
     selected = path.lstat()
     if not _regular(selected):
@@ -75,7 +66,8 @@ def _runtime(path, launched, now):
         if (not _regular(current) or _metadata(after) != _metadata(before) or
                 _metadata(current) != _metadata(before) or len(raw) != before.st_size):
             raise ValueError('Runtime discovery handle/path generation changed')
-    value = json.loads(raw.decode('utf-8'), object_pairs_hook=_object)
+    from .storage import json_checks
+    value = json.loads(raw.decode('utf-8'), **json_checks('Duplicate runtime discovery field', None))
     port = value.get('port') if isinstance(value, dict) else None
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError('Runtime discovery port is not a bounded integer')

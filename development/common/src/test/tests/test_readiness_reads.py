@@ -81,6 +81,19 @@ class ReadTests(unittest.TestCase):
             with self.subTest(name=name),self.assertRaises(ToolError):self.invoke(session,Clock(),name,args)
             self.assertEqual(session.tool.call_count,1)
 
+    def test_retry_only_a_bounded_read_only_batch_on_proven_abandonment(self):
+        for ops in (['get'] * 2, ['get'] * 64, [], ['get', 'call'], ['set'], ['get'] * 65):
+            args = {'op': 'batch', 'menu': 'Main Menu', 'ops': [{'op': op, 'path': 'field'} for op in ops]}
+            error = ToolError('gfx', args, dict(ok=False, outcome='abandoned_before_start'))
+            session = SimpleNamespace(tool=Mock(side_effect=[error, {'ok': True}]), log=Mock())
+            if len(ops) in (2, 64) and set(ops) == {'get'}:
+                self.assertEqual(self.invoke(session, Clock(), 'gfx', args), {'ok': True})
+                self.assertEqual(session.tool.call_count, 2)
+            else:
+                with self.assertRaises(ToolError):
+                    self.invoke(session, Clock(), 'gfx', args)
+                self.assertEqual(session.tool.call_count, 1)
+
     def test_persistent_abandoned_reads_exhaust_original_deadline(self):
         session=SimpleNamespace(tool=Mock(side_effect=self.error()),log=Mock());clock=Clock()
         with self.assertRaises(TimeoutError):self.invoke(session,clock,deadline=1)

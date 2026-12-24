@@ -1,6 +1,7 @@
 """Direct fenced native startup UI, usable before Papyrus begins running."""
 import math
 import time
+from . import api_contract
 
 CONTRACT = 'devbench-gfx-main-menu/1'
 MOVIE = '_root.MenuHolder.Menu_mc'
@@ -53,43 +54,77 @@ def _integer(value):
     return int(value)
 
 
-def _get(call, path, depth=2, limit=12):
-    value = call('gfx', {'op': 'get', 'menu': 'Main Menu', 'path': path, 'depth': depth, 'limit': limit})
-    if not isinstance(value, dict) or value.get('ok') is not True or value.get('truncated') is not False or 'value' not in value:
-        raise ValueError('Complete official startup movie read unavailable')
-    return value['value']
+def gfx_values(call, menu, *paths, batch=True):
+    """Read a single movie. Reject partial or failed frames without replay."""
+    def valid(row):
+        return (isinstance(row, dict) and row.get('ok') is True and 'failedIndex' not in row
+                and 'error' not in row and row.get('isError', False) is False)
+
+    ops = [{'op': 'get', 'path': path, 'depth': 2, 'limit': 12} for path in paths]
+    if batch and len(ops) > 1:
+        frame = call('gfx', {'op': 'batch', 'menu': menu, 'ops': ops})
+        if (not valid(frame)
+                or frame.get('truncated', False) is not False or not isinstance(frame.get('results'), list)
+                or len(frame['results']) != len(ops)):
+            raise ValueError('Incomplete DevBench gfx batch')
+        rows = frame['results']
+    else:
+        rows = (call('gfx', dict(op, menu=menu)) for op in ops)
+    values = []
+    for row in rows:
+        if not valid(row) or row.get('truncated') is not False or 'value' not in row:
+            raise ValueError('Complete official startup movie read unavailable')
+        values.append(row['value'])
+    return values
 
 
-def snapshot_call(call):
-    state = _get(call, MOVIE + '.strCurrentState')
+def _entry(row):
+    if not isinstance(row, dict) or not isinstance(row.get('text'), str) or type(row.get('disabled')) is not bool:
+        raise ValueError('Typed startup menu entry unavailable')
+    return {'index': _integer(row.get('index')), 'text': row['text'], 'disabled': row['disabled']}
+
+
+def snapshot_call(call, *, batch=False):
+    current = MOVIE + '.strCurrentState'
+    state, = gfx_values(call, 'Main Menu', current)
     if not isinstance(state, str):
         raise ValueError('Identified startup movie state unavailable')
     data = {'contract': CONTRACT, 'menu': 'Main Menu', 'state': state, 'entries': [], 'selected': None}
     if state not in ('Main', 'MainConfirm'):
         return data
-    count = _integer(_get(call, MOVIE + '.MainList.entryList.length'))
-    if not 1 <= count <= 12:
-        raise ValueError('Actual native startup list unavailable')
-    rows = _get(call, MOVIE + '.MainList.entryList', depth=2)
-    if not isinstance(rows, list) or len(rows) != count:
+    root = MOVIE + '.MainList.'
+    count, rows, selected, after = gfx_values(call, 'Main Menu', root + 'entryList.length', root + 'entryList',
+                                             root + 'selectedEntry', current, batch=batch)
+    if not isinstance(rows, list) or not 1 <= len(rows) == _integer(count) <= 12:
         raise ValueError('Complete actual startup entry list unavailable')
-    for position, row in enumerate(rows):
-        if not isinstance(row, dict) or not isinstance(row.get('text'), str) or type(row.get('disabled')) is not bool:
-            raise ValueError('Typed startup menu entries unavailable')
-        data['entries'].append({'position': position, 'index': _integer(row.get('index')),
-                                'text': row['text'], 'disabled': row['disabled']})
-    selected = _get(call, MOVIE + '.MainList.selectedEntry', depth=2)
+    data['entries'] = [dict(_entry(row), position=i) for i, row in enumerate(rows)]
     if selected not in (None, '<undefined>'):
-        if not isinstance(selected, dict) or not isinstance(selected.get('text'), str) or type(selected.get('disabled')) is not bool:
-            raise ValueError('Typed actual startup selection unavailable')
-        data['selected'] = {'index': _integer(selected.get('index')), 'text': selected['text'], 'disabled': selected['disabled']}
-    if _get(call, MOVIE + '.strCurrentState') != state:
+        data['selected'] = _entry(selected)
+    if after != state:
         raise ValueError('Startup movie changed while read; no mutation')
     return data
 
 
-def snapshot(session):
-    return snapshot_call(session.tool)
+def snapshot(session, call=None):
+    return snapshot_call(call or session.tool, batch=api_contract.supports(session.state, 'gfxBatch'))
+
+
+def papyrus_ui(session, menu, *writes, reads=True):
+    """Check only the UI methods used by this menu before dispatching anything."""
+    fields = ['string', 'string']
+    methods = {name: fields for name in ('GetString', 'GetInt', 'GetBool')} if reads else {}
+    for method in writes:
+        methods[method] = fields + [method.removeprefix('Set').removeprefix('Invoke').lower()]
+    if methods:
+        description = session.tool('papyrus', {'action': 'describe', 'script': 'UI'})
+        checked = api_contract.validate_description('UI', description, 'globalFunctions', methods)
+        if menu == 'Main Menu':
+            session.log('new-game-ui-api-qualified', methods=checked)
+
+    def invoke(method, path, *args):
+        return session.tool('papyrus', {'action': 'call', 'script': 'UI', 'function': method,
+                                        'args': [menu, path, *args]})['returned']
+    return invoke
 
 
 def invocation_packet(operation):
@@ -122,7 +157,7 @@ def mutate(session, operation, deadline):
     selecting = operation == 'select-new'
     if operation not in ('select-new', 'confirm-new'):
         raise ValueError('Unexpected new-game operation')
-    before = snapshot_call(call)
+    before = snapshot(session, call)
     entry = selection(before, 'Main' if selecting else 'MainConfirm', selected=not selecting)
     if selecting:
         packet = {'op': 'set', 'menu': 'Main Menu', 'path': MOVIE + '.MainList.selectedIndex', 'value': entry['position']}
@@ -130,7 +165,7 @@ def mutate(session, operation, deadline):
         receipt = call('gfx', packet)
         if not isinstance(receipt, dict) or receipt.get('ok') is not True:
             raise ValueError('Startup selection write unavailable; do not replay')
-        selection(snapshot_call(call), 'Main', selected=True)
+        selection(snapshot(session, call), 'Main', selected=True)
     packet = invocation_packet(operation)
     session.log('startup-ui-intent', operation=operation, tool='gfx', arguments=packet)
     receipt = call('gfx', packet)

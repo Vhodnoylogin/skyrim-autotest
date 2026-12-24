@@ -789,19 +789,11 @@ class Session:
             if self.state.get('configuration', {}).get('game_edition', 'vr') == 'se':
                 raise Blocked('VR driver commands are unavailable in a Skyrim SE attempt')
             return self.driver_tool(args, deadline=deadline)
-        if name == 'platform':
-            from .platform import execute
-            started = time.monotonic()
-            try:
-                result = execute(self, args, deadline or (started + timeout))
-            except Exception as error:
-                self.log('tool-error', tool=name, args=args, error=str(error),
-                         elapsedMs=int((time.monotonic() - started) * 1000))
-                raise
-            self.log('tool', tool=name, args=args, result=result)
-            return result
-        if name == 'native14':
-            from .native14_live import execute
+        if name in ('platform', 'native14'):
+            if name == 'platform':
+                from .platform import execute
+            else:
+                from .native14_live import execute
             started = time.monotonic()
             try:
                 result = execute(self, args, deadline if deadline is not None else started + timeout)
@@ -1405,6 +1397,8 @@ class Session:
                 raise Blocked('SE initial world requires exact native startup admission')
             # Main Menu runs its own UI queue. The ordinary task queue is
             # qualified by bootstrap only after the actual New Game transition.
+            from .api_contract import discover
+            discover(self)
             self.log('task-queue-probe-deferred', until='pinned-fixture-load' if fixture_boot else 'native-new-game-transition',
                      admissionCursor=admission.get('cursor'))
             return
@@ -2415,14 +2409,9 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             from .vr_save_mapping import qualify as qualify_vr_save_mapping
             qualify_vr_save_mapping(session)
             qualify_inventory_equipment(session, scenario)
-            from .game_wait import qualify_scenario as qualify_game_wait
-            qualify_game_wait(session, scenario)
-            from .engine_hit_witness import qualify_scenario as qualify_engine_hit
-            qualify_engine_hit(session, scenario)
-            from .se_motion import qualify_scenario as qualify_motion_hold
-            qualify_motion_hold(session, scenario)
-            from .se_look import qualify_scenario as qualify_gameplay_aim
-            qualify_gameplay_aim(session, scenario)
+            from . import game_wait, engine_hit_witness, se_motion, se_look
+            for provider in (game_wait, engine_hit_witness, se_motion, se_look):
+                provider.qualify_scenario(session, scenario)
             from .vr_control import qualify_probe as qualify_vr_driver
             qualify_vr_driver(session, scenario)
             if photo_operations:

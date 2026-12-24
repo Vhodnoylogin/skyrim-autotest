@@ -221,17 +221,10 @@ def _action_reply_receipt(row, result=None):
 
 
 def strict_json(data):
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise BusError("Duplicate JSON keys are forbidden")
-            result[key] = value
-        return result
-    def constant(_):
-        raise BusError("Nonfinite JSON values are forbidden")
+    from .storage import json_checks
     try:
-        value = json.loads(data, object_pairs_hook=pairs, parse_constant=constant)
+        value = json.loads(data, **json_checks("Duplicate JSON keys are forbidden",
+                                              "Nonfinite JSON values are forbidden", BusError))
         _json(value, limit=131072)
         return value
     except (ValueError, UnicodeError, RecursionError) as exc:

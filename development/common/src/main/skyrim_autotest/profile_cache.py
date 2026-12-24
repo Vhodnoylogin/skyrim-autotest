@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 import shutil
 
+from .storage import sha
+
 
 def regular_tree(root):
     root = Path(root)
@@ -21,7 +23,7 @@ def regular_tree(root):
 
 def digest(root):
     regular_tree(root)
-    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+    return {str(p.relative_to(root)): sha(p)
             for p in sorted(Path(root).rglob('*')) if p.is_file()}
 
 
@@ -32,11 +34,11 @@ def identity(source, profiles, *, order_snapshot=None):
     regular_tree(source)
     entries = [path for path in sorted(source.iterdir()) if path.is_file()]
     if order_snapshot is None:
-        files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in entries}
+        files = {path.name: sha(path) for path in entries}
     else:
         from .copied_profile import FILES
 
-        files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        files = {path.name: sha(path)
                  for path in entries if path.name.casefold() not in FILES}
         original_spelling = {path.name.casefold(): path.name for path in entries}
         files.update({original_spelling.get(name, name): hashlib.sha256(raw).hexdigest()

@@ -1,10 +1,45 @@
 """Duplicate notifications require queue identity, not repeated similar text."""
 import struct
 import unittest
+from unittest.mock import patch
+from skyrim_autotest import modal_debug, native, vr_handler_debug
 from skyrim_autotest.modal_debug import decode_queue
 
 
 class ModalQueueTests(unittest.TestCase):
+    def test_owned_vr_views_are_fixed_and_close_their_handle_even_on_failure(self):
+        game = {'pid': 22, 'path': 'SkyrimVR.exe'}
+        with (patch.object(native, 'K', create=True) as kernel, patch.object(native, 'alive', return_value=True) as alive,
+              patch.object(native, '_module_entries', return_value=[(game['path'], 0x10000)]) as entries,
+              patch('skyrim_autotest.storage.sha', return_value=modal_debug.ENGINE_SHA) as digest,
+              patch.object(modal_debug, 'decode_queue', return_value={'depth': 2}),
+              patch.object(vr_handler_debug, 'decode_runtime', return_value={'active': False}),
+              patch.object(vr_handler_debug, 'decode_handlers', return_value={'code': []}) as handlers):
+            kernel.OpenProcess.return_value = 7
+            self.assertEqual(modal_debug.snapshot(game)['depth'], 2)
+            self.assertNotIn('code', vr_handler_debug.snapshot(game, include_code=False))
+            handlers.assert_not_called()
+            self.assertEqual(vr_handler_debug.snapshot(game)['code'], [])
+            alive.side_effect = [True, True, False]
+            with self.assertRaisesRegex(ValueError, 'identity changed'):
+                modal_debug.snapshot(game)
+            alive.side_effect = None
+            handlers.side_effect = PermissionError('denied')
+            with self.assertRaises(PermissionError):
+                vr_handler_debug.snapshot(game)
+            self.assertEqual(kernel.CloseHandle.call_count, 5)
+            kernel.CloseHandle.assert_called_with(7)
+            entries.return_value *= 2
+            with self.assertRaisesRegex(ValueError, 'module unavailable'):
+                modal_debug.snapshot(game)
+            digest.return_value = 'wrong build'
+            with self.assertRaisesRegex(ValueError, 'engine build'):
+                vr_handler_debug.snapshot(game)
+            with self.assertRaisesRegex(ValueError, 'Unknown'):
+                native.vr_diagnostic(game, 'unknown')
+            self.assertEqual(kernel.OpenProcess.call_count, 5)
+            kernel.ReadProcessMemory.assert_not_called()
+
     def fixture(self):
         memory={0x10000:struct.pack('<QIIII',0x20000,2,0,2,0),
                 0x20000:struct.pack('<QQ',0x30000,0x40000)}

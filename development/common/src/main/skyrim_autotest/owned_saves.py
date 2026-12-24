@@ -1,5 +1,6 @@
 """Opt-in owned-profile save/load. Mutations once; actual completion evidence."""
 import copy
+from contextlib import contextmanager, ExitStack
 import hashlib
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import re
 import time
 
 from .session_guard import devbench_endpoint
+from .api_contract import supports
 from .actor_domain import form
 from .native_session import settings as native_settings
 from .readiness_state import gameplay_ready
@@ -70,35 +72,107 @@ def prepare_mapping_probe(session, target):
                     (configuration.get('game_edition') == 'se' and
                      configuration.get('allow_owned_save_load') is True and not fixture))
     if vr_nonce or native_nonce:
-        marker,nonce=uuid.uuid4().hex,uuid.uuid4().hex
-        challenge=target/('Autotest_Map_'+marker+'.probe')
-        with challenge.open('xb') as stream:stream.write(nonce.encode('ascii'))
-        state['ownedSaveMappingProbe']={'kind':vr_save_mapping.MODE if vr_nonce else 'native-nonce/1',
-            'marker':marker,'nonce':nonce,
-            'path':str(challenge.resolve()),'sha256':hashlib.sha256(nonce.encode('ascii')).hexdigest(),
-            'preparedBeforeLaunch':True,'preparedAt':time.time()}
-        session.save()
-        session.log('owned-save-mapping-probe-prepared', probe=state['ownedSaveMappingProbe'])
-        return
-    fixture=state.get('fixture',{})
-    stem=fixture.get('saveStem','')
-    if not stem or Path(stem).name!=stem or '/' in stem or '\\' in stem:
-        raise ValueError('Pinned owned fixture needed for save mapping challenge')
-    source=target/(stem+'.ess')
-    if (not source.is_file() or source.is_symlink() or getattr(source.lstat(),'st_file_attributes',0)&0x400 or
-            source.stat().st_size>256*1024*1024):
-        raise ValueError('Owned mapping fixture unavailable')
-    contents=source.read_bytes()
-    digest=hashlib.sha256(contents).hexdigest()
-    if digest!=fixture.get('essSha256') or not contents.startswith(b'TESV_SAVEGAME'):
-        raise ValueError('Owned mapping fixture hash/header mismatch')
-    marker='Autotest_Map_'+uuid.uuid4().hex
-    challenge=target/(marker+'.ess')
-    with challenge.open('xb') as stream:stream.write(contents)
-    state['ownedSaveMappingProbe']={'stem':marker,'path':str(challenge.resolve()),'sha256':digest,
-                                   'preparedAt':time.time(),'preparedBeforeLaunch':True}
+        marker, nonce = uuid.uuid4().hex, uuid.uuid4().hex
+        challenge = target / ('Autotest_Map_' + marker + '.probe')
+        with challenge.open('xb') as stream:
+            stream.write(nonce.encode('ascii'))
+        probe = {'kind': vr_save_mapping.MODE if vr_nonce else 'native-nonce/1',
+                 'marker': marker, 'nonce': nonce, 'sha256': hashlib.sha256(nonce.encode('ascii')).hexdigest()}
+    else:
+        if not fixture or not fixture.get('saveStem'):
+            raise ValueError('Pinned owned fixture needed for save mapping challenge')
+        challenge = _copy_probe(target, fixture['saveStem'], fixture['essSha256'])
+        probe = {'stem': challenge.stem, 'sha256': fixture['essSha256']}
+    probe.update(path=str(challenge.resolve()), preparedAt=time.time(), preparedBeforeLaunch=True)
+    state['ownedSaveMappingProbe'] = probe
     session.save()
-    session.log('owned-save-mapping-probe-prepared',probe=state['ownedSaveMappingProbe'])
+    session.log('owned-save-mapping-probe-prepared', probe=probe)
+
+
+def _copy_probe(target, stem, digest, size=None):
+    """Stream the pinned ESS for both first launch and replacement listeners."""
+    from shutil import copyfileobj
+    from uuid import uuid4
+
+    if not isinstance(stem, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', stem):
+        raise ValueError('Invalid save mapping fixture name')
+    challenge = target / ('Autotest_Map_' + uuid4().hex + '.ess')
+    with _open_save(target / (stem + '.ess')) as source:
+        length = os.fstat(source.fileno()).st_size
+        if length > 256 * 1024**2 or (size is not None and length != size) or source.read(13) != b'TESV_SAVEGAME':
+            raise ValueError('Owned mapping fixture size/header mismatch')
+        source.seek(0)
+        with challenge.open('xb') as destination:
+            copyfileobj(source, destination, length=1024**2)
+    _check_probe(challenge, digest)
+    return challenge
+
+
+def _check_probe(challenge, digest):
+    with _open_save(challenge) as stream:
+        if os.fstat(stream.fileno()).st_size > 256 * 1024**2 or hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
+            raise ValueError('Owned mapping probe changed')
+
+
+def save_listing(state, result, stem, *, detail=False, alias_only=False):
+    """Use the engine's own folder, and require an unambiguous filter result."""
+    import ntpath
+    from .vr_save_mapping import ALIAS
+
+    entries = result.get('saves') if type(result) is dict else None
+    count = int(stem is not None)
+    if (type(entries) is not list or len(entries) != count or result.get('truncated') is not False
+            or any(type(result.get(k)) is not int or result[k] != count for k in ('count', 'returned'))
+            or count and (type(entries[0]) is not dict or entries[0].get('name') != stem)
+            or detail and (not count or result.get('metaAvailable') is not True or type(entries[0].get('meta')) is not dict)):
+        raise ValueError('Native save list cannot read exact owned save or mapping probe')
+    paths = [] if alias_only else [state.get('ownedSaveDirectory') or ntpath.join(state['testProfile'], 'saves')]
+    logs = state['configuration'].get('skse_logs')
+    if logs:
+        paths.append(ntpath.join(ntpath.dirname(logs), ALIAS))
+    observed = result.get('dir')
+    if (type(observed) is not str or not ntpath.isabs(observed) or
+            ntpath.normcase(ntpath.normpath(observed)) not in {ntpath.normcase(ntpath.normpath(p)) for p in paths}):
+        raise ValueError('Native save directory differs from the owned profile or MO2 alias')
+    return entries[0] if count else None
+
+
+def require_clean_save(row):
+    check = row.get('pluginCheck') if type(row) is dict else None
+    if (type(check) is not dict or check.get('status') != 'clean' or type(check.get('missingCount')) is not int
+            or check['missingCount'] != 0 or check.get('missingPlugins') != []):
+        raise ValueError('DevBench did not confirm a clean plugin list: ' + str(check)[:512])
+
+
+def load_request(state, stem, *, fixture=False, se_restart=False):
+    """A strict native load must use the engine folder. Never retry with a dir override."""
+    from .vr_save_mapping import MODE
+    request = {'action': 'load', 'name': stem}
+    if supports(state, 'savePlugins'):
+        request['requirePlugins'] = True
+    elif state.get('devbenchFeatures', {}).get('savePlugins', False) is None:
+        raise ValueError('Incomplete DevBench plugin checks; refusing an unchecked load')
+    elif not (fixture or se_restart or state.get('ownedSaveMappingProbe', {}).get('kind') == MODE):
+        request['dir'] = state['ownedSaveDirectory']
+    return request
+
+
+def check_load(state, request, call):
+    if request.get('requirePlugins'):
+        stem = request['name']
+        listing = call('game', {'action': 'list', 'filter': stem, 'limit': 2, 'checkPlugins': True})
+        require_clean_save(save_listing(state, listing, stem))
+        if not supports(state, 'savePlugins'):
+            raise ValueError('DevBench plugin check changed before load')
+
+
+def check_ack(request, reply):
+    strict = request.get('requirePlugins') is True
+    if (type(reply) is not dict or reply.get('queued') is not True or reply.get('name') != request['name']
+            or reply.get('action', None if strict else 'load') != 'load'):
+        raise ValueError('Owned load acknowledgement unavailable; never replay')
+    if strict:
+        require_clean_save(reply)
 
 
 def verify_mo2_save_mapping(backend, target, observed):
@@ -118,19 +192,18 @@ def verify_mo2_save_mapping(backend, target, observed):
                 not isinstance(nonce,str) or not re.fullmatch(r'[0-9a-f]{32}',nonce) or
                 probe.get('preparedBeforeLaunch') is not True):raise ValueError('Invalid prelaunch native nonce')
         challenge=target/('Autotest_Map_'+marker+'.probe')
-        if (challenge.is_symlink() or getattr(challenge.lstat(), 'st_file_attributes', 0) & 0x400 or
-                Path(probe.get('path','')).resolve()!=challenge.resolve()):
+        if Path(probe.get('path', '')).resolve() != challenge.resolve():
             raise ValueError('Owned mapping nonce path changed')
-        with challenge.open('rb') as stream:
+        with _open_save(challenge, share_read=True) as stream:
             observed_bytes = stream.read(33)
-        if observed_bytes != nonce.encode('ascii') or hashlib.sha256(observed_bytes).hexdigest() != probe.get('sha256'):
-            raise ValueError('Owned mapping nonce changed')
-        if kind == vr_save_mapping.MODE:
-            expected = Path(state['configuration']['skse_logs']).parent / vr_save_mapping.ALIAS
-            receipt = vr_save_mapping.read_probe(backend, marker, nonce, expected)
-            backend.s.log('owned-save-virtual-mapping-verified', probe=probe, nativeReceipt=receipt,
-                          basis='VR process read random prelaunch nonce through default MO2 local-save alias')
-            return
+            if observed_bytes != nonce.encode('ascii') or hashlib.sha256(observed_bytes).hexdigest() != probe.get('sha256'):
+                raise ValueError('Owned mapping nonce changed')
+            if kind == vr_save_mapping.MODE or (state['configuration'].get('game_edition') == 'se' and supports(state, 'saveFiles')):
+                expected = Path(state['configuration']['skse_logs']).parent / vr_save_mapping.ALIAS
+                receipt = vr_save_mapping.read_probe(backend, marker, nonce, expected)
+                backend.s.log('owned-save-virtual-mapping-verified', probe=probe, nativeReceipt=receipt,
+                              basis='Process read the prelaunch nonce through the default MO2 local-save alias')
+                return
         receipt=backend.call('npc_persistence',{'action':'mapping_probe','marker':marker,'nonce':nonce,
             'timeoutMs':max(1,min(3000,int(backend.remaining()*1000)))})
         expected=Path(state['configuration']['skse_logs']).parent/observed
@@ -147,16 +220,10 @@ def verify_mo2_save_mapping(backend, target, observed):
     if (not re.fullmatch(r'Autotest_Map_[0-9a-f]{32}',marker) or probe.get('preparedBeforeLaunch') is not True or
             Path(probe.get('path','')).resolve()!=(target/(marker+'.ess')).resolve()):
         raise ValueError('Owned prelaunch save mapping probe unavailable')
-    challenge=target/(marker+'.ess')
-    if challenge.is_symlink() or hashlib.sha256(challenge.read_bytes()).hexdigest()!=probe['sha256']:
-        raise ValueError('Owned mapping probe changed')
-    expected=Path(state['configuration']['skse_logs']).parent / observed
-    during=backend.call('game',{'action':'list','filter':marker,'limit':2,'detail':True})
-    if (Path(during.get('dir','')).resolve()!=expected.resolve() or during.get('truncated') is not False or
-            during.get('count')!=1 or during.get('returned')!=1 or during.get('metaAvailable') is not True or
-            not isinstance(during.get('saves'),list) or [p.get('name') for p in during['saves']]!=[marker] or
-            not isinstance(during['saves'][0].get('meta'),dict)):
-        raise ValueError('Native MO2 save alias cannot read exact prelaunch owned probe')
+    _check_probe(target / (marker + '.ess'), probe['sha256'])
+    expected = Path(state['configuration']['skse_logs']).parent / observed
+    during = backend.call('game', {'action': 'list', 'filter': marker, 'limit': 2, 'detail': True})
+    save_listing(state, during, marker, detail=True, alias_only=True)
     backend.s.log('owned-save-virtual-mapping-verified',ownedDirectory=str(target),nativeSetting=observed,
                   logicalDirectory=str(expected),probe=probe,nativeEnumeration=during,
                   basis='prelaunch unique owned pinned ESS enumerated/header-read through default game directory; observed USVFS mapping, not atomic filesystem contract')
@@ -192,10 +259,23 @@ def directory(backend):
     return target
 
 
+@contextmanager
+def _open_save(path, *, share_read=False):
+    """Keep writes and replacement out of an active Windows proof."""
+    import stat
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
+            or share_read and info.st_nlink != 1):
+        raise ValueError('Save file is a link or not regular')
+    from .save_custody import _open_regular
+    with _open_regular(path, share_read=share_read) as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
+            raise ValueError('Save file changed while opening')
+        yield stream
+
+
 def pair(directory, stem, *, allow_pending=True):
     """Hash both quiescent files, allowing incomplete pairs during live operations."""
-    from contextlib import ExitStack
-    import re
     if not isinstance(stem, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,160}', stem):
         raise ValueError('Owned save stem is not a flat safe name')
     paths = [directory / (stem + '.' + ext) for ext in ('ess', 'skse')]
@@ -205,32 +285,7 @@ def pair(directory, stem, *, allow_pending=True):
     try:
         with ExitStack() as stack:
             for p in paths:
-                if p.is_symlink() or getattr(p.lstat(), 'st_file_attributes', 0) & 0x400:
-                    raise ValueError('Save file is a link')
-                if os.name == 'nt':
-                    import ctypes as c
-                    import msvcrt
-                    from ctypes import wintypes as w
-                    kernel = c.WinDLL('kernel32', use_last_error=True)
-                    kernel.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
-                    kernel.CreateFileW.restype = w.HANDLE
-                    kernel.CloseHandle.argtypes = [w.HANDLE]
-                    handle = kernel.CreateFileW(str(p), 0x80000000, 0, None, 3, 0x80, None)
-                    if handle == c.c_void_p(-1).value:
-                        code = c.get_last_error()
-                        if allow_pending and code in (32, 33):
-                            return None
-                        error = c.WinError(code)
-                        error.filename = str(p)
-                        raise error
-                    try:
-                        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
-                    except Exception:
-                        kernel.CloseHandle(handle)
-                        raise
-                    stream = stack.enter_context(os.fdopen(fd, 'rb'))
-                else:
-                    stream = stack.enter_context(p.open('rb'))
+                stream = stack.enter_context(_open_save(p))
                 # Keep the first file handle locked while hashing the second.
                 digest = hashlib.sha256()
                 header, size = b'', 0
@@ -242,8 +297,8 @@ def pair(directory, stem, *, allow_pending=True):
                 if not header.startswith(b'TESV_SAVEGAME' if p.suffix == '.ess' else b'SKSE'):
                     raise ValueError('Owned save/cosave header invalid')
                 result[p.suffix[1:]] = {'sha256': digest.hexdigest(), 'bytes': size}
-    except FileNotFoundError:
-        if allow_pending:
+    except OSError as error:
+        if allow_pending and (isinstance(error, FileNotFoundError) or getattr(error, 'winerror', 0) in (32, 33)):
             return None
         raise
     return result
@@ -332,40 +387,11 @@ def _saved_pair(state, target, tag):
     return record
 
 
-def _stage_restart_save_probe(target, record):
-    from shutil import copyfileobj
-    from uuid import uuid4
-    marker = 'Autotest_Map_' + uuid4().hex
-    challenge = target / (marker + '.ess')
-    with challenge.open('xb') as destination, (target / (record['stem'] + '.ess')).open('rb') as stream:
-        copyfileobj(stream, destination)
-    expected = record['files']['ess']
-    with challenge.open('rb') as stream:
-        if (os.fstat(stream.fileno()).st_size != expected['bytes'] or
-                hashlib.file_digest(stream, 'sha256').hexdigest() != expected['sha256']):
-            raise ValueError('Restart save mapping probe differs from the pinned ESS')
-    return marker
-
-
 def _verify_restart_save_mapping(backend, target, marker):
     """Enumerate a new probe through the process's default path before Papyrus is ready."""
     result = backend.call('game', {'action': 'list', 'filter': marker, 'limit': 2, 'detail': True})
-    if not isinstance(result, dict):
-        raise ValueError('Native SE restart save list response unavailable')
-    observed = result.get('dir')
-    roster = result.get('saves')
-    if (not isinstance(observed, str) or not Path(observed).is_absolute() or
-            type(result.get('count')) is not int or result['count'] != 1 or
-            type(result.get('returned')) is not int or result['returned'] != 1 or result.get('truncated') is not False or
-            result.get('metaAvailable') is not True or not isinstance(roster, list) or len(roster) != 1 or
-            not isinstance(roster[0], dict) or roster[0].get('name') != marker or not isinstance(roster[0].get('meta'), dict)):
-        raise ValueError('Native save list did not expose the exact SE restart mapping probe')
-    actual = Path(observed).resolve()
-    if actual != target.resolve():
-        state = backend.s.state
-        alias = Path(state['configuration']['skse_logs']).parent / '__MO_Saves'
-        if actual != alias.resolve():
-            raise ValueError('Native SE restart save directory differs from the owned profile and its MO2 alias')
+    save_listing(backend.s.state, result, marker, detail=True)
+    actual = Path(result['dir']).resolve()
     backend.s.log('owned-se-restart-save-mapping-verified', game=backend.s.state['game'],
                   directory=str(actual), marker=marker)
 
@@ -499,7 +525,7 @@ def perform(backend, req, restart_prepare=None):
             else: stable = None
             last = current
             b.pause(.2)
-    record = saved(b, tag)
+    record = _saved_pair(state, target, tag)
     if state.get('ownedLoadTransition',{}).get('completed') is False:
         raise ValueError('Previous owned load is incomplete; no replay')
     from .photography import before_owned_load
@@ -508,6 +534,9 @@ def perform(backend, req, restart_prepare=None):
     restarting = req['action'] in ('restart_game', 'restart_with_fixture_subject_settings')
     se = state.get('configuration', {}).get('game_edition') == 'se'
     se_restart = se and restarting
+    if not restarting:
+        load = load_request(state, record['stem'])
+        check_load(state, load, b.call)
     load_settings = None
     if se and not restarting:
         from . import load_modal
@@ -540,7 +569,8 @@ def perform(backend, req, restart_prepare=None):
         marker = None
         listener_cursor = 0
         if se_restart:
-            marker = _stage_restart_save_probe(target, record)
+            ess = record['files']['ess']
+            marker = _copy_probe(target, record['stem'], ess['sha256'], ess['bytes']).stem
         if restart_prepare is None:start(b)
         else:start(b,before_launch=restart_prepare)
         if se:
@@ -558,10 +588,8 @@ def perform(backend, req, restart_prepare=None):
         transition['restartRequested']=True
         b.s.save()
         BoundSession(b).phase('gameplay-owned-restart-load',b.remaining())
-    load = {'action': 'load', 'name': record['stem']}
-    from .vr_save_mapping import MODE as VR_NONCE_MODE
-    if not se_restart and state.get('ownedSaveMappingProbe', {}).get('kind') != VR_NONCE_MODE:
-        load['dir'] = str(target)
+        load = load_request(state, record['stem'], se_restart=se_restart)
+        check_load(state, load, b.call)
     # Persist the exact request before the one native dispatch.
     transition['loadIntent'] = {'game': copy.deepcopy(state['game']), 'saveTag': tag,
         'stem': record['stem'], 'files': copy.deepcopy(record['files']), 'request': load,
@@ -571,9 +599,7 @@ def perform(backend, req, restart_prepare=None):
     b.s.log('owned-load-intent', runId=state['id'], ordinal=transition['ordinal'], source=source,
             cursorBefore=cursor, intent=copy.deepcopy(transition['loadIntent']))
     receipt = b.call('game', load)
-    if (not isinstance(receipt, dict) or receipt.get('queued') is not True or receipt.get('name') != record['stem']
-            or receipt.get('action', 'load') != 'load'):
-        raise ValueError('Owned load acknowledgement unavailable; never replay')
+    check_ack(load, receipt)
     transition['loadIntent'].update(acknowledged=True, receipt=copy.deepcopy(receipt))
     b.s.save()
     events = Events(b, cursor, save_action={'operation': 'load', 'tag': tag})

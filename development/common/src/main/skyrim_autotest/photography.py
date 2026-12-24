@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import time
 
-from .storage import atomic_json
+from .storage import atomic_json, sha
 from .actor_domain import actor_spec, anchor, base_state, bounded, form, returned_form
 from .actor_scene import selector
 from . import photography_region
@@ -681,7 +681,7 @@ def photo(b,req):
         entry.update(status='verified',image=str(file),imageInfo=info,sha256=hashlib.sha256(data).hexdigest(),after=after,
                      finishedAt=time.time(),renderedContentVerified=False,atomicRenderSnapshot=False)
         metadata=b.s.dir/('photo-'+photo_id+'.json');atomic_json(metadata,entry)
-        entry['metadataName']=metadata.name;entry['metadataSha256']=hashlib.sha256(metadata.read_bytes()).hexdigest();save(b)
+        entry['metadataName']=metadata.name;entry['metadataSha256']=sha(metadata);save(b)
         if intent is not None:
             b.s.log('photography-capture-verified', photoId=photo_id, group=entry['group'],
                     metadataSha256=entry['metadataSha256'], imageSha256=entry['sha256'])

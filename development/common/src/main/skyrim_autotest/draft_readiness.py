@@ -101,22 +101,10 @@ def _snapshot(path, capture_limit=None):
     return digest.hexdigest(), bytes(capture)
 
 
-def _pairs(items):
-    result = {}
-    for key, value in items:
-        if key in result:
-            raise ValueError('Duplicate key in draft evidence JSON')
-        result[key] = value
-    return result
-
-
-def _invalid_constant(_):
-    raise ValueError('Non-finite value in draft evidence JSON')
-
-
 def _object(raw, role):
+    from .storage import json_checks
     try:
-        value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid_constant)
+        value = json.loads(raw, **json_checks())
     except (ValueError, RecursionError) as error:
         raise ValueError(f'Invalid {role} JSON') from error
     if type(value) is not dict or type(value.get('schemaVersion')) is not int or value['schemaVersion'] != 1:

@@ -13,14 +13,7 @@ CAPABILITIES = {'protocol': PROTOCOL, 'edition': 'se', 'runtimeVersion': '1.7.10
 
 
 def export(pin):
-    return {'kind': inspect_extension.KIND, 'provider': PROVIDER, 'providerVersion': '1.0.0',
-            'providerModule': {'basename': MODULE, 'sha256': pin}, 'responseContract': 'owned-snapshot-v2',
-            'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['kind', 'action'],
-                            'properties': {'kind': {'const': PROVIDER},
-                                           'action': {'enum': ['snapshot', 'capabilities']},
-                                           'timeoutMs': {'type': 'integer', 'minimum': 100, 'maximum': 3000},
-                                           'requestNonce': {'type': 'string', 'pattern': '^[0-9a-f]{32}$'}}},
-            'inputs': [], 'resultTypes': {'player': 'object', 'camera': 'object'}}
+    return inspect_extension.snapshot_export(PROVIDER, MODULE, pin, {'player': 'object', 'camera': 'object'})
 
 
 def projected_view(raw, cell):

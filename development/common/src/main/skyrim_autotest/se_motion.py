@@ -5,7 +5,7 @@ import re
 import time
 import uuid
 
-from .session_guard import Blocked
+from .api_contract import qualify_action
 from . import inspect_extension
 from .actor_domain import form
 from .fixture_actors import owned_world as _world
@@ -61,44 +61,28 @@ def validate_request(request):
 
 
 def planned(scenario, configuration):
+    from .se_gameplay import planned_inputs, validate
     action_ids = set()
-    for section in ('steps', 'postSteps'):
-        for step in scenario.get(section, ()):
-            args = step.get('args', {})
-            req = args.get('request', {})
-            if step.get('tool') != 'platform' or req.get('domain') != DOMAIN or req.get('action') != ACTION:
-                continue
-            if (section != 'steps' or args.get('operation') != 'input.perform'
-                    or scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe')
-                    or configuration.get('game_edition') != 'se'):
-                raise ValueError('Movement hold requires a standard Skyrim SE scenario step')
-            from .se_gameplay import validate
-            validate('input.perform', req)
-            if step.get('timeout', 20) < req['durationSeconds'] + STEP_OVERHEAD:
-                raise ValueError('SE movement hold step timeout must reserve 18 seconds beyond its requested duration')
-            if req['actionId'] in action_ids:
-                raise ValueError('Each SE movement hold requires a unique actionId')
-            action_ids.add(req['actionId'])
+    for step, req in planned_inputs(scenario, configuration, lambda r: r.get('action') == ACTION,
+                                    'Movement hold requires a standard Skyrim SE scenario step'):
+        validate('input.perform', req)
+        if step.get('timeout', 20) < req['durationSeconds'] + STEP_OVERHEAD:
+            raise ValueError('SE movement hold step timeout must reserve 18 seconds beyond its requested duration')
+        if req['actionId'] in action_ids:
+            raise ValueError('Each SE movement hold requires a unique actionId')
+        action_ids.add(req['actionId'])
     if action_ids:
         policy(configuration.get('se_motion'))
     return bool(action_ids)
 
 
 def _export(sha256):
-    return {
-        'kind': inspect_extension.KIND, 'provider': PROVIDER, 'providerVersion': '1.0.0',
-        'providerModule': {'basename': DLL, 'sha256': sha256}, 'inputs': [],
-        'responseContract': 'owned-snapshot-v2',
-        'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['kind', 'action'],
-                        'properties': {'kind': {'const': PROVIDER}, 'action': {'enum': ['snapshot', 'capabilities']},
-                                       'timeoutMs': {'type': 'integer', 'minimum': 100, 'maximum': 3000},
-                                       'requestNonce': {'type': 'string', 'pattern': '^[0-9a-f]{32}$'}}},
-        'resultTypes': {'player.formId': 'string', 'player.baseFormId': 'string', 'player.loaded3D': 'boolean',
-                        'player.runtimeHandle': 'integer', 'player.position': 'number[]',
-                        'cell.formId': 'string', 'cell.worldspaceFormId': 'string',
-                        'locomotion.swimming': 'boolean', 'locomotion.moving': 'boolean',
-                        'ui.paused': 'boolean', 'ui.blockingMenu': 'boolean', 'ui.freezeTime': 'boolean'},
-    }
+    return inspect_extension.snapshot_export(PROVIDER, DLL, sha256, {
+        'player.formId': 'string', 'player.baseFormId': 'string', 'player.loaded3D': 'boolean',
+        'player.runtimeHandle': 'integer', 'player.position': 'number[]',
+        'cell.formId': 'string', 'cell.worldspaceFormId': 'string',
+        'locomotion.swimming': 'boolean', 'locomotion.moving': 'boolean',
+        'ui.paused': 'boolean', 'ui.blockingMenu': 'boolean', 'ui.freezeTime': 'boolean'})
 
 
 def _keyboard(b):
@@ -147,15 +131,9 @@ def _admit(b, world):
 
 
 def qualify_scenario(session, scenario):
-    if not planned(scenario, session.state['configuration']):
-        return
-    session.phase('qualify-se-movement-hold', 22)
-    b = Backend(session, time.monotonic() + 18)
-    try:
-        _admit(b, _world(b))
-    except Exception as error:
-        session.log('se-motion-capability-refused', errorType=type(error).__name__, reason=str(error))
-        raise Blocked(f'SE movement hold providers unavailable: {error}') from error
+    if planned(scenario, session.state['configuration']):
+        qualify_action(session, 'se-movement-hold', 22, 18, 'se-motion', 'SE movement hold providers',
+                       lambda b: _admit(b, _world(b)))
 
 
 def _sample(b, world, export, admission, mode):

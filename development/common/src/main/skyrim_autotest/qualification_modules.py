@@ -38,6 +38,8 @@ def _pins(state, edition, *, resolve_installed=True):
     if edition not in _MODULES or configuration.get('game_edition', 'vr') != edition:
         raise ValueError('Qualification module evidence has the wrong edition')
     names, pins, staged = _MODULES[edition], {}, set()
+    if edition == 'vr' and configuration.get('vr_save_mapping', {}).get('mode') == vr_save_mapping.FILES:
+        names = _COMMON + _VR_INSTALLED
 
     def add(name, digest):
         name = ntpath.basename(name).casefold()

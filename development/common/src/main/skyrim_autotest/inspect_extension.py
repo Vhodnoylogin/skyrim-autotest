@@ -27,6 +27,18 @@ _OBSERVER_DOMAINS = {'refs': 'references', 'nodes': 'nodes', 'actors': 'actors',
                      'skee': 'skee', 'obody': 'obody', 'cbpc': 'cbpc', 'bodySlots': 'bodySlots'}
 
 
+def snapshot_export(provider, dll, pin, results, *, version='1.0.0', **inputs):
+    """Fresh public descriptor for built-in version 1 snapshot observers."""
+    fields = {'kind': {'const': provider}, 'action': {'enum': ['snapshot', 'capabilities']},
+              'timeoutMs': {'type': 'integer', 'minimum': 100, 'maximum': 3000},
+              'requestNonce': {'type': 'string', 'pattern': _NONCE_PATTERN}, **inputs}
+    return {'kind': KIND, 'provider': provider, 'providerVersion': version,
+            'providerModule': {'basename': dll, 'sha256': pin}, 'responseContract': _OWNED_V2,
+            'inputSchema': {'type': 'object', 'additionalProperties': False,
+                            'required': ['kind', 'action'], 'properties': fields},
+            'inputs': list(inputs), 'resultTypes': results}
+
+
 def _name(value, pattern, limit=128):
     return type(value) is str and len(value) <= limit and pattern.fullmatch(value) is not None
 

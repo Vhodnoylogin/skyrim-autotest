@@ -43,10 +43,14 @@ class ReadinessSession:
     def tool(self, name, args, timeout=12, deadline=None):
         end = min(self.deadline, deadline) if deadline is not None else self.deadline
         startup_snapshot = name == 'menu' and args == {'action':'startup', 'startupOperation':'snapshot'}
-        main_menu_read = name == 'gfx' and args.get('op') == 'get' and args.get('menu') == 'Main Menu'
+        ops = args.get('ops')
+        gfx_read = name == 'gfx' and (args.get('op') == 'get' or (
+            args.get('op') == 'batch' and isinstance(ops, list) and 1 <= len(ops) <= 64
+            and all(isinstance(op, dict) and op.get('op') == 'get' for op in ops)))
+        main_menu_read = gfx_read and args.get('menu') == 'Main Menu'
         readonly = ((name == 'inspect' and args in ({'kind':'state'}, {'kind':'scene'})) or
                     startup_snapshot or
-                    (name == 'gfx' and args.get('op') == 'get') or
+                    gfx_read or
                     (name == 'menu' and args.get('action') in ('list','describe')) or
                     (name == 'papyrus' and args.get('action') == 'describe'))
         attempt = 0

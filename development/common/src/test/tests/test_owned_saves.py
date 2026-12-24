@@ -376,25 +376,84 @@ class OwnedSaveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'probe changed'):owned_saves.directory(self.b)
         self.assertEqual(self.b.calls,[])
 
-    def vr_nonce_mapping(self):
+    def test_load_rejects_missing_unknown_foreign_or_ambiguous_before_intent(self):
+        self.complete()
+        state = self.b.s.state
+        state['devbenchFeatures'] = dict(game=state['game'].copy(), port=state['port'], savePlugins=True)
+        name = state['ownedSaves']['stocked-a']['stem']
+        clean = dict(status='clean', missingCount=0, missingPlugins=[])
+        good = dict(dir=state['ownedSaveDirectory'], count=1, returned=1, truncated=False,
+                    saves=[dict(name=name, pluginCheck=clean)])
+        for change in (dict(truncated=True), dict(returned=True), dict(count=2), dict(dir=self.tmp.name),
+                       dict(saves=[dict(name=name + '_other', pluginCheck=clean)]),
+                       *(dict(saves=[dict(name=name, pluginCheck=v)]) for v in
+                         (None, dict(status='missing', missingCount=1, missingPlugins=['Other.esp']),
+                          dict(status='unknown'), dict(clean, missingCount=False), dict(clean, missingPlugins=['X'])))):
+            with self.subTest(change=change), patch.object(self.b, 'call', return_value={**good, **change}) as native:
+                with self.assertRaises(ValueError):
+                    owned_saves.perform(self.b, self.request('load_game'))
+                native.assert_called_once_with('game', dict(action='list', filter=name, limit=2, checkPlugins=True))
+                self.assertNotIn('ownedLoadTransition', state)
+                self.assertTrue(state['gameplayBootstrap']['completed'])
+
+    def test_strict_load_rejects_an_incomplete_reply_and_never_retries_loose(self):
+        self.complete()
+        state = self.b.s.state
+        state['devbenchFeatures'] = dict(game=state['game'].copy(), port=state['port'], savePlugins=True)
+        name = state['ownedSaves']['stocked-a']['stem']
+        original = self.b.call
+        clean = dict(status='clean', missingCount=0, missingPlugins=[])
+        def game(tool, args):
+            if tool == 'game' and args['action'] == 'list':
+                return dict(dir=state['ownedSaveDirectory'], count=1, returned=1, truncated=False,
+                            saves=[dict(name=name, pluginCheck=clean)])
+            if tool == 'game' and args['action'] == 'load':
+                self.b.calls.append((tool, args))
+                return dict(queued=True, action='load', name=name, pluginCheck={'status': 'unknown'})
+            return original(tool, args)
+        self.b.call = game
+        with self.assertRaisesRegex(ValueError, 'clean plugin list'):
+            owned_saves.perform(self.b, self.request('load_game'))
+        self.assertFalse(state['ownedLoadTransition']['loadIntent']['acknowledged'])
+        self.assertEqual([a for t, a in self.b.calls if t == 'game' and a['action'] == 'load'],
+                         [dict(action='load', name=name, requirePlugins=True)])
+
+    def vr_nonce_mapping(self, edition='vr', files=False):
         from skyrim_autotest import vr_save_mapping as contract
 
         state = self.b.s.state
         target = Path(state['ownedSaveDirectory'])
         local = Path(self.tmp.name) / 'Documents' / 'Skyrim VR'
-        state['configuration'].update(game_edition='vr', skse_logs=str(local/'SKSE'),
-            vr_save_mapping={'devbenchSha256': 'a'*64, 'providerSha256': 'b'*64})
+        state['configuration'].update(game_edition=edition, skse_logs=str(local/'SKSE'))
+        if edition == 'se':
+            state['preflight']['dlls'] = {'SKSE/Plugins/DevBench.dll': 'a' * 64}
+        else:
+            pin = {'mode': 'devbench-files'} if files else {'providerSha256': 'b' * 64}
+            state['configuration']['vr_save_mapping'] = {'devbenchSha256': 'a' * 64, **pin}
         state['scenario'] = {'startMode':'new-game', 'cell':'RealmLorkhan',
                              'postSteps':[{'tool':'platform','args':{'request':self.request()}}]}
         (target.parent/'settings.ini').write_text('[General]\nLocalSaves=true\nLocalSettings=true\n')
         game = state.pop('game')
         owned_saves.prepare_required_mapping_probe(self.b.s, target)
         state['game'] = game
+        if files:
+            state['devbenchFeatures'] = dict(game=game.copy(), port=state['port'], saveFiles=True)
         self.b.pap = lambda *args: '__MO_Saves\\'
         false_fields = {}
         call = self.b.call
 
         def respond(tool, args):
+            if files and tool == 'game':
+                self.assertNotIn('dir', args)
+                self.b.calls.append((tool, args))
+                return dict(dir=str(local / contract.ALIAS), count=0, returned=0, truncated=False, saves=[])
+            if files and tool == 'files':
+                self.b.calls.append((tool, args))
+                probe = state['ownedSaveMappingProbe']
+                path = '__MO_Saves/Autotest_Map_' + probe['marker'] + '.probe'
+                self.assertEqual(args, dict(action='read', root='mygames', path=path, encoding='text'))
+                return {**dict(root='mygames', path=path, bytes=32, content=probe['nonce'], encoding='text'),
+                        **false_fields}
             if tool != 'inspect' or args.get('kind') not in ('extensions', contract.PROVIDER):
                 return call(tool, args)
             self.b.calls.append((tool, args))
@@ -414,6 +473,40 @@ class OwnedSaveTests(unittest.TestCase):
         self.enterContext(patch.object(contract.inspect_extension, '_module',
                                        side_effect=lambda b, game, pin: dict(pin)))
         return target, false_fields
+
+    def test_se_files_fences_the_loaded_dll_and_alias_without_npc_provider(self):
+        target, _ = self.vr_nonce_mapping('se', files=True)
+        self.assertEqual(owned_saves.directory(self.b), target)
+        self.assertEqual([t for t, _ in self.b.calls], ['game', 'files'])
+        self.b.s.state['preflight']['dlls'].clear()
+        with self.assertRaisesRegex(ValueError, 'DevBench.dll'):
+            owned_saves.directory(self.b)
+
+    def test_vr_files_rejects_shadow_replies_and_endpoint_change_without_provider_fallback(self):
+        from skyrim_autotest.session_guard import Blocked
+        target, fields = self.vr_nonce_mapping(files=True)
+        state = self.b.s.state
+        self.assertEqual(owned_saves.directory(self.b), target)
+        for key, bad in (('bytes', 32.0), ('bytes', 33), ('root', 'data'), ('path', 'foreign'),
+                         ('content', '0' * 33), ('content', '0' * 32), ('encoding', 'base64'),
+                         ('incomplete', True), ('truncated', True), ('ok', False)):
+            fields.clear()
+            fields[key] = bad
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'exact owned nonce'):
+                owned_saves.directory(self.b)
+        fields.clear()
+        shadow = Path(state['configuration']['skse_logs']).parent / '__MO_Saves' / Path(state['ownedSaveMappingProbe']['path']).name
+        shadow.parent.mkdir(parents=True)
+        shadow.write_text(state['ownedSaveMappingProbe']['nonce'])
+        with self.assertRaisesRegex(ValueError, 'outside'):
+            owned_saves.directory(self.b)
+        state['game']['birth'] += 1
+        with self.assertRaises(Blocked):
+            owned_saves.directory(self.b)
+        state.pop('devbenchFeatures')
+        with self.assertRaisesRegex(ValueError, 'files.read'):
+            owned_saves.directory(self.b)
+        self.assertTrue(all(t in ('game', 'files') for t, _ in self.b.calls))
 
     def test_vr_fresh_new_game_stages_only_nonce_and_readmits_a_new_process(self):
         target, _ = self.vr_nonce_mapping()

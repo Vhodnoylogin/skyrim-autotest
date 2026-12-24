@@ -56,6 +56,14 @@ python -I -B development/tools/build/build_nexus.py --distribution $dist --manif
 
 For a distribution received from another builder use the digest from that
 builder's verified record. Keep the build output JSON with the two ZIP hashes.
+Add `--dashboard` in a separate invocation with a fresh output directory
+to produce the standalone SE + VR installation. Extract it once, outside
+all MO2 installations. Follow [the shared queue instructions](launch-dashboard.md).
+The Nexus and standalone packages omit the deferred speech and player-chat
+entry points. `runtimeSourceSha256` identifies the delivered executor files.
+`executorSourceSha256` identifies the complete portable source catalogue,
+including the deferred implementation, for reproducible developer builds.
+
 The archive root is `SKSE/SkyrimAutotest/`. Compare each ZIP against
 `SHA256SUMS.txt`, extract into separate fresh folders, then run
 `Autotest.cmd guide --json`, `Dashboard.cmd list --json` and `Polygon.cmd --help`.

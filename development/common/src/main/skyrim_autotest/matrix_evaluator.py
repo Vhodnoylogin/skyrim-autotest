@@ -117,17 +117,10 @@ def _float32(value, label):
 
 
 def _json(data):
-    def pairs(values):
-        result = {}
-        for key, value in values:
-            if key in result:
-                raise BindingError("Native evaluator returned duplicate JSON keys")
-            result[key] = value
-        return result
-    def constant(value):
-        raise BindingError("Native evaluator returned nonfinite JSON: " + value)
+    from .storage import json_checks
     try:
-        return json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+        return json.loads(data.decode("utf-8"), **json_checks("Native evaluator returned duplicate JSON keys",
+                                                             "Native evaluator returned nonfinite JSON: {}", BindingError))
     except (UnicodeError, ValueError, RecursionError) as error:
         raise BindingError("Native evaluator returned invalid strict UTF-8 JSON") from error
 

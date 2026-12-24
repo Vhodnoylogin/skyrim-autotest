@@ -3,7 +3,7 @@ import copy
 import re
 import time
 
-from .session_guard import Blocked
+from .api_contract import qualify_action
 from .actor_domain import form
 from .fixture_actors import _owned
 from .readiness_state import gameplay_ready
@@ -115,16 +115,9 @@ def planned_hours(scenario):
 
 def qualify_scenario(session, scenario):
     hours = planned_hours(scenario)
-    if not hours:
-        return
-    from .platform import Backend
-    session.phase('qualify-game-wait', 12)
-    backend = Backend(session, time.monotonic() + 10)
-    try:
-        _qualify(backend, _world(backend), hours)
-    except Exception as error:
-        session.log('game-wait-capability-refused', reason=str(error))
-        raise Blocked(f'Game wait capability unavailable: {error}') from error
+    if hours:
+        qualify_action(session, 'game-wait', 12, 10, 'game-wait', 'Game wait capability',
+                       lambda b: _qualify(b, _world(b), hours))
 
 
 def _sample(backend, world):

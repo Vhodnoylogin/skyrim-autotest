@@ -3,7 +3,7 @@ import re
 import time
 import uuid
 
-from .session_guard import Blocked
+from .api_contract import qualify_action
 from . import native
 from .actor_domain import form
 from .fixture_actors import owned_world as _world
@@ -30,23 +30,13 @@ def policy(value):
 
 
 def planned(scenario, configuration):
-    required = False
-    for section in ('steps', 'postSteps'):
-        for step in scenario.get(section) or ():
-            if step.get('tool') != 'platform':
-                continue
-            args = step.get('args', {})
-            request = args.get('request', {})
-            if request.get('domain') != 'se-gameplay' or request.get('action') != 'attack' or request.get('requireEngineHit') is not True:
-                continue
-            if args.get('operation') != 'input.perform' or section != 'steps' or scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe'):
-                raise ValueError('Engine hit confirmation requires a standard SE attack step')
-            required = True
-    if required:
-        if configuration.get('game_edition', 'vr') != 'se':
-            raise ValueError('Engine hit confirmation is an SE attack candidate')
+    from .se_gameplay import planned_inputs
+    steps = list(planned_inputs(scenario, configuration,
+                 lambda r: r.get('action') == 'attack' and r.get('requireEngineHit') is True,
+                 'Engine hit confirmation requires a standard SE attack step'))
+    if steps:
         policy(configuration.get('engine_hit_witness'))
-    return required
+    return bool(steps)
 
 
 def _integer(value, minimum=1, maximum=2**63 - 1):
@@ -113,15 +103,9 @@ def _admit(backend, world):
 
 
 def qualify_scenario(session, scenario):
-    if not planned(scenario, session.state['configuration']):
-        return
-    session.phase('qualify-engine-hit-witness', 15)
-    backend = Backend(session, time.monotonic() + 12)
-    try:
-        _admit(backend, _world(backend))
-    except Exception as error:
-        session.log('engine-hit-capability-refused', reason=str(error))
-        raise Blocked(f'Engine hit provider unavailable: {error}') from error
+    if planned(scenario, session.state['configuration']):
+        qualify_action(session, 'engine-hit-witness', 15, 12, 'engine-hit', 'Engine hit provider',
+                       lambda b: _admit(b, _world(b)))
 
 
 def _same_target(binding, expected_form, expected_handle):

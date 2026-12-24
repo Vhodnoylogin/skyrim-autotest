@@ -124,6 +124,11 @@ class SELaunchBindingTests(unittest.TestCase):
             if route == 'api/health':
                 return {'ok': True, 'pid': self.game['pid'], 'port': port, 'exe': 'SkyrimSE.exe',
                         'vr': False, 'frame': next(self.frames)}
+            if route == 'api/tools':
+                self.assertIsNone(body)
+                self.assertTrue(self.state['seStartupAdmission']['completed'])
+                self.assertEqual(self.state['seStartupAdmission']['game'], self.game)
+                return {'tools': []}  # Older provider, no optional batch or strict save capabilities.
             self.assertEqual(route, 'api/events?since=0')
             return {'headSeq': 2, 'events': [
                 {'seq': 1, 'topic': 'lifecycle', 'data': {'event': 'dataLoaded'}},

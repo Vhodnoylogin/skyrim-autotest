@@ -178,17 +178,10 @@ def _se_mapping(directory, state, scoped, history, baseline, record, start, end,
              and menus and menus[-1] is True and end_menus[-1] is True,
              'Original replacement SE stream lacks dataLoaded or an open Main Menu')
     reply = row['result']
-    saves = reply.get('saves')
-    actual = ntpath.normcase(ntpath.normpath(reply['dir']))
-    alias = ntpath.join(ntpath.dirname(state['configuration'].get('skse_logs', '')), '__MO_Saves')
-    acceptable = {ntpath.normcase(ntpath.normpath(path)) for path in (state['ownedSaveDirectory'], alias)}
+    owned_saves.save_listing(state, reply, marker, detail=True)
     _require(row['kind'] == 'tool' and json_equal(row['args'], {'action': 'list', 'filter': marker, 'limit': 2, 'detail': True})
-             and ntpath.isabs(reply['dir']) and actual in acceptable
-             and actual == ntpath.normcase(ntpath.normpath(mapped['directory']))
-             and reply.get('truncated') is False and reply.get('metaAvailable') is True
-             and json_equal(reply.get('count'), 1) and json_equal(reply.get('returned'), 1)
-             and type(saves) is list and len(saves) == 1 and saves[0].get('name') == marker
-             and isinstance(saves[0].get('meta'), dict), 'SE replacement did not list the exact owned mapping challenge')
+             and ntpath.normcase(ntpath.normpath(reply['dir'])) == ntpath.normcase(ntpath.normpath(mapped['directory'])),
+             'SE replacement did not list the exact owned mapping challenge')
     path = directory / 'test-profile' / 'saves' / (marker + '.ess')
     _require(_entries(path).st_size == record['files']['ess']['bytes'], 'SE replacement mapping fixture size differs')
     with path.open('rb') as stream:

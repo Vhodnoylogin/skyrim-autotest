@@ -14,15 +14,6 @@ _PROVIDER = 'autotest_se_photography'
 _DLL = 'AutotestSEPhotographyObserver.dll'
 _DEVBENCH_DLL = 'DevBench.dll'
 _FLAT_PROJECTION = 'primary-flat-ni-camera-world-to-cam'
-_INPUT_SCHEMA = {
-    'type': 'object', 'additionalProperties': False, 'required': ['kind', 'action'],
-    'properties': {'kind': {'const': _PROVIDER}, 'action': {'enum': ['snapshot', 'capabilities']},
-                   'actor': {'type': 'string', 'pattern': '^0x[0-9a-fA-F]{1,8}$'},
-                   'timeoutMs': {'type': 'integer', 'minimum': 100, 'maximum': 3000},
-                   'requestNonce': {'type': 'string', 'pattern': '^[0-9a-f]{32}$'}},
-}
-_REGIONAL_SCHEMA = {**_INPUT_SCHEMA, 'properties': {**_INPUT_SCHEMA['properties'],
-                                                 'region': photography_region.WIRE_SCHEMA}}
 
 
 def configuration(value):
@@ -89,13 +80,13 @@ def validate_module_pins(policy, *, capture, staged_plugins, inspect_dependencie
 
 
 def export(sha256, *, regional=False):
-    return {'kind': inspect_extension.KIND, 'provider': _PROVIDER,
-            'providerVersion': '1.1.0' if regional else '1.0.0',
-            'providerModule': {'basename': _DLL, 'sha256': sha256},
-            'inputSchema': _REGIONAL_SCHEMA if regional else _INPUT_SCHEMA,
-            'inputs': ['actor', 'region'] if regional else ['actor'], 'responseContract': 'owned-snapshot-v2',
-            'resultTypes': {'actor.reference': 'string', 'actor.runtimeHandle': 'integer',
-                            'camera.worldToCam': 'number[]', 'projectionSource': 'string'}}
+    inputs = {'actor': {'type': 'string', 'pattern': '^0x[0-9a-fA-F]{1,8}$'}}
+    if regional:
+        inputs['region'] = photography_region.WIRE_SCHEMA
+    return inspect_extension.snapshot_export(_PROVIDER, _DLL, sha256, {
+        'actor.reference': 'string', 'actor.runtimeHandle': 'integer',
+        'camera.worldToCam': 'number[]', 'projectionSource': 'string'},
+        version='1.1.0' if regional else '1.0.0', **inputs)
 
 
 def _context(state, policy):

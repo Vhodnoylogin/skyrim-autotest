@@ -5,7 +5,7 @@ import re
 import time
 import uuid
 
-from .session_guard import Blocked
+from .api_contract import qualify_action
 from . import inspect_extension
 from .fixture_actors import owned_world
 from .platform import Backend
@@ -48,35 +48,19 @@ def staged_pins(value):
 
 
 def planned(scenario, configuration):
-    required = False
-    for section in ('steps', 'postSteps'):
-        for step in scenario.get(section, ()):
-            if step.get('tool') != 'platform':
-                continue
-            args = step['args']
-            request = args.get('request', {})
-            if request.get('domain') != DOMAIN or not (request.get('action') == ACTION or request.get('nativeAim') is True):
-                continue
-            if (configuration.get('game_edition') != 'se' or section != 'steps'
-                    or args.get('operation') != 'input.perform'
-                    or scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe')):
-                raise ValueError('Native gameplay aiming requires a standard Skyrim SE input step')
-            required = True
-    if required:
+    from .se_gameplay import planned_inputs
+    steps = list(planned_inputs(scenario, configuration,
+                 lambda r: r.get('action') == ACTION or r.get('nativeAim') is True,
+                 'Native gameplay aiming requires a standard Skyrim SE input step'))
+    if steps:
         policy(configuration.get('se_look'))
-    return required
+    return bool(steps)
 
 
 def _export(pin):
-    return {'kind': inspect_extension.KIND, 'provider': PROVIDER, 'providerVersion': '1.0.0',
-            'providerModule': {'basename': MODULE, 'sha256': pin}, 'responseContract': 'owned-snapshot-v2',
-            'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['kind', 'action'],
-                            'properties': {'kind': {'const': PROVIDER}, 'action': {'enum': ['snapshot', 'capabilities']},
-                                           'timeoutMs': {'type': 'integer', 'minimum': 100, 'maximum': 3000},
-                                           'requestNonce': {'type': 'string', 'pattern': '^[0-9a-f]{32}$'},
-                                           'targetFormId': {'type': 'string', 'pattern': '^0x[0-9a-fA-F]{1,8}$'}}},
-            'inputs': ['targetFormId'],
-            'resultTypes': {'player': 'object', 'camera': 'object', 'target': 'object', 'crosshair': 'object'}}
+    return inspect_extension.snapshot_export(PROVIDER, MODULE, pin,
+        {'player': 'object', 'camera': 'object', 'target': 'object', 'crosshair': 'object'},
+        targetFormId={'type': 'string', 'pattern': '^0x[0-9a-fA-F]{1,8}$'})
 
 
 def _input_schema(b, world):
@@ -138,15 +122,9 @@ def _admit(b, world):
 
 
 def qualify_scenario(session, scenario):
-    if not planned(scenario, session.state['configuration']):
-        return
-    session.phase('qualify-se-gameplay-aim', 22)
-    b = Backend(session, time.monotonic() + 18)
-    try:
-        _admit(b, owned_world(b))
-    except Exception as error:
-        session.log('se-look-capability-refused', errorType=type(error).__name__, reason=str(error))
-        raise Blocked(f'SE gameplay aim providers unavailable: {error}') from error
+    if planned(scenario, session.state['configuration']):
+        qualify_action(session, 'se-gameplay-aim', 22, 18, 'se-look', 'SE gameplay aim providers',
+                       lambda b: _admit(b, owned_world(b)))
 
 
 def _vector(value):

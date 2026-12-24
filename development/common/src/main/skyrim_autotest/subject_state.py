@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 
-from .storage import sha
+from .storage import sha, json_checks
 from .config import P
 
 ACTION='restart_with_fixture_subject_settings'
@@ -176,14 +176,7 @@ def reconcile_native_settings_output(b,target,subject,observed):
         raise ValueError('Native settings output is not a bounded regular file')
     data=target.read_bytes();digest=hashlib.sha256(data).hexdigest()
     if digest==record['sha256']:return
-    def pairs(values):
-        result={}
-        for key,value in values:
-            if key in result:raise ValueError('Duplicate settings output key')
-            result[key]=value
-        return result
-    def constant(value):raise ValueError('Nonfinite settings JSON')
-    actual=json.loads(data.decode('utf-8-sig'),object_pairs_hook=pairs,parse_constant=constant)
+    actual = json.loads(data.decode('utf-8-sig'), **json_checks('Duplicate settings output key', 'Nonfinite settings JSON'))
     settings(actual)
     native=copy.deepcopy(observed['subject']['settings']);native.pop('inputHandedness')
     written=record['writtenJson']

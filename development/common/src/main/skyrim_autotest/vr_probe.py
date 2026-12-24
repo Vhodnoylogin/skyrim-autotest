@@ -110,31 +110,32 @@ def matches_ui(native, papyrus):
 
 def accept_known_vr_modal(session, modal, answered_ids):
     """One deferred native menu answer after matching the notification and button."""
-    from .api_contract import validate_description
-    description = session.tool('papyrus', {'action': 'describe', 'script': 'UI'})
-    validate_description('UI', description, 'globalFunctions', {
-        'GetString': ['string', 'string'], 'GetInt': ['string', 'string'],
-        'GetBool': ['string', 'string']})
+    from .api_contract import supports
+    from .startup_ui import gfx_values, papyrus_ui, _integer
+    menu, root = 'MessageBoxMenu', '_root.MessageMenu'
+    batch = supports(getattr(session, 'state', {}), 'gfxBatch')
+    ui = None if batch else papyrus_ui(session, menu)
+    button = root + '.Buttons.Button0'
+    fields = {'bodyText': ('GetString', root + '.Message.text'),
+              'buttonCount': ('GetInt', root + '.MessageButtons.length'),
+              'buttonText': ('GetString', button + '.ButtonText.text'),
+              'buttonName': ('GetString', button + '._name'),
+              'buttonDisabled': ('GetBool', button + '._disabled')}
 
-    def ui(function, path, *values):
-        return session.tool('papyrus', {'action': 'call', 'script': 'UI',
-                                      'function': function,
-                                      'args': ['MessageBoxMenu', path, *values]})['returned']
+    def read(items):
+        if batch:
+            return gfx_values(session.tool, menu, *(path for _, path in items))
+        return [ui(method, path) for method, path in items]
 
-    root = '_root.MessageMenu'
     def lines(value):
         return value.replace('\r\n', '\n').replace('\r', '\n') if isinstance(value, str) else None
-    button = root + '.Buttons.Button0'
     end = time.monotonic() + 3
     while True:
         current = session.tool('menu', {'action': 'describe'})
         if current.get('bodyText') != modal['bodyText'] or current.get('buttons') != modal['buttons']:
             raise AssertionError('Startup modal changed during visible UI readiness; no answer sent')
-        observed = {'bodyText': ui('GetString', root + '.Message.text'),
-                    'buttonCount': ui('GetInt', root + '.MessageButtons.length'),
-                    'buttonText': ui('GetString', button + '.ButtonText.text'),
-                    'buttonName': ui('GetString', button + '._name'),
-                    'buttonDisabled': ui('GetBool', button + '._disabled')}
+        observed = dict(zip(fields, read(fields.values()), strict=True))
+        observed['buttonCount'] = _integer(observed['buttonCount'])
         session.log('startup-modal-ui-identity', result=observed)
         coherent = (observed['buttonCount'] == 1 and observed['buttonName'] == 'Button0'
                     and observed['buttonDisabled'] is False
@@ -165,9 +166,9 @@ def accept_known_vr_modal(session, modal, answered_ids):
         if stale_known_view:
             # A closed character confirmation has two buttons. Match every
             # retained label; a matching first button alone is insufficient.
-            observed['buttonTexts'] = [observed['buttonText']] + [
-                ui('GetString', root + '.Buttons.Button' + str(index) + '.ButtonText.text')
-                for index in range(1, len(prior_buttons))]
+            observed['buttonTexts'] = [observed['buttonText']]
+            if len(prior_buttons) == 2:
+                observed['buttonTexts'] += read([('GetString', root + '.Buttons.Button1.ButtonText.text')])
             stale_known_view = matches_ui((lines(previous.get('bodyText')), *prior_buttons),
                                           (lines(observed['bodyText']), *observed['buttonTexts']))
         if not stale_known_view or not before.get('available') or before.get('depth') != 1:
@@ -314,16 +315,20 @@ def require_probe_world(session, scenario):
     return current['scene']
 
 
-def execute(session, scenario, *, retire_before_continuation=False, unattended=False):
-    scene = require_probe_world(session, scenario)
-    session.state['checks'].append({'name': 'test cell loaded', 'result': 'passed', 'observation': scene})
-    session.save()
-
+def papyrus_call(session):
     def papyrus(script, function, args=None, target=None):
         call = {'action': 'call', 'script': script, 'function': function, 'args': args or []}
         if target:
             call['self'] = {'form': target}
         return session.tool('papyrus', call)['returned']
+    return papyrus
+
+
+def execute(session, scenario, *, retire_before_continuation=False, unattended=False):
+    scene = require_probe_world(session, scenario)
+    session.state['checks'].append({'name': 'test cell loaded', 'result': 'passed', 'observation': scene})
+    session.save()
+    papyrus = papyrus_call(session)
 
     from .vr_control import Control
     controller = Control(session) if session.state.get('inputBackend') == 'driver' else None

@@ -10,7 +10,7 @@ import time
 import uuid
 
 from .session_guard import Blocked
-from .storage import atomic_json
+from .storage import atomic_json, sha
 from . import save_custody
 
 
@@ -108,7 +108,7 @@ def _write_once(path, value):
     if path.exists() or path.is_symlink():
         raise ValueError('Original save evidence already exists')
     atomic_json(path, value)
-    return {'file': path.name, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+    return {'file': path.name, 'sha256': sha(path)}
 
 
 def _read(path, pin=None):

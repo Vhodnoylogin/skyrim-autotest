@@ -11,6 +11,7 @@ import stat
 from .restart_budget import digest, step_identity
 from .scenarios import VR_PROBE_KINDS, first_step_failure, retryable_observation, validate
 from . import inventory_events
+from .storage import json_checks
 
 
 _RECEIPT = re.compile(r'scenario-step-(steps|postSteps)-([0-9]{3,})-([0-9a-f]{32})\.receipt\.json\Z')
@@ -43,26 +44,17 @@ def _artifact(path, limit):
             raise ValueError('Qualification evidence changed during reading: ' + path.name)
 
 
-def _pairs(items):
-    result = {}
-    for key, value in items:
-        if key in result:
-            raise ValueError('Qualification evidence contains a duplicate JSON key')
-        result[key] = value
-    return result
-
-
-def _invalid_constant(value):
-    raise ValueError('Qualification evidence contains a non-finite JSON value: ' + value)
+_JSON_CHECKS = json_checks('Qualification evidence contains a duplicate JSON key',
+                           'Qualification evidence contains a non-finite JSON value: {}')
 
 
 def _decode(data):
-    return json.loads(data, object_pairs_hook=_pairs, parse_constant=_invalid_constant)
+    return json.loads(data, **_JSON_CHECKS)
 
 
 def journal_rows(path, hasher=None, *, require_kind=False):
     """Read a stable, bounded journal once. Hash the original bytes, including newlines."""
-    decoder = json.JSONDecoder(object_pairs_hook=_pairs, parse_constant=_invalid_constant)
+    decoder = json.JSONDecoder(**_JSON_CHECKS)
     consumed = 0
     with _artifact(path, _JOURNAL_LIMIT) as stream:
         for number, raw in enumerate(iter(lambda: stream.readline(_JSON_LIMIT + 1), b''), 1):

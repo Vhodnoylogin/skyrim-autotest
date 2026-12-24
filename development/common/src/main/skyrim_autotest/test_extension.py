@@ -51,19 +51,6 @@ def pin_paths(value, base):
     return pins
 
 
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f'Duplicate extension manifest field {key!r}')
-        result[key] = value
-    return result
-
-
-def _constant(value):
-    raise ValueError(f'Nonfinite extension manifest value {value}')
-
-
 def _read(pin):
     path = Path(pin['path'])
     try:
@@ -94,7 +81,9 @@ def _validate_required_modules(pins):
 def parse_manifest(data):
     """Decode manifest bytes after the caller checks their size and SHA-256."""
     try:
-        manifest = json.loads(data.decode('utf-8'), object_pairs_hook=_unique, parse_constant=_constant)
+        from .storage import json_checks
+        manifest = json.loads(data.decode('utf-8'), **json_checks(
+            'Duplicate extension manifest field {!r}', 'Nonfinite extension manifest value {}'))
     except (UnicodeError, RecursionError) as error:
         raise ValueError('Extension manifest is not bounded UTF-8 JSON') from error
     if (type(manifest) is not dict or set(manifest) != {'abiVersion', 'id', 'version', 'editions', 'exports'}

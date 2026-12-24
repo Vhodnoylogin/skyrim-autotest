@@ -92,22 +92,12 @@ def start_new_game(session, cell):
     if session.state.get('configuration', {}).get('se_new_game_ui') is True:
         from .startup_ui import start_new_game as direct_start
         return direct_start(session, cell)
-    from .api_contract import validate_description
+    from . import startup_ui
+    from .api_contract import supports
     from .runner import request
-    methods = {'GetString': ['string', 'string'], 'GetInt': ['string', 'string'],
-               'GetBool': ['string', 'string'], 'SetInt': ['string', 'string', 'int'],
-               'InvokeInt': ['string', 'string', 'int'],
-               'InvokeBool': ['string', 'string', 'bool']}
-    description = session.tool('papyrus', {'action': 'describe', 'script': 'UI'})
-    checked = validate_description('UI', description, 'globalFunctions', methods)
-    session.log('new-game-ui-api-qualified', methods=checked)
-    menu = 'Main Menu'
-    root = '_root.MenuHolder.Menu_mc'
-
-    def ui(function, target, *values):
-        return session.tool('papyrus', {'action': 'call', 'script': 'UI',
-                                      'function': function,
-                                      'args': [menu, target, *values]})['returned']
+    menu, root = 'Main Menu', startup_ui.MOVIE
+    batch = supports(session.state, 'gfxBatch')
+    ui = startup_ui.papyrus_ui(session, menu, 'SetInt', 'InvokeInt', 'InvokeBool', reads=not batch)
 
     def main_state():
         menus = session.tool('menu', {'action': 'list'})
@@ -116,52 +106,54 @@ def start_new_game(session, cell):
             menus = session.tool('menu', {'action': 'list'})
         if menu not in menus.get('openMenus', []):
             return None
-        return ui('GetString', root + '.strCurrentState')
+        if batch:
+            return startup_ui.snapshot(session)
+        return {'state': ui('GetString', root + '.strCurrentState')}
 
-    session.phase('gameplay-new-game-menu', 45)
-    session.log('new-game-loaded-plugins', result=session.tool('inspect', {'kind': 'mods'}))
-    end = time.monotonic() + 20
-    while main_state() != 'Main':
-        if time.monotonic() >= end:
-            raise AssertionError('Identified main menu did not become ready for New Game')
-        time.sleep(.25)
-    count = ui('GetInt', root + '.MainList.entryList.length')
-    if type(count) is not int or not 1 <= count <= 12:
-        raise AssertionError('New Game menu list metadata unavailable')
-    entries = []
-    for index in range(count):
-        path = root + '.MainList.entryList.' + str(index)
-        entries.append({'position': index, 'text': ui('GetString', path + '.text'),
-                        'index': ui('GetInt', path + '.index'),
-                        'disabled': ui('GetBool', path + '.disabled')})
-    session.log('new-game-menu-items', entries=entries)
-    matches = [entry for entry in entries if entry['text'] == '$NEW'
-               and entry['index'] == 1 and entry['disabled'] is False]
-    if len(matches) != 1:
-        raise AssertionError('Unique enabled NEW entry was not identified')
-    ui('SetInt', root + '.MainList.selectedIndex', matches[0]['position'])
+    def wait_for(state, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            view = main_state()
+            if view and view['state'] == state:
+                return view
+            time.sleep(.25)
+        raise AssertionError('New Game did not expose ' + state)
 
-    def selected_new():
+    def selected_new(view, state):
+        if not view or view['state'] != state:
+            return False
+        if batch:
+            return startup_ui.selection(view, state, selected=True)
         return (ui('GetInt', root + '.MainList.selectedEntry.index') == 1
                 and ui('GetString', root + '.MainList.selectedEntry.text') == '$NEW')
 
-    if main_state() != 'Main' or not selected_new():
+    session.phase('gameplay-new-game-menu', 45)
+    session.log('new-game-loaded-plugins', result=session.tool('inspect', {'kind': 'mods'}))
+    view = wait_for('Main', 20)
+    if not batch:
+        count = ui('GetInt', root + '.MainList.entryList.length')
+        if type(count) is not int or not 1 <= count <= 12:
+            raise AssertionError('New Game menu list metadata unavailable')
+        view['entries'] = []
+        for index in range(count):
+            path = f'{root}.MainList.entryList.{index}'
+            view['entries'].append({'position': index, 'text': ui('GetString', path + '.text'),
+                                    'index': ui('GetInt', path + '.index'), 'disabled': ui('GetBool', path + '.disabled')})
+    session.log('new-game-menu-items', entries=view['entries'])
+    entry = startup_ui.selection(view, 'Main')
+    ui('SetInt', root + '.MainList.selectedIndex', entry['position'])
+    if not selected_new(main_state(), 'Main'):
         raise AssertionError('New Game selection changed before activation')
     ui('InvokeInt', root + '.MainList.onItemPress', 0)
-    end = time.monotonic() + 10
-    while main_state() != 'MainConfirm':
-        if time.monotonic() >= end:
-            raise AssertionError('New Game did not expose its confirmation state')
-        time.sleep(.25)
-    if not selected_new():
+    if not selected_new(wait_for('MainConfirm', 10), 'MainConfirm'):
         raise AssertionError('Main menu confirmation is for a different action')
     before = session.tool('inspect', {'kind': 'state'})
     baseline = request(session.state['port'], 'api/events')
     last_seq = max([event.get('seq', 0) for event in baseline.get('events', [])] + [0])
-    session.log('new-game-request', selection=matches[0], before=before, afterSeq=last_seq)
+    session.log('new-game-request', selection=entry, before=before, afterSeq=last_seq)
     session.phase('gameplay-new-game-load', 120)
     ui('InvokeBool', root + '.onAcceptPress', False)
-    return wait_new_game_transition(session, cell, matches[0], before, last_seq)
+    return wait_new_game_transition(session, cell, entry, before, last_seq)
 
 
 def wait_new_game_transition(session, cell, selection, before, last_seq):
@@ -252,20 +244,12 @@ def _character_confirmation(settings, modal):
 def complete_character_creation(session):
     """Finish the identified character menu, preserving its current appearance."""
     from .api_contract import validate_description
-    validate_description('UI', session.tool('papyrus', {'action': 'describe', 'script': 'UI'}),
-                         'globalFunctions', {'GetString': ['string', 'string'],
-                         'GetBool': ['string', 'string'], 'GetInt': ['string', 'string'],
-                         'SetString': ['string', 'string', 'string'],
-                         'SetBool': ['string', 'string', 'bool'],
-                         'InvokeBool': ['string', 'string', 'bool'],
-                         'InvokeInt': ['string', 'string', 'int']})
+    from .startup_ui import papyrus_ui
+    menu = 'RaceSex Menu'
+    ui = papyrus_ui(session, menu, 'SetString', 'SetBool', 'InvokeBool', 'InvokeInt')
     validate_description('Game', session.tool('papyrus', {'action': 'describe', 'script': 'Game'}),
                          'globalFunctions', {'GetGameSettingString': ['string']})
-    menu = 'RaceSex Menu'
     root = '_root.RaceSexMenuBaseInstance.RaceSexPanelsInstance'
-    def ui(function, path, *values):
-        return session.tool('papyrus', {'action': 'call', 'script': 'UI',
-                            'function': function, 'args': [menu, path, *values]})['returned']
     identity = {'core': ui('GetString', root + '.bottomBar._name'),
                 'stock': ui('GetString', root + '.NameEntryInstance._name')}
     session.log('startup-waiting-for-input', menu=menu, identity=identity,
@@ -492,16 +476,17 @@ def load_pinned_fixture(session, fixture, transition, *, startup_listener=False,
         from .fixture_files import verify
 
         verify(profile / 'saves', fixture['saveStem'], fixture)
-    intent = {'fixture': dict(fixture), 'game': dict(session.state['game']),
+    from .owned_saves import check_ack, check_load, load_request
+    request = load_request(session.state, fixture['saveStem'], fixture=True)
+    check_load(session.state, request, session.tool)
+    intent = {'fixture': dict(fixture), 'game': dict(session.state['game']), 'request': request,
               'cursor': transition.record['cursorBefore'], 'requestAttempted': True,
               'transport': 'official game/load', 'acknowledged': False}
     session.state[key] = intent
     session.save()
     session.log('probe-fixture-load-intent' if probe_fixture else 'initial-fixture-load-intent', intent=intent)
-    acknowledgement = session.tool('game', {'action': 'load', 'name': fixture['saveStem']})
-    if (not isinstance(acknowledgement, dict) or acknowledgement.get('queued') is not True or
-            acknowledgement.get('name') != fixture['saveStem']):
-        raise ValueError('Pinned fixture load acknowledgement unavailable; no replay')
+    acknowledgement = session.tool('game', request)
+    check_ack(request, acknowledgement)
     intent.update(acknowledged=True, receipt=acknowledgement)
     session.save()
     end = time.monotonic() + 90

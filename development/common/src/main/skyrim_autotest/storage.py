@@ -7,6 +7,22 @@ import time
 import uuid
 
 
+def json_checks(duplicate='Duplicate JSON key: {}', nonfinite='Non-JSON numeric constant: {}', error=ValueError):
+    """Shared decoder hooks, preserving each wire format's diagnostics and exception type."""
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise error(duplicate.format(key))
+            result[key] = value
+        return result
+
+    def reject(value):
+        raise error(nonfinite.format(value))
+
+    return dict(object_pairs_hook=unique, parse_constant=reject if nonfinite else None)
+
+
 def sha(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()

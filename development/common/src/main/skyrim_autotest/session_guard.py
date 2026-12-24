@@ -66,7 +66,7 @@ class ToolError(RuntimeError):
 
 def changes_reference_world(name, args):
     if name == 'game':
-        return args.get('action') not in ('status', 'capabilities', 'save')
+        return args.get('action') not in ('status', 'capabilities', 'save', 'list')
     if name == 'console':
         # Arbitrary console commands/batch files may perform a load. Invalidate
         # conservatively rather than attempting to parse an unsafe command text.

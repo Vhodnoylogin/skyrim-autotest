@@ -1,6 +1,6 @@
 """SE startup admission using listener-side native events, before task requests."""
 import time
-import hashlib
+from .fixture_files import verify
 from pathlib import Path
 import re
 
@@ -74,10 +74,8 @@ def pinned_owned_fixture(session):
     directory = Path(session.state.get('ownedSaveDirectory', ''))
     if not directory.is_absolute():
         raise ValueError('Owned fixture save directory unavailable')
-    for extension in ('ess', 'skse'):
-        path = directory / (fixture['saveStem'] + '.' + extension)
-        if (not path.is_file() or path.is_symlink() or
-                getattr(path.lstat(), 'st_file_attributes', 0) & 0x400 or
-                hashlib.sha256(path.read_bytes()).hexdigest() != fixture[extension + 'Sha256']):
-            raise ValueError('Pinned owned fixture changed before startup: ' + extension)
+    try:
+        verify(directory, fixture['saveStem'], fixture)
+    except (OSError, ValueError) as error:
+        raise ValueError('Pinned owned fixture changed before startup: ' + str(error)) from error
     return True

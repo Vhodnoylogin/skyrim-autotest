@@ -151,8 +151,8 @@ def _journal(path, slots, dependencies=(), *, restarting=False, retain=None):
         keep = row['kind'] in _MARKERS or _tool(row, 'game') and row['args'].get('action') in ('save', 'load')
         if restarting:
             keep = keep or row['kind'] in _RESTART_MARKERS or _tool(row, 'console', action='exec')
-            if selected is not None:
-                keep = keep or _tool(row, 'game', action='list')
+        if selected is not None and _tool(row, 'game', action='list'):
+            keep = keep or restarting or 'checkPlugins' in row['args']
         if dependency_kinds:
             keep = keep or row['kind'] in ('inspect-dependency-admission-started', 'inspect-dependencies-admitted',
                                           'inspect-dependency-observed') or (
@@ -347,13 +347,19 @@ def _load(directory, state, rows, scoped, slot, tag, record, save_proof):
     restarting = _declared(slot['declared'], 'restart_game') == tag
     game = transition['afterGame']
     intent, ordinal, destination = transition['loadIntent'], transition['ordinal'], record['cell']
-    request = {'action': 'load', 'name': record['stem']}
     save_directory = state['ownedSaveDirectory']
     default_mapping = state.get('ownedSaveMappingProbe', {}).get('kind') == VR_NONCE_MODE
     _require(not default_mapping or state['gameEdition'] == 'vr',
              'Default native load mapping is specific to the guarded VR provider')
-    if not default_mapping and not (restarting and state['gameEdition'] == 'se'):
-        request['dir'] = save_directory
+    request = owned_saves.load_request(state, record['stem'], se_restart=restarting and state['gameEdition'] == 'se')
+    if request.get('requirePlugins'):
+        listed, row = _one(scoped, lambda r: _tool(r, 'game', action='list') and 'checkPlugins' in r['args'],
+                           'pre-load plugin check')
+        _require(save_proof['completedLine'] < listed < begin and row['kind'] == 'tool'
+                 and json_equal(row['args'], {'action': 'list', 'filter': record['stem'], 'limit': 2, 'checkPlugins': True}),
+                 'Load plugin check is out of order or scoped to another save')
+        owned_saves.require_clean_save(owned_saves.save_listing(state, row['result'], record['stem']))
+        owned_saves.check_ack(request, intent['receipt'])
     expected = {'game': game, 'saveTag': tag, 'stem': record['stem'], 'files': record['files'],
                 'request': request, 'destinationCell': destination, 'directory': save_directory,
                 'requestAttempted': True, 'acknowledged': False}

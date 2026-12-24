@@ -28,6 +28,30 @@ def _sha(raw):
 
 
 class NativeRecipeTests(unittest.TestCase):
+    @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
+    def test_nexus_omits_only_deferred_modules_outside_the_active_import_graph(self):
+        import ast
+        from tools.build.build_nexus import DEFERRED
+        from skyrim_autotest.cli import _DIRECT, _SEMI_TEST_COMMANDS
+
+        omitted = {Path(path).stem for path in DEFERRED}
+        self.assertTrue(all((MAIN / name).is_file() for name in DEFERRED))
+        self.assertFalse(omitted.intersection(mod for key, mod in _DIRECT.items() if key not in _SEMI_TEST_COMMANDS))
+        for path in (MAIN / 'skyrim_autotest').glob('*.py'):
+            if path.stem in omitted:
+                continue
+            for node in ast.walk(ast.parse(path.read_bytes())):
+                if isinstance(node, ast.ImportFrom) and node.level == 1:
+                    targets = {node.module} if node.module else {a.name for a in node.names}
+                    if path.stem == 'cli':
+                        targets.discard('owner_speech')  # Behind component_selection.require('semi-test').
+                    self.assertFalse(omitted & targets, (path.name, node.lineno, targets & omitted))
+                elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                    names = ([node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names])
+                    for name in names:
+                        if name and name.startswith('skyrim_autotest.'):
+                            self.assertNotIn(name.split('.')[1], omitted, path.name)
+
     def test_portable_observer_recipe_supplies_all_target_sources(self):
         root = DEV
         project = (root / 'tools/native/owned_snapshot_example.xmake.lua').read_text(encoding='utf8')

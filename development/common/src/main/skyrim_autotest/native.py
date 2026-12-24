@@ -192,6 +192,10 @@ def processes():
 
 def modules(ident):
     """Identity-bracketed module paths; unavailable enumeration is an error."""
+    return [path for path, _ in _module_entries(ident)]
+
+
+def _module_entries(ident):
     if not alive(ident):
         raise RuntimeError('Module inventory process identity changed')
     K.Module32FirstW.argtypes = [W.HANDLE, C.POINTER(MODULEENTRY32W)]
@@ -212,7 +216,7 @@ def modules(ident):
         if not K.Module32FirstW(snapshot, C.byref(entry)):
             raise C.WinError(C.get_last_error())
         while True:
-            out.append(entry.szExePath)
+            out.append((entry.szExePath, entry.modBaseAddr))
             if not K.Module32NextW(snapshot, C.byref(entry)):
                 if C.get_last_error() != 18:
                     raise C.WinError(C.get_last_error())
@@ -222,6 +226,50 @@ def modules(ident):
     if not alive(ident):
         raise RuntimeError('Module inventory process identity changed')
     return out
+
+
+def vr_diagnostic(ident, view):
+    """Only the three existing read-only views of the pinned, owned VR engine."""
+    from . import modal_debug, vr_handler_debug
+    from .storage import sha
+    if view not in ('queue', 'handlers', 'runtime'):
+        raise ValueError('Unknown VR diagnostic')
+    if (not alive(ident) or os.path.basename(ident['path']).casefold() != 'skyrimvr.exe'
+            or sha(ident['path']) != modal_debug.ENGINE_SHA):
+        raise ValueError('VR diagnostic requires the unchanged owned game and supported engine build')
+    bases = [base for path, base in _module_entries(ident) if os.path.normcase(path) == os.path.normcase(ident['path'])]
+    if len(bases) != 1 or not bases[0]:
+        raise ValueError('Owned engine module unavailable')
+    base = bases[0]
+    limit = 8193 if view == 'queue' else 4096
+    K.ReadProcessMemory.argtypes = [W.HANDLE, C.c_void_p, C.c_void_p, C.c_size_t, C.POINTER(C.c_size_t)]
+    process = K.OpenProcess(0x10, False, ident['pid'])  # PROCESS_VM_READ only
+    if not process:
+        raise C.WinError(C.get_last_error())
+    try:
+        if not alive(ident):
+            raise ValueError('Owned engine identity changed before read')
+
+        def read(address, size):
+            if not 0x10000 <= address < address + size < 0x800000000000 or size > limit:
+                raise ValueError('Diagnostic read exceeds bounds')
+            buffer = C.create_string_buffer(size)
+            count = C.c_size_t()
+            if not K.ReadProcessMemory(process, address, buffer, size, C.byref(count)) or count.value != size:
+                raise C.WinError(C.get_last_error())
+            return buffer.raw
+
+        if view == 'queue':
+            value = modal_debug.decode_queue(read, base + modal_debug.QUEUE_RVA)
+            value['queueRva'] = hex(modal_debug.QUEUE_RVA)
+        else:
+            value = vr_handler_debug.decode_handlers(read, base) if view == 'handlers' else {'available': True}
+            value['runtime'] = vr_handler_debug.decode_runtime(read, base)
+        if not alive(ident):
+            raise ValueError('Owned engine identity changed during read')
+        return {**value, 'engineSha256': modal_debug.ENGINE_SHA, 'diagnosticOnly': True}
+    finally:
+        K.CloseHandle(process)
 
 
 def close(ident, *, system_command=False):

@@ -115,13 +115,6 @@ def _regular_file(path, deadline):
         raise ValueError(f'Archive evidence must be one regular file: {path.name}')
 
 
-def _unique_object(pairs):
-    value = dict(pairs)
-    if len(pairs) != len(value):
-        raise ValueError('Original save evidence contains duplicate JSON keys')
-    return value
-
-
 def _custody_receipt(directory, key, name, summary, run_id, deadline):
     pin = _object(summary.get(key), 'original save receipt pin', {'file', 'sha256'})
     if pin['file'] != name or type(pin['sha256']) is not str or not _SHA256.fullmatch(pin['sha256']):
@@ -132,7 +125,8 @@ def _custody_receipt(directory, key, name, summary, run_id, deadline):
         raw = stream.read(save_protection._MAX_RECEIPT_BYTES + 1)
     if len(raw) > save_protection._MAX_RECEIPT_BYTES or hashlib.sha256(raw).hexdigest() != pin['sha256']:
         raise ValueError('Original save evidence hash changed or exceeds its size limit')
-    receipt = json.loads(raw, object_pairs_hook=_unique_object)
+    from .storage import json_checks
+    receipt = json.loads(raw, **json_checks('Original save evidence contains duplicate JSON keys', None))
     additional = {'before', 'status', 'difference'} if key == 'after' else set()
     _object(receipt, 'original save receipt', {'schemaVersion', 'runId', 'snapshot'} | additional)
     if type(receipt['schemaVersion']) is not int or receipt['schemaVersion'] != 1 or receipt['runId'] != run_id:
@@ -236,6 +230,11 @@ def _owned_checkpoint(directory, state, deadline):
         raise ValueError('No completed same-process checkpoint load to the exact QASmoke cell')
     intent = _object(transition.get('loadIntent'), 'owned load intent')
     ack = _object(intent.get('receipt'), 'owned load acknowledgement')
+    request = owned_saves.load_request(state, stem)
+    if request.get('requirePlugins') or 'requirePlugins' in intent.get('request', {}):
+        if not json_equal(request, intent.get('request')):
+            raise ValueError('Checkpoint load does not match the admitted plugin check')
+        owned_saves.check_ack(request, ack)
     owned_path = _absolute(state.get('ownedSaveDirectory'))
     test_profile = _absolute(state.get('testProfile'))
     if (owned_path != test_profile / 'saves' or test_profile.parent != _absolute(config.get('profiles'))

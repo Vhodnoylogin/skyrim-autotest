@@ -34,6 +34,23 @@ PLAYER = '0x00000014'
 CONTROLS = {'forward': 'Forward', 'back': 'Back', 'left': 'Strafe Left', 'right': 'Strafe Right'}
 
 
+def planned_inputs(scenario, configuration, matches, reason):
+    """Match a provider's requests before checking that the SE executor can run them."""
+    for section in ('steps', 'postSteps'):
+        for step in scenario.get(section) or ():
+            if step.get('tool') != 'platform':
+                continue
+            args = step.get('args', {})
+            req = args.get('request', {})
+            if req.get('domain') != DOMAIN or not matches(req):
+                continue
+            if (section != 'steps' or args.get('operation') != 'input.perform'
+                    or configuration.get('game_edition') != 'se'
+                    or scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe')):
+                raise ValueError(reason)
+            yield step, req
+
+
 def _tag(value):
     if not isinstance(value, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,63}', value):
         raise ValueError('SE gameplay requires a bounded fixture tag')

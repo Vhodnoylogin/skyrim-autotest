@@ -1,4 +1,4 @@
-# Read-only MO2 save mapping for Skyrim VR
+# Read-only MO2 save mapping for Skyrim VR and SE
 
 The [full VR qualification scenario](../common/src/main/skyrim_autotest/examples/vr-full-cycle.scenario.json)
 starts through New Game and creates its checkpoint inside the run. Before
@@ -7,6 +7,39 @@ containing 32 random lowercase hexadecimal characters into the disposable MO2
 profile's saves directory. At gameplay readiness it verifies that the exact Skyrim VR
 process can read those bytes through its default `__MO_Saves` alias. The
 challenge requires no existing save or SKSE co-save.
+
+## DevBench files
+
+For a VR profile with the official DevBench files and game listing APIs,
+the following PowerShell fragment selects the one-DLL route. Use the path
+of the actual winning DevBench binary. This example edits an in-memory
+configuration object. Confirm the expected file before using its hash.
+
+```powershell
+$config.allow_owned_save_load = $true
+$config | Add-Member -Force -NotePropertyName vr_save_mapping -NotePropertyValue @{
+    mode = 'devbench-files'
+    devbenchSha256 = (Get-FileHash -LiteralPath $devbenchDll -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+```
+
+The executor checks the loaded DevBench image, the game identity and port,
+MO2 local profile settings and the active save alias. It holds a regular
+single-link challenge open for reading, rejects a visible shadow copy, checks
+the default directory with a filtered `game.list`, then calls `files.read`
+under `mygames` with the relative path `__MO_Saves/Autotest_Map_<marker>.probe`.
+Only the filename is sent. The reply must identify this root and path and
+return exactly the 32 expected ASCII bytes as text. There is no fallback
+after a failed read. SE uses this route for a native nonce when advertised,
+with a staged, VFS or unique preflight DevBench hash. Pinned ESS mapping
+and the legacy SE NPC provider remain available on their original routes.
+
+This route has offline coverage. A live check on the intended USVFS profile
+is still needed. The DevBench response cannot attest to the file handle
+inside the game. Keep the two-DLL route below for that guarantee. An
+existing two-pin configuration always requests its original provider.
+
+## Dedicated VR observer
 
 [AutotestVRSaveMapping](../autotest-vr/src/main/native/observation/VRSaveMappingObserver.cpp) is a
 standalone SKSE plugin for Skyrim VR 1.4.15. Its legacy SKSEVR interface

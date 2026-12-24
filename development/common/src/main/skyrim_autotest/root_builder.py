@@ -248,15 +248,9 @@ def _json(path):
     path = _safe(path)
     if path.stat().st_size > 8 * 1024 * 1024:
         _fail('Root Builder metadata is oversized')
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                _fail('Duplicate Root Builder metadata key')
-            result[key] = value
-        return result
-    return json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=pairs,
-                      parse_constant=lambda value: _fail('Nonfinite Root Builder metadata'))
+    from .storage import json_checks
+    return json.loads(path.read_text(encoding='utf-8-sig'), **json_checks(
+        'Duplicate Root Builder metadata key', 'Nonfinite Root Builder metadata', RootBuilderError))
 
 
 def _cache(path):

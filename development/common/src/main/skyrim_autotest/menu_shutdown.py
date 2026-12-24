@@ -154,7 +154,7 @@ def request_and_wait(session, seconds=45):
             return value
 
         def snapshot():
-            return startup_ui.snapshot_call(call)
+            return startup_ui.snapshot_call(call, batch=batch)
 
         def mutate(stage, name, args, *, desktop=False, action_call=None, guard=None):
             remaining()
@@ -182,10 +182,11 @@ def request_and_wait(session, seconds=45):
                 record['standardAnchor'] = anchor['preparationId']
             # Recheck the actual provider before any teardown mutation. The
             # startup contract name is shared by providers without QUIT support.
-            from .api_contract import validate_menu_shutdown_descriptor
+            from .api_contract import gfx_batch, validate_menu_shutdown_descriptor
             from .runner import request
             descriptor = request(session.state['port'], 'api/tools', timeout=min(3, remaining()))
             record['startupApi'] = validate_menu_shutdown_descriptor(descriptor)
+            batch = gfx_batch(descriptor)
             session.save()
             current = menus()
             if current.get('messageBoxOpen'):
@@ -259,7 +260,6 @@ def request_and_wait(session, seconds=45):
             while True:
                 before = snapshot()
                 if before.get('state') == 'Main':
-                    selection(before, 'Main', edition=edition)
                     break
                 if before.get('state') == 'MainConfirm':
                     raise ValueError('Unexpected existing confirmation; no exit selection')

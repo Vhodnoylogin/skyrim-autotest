@@ -3,6 +3,52 @@ from skyrim_autotest import api_contract
 
 
 class ApiContractTests(unittest.TestCase):
+    def test_optional_features_are_bound_to_the_live_registry_and_process(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        def tool(name, /, **fields):
+            return dict(name=name, inputSchema=dict(type='object', properties={
+                key: dict(type=kind) if isinstance(kind, str) else dict(type='string', enum=kind)
+                for key, kind in fields.items()}))
+
+        registry = {'tools': [
+            tool('gfx', op=['get', 'batch'], menu='string', path='string', ops='array'),
+            tool('files', action=['read'], root=['mygames'], encoding=['text'], path='string'),
+            tool('game', action=['list', 'load'], name='string', filter='string', limit='integer',
+                 checkPlugins='boolean', requirePlugins='boolean')]}
+        s = SimpleNamespace(state={'port': 99, 'game': {'pid': 2, 'birth': 7}})
+        with patch('skyrim_autotest.runner.request', return_value=registry):
+            api_contract.discover(s)
+            for feature in ('gfxBatch', 'savePlugins', 'saveFiles'):
+                self.assertTrue(api_contract.supports(s.state, feature))
+            s.state['game']['birth'] += 1
+            with self.assertRaises(api_contract.Blocked):
+                api_contract.supports(s.state, 'saveFiles')
+            api_contract.discover(s)
+            registry['tools'].append(dict(registry['tools'][0], name='GFX'))
+            self.assertFalse(api_contract.gfx_batch(registry))
+            with self.assertRaises(api_contract.Blocked):
+                api_contract.discover(s)
+            s.state.pop('devbenchFeatures')
+            registry['tools'][2]['inputSchema']['properties']['requirePlugins']['const'] = False
+            api_contract.discover(s)
+            self.assertFalse(api_contract.supports(s.state, 'savePlugins'))
+            self.assertTrue(api_contract.supports(s.state, 'saveFiles'))
+            from skyrim_autotest.owned_saves import load_request
+            with self.assertRaisesRegex(ValueError, 'unchecked load'):
+                load_request(s.state, 'probe', fixture=True)
+            fields = registry['tools'][2]['inputSchema']['properties']
+            fields.pop('requirePlugins')
+            api_contract.discover(s)
+            with self.assertRaisesRegex(ValueError, 'unchecked load'):
+                load_request(s.state, 'probe', fixture=True)
+            fields.pop('checkPlugins')
+            api_contract.discover(s)
+            self.assertEqual(load_request(s.state, 'probe', fixture=True), {'action': 'load', 'name': 'probe'})
+            s.state['port'] = 3
+            with self.assertRaises(api_contract.Blocked):
+                api_contract.supports(s.state, 'gfxBatch')
+
     def test_devbench_release_gate_uses_owned_inspect_state_and_precedes_menu_checks(self):
         from unittest.mock import Mock, patch
         from skyrim_autotest.runner import Blocked, Session

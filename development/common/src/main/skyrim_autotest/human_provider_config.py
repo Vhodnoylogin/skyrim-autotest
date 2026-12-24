@@ -96,19 +96,6 @@ def read_catalog(call, expected_pid):
             "coherence": "sampled_bounded_provider_catalog_not_configuration_or_actor_generation"}
 
 
-def _pairs(pairs):
-    value = {}
-    for key, item in pairs:
-        if key in value:
-            raise BindingError("Actual stock configuration contains duplicate JSON object keys")
-        value[key] = item
-    return value
-
-
-def _nonfinite(value):
-    raise BindingError("Actual stock configuration contains a non-finite JSON value: " + value)
-
-
 def _local_form(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9A-Fa-f]{3,8}", value):
         raise BindingError("Actual stock base mapping requires a plugin-local hexadecimal FormID")
@@ -261,7 +248,10 @@ def inspect_config(raw, request, *, expected_pid, expected_sha256, maximum_fixtu
     if not isinstance(basis, str) or not basis or "\0" in basis:
         raise BindingError("Actual game-VFS configuration provenance basis unavailable")
     try:
-        parsed = json.loads(encoded.decode("utf-8-sig"), object_pairs_hook=_pairs, parse_constant=_nonfinite)
+        from .storage import json_checks
+        parsed = json.loads(encoded.decode("utf-8-sig"), **json_checks(
+            "Actual stock configuration contains duplicate JSON object keys",
+            "Actual stock configuration contains a non-finite JSON value: {}", BindingError))
     except (ValueError, UnicodeError) as error:
         if isinstance(error, BindingError):
             raise

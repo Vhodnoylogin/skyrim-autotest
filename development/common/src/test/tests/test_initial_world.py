@@ -123,6 +123,33 @@ class InitialWorldTests(unittest.TestCase):
         self.assertTrue(any(c.kwargs.get('transition', {}).get('completed')
                             for c in s.log.call_args_list if c.args == ('initial-world-completed',)))
 
+    def test_strict_fixture_checks_the_owned_folder_before_committing_an_intent(self):
+        for status in ('missing', 'unknown', 'clean'):
+            s = Session()
+            profile = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            fixture = fixture_at(profile)
+            s.state.update(fixture=fixture.copy(), testProfile=str(profile), configuration={},
+                           devbenchFeatures=dict(game=s.state['game'], port=1, savePlugins=True))
+            check = dict(status=status, missingCount=0, missingPlugins=[])
+            listing = dict(count=1, returned=1, truncated=False, dir=str(profile / 'saves'),
+                           saves=[dict(name='pinned', pluginCheck=check)])
+            s.tool.side_effect = [listing, dict(queued=True, name='pinned', action='load', pluginCheck=check)]
+            transition = Mock(record={'cursorBefore': 0, 'events': [event(1, 'preLoadGame'), event(2, 'postLoadGame')]})
+            transition.fixture_loaded.return_value = True
+            with self.subTest(status=status), patch.object(bootstrap, 'wait_gameplay_ready', return_value=(SCENE, MENUS)):
+                if status == 'clean':
+                    bootstrap.load_pinned_fixture(s, fixture, transition)
+                    self.assertTrue(s.state['initialFixtureLoadIntent']['acknowledged'])
+                    self.assertEqual(s.tool.call_count, 2)
+                    s.tool.assert_called_with('game', dict(action='load', name='pinned', requirePlugins=True))
+                else:
+                    with self.assertRaisesRegex(ValueError, status):
+                        bootstrap.load_pinned_fixture(s, fixture, transition)
+                    self.assertNotIn('initialFixtureLoadIntent', s.state)
+                    self.assertEqual(s.tool.call_count, 1)
+            self.assertEqual(s.tool.call_args_list[0].args, ('game', dict(action='list', filter='pinned',
+                                                                          limit=2, checkPlugins=True)))
+
     def test_changed_owned_save_blocks_the_load_before_the_durable_intent(self):
         for edition, probe in (('se', False), ('vr', False), ('vr', True)):
             with self.subTest(edition=edition, probe=probe), tempfile.TemporaryDirectory() as directory:

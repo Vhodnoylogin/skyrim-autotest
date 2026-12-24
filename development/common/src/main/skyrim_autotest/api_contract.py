@@ -297,27 +297,92 @@ def qualify_inventory_equipment(session, scenario):
         raise Blocked(f'DevBench inventory equipment {tool}: {evidence["outcome"]}{suffix}') from error_cause
 
 
-def validate_menu_shutdown_descriptor(descriptor):
-    """Require the official UI operations used by the fenced stock-menu adapter."""
+def qualify_action(session, phase, seconds, budget, provider, label, check):
+    """Run one planned capability probe within its original phase and call limits."""
+    from .platform import Backend
+    session.phase('qualify-' + phase, seconds)
+    backend = Backend(session, time.monotonic() + budget)
+    try:
+        check(backend)
+    except Exception as error:
+        session.log(provider + '-capability-refused', errorType=type(error).__name__, reason=str(error))
+        raise Blocked(f'{label} unavailable: {error}') from error
+
+
+def _properties(descriptor, name):
     tools = descriptor.get('tools') if isinstance(descriptor, dict) else None
     if not isinstance(tools, list):
-        raise ValueError('Official DevBench tool descriptors unavailable')
-    found = [row for row in tools if isinstance(row, dict) and row.get('name') == 'gfx']
-    schema = found[0].get('inputSchema') if len(found) == 1 else None
-    properties = schema.get('properties') if isinstance(schema, dict) else None
-    operation = properties.get('op') if isinstance(properties, dict) else None
-    choices = operation.get('enum') if isinstance(operation, dict) else None
-    if (not isinstance(choices, list) or not {'get', 'set', 'call'}.issubset(choices) or
-            any(properties.get(key, {}).get('type') != kind for key, kind in
-                (('menu', 'string'), ('path', 'string'), ('args', 'array')))):
+        return {}
+    found = [row for row in tools if isinstance(row, dict) and str(row.get('name')).casefold() == name]
+    schema = found[0].get('inputSchema') if len(found) == 1 and found[0]['name'] == name else None
+    properties = schema.get('properties') if isinstance(schema, dict) and schema.get('type', 'object') == 'object' else None
+    return {k: v if isinstance(v, dict) else {} for k, v in properties.items()} if isinstance(properties, dict) else {}
+
+
+def _choices(field, *items):
+    values = field.get('enum') if field else None
+    return (isinstance(values, list) and field.get('type', 'string') == 'string'
+            and all(item in values and field.get('const', item) == item for item in items))
+
+
+def gfx_batch(descriptor):
+    fields = _properties(descriptor, 'gfx')
+    return (_choices(fields.get('op'), 'get', 'batch') and fields.get('ops', {}).get('type') == 'array'
+            and all(fields.get(key, {}).get('type') == 'string' for key in ('menu', 'path')))
+
+
+def _accepts_true(field):
+    choices = field.get('enum', [True])
+    return (field.get('type') == 'boolean' and field.get('const', True) is True
+            and isinstance(choices, list) and any(v is True for v in choices))
+
+
+def discover(session, timeout=3):
+    """Read the listener registry even when the SE task queue is not running yet."""
+    from .runner import request
+    state = session.state
+    game, port = copy.deepcopy(state.get('game')), state['port']
+    descriptor = request(port, 'api/tools', timeout=timeout)
+    game_api, files = _properties(descriptor, 'game'), _properties(descriptor, 'files')
+    listing = (_choices(game_api.get('action'), 'list', 'load') and
+               all(game_api.get(k, {}).get('type') == t for k, t in
+                   (('name', 'string'), ('filter', 'string'), ('limit', 'integer'))))
+    plugin_fields = ('checkPlugins', 'requirePlugins')
+    plugins = False  # Legacy registry. A partial or incompatible pair must block loads.
+    if any(k in game_api for k in plugin_fields):
+        plugins = True if listing and all(_accepts_true(game_api.get(k, {})) for k in plugin_fields) else None
+    features = {
+        'game': game, 'port': port, 'gfxBatch': gfx_batch(descriptor),
+        'savePlugins': plugins,
+        'saveFiles': listing and _choices(files.get('action'), 'read') and _choices(files.get('root'), 'mygames')
+                     and _choices(files.get('encoding'), 'text') and files.get('path', {}).get('type') == 'string'}
+    if ((game, port) != (state.get('game'), state.get('port')) or
+            any(v is True and not features.get(k) for k, v in state.get('devbenchFeatures', {}).items())):
+        raise Blocked('DevBench endpoint changed or lost an admitted capability')
+    state['devbenchFeatures'] = features
+    return descriptor
+
+
+def supports(state, feature):
+    features = state.get('devbenchFeatures', {})
+    if features and (features.get('game') != state.get('game') or features.get('port') != state.get('port')):
+        raise Blocked('DevBench capabilities belong to a different game or listener')
+    return features.get(feature) is True
+
+
+def validate_menu_shutdown_descriptor(descriptor):
+    """Require the official UI operations used by the fenced stock-menu adapter."""
+    properties = _properties(descriptor, 'gfx')
+    if (not _choices(properties.get('op'), 'get', 'set', 'call') or any(
+            properties.get(key, {}).get('type') != kind for key, kind in
+            (('menu', 'string'), ('path', 'string'), ('args', 'array')))):
         raise ValueError('Official DevBench Scaleform get/set/call interface unavailable')
     return {'transport': 'devbench-gfx-main-menu/1', 'operations': ['snapshot', 'select-quit', 'confirm-quit']}
 
 
 def qualify_readiness(session):
     """Require explicit native menu metadata before any world-changing bootstrap."""
-    from .runner import request
-    descriptor = request(session.state['port'], 'api/tools', timeout=3)
+    descriptor = discover(session)
     shutdown_api = None
     config = session.state.get('configuration', {})
     if 'main-menu-v1' in (config.get('se_shutdown'), config.get('vr_shutdown')):
@@ -325,14 +390,8 @@ def qualify_readiness(session):
             shutdown_api = validate_menu_shutdown_descriptor(descriptor)
         except ValueError as error:
             raise Blocked(str(error)) from error
-    tools = descriptor.get('tools') if isinstance(descriptor, dict) else None
-    menus = [row for row in tools or [] if isinstance(row, dict) and row.get('name') == 'menu']
-    schema = menus[0].get('inputSchema', {}) if len(menus) == 1 else {}
-    if schema.get('properties', {}).get('includeFlags', {}).get('type') != 'boolean':
-        notices = [row for row in tools or [] if isinstance(row, dict) and row.get('name') == 'notice']
-        notice_schema = notices[0].get('inputSchema', {}) if len(notices) == 1 else {}
-        actions = notice_schema.get('properties', {}).get('action', {}).get('enum', [])
-        if 'list' not in actions:
+    if _properties(descriptor, 'menu').get('includeFlags', {}).get('type') != 'boolean':
+        if not _choices(_properties(descriptor, 'notice').get('action'), 'list'):
             raise Blocked('Official DevBench blocking-menu annotation interface unavailable')
         validate_menu_shutdown_descriptor(descriptor)
         session.state['readinessApi'] = {'nativeMenuFlags': False, 'contract': 'official-menu-blockedBy'}

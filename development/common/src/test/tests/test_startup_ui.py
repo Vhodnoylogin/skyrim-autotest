@@ -37,6 +37,60 @@ def request(port,path,**kwargs):
 
 
 class StartupUITests(unittest.TestCase):
+    def test_batched_quit_matches_the_individual_reads_and_replays_original_operations(self):
+        from skyrim_autotest.se_standard_shutdown import _menu_snapshot
+
+        s = Session()
+        entry = {'index': 9, 'text': '$QUIT', 'disabled': False}
+        s.data['entries'].append(dict(entry, position=1))
+        s.data['selected'] = entry
+        expected = startup_ui.snapshot(s)
+        for batch in (False, True):
+            rows = []
+            def call(name, args):
+                self.assertEqual(args['menu'], 'Main Menu')
+                if args['op'] == 'batch':
+                    self.assertEqual([op['op'] for op in args['ops']], ['get'] * 4)
+                    reply = {'ok': True, 'results': [s.tool(name, op) for op in args['ops']]}
+                else:
+                    reply = s.tool(name, args)
+                rows.append((len(rows) + 1, dict(kind='tool', tool=name, args=args, result=reply)))
+                return reply
+            self.assertEqual(startup_ui.snapshot_call(call, batch=batch), expected)
+            self.assertEqual(len(rows), 2 if batch else 5)
+            replay = _menu_snapshot(rows, 0, 6, expected, menu_state='Main', selected=True)
+            self.assertEqual(replay, (dict(entry, position=1), list(range(1, len(rows) + 1))))
+            if batch:
+                rows[-1][1]['args']['ops'][0]['op'] = 'set'
+                with self.assertRaises(ValueError):
+                    _menu_snapshot(rows, 0, 6, expected, menu_state='Main', selected=True)
+
+    def test_bad_batch_never_falls_back_or_writes(self):
+        for problem in ('partial', 'early failure', 'inconsistent', 'truncated', 'error', 'count', 'disabled'):
+            s = Session()
+            s.state['devbenchFeatures'] = {'game': s.state['game'], 'port': 99, 'gfxBatch': True}
+            original = s.tool
+            ops = []
+            def call(name, args, **kwargs):
+                ops.append(args['op'])
+                if args['op'] == 'get':
+                    return original(name, args)
+                self.assertEqual(args['op'], 'batch')
+                values = [original(name, op) for op in args['ops']]
+                frame = {'ok': True, 'results': values}
+                if problem == 'partial': values.pop()
+                if problem == 'early failure': frame['failedIndex'] = 1
+                if problem == 'inconsistent': values[-1]['value'] = 'MainConfirm'
+                if problem == 'truncated': values[1]['truncated'] = True
+                if problem == 'error': values[1]['error'] = 'not readable'
+                if problem == 'count': values[0]['value'] = True
+                if problem == 'disabled': values[1]['value'][0]['disabled'] = 0
+                return frame
+            s.tool = call
+            with self.subTest(problem=problem), self.assertRaises(ValueError):
+                startup_ui.snapshot(s)
+            self.assertEqual(ops, ['get', 'batch'])
+
     def test_new_game_uses_native_reads_one_select_one_confirm_then_actual_transition_gate(self):
         s=Session()
         with patch.object(runner,'request',side_effect=request),patch.object(runner.native,'alive',return_value=True),patch.object(bootstrap,'wait_new_game_transition')as wait:

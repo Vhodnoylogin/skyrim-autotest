@@ -10,22 +10,10 @@ from pathlib import Path
 MAX_BYTES = 2 * 1024 * 1024
 
 
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError('Duplicate JSON key: ' + key)
-        result[key] = value
-    return result
-
-
-def _constant(value):
-    raise ValueError('Non-JSON numeric constant: ' + value)
-
-
 def _parse(data):
+    from .storage import json_checks
     try:
-        return json.loads(data, object_pairs_hook=_unique, parse_constant=_constant)
+        return json.loads(data, **json_checks())
     except RecursionError:
         raise ValueError('JSON nesting exceeds the snapshot parser limit') from None
 
