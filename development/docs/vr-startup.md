@@ -1,0 +1,215 @@
+# Cold startup with the SteamVR synthetic device adapter
+
+For a cold Skyrim VR run, the executor admits SKSE after SteamVR has connected
+its automatic Room Setup scene. The executor observes SteamVR's calibration
+201 decision, `vrmonitor`'s dispatch request and the room process's scene
+connection. It checks those events against current process identities under
+the exact SteamVR runtime. The source derives from the general launch and
+custody portions of the retained VR qualification work. CLAW's fixture and
+mod-specific preparation remain with that case.
+
+In retained VR13b, SteamVR's later room launch displaced a Skyrim process that
+the executor had already started. The subsequent retained `20261122-134215-068e08`
+case used a room-first startup, reached the Realm of Lorkhan and restored its
+prepared environment. That case included a preconfigured in-game height
+fixture. Its records support the startup ordering and process custody route.
+The common executor build still needs qualification in a fresh authorized
+Polygon attempt, including real controller and world assertions.
+
+## Prepare the configuration
+
+Use `prepare-vr` to generate the SteamVR policy from the same OpenVR paths
+file used by the game configuration. The default is the Windows user
+registration. Supply the explicit path for a different installation.
+
+```powershell
+python C:/Tools/SkyrimAutotest/run.py prepare-vr --openvr-paths "$env:LOCALAPPDATA/openvr/openvrpaths.vrpath"
+```
+
+Copy the `vr_process_custody` field from the JSON output into your VR
+`config.json`. The default field is `{"mode":"current-steamvr-children-v1"}`.
+Use it in place of the older hash catalogue for ordinary runs. The command checks
+the registered runtime and log directory and leaves your files untouched.
+Before each VR run, Autotest records the current SteamVR image hashes and uses
+that snapshot for launch, child process admission and recovery. A completed
+SteamVR update between runs needs no configuration change. If the startup
+executable changes after preflight, Autotest refuses to launch it. Child
+processes must still match the admitted images and owned process lineage.
+
+For exact replay, use `prepare-vr --exact` to generate a policy that requires
+the same registered runtime path and image hashes in later runs. To review an
+update against an existing exact policy, select the installed SteamVR build ID:
+
+```powershell
+python C:/Tools/SkyrimAutotest/run.py prepare-vr --review-from C:/Tests/previous.json --expected-build 27305959 --openvr-paths "$env:LOCALAPPDATA/openvr/openvrpaths.vrpath"
+```
+
+Run the review with Skyrim, SKSE and SteamVR closed. Autotest matches
+Steam app 250820 and the requested build to the registered Steam library,
+checks the Windows Authenticode trust result and Valve signer of each
+changed image, and rechecks the files and process inventory before returning.
+The report lists the previous and replacement hashes and pins the manifest
+observed during review. Save it beside the old configuration, then copy its
+proposed custody field to the exact replay configuration. Exact replay
+preflight checks those hashes again and refuses subsequent executable changes.
+
+For full-cycle qualification, put the pinned upstream null-driver ZIP in
+`<autotest-runtime>/dependencies/driver-dedb8ab.zip` alongside the
+`driver-build` directory. The ZIP supplies SteamVR's stock driver
+resources. Use the `driver.archive` URL and `driver.archiveSha256` from
+[`dependencies.json`](../../dependencies.json), or an existing matching copy.
+Include the archive as a pinned input in the qualification order.
+`config-check --qualification` verifies the ZIP and the external adapter
+separately. A qualification with a missing or changed ZIP stops before setup.
+
+The file adapter seeds a standing pose through the owned frame protocol.
+Setup snapshots the frame, acknowledgement and both publication temporary
+files for restoration. The stock `devkit` backend seeds poses through the
+legacy Devkit `Actions` folder. The `configured` event records the selected
+backend, installed driver hash and initial pose source.
+
+## Interpret the evidence
+
+The startup checks use the original phase deadline and fresh complete log
+records. A same-process Room Setup reconnect may settle under that deadline.
+The executor records one durable SKSE dispatch intent, verifies the boot,
+instance and copied profile against fresh Bridge replies, and samples the
+room again before sending the guarded request. New VR launches and restarts
+require a Bridge that advertises the same guarded targets and retained
+[operation evidence as SE](se-session-lifecycle.md#confirmed-process-and-owned-save-mapping).
+`prelaunchTarget` identifies the verified MO2 process and Bridge context for
+the reserved operation. When a check prevents dispatch, the outcome is
+`not-sent`. For a lost reply, the executor reads
+back the original operation using its reserved caller and operation IDs.
+An unavailable or ambiguous receipt remains unknown. The ledger retains the exact process and log evidence for this
+decision. `run-review.json` summarizes whether room proof was recorded, the
+SKSE request disposition, and whether gameplay readiness was later recorded.
+
+After the initial VR dispatch, the executor requires the Bridge's retained
+launch key and handle-backed SKSE loader receipt. The same Bridge boot, MO2
+process and profile must still own the record. The reported Skyrim VR child
+must have been born during the retained loader's lifetime and agree with a
+fresh native process inventory. A reconciled operation still needs that exact
+live child or an exact already-closed child during recovery. An unresolved dispatch without an exact
+loader receipt defers shutdown and restoration, even if Skyrim is absent from
+the process list. Use the original attempt and its retained evidence when
+reviewing this state. The executor does not repeat the launch request.
+
+`processStartup` in the run review records the loader binding separately from
+DevBench attachment. The latter requires two advancing game-frame samples
+from one endpoint and one fresh runtime-file generation tied to the exact
+owned game. The common bootstrap verifies gameplay readiness afterwards.
+The retained `20261122-134215-068e08` evidence contains this Bridge contract
+from version 2.3.7.
+
+An in-scenario restart uses the same retained loader and DevBench checks. It
+consumes a declared restart slot and checks the immediately preceding game and
+loader against the same MO2 boot, instance and profile. The executor reads
+their closed Bridge record and confirms an idle game process inventory before
+dispatching SKSE once. `processRestarts` records each restart separately from
+the initial launch. A verified save load and world readiness are still required
+before scenario actions resume. Historical VR restart archives verify that the
+process was replaced and the test environment restored. They predate the full
+retained-handle proof, so the updated restart needs live qualification.
+
+This admission currently covers the automatic calibration201 scene route.
+Other calibration routes need their own positive evidence. The source makes no
+chaperone or physical room calibration changes. It still checks the loaded
+world in the common bootstrap. During teardown it uses the original exact
+runtime custody, the controlled room and monitor close sequence, and verified
+quiescence before restoring tracked files. Ambiguous close outcomes preserve
+the recovery boundary. Recover private historical attempts through their
+frozen executor and configuration.
+
+If a verified helper vanishes before its planned ownership is recorded, the
+executor checks a fresh process inventory and repeats the identity lookup
+under the original deadline. Confirmed absence discards the pending plan and
+starts custody discovery again. The journal records the absence separately
+from exit evidence. A reused PID or a process already under custody still
+requires its original identity and exit proof.
+
+## Installed hardware route
+
+An owned hardware test uses the installed SteamVR driver and the existing
+SteamVR configuration. Set `vr_hardware` alongside `vr_process_custody` in
+the frozen VR runner config. Set `driver` to the provider directory name
+for that stand. Pin the lowercase SHA-256 of the three installed files.
+
+| Field | File |
+| --- | --- |
+| `driverSha256` | `SteamVR/drivers/<driver>/bin/win64/driver_<driver>.dll` |
+| `runtimeApiSha256` | `SteamVR/bin/win64/openvr_api.dll` |
+| `openvrApiSha256` | `SkyrimVR/openvr_api.dll` |
+
+`config-check --scenario`, standalone preflight, and Polygon's ordinary
+worker use the same configuration. Use a normal `steps` scenario, an
+explicit `startMode: "new-game"` or a pinned save, and a typed world read.
+Use the existing virtual full-cycle fixture for the legacy qualification.
+The `file`, `devkit`, and `none` routes retain their existing meanings.
+
+Start with SteamVR closed. Room calibration must already be set up. The
+executor waits for owned SteamVR producers, the mapped driver, an idle
+scene, a connected HMD and calibrated Chaperone before one registered SKSE
+launch. Skyrim must load the pinned OpenVR API, and SteamVR must report
+the exact owned Skyrim process as the scene. This route leaves installed
+driver and routing files in place during preparation, saves the SteamVR
+settings preimage for recovery, and blocks synthetic tracked-set commands.
+An in-game calibration prompt may still require a separate assisted session.
+
+The report distinguishes driver and game OpenVR admission from physical
+control evidence. The driver mapping and connected HMD are separate reads.
+Physical controller qualification additionally requires device correlation
+and an actual input effect in the same owned world. At shutdown, a foreign
+scene prevents quitting SteamVR. The executor retains any definite
+pre-close refusal and can recheck it under normal recovery.
+
+Background observations use the [pinned OpenVR 1.26.7 definitions](https://github.com/ValveSoftware/openvr/tree/v1.26.7/headers).
+
+## Owner-operated pickup evidence
+
+The [hardware pickup example](../src/main/skyrim_autotest/examples/vr-hardware-owner-pickup.scenario.json)
+places one disposable Firewood reference and lets the operator pick it up.
+The hardware route must use one SteamVR driver that supplies the headset and
+both controllers. Add `vr_hardware_pickup` to the runner configuration with
+`devbenchSha256` and `observerSha256` for the mapped DevBench and Skyrim World
+Observer DLLs. Use the optional driver-parent capability in the
+[DevBench 1.39.0 overlay](devbench-139.md).
+
+Use an existing supported logical Vive Activate or Teleport Or Activate
+mapping and disable immediate grab in the test profile. Prepare the fixture
+with normal scenario actions. Once the executor confirms the exact selected
+reference and signals that it is armed, perform one ordinary press, hold it
+until the release cue, then let go. The action window is bounded. Follow the
+worker's output during the run.
+
+The result requires stable headset and controller parent membership from
+DevBench, the matching loaded driver in the owned server, its exact Skyrim
+scene, neutral/press/release samples, and complete engine input records for
+the loaded mapping. The executor independently checks the same reference
+was retired and the player's inventory gained one item. Leaving the 3D
+streaming range alone cannot satisfy the effect. The report keeps this
+result separate from exit and recovery. A controller model name and rendered
+headset pixels require separate evidence.
+
+### Reuse an in-game calibration for the virtual player
+
+For a disposable virtual VR session whose source profile lacks both calibration
+keys, you can explicitly supply a copy of a previously calibrated virtual
+profile's SkyrimPrefs.ini. Keep this input outside the installation and runtime.
+Compute its SHA-256 with PowerShell `Get-FileHash` and use lowercase hex.
+
+```json
+{
+  "vr_virtual_calibration": {
+    "source": "C:/Autotest/fixtures/virtual/SkyrimPrefs.ini",
+    "sha256": "<64 lowercase hexadecimal characters>"
+  }
+}
+```
+
+The executor reads only the completed flag and character height offset from
+the donor's VR section. It checks the digest again before writing the disposable
+copy. Existing calibration keys, ambiguous settings, hardware and reusable
+profiles are refused. Leave this option out when testing the first-run dialog.
+The recorded preparation is distinct from observing successful gameplay and
+does not calibrate SteamVR, the room or a physical headset.

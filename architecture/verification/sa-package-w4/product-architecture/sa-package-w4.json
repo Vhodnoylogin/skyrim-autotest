@@ -1,0 +1,285 @@
+{
+  "version": 2,
+  "product": "skyrim-autotest",
+  "parameters": {
+    "regular": "Nat",
+    "clean": "Nat",
+    "supported": "Nat",
+    "result": "Nat"
+  },
+  "inputParameters": [
+    "regular",
+    "clean",
+    "supported"
+  ],
+  "lean": {
+    "version": "4.29.1",
+    "proofIdentifiers": [
+      "Bool.noConfusion",
+      "Bool.eq_false_or_eq_true",
+      "Bool.and",
+      "Nat.beq",
+      "cond",
+      "Eq.symm",
+      "Eq.trans",
+      "And.left",
+      "And.right",
+      "True.intro",
+      "rfl",
+      "congrArg",
+      "Or.elim",
+      "Or.symm",
+      "regular",
+      "clean",
+      "supported"
+    ],
+    "allowedAxioms": []
+  },
+  "witness": {
+    "regular": "1",
+    "clean": "1",
+    "supported": "1",
+    "result": "1"
+  },
+  "nodes": [
+    {
+      "id": "skyrim-autotest",
+      "kind": "product",
+      "title": "Skyrim Autotest"
+    },
+    {
+      "id": "sa-package-membership",
+      "kind": "requirement",
+      "title": "Exact inclusion of package members",
+      "entry": "sa-package-membership"
+    },
+    {
+      "id": "sa-package-design",
+      "kind": "architecture",
+      "title": "Per-invocation package snapshot"
+    },
+    {
+      "id": "sa-package-reader",
+      "kind": "module",
+      "title": "Collect immutable package bytes"
+    },
+    {
+      "id": "sa-member-contract",
+      "kind": "module-contract",
+      "title": "Admit only regular supported files outside cache directories"
+    },
+    {
+      "id": "sa-member-filter",
+      "kind": "function",
+      "title": "Decide membership",
+      "locator": {
+        "path": "tools/build_distribution.py",
+        "symbol": "package_member"
+      }
+    },
+    {
+      "id": "sa-files",
+      "kind": "function",
+      "title": "Filter the package traversal",
+      "locator": {
+        "path": "tools/build_distribution.py",
+        "symbol": "package_files"
+      }
+    },
+    {
+      "id": "sa-build",
+      "kind": "function",
+      "title": "Reuse the captured package map",
+      "locator": {
+        "path": "tools/build_distribution.py",
+        "symbol": "main"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source_id": "skyrim-autotest",
+      "relation": "declares",
+      "target_id": "sa-package-membership"
+    },
+    {
+      "source_id": "skyrim-autotest",
+      "relation": "designed-as",
+      "target_id": "sa-package-design"
+    },
+    {
+      "source_id": "sa-package-membership",
+      "relation": "allocates",
+      "target_id": "sa-package-design"
+    },
+    {
+      "source_id": "sa-package-design",
+      "relation": "decomposes-into",
+      "target_id": "sa-package-reader"
+    },
+    {
+      "source_id": "sa-package-reader",
+      "relation": "exposes-contract",
+      "target_id": "sa-member-contract"
+    },
+    {
+      "source_id": "sa-package-reader",
+      "relation": "addresses",
+      "target_id": "sa-package-membership"
+    },
+    {
+      "source_id": "sa-member-contract",
+      "relation": "addresses",
+      "target_id": "sa-package-membership"
+    },
+    {
+      "source_id": "sa-build",
+      "relation": "calls",
+      "target_id": "sa-files"
+    },
+    {
+      "source_id": "sa-files",
+      "relation": "calls",
+      "target_id": "sa-member-filter"
+    },
+    {
+      "source_id": "sa-package-reader",
+      "relation": "contains-function",
+      "target_id": "sa-member-filter"
+    },
+    {
+      "source_id": "sa-member-filter",
+      "relation": "implements-contract",
+      "target_id": "sa-member-contract"
+    },
+    {
+      "source_id": "sa-member-filter",
+      "relation": "addresses",
+      "target_id": "sa-package-membership"
+    },
+    {
+      "source_id": "sa-package-reader",
+      "relation": "contains-function",
+      "target_id": "sa-files"
+    },
+    {
+      "source_id": "sa-files",
+      "relation": "implements-contract",
+      "target_id": "sa-member-contract"
+    },
+    {
+      "source_id": "sa-files",
+      "relation": "addresses",
+      "target_id": "sa-package-membership"
+    },
+    {
+      "source_id": "sa-package-reader",
+      "relation": "contains-function",
+      "target_id": "sa-build"
+    },
+    {
+      "source_id": "sa-build",
+      "relation": "implements-contract",
+      "target_id": "sa-member-contract"
+    },
+    {
+      "source_id": "sa-build",
+      "relation": "addresses",
+      "target_id": "sa-package-membership"
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "admit",
+      "scope": "component",
+      "claim": "Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.true \u2192 1 = result",
+      "rationale": "Component obligation for the admit branch. Check the actual flags, return and forwarding separately."
+    },
+    {
+      "id": "exclude",
+      "scope": "component",
+      "claim": "Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.false \u2192 0 = result",
+      "rationale": "Component obligation for the exclude branch. Check the actual flags, return and forwarding separately."
+    }
+  ],
+  "judgments": [
+    {
+      "id": "sa-filter-law",
+      "node": "sa-member-filter",
+      "claim": "(Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.true \u2192 result = 1) \u2227 (Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.false \u2192 result = 0)",
+      "premises": [
+        "admit",
+        "exclude"
+      ]
+    },
+    {
+      "id": "sa-files-law",
+      "node": "sa-files",
+      "claim": "(Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.false \u2192 result = 0) \u2227 (Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.true \u2192 result = 1)",
+      "premises": [
+        "sa-filter-law"
+      ]
+    },
+    {
+      "id": "sa-build-law",
+      "node": "sa-build",
+      "claim": "(Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.true \u2192 result = 1) \u2227 (Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.false \u2192 result = 0)",
+      "premises": [
+        "sa-files-law"
+      ]
+    },
+    {
+      "id": "sa-contract-law",
+      "node": "sa-member-contract",
+      "claim": "\u2200 flag : Bool, Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = flag \u2192 result = cond flag 1 0",
+      "premises": [
+        "sa-build-law"
+      ]
+    },
+    {
+      "id": "sa-membership-law",
+      "node": "sa-package-membership",
+      "claim": "result = cond (Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1))) 1 0",
+      "premises": [
+        "sa-contract-law"
+      ],
+      "obligation": "sa-package-check",
+      "domain": {
+        "admissible": "True",
+        "classes": [
+          {
+            "id": "deny",
+            "condition": "Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.false",
+            "outcome": "result = 0",
+            "witness": {
+              "regular": "1",
+              "clean": "0",
+              "supported": "1"
+            }
+          },
+          {
+            "id": "allow",
+            "condition": "Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1)) = Bool.true",
+            "outcome": "result = 1",
+            "witness": {
+              "regular": "1",
+              "clean": "1",
+              "supported": "1"
+            }
+          }
+        ]
+      },
+      "control": {
+        "class": "deny",
+        "drop": "sa-contract-law",
+        "witness": {
+          "regular": "1",
+          "clean": "0",
+          "supported": "1",
+          "result": "1"
+        },
+        "rationale": "Without the membership contract a regular supported cache entry can enter the snapshot."
+      }
+    }
+  ]
+}

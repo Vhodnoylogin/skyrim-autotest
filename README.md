@@ -1,16 +1,21 @@
 # Skyrim Autotest
 
-[Dashboard](docs/launch-dashboard.md) is a local FIFO board for SE and VR.
+From a checkout use `python run.py --help` or `skyrim-autotest.cmd --help`.
+The module commands below assume an installed package or a portable extraction.
+For a checkout use `python run.py` in place of `python -m skyrim_autotest`.
+See [source paths and offline checks](development/docs/source-tree.md).
+
+[Dashboard](development/docs/launch-dashboard.md) is a local FIFO board for SE and VR.
 It reports who is waiting, the build, edition and readiness. Only the executor
 starts the game. Emergency reset requires direct owner instruction.
-For an existing qualification stand use the [bundled Polygon operator](docs/operator-series.md)
+For an existing qualification stand use the [bundled Polygon operator](development/docs/operator-series.md)
 with its existing root. Never create a second queue for the same stand.
 
 Choose Skyrim SE, Skyrim VR, or either game with supervised owner interaction.
 The three roles share the same executor and have separately installable
-resources. [Component layout and installation](docs/release-components.md)
+resources. [Component layout and installation](development/docs/release-components.md)
 
-[Run Skyrim Autotest on your own PC](docs/standalone.md) for the local setup
+[Run Skyrim Autotest on your own PC](development/docs/standalone.md) for the local setup
 and commands for operators and models. Both game editions include player input,
 scene control through DevBench, game observations, an automated game lifecycle
 and a model-neutral scenario interface. The optional semi-test component adds
@@ -18,44 +23,44 @@ human interaction to the edition you install.
 
 The unreleased **0.4.0.dev0** source candidate reconciles the privately retained
 runtime with this repository, preserving the agent guide, examples and existing
-source tests. Read [compatibility and qualification limits](docs/runtime-source-reconciliation.md)
+source tests. Read [compatibility and qualification limits](development/docs/runtime-source-reconciliation.md)
 before selecting its provider/startup contracts. It is not a newly qualified VR
 platform. Earlier version entries below describe their historical scoped builds.
-The [combined DevBench SE recipe](docs/devbench-136-se-combined.md) prepares the
+The [combined DevBench SE recipe](development/docs/devbench-136-se-combined.md) prepares the
 common native provider for inventory, persistent NPC fixtures and hit evidence.
 New SE and VR sessions require DevBench 1.39.0 or later. Use the
-[DevBench 1.39 candidate recipe](docs/devbench-139.md) to prepare the matching
+[DevBench 1.39 candidate recipe](development/docs/devbench-139.md) to prepare the matching
 provider. Pin the actual DLL and verify the capabilities in your scenario.
-The [cold VR startup recipe](docs/vr-startup.md) describes the owned SteamVR
+The [cold VR startup recipe](development/docs/vr-startup.md) describes the owned SteamVR
 Room Setup admission, per-run image checks and recovery.
-The [per-run review](docs/run-review.md) records executor behavior and highlights
+The [per-run review](development/docs/run-review.md) records executor behavior and highlights
 possible improvements from launch, tool and cleanup observations.
 
 Version0.3.10 uses a separately pinned DevBench native startup-menu interface for
 the explicit SE New Game policy. It reads/selects/confirms the actual movie before
 Papyrus VM initialization; the0.3.9 main-menu Papyrus read timed out in qualification.
 Real native New Game and world readiness remain mandatory. Provider and executor
-source tests do not establish live acceptance; see [session lifecycle](docs/se-session-lifecycle.md).
+source tests do not establish live acceptance; see [session lifecycle](development/docs/se-session-lifecycle.md).
 
 Version0.3.9 on this branch adds bounded read-only settlement of an
 exiting owned process's stale inventory row, preserves the original guardian
 recovery cause, and offers explicit SE New Game UI startup before an unchanged
 cell-based subject. These changes need their own live qualification. Read
-[session lifecycle and qualification](docs/se-session-lifecycle.md).
+[session lifecycle and qualification](development/docs/se-session-lifecycle.md).
 
 The branch also contains the unqualified 0.3.8
-[semantic preset/link adapter](docs/morph-presets.md). The native-tested SE
-baseline remains the exact 0.3.7 configuration in [SE setup](docs/se-qualified.md).
+[semantic preset/link adapter](development/docs/morph-presets.md). The native-tested SE
+baseline remains the exact 0.3.7 configuration in [SE setup](development/docs/se-qualified.md).
 
 Version0.3.7 prepares background activity only in the copied SE profile and waits
 for native dataLoaded/Main Menu events before probing SKSE tasks. World readiness
 and action assertions remain separate mandatory stages. Its exact SE configuration
 completed the21-step native smoke on2026-10-26; this includes a separately staged
-DevBench `alwaysActive:true` configuration. Read [qualified SE setup](docs/se-qualified.md)
+DevBench `alwaysActive:true` configuration. Read [qualified SE setup](development/docs/se-qualified.md)
 for the tested build, repeatable setup and limits; the generated template alone
 does not supply this configuration.
 
-Version0.3.6 includes the exact [modern DevBench acquisition/build recipe](docs/devbench-modern-se.md)
+Version0.3.6 includes the exact [modern DevBench acquisition/build recipe](development/docs/devbench-modern-se.md)
 for the SkyrimSE1.7.104 candidate and records its separate SDK configuration.
 The provider passed offline compilation/tests and the later bounded SE smoke
 described above; it is not bundled in the agent kit. Existing safety guards
@@ -65,42 +70,42 @@ Version0.3.5 refuses owned-process shutdown when an unowned or unidentified game
 is present, before stopping the shared VR runtime. It rechecks between shutdown
 groups and releases only its own input first. The0.3.4 live attempt did not reach
 DevBench readiness; no gameplay/data qualification is claimed. See
-[validation and retained limits](docs/validation.md).
+[validation and retained limits](development/docs/validation.md).
 
 Version0.3.4 adds an explicit pinned Root Builder5.1.1 copy-mode lifecycle for
 cold-owned VR launches. It validates the source SKSEVR bundle before deployment,
 checks the actual deployed bundle and preserves Root-source/overwrite/cache
-changes during restoration. See [Root Builder contract](docs/root-builder.md).
+changes during restoration. See [Root Builder contract](development/docs/root-builder.md).
 Typed assertions also validate actual returned JSON primitives and arrays.
 Source tests do not establish live qualification of this new launch path.
 
 Version0.3.3 adds the optional owned-session `native14` read: exact endpoint and
 declared loaded-module checks, bounded fresh native samples, explicit load/body
-transition comparisons and transactional evidence tags. See [live-read contract](docs/native14-live.md).
+transition comparisons and transactional evidence tags. See [live-read contract](development/docs/native14-live.md).
 It does not attach to another runner or qualify a new platform without a game run.
 
-Version0.3.2 adds [read-only native14 result validation](docs/native14.md), exact
+Version0.3.2 adds [read-only native14 result validation](development/docs/native14.md), exact
 uint64/IEEE preservation, mask-aware measurements and bounded haptic-request
 history checks. `validate-native14` checks an already collected file without a
 game/configuration; its success is not live platform or mod-test acceptance.
 
 Version0.3.1 adds a separate **Skyrim SE** launch path, a reproducible narrow
-DevBench1.32 compatibility build, and a vendor-neutral [AI-agent kit](agent-kit/START-HERE.md).
+DevBench1.32 compatibility build, and a vendor-neutral [AI-agent kit](development/src/main/agent-kit/START-HERE.md).
 `review-plan` critiques declared behavior coverage and priority without claiming
-whole-mod or executed coverage. See [current toolchain and qualification limits](docs/toolchain-refresh.md).
+whole-mod or executed coverage. See [current toolchain and qualification limits](development/docs/toolchain-refresh.md).
 
 Planning includes selected tool-preparation time in the recommendation budget;
 a plan with no selected subject behavior is explicitly incomplete.
 
-This version also includes the previously prepared [generic disposable NPC photography candidate](docs/photography.md):
+This version also includes the previously prepared [generic disposable NPC photography candidate](development/docs/photography.md):
 tagged actors, keyed morph readback, owned VR camera framing, original PNG custody,
 paired metadata, complete shot index/contact sheet and restoration. Its native
 readback builds offline; actual render/provider qualification is still required.
 
-The [SE locomotion observer](docs/se-locomotion.md) supplies raw player movement,
+The [SE locomotion observer](development/docs/se-locomotion.md) supplies raw player movement,
 swimming, position and pause samples through the read-only DevBench extension
 ABI. It supports the exact flat 1.7.104.0 runtime and needs in-game qualification.
-The [SE gameplay aim candidate](docs/platform.md#aiming-the-se-gameplay-camera)
+The [SE gameplay aim candidate](development/docs/platform.md#aiming-the-se-gameplay-camera)
 uses ordinary relative input, independent camera measurements and exact
 crosshair identities for an off-axis pickup.
 Do not treat these source capabilities as a ready photography platform.
@@ -110,21 +115,21 @@ isolated MO2 profile, synthetic HMD/controller input for VR, result assertions a
 independent recovery process. No project journal, AI client, shell toolkit, or
 Python third-party package is needed at runtime.
 
-For headset-assisted chat sessions, the optional [voice delivery companion](docs/assisted-voice.md)
+For headset-assisted chat sessions, the optional [voice delivery companion](development/docs/assisted-voice.md)
 provides whole-utterance audio capture and a buffered private ASR inbox with
 separate receipt, host delivery, first reply and completion records. Version0.2.0
-keeps the legacy inbox explicit; see [voice v2 setup and qualification](docs/voice-v2.md).
+keeps the legacy inbox explicit; see [voice v2 setup and qualification](development/docs/voice-v2.md).
 The AI host must wake the operator chat; microphone health alone does not provide
 continuous responses. This companion does not change automatic game execution.
 
-Version0.2.2 provides [operator-owned voice setup and polling](docs/voice-operator.md):
+Version0.2.2 provides [operator-owned voice setup and polling](development/docs/voice-operator.md):
 Polygon uses the channel directly without an intermediary chat or per-phrase app
 messages. Healthy existing listeners/cursors are preserved; new listener controls
 open a bounded dialog after the owner's typed game-start statement. Fresh live
 qualification of this new setup remains pending.
 
 The independently extracted build passed a complete physical-input/world/physics
-scenario and restoration verification on 2026-10-04. See [validation](docs/validation.md)
+scenario and restoration verification on 2026-10-04. See [validation](development/docs/validation.md)
 for the exact build, measured scope, retained failures and prototype limits.
 
 The automation adapter is maintained here as our own backend. Devkit's author
@@ -132,14 +137,14 @@ has explained that a full automation API is outside that project's planned scope
 we do not assume this adapter will disappear after upstream changes. It remains
 a versioned file protocol with exclusive owner tokens, monotonic leases and
 driver component acknowledgements. Protocol v2 has native harness coverage;
-its separate live-game qualification is still pending. See [ownership and credits](docs/ownership.md).
+its separate live-game qualification is still pending. See [ownership and credits](development/docs/ownership.md).
 
 This is an external developer tool, not an SKSE mod. Skyrim World Observer is an
 optional in-game data provider; install/stage it separately when a scenario uses
 its `inspect` kind. DevBench provides the in-game tool transport. Devkit's AHK
 frontend is optional and is not a serial prerequisite for this executor.
 For NIF/TRI geometry and morph evidence, use the separately installed
-[Morphbench companion](skyrim_autotest/examples/morphbench/README.md).
+[Morphbench companion](development/src/main/skyrim_autotest/examples/morphbench/README.md).
 
 ## Install and first configuration
 
@@ -153,9 +158,9 @@ python -m skyrim_autotest init --directory C:/TestBench/config
 For the flat game use `init --edition se --directory C:/TestBench/se`; the
 default is `--edition vr`. Separate game targets need separate MO2/config/runtime
 directories and Bridge ports. SE skips OpenVR acquisition/configuration and the
-emulator. Follow [the standalone setup](docs/standalone.md)
+emulator. Follow [the standalone setup](development/docs/standalone.md)
 to prepare a current SE or VR configuration. For the frozen 0.3.7 build and
-its 21-step smoke, see the [historical SE setup](docs/se-qualified.md).
+its 21-step smoke, see the [historical SE setup](development/docs/se-qualified.md).
 
 Alternatively extract the portable ZIP and run its `run.py` by absolute path,
 from any working directory. A Python interpreter must be installed; third-party
@@ -166,15 +171,15 @@ python C:/Tools/skyrim-autotest/run.py init --directory C:/TestBench/config
 ```
 
 Edit the external `config.json` with your own installation paths. See
-[configuration](docs/configuration.md), [scenario contract](docs/scenarios.md),
-[dependency acquisition](dependencies.json) and the [AI-agent guide](AGENTS.md).
+[configuration](development/docs/configuration.md), [scenario contract](development/docs/scenarios.md),
+[dependency acquisition](dependencies.json) and the [operation notes](development/docs/operation-notes.md).
 The generated physical-probe examples deliberately contain replacement fixture
 names/hashes and cannot run until an authorized save pair is supplied. Calculate
 SHA-256 of each `.ess` and `.skse` using your file tools, put their common stem and
 hashes in the scenario, and point `fixture_dir` to their external directory.
 
 The following physical-input installation applies to **VR**; SE uses the separate
-path in [executor qualification](docs/executor-qualification.md).
+path in [executor qualification](development/docs/executor-qualification.md).
 
 Install licensed Skyrim VR 1.4.15, SKSEVR 2.0.12, MO2, Root Builder and DevBench.
 Install MO2 API Bridge and register the SKSE loader in MO2 with the executable
@@ -201,7 +206,7 @@ Downloads are checked by digest; no mutable-main source is used for the driver.
 
 The optional candidate `reuse_test_profile` lifecycle keeps an already-open idle
 MO2 and reuses a cached isolated profile within and between compatible series.
-See [configuration](docs/configuration.md) for prerequisites, non-game validation
+See [configuration](development/docs/configuration.md) for prerequisites, non-game validation
 status and recovery limits. It is disabled by default pending live qualification.
 
 ## Session ownership and recovery
@@ -240,7 +245,7 @@ may overwrite before testing it. Do not install/edit mods concurrently with a ru
 ## Scenarios and orders
 
 Polygon's semantic subject interface can use the executor-local
-[platform backend](docs/platform.md). Its mapping is a candidate, requiring
+[platform backend](development/docs/platform.md). Its mapping is a candidate, requiring
 operator-reviewed live qualification; no mod order selects provider versions.
 
 Generic scenarios use DevBench tools with explicit returned-state assertions.
@@ -266,7 +271,7 @@ unknown modals fail. Both the hand and mobility probes can run optional
 reference with `{"$state":"probeObject"}` until a world transition invalidates
 it. The mobility probe disposes of its grip fixture first.
 
-Use the [executor qualification scenarios](docs/executor-qualification.md) for
+Use the [executor qualification scenarios](development/docs/executor-qualification.md) for
 candidate end-to-end SE and VR checks with the standalone example extension.
 Their `review-draft` command checks prepared order pins and the persisted MO2
 selection before dispatch and shows any separately recorded admission status.
@@ -313,25 +318,25 @@ is required.
 
 ## Dashboard
 
-[Use the local SE and VR launch board](docs/launch-dashboard.md).
+[Use the local SE and VR launch board](development/docs/launch-dashboard.md).
 
 ## Build and checks
 
 ```powershell
-python -m unittest discover -s tests -p "test_*.py" -q
-python tools/build_distribution.py --output C:/TestBench/distribution
+python -B development/tools/run_tests.py
+python development/tools/build_distribution.py --output C:/TestBench/distribution
 ```
 
 The stdlib builder emits a portable ZIP, installable wheel and SHA-256 manifest
 outside the checkout. Fresh extraction and wheel installation checks are in
-[validation](docs/validation.md). Source contains no third-party binaries,
+[validation](development/docs/validation.md). Source contains no third-party binaries,
 programs, archives, source headers, saves or tokens. `dependencies.json` records
 how to reacquire dependencies and honestly leaves unknown hashes unset.
 
 The portable source also includes our native fixture integration and its
 external-build recipes; the wheel provides the runtime clients and docs.
-See [runtime fixtures](docs/runtime-fixtures.md) and
-[effective subject state](docs/subject-state-provider.md) for the new opt-in
+See [runtime fixtures](development/docs/runtime-fixtures.md) and
+[effective subject state](development/docs/subject-state-provider.md) for the new opt-in
 candidates and required live qualification. Structural support for a scenario
 is not evidence that its gameplay assertions passed.
 

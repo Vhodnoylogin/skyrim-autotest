@@ -16,6 +16,7 @@ dependencies = []
 skyrim-autotest = "skyrim_autotest.cli:main"
 
 [tool.setuptools]
+package-dir = {"" = "development/src/main"}
 packages = ["skyrim_autotest"]
 
 [tool.setuptools.package-data]

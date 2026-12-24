@@ -8,8 +8,10 @@
 *.toml text eol=lf
 *.cmd text eol=crlf
 LICENSE text eol=lf
-native/examples/*.psc text eol=lf
-tools/native/*.lua text eol=lf
-tools/native/*.lock text eol=lf
-integrations/*.js text eol=lf
-agent-kit/*.txt text eol=lf
+development/src/main/native/examples/*.psc text eol=lf
+development/tools/native/*.lua text eol=lf
+development/tools/native/*.lock text eol=lf
+development/src/main/integrations/*.js text eol=lf
+development/src/main/agent-kit/*.txt text eol=lf
+# Preserve the original bytes of historical proof inputs and measurements.
+architecture/verification/sa-package-w4/*/* -text whitespace=cr-at-eol

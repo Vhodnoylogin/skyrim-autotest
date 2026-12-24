@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "requirement": "sa-package-membership",
+  "obligation": "sa-package-check",
+  "observable": "Exact integer code for inclusion of a regular file outside __pycache__ with a supported suffix. Each affirmative flag is one.",
+  "assumptions": "(declare-const regular Int)\n(assert (>= regular 0))\n(declare-const clean Int)\n(assert (>= clean 0))\n(declare-const supported Int)\n(assert (>= supported 0))\n(declare-const result Int)\n(assert (>= result 0))",
+  "approved": "(= result (ite (and (= regular 1) (= clean 1) (= supported 1)) 1 0))",
+  "witness": "(and (= regular 1) (= clean 1) (= supported 1) (= result 1))"
+}

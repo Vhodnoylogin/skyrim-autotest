@@ -1,0 +1,24 @@
+"""Discover the executor and operator suites in separate Python processes."""
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+
+def main():
+    tools = Path(__file__).resolve().parent
+    sys.path.insert(0, str(tools))
+    from source_layout import CHECKOUT, DEV, MAIN, TEST
+    suites = {'executor': TEST / 'tests',
+              'polygon': TEST / 'polygon' if CHECKOUT else tools / 'polygon'}
+    if len(sys.argv) == 1:
+        codes = [subprocess.call([sys.executable, '-I', '-B', __file__, name]) for name in suites]
+        return int(any(codes))
+    directory = suites[sys.argv[1]]
+    sys.path[:0] = [str(MAIN), str(DEV), str(TEST), str(tools / 'polygon')]
+    suite = unittest.defaultTestLoader.discover(str(directory))
+    return int(not unittest.TextTestRunner(verbosity=0).run(suite).wasSuccessful())
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

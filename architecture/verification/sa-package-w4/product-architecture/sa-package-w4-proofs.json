@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "admission": "\u27e8fun h => rfl, fun h => Bool.noConfusion h\u27e9",
+  "derivations": {
+    "sa-filter-law": "fun yes no => \u27e8fun h => Eq.symm (yes h), fun h => Eq.symm (no h)\u27e9",
+    "sa-files-law": "fun h => \u27e8And.right h, And.left h\u27e9",
+    "sa-build-law": "fun h => \u27e8And.right h, And.left h\u27e9",
+    "sa-contract-law": "fun step b h => Or.elim (Or.symm (Bool.eq_false_or_eq_true b)) (fun no => Eq.trans (And.right step (Eq.trans h no)) (Eq.symm (congrArg (fun x => cond x 1 0) no))) (fun yes => Eq.trans (And.left step (Eq.trans h yes)) (Eq.symm (congrArg (fun x => cond x 1 0) yes)))",
+    "sa-membership-law": "fun select => select (Bool.and (Nat.beq regular 1) (Bool.and (Nat.beq clean 1) (Nat.beq supported 1))) rfl"
+  },
+  "counterexamples": {
+    "sa-membership-law": "\u27e8True.intro, rfl, fun broken => Bool.noConfusion (congrArg (fun x => Nat.beq x 1) broken)\u27e9"
+  },
+  "domains": {
+    "sa-membership-law": {
+      "covers": "fun c r s domain => Bool.eq_false_or_eq_true (Bool.and (Nat.beq r 1) (Bool.and (Nat.beq c 1) (Nat.beq s 1)))",
+      "reachable": {
+        "allow": "\u27e8True.intro, rfl\u27e9",
+        "deny": "\u27e8True.intro, rfl\u27e9"
+      },
+      "total": {
+        "allow": "fun c r s domain chosen => \u27e8cond (Bool.and (Nat.beq r 1) (Bool.and (Nat.beq c 1) (Nat.beq s 1))) 1 0, (fun h => Eq.symm (congrArg (fun x => cond x 1 0) h)), (fun h => Eq.symm (congrArg (fun x => cond x 1 0) h)), rfl, congrArg (fun x => cond x 1 0) chosen\u27e9",
+        "deny": "fun c r s domain chosen => \u27e8cond (Bool.and (Nat.beq r 1) (Bool.and (Nat.beq c 1) (Nat.beq s 1))) 1 0, (fun h => Eq.symm (congrArg (fun x => cond x 1 0) h)), (fun h => Eq.symm (congrArg (fun x => cond x 1 0) h)), rfl, congrArg (fun x => cond x 1 0) chosen\u27e9"
+      }
+    }
+  }
+}

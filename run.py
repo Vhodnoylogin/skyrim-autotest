@@ -7,7 +7,8 @@ from uuid import uuid4
 root = Path(__file__).resolve().parent
 if 'skyrim_autotest' in sys.modules:
     raise SystemExit('Start run.py in a fresh Python process')
-sys.path.insert(0, str(root))
+source = root / 'development/src/main'
+sys.path.insert(0, str(source if source.is_dir() else root))
 # The package initializer installs its own loader for later imports. Bypass
 # its cache too, using a namespace that does not exist and receives no writes.
 old_prefix, old_dont_write = sys.pycache_prefix, sys.dont_write_bytecode
