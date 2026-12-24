@@ -7,7 +7,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'autotest/src/main'), str(ROOT)]
+sys.path[:0] = [str(ROOT / 'common/src/main'), str(ROOT)]
 from tools.source_layout import POLYGON
 from skyrim_autotest.launch_attempts import retryable, validate_limit
 

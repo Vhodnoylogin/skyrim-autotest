@@ -8,7 +8,8 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / 'autotest/src/main' if (ROOT / 'autotest/src/main').is_dir() else ROOT
+MAIN = ROOT / 'common/src/main' if (ROOT / 'common/src/main').is_dir() else ROOT
+SE_MAIN = ROOT / 'autotest/src/main' if MAIN != ROOT else ROOT
 if not __package__:
     sys.path.insert(0, str(MAIN))
 
@@ -92,7 +93,7 @@ def prepare(dll, output, edition, *, locomotion=False, cell='QASmoke', timing=Fa
         raise ValueError('The PEX and overwrite directory are only used with the timed example')
     elif locomotion:
         basename, identifier, stem = LOCOMOTION_DLL, LOCOMOTION_EXTENSION, 'locomotion'
-        source_file = MAIN / 'native/observation/SELocomotionObserver.cpp'
+        source_file = SE_MAIN / 'native/observation/SELocomotionObserver.cpp'
     else:
         basename, identifier, stem = DLL, EXTENSION, 'example'
         source_file = MAIN / 'native/examples/OwnedSnapshotExample.cpp'

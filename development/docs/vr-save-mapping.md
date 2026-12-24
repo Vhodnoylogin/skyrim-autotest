@@ -1,6 +1,6 @@
 # Read-only MO2 save mapping for Skyrim VR
 
-The [full VR qualification scenario](../autotest/src/main/skyrim_autotest/examples/vr-full-cycle.scenario.json)
+The [full VR qualification scenario](../common/src/main/skyrim_autotest/examples/vr-full-cycle.scenario.json)
 starts through New Game and creates its checkpoint inside the run. Before
 launch, the executor writes one randomly named `Autotest_Map_*.probe` file
 containing 32 random lowercase hexadecimal characters into the disposable MO2

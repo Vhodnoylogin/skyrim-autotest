@@ -90,7 +90,7 @@ history checks. `validate-native14` checks an already collected file without a
 game/configuration; its success is not live platform or mod-test acceptance.
 
 Version0.3.1 adds a separate **Skyrim SE** launch path, a reproducible narrow
-DevBench1.32 compatibility build, and a vendor-neutral [AI-agent kit](development/autotest/src/main/agent-kit/START-HERE.md).
+DevBench1.32 compatibility build, and a vendor-neutral [AI-agent kit](development/common/src/main/agent-kit/START-HERE.md).
 `review-plan` critiques declared behavior coverage and priority without claiming
 whole-mod or executed coverage. See [current toolchain and qualification limits](development/docs/toolchain-refresh.md).
 
@@ -144,7 +144,7 @@ optional in-game data provider; install/stage it separately when a scenario uses
 its `inspect` kind. DevBench provides the in-game tool transport. Devkit's AHK
 frontend is optional and is not a serial prerequisite for this executor.
 For NIF/TRI geometry and morph evidence, use the separately installed
-[Morphbench companion](development/autotest/src/main/skyrim_autotest/examples/morphbench/README.md).
+[Morphbench companion](development/common/src/main/skyrim_autotest/examples/morphbench/README.md).
 
 ## Install and first configuration
 

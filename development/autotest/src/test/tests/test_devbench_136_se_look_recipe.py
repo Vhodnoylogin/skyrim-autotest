@@ -1,5 +1,5 @@
 from pathlib import Path
-from tools.source_layout import MAIN
+from tools.source_layout import SE_MAIN
 import unittest
 
 from tools import apply_devbench_136_inventory_menu as inventory
@@ -27,12 +27,12 @@ class SEGameplayLookRecipeTests(unittest.TestCase):
     def test_load_lifecycle_is_not_limited_to_keyboard_owned_holds(self):
         configured = self.patch_fixture(look.MAIN_EDITS, 'main.cpp')
         self.assertIn(b'dvb::FreeCamera::EndLoad();\n\t\tdvb::SEGameplayLook::Lifecycle(a_msg->type);', configured)
-        native = (MAIN / 'native/devbench' / look.HEADER).read_bytes()
+        native = (SE_MAIN / 'native/devbench' / look.HEADER).read_bytes()
         self.assertIn(b'loading.store(true);\n        worldEpoch.fetch_add(1);', native)
         self.assertIn(b'type == Message::kNewGame || type == Message::kPostLoadGame', native)
 
     def test_only_engine_relative_event_is_emitted_after_fresh_input_poll_guards(self):
-        native = (MAIN / 'native/devbench' / look.HEADER).read_bytes()
+        native = (SE_MAIN / 'native/devbench' / look.HEADER).read_bytes()
         self.assertIn(b'std::atomic<bool>& inputReady', native)
         self.assertIn(b'RE::PlayerCamera::GetSingleton()', native)
         self.assertIn(b'IsLookingControlsEnabled()', native)

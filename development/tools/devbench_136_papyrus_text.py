@@ -8,7 +8,7 @@ import hashlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / 'autotest/src/main' if (ROOT / 'autotest/src/main').is_dir() else ROOT
+MAIN = ROOT / 'common/src/main' if (ROOT / 'common/src/main').is_dir() else ROOT
 
 
 DEV_BENCH = 'cb0c0a9898f656e6df9697570026e7ef2705c44f'

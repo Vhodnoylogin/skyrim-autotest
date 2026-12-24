@@ -9,7 +9,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / 'autotest/src/main' if (ROOT / 'autotest/src/main').is_dir() else ROOT
+MAIN = ROOT / 'common/src/main' if (ROOT / 'common/src/main').is_dir() else ROOT
 if not __package__:
     sys.path.insert(0, str(MAIN))
 

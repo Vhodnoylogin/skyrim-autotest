@@ -2,7 +2,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-from tools.source_layout import MAIN
+from tools.source_layout import SE_MAIN
 import re
 import time
 from types import SimpleNamespace
@@ -91,7 +91,7 @@ class SEPhotographyTests(unittest.TestCase):
                             'requestNonce': self.stale_nonce or args['requestNonce']})
 
     def test_native_descriptor_matches_the_executor_export(self):
-        source = MAIN / 'native/photography/SEPhotographyObserver.cpp'
+        source = SE_MAIN / 'native/photography/SEPhotographyObserver.cpp'
         text, = re.findall(r'R"json\((.*?)\)json"', source.read_text(encoding='utf-8'), re.DOTALL)
         schema = json.loads(text)['inputSchema']
         regional = se_photography.export(self.policy['readbackSha256'], regional=True)

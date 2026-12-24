@@ -16,7 +16,7 @@ an exact receipt.
 
 ## Skyrim SE
 
-Use [the full SE scenario](../autotest/src/main/skyrim_autotest/examples/se-full-cycle.scenario.json)
+Use [the full SE scenario](../common/src/main/skyrim_autotest/examples/se-full-cycle.scenario.json)
 with Skyrim SE 1.7.104.0 and the [combined DevBench recipe](devbench-136-se-combined.md).
 Pin this same DevBench image for `se_look`, `se_motion` and `engine_hit_witness`.
 Stage the independent aim and locomotion providers and the exact winning SkyUI
@@ -63,7 +63,7 @@ establish the exact order of the hit relative to processing the input edge.
 
 ## Skyrim VR
 
-Use [the full VR scenario](../autotest/src/main/skyrim_autotest/examples/vr-full-cycle.scenario.json)
+Use [the full VR scenario](../common/src/main/skyrim_autotest/examples/vr-full-cycle.scenario.json)
 with the [room-first startup and process custody configuration](vr-startup.md),
 the [file adapter](driver-protocol.md), Skyrim VR 1.4.15, a Realm of Lorkhan
 profile, a pinned World Observer with native player and crosshair observations,
@@ -84,7 +84,7 @@ fixture action, and independently reads its restored count after a
 same-process load. Use a fresh profile with no starting firewood so the
 successful pickup yields exactly one. The scenario stops if it observes any
 other count. The independent ABI example reads the player before and after the
-load. A separate [virtual controller scenario](../autotest/src/main/skyrim_autotest/examples/vr-physical-cycle.scenario.json)
+load. A separate [virtual controller scenario](../common/src/main/skyrim_autotest/examples/vr-physical-cycle.scenario.json)
 covers controller gameplay without the save/load check.
 
 For an isolated candidate with a direct controller `Activate` action, use the

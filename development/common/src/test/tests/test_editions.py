@@ -95,7 +95,7 @@ class EditionTests(unittest.TestCase):
                 recover.assert_not_called()
 
     def test_config_check_and_run_enforce_the_declared_photo_budget_in_both_editions(self):
-        from tests.test_se_photography import policy_fixture
+        from test_se_photography import policy_fixture
 
         def shot(photo_id):
             request = {'action': 'capture_fixture_photo', 'actor': {'referenceTag': 'npc'}, 'photoId': photo_id,

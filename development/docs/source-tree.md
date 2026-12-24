@@ -10,13 +10,16 @@ For source work the equivalent checkout paths are below.
 
 | Portable | Checkout |
 | --- | --- |
-| skyrim_autotest, shared and SE native sources, integrations, agent-kit | development/autotest/src/main/ |
+| skyrim_autotest, shared native sources, integrations, agent-kit | development/common/src/main/ |
+| SE native observers, photography and SE DevBench inputs | development/autotest/src/main/native/ |
 | VR native sources (capture, inventory, observation and device provenance) | development/autotest-vr/src/main/native/ |
-| tests | development/autotest/src/test/tests/ and development/autotest-vr/src/test/tests/ |
+| tests | development/{common,autotest,autotest-vr}/src/test/tests/ |
 | tools/polygon | development/polygon/src/main/ |
 | tools/polygon/test_*.py | development/polygon/src/test/ |
 | run.py, skyrim-autotest.cmd, dependencies.json, pyproject.toml | development/tools/build/ |
 | other tools, docs | development/ |
+
+For direct native builds include both the common and edition-specific native/observation directories. The portable archive merges them.
 
 The shared Python executor includes both editions and their packaged scenarios.
 Keep it together so source evidence and resource discovery see the same package

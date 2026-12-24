@@ -167,7 +167,7 @@ Background observations use the [pinned OpenVR 1.26.7 definitions](https://githu
 
 ## Owner-operated pickup evidence
 
-The [hardware pickup example](../autotest/src/main/skyrim_autotest/examples/vr-hardware-owner-pickup.scenario.json)
+The [hardware pickup example](../common/src/main/skyrim_autotest/examples/vr-hardware-owner-pickup.scenario.json)
 places one disposable Firewood reference and lets the operator pick it up.
 The hardware route must use one SteamVR driver that supplies the headset and
 both controllers. Add `vr_hardware_pickup` to the runner configuration with

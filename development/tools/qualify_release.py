@@ -7,7 +7,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / 'autotest/src/main' if (ROOT / 'autotest/src/main').is_dir() else ROOT
+MAIN = ROOT / 'common/src/main' if (ROOT / 'common/src/main').is_dir() else ROOT
 sys.path[:0] = [str(ROOT / 'tools'), str(MAIN)]
 
 from release_bundle import verify_bundle

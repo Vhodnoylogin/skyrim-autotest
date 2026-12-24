@@ -82,7 +82,7 @@ confirmed gameplay readiness and admitted both providers.
 }
 ```
 
-Use [the QASmoke candidate](../autotest/src/main/skyrim_autotest/examples/se-movement-hold.scenario.json)
+Use [the QASmoke candidate](../common/src/main/skyrim_autotest/examples/se-movement-hold.scenario.json)
 with a verified clear start or adapt the step to the intended fixture. Start
 stationary in one cell with movement controls enabled. Hold duration is 2–50 seconds.
 Reserve at least 18 additional seconds in the step timeout for discovery,

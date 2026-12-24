@@ -10,10 +10,10 @@ import zipfile
 import sys
 
 if __package__:
-    from .source_layout import CHECKOUT, DEV, MAIN, ROOT, POLYGON, POLYGON_TEST, VR_MAIN, VR_TEST, portable_doc, source
+    from .source_layout import CHECKOUT, DEV, MAIN, ROOT, POLYGON, POLYGON_TEST, SE_MAIN, SE_TEST, VR_MAIN, VR_TEST, portable_doc, source
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from source_layout import CHECKOUT, DEV, MAIN, ROOT, POLYGON, POLYGON_TEST, VR_MAIN, VR_TEST, portable_doc, source
+    from source_layout import CHECKOUT, DEV, MAIN, ROOT, POLYGON, POLYGON_TEST, SE_MAIN, SE_TEST, VR_MAIN, VR_TEST, portable_doc, source
 
 VERSION = '0.4.0.dev0'
 INFO = 'skyrim_autotest-' + VERSION + '.dist-info'
@@ -53,7 +53,7 @@ def main():
     for name in ('README.md', 'LICENSE', 'dependencies.json', 'run.py', 'skyrim-autotest.cmd', 'pyproject.toml'):
         entries[name] = source(name).read_bytes()
     if CHECKOUT:
-        entries['README.md'] = (entries['README.md'].replace(b'development/autotest/src/main/', b'')
+        entries['README.md'] = (entries['README.md'].replace(b'development/common/src/main/', b'')
                                 .replace(b'development/tools/build/', b'')
                                 .replace(b'development/tools/', b'tools/').replace(b'development/docs/', b'docs/'))
     for name in ('tests/fixtures/vr13b-exit-observations.json', 'tools/native/devbench_136_arraydecode.xmake.lua',
@@ -65,7 +65,9 @@ def main():
                'native': {'.cpp', '.h', '.inl', '.psc'}, 'integrations': {'.js'}, 'agent-kit': {'.txt', '.md', '.json'}}
     trees = [(folder, source(folder), suffixes) for folder, suffixes in allowed.items()]
     if CHECKOUT:
-        trees.extend([('native', VR_MAIN / 'native', allowed['native']),
+        trees.extend([('native', SE_MAIN / 'native', allowed['native']),
+                      ('tests', SE_TEST / 'tests', allowed['tests']),
+                      ('native', VR_MAIN / 'native', allowed['native']),
                       ('tests', VR_TEST / 'tests', allowed['tests']),
                       ('tools/polygon', POLYGON, {'.py'}),
                       ('tools/polygon', POLYGON_TEST, {'.py'})])

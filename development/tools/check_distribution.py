@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'autotest/src/main'), str(ROOT)]
+sys.path[:0] = [str(ROOT / 'common/src/main'), str(ROOT)]
 
 from tools.release_bundle import verify_bundle
 
