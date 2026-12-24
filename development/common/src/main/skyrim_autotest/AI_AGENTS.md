@@ -2,7 +2,17 @@
 
 For a Nexus installation start with START-HERE.md next to Autotest.cmd.
 Use script for fixed steps or agent for one act request at a time.
-Dashboard serializes installed runs. Player assistance is deferred.
+Install Dashboard once outside MO2, game folders and all profiles. Reuse
+the shared tools directory across SE, VR and all agents. Prefer the combined
+DASHBOARD package. With only a Nexus archive, copy the whole SKSE/SkyrimAutotest
+folder to that external location once, including Python and the package.
+Run the edition-specific Autotest.cmd from its mod folder. Compare the absolute
+database from the external Dashboard.cmd list --json with Autotest.cmd dashboard
+list --json from each installation. Require the same Windows account and queue.
+Never set --db per chat, profile or edition. Dashboard.cmd watch is a singleton.
+Use run --requester NAME for an automatic turn. External tests without Autotest
+must wait for hold to report held, then type restored after their own cleanup.
+Never hold a slot around an Autotest run. Player assistance is deferred.
 Polygon and connect --mode assist return deferred. Do not start a listener.
 Both active modes need no speech model. Read dependencies.json next to
 Autotest.cmd (development/tools/build/dependencies.json in a checkout).

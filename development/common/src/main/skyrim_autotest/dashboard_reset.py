@@ -16,6 +16,8 @@ def reset(database):
         connection,
     ):
         connection.execute('BEGIN IMMEDIATE')
+        if dashboard._locked(dashboard._lock_path(connection)):
+            raise ValueError('An active Dashboard owner still holds the stand')
         closed_ids = [
             row['id'] for row in connection.execute('SELECT id FROM notices WHERE closed = 0 ORDER BY sequence')
         ]

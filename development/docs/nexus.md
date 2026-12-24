@@ -7,14 +7,20 @@ Test your own mods in a disposable Skyrim SE or VR session. An external agent ca
 
 Player assistance is deferred. The Polygon launcher is a placeholder. Only the two modes above are available.
 
-Dashboard is a separate console program. Both editions share one FIFO launch queue under the current Windows account. Closing the viewer leaves the queue intact.
+Dashboard is a separate console program. Both editions share one FIFO launch queue under the current Windows account. Closing the viewer leaves the queue intact. Use `run --requester NAME` for an automatic ticket. External operators can use `Dashboard.cmd hold --edition se --requester NAME --build BUILD` (or `vr`), wait for `held`, and type `restored` in that terminal after cleanup. Never nest an Autotest run inside a hold.
 
 ## Install from Nexus
 
 1. Use **Mod Manager Download** for exactly one archive matching the game managed by this MO2 instance. In MO2, open Downloads, double-click the archive, install it as a new mod and enable it in a dedicated test profile. Install SE and VR in their respective instances. For updates, replace the previous mod in full after all runs finish.
 2. Right-click the installed mod and choose **Open in Explorer**. Open `SKSE\SkyrimAutotest`. Autotest and Dashboard run outside the game. No ESP or MCM entry is expected.
 3. Close the game and MO2 normally. Leave Steam signed in. Double-click `Autotest.cmd` to discover the selected test profile of a portable MO2 instance. For custom paths, run `.\Autotest.cmd connect --mo2 "D:\Your portable MO2" --profile "Test"`. Keep the printed configuration path. Existing settings are preserved. Use `--directory` with a new absolute folder to create another setup. Use `--runtime` to choose a separate location for runs and compiled dependencies.
-4. Open `Dashboard.cmd` to follow the queue. Give your agent the instruction below or use the commands yourself. Installing the archive never starts Skyrim or opens the microphone.
+4. Ask the installing agent to set up one external Dashboard as described below. Installing the archive never starts Skyrim or opens the microphone.
+
+### Installing agent — one shared Dashboard
+
+Use a single external tools folder for the entire stand, outside MO2, all profiles and the games. Reuse an existing combined DASHBOARD installation. If none exists, extract the combined package once. With only Nexus files, copy the complete `SKSE\SkyrimAutotest` directory from either edition once to that location, for example `%LOCALAPPDATA%\Skyrim Autotest\Dashboard`. Include the bundled Python runtime and the package. Keep each original mod intact and run its own edition-specific `Autotest.cmd`.
+
+Start the external `Dashboard.cmd watch` once. A second viewer shows a snapshot and exits. Compare `database` from its `Dashboard.cmd list --json` with `Autotest.cmd dashboard list --json` in every installed edition. Require the same absolute path and `viewerOpen: true` while watching. Use the same Windows account, never a separate `--db` per edition, chat or profile. Resolve mismatches before any test. The queue works with the viewer closed.
 
 ### Requirements
 
@@ -31,7 +37,7 @@ The Windows embeddable CPython 3.14.11 distribution is included unchanged in `py
 Replace the placeholders. Use an agent with access to the local files and command line.
 
 ```text
-Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md, run Autotest.cmd guide --json and read dependencies.json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Use the shared Dashboard. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. Skip deferred voice dependencies unless I request their setup. If requested, use the pinned recipe to install and configure them yourself. Goal: <describe the test>.
+Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md, run Autotest.cmd guide --json and read dependencies.json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Install or reuse one external Dashboard outside MO2 for all agents and editions. Compare the database paths in list --json and use run --requester NAME. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. Skip deferred voice dependencies unless I request their setup. If requested, use the pinned recipe to install and configure them yourself. Goal: <describe the test>.
 ```
 
 ## First run in PowerShell

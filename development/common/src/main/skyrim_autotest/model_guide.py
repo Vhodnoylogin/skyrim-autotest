@@ -38,6 +38,7 @@ def example(edition, name):
 
 
 def catalogue(edition, components, commands):
+    from .dashboard import DEFAULT_DB
     from .platform import ACTIONS, READS
 
     write_operations = sorted(name for name in ACTIONS if edition == 'vr' or name != 'controller.perform')
@@ -56,7 +57,12 @@ def catalogue(edition, components, commands):
         'commands': commands,
         'modes': list(component_selection.MODES),
         'deferredModes': ['assist'],
-        'agentSetup': {'manifest': 'dependencies.json', 'speechRecipe': 'assisted-voice-asr',
+        'agentSetup': {'manifest': 'dependencies.json',
+                       'dashboard': {'scope': 'single external installation for SE, VR and all profiles',
+                                     'database': str(DEFAULT_DB.resolve()), 'singleton': True,
+                                     'verify': 'Dashboard.cmd list --json', 'viewer': 'Dashboard.cmd watch',
+                                     'run': 'Use --requester NAME without a separate hold or --db'},
+                       'speechRecipe': 'assisted-voice-asr',
                        'speechRequired': False, 'speechSetup': 'only upon explicit request'},
         'platform': platform,
         'examples': [{'file': name, 'kind': scenario.get('kind', 'steps'),

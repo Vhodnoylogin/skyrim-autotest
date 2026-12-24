@@ -1,4 +1,96 @@
-# Launch Dashboard
+# Skyrim Autotest Dashboard · SE + VR
+
+## Агенту установки — один экземпляр на стенд
+
+1. Найдите уже установленный Dashboard в общей папке инструментов. Используйте
+   его для всех чатов, экземпляров MO2, игр и профилей. При первой установке
+   распакуйте архив DASHBOARD в одну внешнюю папку. Если есть только архив
+   Nexus, скопируйте из него целиком `SKSE\SkyrimAutotest` в эту папку
+   один раз. Один CMD без Python и пакета самостоятельно работать не будет.
+2. Запускайте просмотр из общей папки. Повторный запуск watch покажет
+   текущую очередь и выйдет. Из отдельных папок модов запускайте их Autotest.cmd
+   для своей редакции. Не заменяйте общую установку второй копией.
+3. Вызовите `Dashboard.cmd list --json` в общей папке и `Autotest.cmd dashboard
+   list --json` в каждой установке. Поле `database` должно совпадать. При открытом
+   просмотрщике все должны показывать `viewerOpen: true`. Если пути отличаются,
+   проверьте учётную запись и уберите переопределение базы. Не копируйте базы
+   и не убирайте файлы блокировки. Проверка не требует запуска игры или MO2.
+
+## Общая очередь для чатов и операторов
+
+В архиве DASHBOARD уже есть Python, Autotest для SE и VR и просмотр очереди. В PowerShell
+перейдите в эту папку или вызывайте файлы по полному пути. Все участники
+работают под одной учётной записью Windows и используют стандартную базу
+`%USERPROFILE%\.skyrim-autotest\launch-board.sqlite3`. Флаг `--db` для общей
+очереди не нужен. Открывать просмотрщик для работы очереди необязательно.
+
+```powershell
+.\Dashboard.cmd list
+.\Dashboard.cmd list --json
+.\Dashboard.cmd watch
+```
+
+Двойной щелчок по Dashboard.cmd тоже открывает просмотр. Выход из просмотра
+не освобождает стенд. Разрешение владельца на испытание требуется независимо
+от состояния очереди. Используйте один из двух способов ниже.
+
+### 1. Испытание через Autotest
+
+Укажите абсолютные пути к своей конфигурации и сценарию, тестовый профиль
+и имя чата. Для создания конфигурации см. `Autotest.md`. В общей установке
+передайте в `connect` явные `--edition se` или `--edition vr` и `--mo2`.
+
+```powershell
+.\Autotest.cmd --config $config config-check --scenario $scenario
+.\Autotest.cmd --config $config run --profile $profile --scenario $scenario --requester 'CLAW' --launch-attempts 1 --json
+```
+
+Команда run сама ставит заявку в FIFO на срок ожидания до 30 минут,
+берёт системную блокировку и удерживает очередь до восстановления. Отдельная
+заявка через post или hold приведёт к ожиданию собственной очереди.
+Проверьте `result`, `restored` и `launchNoticeClosed` в итоговом JSON.
+Успех теста и освобождение стенда проверяются по отдельности. При ошибке
+не повторяйте действия с неизвестным результатом.
+
+### 2. Свой тест MO2, Bridge или игры вне Autotest
+
+В интерактивном терминале запустите следующую команду, подставив имя
+проекта, затрагиваемую редакцию и идентификатор сборки. В Codex для
+испытаний на реальном стенде и для hold используйте терминал хоста
+(`require_escalated`). Изоляция может скрыть чужие процессы. Для hold
+задайте `tty=true` и сохраните идентификатор сеанса для `write_stdin`.
+
+```powershell
+.\Dashboard.cmd hold --requester 'MO2 API Bridge' --edition se --build 'bridge-smoke'
+```
+
+Дождитесь JSON со статусом **held** в поле `request.status` и оставьте
+этот терминал открытым. Только тогда начинайте подготовку общего стенда
+и разрешённое испытание в другом терминале. Не запускайте Autotest внутри hold.
+Завершите свои процессы, восстановите профиль и файлы, проверьте результат.
+Только после этого введите `restored` и Enter в первый терминал. Проверьте
+ответ `closed`. Если остались процессы, приложение сохранит блокировку.
+Не закрывайте чужие окна. Прямые вызовы программ без очереди требуют
+соблюдения этого соглашения всеми участниками.
+
+| Статус | Что делать |
+| --- | --- |
+| queued | Ждать своей очереди. Не занимать общий стенд. |
+| ready | Заявка первая. Дождаться получения блокировки программой. |
+| running | Autotest владеет стендом и сам отвечает за восстановление. |
+| held | Внешний тест получил блокировку. Работает только владелец этой заявки. |
+| recovery | Восстановить прерванный сеанс. Новые запуски ждут. |
+
+Если оборвалась связь с держателем, найдите свою запись в `list --json`.
+Для Autotest проверьте журнал и выполните `Autotest.cmd --config $config recover`
+с исходной конфигурацией при наличии разрешения на восстановление. Внешний
+тест восстанавливает свой стенд самостоятельно. После проверки закройте
+только свою запись командой `Dashboard.cmd close --id $id --requester $name --restored`.
+Пустой список означает отсутствие заявок, а состояние реальных процессов
+дополнительно проверяется перед работой. Локальная база не заменяет системную
+блокировку и проверку принадлежности процессов.
+
+## Installed editions and portable operator commands
 
 Open `Dashboard.cmd` for the separate Windows queue viewer. Each installed
 `Autotest.cmd run` posts a ticket automatically. Use `--requester NAME` to label
@@ -23,7 +115,9 @@ python run.py dashboard --db $board list --json
 ```
 
 The board shows the requester, build, game edition and place in the queue.
-`ready` at position 0 is the scheduling turn. `queued` means wait for the
+`ready` at position 0 is the scheduling turn. `running` and `held` mark the
+active executor or external operator. `recovery` keeps a lost or unrestored
+session first until its owner has recovered it. `queued` means wait for the
 older requests. SE and VR share the same queue. The Dashboard command exits
 after reading or updating SQLite. A caller starts the executor separately.
 Check the JSON state even when the Dashboard command returns exit code 0.

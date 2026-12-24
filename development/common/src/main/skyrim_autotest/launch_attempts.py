@@ -33,8 +33,7 @@ def run_on_board(notice, edition, scenario, once, attempts=3):
     dashboard.require_turn(*notice, edition)
     history = []
     # SessionMutex is recursive for the owning Windows thread. Recheck after acquiring it.
-    with native.SessionMutex():
-        dashboard.require_turn(*notice, edition)
+    with native.SessionMutex(), dashboard.claim(notice, edition):
         try:
             original = Path(scenario).read_bytes()
             for index in range(attempts):

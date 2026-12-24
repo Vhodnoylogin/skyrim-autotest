@@ -32,6 +32,8 @@ class ModelGuideTests(unittest.TestCase):
             self.assertEqual(guide['deferredModes'], ['assist'])
             self.assertEqual(guide['agentSetup']['manifest'], 'dependencies.json')
             self.assertFalse(guide['agentSetup']['speechRequired'])
+            self.assertTrue(guide['agentSetup']['dashboard']['singleton'])
+            self.assertTrue(guide['agentSetup']['dashboard']['database'].endswith('launch-board.sqlite3'))
             commands = set(guide['commands'])
             self.assertTrue({'act', 'finish-interactive', 'connect', 'run'} <= commands)
             self.assertFalse({'polygon', 'owner-text', 'owner-speech', 'asr-bridge'} & commands)

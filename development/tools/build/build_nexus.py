@@ -36,6 +36,8 @@ def support(embedded):
 
 
 def package(directory, edition, entries, output):
+    standalone = edition == 'dashboard'
+    prefix = '' if standalone else PREFIX
     files = {path.relative_to(directory).as_posix(): path for path in directory.rglob('*') if path.is_file()}
     if RUNTIME - files.keys():
         raise ValueError('Missing runtime files: ' + ', '.join(sorted(RUNTIME - files.keys())))
@@ -46,18 +48,21 @@ def package(directory, edition, entries, output):
     if edition == 'se':
         payload.pop('skyrim_autotest/examples/startup.json', None)
     payload['START-HERE.md'] = payload.pop('docs/nexus.md')
+    if standalone:
+        payload['Autotest.md'] = payload['START-HERE.md']
+        payload['START-HERE.md'] = files['docs/launch-dashboard.md'].read_bytes()
     payload.update(entries)
     archive = output / f'Skyrim-Autotest-{edition.upper()}-{VERSION}.zip'
-    write_archive(archive, {PREFIX + name: raw for name, raw in payload.items()})
+    write_archive(archive, {prefix + name: raw for name, raw in payload.items()})
     with ZipFile(archive) as bundle:
         if (len(bundle.namelist()) != len(payload)
                 or len({name.casefold() for name in bundle.namelist()}) != len(payload)
-                or any(bundle.read(PREFIX + name) != raw for name, raw in payload.items())):
+                or any(bundle.read(prefix + name) != raw for name, raw in payload.items())):
             raise ValueError('Invalid Nexus payload: ' + edition)
     return archive
 
 
-def build(distribution, manifest_sha256, embedded, output):
+def build(distribution, manifest_sha256, embedded, output, *, dashboard=False):
     entries = support(embedded)
     output = components._fresh(output)
     with tempfile.TemporaryDirectory(prefix='sa-', dir=output.parent) as temporary:
@@ -66,9 +71,9 @@ def build(distribution, manifest_sha256, embedded, output):
         pin = sha(parts / components.MANIFEST)
         staged.mkdir()
         hashes = {}
-        for edition in EDITIONS:
+        for edition in (('dashboard',) if dashboard else EDITIONS):
             directory = Path(temporary) / edition
-            components.install(parts, pin, directory, [edition])
+            components.install(parts, pin, directory, EDITIONS if dashboard else [edition])
             archive = package(directory, edition, entries, staged)
             hashes[archive.name] = sha(archive)
         (staged / 'SHA256SUMS.txt').write_bytes(''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode())
@@ -84,5 +89,7 @@ if __name__ == '__main__':
     parser.add_argument('--manifest-sha256', required=True)
     parser.add_argument('--python-zip', required=True, type=Path, help=PYTHON)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--dashboard', action='store_true', help='Build one external Dashboard with both executors')
     args = parser.parse_args()
-    print(json.dumps(build(args.distribution, args.manifest_sha256, args.python_zip, args.output), indent=2))
+    print(json.dumps(build(args.distribution, args.manifest_sha256, args.python_zip, args.output,
+                           dashboard=args.dashboard), indent=2))

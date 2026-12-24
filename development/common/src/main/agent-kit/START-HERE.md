@@ -9,6 +9,8 @@ not Skyrim, MO2, SKSE, DevBench, drivers, models or private saves.
 Read `docs/standalone.md` in the distribution for the configuration and the
 complete CLI sequence. In a wheel installation, use
 `python -m skyrim_autotest` in the same commands.
+Set up [one external Dashboard](docs/launch-dashboard.md) for the entire stand.
+Share it across all editions and agents. Include `--requester NAME` on each run.
 
 1. Read `PROMPT.txt` and `docs/operation-notes.md`. Establish the actual requested scope.
 2. Choose **SE** (Skyrim Special Edition/AE executable) or **VR** explicitly:

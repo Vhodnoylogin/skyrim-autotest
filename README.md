@@ -1,13 +1,13 @@
 # Skyrim Autotest
 
-**0.4.0rc2** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
+**0.4.0rc3** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
 
 Choose the SE or VR archive for your MO2 instance. Enable it in a test profile, open the mod folder and run `SKSE\SkyrimAutotest\Autotest.cmd` outside MO2. The embedded interpreter is private to the mod. The game, SKSE, MO2 API Bridge and DevBench are separate dependencies. Check the guide for SteamVR, virtual driver build requirements, and optional native providers.
 
 **Connection prompt for your agent**
 
 ```text
-Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md, run Autotest.cmd guide --json and read dependencies.json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Use the shared Dashboard. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. Skip deferred voice dependencies unless I request their setup. If requested, use the pinned recipe to install and configure them yourself. Goal: <describe the test>.
+Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md, run Autotest.cmd guide --json and read dependencies.json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Install or reuse one external Dashboard outside MO2 for all agents and editions. Compare the database paths in list --json and use run --requester NAME. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. Skip deferred voice dependencies unless I request their setup. If requested, use the pinned recipe to install and configure them yourself. Goal: <describe the test>.
 ```
 
 In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. Player assistance is deferred. Polygon and `connect --mode assist` are placeholders. [Dashboard](development/docs/launch-dashboard.md) is a separate queue viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
@@ -155,7 +155,7 @@ For NIF/TRI geometry and morph evidence, use the separately installed
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.4.0rc2-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.4.0rc3-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
@@ -323,6 +323,14 @@ is required.
 ## Dashboard
 
 [Use the local SE and VR launch board](development/docs/launch-dashboard.md).
+The separate Dashboard package includes both editions and a Windows x64 runtime.
+The installing agent must install or reuse one external Dashboard outside MO2,
+the games and profiles. With only Nexus files, copy the complete
+`SKSE\SkyrimAutotest` folder once. Verify that `Dashboard.cmd list --json`
+and both editions' `Autotest.cmd dashboard list --json` report the same
+`database` and share one `watch` viewer. Never split the queue by edition or chat.
+Use `Autotest.cmd --config ... run --requester ...` for automated scenarios or
+`Dashboard.cmd hold` for external MO2 or game tests that need the same stand.
 
 ## Build and checks
 

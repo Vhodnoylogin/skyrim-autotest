@@ -1,4 +1,4 @@
-"""Local Skyrim launch board."""
+"""One FIFO for installed runs and external tests sharing the same Windows session."""
 import argparse
 from contextlib import closing, contextmanager, nullcontext
 import json
@@ -30,9 +30,11 @@ class LaunchQueued(ValueError):
 def admission_status(ahead):
     return 'ready' if ahead == 0 else 'queued'
 
-def _connect(path, *, create=True):
+def _connect(path, *, create=True, readonly=False):
     path = Path(path).expanduser()
-    if create:
+    if readonly:
+        connection = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=10)
+    elif create:
         path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(path, timeout=10)
     else:
@@ -40,7 +42,7 @@ def _connect(path, *, create=True):
     connection.row_factory = sqlite3.Row
     try:
         with connection:
-            connection.execute('BEGIN IMMEDIATE')
+            connection.execute('BEGIN' if readonly else 'BEGIN IMMEDIATE')
             application_id = connection.execute('PRAGMA application_id').fetchone()[0]
             version = connection.execute('PRAGMA user_version').fetchone()[0]
             if application_id == APPLICATION_ID and version == SCHEMA_VERSION:
@@ -48,7 +50,7 @@ def _connect(path, *, create=True):
             existing_object = connection.execute(
                 "SELECT 1 FROM sqlite_schema LIMIT 1"
             ).fetchone()
-            if not create or application_id or version or existing_object is not None:
+            if readonly or not create or application_id or version or existing_object is not None:
                 raise ValueError('Invalid Autotest board file')
             connection.execute(SCHEMA)
             connection.execute(f'PRAGMA application_id = {APPLICATION_ID}')
@@ -72,30 +74,64 @@ def exclusive_session():
         raise ValueError('The Skyrim test session is busy. Wait for restoration before changing the queue.') from error
 
 
+def _lock_path(connection):
+    # The empty sidecar only carries an OS lock. It survives process isolation and
+    # releases on crash without a timeout or access to another client's PID.
+    return Path(connection.execute('PRAGMA database_list').fetchone()['file'] + '.session')
+
+
+def _locked(path):
+    if not path.exists():
+        return False
+    try:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=0)) as check:
+            check.execute('PRAGMA user_version')
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+            return True
+        raise
+    return False
+
+
 def _snapshot(connection):
     rows = connection.execute(
         'SELECT id, requester, build, edition FROM notices WHERE closed = 0 ORDER BY sequence'
     )
-    return [dict(row, status=admission_status(index), position=index)
-            for index, row in enumerate(rows)]
+    notices = [dict(row, status=admission_status(index), position=index)
+               for index, row in enumerate(rows)]
+    # Older SE/VR clients use the same notices. Their own mutex remains authoritative.
+    if notices and connection.execute("SELECT 1 FROM sqlite_schema WHERE name='occupant'").fetchone():
+        head = notices[0]
+        slot = connection.execute('SELECT mode FROM occupant WHERE id=?', (head['id'],)).fetchone()
+        if slot:
+            head['status'] = slot['mode'] if _locked(_lock_path(connection)) else 'recovery'
+    return notices
 
-def operate(database, action, *, id=None, requester=None, build=None, edition=None):
+
+def _list(database):
+    try:
+        Path(database).expanduser().stat()
+    except FileNotFoundError:
+        return []
+    with closing(_connect(database, readonly=True)) as db, db:
+        db.execute('BEGIN')
+        return _snapshot(db)
+
+def operate(database, action, *, id=None, requester=None, build=None, edition=None, restored=False):
     if action not in {'post', 'list', 'close'}:
         raise ValueError('Unknown board action')
-    if action != 'list':
-        if not isinstance(id, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}', id) is None:
-            raise ValueError('Invalid request ID')
-        values = [requester] if action == 'close' else [requester, build]
-        if any(not isinstance(value, str) or not value.strip() or len(value) > 160
-               or not value.isprintable()
-               for value in values):
-            raise ValueError('Invalid requester or build')
+    if action == 'list':
+        return {'schemaVersion': 1, 'notices': _list(database)}
+    if not isinstance(id, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}', id) is None:
+        raise ValueError('Invalid request ID')
+    values = [requester] if action == 'close' else [requester, build]
+    if any(not isinstance(value, str) or not value.strip() or len(value) > 160
+           or not value.isprintable() for value in values):
+        raise ValueError('Invalid requester or build')
     if action == 'post' and edition not in ('se', 'vr'):
         raise ValueError('The game edition must be se or vr')
     guard = exclusive_session() if action == 'close' else nullcontext()
     with guard, closing(_connect(database, create=action != 'close')) as connection, connection:
-        if action == 'list':
-            return {'schemaVersion': 1, 'notices': _snapshot(connection)}
         connection.execute('BEGIN IMMEDIATE')
         existing = connection.execute('SELECT * FROM notices WHERE id = ?', (id,)).fetchone()
         if action == 'post':
@@ -109,6 +145,16 @@ def operate(database, action, *, id=None, requester=None, build=None, edition=No
         else:
             if existing is None or existing['requester'] != requester:
                 raise ValueError('Unknown request ID or requester')
+            if not existing['closed']:
+                head = _snapshot(connection)[0]
+                if head['id'] == id and head['status'] in ('running', 'held'):
+                    if connection.execute('SELECT owner FROM occupant WHERE id=?', (id,)).fetchone()[0] != os.getpid():
+                        raise ValueError('The active Dashboard owner must finish this test')
+                if head['id'] == id and head['status'] == 'recovery':
+                    if not restored:
+                        raise ValueError('Restore this session before confirming close with --restored')
+                    if os.name == 'nt' and (busy := _busy_processes()):
+                        raise ValueError('Stand still in use: ' + ', '.join(busy))
             connection.execute('UPDATE notices SET closed = 1 WHERE id = ?', (id,))
         current = connection.execute(
             'SELECT * FROM notices WHERE id = ?', (id,)
@@ -120,35 +166,56 @@ def operate(database, action, *, id=None, requester=None, build=None, edition=No
             result = next(row for row in _snapshot(connection) if row['id'] == id)
         return {'schemaVersion': 1, 'request': result}
 
-def require_turn(database, id, requester, edition):
+def require_turn(database, id, requester, edition, *, claiming=False):
     try:
-        with closing(_connect(database, create=False)) as connection:
-            notice = next((row for row in _snapshot(connection) if row['id'] == id), None)
+        notice = next((row for row in _list(database) if row['id'] == id), None)
     except (OSError, sqlite3.Error) as error:
         raise ValueError('Cannot read the specified launch board: ' + str(error)) from error
     if notice is None or notice['requester'] != requester or notice['edition'] != edition:
         raise ValueError('No matching open launch request for this requester and edition')
-    if notice['status'] != 'ready':
+    if notice['position']:
         raise LaunchQueued(notice['position'])
+    if notice['status'] != 'ready' and (claiming or notice['status'] != 'running'):
+        raise ValueError('Launch request is already claimed or requires recovery')
     return notice
+
+
+@contextmanager
+def claim(notice, edition, mode='running'):
+    """Caller holds SessionMutex. Never advance a crashed or unrestored session."""
+    db, identity, _ = notice
+    head = require_turn(*notice, edition, claiming=True)
+    with closing(_connect(db, create=False)) as connection, closing(sqlite3.connect(_lock_path(connection))) as lock:
+        lock.execute('BEGIN EXCLUSIVE')
+        with connection:
+            connection.execute('BEGIN IMMEDIATE')
+            if _snapshot(connection)[:1] != [head]:
+                raise ValueError('Dashboard turn changed before ownership')
+            connection.execute('CREATE TABLE IF NOT EXISTS occupant (slot INTEGER PRIMARY KEY, id TEXT, mode TEXT, owner INTEGER)')
+            connection.execute('INSERT OR REPLACE INTO occupant VALUES (1,?,?,?)', (identity, mode, os.getpid()))
+        yield dict(head, status=mode)
 
 
 def withdraw(notice, edition):
     """Release only our unpublished automatic ticket, even if another caller holds the game."""
     database, identity, requester = notice
     with closing(_connect(database, create=False)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if any(row['id'] == identity and row['status'] not in ('ready', 'queued') for row in _snapshot(db)):
+            return
         db.execute('UPDATE notices SET closed=1 WHERE id=? AND requester=? AND edition=?',
                    (identity, requester, edition))
 
 
-def await_turn(edition, requester, build, *, timeout=1800):
+def await_turn(edition, requester, build, *, timeout=1800, database=None):
     """One auto-generated notice for an installed edition. No game lock while waiting."""
     identity = f'{edition}-{uuid.uuid4().hex}'
-    notice = DEFAULT_DB, identity, requester
+    database = database or DEFAULT_DB
+    notice = database, identity, requester
     end = time.monotonic() + timeout
     previous = None
     try:
-        row = operate(DEFAULT_DB, 'post', id=identity, requester=requester, build=build, edition=edition)['request']
+        row = operate(database, 'post', id=identity, requester=requester, build=build, edition=edition)['request']
         while True:
             if row['status'] == 'closed':
                 raise ValueError('Launch cancelled on Dashboard')
@@ -162,7 +229,7 @@ def await_turn(edition, requester, build, *, timeout=1800):
             if time.monotonic() >= end:
                 raise ValueError('Dashboard wait expired before launch')
             time.sleep(.5)
-            rows = operate(DEFAULT_DB, 'list')['notices']
+            rows = _list(database)
             row = next((item for item in rows if item['id'] == identity), {'status': 'closed'})
     except BaseException:
         if previous is not None:
@@ -170,15 +237,85 @@ def await_turn(edition, requester, build, *, timeout=1800):
         raise
 
 
+def _busy_processes():
+    from . import native
+    from .runner import GAME_NAMES, VR_ACTIVE_NAMES
+    names = GAME_NAMES | VR_ACTIVE_NAMES | {'modorganizer.exe', 'bridgeprobe.exe'}
+    processes = native.processes()
+    if not any(p['pid'] == 4 for p in processes):
+        raise ValueError('Incomplete Windows process view. Use a host terminal for an external reservation.')
+    return [f"{p['name']} ({p['pid']})" for p in processes if p['name'].casefold() in names]
+
+
+def hold(database, edition, requester, build, timeout):
+    """External tools keep this terminal open until their own cleanup is confirmed."""
+    if os.name != 'nt' or timeout < 0:
+        raise ValueError('External reservations require Windows and a non-negative timeout')
+    _busy_processes()  # Refuse a sandbox with a private process list before joining the queue.
+    end = time.monotonic() + timeout
+    notice = await_turn(edition, requester, build, timeout=timeout, database=database)
+    granted = False
+    try:
+        previous = None
+        while busy := _busy_processes():
+            if busy != previous:
+                print('Waiting for: ' + ', '.join(busy), file=sys.stderr, flush=True)
+                previous = busy
+            if time.monotonic() >= end:
+                raise ValueError('Stand still busy. No reservation granted.')
+            time.sleep(.5)
+            require_turn(*notice, edition)
+        with exclusive_session():
+            if _busy_processes():
+                raise ValueError('Stand changed. No reservation granted.')
+            with claim(notice, edition, 'held') as ticket:
+                granted = True
+                print(json.dumps({'request': ticket}), flush=True)
+                print('Keep this terminal open. Type restored after cleanup.', file=sys.stderr, flush=True)
+                for line in sys.stdin:
+                    if line.strip() != 'restored':
+                        print('Expected restored. Reservation retained.', file=sys.stderr, flush=True)
+                    elif busy := _busy_processes():
+                        print('Still active: ' + ', '.join(busy), file=sys.stderr, flush=True)
+                    else:
+                        return operate(database, 'close', id=notice[1], requester=requester)
+                raise ValueError('Lost controller. Recover the stand before closing this reservation.')
+    finally:
+        if not granted:
+            withdraw(notice, edition)
+
+
 def render(notices):
     if not notices:
         return 'No open launch requests.'
-    lines = ['POSITION  STATE   GAME  REQUESTER / BUILD / ID']
+    lines = ['POSITION  STATE     GAME       REQUESTER / BUILD / ID']
     for row in notices:
-        lines.append(f"{row['position']:>8}  {row['status']:<6}  "
+        lines.append(f"{row['position']:>8}  {row['status']:<8}  "
                      f"Skyrim {row['edition'].upper():<2}  "
                      f"{row['requester']} / {row['build']} / {row['id']}")
     return '\n'.join(lines)
+
+
+def _watch(database, viewer):
+    """Exactly one live viewer per board, independent of jobs and their lock."""
+    viewer.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(viewer, timeout=0)) as lock:
+        try:
+            lock.execute('BEGIN EXCLUSIVE')
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                raise
+            print('Dashboard is already open.', render(_list(database)), sep='\n')
+            return 0
+        print('Skyrim Autotest Dashboard | SE + VR', database, 'Ctrl+C closes this viewer only.', sep='\n')
+        last = None
+        while True:
+            rows = _list(database)
+            if rows != last:
+                print(time.strftime('%H:%M:%S'), render(rows), sep='\n', flush=True)
+                last = rows
+            time.sleep(1)
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='skyrim-autotest dashboard')
@@ -186,30 +323,32 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('watch', help='Follow the shared SE and VR queue until Ctrl+C')
     post = commands.add_parser('post')
+    reserve = commands.add_parser('hold', help='Reserve the stand for an external test until you type restored')
+    reserve.add_argument('--timeout', type=int, default=1800, help='Maximum wait in seconds before acquisition')
     listing = commands.add_parser('list')
     listing.add_argument('--json', action='store_true')
     close = commands.add_parser('close')
+    close.add_argument('--restored', action='store_true', help='Confirm completed recovery of your interrupted run')
+    for command in (post, close, reserve):
+        command.add_argument('--requester', required=True)
     for command in (post, close):
         command.add_argument('--id', required=True)
-        command.add_argument('--requester', required=True)
-    post.add_argument('--build', required=True)
-    post.add_argument('--edition', required=True, choices=('se', 'vr'))
+    for command in (post, reserve):
+        command.add_argument('--build', required=True)
+        command.add_argument('--edition', required=True, choices=('se', 'vr'))
     args = vars(parser.parse_args(argv))
-    database = args.pop('db')
+    database = args.pop('db').expanduser().resolve()
+    viewer = Path(str(database) + '.viewer')
     action = args.pop('action')
     json_listing = args.pop('json', False)
     try:
         if action == 'watch':
-            last = None
-            while True:
-                rows = operate(database, 'list')['notices']
-                if rows != last:
-                    print(time.strftime('%H:%M:%S'), render(rows), sep='\n', flush=True)
-                    last = rows
-                time.sleep(1)
-        record = operate(database, action, **args)
+            return _watch(database, viewer)
+        record = hold(database, **args) if action == 'hold' else operate(database, action, **args)
+        if json_listing:
+            record.update(database=str(database), viewerOpen=_locked(viewer))
     except KeyboardInterrupt:
-        return 0
+        return 0 if action == 'watch' else 130
     except (ValueError, OSError, sqlite3.Error) as error:
         print(str(error), file=sys.stderr)
         return 2
