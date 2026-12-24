@@ -1,6 +1,6 @@
 # Build an independent DevBench observer
 
-[OwnedSnapshotExample.cpp](../src/main/native/examples/OwnedSnapshotExample.cpp) is a
+[OwnedSnapshotExample.cpp](../autotest/src/main/native/examples/OwnedSnapshotExample.cpp) is a
 small standalone SKSE plugin. It registers `autotest_example_player` at
 SKSE `kDataLoaded` through DevBench's public interface 001. DevBench supplies
 the inspect route. This plugin owns its read-only payload, including the
@@ -24,7 +24,7 @@ thread. Build all three SE DLLs from the same revision. Their shared process
 permit allows one active import transaction and stays held through restoration
 and any callback still holding the request after timeout.
 
-The [SE transport](../src/main/native/observation/SEDirectPump.h) verifies the expected
+The [SE transport](../autotest/src/main/native/observation/SEDirectPump.h) verifies the expected
 Skyrim executable on disk, the mapped main image and its two known direct calls
 to the imported `USER32!PeekMessageA`. It temporarily wraps that single import
 in the current process for one bounded request. The wrapper forwards the
@@ -43,7 +43,7 @@ untouched. Successful delivery and restoration require runtime evidence.
 The VR example continues to use the deferred SKSE probe thread and its
 existing native lifecycle checks.
 
-The [reused header](../src/main/native/observation/OwnedSnapshotProvider.h) keeps the
+The [reused header](../autotest/src/main/native/observation/OwnedSnapshotProvider.h) keeps the
 bounded task, nonce and native lifecycle checks with the provider. The small
 example supplies just the readout policy used by those checks.
 
@@ -193,7 +193,7 @@ reports the player FormID and does not expose a runtime handle.
 
 ## Build the timed actor example
 
-The [timed example](../src/main/native/examples/OwnedTimedActionExample.cpp) registers
+The [timed example](../autotest/src/main/native/examples/OwnedTimedActionExample.cpp) registers
 the read-only `autotest_example_timing` provider and one Papyrus native function,
 `AutotestTimedExample.StartPulse`. It applies alpha `0.5` to one locally
 observed disposable NPC of base `Skyrim.esm:013475` in QASmoke, then attempts

@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 *.egg-info/
 build/
+!development/tools/build/
 dist/
 local/
 *.dll

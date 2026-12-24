@@ -1,6 +1,6 @@
 # Read-only MO2 save mapping for Skyrim VR
 
-The [full VR qualification scenario](../src/main/skyrim_autotest/examples/vr-full-cycle.scenario.json)
+The [full VR qualification scenario](../autotest/src/main/skyrim_autotest/examples/vr-full-cycle.scenario.json)
 starts through New Game and creates its checkpoint inside the run. Before
 launch, the executor writes one randomly named `Autotest_Map_*.probe` file
 containing 32 random lowercase hexadecimal characters into the disposable MO2
@@ -8,7 +8,7 @@ profile's saves directory. At gameplay readiness it verifies that the exact Skyr
 process can read those bytes through its default `__MO_Saves` alias. The
 challenge requires no existing save or SKSE co-save.
 
-[AutotestVRSaveMapping](../src/main/native/observation/VRSaveMappingObserver.cpp) is a
+[AutotestVRSaveMapping](../autotest-vr/src/main/native/observation/VRSaveMappingObserver.cpp) is a
 standalone SKSE plugin for Skyrim VR 1.4.15. Its legacy SKSEVR interface
 reports runtime `0x010400F1` (1.4.15.1). Query checks that value, and Load
 also checks the independently identified VR executable version, 1.4.15.0.

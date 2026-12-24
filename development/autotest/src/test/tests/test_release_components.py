@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from tools.source_layout import DEV, MAIN, source as member
+from tools.source_layout import DEV, MAIN, portable_doc, source as member
 import tempfile
 import unittest
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -54,7 +54,7 @@ class ReleaseComponentsTests(unittest.TestCase):
         wheel_docs = {}
         for source in (project / 'docs').glob('*.md'):
             name = source.relative_to(project).as_posix()
-            contents = source.read_bytes().replace(b'(../src/main/', b'(../').replace(b'(../../dependencies.json)', b'(../dependencies.json)')
+            contents = portable_doc(source.read_bytes())
             fixture.portable[name] = contents
             wheel_docs['skyrim_autotest/' + name] = contents.replace(
                 b'(../skyrim_autotest/examples/', b'(../examples/')

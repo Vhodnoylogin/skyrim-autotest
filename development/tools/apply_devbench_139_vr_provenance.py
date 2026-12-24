@@ -10,9 +10,11 @@ from pathlib import Path
 import subprocess
 
 if __package__:
+    from .source_layout import source as member
     from . import apply_devbench_136_arraydecode as safety
     from .apply_devbench_136_hit_witness import stage
 else:
+    from source_layout import source as member
     import apply_devbench_136_arraydecode as safety
     from apply_devbench_136_hit_witness import stage
 
@@ -118,7 +120,7 @@ def prepare(path):
                 for file, data in preimages.items()}
     outputs = {file: safety.original_eol(edits[file](safety.canonical(data)), data)
                for file, data in inputs.items()}
-    outputs[target] = (safety.MAIN / 'native/devbench/VRDeviceProvenance.inl').read_bytes()
+    outputs[target] = member('native/devbench/VRDeviceProvenance.inl').read_bytes()
     result = {
         'schemaVersion': 1, 'source': str(source), 'devBenchVersion': '1.39.0',
         'devBenchCommit': COMMIT, 'submodules': safety.SUBMODULES, 'contract': CONTRACT,

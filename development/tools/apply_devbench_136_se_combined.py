@@ -19,7 +19,7 @@ else:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / 'src/main' if (ROOT / 'src/main').is_dir() else ROOT
+MAIN = ROOT / 'autotest/src/main' if (ROOT / 'autotest/src/main').is_dir() else ROOT
 NPC_SOURCE = ('NPCPersistence.cpp', 'NPCPersistence.h', 'CharacterCollision.h')
 INVENTORY_SOURCE = inventory.INVENTORY_SOURCE
 NPC_BASE = 'c83066881b8f256d268fbde8e187288362d2e0d3'

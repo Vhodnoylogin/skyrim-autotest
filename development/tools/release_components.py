@@ -8,7 +8,7 @@ import tempfile
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'src/main'), str(ROOT)]
+sys.path[:0] = [str(ROOT / 'autotest/src/main'), str(ROOT)]
 
 from skyrim_autotest import __version__, component_selection
 from skyrim_autotest.command_bus import external_path

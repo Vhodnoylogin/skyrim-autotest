@@ -10,10 +10,10 @@ import zipfile
 import sys
 
 if __package__:
-    from .source_layout import CHECKOUT, DEV, MAIN, ROOT, TEST, source
+    from .source_layout import CHECKOUT, DEV, MAIN, ROOT, POLYGON, POLYGON_TEST, VR_MAIN, VR_TEST, portable_doc, source
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from source_layout import CHECKOUT, DEV, MAIN, ROOT, TEST, source
+    from source_layout import CHECKOUT, DEV, MAIN, ROOT, POLYGON, POLYGON_TEST, VR_MAIN, VR_TEST, portable_doc, source
 
 VERSION = '0.4.0.dev0'
 INFO = 'skyrim_autotest-' + VERSION + '.dist-info'
@@ -53,8 +53,9 @@ def main():
     for name in ('README.md', 'LICENSE', 'dependencies.json', 'run.py', 'skyrim-autotest.cmd', 'pyproject.toml'):
         entries[name] = source(name).read_bytes()
     if CHECKOUT:
-        entries['pyproject.toml'] = entries['pyproject.toml'].replace(b'package-dir = {"" = "development/src/main"}', b'')
-        entries['README.md'] = entries['README.md'].replace(b'development/src/main/', b'').replace(b'development/tools/', b'tools/').replace(b'development/docs/', b'docs/')
+        entries['README.md'] = (entries['README.md'].replace(b'development/autotest/src/main/', b'')
+                                .replace(b'development/tools/build/', b'')
+                                .replace(b'development/tools/', b'tools/').replace(b'development/docs/', b'docs/'))
     for name in ('tests/fixtures/vr13b-exit-observations.json', 'tools/native/devbench_136_arraydecode.xmake.lua',
                  'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock',
                  'tools/native/vr_original_capture.xmake.lua', 'tools/native/vr_original_capture.lock',
@@ -62,23 +63,29 @@ def main():
         entries[name] = source(name).read_bytes()
     allowed = {'docs': {'.md'}, 'tests': {'.py', '.cpp', '.h'}, 'tools': {'.py', '.cpp', '.h'},
                'native': {'.cpp', '.h', '.inl', '.psc'}, 'integrations': {'.js'}, 'agent-kit': {'.txt', '.md', '.json'}}
-    for folder, suffixes in allowed.items():
-        for p in source(folder).rglob('*'):
-            if p.is_file() and '__pycache__' not in p.parts and p.suffix in suffixes:
-                name = folder + '/' + p.relative_to(source(folder)).as_posix()
-                raw = p.read_bytes()
-                if folder == 'docs':
-                    raw = raw.replace(b'(../src/main/', b'(../').replace(b'(../../dependencies.json)', b'(../dependencies.json)')
-                entries[name] = raw
+    trees = [(folder, source(folder), suffixes) for folder, suffixes in allowed.items()]
     if CHECKOUT:
-        for test in (TEST / 'polygon').glob('test_*.py'):
-            entries['tools/polygon/' + test.name] = test.read_bytes()
+        trees.extend([('native', VR_MAIN / 'native', allowed['native']),
+                      ('tests', VR_TEST / 'tests', allowed['tests']),
+                      ('tools/polygon', POLYGON, {'.py'}),
+                      ('tools/polygon', POLYGON_TEST, {'.py'})])
+    for folder, base, suffixes in trees:
+        for p in base.rglob('*'):
+            if not p.is_file() or '__pycache__' in p.parts or p.suffix not in suffixes:
+                continue
+            if folder == 'tools' and p.is_relative_to(base / 'build'):
+                continue
+            name = folder + '/' + p.relative_to(base).as_posix()
+            if name in entries:
+                raise ValueError('Duplicate portable member: ' + name)
+            raw = p.read_bytes()
+            entries[name] = portable_doc(raw) if folder == 'docs' else raw
     # Keep operator assets with the Python modules. Never include live stand data.
     for name in ('tools/polygon/board.html', 'tools/polygon/LICENSE', 'tools/polygon/README.md',
                  'tools/polygon/host-config.example.json', 'docs/polygon-archive.txt'):
         entries[name] = source(name).read_bytes()
-    for guide in (DEV / 'tools/polygon/docs').glob('*.md'):
-        entries[guide.relative_to(DEV).as_posix()] = guide.read_bytes()
+    for guide in (POLYGON / 'docs').glob('*.md'):
+        entries['tools/polygon/docs/' + guide.name] = guide.read_bytes()
     portable = output / ('skyrim-autotest-' + VERSION + '-portable.zip')
     write_archive(portable, entries)
     kit_entries = dict(entries)

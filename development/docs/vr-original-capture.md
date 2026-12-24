@@ -28,7 +28,7 @@ using provider `autotest-vr-png` and module basename `AutotestVROriginalCapture.
 Pin the SHA-256 of each DLL and the canonical SHA-256 of the registered
 renderer descriptor. The descriptor comes from `capture {"kind":"extensions"}`
 and corresponds to `Descriptor` in
-[`OriginalCaptureContract.h`](../src/main/native/vr-capture/OriginalCaptureContract.h).
+[`OriginalCaptureContract.h`](../autotest-vr/src/main/native/vr-capture/OriginalCaptureContract.h).
 Use `skyrim_autotest.restart_budget.digest` on the descriptor object to obtain
 the canonical hash. The source condition and exact output path are checked
 along with the capture response and event. The screenshot action uses the

@@ -8,7 +8,7 @@ attempt with both-wands activation enabled saw no exact secondary-ray target
 and stopped before input. See runs `20261006-022050-1197d5` and
 `20261006-023249-01eaf3` when interpreting those results.
 
-The [direct pickup scenario](../src/main/skyrim_autotest/examples/vr-direct-pickup.scenario.json)
+The [direct pickup scenario](../autotest/src/main/skyrim_autotest/examples/vr-direct-pickup.scenario.json)
 qualifies a controlled one-binding change. It assigns the free primary Vive
 trackpad click to the native gameplay `Activate` event. The secondary
 `Teleport Or Activate` row is preserved for the existing movement route.

@@ -1,8 +1,8 @@
 # Skyrim Autotest
 
-From a checkout use `python run.py --help` or `skyrim-autotest.cmd --help`.
+From a checkout use `python development/tools/build/run.py --help` or `development/tools/build/skyrim-autotest.cmd --help`.
 The module commands below assume an installed package or a portable extraction.
-For a checkout use `python run.py` in place of `python -m skyrim_autotest`.
+For a checkout use `python development/tools/build/run.py` in place of `python -m skyrim_autotest`.
 See [source paths and offline checks](development/docs/source-tree.md).
 
 [Dashboard](development/docs/launch-dashboard.md) is a local FIFO board for SE and VR.
@@ -90,7 +90,7 @@ history checks. `validate-native14` checks an already collected file without a
 game/configuration; its success is not live platform or mod-test acceptance.
 
 Version0.3.1 adds a separate **Skyrim SE** launch path, a reproducible narrow
-DevBench1.32 compatibility build, and a vendor-neutral [AI-agent kit](development/src/main/agent-kit/START-HERE.md).
+DevBench1.32 compatibility build, and a vendor-neutral [AI-agent kit](development/autotest/src/main/agent-kit/START-HERE.md).
 `review-plan` critiques declared behavior coverage and priority without claiming
 whole-mod or executed coverage. See [current toolchain and qualification limits](development/docs/toolchain-refresh.md).
 
@@ -144,7 +144,7 @@ optional in-game data provider; install/stage it separately when a scenario uses
 its `inspect` kind. DevBench provides the in-game tool transport. Devkit's AHK
 frontend is optional and is not a serial prerequisite for this executor.
 For NIF/TRI geometry and morph evidence, use the separately installed
-[Morphbench companion](development/src/main/skyrim_autotest/examples/morphbench/README.md).
+[Morphbench companion](development/autotest/src/main/skyrim_autotest/examples/morphbench/README.md).
 
 ## Install and first configuration
 
@@ -172,7 +172,7 @@ python C:/Tools/skyrim-autotest/run.py init --directory C:/TestBench/config
 
 Edit the external `config.json` with your own installation paths. See
 [configuration](development/docs/configuration.md), [scenario contract](development/docs/scenarios.md),
-[dependency acquisition](dependencies.json) and the [operation notes](development/docs/operation-notes.md).
+[dependency acquisition](development/tools/build/dependencies.json) and the [operation notes](development/docs/operation-notes.md).
 The generated physical-probe examples deliberately contain replacement fixture
 names/hashes and cannot run until an authorized save pair is supplied. Calculate
 SHA-256 of each `.ess` and `.skse` using your file tools, put their common stem and

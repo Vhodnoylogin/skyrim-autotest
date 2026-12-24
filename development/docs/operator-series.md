@@ -1,6 +1,6 @@
 # Operator qualification series
 
-The complete [Polygon operator](../tools/polygon/README.md) ships in this source tree.
+The complete [Polygon operator](../polygon/src/main/README.md) ships in this source tree.
 No separate repository, chat or daemon is required. The optional --dashboard
 override selects an installed operator directory. Always reuse the existing
 --root and its queue.sqlite3. Do not post standalone notices on that stand.

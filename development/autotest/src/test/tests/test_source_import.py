@@ -2,7 +2,7 @@
 from importlib.util import cache_from_source
 import os
 from pathlib import Path
-from tools.source_layout import MAIN, ROOT
+from tools.source_layout import MAIN, BUILD
 import py_compile
 import shutil
 import subprocess
@@ -20,7 +20,7 @@ class SourceImportTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.distribution = self.root / 'distribution'
         self.package = self.distribution / 'skyrim_autotest'
-        repo = ROOT
+        repo = BUILD
         shutil.copytree(MAIN / self.package.name, self.package, ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copyfile(repo / 'run.py', self.distribution / 'run.py')
 

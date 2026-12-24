@@ -19,7 +19,7 @@ else:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / 'src/main' if (ROOT / 'src/main').is_dir() else ROOT
+MAIN = ROOT / 'autotest/src/main' if (ROOT / 'autotest/src/main').is_dir() else ROOT
 DEV_BENCH = 'cb0c0a9898f656e6df9697570026e7ef2705c44f'
 COMMON_LIB = 'abe9ca7b7318dbc04bccfcd59fc3fb670244c2d7'
 SUBMODULES = {**safety.SUBMODULES}

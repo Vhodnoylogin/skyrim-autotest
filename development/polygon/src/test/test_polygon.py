@@ -12,8 +12,8 @@ import unittest
 from unittest.mock import patch
 
 operator = Path(__file__).resolve().parent
-if operator.name == "polygon" and operator.parent.name == "test":
-    operator = operator.parents[2] / "tools/polygon"
+if operator.name == "test":
+    operator = operator.parent / "main"
 spec = importlib.util.spec_from_file_location("polygon", operator / "polygon.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)

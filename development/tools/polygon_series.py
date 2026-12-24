@@ -7,7 +7,8 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'src/main'), str(ROOT)]
+sys.path[:0] = [str(ROOT / 'autotest/src/main'), str(ROOT)]
+from tools.source_layout import POLYGON
 from skyrim_autotest.launch_attempts import retryable, validate_limit
 
 
@@ -167,7 +168,7 @@ def execute(board, path, limit=3, *, idle_check):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--dashboard', type=Path, default=Path(__file__).resolve().with_name('polygon'),
+    parser.add_argument('--dashboard', type=Path, default=POLYGON,
                         help='Operator modules (default: bundled tools/polygon). Does not select a queue.')
     parser.add_argument('--request', type=Path, required=True)
     parser.add_argument('--attempts', type=int, default=3)

@@ -2,7 +2,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / 'src/main' if (ROOT / 'src/main').is_dir() else ROOT
+MAIN = ROOT / 'autotest/src/main' if (ROOT / 'autotest/src/main').is_dir() else ROOT
 
 if __package__:
     from . import devbench_136_papyrus_text as papyrus_text

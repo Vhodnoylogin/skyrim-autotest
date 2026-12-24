@@ -61,9 +61,9 @@ require positive VFS pins for the stock VR `Interface/TweenMenu.swf` and a
 supported Vive `Interface/Controls/PC/controlmapvr.txt`. Extract the movie
 from your own Skyrim VR archive and project those exact bytes into the
 test profile to obtain a loose-file pin. See the
-[player-input Inventory scenario](../src/main/skyrim_autotest/examples/vr-vive-inventory-menu.scenario.json).
+[player-input Inventory scenario](../autotest/src/main/skyrim_autotest/examples/vr-vive-inventory-menu.scenario.json).
 
-The [direct swipe example](../src/main/skyrim_autotest/examples/vr-vive-inventory-swipe.scenario.json)
+The [direct swipe example](../autotest/src/main/skyrim_autotest/examples/vr-vive-inventory-swipe.scenario.json)
 opens the child menu without another trigger. Preserve the active profile's
 Inventory movie, particularly when using SkyUI VR. A stock Inventory movie
 over an active SkyUI installation can cause error 5. A retained Tween parent
@@ -460,7 +460,7 @@ To observe the same facts independently use `menu.read` with `inventorySelection
 `inventoryEquipment:true` and `itemFormId` for `InventoryMenu`. The read-only data
 is under `menu.item.equipment`. The capability gate verifies the owned
 DevBench schema before the scenario begins. The example
-[SE SkyUI equipment scenario](../src/main/skyrim_autotest/examples/se-inventory-equipment.scenario.json)
+[SE SkyUI equipment scenario](../autotest/src/main/skyrim_autotest/examples/se-inventory-equipment.scenario.json)
 also closes Inventory and corroborates equipment in the resumed game world.
 
 An SE attack can request `requireEngineHit:true` to collect a matching
@@ -917,7 +917,7 @@ increments and requires two fresh native crosshair samples of the same
 target handle. A target whose crosshair is already verified needs no turn.
 
 For a full path from placement to ordinary pickup, use the
-[off-axis QASmoke candidate](../src/main/skyrim_autotest/examples/se-aim-pickup.scenario.json).
+[off-axis QASmoke candidate](../autotest/src/main/skyrim_autotest/examples/se-aim-pickup.scenario.json).
 The fixture can set `yawOffsetDegrees` and `pitchOffsetDegrees` within
 the validated placement bounds. `pickup` with `nativeAim:true` rechecks
 the actual crosshair and requested fixture incarnation before the mapped

@@ -22,15 +22,15 @@ editions, rather than qualifying the installed provider or a game flow.
 To register a separate SKSE component through the published DevBench API, see
 the [native player observation example](owned-snapshot-example.md).
 For external file evidence, the
-[Morphbench companion](../src/main/skyrim_autotest/examples/morphbench/README.md)
+[Morphbench companion](../autotest/src/main/skyrim_autotest/examples/morphbench/README.md)
 has its own request and receipt format. The operator runs it separately
 and attaches the result to the test report.
 
 ## Load-order example
 
-[The manifest](../src/main/skyrim_autotest/examples/test-extension-load-order.manifest.json)
+[The manifest](../autotest/src/main/skyrim_autotest/examples/test-extension-load-order.manifest.json)
 exports `mod-index` as the native `Game.GetModByName(String) -> Int` call and
-declares the separate `spawn` fixture route. [The scenario](../src/main/skyrim_autotest/examples/test-extension-load-order.scenario.json)
+declares the separate `spawn` fixture route. [The scenario](../autotest/src/main/skyrim_autotest/examples/test-extension-load-order.scenario.json)
 uses only `mod-index`, after common startup into `QASmoke`. It checks the actual
 typed return for `Skyrim.esm`; the expected base-game index is zero. It creates
 no NPC and needs no subject mod.

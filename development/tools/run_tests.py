@@ -8,14 +8,16 @@ import unittest
 def main():
     tools = Path(__file__).resolve().parent
     sys.path.insert(0, str(tools))
-    from source_layout import CHECKOUT, DEV, MAIN, TEST
+    from source_layout import CHECKOUT, DEV, MAIN, TEST, POLYGON, POLYGON_TEST, VR_TEST
     suites = {'executor': TEST / 'tests',
-              'polygon': TEST / 'polygon' if CHECKOUT else tools / 'polygon'}
+              'polygon': POLYGON_TEST}
+    if CHECKOUT:
+        suites['vr'] = VR_TEST / 'tests'
     if len(sys.argv) == 1:
         codes = [subprocess.call([sys.executable, '-I', '-B', __file__, name]) for name in suites]
         return int(any(codes))
     directory = suites[sys.argv[1]]
-    sys.path[:0] = [str(MAIN), str(DEV), str(TEST), str(tools / 'polygon')]
+    sys.path[:0] = [str(MAIN), str(DEV), str(TEST), str(POLYGON), str(TEST / 'tests'), str(VR_TEST / 'tests')]
     suite = unittest.defaultTestLoader.discover(str(directory))
     return int(not unittest.TextTestRunner(verbosity=0).run(suite).wasSuccessful())
 

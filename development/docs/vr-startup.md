@@ -57,7 +57,7 @@ For full-cycle qualification, put the pinned upstream null-driver ZIP in
 `<autotest-runtime>/dependencies/driver-dedb8ab.zip` alongside the
 `driver-build` directory. The ZIP supplies SteamVR's stock driver
 resources. Use the `driver.archive` URL and `driver.archiveSha256` from
-[`dependencies.json`](../../dependencies.json), or an existing matching copy.
+[`dependencies.json`](../tools/build/dependencies.json), or an existing matching copy.
 Include the archive as a pinned input in the qualification order.
 `config-check --qualification` verifies the ZIP and the external adapter
 separately. A qualification with a missing or changed ZIP stops before setup.
@@ -167,7 +167,7 @@ Background observations use the [pinned OpenVR 1.26.7 definitions](https://githu
 
 ## Owner-operated pickup evidence
 
-The [hardware pickup example](../src/main/skyrim_autotest/examples/vr-hardware-owner-pickup.scenario.json)
+The [hardware pickup example](../autotest/src/main/skyrim_autotest/examples/vr-hardware-owner-pickup.scenario.json)
 places one disposable Firewood reference and lets the operator pick it up.
 The hardware route must use one SteamVR driver that supplies the headset and
 both controllers. Add `vr_hardware_pickup` to the runner configuration with

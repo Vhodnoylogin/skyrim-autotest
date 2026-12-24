@@ -11,7 +11,7 @@ import subprocess
 BASE='d6630ddd672bef22bf2121944fb2c7b8ffec4f1c'
 COMMONLIB='9106d402cfc7dcbc5bf7458be6748af19d7fc914'
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / 'src/main' if (ROOT / 'src/main').is_dir() else ROOT
+MAIN = ROOT / 'autotest/src/main' if (ROOT / 'autotest/src/main').is_dir() else ROOT
 
 
 def apply(source):
