@@ -6,6 +6,8 @@ import re
 import time
 import uuid
 
+from .session_guard import Blocked, HTTPResponseError, ToolError
+from .storage import atomic_json
 from .editions import INITIAL_WORLD_REQUIREMENT
 
 
@@ -66,7 +68,6 @@ BRIDGE_ROUTES = {'procs', 'ping', 'session', 'profiles/capabilities'}
 def failure(stage, error):
     from . import native
     from .dashboard import LaunchQueued
-    from .runner import Blocked, HTTPResponseError, ToolError
     from .run_inputs import InputMismatch
 
     result = {'code': stage, 'reason': STAGES[stage], 'exceptionType': type(error).__name__}
@@ -130,7 +131,6 @@ class Admission:
         return self.pending_directory
 
     def refuse(self, error):
-        from .runner import atomic_json
 
         diagnosis = failure(self.stage, error)
         details = {'requestId': self.data['requestId'], 'stage': self.stage, 'failure': diagnosis}

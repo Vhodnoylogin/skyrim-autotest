@@ -1,6 +1,10 @@
 # AI-agent instructions: Skyrim Autotest
 
-For an independent installation, start with docs/standalone.md. The same CLI
+For a Nexus installation start with START-HERE.md next to Autotest.cmd.
+Choose script for fixed steps, agent for one act request at a time, or assist
+for a paired player chat with Polygon. Dashboard serializes installed runs.
+Read the live result and verify restoration before further tests.
+For the developer portable start with docs/standalone.md. The same CLI
 works for SE and VR. Use player input to exercise controls, DevBench to set up
 the scene, and structured reads to collect world state. Supply the game profile
 and JSON scenario to the executor, which launches Skyrim, executes the scenario
@@ -22,8 +26,8 @@ For native14 read docs/native14.md and docs/native14-live.md: validate actual
 availability masks, exact endpoint/module pins and the owned ready game. Offline
 validation, command receipts and diagnostic history do not prove gameplay,
 rendered behavior, input consumption, equipment transactions or physics.
-If the operator has selected Polygon, follow its admission and never bypass it
-with a direct run or another runtime root.
+Keep an existing legacy Polygon qualification stand on its own admission
+queue and runtime. The Nexus Polygon launcher handles player chat only.
 
 The public workflow uses `config-check --scenario <FILE>`, `preflight`, and
 `run` with a local profile. The maintainer procedure is documented separately

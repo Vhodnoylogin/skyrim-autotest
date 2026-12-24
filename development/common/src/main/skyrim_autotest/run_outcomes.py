@@ -2,6 +2,8 @@
 import copy
 import time
 
+from .session_guard import HTTPResponseError, ToolError
+
 
 ASSERTION_FAILURES = {'assertion_failed', 'assertion_timeout'}
 
@@ -42,8 +44,6 @@ def complete(session):
 
 
 def fail(session, error, status):
-    from .runner import HTTPResponseError, ToolError
-
     active = _active(session)
     if active is None:
         return

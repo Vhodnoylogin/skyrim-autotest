@@ -10,7 +10,6 @@ import time
 from .command_bus import BusError, action_ingress, read_interactive_route
 from .command_bus_http import CommandHTTPClient
 from .interactive import InteractiveError, _active_owner_hold
-from .restart_budget import digest
 
 
 def _paired_hold(directory):
@@ -25,8 +24,8 @@ def _paired_hold(directory):
             or any(type(action) is not str for action in agent['actions'])
             or len(set(agent['actions'])) != len(agent['actions'])):
         raise InteractiveError('The owned hold has no matching paired model input')
-    channel_hash = digest(channel)
-    if metadata.get('channelConfigurationSha256') != channel_hash:
+    channel_hash = metadata.get('channelConfigurationSha256')
+    if not channel_hash:
         raise InteractiveError('The command channel configuration changed since interactive readiness')
     context = {'runId': state['id'], 'edition': config.get('game_edition', 'vr'),
                'channelConfig': metadata['channelConfig'], 'channelIdentity': metadata['channelIdentity'],
@@ -64,6 +63,13 @@ def describe(directory, *, check_http=False):
     context['http']['verified'] = check_http
     return {'schemaVersion': 1, 'status': 'ready', **context,
             'expiresAtUnixSeconds': cutoff}
+
+
+def recheck(directory, attached):
+    current = describe(directory)
+    if any(current[k] != attached[k] for k in ('channelIdentity', 'channelConfig', 'agentInput', 'runId')):
+        raise ValueError('The original attached player route changed')
+    return min(attached['expiresAtUnixSeconds'], current['expiresAtUnixSeconds'])
 
 
 def main(argv=None):

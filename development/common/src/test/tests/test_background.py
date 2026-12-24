@@ -66,8 +66,9 @@ class BackgroundTests(unittest.TestCase):
     def test_optin_logs_attempt_without_treating_foreground_as_input_proof(self):
         session=self.Session()
         focus={'requested':False,'focused':False,'foreground':{'pid':999}}
-        with patch.object(native,'focus_owned',return_value=focus):
+        with patch.object(native,'focus_owned',return_value=focus) as observe:
             result=ensure_owned_focus(session,{'allowBackgroundVR':True},'before-grip')
+            observe.assert_called_once_with(session.state['game'], activate=False)
         self.assertEqual(result,focus)
         self.assertEqual(session.logs[-1][0],'background-vr-attempt')
         self.assertTrue(session.logs[-1][1]['physicalAssertionsRequired'])
@@ -101,7 +102,7 @@ class FocusRecoveryTests(unittest.TestCase):
         with patch.object(native,'focus_owned',side_effect=[{'focused':False},{'focused':True}]) as focus, patch('skyrim_autotest.vr_probe.time.sleep'):
             ensure_owned_focus(session,{},'startup-confirmation')
         self.assertEqual(focus.call_args_list[0].kwargs,{'activate':False})
-        self.assertIn('timeout',focus.call_args_list[1].kwargs)
+        self.assertEqual(focus.call_args_list[1].kwargs,{'activate':False})
         self.assertFalse(session.state['focusInputPaused'])
         self.assertTrue(any(k=='focus-recovered' for k,v in session.logs))
 

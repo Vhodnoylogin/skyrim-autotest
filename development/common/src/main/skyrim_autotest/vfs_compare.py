@@ -8,7 +8,7 @@ import re
 from . import launch_lineage, launch_receipts, launch_vfs, restart_budget
 from .editions import TARGETS
 from .qualification_run import _entries, _PROOF_ERRORS, _require, _RUN_ID
-from .qualification_steps import _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT, _read_json
+from .qualification_steps import journal_rows, _read_json
 from .scenarios import json_equal
 
 
@@ -120,27 +120,19 @@ def _journal(path, operation, step, lineage, launch_kind):
         kinds.add(_RESERVATION)
     digest = hashlib.sha256()
     rows = {}
-    size = 0
-    with _artifact(path, _JOURNAL_LIMIT) as stream:
-        for line, raw in enumerate(iter(lambda: stream.readline(_JSON_LIMIT + 1), b''), 1):
-            size += len(raw)
-            _require(len(raw) <= _JSON_LIMIT and size <= _JOURNAL_LIMIT and raw.endswith(b'\n'),
-                     'VFS archive journal is oversized or incomplete')
-            digest.update(raw)
-            row = _decode(raw)
-            _require(type(row) is dict and type(row.get('kind')) is str, 'Malformed VFS archive journal row')
-            kind = row['kind']
-            if kind in kinds:
-                same_scope = _step_scope(row, step)
-                original = _operation_id(row) == operation
-                if not (same_scope or original):
-                    continue
-                _require(same_scope and original, 'The original Bridge operation moved to a different journal scope')
-            elif not ((kind == _LINEAGE and lineage is not None and row.get('key') == lineage.get('key'))
-                      or (kind == _RECOVERY and _operation_id(row) == operation)):
+    for line, _, row in journal_rows(path, digest, require_kind=True):
+        kind = row['kind']
+        if kind in kinds:
+            same_scope = _step_scope(row, step)
+            original = _operation_id(row) == operation
+            if not (same_scope or original):
                 continue
-            _require(kind not in rows, 'Duplicate original Bridge journal evidence: ' + kind)
-            rows[kind] = line, row
+            _require(same_scope and original, 'The original Bridge operation moved to a different journal scope')
+        elif not ((kind == _LINEAGE and lineage is not None and row.get('key') == lineage.get('key'))
+                  or (kind == _RECOVERY and _operation_id(row) == operation)):
+            continue
+        _require(kind not in rows, 'Duplicate original Bridge journal evidence: ' + kind)
+        rows[kind] = line, row
     return rows, digest.hexdigest()
 
 

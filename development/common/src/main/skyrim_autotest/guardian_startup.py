@@ -5,10 +5,13 @@ import subprocess
 import time
 import uuid
 
+from .session_guard import Blocked
+from .storage import atomic_json, read_json
+
 
 def start(session, timeout=12):
     from . import native
-    from .runner import Blocked, guardian_command, read_json
+    from .runner import guardian_command
 
     if 'guardianStartup' in session.state:
         raise Blocked('Guardian startup was already requested; no replay')
@@ -60,7 +63,6 @@ def startup_intent(state, nonce):
 
 def acknowledge(directory, state, intent):
     from . import native
-    from .runner import atomic_json
 
     identity = native.identity(os.getpid())
     if not identity or intent.get('pid') != identity['pid']:

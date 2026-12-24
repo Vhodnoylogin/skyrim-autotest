@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import re
+
+from .storage import sha
 from .config import P
 
 ACTION='restart_with_fixture_subject_settings'
@@ -133,7 +135,6 @@ def bytes_for(b,target):
 
 
 def atomic_write(b,target,data,profile=False,program_subject=None,slot_subject=None):
-    from .runner import sha
     written_json=None
     if program_subject is not None:
         written_json=json.loads(data);settings(written_json)
@@ -244,7 +245,7 @@ def perform(b,req):
             'requestedSettings':copy.deepcopy(req['settings']),'requestedHandedness':req['inputHandedness'],'completed':False}
     def between_launch():
         from . import native
-        from .runner import GAME_NAMES,set_ini
+        from .runner import GAME_NAMES, set_ini
         if any(p['name'].lower() in GAME_NAMES for p in native.processes()):raise ValueError('Fixture changes require fully stopped game/loaders')
         # VRIK may save its last loaded pose on exit. Corroborate only that
         # numeric pose output against the pre-exit identity-bound readback.

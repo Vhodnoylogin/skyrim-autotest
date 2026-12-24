@@ -1,5 +1,13 @@
 # Agent input for an owned interactive session
 
+In an MO2 installation, `Autotest.cmd connect --mode assist --agent AGENT_ID
+--conversation CHAT_ID` prepares a paired channel. Use a new settings folder
+for each binding. Launch a scenario with that configuration and attach to its
+live run with `Autotest.cmd attach-interactive --run-directory RUN --check-http`.
+Start `Polygon.cmd` in a terminal to chat, or use `Polygon.cmd listen` with the
+voice configuration. The agent must be connected to handle the player's messages.
+`/quit` closes the chat. `finish-interactive` requests cleanup of the session.
+
 Use this optional route with an already prepared, owned SE or VR session.
 Each input can produce one explicit action. Scene observations are available
 by default. Movement, owner takeover and original capture are opt-in. The agent
@@ -241,7 +249,10 @@ to `allowedTools`. Use this scope only with the owned virtual OpenVR file
 adapter and the exact direct-wand profile. The executor reads the current
 game settings for direct movement and quick teleport. It does not set either
 option or bring the application to the foreground. The ready event advertises
-`vr-move-hold` on a VR profile configured for this route.
+`vr-move-hold` on a VR profile configured for this route. When
+`allow_background_physical_vr` is enabled, the file driver can deliver a
+bounded movement in the background. Read the observed player displacement
+and the final neutral controller state before reporting success.
 
 ```json
 {

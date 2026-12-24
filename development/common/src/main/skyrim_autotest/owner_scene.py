@@ -3,6 +3,8 @@ import hashlib
 from pathlib import Path
 import re
 
+from .session_guard import devbench_endpoint
+from .storage import atomic_json
 from .actor_domain import form
 
 
@@ -163,7 +165,7 @@ def capture(backend, action_id, settings, verify_source):
     from .assisted_capture import image_info
     from .fixture_actors import owned_world
     from .restart_budget import digest
-    from .runner import atomic_json, devbench_endpoint, request
+    from .runner import request
 
     session, config = backend.s, policy(settings)['capture']
     world = owned_world(backend)

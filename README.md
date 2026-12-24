@@ -1,15 +1,25 @@
 # Skyrim Autotest
 
+**0.4.0rc1** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
+
+Choose the SE or VR archive for your MO2 instance. Enable it in a test profile, open the mod folder and run `SKSE\SkyrimAutotest\Autotest.cmd` outside MO2. The embedded interpreter is private to the mod. The game, SKSE, MO2 API Bridge and DevBench are separate dependencies. Check the guide for SteamVR, virtual driver build requirements, optional native providers and Whisper.
+
+**Connection prompt for your agent**
+
+```text
+Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script, agent or assist>. Read START-HERE.md and run Autotest.cmd guide --json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Use the shared Dashboard. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. In assist mode bind this conversation, process Polygon text or final speech only, and confirm observed results. Goal: <describe the test>.
+```
+
+In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. In **assist** mode the player can talk to the agent using Polygon. The public Polygon launcher is only the chat client. [Dashboard](development/docs/launch-dashboard.md) is a separate queue viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
+
+## Developer setup
+
 From a checkout use `python development/tools/build/run.py --help` or `development/tools/build/skyrim-autotest.cmd --help`.
 The module commands below assume an installed package or a portable extraction.
 For a checkout use `python development/tools/build/run.py` in place of `python -m skyrim_autotest`.
-See [source paths and offline checks](development/docs/source-tree.md).
+See [source paths and offline checks](development/docs/source-tree.md) and [how to build both MO2 archives](development/docs/source-tree.md#windows-x64-nexus-packages).
 
-[Dashboard](development/docs/launch-dashboard.md) is a local FIFO board for SE and VR.
-It reports who is waiting, the build, edition and readiness. Only the executor
-starts the game. Emergency reset requires direct owner instruction.
-For an existing qualification stand use the [bundled Polygon operator](development/docs/operator-series.md)
-with its existing root. Never create a second queue for the same stand.
+The [legacy Polygon operator](development/docs/operator-series.md) remains in developer builds for existing qualification stands. Use its existing queue and root on those stands.
 
 Choose Skyrim SE, Skyrim VR, or either game with supervised owner interaction.
 The three roles share the same executor and have separately installable
@@ -21,7 +31,7 @@ scene control through DevBench, game observations, an automated game lifecycle
 and a model-neutral scenario interface. The optional semi-test component adds
 human interaction to the edition you install.
 
-The unreleased **0.4.0.dev0** source candidate reconciles the privately retained
+The earlier **0.4.0.dev0** source candidate reconciles the privately retained
 runtime with this repository, preserving the agent guide, examples and existing
 source tests. Read [compatibility and qualification limits](development/docs/runtime-source-reconciliation.md)
 before selecting its provider/startup contracts. It is not a newly qualified VR
@@ -146,12 +156,12 @@ frontend is optional and is not a serial prerequisite for this executor.
 For NIF/TRI geometry and morph evidence, use the separately installed
 [Morphbench companion](development/common/src/main/skyrim_autotest/examples/morphbench/README.md).
 
-## Install and first configuration
+## Developer wheel and portable installation
 
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.4.0.dev0-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.4.0rc1-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
@@ -321,6 +331,8 @@ is required.
 [Use the local SE and VR launch board](development/docs/launch-dashboard.md).
 
 ## Build and checks
+
+See [release packaging](development/docs/source-tree.md) for the two Windows MO2 builds.
 
 ```powershell
 python -B development/tools/run_tests.py

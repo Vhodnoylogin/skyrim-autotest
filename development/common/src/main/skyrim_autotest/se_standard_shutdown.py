@@ -69,12 +69,11 @@ def _matches_load(state, world):
             and type(load.get('ordinal')) is int and load['ordinal'] == 1)
 
 
-def _matches_anchor(anchor, state, world):
-    load = state['ownedLoadTransition']
+def _matches_anchor(anchor, generation, world):
     marker = anchor.get('target', {})
     return (anchor.get('recipe') == arena.RECIPE and anchor.get('status') == 'prepared'
             and anchor.get('runId') == world['runId'] and anchor.get('game') == world['game']
-            and anchor.get('worldGeneration') == load['beforeWorld']['worldGeneration']
+            and anchor.get('worldGeneration') == generation
             and anchor.get('headingDegrees') == arena.HEADING and anchor.get('offsetGameUnits') == arena.OFFSET
             and anchor.get('steps') == {'MoveTo': 'returned', 'SetAngle': 'returned'}
             and _within(anchor.get('position'), arena.POSITION, ANCHOR_RADIUS)
@@ -94,6 +93,40 @@ def _incarnations(backend, reference):
     return player, marker
 
 
+def _stock_marker(backend, anchor):
+    reference = actor_domain.form(backend.resolve(arena.TARGET))
+    if (reference != anchor['target']['reference'] or int(reference, 16) >> 24 >= 0xFE
+            or int(reference, 16) & 0xFFFFFF != int(arena.TARGET['localId'], 16)):
+        raise BindingError('Expected the original full-plugin Dragonborn reference')
+    return reference
+
+
+def interactive_marker(backend, world, handle):
+    """Allow cleanup only in the same disposable initial world after an observed player move."""
+    state = backend.s.state
+    config = state.get('configuration', {})
+    hold = state.get('interactiveSession', {})
+    initial = state.get('initialWorldTransition', {})
+    anchor = state.get('fixtureAnchor', {})
+    attempts = state.get('seMotionAttempts', {})
+    if (config.get('se_fixture_anchor') != arena.RECIPE or not config.get('se_new_game_ui')
+            or config.get('game_edition') != 'se' or config.get('se_shutdown') != POLICY
+            or not config.get('interactive_session', {}).get('seMoveHold') or selected(state)
+            or hold.get('ready') is not False or hold.get('reason') != 'owner-finished'
+            or state.get('ownerSceneHandoff') or hold.get('uncertainCommandIds')
+            or not attempts or any(row.get('status') != 'completed' for row in attempts.values())
+            or state.get('ownedLoadTransition') or state.get('ownedGameRestartCount') or state.get('gameRestartHistory')
+            or initial.get('completed') is not True or initial.get('worldInvalidated')
+            or initial.get('afterGame') != world['game'] or initial.get('worldGeneration') != world['worldGeneration']
+            or not _matches_anchor(anchor, world['worldGeneration'], world)):
+        return None
+    reference = _stock_marker(backend, anchor)
+    if (handle != anchor['playerIncarnation']['runtimeHandle']
+            or _incarnations(backend, reference) != (anchor['playerIncarnation'], anchor['target']['incarnation'])):
+        raise BindingError('Interactive exit requires the original player and stock marker in the same world')
+    return reference
+
+
 def _guard(backend, world):
     if owned_world(backend) != world or not _matches_load(backend.s.state, world):
         raise BindingError('Post-load anchor requires the completed same-process owned save and world')
@@ -108,13 +141,10 @@ def _admit(backend, world):
     _guard(backend, world)
     state = backend.s.state
     anchor = state.get('fixtureAnchor', {})
-    if not _matches_anchor(anchor, state, world):
+    if not _matches_anchor(anchor, state['ownedLoadTransition']['beforeWorld']['worldGeneration'], world):
         raise BindingError('Post-load return requires the original verified stock anchor')
     arena._qualify(backend)
-    marker_reference = actor_domain.form(backend.resolve(arena.TARGET))
-    if (marker_reference != anchor['target']['reference'] or int(marker_reference, 16) >> 24 >= 0xFE
-            or int(marker_reference, 16) & 0xFFFFFF != int(arena.TARGET['localId'], 16)):
-        raise BindingError('Post-load marker is not the original full-plugin Dragonborn reference')
+    marker_reference = _stock_marker(backend, anchor)
     player, marker = _incarnations(backend, marker_reference)
     for current, original in ((player, anchor['playerIncarnation']),
                               (marker, anchor['target']['incarnation'])):
@@ -192,7 +222,7 @@ def require_prepared(state):
     """Guard against beginning a selected stock menu exit after a failed return."""
     record = state.get(KEY, {})
     world = _world(state)
-    if (not _matches_load(state, world) or not _matches_anchor(state.get('fixtureAnchor', {}), state, world)
+    if (not _matches_load(state, world) or not _matches_anchor(state.get('fixtureAnchor', {}), state['ownedLoadTransition']['beforeWorld']['worldGeneration'], world)
             or record.get('status') != 'prepared' or record.get('world') != world
             or record.get('dispatchReturned') is not True):
         raise BindingError('Standard SE menu exit requires the independently verified post-load Player anchor')

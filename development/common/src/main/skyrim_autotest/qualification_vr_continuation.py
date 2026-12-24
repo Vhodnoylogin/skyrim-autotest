@@ -1,6 +1,5 @@
 """Verify the original evidence for one owned VR return from the grip fixture."""
 
-import json
 from . import hardware, inventory_events, vr_pickup
 from .fixture_anchor import CELL, TRANSITION_RECIPE
 from .owned_saves import lifecycle
@@ -19,7 +18,6 @@ PLAYER = '0x00000014'
 INPUT = {'device': 'vrTrackedSet', 'action': 'observe'}
 STAGES = ['before-disable', 'before-disable', 'before-delete', 'after-release', 'after-release']
 MUTATIONS = {'Disable': [False], 'Delete': []}
-MAX_ROW = 16 * 1024**2
 MAX_WINDOW = 32 * 1024**2
 
 
@@ -38,36 +36,28 @@ def selected(state, scenario):
 
 
 def _journal(directory):
-    from .qualification_vr import _regular
+    from .qualification_steps import journal_rows
 
     path = directory / 'steps.jsonl'
-    length = _regular(path, 512 * 1024**2)
     special = {CALIBRATED: [], START: [], OBSERVED: [], INTENT: [], COMPLETED: [], 'post': []}
     rows, collecting, used = [], False, 0
-    with path.open('rb') as stream:
-        line = 0
-        while saved := stream.readline(MAX_ROW + 1):
-            line += 1
-            _need(len(saved) <= MAX_ROW and saved.endswith(b'\n'), 'partial or oversized original journal row')
-            row = json.loads(saved)
-            _need(type(row) is dict, 'invalid original journal row')
-            kind, step = row.get('kind'), row.get('scenarioStep', {})
-            if kind == 'phase' and row.get('name') == 'calibrate-neutral-pose':
-                _need(not rows, 'repeated original calibration')
-                collecting = True
-            if (kind == 'phase' and step.get('section') == 'postSteps'
-                    and type(step.get('index')) is int and step['index'] == 0):
-                special['post'].append((line, row))
-                collecting = False
-            _need(not collecting or step.get('section') != 'postSteps',
-                  'post-step work appeared before the first continuation phase')
-            if kind in special and kind != 'post':
-                special[kind].append((line, row))
-            if collecting:
-                used += len(saved)
-                _need(used <= MAX_WINDOW, 'original continuity window exceeds archive budget')
-                rows.append((line, row))
-        _need(stream.tell() == length == path.stat().st_size, 'original journal changed during verification')
+    for line, row_bytes, row in journal_rows(path):
+        kind, step = row.get('kind'), row.get('scenarioStep', {})
+        if kind == 'phase' and row.get('name') == 'calibrate-neutral-pose':
+            _need(not rows, 'repeated original calibration')
+            collecting = True
+        if (kind == 'phase' and step.get('section') == 'postSteps'
+                and type(step.get('index')) is int and step['index'] == 0):
+            special['post'].append((line, row))
+            collecting = False
+        _need(not collecting or step.get('section') != 'postSteps',
+              'post-step work appeared before the first continuation phase')
+        if kind in special and kind != 'post':
+            special[kind].append((line, row))
+        if collecting:
+            used += row_bytes
+            _need(used <= MAX_WINDOW, 'original continuity window exceeds archive budget')
+            rows.append((line, row))
     _need(all(len(special[key]) == 1 for key in (CALIBRATED, START, COMPLETED, 'post'))
           and len(special[OBSERVED]) >= len(STAGES) and len(special[INTENT]) == len(MUTATIONS),
           'one original calibration, bounded observation sequence, retirement and first post-step required')

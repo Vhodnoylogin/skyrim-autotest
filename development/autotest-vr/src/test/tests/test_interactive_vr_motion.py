@@ -233,6 +233,13 @@ class InteractiveVRMotionTests(unittest.TestCase):
         self.assertEqual(attempt['status'], 'released')
         self.assertEqual(attempt['horizontalDistanceGameUnits'], 0)
 
+    def test_background_virtual_input_still_needs_displacement_and_neutral_release(self):
+        self.state['configuration']['allow_background_physical_vr'] = True
+        self.lose_focus = True
+        self.assertEqual(self.execute()['reason'], 'owner-finished')
+        self.assertTrue(self.receipt()['observed'])
+        self.check_neutral()
+
     def test_focus_loss_neutralizes_without_replaying_the_pulse(self):
         self.lose_focus = True
         with self.assertRaisesRegex(interactive.InteractiveError, 'Owned VR foreground unavailable'):

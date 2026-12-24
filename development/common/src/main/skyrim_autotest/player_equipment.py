@@ -2,6 +2,8 @@
 
 import re
 
+from .session_guard import devbench_endpoint, fence_devbench
+
 
 OBSERVATION = 'player.equipment'
 _WEAPON_STATES = {'sheathed', 'wantToDraw', 'drawing', 'drawn', 'wantToSheathe', 'sheathing'}
@@ -22,7 +24,6 @@ def _slot(value):
 
 def observe(backend):
     from .initial_world import guard_checkpoint
-    from .runner import devbench_endpoint, fence_devbench
 
     session = backend.s
     with fence_devbench(session):

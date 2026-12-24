@@ -5,6 +5,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import time
 
+from .storage import sha as _digest
 from . import mapped_images, vr_startup
 
 MODE = 'installed-steamvr-driver-v1'
@@ -20,11 +21,6 @@ def policy(value):
                    for key in ('driverSha256', 'openvrApiSha256', 'runtimeApiSha256'))):
         raise ValueError('vr_hardware requires an installed non-null driver name and exact driver/OpenVR API SHA-256')
     return dict(value)
-
-
-def _digest(path):
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def _checked_file(path, expected):
@@ -54,21 +50,34 @@ def _routing(path, driver):
     return {'sha256': hashlib.sha256(raw).hexdigest(), 'forcedDriver': forced, 'nullEnabled': False}
 
 
-def configured_route(configuration, openvr_paths):
-    """Verify absolute installed bytes and use the existing runtime registration."""
-    pins = policy(configuration['vr_hardware'])
+def _installation(configuration, openvr_paths, provider):
+    if not isinstance(provider, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,31}', provider) or provider == 'null':
+        raise ValueError('Select a non-null installed SteamVR driver name')
     registration = Path(openvr_paths).resolve()
     paths, runtime = vr_startup.registered_runtime(registration)
     runtime = runtime.resolve()
     settings = Path(paths['config'][0]).resolve() / 'steamvr.vrsettings'
-    provider = pins['driver']
-    driver = runtime / 'drivers' / provider / 'bin/win64' / f'driver_{provider}.dll'
-    game_api = Path(configuration['game']).resolve() / 'openvr_api.dll'
-    return {'mode': MODE, 'registration': str(registration), 'runtime': str(runtime),
-            'settings': str(settings), 'routing': _routing(settings, provider),
-            'driver': _checked_file(driver, pins['driverSha256']),
-            'openvrApi': _checked_file(game_api, pins['openvrApiSha256']),
-            'runtimeApi': _checked_file(runtime / 'bin/win64/openvr_api.dll', pins['runtimeApiSha256'])}
+    files = {'driver': runtime / 'drivers' / provider / 'bin/win64' / f'driver_{provider}.dll',
+             'openvrApi': Path(configuration['game']).resolve() / 'openvr_api.dll',
+             'runtimeApi': runtime / 'bin/win64/openvr_api.dll'}
+    route = {'mode': MODE, 'registration': str(registration), 'runtime': str(runtime),
+             'settings': str(settings), 'routing': _routing(settings, provider)}
+    return route, files
+
+
+def installed_policy(configuration, provider):
+    """Snapshot the user-selected installed driver without changing SteamVR settings."""
+    _, files = _installation(configuration, configuration['openvr_paths'], provider)
+    if any(path.resolve() != path or not path.is_file() for path in files.values()):
+        raise ValueError('The selected SteamVR driver and both OpenVR APIs must be installed locally')
+    return policy({'driver': provider, **{key + 'Sha256': _digest(path) for key, path in files.items()}})
+
+
+def configured_route(configuration, openvr_paths):
+    """Verify absolute installed bytes and use the existing runtime registration."""
+    pins = policy(configuration['vr_hardware'])
+    route, files = _installation(configuration, openvr_paths, pins['driver'])
+    return {**route, **{key: _checked_file(path, pins[key + 'Sha256']) for key, path in files.items()}}
 
 
 def recheck_route(state, *, before_setup=False):
@@ -260,7 +269,6 @@ def guard_close(session, native, target=None, *, timeout=5):
 
 class CloseGuard:
     """Keep the pinned custody protocol; fence its exact close transport."""
-
     def __init__(self, session, native):
         self.session = session
         self.native = native

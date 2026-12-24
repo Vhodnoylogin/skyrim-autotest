@@ -95,25 +95,18 @@ def dispatch_receipt(state, target):
 def _journal(directory, target, cold, proof, state):
     from . import launch_lineage, launch_receipts
     from .qualification_run import _entries
-    from .qualification_steps import _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT
+    from .qualification_steps import journal_rows
 
     events = (COLD_EVENT, 'mo2-ping', _TARGET_EVENT, PROFILE_EVENT, _LAUNCH_EVENT, 'launch-lineage-recorded')
     path = directory / 'steps.jsonl'
     _entries(path)
-    digest, rows, size = hashlib.sha256(), {}, 0
-    with _artifact(path, _JOURNAL_LIMIT) as stream:
-        for number, raw in enumerate(iter(lambda: stream.readline(_JSON_LIMIT + 1), b''), 1):
-            size += len(raw)
-            _require(len(raw) <= _JSON_LIMIT and size <= _JOURNAL_LIMIT and raw.endswith(b'\n'),
-                     'Managed profile journal is incomplete or oversized')
-            digest.update(raw)
-            row = _decode(raw)
-            _require(type(row) is dict and type(row.get('kind')) is str, 'Malformed managed profile journal row')
-            kind = row['kind']
-            if kind in events:
-                _require(kind not in rows and 'scenarioStep' not in row and _time(row.get('at')),
-                         'Duplicate, out-of-scope or invalid managed profile journal row')
-                rows[kind] = number, row
+    digest, rows = hashlib.sha256(), {}
+    for number, _, row in journal_rows(path, digest, require_kind=True):
+        kind = row['kind']
+        if kind in events:
+            _require(kind not in rows and 'scenarioStep' not in row and _time(row.get('at')),
+                     'Duplicate, out-of-scope or invalid managed profile journal row')
+            rows[kind] = number, row
     _require(tuple(rows) == events and all(left[1]['at'] <= right[1]['at']
              for left, right in zip(rows.values(), tuple(rows.values())[1:])),
              'Original managed profile journal events are missing or out of order')

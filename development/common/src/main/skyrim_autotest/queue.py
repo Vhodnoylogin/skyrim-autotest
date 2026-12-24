@@ -12,12 +12,10 @@ import argparse
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 import time
 
-from . import native
-from . import runner
+from . import dashboard, native, runner
 
 def queue_file():
     return runner.ROOT / 'queue.json'
@@ -95,7 +93,7 @@ def main(argv=None):
             runner.atomic_json(queue_file(), items)
             board(item, 'running', 'Dispatched to executor admission')
             try:
-                code = runner.run(item['profile'], Path(item['scenario']), restart_idle_mo2=args.restart_idle_mo2,
+                code = runner.dispatch(item['profile'], Path(item['scenario']), restart_idle_mo2=args.restart_idle_mo2,
                                   order={'id': item['id'], 'owner': item['owner']},
                                   input_pins={'schemaVersion': 1, 'scenarioBytesSha256': item['scenarioHash']})
                 reconcile(items)
@@ -107,6 +105,9 @@ def main(argv=None):
                     item.update(status='reported', result='blocked', reason=reason, admission=admission)
                     runner.atomic_json(queue_file(), items)
                     board(item, 'reported', 'Executor admission refused: ' + reason)
+                elif isinstance(e, dashboard.LaunchQueued):
+                    item['status'] = 'ordered'
+                    runner.atomic_json(queue_file(), items)
                 else:
                     reconcile(items)
                 raise

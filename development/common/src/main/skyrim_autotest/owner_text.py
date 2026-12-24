@@ -11,7 +11,7 @@ import time
 import uuid
 
 from .command_bus import BusError, CommandBus, external_path, load_config
-from .owner_attach import describe
+from .owner_attach import describe, recheck
 from .owner_reply_artifact import publish
 
 
@@ -149,10 +149,7 @@ def deliver(bus, attachment, command_id, directory, *, stream, guard, clock=time
 
 def _receive(options, attachment, bus):
     def guard():
-        current = describe(options.run_directory)
-        if any(current[key] != attachment[key] for key in ('runId', 'channelConfig', 'channelIdentity', 'agentInput')):
-            raise ValueError('The original attached text route changed')
-        return min(attachment['expiresAtUnixSeconds'], current['expiresAtUnixSeconds'])
+        return recheck(options.run_directory, attachment)
 
     end = time.monotonic() + options.wait_seconds
     while True:
@@ -162,6 +159,32 @@ def _receive(options, attachment, bus):
         if result['status'] != 'waiting' or remaining <= 0:
             return result
         time.sleep(min(.25, remaining))
+
+
+def chat(options):
+    """A local terminal for one paired run. Never resubmit after an uncertain reply."""
+    _terminal_only(sys.stderr)
+    if not sys.stdin.isatty():
+        raise ValueError('Open Polygon chat in a terminal')
+    if not options.run_directory:
+        options.run_directory = Path(input('Active assist run directory: ').strip().strip('"'))
+    attached = describe(options.run_directory)
+    bus = _connect(attached)
+    options.receipt_directory = Path(attached['channelConfig']).parent / 'replies' / attached['runId']
+    options.wait_seconds = 120
+    print('Polygon', attached['edition'].upper(), attached['runId'], ' ·  /quit closes only this chat')
+    while True:
+        text = input('> ').strip()
+        if text == '/quit':
+            return 0
+        if text:
+            recheck(options.run_directory, attached)
+            options.command_id = submit(bus, attached, uuid.uuid4().hex, text)['commandId']
+            print('Queued', options.command_id, flush=True)
+            answer = _receive(options, attached, bus)
+            if answer['status'] != 'displayed':
+                print(json.dumps(answer))
+                return 2
 
 
 def main(argv=None):

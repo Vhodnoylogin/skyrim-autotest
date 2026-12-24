@@ -9,6 +9,8 @@ import re
 import time
 import uuid
 
+from .session_guard import Blocked
+from .storage import atomic_json
 from . import save_custody
 
 
@@ -103,7 +105,6 @@ def _roots(state):
 
 
 def _write_once(path, value):
-    from .runner import atomic_json
     if path.exists() or path.is_symlink():
         raise ValueError('Original save evidence already exists')
     atomic_json(path, value)
@@ -126,7 +127,6 @@ def _read(path, pin=None):
 def begin(session):
     if session.state.get('scenario', {}).get('requireSaveCustody') is not True:
         return
-    from .runner import Blocked
 
     state = session.state
     session.phase('snapshot-original-saves', _PER_CAPTURE_SECONDS + 15)

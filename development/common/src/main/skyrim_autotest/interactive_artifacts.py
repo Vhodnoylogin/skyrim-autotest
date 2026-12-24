@@ -2,9 +2,10 @@
 from pathlib import Path
 import re
 
+from .storage import sha
+
 
 def collect(session, copy_file):
-    from .runner import sha
     rows = session.state.get('interactiveArtifacts', [])
     if not isinstance(rows, list) or len(rows) > 512:
         raise ValueError('Invalid interactive artifact registry')

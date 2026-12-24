@@ -10,7 +10,7 @@ from pathlib import Path
 from . import effect_archive, effect_witness, inspect_extension, inspect_series, inventory_events
 from . import producer_timing, qualification_modules, test_extension
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
-from .qualification_steps import _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT, _read_json, read_step_receipt
+from .qualification_steps import journal_rows, _read_json, read_step_receipt
 from .restart_budget import digest
 from .scenarios import json_equal, validate
 
@@ -29,63 +29,56 @@ def _journal(path, slot, provider, expected_nonces):
     scoped, guards, probe_history = [], [], []
     registry = caps = admission = ordinary_guard = None
     opened = closed = False
-    last_attempt = retained = consumed = 0
+    last_attempt = retained = 0
     nonce_counts = Counter()
     checksum = sha256()
-    with _artifact(path, _JOURNAL_LIMIT) as stream:
-        for line_number, raw in enumerate(iter(lambda: stream.readline(_JSON_LIMIT + 1), b''), 1):
-            consumed += len(raw)
-            _require(len(raw) <= _JSON_LIMIT and consumed <= _JOURNAL_LIMIT and raw.endswith(b'\n'),
-                     'Snapshot series journal is oversized or truncated')
-            checksum.update(raw)
-            row = _decode(raw)
-            _require(type(row) is dict and type(row.get('kind')) is str, 'Malformed snapshot series journal row')
-            kind, scope = row['kind'], row.get('scenarioStep', {})
-            _require(type(scope) is dict, 'Malformed snapshot series journal scope')
-            entry = line_number, row
-            selected = scope.get('receiptId') == identifier
-            if selected or (scope.get('section'), scope.get('index')) == location:
-                attempt = scope.get('requestAttempt')
-                expected = {'receiptId': identifier, 'section': location[0], 'index': location[1],
-                            'requestAttempt': attempt}
-                _require(selected and not closed and type(attempt) is int and last_attempt <= attempt <= 1
-                         and json_equal(scope, expected), 'Snapshot series journal changes its original receipt scope')
-                last_attempt = attempt
-                scoped.append(entry)
-                retained += len(raw)
-            if effect_archive._tool(row, 'inspect', kind=provider, action='snapshot'):
-                nonce = row['args'].get('requestNonce')
-                if type(nonce) is str and nonce in expected_nonces:
-                    nonce_counts[nonce] += 1
-            if not opened:
-                if effect_archive._tool(row, 'inspect') and row['args'] == {'kind': 'extensions'}:
-                    registry, caps = entry, None
-                elif effect_archive._tool(row, 'inspect', kind=provider, action='capabilities'):
-                    caps = entry
-                elif kind == 'test-extension-admitted':
-                    admission = registry, caps, entry
-                    registry = caps = None
-                elif kind == _GUARD and 'probeBinding' not in row:
-                    ordinary_guard = entry
-                elif kind == 'probe-reference-prepared':
-                    probe_history = [ordinary_guard, entry] if ordinary_guard else [entry]
-            if kind in _EVENT_KINDS and selected:
-                guards.append(entry)
-            if probe_history and not closed and (kind in (*_EVENT_KINDS, 'probe-reference-bind-intent',
-                                                           'probe-reference-invalidated')
-                    or (effect_archive._tool(row, 'papyrus', script='ObjectReference', action='call')
-                        and row['args'].get('function') in ('PlaceAtMe', 'DropObject'))):
-                probe_history.append(entry)
-                retained += len(raw)
-            if kind == 'test-extension-admitted' and opened and not closed:
-                raise ValueError('Extension admission changed inside the snapshot series')
-            if opened and not closed and not selected and kind in ('tool', 'tool-error', *_EVENT_KINDS):
-                raise ValueError('Snapshot series contains an unscoped native call or world guard')
-            if selected and kind == _INTENT:
-                opened = True
-            if selected and kind == _RETURN:
-                closed = True
-            _require(retained <= _MAX_WINDOW, 'Snapshot series journal evidence exceeds the retained bound')
+    for line_number, row_bytes, row in journal_rows(path, checksum, require_kind=True):
+        kind, scope = row['kind'], row.get('scenarioStep', {})
+        _require(type(scope) is dict, 'Malformed snapshot series journal scope')
+        entry = line_number, row
+        selected = scope.get('receiptId') == identifier
+        if selected or (scope.get('section'), scope.get('index')) == location:
+            attempt = scope.get('requestAttempt')
+            expected = {'receiptId': identifier, 'section': location[0], 'index': location[1],
+                        'requestAttempt': attempt}
+            _require(selected and not closed and type(attempt) is int and last_attempt <= attempt <= 1
+                     and json_equal(scope, expected), 'Snapshot series journal changes its original receipt scope')
+            last_attempt = attempt
+            scoped.append(entry)
+            retained += row_bytes
+        if effect_archive._tool(row, 'inspect', kind=provider, action='snapshot'):
+            nonce = row['args'].get('requestNonce')
+            if type(nonce) is str and nonce in expected_nonces:
+                nonce_counts[nonce] += 1
+        if not opened:
+            if effect_archive._tool(row, 'inspect') and row['args'] == {'kind': 'extensions'}:
+                registry, caps = entry, None
+            elif effect_archive._tool(row, 'inspect', kind=provider, action='capabilities'):
+                caps = entry
+            elif kind == 'test-extension-admitted':
+                admission = registry, caps, entry
+                registry = caps = None
+            elif kind == _GUARD and 'probeBinding' not in row:
+                ordinary_guard = entry
+            elif kind == 'probe-reference-prepared':
+                probe_history = [ordinary_guard, entry] if ordinary_guard else [entry]
+        if kind in _EVENT_KINDS and selected:
+            guards.append(entry)
+        if probe_history and not closed and (kind in (*_EVENT_KINDS, 'probe-reference-bind-intent',
+                                                       'probe-reference-invalidated')
+                or (effect_archive._tool(row, 'papyrus', script='ObjectReference', action='call')
+                    and row['args'].get('function') in ('PlaceAtMe', 'DropObject'))):
+            probe_history.append(entry)
+            retained += row_bytes
+        if kind == 'test-extension-admitted' and opened and not closed:
+            raise ValueError('Extension admission changed inside the snapshot series')
+        if opened and not closed and not selected and kind in ('tool', 'tool-error', *_EVENT_KINDS):
+            raise ValueError('Snapshot series contains an unscoped native call or world guard')
+        if selected and kind == _INTENT:
+            opened = True
+        if selected and kind == _RETURN:
+            closed = True
+        _require(retained <= _MAX_WINDOW, 'Snapshot series journal evidence exceeds the retained bound')
     _require(all(nonce_counts.get(nonce) == 1 for nonce in expected_nonces),
              'Snapshot series invocation nonce is missing or repeated in the original journal')
     return scoped, guards, probe_history, admission, checksum.hexdigest()

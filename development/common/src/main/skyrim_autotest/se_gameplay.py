@@ -12,6 +12,7 @@ import re
 import time
 import uuid
 
+from .session_guard import HTTPResponseError, ToolError
 from . import native
 from .actor_domain import bounded, form, returned_form
 from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block_gameplay
@@ -485,7 +486,6 @@ def _attack_player_sample(b, cell):
 
 def _wait_attack_health(backend, capture, actor_tag, row, cell, observation):
     from .platform import Backend
-    from .runner import HTTPResponseError, ToolError
 
     player, health = observation['player'], observation['health']
     watch = Backend(backend.s, min(backend.end, time.monotonic() + .6))

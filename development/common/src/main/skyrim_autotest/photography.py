@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import time
 
+from .storage import atomic_json
 from .actor_domain import actor_spec, anchor, base_state, bounded, form, returned_form
 from .actor_scene import selector
 from . import photography_region
@@ -239,7 +240,6 @@ def state(b):return b.s.state.setdefault('photography',{'actors':{},'groups':{},
 
 
 def save(b):
-    from .runner import atomic_json
     b.s.save();atomic_json(b.s.dir/'photography.json',copy.deepcopy(state(b)))
 
 
@@ -680,7 +680,6 @@ def photo(b,req):
         if peers and any(p['imageInfo']!=info for p in peers):raise ValueError('Paired original resolution differs')
         entry.update(status='verified',image=str(file),imageInfo=info,sha256=hashlib.sha256(data).hexdigest(),after=after,
                      finishedAt=time.time(),renderedContentVerified=False,atomicRenderSnapshot=False)
-        from .runner import atomic_json
         metadata=b.s.dir/('photo-'+photo_id+'.json');atomic_json(metadata,entry)
         entry['metadataName']=metadata.name;entry['metadataSha256']=hashlib.sha256(metadata.read_bytes()).hexdigest();save(b)
         if intent is not None:

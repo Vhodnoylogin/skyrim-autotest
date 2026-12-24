@@ -4,6 +4,7 @@ import copy
 import math
 import re
 
+from .session_guard import fence_devbench
 from . import actor_domain, fixture_anchor, inspect_extension, se_camera
 from .fixture_actors import PLAYER, owned_world
 from .readiness_state import gameplay_ready
@@ -94,7 +95,6 @@ def _settled(first, last, handle):
 def prepare(backend):
     from . import se_gameplay
     from .qualification_run import standard_se_scenario
-    from .runner import fence_devbench
 
     session, state = backend.s, backend.s.state
     _require(standard_se_scenario(state.get('scenario'))

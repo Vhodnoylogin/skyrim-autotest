@@ -1,0 +1,39 @@
+"""Read, fingerprint and atomically publish runtime files."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import time
+import uuid
+
+
+def sha(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def atomic_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+    with temp.open('w', encoding='utf-8') as f:
+        json.dump(value, f, indent=2, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    for attempt in range(20):
+        try:
+            os.replace(temp, path)
+            break
+        except PermissionError:
+            # Windows can briefly deny replacement while the guardian reads it.
+            if attempt == 19:
+                raise
+            time.sleep(.05)
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+
+
+def json_bytes(value):
+    return (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')

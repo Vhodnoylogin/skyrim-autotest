@@ -9,7 +9,7 @@ from . import capture_artifact, capture_events, inventory_events, mapped_images,
 from .actor_domain import form
 from .assisted_capture import image_info
 from .qualification_modules import _valid_game
-from .qualification_steps import _JOURNAL_LIMIT, _artifact, _decode, _is_digest, _read_json
+from .qualification_steps import journal_rows, _artifact, _decode, _is_digest, _read_json
 from .readiness_state import gameplay_ready
 from .restart_budget import digest
 from .scenarios import json_equal
@@ -39,17 +39,12 @@ def _journal(path, actions):
     hasher = hashlib.sha256()
     rows = []
     retained = 0
-    with _artifact(path, _JOURNAL_LIMIT) as stream:
-        for line, raw in enumerate(iter(lambda: stream.readline(16 * 1024**2 + 1), b''), 1):
-            _require(len(raw) <= 16 * 1024**2 and raw.endswith(b'\n'), 'Incomplete or oversized owner capture journal row')
-            hasher.update(raw)
-            row = _decode(raw)
-            _require(type(row) is dict and type(row.get('kind')) is str, 'Malformed original journal row')
-            if row['kind'] in _GLOBAL or any(row.get(key) in actions for key in
-                                            ('interactiveActionId', 'actionId', 'commandId')):
-                retained += len(raw)
-                _require(retained <= 32 * 1024**2, 'Owner capture journal retention bound exceeded')
-                rows.append((line, row))
+    for line, row_bytes, row in journal_rows(path, hasher, require_kind=True):
+        if row['kind'] in _GLOBAL or any(row.get(key) in actions for key in
+                                        ('interactiveActionId', 'actionId', 'commandId')):
+            retained += row_bytes
+            _require(retained <= 32 * 1024**2, 'Owner capture journal retention bound exceeded')
+            rows.append((line, row))
     return rows, hasher.hexdigest()
 
 

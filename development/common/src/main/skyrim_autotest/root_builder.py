@@ -294,6 +294,23 @@ def _effective_modlist(raw):
     return _line_endings(raw).decode('utf-8-sig').encode('utf-8')
 
 
+def cache_path(mo2, game):
+    safe_game = str(game).replace(' ', '_').replace('.', '_')
+    for character in '<>:|*\\/?"':
+        safe_game = safe_game.replace(character, '')
+    return mo2 / 'plugins/data/RootBuilder' / safe_game / '1_4_15_0'
+
+
+def discover(mo2, game, mods, active):
+    loaders = [name for name in active if (mods / name / 'Root/sksevr_loader.exe').is_file()]
+    if len(loaders) != 1:
+        _fail('Enable exactly one SKSEVR loader in the active Root Builder profile')
+    root = mods / loaders[0] / 'Root'
+    return configuration(dict(mode='copy-5.1.1', loaderMod=loaders[0],
+                              pluginTreeSha256=plugin_fingerprint(mo2 / 'plugins/rootbuilder'),
+                              bundleSha256={name: _hash(root / name)['sha256'] for name in _BUNDLE}))
+
+
 def preflight(value, profile_dir):
     """Read-only complete plan before any setup mutation or owned MO2 launch."""
     policy = configuration(value.get('root_builder'))
@@ -332,10 +349,7 @@ def preflight(value, profile_dir):
     exclusions = settings.get('rootbuilder\\exclusions', '').strip('"')
     if {part.strip().casefold() for part in exclusions.split(',')} != _EXCLUDED:
         _fail('Root Builder exclusions differ from the supported managed view')
-    safe_game = str(paths['game']).replace(' ', '_').replace('.', '_')
-    for character in '<>:|*\\/?"':
-        safe_game = safe_game.replace(character, '')
-    expected_data = paths['mo2'] / 'plugins/data/RootBuilder' / safe_game / '1_4_15_0'
+    expected_data = cache_path(paths['mo2'], paths['game'])
     if paths['root_builder_data'] != expected_data or not expected_data.is_dir():
         _fail('root_builder_data must identify this exact Skyrim VR game/version directory')
     if (expected_data / 'BuildData.json').exists() or not (expected_data / 'Backup').is_dir():

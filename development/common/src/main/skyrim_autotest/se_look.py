@@ -5,6 +5,7 @@ import re
 import time
 import uuid
 
+from .session_guard import Blocked
 from . import inspect_extension
 from .fixture_actors import owned_world
 from .platform import Backend
@@ -139,7 +140,6 @@ def _admit(b, world):
 def qualify_scenario(session, scenario):
     if not planned(scenario, session.state['configuration']):
         return
-    from .runner import Blocked
     session.phase('qualify-se-gameplay-aim', 22)
     b = Backend(session, time.monotonic() + 18)
     try:

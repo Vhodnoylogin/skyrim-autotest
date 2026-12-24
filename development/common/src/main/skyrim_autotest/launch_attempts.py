@@ -47,8 +47,12 @@ def run_on_board(notice, edition, scenario, once, attempts=3):
                 history.append(terminal)
                 if not retryable(state):
                     break
-        finally:
-            # Ending this notice never clears another request. Native recovery and
-            # preflight are still mandatory for the next caller, including on error.
+        except BaseException as error:
+            if not getattr(error, 'run_directory', None):
+                dashboard.operate(db, 'close', id=identity, requester=requester)
+            raise
+        # A second installation must not start while the first still needs recovery.
+        closed = history[-1]['restored'] is True
+        if closed:
             dashboard.operate(db, 'close', id=identity, requester=requester)
-    return dict(history[-1], launchAttempts=history, launchNoticeClosed=True)
+    return dict(history[-1], launchAttempts=history, launchNoticeClosed=closed)

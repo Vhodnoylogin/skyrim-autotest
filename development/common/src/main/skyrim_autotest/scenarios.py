@@ -7,6 +7,7 @@ import re
 
 # The held executor ships as one self-contained script. Reuse its pure
 # predicates here so the same observations always receive the same verdict.
+from .session_guard import ToolError, fence_devbench
 from . import subject_reads
 from .semantic_companion import (
     OPERATORS as _ASSERTION_OPERATORS, RESULT_TYPES, check, evaluate, field,
@@ -181,7 +182,6 @@ def validate(scenario, configuration=None):
 
 
 def retryable_observer_read(step, error):
-    from .runner import ToolError
     args = step.get('args', {})
     return (isinstance(error, ToolError) and error.tool == 'inspect' and
             step.get('poll') is True and step.get('tool') == 'inspect' and
@@ -302,7 +302,6 @@ def _execute_step(session, step, evidence):
                 kind = 'Stock' if _stock_papyrus_reply_type(step) else 'Registered'
                 raise ObservationUnavailable(missing, kind + ' Papyrus getter did not return a typed observation')
         except Exception as error:
-            from .runner import ToolError
             if isinstance(error, ToolError):
                 result = error.result
                 evidence.received(result)
@@ -346,7 +345,7 @@ def _execute_step(session, step, evidence):
 def _poll_checkpoint(session, deadline, previous):
     from .initial_world import guard_checkpoint
     from .platform import Backend
-    from .runner import fence_devbench, native, request
+    from .runner import native, request
     from .scenario_evidence import ObservationUnavailable
 
     backend = Backend(session, deadline)

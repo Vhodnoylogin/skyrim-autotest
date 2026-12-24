@@ -9,6 +9,7 @@ import hashlib
 import os
 import struct
 
+from .storage import atomic_json
 from .modal_debug import ENGINE_SHA
 
 TABLES = {'TeleportHandler': 0x16F20B0, 'ActivateHandler': 0x16F22E8}
@@ -18,7 +19,6 @@ HELPERS = (0xC4C340, 0xC5A380, 0xC5A650, 0x6CBCE0, 0x6A8E40)
 
 
 def collect(session):
-    from .runner import atomic_json
     value = snapshot(session.state['game'])
     evidence = session.dir / 'evidence' / 'pickup-engine-handlers.json'
     evidence.parent.mkdir(exist_ok=True)
@@ -28,7 +28,6 @@ def collect(session):
 
 
 def collect_runtime(session, phase):
-    from .runner import atomic_json
     if phase not in ('held', 'released'):
         raise ValueError('Unknown fixed handler sampling phase')
     value = snapshot(session.state['game'], include_code=False)

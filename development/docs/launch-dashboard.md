@@ -1,5 +1,15 @@
 # Launch Dashboard
 
+Open `Dashboard.cmd` for the separate Windows queue viewer. Each installed
+`Autotest.cmd run` posts a ticket automatically. Use `--requester NAME` to label
+it. Requests wait in arrival order across SE and VR for up to 30 minutes. Only
+one run can own Skyrim at once. A ticket advances after restoration. An
+interrupted run can keep the slot until recovery. Closing the viewer leaves
+the queue and the running game alone. The legacy `queue next` command keeps
+its order pending if another installed run is ahead.
+
+## Developer and standalone commands
+
 Use a single local database path for everyone sharing a test stand. The default
 is `~/.skyrim-autotest/launch-board.sqlite3`. Keep an independent board for
 each stand that can run a game independently.

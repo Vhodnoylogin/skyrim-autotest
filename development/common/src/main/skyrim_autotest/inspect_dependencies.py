@@ -3,6 +3,7 @@ import copy
 import json
 import time
 
+from .session_guard import Blocked, devbench_endpoint, fence_devbench
 from .restart_budget import digest
 
 
@@ -42,14 +43,10 @@ def policy(value):
     return copy.deepcopy(value)
 
 
-def planned(scenario, configuration):
+def controller_dependencies(steps, configuration):
     from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee, vr_tween, vr_weapon
 
-    dependencies = configuration.get('inspect_dependencies', {})
-    steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
-    kinds = {args.get('kind') for step in steps
-             if step.get('tool') == 'inspect' and isinstance(args := step.get('args'), dict)
-             and type(args.get('kind')) is str}
+    kinds = set()
     controller_actions = [step['args'].get('request', {}).get('action') for step in steps
                           if step.get('tool') == 'platform'
                           and step.get('args', {}).get('operation') == 'controller.perform']
@@ -67,6 +64,16 @@ def planned(scenario, configuration):
     if vr_melee.ACTION in controller_actions:
         vr_melee.require_configuration(configuration)
         kinds.update((vr_hand_world.KIND, vr_inventory.KIND))
+    return kinds
+
+
+def planned(scenario, configuration):
+    dependencies = configuration.get('inspect_dependencies', {})
+    steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
+    kinds = {args.get('kind') for step in steps
+             if step.get('tool') == 'inspect' and isinstance(args := step.get('args'), dict)
+             and type(args.get('kind')) is str}
+    kinds.update(controller_dependencies(steps, configuration))
     if not dependencies:
         return
     if unused := sorted(set(dependencies) - kinds):
@@ -182,7 +189,6 @@ def ensure(session, deadline):
     dependencies = state.get('configuration', {}).get('inspect_dependencies')
     if not dependencies:
         return
-    from .runner import fence_devbench
 
     with fence_devbench(session):
         _ensure(session, deadline, dependencies)
@@ -244,8 +250,6 @@ def validate_request(session, args):
 
 def observe(session, args, deadline):
     """Read a configured provider between live guards in the same owned world."""
-    from .runner import fence_devbench
-
     with fence_devbench(session):
         return _observe(session, args, deadline)
 
@@ -253,7 +257,6 @@ def observe(session, args, deadline):
 def _observe(session, args, deadline):
     from .initial_world import guard_checkpoint
     from .platform import Backend
-    from .runner import devbench_endpoint
 
     admission = validate_request(session, args)
     backend = Backend(session, deadline)
@@ -285,7 +288,6 @@ def _observe(session, args, deadline):
 
 
 def require(session, deadline):
-    from .runner import Blocked
     try:
         ensure(session, deadline)
     except (OSError, RuntimeError, ValueError) as error:

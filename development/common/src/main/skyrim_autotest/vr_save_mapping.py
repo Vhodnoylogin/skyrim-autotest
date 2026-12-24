@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import time
 
+from .session_guard import Blocked
 from . import inspect_extension
 from .scenarios import json_equal
 
@@ -88,7 +89,6 @@ def qualify(session):
         return
     from .owned_saves import directory
     from .platform import Backend
-    from .runner import Blocked
 
     session.phase('qualify-vr-save-mapping', 20)
     try:

@@ -4,12 +4,12 @@ import copy
 import math
 import time
 
+from .session_guard import fence_devbench
 from . import hardware, native, vr_pickup
 from .fixture_anchor import CELL, TRANSITION_RECIPE
 from .platform import Backend
 from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block_gameplay, world_loaded
 from .reference_state import form
-from .runner import fence_devbench
 from .vr_grip_observation import BASE, PLAYER
 
 

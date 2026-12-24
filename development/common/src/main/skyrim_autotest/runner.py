@@ -1,15 +1,4 @@
-"""Skyrim VR session runner: preflight, reversible setup, launch, proof and recovery.
-
-Tags: РёРЅСЃС‚СЂСѓРјРµРЅС‚С‹, mo2, devbench
-
-python runner.py preflight --profile SkyrimVR-Core
-python runner.py run --profile SkyrimVR-Core --scenario scenarios/startup.json
-python runner.py recover
-python runner.py status
-
-Dependencies, backups, tokens and evidence stay in the configured external runtime directory, outside Git.
-The guardian is an independent process; recover handles abandoned sessions after reboot.
-"""
+"""Session lifecycle, reversible setup, launch, evidence and recovery for SE and VR."""
 from __future__ import annotations
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -35,6 +24,9 @@ import zipfile
 
 from .config import P, configure as configure_paths
 from . import native
+from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_reference_world,
+                            devbench_endpoint, fence_devbench)
+from .storage import atomic_json, read_json, sha
 
 DRIVER_URL = 'https://raw.githubusercontent.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/dedb8ab33fc46b25ecee191f882951c064422505/null%20driver.zip'
 DRIVER_ZIP_HASH = '4a4015b710e0b764f4d61ad642e3e3dbba59e5100749e43e7853e1f4e6fe41bd'
@@ -49,19 +41,16 @@ ROOT = P.runtime
 RUNS = ROOT / 'runs'
 
 def configure(value):
-    global ROOT, RUNS
     configure_paths(value)
+    bind_runtime()
+
+
+def bind_runtime():
+    global ROOT, RUNS
     ROOT = P.runtime
     RUNS = ROOT / 'runs'
 
 
-class Blocked(RuntimeError):
-    def __init__(self, message, *, admission_code=None):
-        super().__init__(message)
-        self.admission_code = admission_code
-
-
-_devbench_fence = ContextVar('devbench_fence', default=None)
 _interactive_action = ContextVar('interactive_action', default=None)
 _progress_to_stderr = ContextVar('progress_to_stderr', default=False)
 
@@ -77,84 +66,6 @@ def trace_interactive_action(session, action_id):
         yield
     finally:
         _interactive_action.reset(token)
-
-
-def devbench_endpoint(session):
-    """Return the request port and whether the current operation froze that endpoint."""
-    state = session.state
-    port = state.get('port')
-    fence = _devbench_fence.get()
-    scoped = fence is not None and fence[0] is session
-    if scoped and (type(port) is not int or
-                   (state.get('game'), state.get('ownedWorldGeneration'), port) != fence[1]):
-        raise Blocked('DevBench endpoint or owned world changed during an extension operation')
-    return port, scoped
-
-
-@contextmanager
-def fence_devbench(session):
-    """Keep a compound operation on one owned game, world and listener port."""
-    port, scoped = devbench_endpoint(session)
-    if type(port) is not int or not 1 <= port <= 65535:
-        raise ValueError('Test extension requires a valid owned DevBench port')
-    if scoped:
-        yield port
-        return
-    state = session.state
-    owner = copy.deepcopy(state.get('game')), state.get('ownedWorldGeneration'), port
-    token = _devbench_fence.set((session, owner))
-    try:
-        yield port
-    finally:
-        _devbench_fence.reset(token)
-
-
-class HTTPResponseError(RuntimeError):
-    """Retain status/route/body without inferring the server's failure cause."""
-    def __init__(self, status, route, body, diagnostics=None):
-        self.status, self.route, self.body = status, route, body
-        self.client_request_id = None
-        self.diagnostics = diagnostics or {}
-        detail = ' ' + json.dumps(self.diagnostics) if self.diagnostics else ''
-        super().__init__(f'HTTP {status} {route}: {body}' + detail)
-
-
-class ToolError(RuntimeError):
-    """A structured error returned by an identity-checked owned tool endpoint."""
-    def __init__(self, tool, args, result, *, client_request_id=None):
-        self.tool = tool
-        self.args_value = copy.deepcopy(args)
-        self.result = copy.deepcopy(result)
-        self.client_request_id = client_request_id
-        super().__init__(f'{tool}: {result}')
-
-
-def sha(path):
-    with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-def atomic_json(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-    with temp.open('w', encoding='utf-8') as f:
-        json.dump(value, f, indent=2, ensure_ascii=False)
-        f.flush()
-        os.fsync(f.fileno())
-    for attempt in range(20):
-        try:
-            os.replace(temp, path)
-            break
-        except PermissionError:
-            # Windows can briefly deny replacement while the guardian reads it.
-            if attempt == 19:
-                raise
-            time.sleep(.05)
-
-
-def read_json(path):
-    return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
 
 def verified_driver_build(runtime=None):
@@ -2265,19 +2176,6 @@ def recover():
         configure(caller)
 
 
-def changes_reference_world(name, args):
-    if name == 'game':
-        return args.get('action') not in ('status', 'capabilities', 'save')
-    if name == 'console':
-        # Arbitrary console commands/batch files may perform a load. Invalidate
-        # conservatively rather than attempting to parse an unsafe command text.
-        return args.get('action') == 'exec'
-    if name == 'papyrus' and args.get('action') == 'call':
-        script, function = args.get('script'), args.get('function')
-        return (script == 'Game' and function in ('LoadGame', 'StartNewGame', 'QuitToMainMenu')) or (script == 'ObjectReference' and function in ('MoveTo', 'MoveToNode', 'Delete', 'DeleteWhenAble'))
-    return False
-
-
 def guardian_command(directory, nonce=None):
     # A portable distribution started through absolute run.py need not be on the
     # child's default sys.path. Pass its verified package root as a plain argv.
@@ -2388,6 +2286,11 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     from .qualification_run import canonical_scenario
     qualifying = canonical_scenario(selected['edition'], scenario)
     expected_profile = run_inputs.PROFILE_FIELD in expected
+    if qualifying and selected['edition'] == 'se':
+        from .qualification_run import standard_se_scenario
+        if standard_se_scenario(scenario) and (not expected_profile or P.value.get('se_shutdown') != 'main-menu-v1'):
+            raise Blocked('Standard SE needs main-menu-v1 and --expected-inputs from '
+                          'config-check --qualification --profile before launch')
     if expected_profile and not qualifying:
         raise Blocked('Approved profile fingerprint requires an exact full-cycle qualification scenario')
     if qualifying:
@@ -2613,6 +2516,44 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         return 0 if session.state['result'] == 'passed' and session.state['restored'] else 1
 
 
+def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=1, **options):
+    """Route installed CLI runs and queued orders through the same cross-edition board."""
+    from . import __version__, component_selection, dashboard
+    from .editions import target
+    from .launch_attempts import run_on_board
+
+    automatic = launch_notice is None
+    order = options.get('order')
+    if automatic and requester is None and component_selection.selected() is None:
+        return run(profile, scenario, **options)
+    edition = target(P.value)['edition']
+    if automatic:
+        # The legacy order queue already owns the session mutex. A queued order must
+        # remain pending instead of holding that mutex while waiting for another run.
+        launch_notice = dashboard.await_turn(edition, requester or 'Autotest', __version__,
+                                             timeout=0 if order else 1800)
+
+    def once():
+        rows = []
+        run(profile, scenario, launch_notice=launch_notice, **options,
+            terminal_sink=lambda result, state: rows.append((result, state)))
+        return rows[0]
+
+    try:
+        result = run_on_board(launch_notice, edition, scenario, once, attempts)
+    except (ValueError, OSError, native.Busy) as error:
+        if not hasattr(error, 'admission') and not hasattr(error, 'run_directory'):
+            if automatic:
+                dashboard.withdraw(launch_notice, edition)
+            from .admission_receipts import Admission
+            admission = Admission(P.snapshot(), profile, 'run', order)
+            admission.stage = 'launch_board'
+            admission.refuse(error)
+        raise
+    print(json.dumps(result), flush=True)
+    return 0 if result['result'] == 'passed' and result['restored'] else 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='skyrim-autotest', description=__doc__)
     subs = parser.add_subparsers(dest='command', required=True)
@@ -2626,6 +2567,7 @@ def main(argv=None):
             item.add_argument('--board-db', type=Path, help='Require an eligible request on this standalone launch board')
             item.add_argument('--launch-attempts', type=int, choices=range(1, 6),
                               help='Board launch attempts including the first (default 3)')
+            item.add_argument('--requester', help='Join the shared Dashboard automatically with this name')
             item.add_argument('--board-id', help='Existing launch request ID')
             item.add_argument('--board-requester', help='Requester that posted the launch request')
             item.add_argument('--fault', choices=['after-setup', 'after-ready', 'while-held'])
@@ -2655,38 +2597,23 @@ def main(argv=None):
             if any(value is not None for value in launch_notice):
                 parser.error('--board-db, --board-id and --board-requester must be supplied together')
             launch_notice = None
-        if args.launch_attempts is not None and launch_notice is None:
+        from . import component_selection, dashboard
+        installed = component_selection.selected() is not None
+        if launch_notice and args.requester is not None:
+            parser.error('Use --requester or an existing Dashboard request')
+        if installed and launch_notice and args.board_db.resolve() != dashboard.DEFAULT_DB.resolve():
+            parser.error('Installed components share the default Dashboard')
+        automatic = not launch_notice and (installed or args.requester is not None)
+        if args.launch_attempts is not None and not (launch_notice or automatic):
             parser.error('--launch-attempts requires a board request')
         from .run_inputs import validate
         input_pins = validate(read_json(args.expected_inputs)) if args.expected_inputs is not None else None
         progress = _progress_to_stderr.set(args.json)
         try:
-            if launch_notice is not None:
-                from .launch_attempts import run_on_board
-                from .editions import target
-
-                def once():
-                    rows = []
-                    run(args.profile, args.scenario, args.fault, args.restart_idle_mo2,
-                        driver_backend=args.driver_backend, input_backend=args.input_backend,
-                        input_pins=input_pins, launch_notice=launch_notice,
-                        terminal_sink=lambda result, state: rows.append((result, state)))
-                    return rows[0]
-
-                try:
-                    result = run_on_board(launch_notice, target(P.snapshot())['edition'], args.scenario,
-                                          once, args.launch_attempts or 3)
-                except (ValueError, OSError) as error:
-                    if not hasattr(error, 'admission') and not hasattr(error, 'run_directory'):
-                        from .admission_receipts import Admission
-                        notice_admission = Admission(P.snapshot(), args.profile, 'run')
-                        notice_admission.stage = 'launch_board'
-                        notice_admission.refuse(error)
-                    raise
-                print(json.dumps(result), flush=True)
-                return 0 if result['result'] == 'passed' and result['restored'] else 1
-            return run(args.profile, args.scenario, args.fault, args.restart_idle_mo2, driver_backend=args.driver_backend,
-                       input_backend=args.input_backend, input_pins=input_pins, launch_notice=launch_notice)
+            return dispatch(args.profile, args.scenario, fault=args.fault, restart_idle_mo2=args.restart_idle_mo2,
+                            driver_backend=args.driver_backend, input_backend=args.input_backend,
+                            input_pins=input_pins, launch_notice=launch_notice, requester=args.requester,
+                            attempts=args.launch_attempts or 3)
         finally:
             _progress_to_stderr.reset(progress)
     elif args.command == 'guardian':

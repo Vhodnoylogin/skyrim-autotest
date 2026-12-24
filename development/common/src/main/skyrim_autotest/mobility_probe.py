@@ -3,6 +3,7 @@ import copy
 import math
 import time
 
+from .session_guard import Blocked
 from . import hardware, vr_control, vr_probe
 
 
@@ -20,7 +21,6 @@ def tracked_xyz(device):
 
 class PlayerMotion:
     """Use atomic world samples for a single player's VR movement diagnostic."""
-
     def __init__(self, session):
         self.session = session
         self.previous = None
@@ -29,7 +29,6 @@ class PlayerMotion:
     def read(self, deadline=None):
         from .fixture_actors import owned_world
         from .platform import Backend
-        from .runner import Blocked
         from .scenarios import result_type
 
         end = time.monotonic() + 3

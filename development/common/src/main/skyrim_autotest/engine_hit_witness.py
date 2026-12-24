@@ -3,6 +3,7 @@ import re
 import time
 import uuid
 
+from .session_guard import Blocked
 from . import native
 from .actor_domain import form
 from .fixture_actors import owned_world as _world
@@ -114,7 +115,6 @@ def _admit(backend, world):
 def qualify_scenario(session, scenario):
     if not planned(scenario, session.state['configuration']):
         return
-    from .runner import Blocked
     session.phase('qualify-engine-hit-witness', 15)
     backend = Backend(session, time.monotonic() + 12)
     try:
@@ -181,7 +181,6 @@ def _matched_event(reply, arm, world, pulse_start, finished_at, weapon):
 
 class Capture:
     """One durable capture attempt, including a lost arm, pulse or close acknowledgement."""
-
     def __init__(self, backend, target, incarnation, weapon):
         self.b, self.target, self.incarnation, self.weapon = backend, form(target), incarnation, form(weapon)
         self.session, self.state = backend.s, backend.s.state

@@ -265,7 +265,7 @@ class ObserveTests(unittest.TestCase):
         self.session = SimpleNamespace(state=self.state, log=Mock(), save=Mock(), tool=Mock())
         self.backend = platform.Backend(self.session, time.monotonic() + 15)
         self.enterContext(patch.object(platform.Backend, 'tagged', return_value=FIXTURE))
-        self.enterContext(patch.object(runner, 'fence_devbench', return_value=nullcontext()))
+        self.enterContext(patch('skyrim_autotest.vr_hardware_pickup.fence_devbench', return_value=nullcontext()))
         self.enterContext(patch.object(fixture_actors, 'owned_world', return_value=WORLD))
         self.enterContext(patch.object(pickup, '_cue'))
         self.enterContext(patch.object(pickup.time, 'sleep'))

@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 
+from .session_guard import fence_devbench
 from . import input_activity, mapped_images, native, vr_hardware, vr_pickup
 from .fixture_actors import owned_world
 from .reference_state import form
@@ -256,7 +257,6 @@ def _cue(session, message, **evidence):
 def observe(backend, request):
     """Run one bounded human input window, retaining source rows for the report."""
     from .platform import Backend
-    from .runner import fence_devbench
 
     session = backend.s
     state = session.state

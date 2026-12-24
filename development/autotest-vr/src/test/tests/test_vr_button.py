@@ -89,7 +89,7 @@ class VrButtonTests(unittest.TestCase):
         self.event_stream = []
         self.mode = 'normal'
         self.enterContext(patch('skyrim_autotest.runner.native.alive', return_value=True))
-        self.focus = self.enterContext(patch('skyrim_autotest.vr_button.native.focus_owned', return_value={'focused': True}))
+        self.focus = self.enterContext(patch('skyrim_autotest.native.focus_owned', return_value={'focused': True}))
         self.enterContext(patch('skyrim_autotest.runner.request', side_effect=self.request))
         self.enterContext(patch('skyrim_autotest.owned_saves.Events.read', autospec=True, side_effect=self.read_events))
         self.enterContext(patch('skyrim_autotest.hardware.tick_ms', side_effect=self.tick))
@@ -537,6 +537,13 @@ class VrButtonTests(unittest.TestCase):
         self.session.resume_focus_input.assert_called_once()
         self.assertEqual([r['action'] for r in self.driver_calls], ['status', 'publish', 'release'])
         self.assertEqual(self.focus.call_args_list[-1].kwargs, {'activate': False})
+
+    def test_background_file_driver_still_requires_button_edges_and_neutral_release(self):
+        self.session.state['configuration']['allow_background_physical_vr'] = True
+        self.focus.return_value = {'focused': False, 'requested': False}
+        self.dispatch()
+        self.assert_one_touch_and_neutral_release()
+        self.assertFalse(self.focus.call_args.kwargs['activate'])
 
     def test_focus_lost_again_refuses_press(self):
         self.session.state['configuration']['allow_background_physical_vr'] = False

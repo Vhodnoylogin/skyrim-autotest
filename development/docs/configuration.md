@@ -219,18 +219,19 @@ file whose content is read immediately before an authenticated request.
 | devbench_runtime_files | Optional discovery file override list; default LOCALAPPDATA/devbench/vr/runtime.json and overwrite/SKSE/Plugins/devbench/runtime.json |
 | controller_start_positions_metres | Optional platform-owned left/right tracking translations, three finite metre values each within [-2,2]; open-hand pose applied once after common gameplay readiness and before subject actions |
 | reuse_test_profile | Optional boolean, default false; candidate lifecycle requiring an already-open idle MO2 with session-bound native Bridge selection; reuse an owned archived profile across compatible runs/series |
-| allow_background_physical_vr | Optional boolean, default false. For Vive button actions, set this explicitly to false to request foreground recovery while neutral. Omission or true keeps the observe-only policy for buttons. All three settings require foreground immediately before a button press. Semantic platform physical actions and the exact packaged VR full cycle can observe focus without requesting it when using the owned file driver. The full cycle disables keyboard diagnostics and records read-only observations for mobility and both grip checkpoints. Native gameplay assertions remain mandatory. |
+| allow_background_physical_vr | Boolean for virtual VR on the owned file driver. `connect` defaults to true for virtual controllers and preserves an explicit false. With manual configurations, set it to true to run movement, buttons, hand motion and the packaged cycle while another app is active. |
 
-Background permission applies to semantic platform physical checkpoints and
-the packaged VR full cycle's mobility and grip checks.
-Startup operations that send desktop keyboard/mouse input retain owned foreground
-checks. Identified character creation uses native Papyrus/UI and menu calls without
-requiring desktop foreground, and still verifies confirmation, name readback, actual
-menu closure and gameplay readiness. This allows an operator to read another app
-without making native character completion depend on Windows activation requests.
-It does not prove the game consumes background input; qualify exact
-hand acquisition, hold and release in the actual session. No background keyboard
-or UI automation is authorized by this option.
+Autotest observes focus without calling Windows window activation APIs. With
+background input enabled, desktop focus is a diagnostic. The executor still
+requires the exact owned process, live driver, appropriate neutral controls
+and independent evidence of the requested effect. It verifies the final
+release. When the selected route requires focus, the executor can wait or
+refuse the action. It never replays an interrupted movement.
+
+Native character creation uses Papyrus/UI and the game menu. It verifies
+confirmation, name readback, actual closure and gameplay readiness. The
+virtual-driver policy grants no desktop input. A physical headset, player
+handoff and the player's return hotkey have separate requirements.
 
 The optional controller start pose is explicit fixture preparation in the frozen
 platform configuration, not a subject-order action or a larger reach allowance.

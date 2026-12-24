@@ -8,15 +8,32 @@ from . import __version__
 from . import component_selection
 from .config import P, ConfigurationError, load, template
 
-PUBLIC_COMMANDS = ("init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
+PUBLIC_COMMANDS = ("connect", "act", "polygon", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
                    "status", "recover", "build-driver", "queue", "channel", "dashboard", "asr-bridge",
                    "owner-speech", "owner-text", "attach-interactive", "finish-interactive")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
                         "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
                         "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft")
 _SEMI_TEST_COMMANDS = {
-    'asr-bridge', 'channel', 'attach-interactive', 'finish-interactive', 'owner-text',
+    'act', 'polygon', 'asr-bridge', 'channel', 'attach-interactive', 'finish-interactive', 'owner-text',
     'owner-speech', 'verify-owner-capture',
+}
+_DIRECT = {
+    'asr-bridge': 'asr_bridge',
+    'act': 'agent_action',
+    'polygon': 'player_chat',
+    'validate-native14': 'native14_cli',
+    'review-plan': 'test_plan',
+    'qualify-run': 'qualification_run',
+    'verify-motion': 'motion_archive',
+    'verify-effect': 'effect_archive',
+    'verify-snapshot-series': 'snapshot_archive',
+    'verify-load': 'save_archive',
+    'verify-photo': 'photo_archive',
+    'verify-owner-capture': 'owner_capture_archive',
+    'review-draft': 'draft_readiness',
+    'owner-text': 'owner_text',
+    'attach-interactive': 'owner_attach',
 }
 _VR_COMMANDS = {'prepare-vr', 'build-driver'}
 
@@ -98,24 +115,30 @@ def main(argv=None):
         if args.command == "guide":
             _guide_parser().print_help()
             return 0
+        if args.command == 'connect':
+            from .connection import main as connect
+            return connect(['--help'])
+        if args.command in ('act', 'polygon'):
+            from importlib import import_module
+            return import_module('.' + _DIRECT[args.command], __package__).main(['--help'])
         parser.print_help()
         return 0
     if args.command is None:
         parser.error("a command is required")
     try:
+        if args.command == 'connect':
+            from .connection import main as connect
+            return connect(rest, args.config)
         if args.command in _SEMI_TEST_COMMANDS:
             component_selection.require('semi-test')
-        if args.command == 'asr-bridge':
-            from .asr_bridge import main as bridge_main
-            return bridge_main(rest)
+        if args.command in _DIRECT:
+            from importlib import import_module
+            if args.config is not None and args.command in ('act', 'polygon', 'owner-text', 'attach-interactive'):
+                raise ConfigurationError('The attached run supplies its own exact channel configuration')
+            return import_module('.' + _DIRECT[args.command], __package__).main(rest)
         if args.command == 'owner-speech':
             from .owner_speech import main as owner_speech
             return owner_speech(rest, channel_config=args.config)
-        if args.command == 'owner-text':
-            from .owner_text import main as owner_text
-            if args.config is not None:
-                raise ConfigurationError('The attached run supplies its own exact channel configuration')
-            return owner_text(rest)
         if args.command in ('setup', 'doctor'):
             from .setup import main as setup_main
             return setup_main(['install' if args.command == 'setup' else 'doctor', *rest])
@@ -124,44 +147,9 @@ def main(argv=None):
             if not args.config:
                 raise ConfigurationError('Use --config <external command-channel JSON> for channel')
             return channel_main(['--config', str(args.config), *rest])
-        if args.command == 'validate-native14':
-            from .native14_cli import main as validate_native14
-            return validate_native14(rest)
-        if args.command == 'review-plan':
-            from .test_plan import main as review
-            return review(rest)
-        if args.command == 'qualify-run':
-            from .qualification_run import main as qualify_run
-            return qualify_run(rest)
         if args.command == 'finish-interactive':
             from .interactive import finish_main
             return finish_main(rest)
-        if args.command == 'attach-interactive':
-            from .owner_attach import main as attach_main
-            if args.config is not None:
-                raise ConfigurationError('The attached run supplies its own exact channel configuration')
-            return attach_main(rest)
-        if args.command == 'verify-motion':
-            from .motion_archive import main as verify_motion
-            return verify_motion(rest)
-        if args.command == 'verify-effect':
-            from .effect_archive import main as verify_effect
-            return verify_effect(rest)
-        if args.command == 'verify-snapshot-series':
-            from .snapshot_archive import main as verify_snapshot_series
-            return verify_snapshot_series(rest)
-        if args.command == 'verify-load':
-            from .save_archive import main as verify_load
-            return verify_load(rest)
-        if args.command == 'verify-photo':
-            from .photo_archive import main as verify_photo
-            return verify_photo(rest)
-        if args.command == 'verify-owner-capture':
-            from .owner_capture_archive import main as verify_owner_capture
-            return verify_owner_capture(rest)
-        if args.command == 'review-draft':
-            from .draft_readiness import main as review_draft
-            return review_draft(rest)
         if args.command == 'compare-vfs':
             from .vfs_compare import compare
             sub = argparse.ArgumentParser(prog='skyrim-autotest compare-vfs')
@@ -246,7 +234,7 @@ def main(argv=None):
         if not args.config:
             raise ConfigurationError("Use --config <external JSON> for " + args.command)
         value = load(args.config)
-        runner.configure(value)
+        runner.bind_runtime()
         if args.command == "config-check":
             options_parser = argparse.ArgumentParser(prog='skyrim-autotest config-check')
             options_parser.add_argument('--scenario', type=Path)
@@ -323,7 +311,8 @@ def main(argv=None):
         return runner.main([args.command, *rest])
     except (Exception, KeyboardInterrupt) as error:
         admission = getattr(error, 'admission', None)
-        expected = (OSError, ValueError)
+        import sqlite3
+        expected = (OSError, ValueError, sqlite3.Error)
         if 'runner' in locals():
             expected += (runner.Blocked, native.Busy)
         if admission is None and not isinstance(error, expected):

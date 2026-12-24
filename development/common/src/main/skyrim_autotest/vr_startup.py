@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import time
 
+from .session_guard import Blocked
 from . import vr_process_custody as custody
 from .vr_startup_evidence import LogTail, Refused, room_proof
 
@@ -16,8 +17,6 @@ GAMES = {'skyrimvr.exe', 'sksevr_loader.exe', 'skyrimse.exe', 'skse64_loader.exe
 
 def registered_runtime(path):
     """Read and validate the local OpenVR registration used by startup."""
-    from .runner import Blocked
-
     paths = json.loads(Path(path).read_text(encoding='utf-8-sig'))
     if not isinstance(paths, dict) or any(
             not isinstance(paths.get(key), list) or not paths[key]
@@ -44,8 +43,6 @@ def _startup_logs(openvr_paths):
 
 def prepare_process_custody(openvr_registration, *, exact=False):
     """Check the registered runtime and print the requested startup policy."""
-    from .runner import Blocked
-
     try:
         paths, runtime = registered_runtime(openvr_registration)
         _startup_logs(paths)
@@ -68,7 +65,6 @@ def preflight(policy, runtime, openvr_paths):
 
 
 def require_configuration(configuration, preflight_info=None):
-    from .runner import Blocked
     if not configuration.get('vr_process_custody'):
         raise Blocked('VR launch requires SteamVR process custody. Use prepare-vr to generate vr_process_custody.',
                       admission_code='missing_steamvr_custody')

@@ -5,7 +5,8 @@ import re
 import time
 import uuid
 
-from . import hardware, native, vr_button, vr_hand_world, vr_pickup
+from .session_guard import fence_devbench
+from . import hardware, vr_button, vr_hand_world, vr_pickup
 
 
 ACTION = 'move-vive-hand'
@@ -129,8 +130,10 @@ def _terminal(status, owner, generation):
     return None
 
 
-def _require_focus(baseline):
-    if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
+def _require_focus(backend, baseline):
+    from .vr_control import input_window
+
+    if not input_window(backend.s, baseline['game']):
         raise ValueError('Owned Skyrim VR foreground is required for virtual hand motion')
 
 
@@ -146,7 +149,7 @@ def _at_endpoint(status, owner, generation, expected):
 def _finished(backend, baseline, owner, generation, *, world_before, endpoint_frame, fixture=None):
     measured = None
     while True:
-        _require_focus(baseline)
+        _require_focus(backend, baseline)
         status = _status(backend)
         if (status['generation'] != generation
                 or (status['active'] and status.get('owner') != owner)):
@@ -193,13 +196,12 @@ def _same_context(backend, world):
     scene = backend.call('inspect', {'kind': 'scene'})
     menus = backend.call('menu', {'action': 'list', 'includeFlags': True})
     vr_button._ready(scene, menus, None)
-    _require_focus(world)
+    _require_focus(backend, world)
 
 
 def perform(backend, request, *, fixture=None, prepare=None):
     from .initial_world import guard_checkpoint
     from .platform import Backend
-    from .runner import fence_devbench
     from .vr_control import Control
 
     session = backend.s

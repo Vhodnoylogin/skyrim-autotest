@@ -5,10 +5,11 @@ import json
 import math
 import time
 
+from .session_guard import HTTPResponseError, ToolError
+
 
 def wait_test_cell(session, cell):
     """Observe exact cell identity and late startup dialogs; never repeat coc."""
-    from .runner import HTTPResponseError, ToolError
     end = time.monotonic() + 90
     stable_since = None
     attempts, retries = 0, 0
@@ -94,6 +95,19 @@ def log_modal_queue(session, name):
     return value
 
 
+def matches_ui(native, papyrus):
+    """Require one exact encoding across a complete prompt and all its labels."""
+    if not all(isinstance(s, str) and s and '\ufffd' not in s for s in (*native, *papyrus)):
+        return False
+    if native == papyrus:
+        return True
+    # Some localized Papyrus strings expose UTF-8 bytes through Windows-1251.
+    try:
+        return native == tuple(s.encode('cp1251').decode('utf-8') for s in papyrus)
+    except UnicodeError:
+        return False
+
+
 def accept_known_vr_modal(session, modal, answered_ids):
     """One deferred native menu answer after matching the notification and button."""
     from .api_contract import validate_description
@@ -122,16 +136,13 @@ def accept_known_vr_modal(session, modal, answered_ids):
                     'buttonName': ui('GetString', button + '._name'),
                     'buttonDisabled': ui('GetBool', button + '._disabled')}
         session.log('startup-modal-ui-identity', result=observed)
-        if (lines(observed['bodyText']) == lines(modal['bodyText']) and observed['buttonCount'] == 1
-                and observed['buttonText'] == modal['buttons'][0] and observed['buttonName'] == 'Button0'
-                and observed['buttonDisabled'] is False):
-            break
-        if time.monotonic() >= end:
+        coherent = (observed['buttonCount'] == 1 and observed['buttonName'] == 'Button0'
+                    and observed['buttonDisabled'] is False
+                    and matches_ui((lines(modal['bodyText']), modal['buttons'][0]),
+                                   (lines(observed['bodyText']), observed['buttonText'])))
+        if coherent or time.monotonic() >= end:
             break
         time.sleep(.1)
-    coherent = (lines(observed['bodyText']) == lines(modal['bodyText'])
-                and observed['buttonCount'] == 1 and observed['buttonText'] == modal['buttons'][0]
-                and observed['buttonName'] == 'Button0' and observed['buttonDisabled'] is False)
     current = session.tool('menu', {'action': 'describe'})
     if current.get('bodyText') != modal['bodyText'] or current.get('buttons') != modal['buttons']:
         raise AssertionError('Startup modal changed before deferred answer; input not sent')
@@ -147,10 +158,8 @@ def accept_known_vr_modal(session, modal, answered_ids):
     if not coherent:
         previous = getattr(session, 'state', {}).get('lastClosedStartupModal', {})
         prior_buttons = previous.get('buttons')
-        stale_known_view = (lines(previous.get('bodyText')) == lines(observed['bodyText'])
-                           and isinstance(prior_buttons, list) and 1 <= len(prior_buttons) <= 2
+        stale_known_view = (isinstance(prior_buttons, list) and 1 <= len(prior_buttons) <= 2
                            and observed['buttonCount'] == len(prior_buttons)
-                           and prior_buttons[0] == observed['buttonText']
                            and observed['buttonName'] == 'Button0'
                            and observed['buttonDisabled'] is False)
         if stale_known_view:
@@ -159,7 +168,8 @@ def accept_known_vr_modal(session, modal, answered_ids):
             observed['buttonTexts'] = [observed['buttonText']] + [
                 ui('GetString', root + '.Buttons.Button' + str(index) + '.ButtonText.text')
                 for index in range(1, len(prior_buttons))]
-            stale_known_view = observed['buttonTexts'] == prior_buttons
+            stale_known_view = matches_ui((lines(previous.get('bodyText')), *prior_buttons),
+                                          (lines(observed['bodyText']), *observed['buttonTexts']))
         if not stale_known_view or not before.get('available') or before.get('depth') != 1:
             raise AssertionError('Startup modal visible UI does not match classified single-button notification')
         # This operation answers native queue data, not the displayed movieclip.
@@ -638,9 +648,9 @@ def unattended_full_cycle(configuration, scenario):
 def ensure_owned_focus(session, scenario, checkpoint, deadline=None, *, unattended=False):
     """Bounded focus recovery, never replays a released physical action."""
     from . import native
-    platform_background = (checkpoint.startswith('platform-') and
-                           session.state.get('configuration', {}).get('allow_background_physical_vr') is True)
-    background = unattended or platform_background or scenario.get('allowBackgroundVR', False)
+    from .vr_control import background as virtual_background
+    controller = checkpoint.startswith(('platform-', 'mobility-', 'owned-game-'))
+    background = unattended or (controller and virtual_background(session.state)) or scenario.get('allowBackgroundVR', False)
     if background and (session.state.get('inputBackend') != 'driver' or session.state.get('driverBackend') != 'file'):
         raise ValueError('Background VR requires the physical file-adapter backend')
     end = time.monotonic() + 30
@@ -650,8 +660,7 @@ def ensure_owned_focus(session, scenario, checkpoint, deadline=None, *, unattend
         end = min(end, time.monotonic() + max(0, session.state['deadline'] - time.time()))
     # Observe first: active input must be neutralized before any activation wait.
     game = session.state['game']
-    result = (native.focus_owned(game, timeout=max(.01, min(3, end-time.monotonic())))
-              if background and not (platform_background or unattended) else native.focus_owned(game, activate=False))
+    result = native.focus_owned(game, activate=False)
     evidence = {'focusPolicy': 'background-file-driver', 'runId': session.state['id'], 'game': game} if unattended else {}
     session.log(checkpoint, result=result, **evidence)
     if background:
@@ -673,7 +682,7 @@ def ensure_owned_focus(session, scenario, checkpoint, deadline=None, *, unattend
         remaining = end - time.monotonic()
         if remaining <= 0:
             continue
-        result = native.focus_owned(session.state['game'], timeout=min(2, remaining))
+        result = native.focus_owned(session.state['game'], activate=False)
     if time.monotonic() > end:
         raise AssertionError('Owned game focus arrived after focus deadline')
     if paused:

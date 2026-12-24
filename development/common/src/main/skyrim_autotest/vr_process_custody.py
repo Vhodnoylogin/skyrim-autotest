@@ -1,13 +1,14 @@
 """Exact SteamVR child custody using the images admitted for this run."""
 from __future__ import annotations
 import copy
-import hashlib
 import json
 import math
 from pathlib import Path
 import re
 import threading
 import time
+
+from .storage import sha as digest
 from . import process_exit
 
 MODE = 'exact-steamvr-children-v1'
@@ -33,11 +34,6 @@ class Refused(RuntimeError):
 
 class _UncommittedHelperMissing(Refused):
     pass
-
-
-def digest(path):
-    with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def normalized(path):

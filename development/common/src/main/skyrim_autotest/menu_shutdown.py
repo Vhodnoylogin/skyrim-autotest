@@ -310,7 +310,7 @@ def request_and_wait(session, seconds=45):
     if record.get('requestAttempted') is not True or desktop.get('requestAttempted') is not True or desktop.get('game') != game:
         camera_stages = [pulse['stage'] for pulse in record.get('crosshairRelease', {}).get('pulses', [])]
         pending = any(isinstance(record.get(stage), dict) and record[stage].get('requestAttempted') is True
-                      for stage in ('crosshairAim', 'crosshairFixtureMove', 'mainMenuReturn',
+                      for stage in ('crosshairAim', 'crosshairReturn', 'crosshairFixtureMove', 'mainMenuReturn',
                                     'quitSelectionSet', 'quitSelection', *camera_stages))
         if not pending:
             return False

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import time
 
+from .session_guard import fence_devbench
 from . import hardware, vr_probe
 from .editions import INITIAL_WORLD_REQUIREMENT
 
@@ -243,17 +244,8 @@ def _character_confirmation(settings, modal):
     shown = (modal.get('bodyText'), *buttons)
     for prompt in ('sRSMConfirm', 'sRSMFinishedWarning'):
         expected = tuple(settings.get(key) for key in (prompt, *labels))
-        if not all(isinstance(s, str) and s and '\ufffd' not in s for s in expected) or expected[1] == expected[2]:
-            continue
-        if shown == expected:
+        if expected[1] != expected[2] and vr_probe.matches_ui(shown, expected):
             return True
-        # SE can expose UTF-8 settings through a Windows-1251 Papyrus string.
-        # Both codecs are strict. Never repair individual fields or discard bytes.
-        try:
-            if shown == tuple(s.encode('cp1251').decode('utf-8') for s in expected):
-                return True
-        except UnicodeError:
-            continue
     return False
 
 
@@ -552,7 +544,6 @@ def prepare_vr_grip_cell(session, scenario):
         return cell
 
     if state.get('configuration', {}).get('vr_grip_fixture_transition') is not None:
-        from .runner import fence_devbench
         from .vr_grip_fixture import Transfer
         if fixture or scenario.get('startMode') != 'new-game':
             raise ValueError('The native VR grip fixture requires the owned New Game without a pinned save')

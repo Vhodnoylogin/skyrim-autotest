@@ -9,6 +9,7 @@ import stat
 import time
 from pathlib import Path
 
+from .storage import atomic_json
 from . import engine_hit_witness, mapped_images, se_look, se_motion, vr_save_mapping
 from .fixture_actors import owned_world
 from .platform import Backend
@@ -136,8 +137,6 @@ def _proof(anchor, evidence):
 
 def capture(session, edition):
     """Freeze module evidence once, after readiness and before subject actions."""
-    from .runner import atomic_json
-
     state = session.state
     path = Path(session.dir) / _FILE
     if 'qualificationModules' in state or path.exists() or path.is_symlink():

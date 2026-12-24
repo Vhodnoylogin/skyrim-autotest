@@ -4,6 +4,8 @@ import math
 import re
 import time
 import uuid
+
+from .storage import atomic_json, sha
 from .actor_domain import form, bounded
 
 READS={'actor.scene','scene.node','actor.skeleton_physics','actor.contact_capture','actor.contacts'}
@@ -196,13 +198,11 @@ def perform(b,req):
 
 
 def persist(s):
-    from .runner import atomic_json
     atomic_json(s.dir/'actor-captures.json',{'schemaVersion':1,'runId':s.state['id'],'captures':s.state.get('actorCaptures',{})})
     s.save()
 
 
 def record(b,entry,raw):
-    from .runner import atomic_json,sha
     number=len(entry.setdefault('reads',[]))+1
     path=b.s.dir/f'actor-capture-{entry["id"]}-{number:03}.json'
     atomic_json(path,raw);entry['reads'].append({'name':path.name,'sha256':sha(path)})
@@ -323,7 +323,6 @@ def collect(session,copy_file):
             entry['status']='interrupted';entry['reason']='Executor ended before complete bounded native capture; no absence/complete-window claim'
     persist(session)
     copy_file(session.dir/'actor-captures.json','actor-captures.json','actor-contact-capture',True)
-    from .runner import sha
     for entry in records.values():
         for value in entry.get('reads',[]):
             if not re.fullmatch(r'actor-capture-'+re.escape(entry['id'])+r'-[0-9]{3,}\.json',value['name']):

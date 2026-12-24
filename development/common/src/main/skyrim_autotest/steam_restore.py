@@ -7,6 +7,8 @@ import hashlib
 from pathlib import Path
 import subprocess
 import time
+
+from .storage import sha as digest
 from . import native
 
 HELPERS = {'steamwebhelper.exe', 'steamerrorreporter.exe', 'steamerrorreporter64.exe'}
@@ -17,11 +19,6 @@ VR_GAME_NAMES = {'skyrimvr.exe', 'sksevr_loader.exe', 'vrserver.exe', 'vrmonitor
 
 class ClientInventoryUnavailable(RuntimeError):
     """Unknown identity, never evidence that the client is absent."""
-
-
-def digest(path):
-    with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def running_apps():

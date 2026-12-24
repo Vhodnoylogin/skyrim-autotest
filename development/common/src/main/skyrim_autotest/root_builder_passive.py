@@ -246,6 +246,14 @@ def _no_root(value, profile):
             raise ValueError('Passive mode forbids staged Root files')
 
 
+def discover(mo2, game):
+    return configuration(dict(mode=MODE, settingsProof=PROOF, officialContent=True,
+        mutableGameFiles=['d3dx9_42.log'], mo2ExeSha256=rb._hash(mo2 / 'ModOrganizer.exe')['sha256'],
+        loaderSha256=rb._hash(game / 'skse64_loader.exe')['sha256'],
+        pluginTreeSha256=rb.plugin_fingerprint(mo2 / 'plugins/rootbuilder'),
+        dataTreeSha256=rb._digest(rb._tree(mo2 / 'plugins/data/RootBuilder'))))
+
+
 def _inventory(value, policy):
     data = rb._tree(Path(value['mo2']) / 'plugins/data/RootBuilder')
     if not data['exists'] or any(Path(name).name.casefold() == 'builddata.json' for name in data['files']):

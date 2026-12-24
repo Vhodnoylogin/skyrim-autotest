@@ -2,6 +2,7 @@
 import copy
 import re
 
+from .session_guard import fence_devbench
 from . import player_equipment, vr_hand_motion, vr_hand_world, vr_inventory, vr_weapon
 from .actor_domain import bounded, form
 
@@ -92,7 +93,6 @@ def _fixture(session, tag):
 def perform(backend, request):
     from .initial_world import guard_checkpoint
     from .owned_saves import Events
-    from .runner import fence_devbench
 
     session = backend.s
     state = session.state

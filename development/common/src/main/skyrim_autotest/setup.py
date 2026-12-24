@@ -14,6 +14,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
+from .storage import json_bytes, sha as _sha
 from . import __version__, config
 from .editions import target, validate_mo2_loader
 
@@ -28,15 +29,6 @@ TOP_KEYS = {'schemaVersion', 'game_edition', 'config_directory', 'paths', 'bridg
 
 class SetupError(ValueError):
     """A preparation refusal; no launch or recovery is implied."""
-
-
-def _bytes(value):
-    return (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
-
-
-def _sha(path):
-    with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def _digest(data):
@@ -254,7 +246,7 @@ def _provider_config(context):
     if not isinstance(original, dict):
         raise SetupError('Pinned provider configuration must be a JSON object')
     prepared = dict(original, alwaysActive=True)
-    return _bytes(prepared)
+    return json_bytes(prepared)
 
 
 def _assess(context):
@@ -415,22 +407,22 @@ def _source_identity():
             'setupSha256': _sha(Path(__file__)), 'configurationSha256': _sha(Path(config.__file__))}
 
 
-def _prepared_configuration(context, prepared):
-    value = dict(context['configuration'])
+def prepared_configuration(configuration, output, prepared):
+    value = dict(configuration)
     value['staged_plugins'] = [*value['staged_plugins'],
-        {'source': str(context['output'] / 'prepared-devbench-config.json'),
+        {'source': str(output / 'prepared-devbench-config.json'),
          'destination': PROVIDER_DESTINATION, 'sha256': _digest(prepared)}]
     return value
 
 
 def _bus_bytes(context):
-    return _bytes(dict(schemaVersion=1, **context['command_bus'],
+    return json_bytes(dict(schemaVersion=1, **context['command_bus'],
         configuration=str(context['output'] / 'config.json'), adapter='external',
         instruction='Use a separately installed adapter through this API. No microphone, model or listener is installed or started.'))
 
 
 def _channel_bytes(context):
-    return _bytes({'schemaVersion': 1,
+    return json_bytes({'schemaVersion': 1,
         'database': str(Path(context['configuration']['runtime']) / 'command-channel/commands.sqlite3'),
         'tokenFile': context['command_bus']['token_path'], 'host': '127.0.0.1',
         'port': urlsplit(context['command_bus']['api_url']).port,
@@ -471,7 +463,7 @@ def _verify_outputs(context):
     prepared = _provider_config(context)
     if (directory / 'prepared-devbench-config.json').read_bytes() != prepared:
         raise SetupError('Prepared provider configuration no longer matches its pinned source')
-    if value != _prepared_configuration(context, prepared):
+    if value != prepared_configuration(context['configuration'], context['output'], prepared):
         raise SetupError('Existing configuration no longer matches its setup specification')
     if context['command_bus'] and (directory / 'command-bus.json').read_bytes() != _bus_bytes(context):
         raise SetupError('Existing command-bus reference no longer matches its setup specification')
@@ -516,15 +508,15 @@ def install(spec_path):
             if output.exists():
                 raise SetupError('config_directory appeared during preparation; no existing files were changed')
             prepared = _provider_config(context)
-            configuration = _prepared_configuration(context, prepared)
+            configuration = prepared_configuration(context['configuration'], context['output'], prepared)
             previous = config.P.snapshot()
             try:
                 config.configure(configuration, output)
             finally:
                 config.P.value = previous
             report = _assess(context)
-            payloads = {'config.json': _bytes(configuration), 'prepared-devbench-config.json': prepared,
-                        'dependencies-report.json': _bytes(report)}
+            payloads = {'config.json': json_bytes(configuration), 'prepared-devbench-config.json': prepared,
+                        'dependencies-report.json': json_bytes(report)}
             if context['command_bus']:
                 payloads['command-bus.json'] = _bus_bytes(context)
                 payloads['command-channel.json'] = _channel_bytes(context)
@@ -534,7 +526,7 @@ def install(spec_path):
                         'files': {name: _digest(data) for name, data in payloads.items()},
                         'providerSources': context['provider'], 'dependencies': context['dependencies'],
                         'liveQualified': False}
-            payloads['setup-manifest.json'] = _bytes(manifest)
+            payloads['setup-manifest.json'] = json_bytes(manifest)
             stage = Path(tempfile.mkdtemp(prefix='.' + output.name + '.setup-', dir=output.parent))
             for name, data in payloads.items():
                 with (stage / name).open('xb') as stream:

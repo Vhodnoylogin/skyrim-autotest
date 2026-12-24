@@ -116,105 +116,47 @@ def alive(ident):
         K.CloseHandle(h)
 
 
-def focus_owned(ident, timeout=3, *, activate=True):
-    """Bounded foreground requests; observe success and never touch foreign queues."""
-    import math
-    if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 5:
-        raise ValueError('Owned focus timeout must be finite within (0, 5]')
-    if type(activate) is not bool: raise ValueError('Owned activation choice must be boolean')
+def focus_owned(ident, *, activate=False):
+    """Observe one live process without restoring a window or requesting input focus."""
+    if activate is not False:
+        raise ValueError('Window activation is not supported')
     if not alive(ident):
-        raise RuntimeError('Cannot focus a process whose identity changed')
+        raise RuntimeError('Cannot observe a process whose identity changed')
     U.GetForegroundWindow.restype = W.HWND
     U.GetWindowThreadProcessId.argtypes = [W.HWND, C.POINTER(W.DWORD)]
     U.GetWindowThreadProcessId.restype = W.DWORD
     U.IsWindowVisible.argtypes = [W.HWND]
-    U.ShowWindowAsync.argtypes = [W.HWND, C.c_int]
-    U.SetForegroundWindow.argtypes = [W.HWND]
-    U.AttachThreadInput.argtypes = [W.DWORD, W.DWORD, W.BOOL]
-    U.PeekMessageW.argtypes = [C.POINTER(W.MSG), W.HWND, W.UINT, W.UINT, W.UINT]
     U.GetWindowTextW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
     U.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
-    K.GetCurrentThreadId.restype = W.DWORD
-    found = []
-    callback_type = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
-    def visit(hwnd, _):
-        pid = W.DWORD()
-        U.GetWindowThreadProcessId(hwnd, C.byref(pid))
-        if pid.value == ident['pid'] and U.IsWindowVisible(hwnd):
-            found.append(hwnd)
-        return True
-    callback = callback_type(visit)
-    U.EnumWindows(callback, 0)
-    if not found:
-        return {'requested': False, 'focused': False, 'reason': 'no-owned-visible-window', 'attempts': 0}
-    window = found[0]
-    attachment = {'attempted': False, 'attached': False}
     windows = []
-    for hwnd in found:
-        title, classname = C.create_unicode_buffer(512), C.create_unicode_buffer(256)
-        U.GetWindowTextW(hwnd, title, len(title))
-        U.GetClassNameW(hwnd, classname, len(classname))
-        windows.append({'hwnd': int(hwnd), 'title': title.value, 'class': classname.value})
-    def result(**values):
-        foreground = U.GetForegroundWindow()
+
+    def owned(hwnd):
         pid = W.DWORD()
-        foreground_thread = U.GetWindowThreadProcessId(foreground, C.byref(pid)) if foreground else 0
-        return {**values, 'ownedWindows': windows, 'targetWindow': int(window), 'foreground': {'hwnd': int(foreground or 0), 'pid': int(pid.value), 'thread': int(foreground_thread)}, 'attachment': dict(attachment)}
-    started = time.monotonic()
-    deadline = started + timeout
-    requested, attempts, attached_attempted = False, 0, False
-    def target_thread():
-        if not alive(ident):
-            return 0
-        pid = W.DWORD()
-        thread = U.GetWindowThreadProcessId(window, C.byref(pid))
-        return thread if pid.value == ident['pid'] and U.IsWindowVisible(window) else 0
-    def focused():
-        pid = W.DWORD()
-        U.GetWindowThreadProcessId(U.GetForegroundWindow(), C.byref(pid))
-        return pid.value == ident['pid'] and alive(ident)
-    if not activate:
-        if not target_thread(): raise RuntimeError('Owned window identity changed during focus observation')
-        return result(requested=False, focused=focused(), reason='observe-only', attempts=0)
-    while time.monotonic() < deadline:
-        thread = target_thread()
-        if not thread:
-            return result(requested=requested, focused=False, reason='owned-window-identity-changed', attempts=attempts)
-        if focused():
-            return result(requested=requested, focused=True, attempts=attempts)
-        # This API posts the restore request instead of waiting for a possibly
-        # still-loading window. Foreground activation may also settle later.
-        U.ShowWindowAsync(window, 9)
-        requested = bool(U.SetForegroundWindow(window)) or requested
-        attempts += 1
-        if not attached_attempted and time.monotonic() - started >= .5:
-            attached_attempted = True
-            current = K.GetCurrentThreadId()
-            # Only our own live game's input thread may be joined. Never attach
-            # to the unrelated foreground application or inject keyboard events.
-            if current != thread and target_thread() == thread:
-                # Ensure the executor has its own message queue before attaching.
-                message = W.MSG()
-                U.PeekMessageW(C.byref(message), None, 0, 0, 0)
-                attachment.update(attempted=True, executorThread=int(current), gameThread=int(thread))
-                C.set_last_error(0)
-                attached = bool(U.AttachThreadInput(current, thread, True))
-                attachment.update(attached=attached, error=0 if attached else C.get_last_error())
-                if attached:
-                    try:
-                        if target_thread() == thread:
-                            requested = bool(U.SetForegroundWindow(window)) or requested
-                            attempts += 1
-                    finally:
-                        C.set_last_error(0)
-                        detached = bool(U.AttachThreadInput(current, thread, False))
-                        attachment.update(detached=detached, detachError=0 if detached else C.get_last_error())
-        if focused():
-            return result(requested=requested, focused=True, attempts=attempts)
-        remaining = deadline - time.monotonic()
-        if remaining > 0:
-            time.sleep(min(.1, remaining))
-    return result(requested=requested, focused=False, reason='foreground-request-deadline', attempts=attempts)
+        return (U.GetWindowThreadProcessId(hwnd, C.byref(pid))
+                and pid.value == ident['pid'] and U.IsWindowVisible(hwnd))
+
+    @C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def visit(hwnd, _):
+        if owned(hwnd):
+            title, classname = C.create_unicode_buffer(512), C.create_unicode_buffer(256)
+            U.GetWindowTextW(hwnd, title, len(title))
+            U.GetClassNameW(hwnd, classname, len(classname))
+            windows.append({'hwnd': int(hwnd), 'title': title.value, 'class': classname.value})
+        return True
+
+    U.EnumWindows(visit, 0)
+    foreground = U.GetForegroundWindow()
+    pid = W.DWORD()
+    thread = U.GetWindowThreadProcessId(foreground, C.byref(pid)) if foreground else 0
+    if not all(owned(row['hwnd']) for row in windows) or not alive(ident):
+        raise RuntimeError('Owned window identity changed during focus observation')
+    if not windows:
+        return {'requested': False, 'focused': False, 'reason': 'no-owned-visible-window', 'attempts': 0}
+    focused = pid.value == ident['pid'] and any(row['hwnd'] == foreground for row in windows)
+    return {'requested': False, 'focused': focused, 'reason': 'observe-only', 'attempts': 0,
+            'ownedWindows': windows, 'targetWindow': windows[0]['hwnd'],
+            'foreground': {'hwnd': int(foreground or 0), 'pid': int(pid.value), 'thread': int(thread)},
+            'attachment': {'attempted': False, 'attached': False}}
 
 
 def processes():

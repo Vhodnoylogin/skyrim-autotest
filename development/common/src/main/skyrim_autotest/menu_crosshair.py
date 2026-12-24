@@ -176,9 +176,42 @@ class NativeRelease:
         if not self._read_cache(self.cleared_view):
             raise ValueError('SKSE crosshair reference returned before the SE menu transition')
 
+    def _return_from_hold(self, view):
+        from . import fixture_anchor as arena, se_standard_shutdown as shutdown
+
+        if not shutdown._level(view):
+            return False
+        reference = shutdown.interactive_marker(self.backend, self.world, view['playerHandle'])
+        if not reference or shutdown._pose(view, view['playerHandle']):
+            return False
+        arena._qualify(self.backend)
+        _require_neutral_keyboard(self.backend)
+        self._scope()
+        current = self._view()
+        if (current['playerHandle'] != view['playerHandle'] or not _stable(view, current)
+                or shutdown.interactive_marker(self.backend, self.world, current['playerHandle']) != reference):
+            raise ValueError('Player or marker changed before interactive anchor return')
+        args = {'action': 'call', 'script': 'ObjectReference', 'function': 'MoveTo',
+                'self': {'form': shutdown.MOVE_TARGET}, 'args': [{'form': reference}, *arena.OFFSET, False]}
+        answer = self.mutate('crosshairReturn', 'papyrus', args, action_call=self.backend.call)
+        if (answer.get('called') is not True or str(answer.get('returnedType')).lower() != 'none'
+                or 'returned' not in answer or answer['returned'] is not None):
+            raise ValueError('Interactive return acknowledgement unavailable. No retry.')
+        self.backend.pause(.21)
+        self._scope()
+        after = self._view()
+        if (not shutdown._pose(after, view['playerHandle'])
+                or shutdown.interactive_marker(self.backend, self.world, view['playerHandle']) != reference):
+            raise ValueError('Original interactive QASmoke anchor could not be verified')
+        self.receipt['interactiveReturn'] = dict(before=view, after=after, marker=reference)
+        return True
+
     def run(self, initially_clear):
         self._scope()
         view = self._view()
+        if not initially_clear and self._return_from_hold(view):
+            view = self._view()
+            initially_clear = self._read_cache(view)
         if initially_clear:
             if not self._read_cache(view):
                 raise ValueError('SKSE crosshair was no longer empty before SE menu exit')

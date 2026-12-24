@@ -3,6 +3,8 @@ import json
 import re
 import time
 
+from .session_guard import HTTPResponseError, ToolError
+
 
 _FROZEN_STARTUP_ABANDONED = (
     'main-thread task did not start within 5000ms; queued task abandoned and the game frame counter '
@@ -39,7 +41,6 @@ class ReadinessSession:
     def __getattr__(self, name): return getattr(self.session, name)
 
     def tool(self, name, args, timeout=12, deadline=None):
-        from .runner import HTTPResponseError, ToolError
         end = min(self.deadline, deadline) if deadline is not None else self.deadline
         startup_snapshot = name == 'menu' and args == {'action':'startup', 'startupOperation':'snapshot'}
         main_menu_read = name == 'gfx' and args.get('op') == 'get' and args.get('menu') == 'Main Menu'

@@ -237,28 +237,22 @@ def _launch(state, edition):
 
 
 def _vr_marker_rows(directory):
-    from .qualification_steps import _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT
+    from .qualification_steps import journal_rows
 
     path = Path(directory) / 'steps.jsonl'
     _entries(path)
     phase = completion = None
     rows = []
-    with _artifact(path, _JOURNAL_LIMIT) as stream:
-        line_number = 0
-        while line := stream.readline(_JSON_LIMIT + 1):
-            line_number += 1
-            _require(len(line) <= _JSON_LIMIT and line.endswith(b'\n'),
-                     'VR marker journal contains a partial or oversized row')
-            row = _decode(line)
-            if row.get('kind') == 'phase' and row.get('name') == 'probe-fixture-destination':
-                _require(phase is None, 'VR marker journal repeats its transfer phase')
-                phase = line_number
-            elif row.get('kind') == 'probe-fixture-world-completed':
-                _require(phase is not None and completion is None,
-                         'VR marker journal lacks one ordered fixture completion')
-                completion = (line_number, row['transition'])
-            elif phase is not None and completion is None:
-                rows.append((line_number, row))
+    for line_number, _, row in journal_rows(path):
+        if row.get('kind') == 'phase' and row.get('name') == 'probe-fixture-destination':
+            _require(phase is None, 'VR marker journal repeats its transfer phase')
+            phase = line_number
+        elif row.get('kind') == 'probe-fixture-world-completed':
+            _require(phase is not None and completion is None,
+                     'VR marker journal lacks one ordered fixture completion')
+            completion = (line_number, row['transition'])
+        elif phase is not None and completion is None:
+            rows.append((line_number, row))
     _require(completion is not None, 'VR marker fixture completion is absent from the original journal')
     return phase, rows, completion
 

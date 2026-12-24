@@ -6,10 +6,10 @@ import math
 from pathlib import Path, PureWindowsPath
 import stat
 
+from .session_guard import Blocked
 from . import hardware, mobility_probe, vr_control, vr_grip_observation as grip_observer, vr_pickup, vr_probe
 from .reference_state import form
 from .restart_budget import digest
-from .runner import Blocked
 
 
 _BASE = '0x0006F993'
@@ -62,36 +62,30 @@ def _tool(row, tool, args):
 
 
 def _journal(directory):
+    from .qualification_steps import journal_rows
+
     path = directory / 'steps.jsonl'
-    size = _regular(path, 512 * 1024**2)
     result, tracker, focus, phase = {name: [] for name in _PHASES}, [], [], None
     first_grab_publish = False
-    with path.open('rb') as stream:
-        number = 0
-        while line := stream.readline(16 * 1024**2 + 1):
-            number += 1
-            _require(len(line) <= 16 * 1024**2 and line.endswith(b'\n'),
-                     'VR journal contains a partial or oversized row')
-            row = json.loads(line)
-            if row.get('kind') == 'phase':
-                phase = row.get('name')
-                if phase == 'mobility-vanilla-pickup':
-                    _require(not result[phase], 'VR journal repeats the physical pickup phase')
-                if phase in _FOCUS_PHASES:
-                    focus.append((number, phase, row))
-            if phase in result:
-                result[phase].append(row)
-            if not result['mobility-controller-forward'] and _tool(row, 'input', _INPUT):
-                tracker.append(row)
-            kind = row.get('kind')
-            if kind in _FOCUS_CHECKPOINTS or (kind in ('focus-waiting', 'focus-recovered') and
-                                             row.get('checkpoint') in _FOCUS_CHECKPOINTS):
-                focus.append((number, kind, row))
-            if (not first_grab_publish and phase == 'prove-controller-grab'
-                    and kind == 'driver' and row.get('action') == 'publish'):
-                focus.append((number, 'grab-driver-publish', row))
-                first_grab_publish = True
-        _require(stream.tell() == size == path.stat().st_size, 'VR journal changed while reading')
+    for number, _, row in journal_rows(path):
+        if row.get('kind') == 'phase':
+            phase = row.get('name')
+            if phase == 'mobility-vanilla-pickup':
+                _require(not result[phase], 'VR journal repeats the physical pickup phase')
+            if phase in _FOCUS_PHASES:
+                focus.append((number, phase, row))
+        if phase in result:
+            result[phase].append(row)
+        if not result['mobility-controller-forward'] and _tool(row, 'input', _INPUT):
+            tracker.append(row)
+        kind = row.get('kind')
+        if kind in _FOCUS_CHECKPOINTS or (kind in ('focus-waiting', 'focus-recovered') and
+                                         row.get('checkpoint') in _FOCUS_CHECKPOINTS):
+            focus.append((number, kind, row))
+        if (not first_grab_publish and phase == 'prove-controller-grab'
+                and kind == 'driver' and row.get('action') == 'publish'):
+            focus.append((number, 'grab-driver-publish', row))
+            first_grab_publish = True
     return result, tracker, focus
 
 

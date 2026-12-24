@@ -5,12 +5,30 @@ import copy
 import re
 import time
 
+from .session_guard import Blocked
 from . import hardware
-from .runner import Blocked
 
 
 ACK_SECONDS = 2
 _TOKEN = re.compile(r'[0-9a-f]{32}\Z')
+
+
+def background(state):
+    config = state.get('configuration', {})
+    return (config.get('allow_background_physical_vr') is True
+            and config.get('game_edition', 'vr') == 'vr' and 'vr_hardware' not in config
+            and state.get('driverBackend') == 'file' and state.get('inputBackend') == 'driver')
+
+
+def input_window(session, game, *, record=False):
+    """Observe only. A virtual driver can deliver to the verified game in the background."""
+    from . import native
+
+    result = native.focus_owned(game, activate=False)
+    allowed = background(session.state)
+    if record:
+        session.log('vr-routed-motion-focus', result=result, backgroundAllowed=allowed)
+    return result.get('focused') is True or allowed
 
 
 def _publication(receipt):
@@ -67,7 +85,6 @@ def _wait(session, current, deadline, initial_driver, *, first=None, bounded=Fal
 
 class Control:
     """Manage the diagnostic's own frame publications and exact neutral release."""
-
     def __init__(self, session, *, deadline=None, release_deadline=None):
         self.session = session
         self.deadline = deadline

@@ -306,15 +306,12 @@ is omitted. Forward evidence measures net horizontal displacement. Jump
 evidence measures the sampled height change under the declared candidate and
 does not determine gait, heading or an animation's exact cause.
 
-The default physical probe requires the owned game to acquire Windows foreground.
-Optional `allowBackgroundVR:true` permits the probe to attempt physical testing
-when Windows denies focus, only with driverBackend=file/inputBackend=driver.
-The actual foreground result and owned-window/thread diagnostics are recorded.
-This does not enable background keyboard/UI automation or change Windows policy.
-Both-hand movement, exact-reference grip, stable hold, release and world-presence
-assertions are unchanged. Only their observed outcome can qualify that session;
-background permission, an advancing health frame or frame publication alone is
-not proof. An inactive/paused game must fail its existing response assertions.
+For the owned virtual driver (`driverBackend=file`, `inputBackend=driver`),
+`connect` enables `allow_background_physical_vr` by default. An explicit
+false is preserved. Existing hand probes may also set `allowBackgroundVR`
+in the scenario. The executor observes the window without activating it.
+Movement, exact-reference grip, stable hold, release and world presence
+still need evidence. A paused game fails its response checks.
 
 For the exact packaged VR full cycle, select background file-driver input with
 `allow_background_physical_vr: true` in the pinned configuration. Keep the

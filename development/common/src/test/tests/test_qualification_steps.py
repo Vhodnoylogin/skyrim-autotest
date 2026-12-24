@@ -1,6 +1,7 @@
 """Qualification validation against original-format receipts and tool journal rows."""
 
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,6 +28,36 @@ EXTENSION = {'name': 'Read the independent provider', 'tool': 'test-extension',
                       'operation': 'player', 'request': {}},
              'assert': [{'path': 'result.player.loaded3D', 'equals': True}]}
 READY = {'world': {'ready': True}}
+
+
+class JournalStreamTests(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(TemporaryDirectory())) / 'steps.jsonl'
+
+    def test_exact_bytes_and_original_numbers(self):
+        content = b'{"kind":"one"}\r\n{"kind":"two"}\n'
+        self.path.write_bytes(content)
+        digest = hashlib.sha256()
+        result = list(qualification_steps.journal_rows(self.path, digest, require_kind=True))
+        self.assertEqual(result, [(1, 16, {'kind': 'one'}), (2, 15, {'kind': 'two'})])
+        self.assertEqual(digest.digest(), hashlib.sha256(content).digest())
+
+    def test_no_partial_duplicate_or_oversized_rows(self):
+        for raw in (b'{}', b'[]\n', b'{"kind":"a","kind":"b"}\n', b'{"kind":0}\n',
+                    b'{"kind":"x","time":NaN}\n', b'x' * 64 + b'\n'):
+            self.path.write_bytes(raw)
+            with self.subTest(raw=raw), patch.object(qualification_steps, '_JSON_LIMIT', 64):
+                with self.assertRaises(ValueError):
+                    list(qualification_steps.journal_rows(self.path, require_kind=True))
+
+    def test_detect_growth_during_consumption(self):
+        self.path.write_bytes(b'{}\n')
+        rows = qualification_steps.journal_rows(self.path)
+        next(rows)
+        with self.path.open('ab') as stream:
+            stream.write(b'{}\n')
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            list(rows)
 
 
 class EvidenceSession:

@@ -546,9 +546,9 @@ and the original operation deadline. The initial pose and configuration are sepa
 there is no hidden pre-positioning inside a bounded reach or assertion waiver.
 
 For explicitly configured automatic controller initialization, the common stage
-focuses the owned game, enables normal player controls and verifies movement,
-fighting, looking and activation before publishing the initial pose. Every
-physical controller action rechecks owned foreground. A measured reach adds a
+checks the owned game, enables normal player controls and verifies movement,
+fighting, looking and activation before publishing the initial pose. Controller
+actions observe window ownership and the configured virtual-driver policy. A measured reach adds a
 neutral interval and actual menu/HIGGS CanGrabObject observations before its one
 grip transition. After the requested hold it logs the actual held reference;
 failed acquisition records tracked input only after that interval, since reading
@@ -616,22 +616,18 @@ hand.quantity.items; HIGGS splitting a stack is visible, not hidden. This is a
 sequential observation, not uninterrupted holding proof. Both changes require
 new live qualification before the operator may deploy them.
 
-Focus recovery candidate: a transient denied owned-game foreground request
-releases active controls once, suppresses heartbeat/publication and waits up to
-30seconds inside the existing phase/action deadline. Owned process identity is
-rechecked by each native focus attempt. Successful recovery never restores old
-buttons; if active controls were released, the interrupted action fails rather
-than being replayed. Neutral startup can continue once focus is measured.
-Explicit background physical routing remains opt-in; this does not authorize
-background UI input. Timeout remains terminal with full logs and recovery.
+When a route requires focus and the game loses it, Autotest releases active
+controls once and pauses publication. It waits up to 30 seconds within the
+current deadline for the player to return. It never requests activation.
+Neutral startup can continue after a verified return. Interrupted actions
+fail without replay. Virtual file-driver control supports background input
+with `allow_background_physical_vr` enabled. No desktop input is implied.
 
-Known startup notification answers use the owned DevBench native deferred menu
-queue, not OS keyboard/mouse. Their route therefore requires no Windows
-foreground. Exact current body/buttons, visible/native queue identity, replay
-guards and actual closure/native progress remain mandatory; unknown modals still
-block. This removes a redundant focus gate for that native operation only.
-Physical controls retain explicit background policy and OS UI input retains
-its separate ownership/focus requirements. New route requires live qualification.
+Game startup notices are handled through the owned DevBench menu queue.
+The entire visible prompt and all its button labels must match the native
+identity, directly or through a single strict Windows-1251/UTF-8 conversion.
+A stale view requires proof of the previously closed dialog plus a single
+stable current native target. Unknown choices stop the run.
 
 Owned save/load candidate requires explicit allow_owned_save_load:true. Before
 launch the common executor writes an absolute sLocalSavePath only in the owned

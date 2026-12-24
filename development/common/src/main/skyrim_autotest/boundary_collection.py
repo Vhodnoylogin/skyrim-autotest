@@ -10,6 +10,8 @@ import math
 import re
 import time
 
+from .storage import atomic_json, sha
+
 
 OBSERVATIONS = {'subject.settings', 'hand.held_item', 'inventory.quantity',
                 'inventory.alchemy', 'body_slot.settings', 'body_slot.display',
@@ -84,7 +86,6 @@ def validate(plan, scenario=None, scenario_sha256=None):
 
 
 def persist(session):
-    from .runner import atomic_json
     atomic_json(session.dir / 'boundary-collection.json', session.state['boundaryCollection'])
     session.save()
 
@@ -94,7 +95,6 @@ def initialize(session, plan):
         return
     if 'boundaryCollection' in session.state:
         raise ValueError('Boundary collection cannot be reinitialized or replayed')
-    from .runner import atomic_json
     atomic_json(session.dir / 'boundary-collection-plan.json', plan)
     session.state['boundaryCollection'] = {
         'schemaVersion': 1, 'runId': session.state['id'], 'planSha256': digest(plan),
@@ -131,7 +131,6 @@ def after_step(session, index, step):
         raise ValueError('Boundary collection durable plan/run identity mismatch')
     if step.get('name') != rows[0][1]['after']['name'] or digest(step) != rows[0][1]['after']['stepSha256']:
         raise ValueError('Completed checkpoint differs from boundary anchor')
-    from .runner import atomic_json, sha
     from .platform import Backend
     end = time.monotonic() + plan['boundaryBudgetSeconds']
     session.phase('boundary-collection after: ' + step['name'], plan['boundaryBudgetSeconds'] + 15)
@@ -197,7 +196,6 @@ def finalize(session):
             record.update(status='unavailable', reason='Interrupted after start; completed response was not durably accounted')
             target = session.dir / ('boundary-' + record['id'] + '.json')
             if target.exists():
-                from .runner import sha
                 record['evidence'] = {'name': target.name, 'sha256': sha(target)}
                 record['reason'] += '; uncommitted raw envelope preserved for independent review'
     persist(session)

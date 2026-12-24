@@ -13,7 +13,9 @@ import sqlite3
 import time
 import uuid
 
+from .session_guard import changes_reference_world, devbench_endpoint, fence_devbench
 from . import native
+from .restart_budget import digest
 from .command_bus import BusError, CommandBus, _json, _validate_json, action_ingress, load_config, routed_action_kind, strict_json
 
 TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'native14', 'driver', 'capture'}
@@ -94,7 +96,6 @@ def validate(settings):
 
 
 def _request(text, settings, session):
-    from .runner import changes_reference_world
     value = strict_json(text)
     if type(value) is not dict or type(value.get('schemaVersion')) is not int or value['schemaVersion'] != 1:
         raise InteractiveError('Action text must be a schemaVersion 1 machine JSON object')
@@ -196,6 +197,17 @@ def _request(text, settings, session):
         from . import platform, preset_domain
         platform.validate(args)
         operation, request = args.get('operation'), args.get('request', {})
+        if operation == 'controller.perform':
+            from .inspect_dependencies import controller_dependencies
+            from .vr_hand_motion import require_backend
+            configuration = session.state.get('configuration', {})
+            if edition == 'se' or 'vr_hardware' in configuration:
+                raise InteractiveError('Controller automation requires the virtual VR input route')
+            if 'driverBackend' in session.state:
+                require_backend(edition, session.state['driverBackend'], session.state.get('inputBackend'))
+            controller_dependencies([value], configuration)
+            if _lease(value) > timeout:
+                raise InteractiveError('Controller motion and cleanup must fit the request timeout')
         from . import morph_session
         if morph_session.validate(operation,request):
             from .npc_persistence import generic_roster
@@ -349,8 +361,7 @@ def _observe_scene(session, action_id, deadline):
     from .initial_world import guard_checkpoint
     from .platform import Backend
     from .readiness_state import world_loaded
-    from .restart_budget import digest
-    from .runner import devbench_endpoint, fence_devbench, trace_interactive_action
+    from .runner import trace_interactive_action
 
     run_id = session.state['id']
     game = session.state.get('game')
@@ -380,8 +391,7 @@ def _observe_scene(session, action_id, deadline):
 def _perform_routed(session, action_id, request, deadline, settings, verify_source):
     if request['tool'] == 'inspect':
         return _observe_scene(session, action_id, deadline)
-    from .restart_budget import digest
-    from .runner import devbench_endpoint, fence_devbench, trace_interactive_action
+    from .runner import trace_interactive_action
 
     from . import owner_scene, vr_motion
 
@@ -476,6 +486,8 @@ def _active_owner_hold(directory):
             or not native.alive(owner) or not native.alive(game)):
         raise InteractiveError('The original runner and exact owned game must still be running')
     channel = load_config(channel_path)
+    if 'channelConfigurationSha256' in metadata and metadata['channelConfigurationSha256'] != digest(channel):
+        raise InteractiveError('The command channel configuration changed since interactive readiness')
     if not Path(channel['database']).is_file():
         raise InteractiveError('The admitted operator command database is unavailable')
     return state, metadata, channel, owner, game
@@ -568,15 +580,13 @@ def run(session, settings):
         'channelConfig': settings['channelConfig'], 'channelIdentity': bus.identity(), 'maximumSeconds': settings['maximumSeconds'],
         'ready': True, 'liveQualified': False, 'timeoutPolicy': settings.get('timeoutPolicy', 'stop')}
     if agent is not None:
-        from .restart_budget import digest
-
         actions = ['inspect-scene']
         if allow_move:
             actions.append('se-move-hold')
         if allow_vr_move:
             actions.append('vr-move-hold')
         metadata['agentInput'] = {**agent, 'sessionId': input_session, 'actions': actions + list(owner_actions)}
-        metadata['channelConfigurationSha256'] = digest(channel)
+    metadata['channelConfigurationSha256'] = digest(channel)
     if endpoint_metadata is not None:
         metadata['commandEndpoint'] = endpoint_metadata
     session.state['interactiveSession'] = metadata
@@ -643,6 +653,11 @@ def run(session, settings):
                 if motion is not None:
                     from . import se_motion, vr_motion
 
+                    from .vr_control import input_window
+                    if motion['domain'] == vr_motion.DOMAIN and not input_window(session, session.state['game']):
+                        _reject(bus, session, session_id, binding, command, 'Enable background input for the virtual VR driver or focus the owned Skyrim VR window')
+                        command = None
+                        continue
                     reserve = vr_motion.STEP_OVERHEAD if motion['domain'] == vr_motion.DOMAIN else se_motion.STEP_OVERHEAD
                     if deadline < now + (motion['durationSeconds'] + reserve):
                         label = 'VR' if motion['domain'] == vr_motion.DOMAIN else 'SE'

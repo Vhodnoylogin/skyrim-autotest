@@ -3,7 +3,8 @@
 import copy
 import time
 
-from . import hardware, native, vr_inventory, vr_pickup, vr_tween, vr_weapon
+from .session_guard import fence_devbench
+from . import hardware, vr_inventory, vr_pickup, vr_tween, vr_weapon
 from .readiness_state import OFFICIAL_BENIGN_MENUS, OFFICIAL_MENU_CONTRACT, menus_block_gameplay, world_loaded
 from .scenarios import result_type
 
@@ -152,8 +153,7 @@ def perform(backend, request):
 def _perform(backend, request):
     from .initial_world import guard_checkpoint
     from .platform import Backend
-    from .runner import fence_devbench
-    from .vr_control import Control
+    from .vr_control import Control, input_window
 
     session = backend.s
     state = session.state
@@ -234,7 +234,7 @@ def _perform(backend, request):
         if tween_action:
             session._vive_swipe = None
             before_observation = vr_tween.source(active, request, baseline)
-        if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
+        if not input_window(session, baseline['game']):
             raise ValueError('Owned Skyrim VR foreground is required for a Vive button input')
         if active.remaining() <= hold:
             raise TimeoutError('Vive button lease no longer fits before neutral cleanup')
@@ -259,7 +259,7 @@ def _perform(backend, request):
                 _same_world(contact, baseline)
                 if vr_tween.source(contact, request, baseline) != before_observation:
                     raise ValueError('Tween selection changed at the center of a Vive swipe')
-                if native.focus_owned(baseline['game'], activate=False).get('focused') is not True:
+                if not input_window(session, baseline['game']):
                     raise ValueError('Foreground lost during Vive swipe')
                 controller.confirm_current(contact.end)
                 contact.remaining()

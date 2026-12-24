@@ -6,6 +6,7 @@ import re
 import stat
 import time
 
+from .session_guard import devbench_endpoint, fence_devbench
 from . import actor_domain, fixture_actors, interactive_bindings as bindings, native
 from . import effect_witness, inspect_extension, inspect_series, mapped_images, producer_timing
 from .native_session import settings
@@ -410,7 +411,6 @@ def qualify(session, deadline):
     plan = session.state.get('testExtensionPlan')
     if not plan:
         return
-    from .runner import fence_devbench
 
     with fence_devbench(session) as port:
         _qualify(session, deadline, plan, port)
@@ -473,8 +473,6 @@ def _qualify(session, deadline, plan, port):
 
 
 def _world(backend):
-    from .runner import devbench_endpoint
-
     state = backend.s.state
     if not state.get('testProfile') or state.get('gameplayBootstrap', {}).get('completed') is not True:
         raise ValueError('Test extensions require verified owned gameplay')
@@ -493,8 +491,6 @@ def _world(backend):
 
 def execute(session, step, deadline):
     """Dispatch one frozen extension step and preserve identity and timing with its receipt."""
-    from .runner import fence_devbench
-
     with fence_devbench(session) as port:
         return _execute(session, step, deadline, port)
 

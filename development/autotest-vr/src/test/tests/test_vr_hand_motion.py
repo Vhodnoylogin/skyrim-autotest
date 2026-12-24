@@ -49,7 +49,7 @@ class VrHandMotionTests(unittest.TestCase):
         self.observations = []
         self.playback_reads = 0
         self.enterContext(patch('skyrim_autotest.runner.native.alive', return_value=True))
-        self.enterContext(patch('skyrim_autotest.native.focus_owned', return_value={'focused': True}))
+        self.focus = self.enterContext(patch('skyrim_autotest.native.focus_owned', return_value={'focused': True}))
         self.enterContext(patch('skyrim_autotest.runner.request', side_effect=self.http_request))
         self.enterContext(patch('skyrim_autotest.owned_saves.Events.read', autospec=True, return_value=[]))
         self.enterContext(patch('skyrim_autotest.hardware.tick_ms', side_effect=self.tick))
@@ -189,6 +189,14 @@ class VrHandMotionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.dispatch(args)
         self.assertEqual(len(self.input_calls), 0)
+
+    def test_background_motion_requires_one_complete_return_in_the_owned_driver(self):
+        self.session.state['configuration']['allow_background_physical_vr'] = True
+        self.focus.return_value = {'focused': False, 'requested': False}
+        self.assertTrue(self.dispatch()['controllerMotion']['completed'])
+        self.assertEqual(len(self.calls('sequence')), 1)
+        self.assertEqual(self.observations[0], self.observations[-1])
+        self.assertFalse(self.focus.call_args.kwargs['activate'])
 
     def test_one_owned_neutral_excursion_with_valid_terminal(self):
         motion = self.dispatch()['controllerMotion']

@@ -3,6 +3,8 @@ import copy
 import re
 import time
 
+from .session_guard import Blocked, HTTPResponseError, ToolError
+
 
 MINIMUM_DEVBENCH = '1.39.0'
 _MINIMUM_DEVBENCH_PARTS = (1, 39, 0)
@@ -61,7 +63,7 @@ def npc_identity_schema(descriptor):
 def require_npc_identity(session, deadline, *, stage):
     """Verify the published request schema within the existing owned deadline."""
     from . import native
-    from .runner import HTTPResponseError, request
+    from .runner import request
     game = dict(session.state.get('game') or {})
     port = session.state['port']
 
@@ -97,7 +99,6 @@ def require_npc_identity(session, deadline, *, stage):
 
 def qualify_declared_capabilities(session):
     from .native_session import settings
-    from .runner import Blocked
     if settings(session.state.get('configuration', {})).get('npcPersistence') is not True:
         return
     session.phase('qualify-declared-capabilities', 8)
@@ -216,7 +217,7 @@ def qualify_inventory_equipment(session, scenario):
     from . import inventory_movie
     from .fixture_actors import _owned
     from .platform import Backend
-    from .runner import Blocked, HTTPResponseError, ToolError, request
+    from .runner import request
 
     state = session.state
     configuration = state.get('configuration', {})
@@ -315,7 +316,7 @@ def validate_menu_shutdown_descriptor(descriptor):
 
 def qualify_readiness(session):
     """Require explicit native menu metadata before any world-changing bootstrap."""
-    from .runner import request, Blocked
+    from .runner import request
     descriptor = request(session.state['port'], 'api/tools', timeout=3)
     shutdown_api = None
     config = session.state.get('configuration', {})
@@ -440,7 +441,6 @@ def validate_description(script, description, scope, methods):
 def read_description(session, script):
     """Bounded metadata reads only; failures are retained, mutations never retried."""
     import time
-    from .runner import HTTPResponseError
     end = time.monotonic() + 15
     attempt = 0
     while True:

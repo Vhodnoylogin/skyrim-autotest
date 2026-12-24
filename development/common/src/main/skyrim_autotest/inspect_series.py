@@ -1,6 +1,7 @@
 """Schedule independent owned inspect snapshots and evaluate declared comparisons."""
 import time
 
+from .storage import atomic_json
 from . import inspect_extension
 from .interactive_bindings import child_deadline
 from .platform import Backend
@@ -288,7 +289,6 @@ def collect(backend, export, request, admission, sampling, evidence, attempt, wo
     except MemoryError:
         raise
     except (Exception, KeyboardInterrupt) as error:
-        from .runner import atomic_json
 
         path = session.dir / f'test-extension-series-{step["section"]}-{step["index"]:03d}-partial.json'
         failure = {'stage': stage, 'sampleNumber': sample_number, 'exceptionType': type(error).__name__}

@@ -3,6 +3,7 @@ import copy
 import re
 import time
 
+from .session_guard import Blocked
 from .actor_domain import form
 from .fixture_actors import _owned
 from .readiness_state import gameplay_ready
@@ -117,7 +118,6 @@ def qualify_scenario(session, scenario):
     if not hours:
         return
     from .platform import Backend
-    from .runner import Blocked
     session.phase('qualify-game-wait', 12)
     backend = Backend(session, time.monotonic() + 10)
     try:

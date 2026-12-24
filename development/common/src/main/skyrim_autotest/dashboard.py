@@ -7,7 +7,10 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+import time
+import uuid
 
+DEFAULT_DB = Path.home() / '.skyrim-autotest' / 'launch-board.sqlite3'
 APPLICATION_ID = 0x53415442
 SCHEMA_VERSION = 1
 SCHEMA = """CREATE TABLE IF NOT EXISTS notices (
@@ -130,6 +133,43 @@ def require_turn(database, id, requester, edition):
     return notice
 
 
+def withdraw(notice, edition):
+    """Release only our unpublished automatic ticket, even if another caller holds the game."""
+    database, identity, requester = notice
+    with closing(_connect(database, create=False)) as db, db:
+        db.execute('UPDATE notices SET closed=1 WHERE id=? AND requester=? AND edition=?',
+                   (identity, requester, edition))
+
+
+def await_turn(edition, requester, build, *, timeout=1800):
+    """One auto-generated notice for an installed edition. No game lock while waiting."""
+    identity = f'{edition}-{uuid.uuid4().hex}'
+    notice = DEFAULT_DB, identity, requester
+    end = time.monotonic() + timeout
+    previous = None
+    try:
+        row = operate(DEFAULT_DB, 'post', id=identity, requester=requester, build=build, edition=edition)['request']
+        while True:
+            if row['status'] == 'closed':
+                raise ValueError('Launch cancelled on Dashboard')
+            if row['position'] != previous:
+                previous = row['position']
+                print(json.dumps({'dashboard': row}), file=sys.stderr, flush=True)
+            if row['status'] == 'ready':
+                return notice
+            if timeout == 0:
+                raise LaunchQueued(row['position'])
+            if time.monotonic() >= end:
+                raise ValueError('Dashboard wait expired before launch')
+            time.sleep(.5)
+            rows = operate(DEFAULT_DB, 'list')['notices']
+            row = next((item for item in rows if item['id'] == identity), {'status': 'closed'})
+    except BaseException:
+        if previous is not None:
+            withdraw(notice, edition)
+        raise
+
+
 def render(notices):
     if not notices:
         return 'No open launch requests.'
@@ -142,8 +182,9 @@ def render(notices):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='skyrim-autotest dashboard')
-    parser.add_argument('--db', type=Path, default=Path.home() / '.skyrim-autotest' / 'launch-board.sqlite3')
+    parser.add_argument('--db', type=Path, default=DEFAULT_DB)
     commands = parser.add_subparsers(dest='action', required=True)
+    commands.add_parser('watch', help='Follow the shared SE and VR queue until Ctrl+C')
     post = commands.add_parser('post')
     listing = commands.add_parser('list')
     listing.add_argument('--json', action='store_true')
@@ -158,7 +199,17 @@ def main(argv=None):
     action = args.pop('action')
     json_listing = args.pop('json', False)
     try:
+        if action == 'watch':
+            last = None
+            while True:
+                rows = operate(database, 'list')['notices']
+                if rows != last:
+                    print(time.strftime('%H:%M:%S'), render(rows), sep='\n', flush=True)
+                    last = rows
+                time.sleep(1)
         record = operate(database, action, **args)
+    except KeyboardInterrupt:
+        return 0
     except (ValueError, OSError, sqlite3.Error) as error:
         print(str(error), file=sys.stderr)
         return 2

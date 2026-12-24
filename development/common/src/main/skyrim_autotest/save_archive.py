@@ -10,7 +10,7 @@ import re
 from . import inventory_events, owned_saves, qualification_modules
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
 from .qualification_steps import (
-    IncompleteStepReceipt, _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT, _read_json, read_step_receipt,
+    IncompleteStepReceipt, journal_rows, _read_json, read_step_receipt,
 )
 from .readiness_state import OFFICIAL_MENU_CONTRACT
 from .scenarios import json_equal, validate
@@ -132,48 +132,41 @@ def _journal(path, slots, dependencies=(), *, restarting=False, retain=None):
     rows = []
     dependency_kinds = {*dependencies, 'extensions'} if dependencies else set()
     hasher = hashlib.sha256()
-    consumed = retained = 0
+    retained = 0
     last_scope = (-1, 0)
-    with _artifact(path, _JOURNAL_LIMIT) as stream:
-        for line, raw in enumerate(iter(lambda: stream.readline(_JSON_LIMIT + 1), b''), 1):
-            consumed += len(raw)
-            _require(len(raw) <= _JSON_LIMIT and consumed <= _JOURNAL_LIMIT and raw.endswith(b'\n'),
-                     'Save archive journal is oversized or incomplete')
-            hasher.update(raw)
-            row = _decode(raw)
-            _require(type(row) is dict and type(row.get('kind')) is str, 'Malformed save archive journal row')
-            scope = row.get('scenarioStep', {})
-            selected = scopes.get((scope.get('section'), scope.get('index')))
-            known_id = any(scope.get('receiptId') == identifier for _, identifier in scopes.values())
-            if selected is not None or known_id:
-                _require(selected is not None, 'Save/load receipt was assigned to a different declared step')
-                rank, identifier = selected
-                attempt = scope.get('requestAttempt')
-                _require(type(attempt) is int and 0 <= attempt <= slots[rank]['proof']['requestAttempts']
-                         and (rank, attempt) >= last_scope
-                         and set(scope) == {'receiptId', 'section', 'index', 'requestAttempt'}
-                         and scope.get('receiptId') == identifier and type(scope['index']) is int,
-                         'Save/load receipt has a conflicting journal scope')
-                last_scope = rank, attempt
-            keep = row['kind'] in _MARKERS or _tool(row, 'game') and row['args'].get('action') in ('save', 'load')
-            if restarting:
-                keep = keep or row['kind'] in _RESTART_MARKERS or _tool(row, 'console', action='exec')
-                if selected is not None:
-                    keep = keep or _tool(row, 'game', action='list')
-            if dependency_kinds:
-                keep = keep or row['kind'] in ('inspect-dependency-admission-started', 'inspect-dependencies-admitted',
-                                              'inspect-dependency-observed') or (
-                    _tool(row, 'inspect') and row['args'].get('kind') in dependency_kinds)
+    for line, row_bytes, row in journal_rows(path, hasher, require_kind=True):
+        scope = row.get('scenarioStep', {})
+        selected = scopes.get((scope.get('section'), scope.get('index')))
+        known_id = any(scope.get('receiptId') == identifier for _, identifier in scopes.values())
+        if selected is not None or known_id:
+            _require(selected is not None, 'Save/load receipt was assigned to a different declared step')
+            rank, identifier = selected
+            attempt = scope.get('requestAttempt')
+            _require(type(attempt) is int and 0 <= attempt <= slots[rank]['proof']['requestAttempts']
+                     and (rank, attempt) >= last_scope
+                     and set(scope) == {'receiptId', 'section', 'index', 'requestAttempt'}
+                     and scope.get('receiptId') == identifier and type(scope['index']) is int,
+                     'Save/load receipt has a conflicting journal scope')
+            last_scope = rank, attempt
+        keep = row['kind'] in _MARKERS or _tool(row, 'game') and row['args'].get('action') in ('save', 'load')
+        if restarting:
+            keep = keep or row['kind'] in _RESTART_MARKERS or _tool(row, 'console', action='exec')
             if selected is not None:
-                keep = keep or _tool(row, 'platform') or _tool(row, 'inspect', kind='scene') or _tool(row, 'menu', action='list')
-            if retain is not None:
-                keep = keep or retain(row, selected is not None)
-            if keep:
-                retained += len(raw)
-                _require(retained <= _MAX_RETAINED, 'Save archive evidence exceeds its retention bound')
-                rows.append((line, row))
-                if selected is not None and attempt >= 1:
-                    groups[rank].append((line, row))
+                keep = keep or _tool(row, 'game', action='list')
+        if dependency_kinds:
+            keep = keep or row['kind'] in ('inspect-dependency-admission-started', 'inspect-dependencies-admitted',
+                                          'inspect-dependency-observed') or (
+                _tool(row, 'inspect') and row['args'].get('kind') in dependency_kinds)
+        if selected is not None:
+            keep = keep or _tool(row, 'platform') or _tool(row, 'inspect', kind='scene') or _tool(row, 'menu', action='list')
+        if retain is not None:
+            keep = keep or retain(row, selected is not None)
+        if keep:
+            retained += row_bytes
+            _require(retained <= _MAX_RETAINED, 'Save archive evidence exceeds its retention bound')
+            rows.append((line, row))
+            if selected is not None and attempt >= 1:
+                groups[rank].append((line, row))
     return hasher.hexdigest(), rows, groups
 
 

@@ -4,6 +4,7 @@ from contextvars import ContextVar
 import time
 import uuid
 
+from .storage import atomic_json, sha
 from .restart_budget import digest
 
 
@@ -12,7 +13,6 @@ _active = ContextVar('scenario_step_evidence', default=None)
 
 class ObservationUnavailable(ValueError):
     """A required observation cannot be attributed to the declared scope."""
-
     def __init__(self, path, reason):
         super().__init__(f'{reason}: {path}')
         self.path = path
@@ -28,7 +28,6 @@ def journal_context(session):
 
 class StepReceipt:
     """Keep a started receipt through hard termination and bind accepted replies."""
-
     def __init__(self, session, identity, step):
         self.session = session
         self.identity = identity
@@ -48,7 +47,6 @@ class StepReceipt:
                        'status': 'started', 'startedMonotonicNs': time.monotonic_ns()}
 
     def _save(self):
-        from .runner import atomic_json
         if self.poll_summary is not None and self.record['status'] != 'started':
             self.record['pollSummary'] = dict(self.poll_summary)
         atomic_json(self.session.dir / (self.name + '.receipt.json'), self.record)
@@ -71,7 +69,6 @@ class StepReceipt:
             self.poll_summary['successfulObservations'] += 1
 
     def complete(self, reply, asserted):
-        from .runner import atomic_json, sha
         artifact = self.session.dir / f"step-{self.identity['index']:03d}.json"
         if artifact.exists():
             # Keep the original legacy response if the same slot is entered again.

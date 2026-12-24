@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import fixture_anchor, qualification_run, se_standard_shutdown as shutdown
+from skyrim_autotest import fixture_anchor, menu_crosshair, qualification_run, se_standard_shutdown as shutdown
 
 
 GAME = {'pid': 41, 'birth': 1000321, 'path': r'C:\owned\SkyrimSE.exe'}
@@ -49,6 +49,52 @@ class StandardSeShutdownTests(unittest.TestCase):
         self.assertFalse(receipt['dispatchReturned'])
         self.assertEqual(receipt['status'], 'uncertain')
         invoke.assert_called_once()
+
+    def test_interactive_anchor_needs_original_world_and_completed_movement(self):
+        marker = dict(INCARNATION, runtimeHandle=1100941)
+        config = dict(game_edition='se', se_shutdown=shutdown.POLICY, se_new_game_ui=True,
+                      se_fixture_anchor=fixture_anchor.RECIPE, interactive_session={'seMoveHold': True})
+        target = dict(fixture_anchor.TARGET, reference=MASTER, position=fixture_anchor.TARGET_POSITION, incarnation=marker)
+        anchor = dict(recipe=fixture_anchor.RECIPE, status='prepared', runId=WORLD['runId'], game=GAME,
+                      worldGeneration=2, position=fixture_anchor.POSITION, headingDegrees=fixture_anchor.HEADING,
+                      offsetGameUnits=fixture_anchor.OFFSET, steps=dict(MoveTo='returned', SetAngle='returned'),
+                      playerIncarnation=INCARNATION, target=target)
+        state = dict(configuration=config, fixtureAnchor=anchor, interactiveSession=dict(ready=False, reason='owner-finished'),
+                     initialWorldTransition=dict(completed=True, afterGame=GAME, worldGeneration=2),
+                     seMotionAttempts={'a': dict(status='completed')})
+        backend = Mock()
+        backend.s.state = state
+        backend.resolve.return_value = MASTER
+        handle = INCARNATION['runtimeHandle']
+        with patch.object(shutdown, '_incarnations', return_value=(INCARNATION, marker)):
+            self.assertEqual(shutdown.interactive_marker(backend, WORLD, handle), MASTER)
+            with self.assertRaisesRegex(ValueError, 'original player'):
+                shutdown.interactive_marker(backend, WORLD, handle + 1)
+            for override in [dict(ownedLoadTransition={'ordinal': 1}), dict(ownerSceneHandoff=True),
+                             dict(interactiveSession={'ready': True}), dict(seMotionAttempts={}),
+                             dict(seMotionAttempts={'a': dict(status='uncertain')})]:
+                with self.subTest(override=override), patch.dict(state, override):
+                    self.assertIsNone(shutdown.interactive_marker(backend, WORLD, handle))
+
+    def test_interactive_exit_verifies_camera_before_and_after_one_move(self):
+        start = dict(view(1), position=[0, 0, 0], playerPosition=[-2610, 1536, 6976])
+        for changed in (False, True):
+            release = Mock(world=WORLD, receipt={})
+            current = dict(start, playerHandle=1) if changed else start
+            release._view.side_effect = [current, view(2)]
+            release.mutate.return_value = dict(called=True, returnedType='none', returned=None)
+            with (self.subTest(changed=changed), patch.object(fixture_anchor, '_qualify'),
+                  patch.object(menu_crosshair, '_require_neutral_keyboard'),
+                  patch.object(shutdown, 'interactive_marker', return_value=MASTER)):
+                if changed:
+                    with self.assertRaisesRegex(ValueError, 'changed'):
+                        menu_crosshair.NativeRelease._return_from_hold(release, start)
+                    release.mutate.assert_not_called()
+                else:
+                    self.assertTrue(menu_crosshair.NativeRelease._return_from_hold(release, start))
+                    release.mutate.assert_called_once()
+                    self.assertEqual(release.mutate.call_args.args[2]['function'], 'MoveTo')
+                    self.assertEqual(release.receipt['interactiveReturn']['marker'], MASTER)
 
     def cache(self):
         anchor = {'world': WORLD, 'playerIncarnation': INCARNATION, 'completedMonotonic': 3,

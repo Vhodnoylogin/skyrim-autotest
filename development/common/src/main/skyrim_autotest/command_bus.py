@@ -984,6 +984,18 @@ class CommandBus:
             self._event(con, sessionId, "outbox.reconciled", {"outboxId": outboxId, "disposition": disposition, "note": note})
             return {"item": self._outgoing(con.execute("SELECT * FROM outbox WHERE id=?", (outboxId,)).fetchone())}
 
+    def action_result(self, session_id, binding, channel, command_id):
+        """Poll an existing machine command without resubmitting or claiming it."""
+        with closing(self._connect()) as con:
+            if self._identity(con) != channel:
+                raise _conflict('Command channel changed during observation')
+            self._session(con, session_id, binding)
+            row = con.execute('SELECT * FROM commands WHERE id=? AND session_id=? AND binding=?',
+                              (command_id, session_id, _json(binding_value(binding)))).fetchone()
+            if not row or row['source_id'] != 'operator.actions' or not _recorded_input(row):
+                raise BusError('Unknown command for this game session')
+            return self._command(row)
+
     def events(self, sessionId, afterId=0, limit=100):
         if type(afterId) is not int or afterId < 0 or type(limit) is not int or not 1 <= limit <= 500:
             raise BusError("afterId must be a nonnegative integer and limit an integer in 1..500")

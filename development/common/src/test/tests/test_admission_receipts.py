@@ -147,13 +147,13 @@ class AdmissionTests(unittest.TestCase):
             atomic_json(path, data)
 
         with patch.object(runner.native, 'SessionMutex', return_value=lock), \
-             patch.object(runner, 'atomic_json', side_effect=publish), redirect_stdout(io.StringIO()) as output:
+             patch('skyrim_autotest.admission_receipts.atomic_json', side_effect=publish), redirect_stdout(io.StringIO()) as output:
             rc = cli.main(['--config', str(self.configuration), 'preflight', '--profile', 'Source'])
         self.assertEqual(rc, 2)
         result = json.loads(output.getvalue())
         self.assertEqual(result['admission']['stage'], 'preflight')
         self.assertEqual(result['admission']['failure']['code'], 'missing_mo2')
-        self.assertEqual(result['admission']['receipt'], str(self.receipts()[0]))
+        self.assertEqual(Path(result['admission']['receipt']), self.receipts()[0])
         self.assertEqual(runner.read_json(self.receipts()[0])['command'], 'preflight')
 
     def test_missing_world_keeps_typed_admission_refusal_before_recovery(self):
@@ -168,6 +168,32 @@ class AdmissionTests(unittest.TestCase):
         failure = runner.read_json(receipt)['failure']
         self.assertEqual(failure['code'], 'missing_initial_world')
         self.assertIn('explicit New Game', failure['reason'])
+
+    def test_installed_order_cannot_bypass_another_edition_or_leave_a_ticket(self):
+        board = self.root / 'dashboard.sqlite3'
+        dashboard.operate(board, 'post', id='vr', requester='Other', build='v1', edition='vr')
+        item = dict(id='queued', status='ordered', owner='chat', profile='Source',
+                    scenario=str(self.scenario), scenarioHash=runner.sha(self.scenario))
+        runner.atomic_json(queue.queue_file(), [item])
+        with (patch.object(dashboard, 'DEFAULT_DB', board),
+              patch('skyrim_autotest.component_selection.selected', return_value=('se', 'semi-test')),
+              patch.object(runner.native, 'SessionMutex', return_value=nullcontext()),
+              patch.object(runner, 'recover'), patch.object(runner, 'run') as start):
+            with self.assertRaises(dashboard.LaunchQueued):
+                queue.main(['next'])
+        start.assert_not_called()
+        self.assertEqual(queue.read(), [item])
+        self.assertEqual([row['id'] for row in dashboard.operate(board, 'list')['notices']], ['vr'])
+
+    def test_failed_mutex_before_launch_releases_only_the_automatic_notice(self):
+        board = self.root / 'dashboard.sqlite3'
+        with (patch.object(dashboard, 'DEFAULT_DB', board),
+              patch.object(runner.native, 'SessionMutex', side_effect=runner.native.Busy('owner active')),
+              patch.object(runner, 'run') as start):
+            with self.assertRaises(runner.native.Busy):
+                runner.dispatch('Source', self.scenario, requester='Agent')
+        start.assert_not_called()
+        self.assertEqual(dashboard.operate(board, 'list')['notices'], [])
 
     def test_http_error_does_not_persist_peer_content_in_receipt_or_queue(self):
         token = 'synthetic-reflected-credential'
@@ -189,7 +215,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertFalse(runner.RUNS.exists())
 
     def test_failed_receipt_write_keeps_the_original_refusal(self):
-        with patch.object(runner, 'atomic_json', side_effect=OSError('synthetic write refusal')):
+        with patch('skyrim_autotest.admission_receipts.atomic_json', side_effect=OSError('synthetic write refusal')):
             with self.assertRaises(FileNotFoundError) as raised:
                 runner.run('Source', self.root / 'missing.json')
         self.assertEqual(raised.exception.admission['stage'], 'scenario_read')

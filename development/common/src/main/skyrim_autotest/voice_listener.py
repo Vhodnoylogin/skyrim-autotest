@@ -29,13 +29,14 @@ def external(path):
 
 class Session:
     def __init__(self, folder, config, wake='полигон', window=1800, conversation=14400,
-                 timeout=180, threads=4, maximum_pending=32, operator_thread=None):
+                 timeout=180, threads=4, maximum_pending=32, operator_thread=None, route=None):
         if not 1 <= timeout <= 600 or not 1 <= threads <= 32 or not 1 <= maximum_pending <= 256:
             raise ValueError('Invalid ASR timeout, threads or pending limit')
         if not 1 <= window <= conversation <= 86400:
             raise ValueError('Invalid conversation window')
         self.folder = external(folder)
         self.folder.mkdir(parents=True, exist_ok=False)
+        self.route = route
         self.config, self.wake = config, wake.casefold()
         self.window, self.conversation = window, conversation
         self.operator_thread = str(uuid.UUID(operator_thread)) if operator_thread else None
@@ -143,7 +144,10 @@ class Session:
             try:
                 if event is None:
                     return
+                before = self.seq
                 self.transcribe(event)
+                if self.route and self.seq != before:
+                    self.route.forward(self.heard)
             except Exception as error:
                 self.error = str(error)
                 try:
@@ -257,7 +261,7 @@ def serve(session, port):
     return server
 
 
-def main(argv=None):
+def main(argv=None, *, route=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--asr-config', type=Path, required=True)
     parser.add_argument('--session', type=Path, required=True, help='NEW external audio/transcript folder')
@@ -277,6 +281,8 @@ def main(argv=None):
     parser.add_argument('--serve', type=int, default=0, help='Optional localhost GET health/events port')
     args = parser.parse_args(argv)
     try:
+        if route and (args.replay_wav or args.serve or not args.device.strip()):
+            raise ValueError('Choose one explicit microphone for a live player session')
         config = json.loads(args.asr_config.read_text(encoding='utf-8'))
         for field in ('cli', 'model'):
             if not Path(config[field]).is_file():
@@ -289,7 +295,7 @@ def main(argv=None):
         def run():
             session = Session(args.session, config, args.wake, timeout=args.timeout,
                               threads=args.threads, maximum_pending=args.maximum_pending,
-                              operator_thread=args.operator_thread)
+                              operator_thread=args.operator_thread, route=route)
             collector = Utterances(session.folder / 'audio', session.event,
                                    args.threshold, args.pause, args.maximum)
             audio = None
@@ -314,6 +320,8 @@ def main(argv=None):
                     session.apply_control()
                     collector.feed(pcm)
                     if time.monotonic() - updated >= 1:
+                        if route:
+                            route.check()
                         session.update_health(captureActive=True, capturedSamples=collector.sample)
                         updated = time.monotonic()
             except BaseException as error:

@@ -12,7 +12,7 @@ from . import inventory_events, producer_timing, qualification_modules, test_ext
 from .native_session import settings
 from .owned_saves import lifecycle
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
-from .qualification_steps import _artifact, _decode, _JOURNAL_LIMIT, _JSON_LIMIT, _read_json, read_step_receipt
+from .qualification_steps import journal_rows, _read_json, read_step_receipt
 from .restart_budget import digest
 from .scenarios import json_equal, validate
 
@@ -77,70 +77,63 @@ def _journal(path, slots, provider, binding):
     guards, invocations, probe_history = [], [], []
     ordinary_guard = None
     registry = caps = admission = None
-    rank, started, finished, consumed, retained = -1, False, False, 0, 0
+    rank, started, finished, retained = -1, False, False, 0
     journal_hash = hashlib.sha256()
-    with _artifact(path, _JOURNAL_LIMIT) as stream:
-        for line_number, raw in enumerate(iter(lambda: stream.readline(_JSON_LIMIT + 1), b''), 1):
-            consumed += len(raw)
-            _require(len(raw) <= _JSON_LIMIT and consumed <= _JOURNAL_LIMIT and raw.endswith(b'\n'),
-                     'Effect archive journal is oversized or truncated')
-            journal_hash.update(raw)
-            row = _decode(raw)
-            _require(type(row) is dict and type(row.get('kind')) is str, 'Malformed effect archive journal row')
-            scope = row.get('scenarioStep', {})
-            current = by_id.get(scope.get('receiptId'))
-            if current is None:
-                _require((scope.get('section'), scope.get('index')) not in selected,
-                         'Effect journal substitutes a different receipt in a declared step')
-            if not started:
-                if _tool(row, 'inspect') and row['args'] == {'kind': 'extensions'}:
-                    registry = (line_number, row)
-                elif _tool(row, 'inspect', kind=provider, action='capabilities'):
-                    caps = (line_number, row)
-                elif row['kind'] == 'test-extension-admitted':
-                    admission = registry, caps, (line_number, row)
-                    registry = caps = None
-            if current is not None:
-                proof = slots[current]['proof']
-                attempt = scope.get('requestAttempt')
-                expected = {'receiptId': proof['receiptId'], 'section': proof['step']['section'],
-                            'index': proof['step']['index'], 'requestAttempt': attempt}
-                _require(not finished and current >= rank and type(attempt) is int and attempt in (0, 1)
-                         and (not groups[current] or attempt == 1 or groups[current][-1][1]['scenarioStep']['requestAttempt'] == 0)
-                         and json_equal(scope, expected), 'Effect journal receipt scope or attempt order changed')
-                rank = current
-                groups[current].append((line_number, row))
-            if current == 0 and row['kind'] == 'test-extension-intent':
-                started = True
-            kind = row['kind']
-            if not started and kind == inventory_events.VALIDATED and 'probeBinding' not in row:
-                ordinary_guard = (line_number, row)
-            if not started and kind == 'probe-reference-prepared':
-                probe_history = [ordinary_guard] if ordinary_guard is not None else []
-                probe_history.append((line_number, row))
-                retained = 0
-            elif probe_history and not finished and (kind in (
-                    inventory_events.ENVELOPE, inventory_events.VALIDATED,
-                    'probe-reference-bind-intent', 'probe-reference-invalidated')
-                    or _tool(row, 'papyrus', script='ObjectReference', action='call')
-                    and row['args'].get('function') in ('PlaceAtMe', 'DropObject')):
-                probe_history.append((line_number, row))
-                if rank < 0:
-                    retained += len(raw)
-                    _require(retained <= _MAX_WINDOW, 'Effect archive probe binding exceeds the evidence bound')
-            if rank >= 0 and not finished and row['kind'] in (inventory_events.ENVELOPE, inventory_events.VALIDATED):
-                guards.append((line_number, row))
-            if (started and not finished and row['kind'] in ('tool', 'tool-error') and row.get('tool') == 'papyrus'
-                    and row['args'].get('action') == 'call' and row['args'].get('script') == binding['script']
-                    and row['args'].get('function') == binding['function']):
-                invocations.append((line_number, row))
-            if started and not finished and row['kind'] == 'test-extension-admitted':
-                raise ValueError('Extension admission changed inside the effect interval')
-            if current is not None or rank >= 0 and not finished:
-                retained += len(raw)
-                _require(retained <= _MAX_WINDOW, 'Effect archive window exceeds the evidence bound')
-            if current == 2 and row['kind'] == 'test-extension-returned':
-                finished = True
+    for line_number, row_bytes, row in journal_rows(path, journal_hash, require_kind=True):
+        scope = row.get('scenarioStep', {})
+        current = by_id.get(scope.get('receiptId'))
+        if current is None:
+            _require((scope.get('section'), scope.get('index')) not in selected,
+                     'Effect journal substitutes a different receipt in a declared step')
+        if not started:
+            if _tool(row, 'inspect') and row['args'] == {'kind': 'extensions'}:
+                registry = (line_number, row)
+            elif _tool(row, 'inspect', kind=provider, action='capabilities'):
+                caps = (line_number, row)
+            elif row['kind'] == 'test-extension-admitted':
+                admission = registry, caps, (line_number, row)
+                registry = caps = None
+        if current is not None:
+            proof = slots[current]['proof']
+            attempt = scope.get('requestAttempt')
+            expected = {'receiptId': proof['receiptId'], 'section': proof['step']['section'],
+                        'index': proof['step']['index'], 'requestAttempt': attempt}
+            _require(not finished and current >= rank and type(attempt) is int and attempt in (0, 1)
+                     and (not groups[current] or attempt == 1 or groups[current][-1][1]['scenarioStep']['requestAttempt'] == 0)
+                     and json_equal(scope, expected), 'Effect journal receipt scope or attempt order changed')
+            rank = current
+            groups[current].append((line_number, row))
+        if current == 0 and row['kind'] == 'test-extension-intent':
+            started = True
+        kind = row['kind']
+        if not started and kind == inventory_events.VALIDATED and 'probeBinding' not in row:
+            ordinary_guard = (line_number, row)
+        if not started and kind == 'probe-reference-prepared':
+            probe_history = [ordinary_guard] if ordinary_guard is not None else []
+            probe_history.append((line_number, row))
+            retained = 0
+        elif probe_history and not finished and (kind in (
+                inventory_events.ENVELOPE, inventory_events.VALIDATED,
+                'probe-reference-bind-intent', 'probe-reference-invalidated')
+                or _tool(row, 'papyrus', script='ObjectReference', action='call')
+                and row['args'].get('function') in ('PlaceAtMe', 'DropObject')):
+            probe_history.append((line_number, row))
+            if rank < 0:
+                retained += row_bytes
+                _require(retained <= _MAX_WINDOW, 'Effect archive probe binding exceeds the evidence bound')
+        if rank >= 0 and not finished and row['kind'] in (inventory_events.ENVELOPE, inventory_events.VALIDATED):
+            guards.append((line_number, row))
+        if (started and not finished and row['kind'] in ('tool', 'tool-error') and row.get('tool') == 'papyrus'
+                and row['args'].get('action') == 'call' and row['args'].get('script') == binding['script']
+                and row['args'].get('function') == binding['function']):
+            invocations.append((line_number, row))
+        if started and not finished and row['kind'] == 'test-extension-admitted':
+            raise ValueError('Extension admission changed inside the effect interval')
+        if current is not None or rank >= 0 and not finished:
+            retained += row_bytes
+            _require(retained <= _MAX_WINDOW, 'Effect archive window exceeds the evidence bound')
+        if current == 2 and row['kind'] == 'test-extension-returned':
+            finished = True
     return groups, guards, probe_history, admission, invocations, journal_hash.hexdigest()
 
 

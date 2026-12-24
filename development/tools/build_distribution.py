@@ -6,8 +6,9 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import zipfile
 import sys
+import tomllib
+import zipfile
 
 if __package__:
     from .source_layout import CHECKOUT, DEV, MAIN, ROOT, POLYGON, POLYGON_TEST, SE_MAIN, SE_TEST, VR_MAIN, VR_TEST, portable_doc, source
@@ -15,7 +16,7 @@ else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from source_layout import CHECKOUT, DEV, MAIN, ROOT, POLYGON, POLYGON_TEST, SE_MAIN, SE_TEST, VR_MAIN, VR_TEST, portable_doc, source
 
-VERSION = '0.4.0.dev0'
+VERSION = tomllib.loads(source('pyproject.toml').read_text(encoding='utf-8'))['project']['version']
 INFO = 'skyrim_autotest-' + VERSION + '.dist-info'
 
 def package_member(regular, clean, supported):

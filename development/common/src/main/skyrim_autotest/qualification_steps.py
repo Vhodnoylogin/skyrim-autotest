@@ -60,6 +60,25 @@ def _decode(data):
     return json.loads(data, object_pairs_hook=_pairs, parse_constant=_invalid_constant)
 
 
+def journal_rows(path, hasher=None, *, require_kind=False):
+    """Read a stable, bounded journal once. Hash the original bytes, including newlines."""
+    decoder = json.JSONDecoder(object_pairs_hook=_pairs, parse_constant=_invalid_constant)
+    consumed = 0
+    with _artifact(path, _JOURNAL_LIMIT) as stream:
+        for number, raw in enumerate(iter(lambda: stream.readline(_JSON_LIMIT + 1), b''), 1):
+            consumed += len(raw)
+            if len(raw) > _JSON_LIMIT or consumed > _JOURNAL_LIMIT or not raw.endswith(b'\n'):
+                raise ValueError(f'Qualification journal is oversized or has a partial final line at row {number}')
+            if hasher is not None:
+                hasher.update(raw)
+            row = decoder.decode(raw.decode('utf-8')) if raw.startswith(b'{') else _decode(raw)
+            if type(row) is not dict or (require_kind and type(row.get('kind')) is not str):
+                raise ValueError(f'Malformed journal row {number}')
+            yield number, len(raw), row
+        if consumed != os.fstat(stream.fileno()).st_size:
+            raise ValueError('Journal changed during verification')
+
+
 def _read_json(path, limit=_JSON_LIMIT):
     with _artifact(path, limit) as stream:
         data = stream.read(limit + 1)
@@ -237,92 +256,81 @@ def _read_journal(path, slots, *, example_provider=None, se_admissions=None, mot
     by_id = {slot['proof']['receiptId']: slot for slot in slots}
     hasher = hashlib.sha256()
     last_index = -1
-    consumed = 0
     retained_se_bytes = 0
     registry, capabilities, admission = None, None, None
-    with _artifact(path, _JOURNAL_LIMIT) as stream:
-        line_number = 0
-        while line := stream.readline(_JSON_LIMIT + 1):
-            line_number += 1
-            consumed += len(line)
-            if len(line) > _JSON_LIMIT or consumed > _JOURNAL_LIMIT or not line.endswith(b'\n'):
-                raise ValueError('Qualification journal is oversized or has a partial final line')
-            hasher.update(line)
-            row = _decode(line)
-            if type(row) is not dict:
-                raise ValueError('Malformed qualification journal row')
-            if timed_exit is not None:
-                _timed_quit_request(row, line_number, timed_exit)
-            if motion_lifecycle is not None and row.get('kind') in (
-                    'initial-world-completed', inventory_events.ENVELOPE, inventory_events.VALIDATED):
-                retained_se_bytes += len(line)
-                motion_lifecycle.append((line_number, row))
-            if (se_admissions is not None and 'scenarioStep' not in row
-                    and (se_look.admission_row(row) or se_motion.admission_row(row))):
-                retained_se_bytes += len(line)
-                if retained_se_bytes > 32 * 1024**2:
-                    raise ValueError('SE qualification native evidence exceeds the archive bound')
-                se_admissions.append((line_number, row))
-            if example_provider is not None:
-                kind, args = row.get('kind'), row.get('args')
-                if kind == 'tool' and row.get('tool') == 'inspect':
-                    if args == {'kind': 'extensions'}:
-                        registry, capabilities = (line_number, row), None
-                    elif args == {'kind': example_provider, 'action': 'capabilities'}:
-                        capabilities = (line_number, row)
-                if kind == 'test-extension-admitted':
-                    admission = registry, capabilities, (line_number, row)
-                    registry, capabilities = None, None
+    for line_number, row_bytes, row in journal_rows(path, hasher):
+        if timed_exit is not None:
+            _timed_quit_request(row, line_number, timed_exit)
+        if motion_lifecycle is not None and row.get('kind') in (
+                'initial-world-completed', inventory_events.ENVELOPE, inventory_events.VALIDATED):
+            retained_se_bytes += row_bytes
+            motion_lifecycle.append((line_number, row))
+        if (se_admissions is not None and 'scenarioStep' not in row
+                and (se_look.admission_row(row) or se_motion.admission_row(row))):
+            retained_se_bytes += row_bytes
             if retained_se_bytes > 32 * 1024**2:
                 raise ValueError('SE qualification native evidence exceeds the archive bound')
-            if 'scenarioStep' not in row:
-                continue
-            scope = row['scenarioStep']
-            if type(scope) is not dict or type(scope.get('receiptId')) is not str:
-                raise ValueError('Invalid qualification journal receipt scope')
-            slot = by_id.get(scope['receiptId'])
-            if slot is None:
-                raise ValueError('Qualification journal references an unknown receipt')
-            if 'timed' in slot and 'line' in timed_exit:
-                raise ValueError('Timed qualification journal continues after the owned quit request')
-            attempt, identity = scope.get('requestAttempt'), slot['proof']['step']
-            index = identity['index']
-            expected_scope = {'receiptId': slot['proof']['receiptId'], 'section': identity['section'],
-                              'index': index, 'requestAttempt': attempt}
-            if (type(attempt) is not int or not slot['lastAttempt'] <= attempt <= slot['proof']['requestAttempts']
-                    or index < last_index or digest(scope) != digest(expected_scope)):
-                raise ValueError('Qualification journal scope or attempt order differs from the receipt')
-            slot['lastAttempt'], last_index = attempt, index
-            if attempt:
-                slot['seenAttempts'].add(attempt)
-            if 'lookRows' in slot and attempt and se_look.native_row(row, slot=slot):
-                retained_se_bytes += len(line)
-                slot['lookRows'].append((line_number, row))
-            if 'motionRows' in slot and se_motion.native_row(slot, row):
-                if attempt != 1:
-                    raise ValueError('SE movement evidence is outside the single action attempt')
-                retained_se_bytes += len(line)
-                slot['motionRows'].append((line_number, row))
-            if 'inventoryRows' in slot and row.get('tool') == 'inventory_menu':
-                if attempt != 1:
-                    raise ValueError('Inventory journal response is outside the single action attempt')
-                retained_se_bytes += len(line)
-                slot['inventoryRows'].append((line_number, row))
-            if 'inventoryInputRows' in slot and (row.get('tool') == 'input' or row.get('kind') == 'se-inventory-input'):
-                if attempt != 1:
-                    raise ValueError('Inventory input is outside the single action attempt')
-                retained_se_bytes += len(line)
-                slot['inventoryInputRows'].append((line_number, row))
-            if 'inventoryEventRows' in slot and row.get('kind') in (inventory_events.ENVELOPE, inventory_events.VALIDATED):
-                if attempt != 1:
-                    raise ValueError('Inventory event evidence is outside the single action attempt')
-                retained_se_bytes += len(line)
-                slot['inventoryEventRows'].append((line_number, row))
-            if retained_se_bytes > 32 * 1024**2:
-                raise ValueError('SE qualification native evidence exceeds the archive bound')
-            _step_row(slot, attempt, row, line_number)
-            if 'extension' in slot and attempt in slot['native'] and slot['native'][attempt][0] == line_number:
-                slot['admission'] = admission
+            se_admissions.append((line_number, row))
+        if example_provider is not None:
+            kind, args = row.get('kind'), row.get('args')
+            if kind == 'tool' and row.get('tool') == 'inspect':
+                if args == {'kind': 'extensions'}:
+                    registry, capabilities = (line_number, row), None
+                elif args == {'kind': example_provider, 'action': 'capabilities'}:
+                    capabilities = (line_number, row)
+            if kind == 'test-extension-admitted':
+                admission = registry, capabilities, (line_number, row)
+                registry, capabilities = None, None
+        if retained_se_bytes > 32 * 1024**2:
+            raise ValueError('SE qualification native evidence exceeds the archive bound')
+        if 'scenarioStep' not in row:
+            continue
+        scope = row['scenarioStep']
+        if type(scope) is not dict or type(scope.get('receiptId')) is not str:
+            raise ValueError('Invalid qualification journal receipt scope')
+        slot = by_id.get(scope['receiptId'])
+        if slot is None:
+            raise ValueError('Qualification journal references an unknown receipt')
+        if 'timed' in slot and 'line' in timed_exit:
+            raise ValueError('Timed qualification journal continues after the owned quit request')
+        attempt, identity = scope.get('requestAttempt'), slot['proof']['step']
+        index = identity['index']
+        expected_scope = {'receiptId': slot['proof']['receiptId'], 'section': identity['section'],
+                          'index': index, 'requestAttempt': attempt}
+        if (type(attempt) is not int or not slot['lastAttempt'] <= attempt <= slot['proof']['requestAttempts']
+                or index < last_index or digest(scope) != digest(expected_scope)):
+            raise ValueError('Qualification journal scope or attempt order differs from the receipt')
+        slot['lastAttempt'], last_index = attempt, index
+        if attempt:
+            slot['seenAttempts'].add(attempt)
+        if 'lookRows' in slot and attempt and se_look.native_row(row, slot=slot):
+            retained_se_bytes += row_bytes
+            slot['lookRows'].append((line_number, row))
+        if 'motionRows' in slot and se_motion.native_row(slot, row):
+            if attempt != 1:
+                raise ValueError('SE movement evidence is outside the single action attempt')
+            retained_se_bytes += row_bytes
+            slot['motionRows'].append((line_number, row))
+        if 'inventoryRows' in slot and row.get('tool') == 'inventory_menu':
+            if attempt != 1:
+                raise ValueError('Inventory journal response is outside the single action attempt')
+            retained_se_bytes += row_bytes
+            slot['inventoryRows'].append((line_number, row))
+        if 'inventoryInputRows' in slot and (row.get('tool') == 'input' or row.get('kind') == 'se-inventory-input'):
+            if attempt != 1:
+                raise ValueError('Inventory input is outside the single action attempt')
+            retained_se_bytes += row_bytes
+            slot['inventoryInputRows'].append((line_number, row))
+        if 'inventoryEventRows' in slot and row.get('kind') in (inventory_events.ENVELOPE, inventory_events.VALIDATED):
+            if attempt != 1:
+                raise ValueError('Inventory event evidence is outside the single action attempt')
+            retained_se_bytes += row_bytes
+            slot['inventoryEventRows'].append((line_number, row))
+        if retained_se_bytes > 32 * 1024**2:
+            raise ValueError('SE qualification native evidence exceeds the archive bound')
+        _step_row(slot, attempt, row, line_number)
+        if 'extension' in slot and attempt in slot['native'] and slot['native'][attempt][0] == line_number:
+            slot['admission'] = admission
     return hasher.hexdigest()
 
 

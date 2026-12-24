@@ -3,6 +3,7 @@
 import hashlib
 from pathlib import Path
 
+from .storage import sha
 from .editions import target
 from .qualification_run import canonical_scenario, standard_se_scenario
 from .restart_budget import digest
@@ -25,7 +26,6 @@ def profile_inputs_from_preflight(configuration, edition, extension_plan, prefli
 def verify_live_profile(state):
     """Recheck approved source order and required provider bytes before SKSE."""
     from . import profile_inputs
-    from .runner import sha
 
     approved = state['qualificationProfileInputs']
     configuration = state['configuration']
@@ -125,7 +125,6 @@ def check_profile(configuration, profile, extension_plan):
     """Inspect one named source profile and its planned disposable copy without MO2."""
     from . import copied_profile, profile_inputs
     from .qualification_modules import preflight_pins
-    from .runner import sha
 
     selected = target(configuration)
     edition = selected['edition']

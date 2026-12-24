@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import time
 
+from .session_guard import devbench_endpoint
 from .actor_domain import form
 from .native_session import settings as native_settings
 from .readiness_state import gameplay_ready
@@ -263,7 +264,7 @@ class Events:
         self.probe_binding = probe_binding
         self.save_action = save_action
     def read(self):
-        from .runner import devbench_endpoint, request
+        from .runner import request
         b, collected = self.backend, []
         frontier = self.cursor
         if type(frontier) is not int or frontier < 0:

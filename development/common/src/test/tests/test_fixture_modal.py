@@ -69,6 +69,16 @@ class FixtureModalTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError,'does not match'):
                         guard_fixture_modal(session)
             self.assertEqual(len(session.accepts),1 if allowed else 0)
+    def test_russian_ui_must_match_all_native_fields_in_one_encoding(self):
+        from skyrim_autotest.vr_probe import matches_ui
+
+        native = ('Закончить и выбрать имя персонажа?', 'OK', 'Отмена')
+        displayed = tuple(s.encode('utf8').decode('cp1251') for s in native)
+        self.assertTrue(matches_ui(native, displayed))
+        self.assertFalse(matches_ui(native, (*displayed[:2], native[2])))
+        self.assertFalse(matches_ui(native, (*displayed[:2], 'Other')))
+        self.assertFalse(matches_ui(native, (None, *displayed[1:])))
+
     def test_delayed_visible_text_is_read_only_until_matching_native_identity(self):
         class Delayed(FakeSession):
             reads=0

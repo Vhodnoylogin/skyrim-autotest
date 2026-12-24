@@ -52,11 +52,9 @@ def require_file_backend(state):
 
 
 def _require_focus(session, world):
-    from . import native
+    from .vr_control import input_window
 
-    result = native.focus_owned(world['game'], activate=False)
-    session.log('vr-routed-motion-focus', result=result)
-    if result.get('focused') is not True:
+    if not input_window(session, world['game'], record=True):
         raise ValueError('Owned VR foreground unavailable during movement; no focus change or action replay')
 
 

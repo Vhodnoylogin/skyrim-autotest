@@ -6,12 +6,11 @@ import os
 import shutil
 import stat
 
+from .session_guard import Blocked
 from .editions import validate_mo2_loader
 
 
-def launch_files(configuration, profile, selected):
-    from .runner import Blocked
-
+def source_profile(configuration, profile):
     if (not isinstance(profile, str) or not profile or profile in ('.', '..')
             or PureWindowsPath(profile).name != profile or profile[-1] in '. '
             or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in profile)):
@@ -21,6 +20,11 @@ def launch_files(configuration, profile, selected):
     if source.resolve() != profiles.resolve() / profile:
         raise Blocked('Source profile is redirected within or outside the configured profiles directory',
                       admission_code='invalid_profile')
+    return source
+
+
+def launch_files(configuration, profile, selected):
+    source = source_profile(configuration, profile)
     game = Path(configuration['game'])
     ini = Path(configuration['mo2_ini'])
     required = {'missing_mo2': Path(configuration['mo2_exe']), 'missing_mo2_ini': ini,
@@ -39,8 +43,6 @@ def launch_files(configuration, profile, selected):
 
 
 def selected_mods(configuration, modlist):
-    from .runner import Blocked
-
     enabled = {line[1:] for line in modlist.decode('utf-8-sig').splitlines() if line.startswith('+')}
     required = set(configuration['required_mods'])
     if not required <= enabled:
@@ -57,12 +59,10 @@ def selected_mods(configuration, modlist):
 def installed_dlls(mods_directory, required, *, fingerprint):
     mods_directory = Path(mods_directory)
     return {str(file.relative_to(mods_directory)): fingerprint(file) for mod in sorted(required)
-            for file in _plugin_directory(mods_directory, mod).glob('*.dll')}
+            for file in plugin_directory(mods_directory, mod).glob('*.dll')}
 
 
-def _plugin_directory(mods_directory, mod):
-    from .runner import Blocked
-
+def plugin_directory(mods_directory, mod):
     root = mods_directory / mod
     if (not root.resolve().is_relative_to(mods_directory.resolve()) or root.resolve() == mods_directory.resolve()
             or PureWindowsPath(mod).name != mod or mod in ('.', '..')):
@@ -75,8 +75,6 @@ def _plugin_directory(mods_directory, mod):
 
 def root_builder_files(configuration, source, edition, *, require_idle=True):
     """Use the same Root Builder verifier for offline and live preflight."""
-    from .runner import Blocked
-
     root_contract = passive_contract = original = data = None
     mo2 = Path(configuration['mo2'])
     if configuration.get('root_builder'):

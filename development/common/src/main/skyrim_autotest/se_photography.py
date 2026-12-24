@@ -4,6 +4,7 @@ from pathlib import PureWindowsPath
 import re
 import time
 
+from .session_guard import Blocked
 from . import inspect_extension, photography_region
 from .capture_events import require_capture_registration, validate_capture_receipt
 from .restart_budget import digest
@@ -397,8 +398,6 @@ def capture_binding(backend, policy, provider):
 
 def require(session, policy, capture_provider):
     """Expose a named executor phase and a blocked outcome for unavailable providers."""
-    from .runner import Blocked
-
     session.phase('qualify-se-photography', 25)
     try:
         qualify(session, policy, capture_provider, time.monotonic() + 20)

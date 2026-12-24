@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "name": "New VR game with Realm of Lorkhan and virtual controllers",
+  "cell": "RealmLorkhan",
+  "startMode": "new-game",
+  "requireSaveCustody": true,
+  "steps": [
+    {
+      "name": "Verify the alternate start",
+      "tool": "inspect",
+      "args": {"kind": "scene"},
+      "assert": [
+        {"path": "playerLoaded", "equals": true},
+        {"path": "cell.editorId", "equals": "RealmLorkhan"}
+      ]
+    },
+    {
+      "name": "Check the tracked HMD and both hands",
+      "tool": "input",
+      "args": {"device": "vrTrackedSet", "action": "observe"},
+      "assert": [
+        {"path": "frame.hmd.valid", "equals": true},
+        {"path": "frame.left.valid", "equals": true},
+        {"path": "frame.right.valid", "equals": true}
+      ]
+    }
+  ]
+}

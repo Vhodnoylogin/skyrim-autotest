@@ -77,6 +77,16 @@ PATH_KEYS = {"runtime", "mo2", "mo2_exe", "mo2_ini", "game", "mods", "profiles",
 REQUIRED = {"runtime", "mo2", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs"}
 P = Paths()
 
+_POLICY_ERRORS = (ValueError, TypeError, KeyError)
+
+
+def _validated(check, *args, label='', errors=(ValueError,)):
+    try:
+        return check(*args)
+    except errors as error:
+        raise ConfigurationError(label + str(error)) from error
+
+
 def configure(value, base=None):
     if type(value) is not dict or type(value.get("schemaVersion")) is not int or value["schemaVersion"] != SCHEMA:
         raise ConfigurationError("Configuration needs schemaVersion 1")
@@ -107,60 +117,39 @@ def configure(value, base=None):
             raise ConfigurationError('Installed hardware routing requires VR with exact SteamVR custody')
         if result.get('allow_steam_client_restart'):
             raise ConfigurationError('Installed hardware routing cannot use the staged-driver Steam restart')
-        try:
-            result['vr_hardware'] = policy(result['vr_hardware'])
-        except ValueError as error:
-            raise ConfigurationError(str(error)) from error
+        result['vr_hardware'] = _validated(policy, result['vr_hardware'])
     if 'vr_hardware_pickup' in result:
         from .vr_hardware_pickup import policy
         if 'vr_hardware' not in result:
             raise ConfigurationError('Physical VR pickup requires the installed hardware SteamVR route')
-        try:
-            result['vr_hardware_pickup'] = policy(result['vr_hardware_pickup'])
-        except ValueError as error:
-            raise ConfigurationError(str(error)) from error
+        result['vr_hardware_pickup'] = _validated(policy, result['vr_hardware_pickup'])
     if 'inventory_movie' in result:
         from .inventory_movie import policy as inventory_movie_policy
         if selected['edition'] != 'se':
             raise ConfigurationError('Inventory movie identity requires the SE target')
-        try:
-            result['inventory_movie'] = inventory_movie_policy(result['inventory_movie'])
-        except ValueError as error:
-            raise ConfigurationError(str(error)) from error
+        result['inventory_movie'] = _validated(inventory_movie_policy, result['inventory_movie'])
     if 'vr_process_custody' in result:
         from .vr_process_custody import Refused, configuration as custody_configuration
         if selected['edition'] != 'vr':
             raise ConfigurationError('SteamVR process custody requires the VR target')
-        try:
-            result['vr_process_custody'] = custody_configuration(result['vr_process_custody'])
-        except (Refused, OSError, ValueError) as error:
-            raise ConfigurationError(str(error)) from error
+        result['vr_process_custody'] = _validated(custody_configuration, result['vr_process_custody'], errors=(Refused, OSError, ValueError))
     if 'engine_hit_witness' in result:
         from .engine_hit_witness import policy as hit_policy
         if selected['edition'] != 'se':
             raise ConfigurationError('Engine hit witness configuration is an SE candidate')
-        try:
-            result['engine_hit_witness'] = hit_policy(result['engine_hit_witness'])
-        except ValueError as error:
-            raise ConfigurationError(str(error)) from error
+        result['engine_hit_witness'] = _validated(hit_policy, result['engine_hit_witness'])
     motion_pins = {}
     if 'se_motion' in result:
         from .se_motion import staged_pins
         if selected['edition'] != 'se':
             raise ConfigurationError('SE movement hold configuration requires the SE target')
-        try:
-            motion_pins = staged_pins(result['se_motion'])
-        except ValueError as error:
-            raise ConfigurationError(str(error)) from error
+        motion_pins = _validated(staged_pins, result['se_motion'])
     look_pins = {}
     if 'se_look' in result:
         from .se_look import staged_pins as look_staged_pins
         if selected['edition'] != 'se':
             raise ConfigurationError('Native SE gameplay aim requires the SE target')
-        try:
-            look_pins = look_staged_pins(result['se_look'])
-        except ValueError as error:
-            raise ConfigurationError(str(error)) from error
+        look_pins = _validated(look_staged_pins, result['se_look'])
         host = look_pins['devbench.dll']
         if (motion_pins and motion_pins['devbench.dll'] != host
                 or 'engine_hit_witness' in result and result['engine_hit_witness']['devbenchSha256'] != host):
@@ -174,38 +163,23 @@ def configure(value, base=None):
             raise ConfigurationError(str(error)) from error
     if 'test_extensions' in result:
         from .test_extension import pin_paths
-        try:
-            result['test_extensions'] = pin_paths(result['test_extensions'], base)
-        except (ValueError, OSError, RuntimeError) as error:
-            raise ConfigurationError(str(error)) from error
+        result['test_extensions'] = _validated(pin_paths, result['test_extensions'], base, errors=(ValueError, OSError, RuntimeError))
     if 'inspect_dependencies' in result:
         from .inspect_dependencies import policy as inspect_policy
-        try:
-            result['inspect_dependencies'] = inspect_policy(result['inspect_dependencies'])
-        except (TypeError, ValueError) as error:
-            raise ConfigurationError(str(error)) from error
+        result['inspect_dependencies'] = _validated(inspect_policy, result['inspect_dependencies'], errors=(TypeError, ValueError))
     if 'copied_profile_mods' in result:
         from .copied_profile import validate as validate_copied_profile
         if selected['edition'] != 'se' or result.get('reuse_test_profile'):
             raise ConfigurationError('Explicit copied-profile mod composition requires a cold-owned SE profile')
-        try:
-            result['copied_profile_mods'] = validate_copied_profile(result['copied_profile_mods'])
-        except (ValueError, TypeError, KeyError) as error:
-            raise ConfigurationError('Invalid copied-profile mod composition: ' + str(error)) from error
+        result['copied_profile_mods'] = _validated(validate_copied_profile, result['copied_profile_mods'], label='Invalid copied-profile mod composition: ', errors=_POLICY_ERRORS)
     if 'crash_capture' in result:
         if selected['edition'] != 'se':
             raise ConfigurationError('Crash capture currently requires the SE target')
         from .crash_capture import validate_config as validate_crash_capture
-        try:
-            result['crash_capture'] = validate_crash_capture(result['crash_capture'])
-        except (ValueError, TypeError, KeyError) as error:
-            raise ConfigurationError('Invalid crash capture policy: ' + str(error)) from error
+        result['crash_capture'] = _validated(validate_crash_capture, result['crash_capture'], label='Invalid crash capture policy: ', errors=_POLICY_ERRORS)
     if 'native_session' in result:
         from .native_session import settings as native_settings
-        try:
-            result['native_session'] = native_settings(result)
-        except (ValueError, TypeError, KeyError) as error:
-            raise ConfigurationError('Invalid native-session policy: ' + str(error)) from error
+        result['native_session'] = _validated(native_settings, result, label='Invalid native-session policy: ', errors=_POLICY_ERRORS)
     if 'interactive_session' in result:
         from .interactive import validate as validate_interactive
         try:
@@ -228,10 +202,7 @@ def configure(value, base=None):
         if selected['edition'] != 'se' or result.get('allow_owned_save_load') is not True:
             raise ConfigurationError('Owned fixture confirmation requires explicit SE owned-save loading')
         from .fixture_confirmation import validate_policy
-        try:
-            result['owned_fixture_confirmation'] = validate_policy(result['owned_fixture_confirmation'])
-        except ValueError as error:
-            raise ConfigurationError(str(error)) from error
+        result['owned_fixture_confirmation'] = _validated(validate_policy, result['owned_fixture_confirmation'])
     if 'se_shutdown' in result:
         if selected['edition'] != 'se' or result['se_shutdown'] not in ('window-close-v1', 'main-menu-v1', 'console-qqq'):
             raise ConfigurationError('se_shutdown requires explicit SE window-close-v1, main-menu-v1 or console-qqq')
@@ -269,28 +240,19 @@ def configure(value, base=None):
             raise ConfigurationError('se_fixture_transition requires the explicit native SE New Game and QASmoke anchor recipe')
     if 'root_builder' in result:
         from .root_builder import configuration
-        try:
-            result['root_builder'] = configuration(result['root_builder'])
-        except (ValueError, TypeError, KeyError) as error:
-            raise ConfigurationError('Invalid Root Builder policy: ' + str(error)) from error
+        result['root_builder'] = _validated(configuration, result['root_builder'], label='Invalid Root Builder policy: ', errors=_POLICY_ERRORS)
         if not result.get('root_builder_data') or selected['edition'] != 'vr' or result.get('reuse_test_profile'):
             raise ConfigurationError('Explicit Root Builder requires VR, root_builder_data and a cold-owned MO2 profile')
     if 'root_builder_passive' in result:
         from .root_builder_passive import configuration as passive_configuration
-        try:
-            result['root_builder_passive'] = passive_configuration(result['root_builder_passive'])
-        except (ValueError, TypeError, KeyError) as error:
-            raise ConfigurationError('Invalid passive Root Builder policy: ' + str(error)) from error
+        result['root_builder_passive'] = _validated(passive_configuration, result['root_builder_passive'], label='Invalid passive Root Builder policy: ', errors=_POLICY_ERRORS)
         if selected['edition'] != 'se' or result.get('root_builder') or result.get('root_builder_data') or result.get('reuse_test_profile'):
             raise ConfigurationError('Passive Root Builder requires separate cold-owned SE mode without root deployment')
     if 'native14_live' in result:
         if selected['edition'] != 'vr':
             raise ConfigurationError('Native14 observations require the VR target')
         from .native14_live import configuration
-        try:
-            result['native14_live'] = configuration(result['native14_live'])
-        except (ValueError, TypeError, KeyError) as error:
-            raise ConfigurationError('Invalid native14 observation policy: ' + str(error)) from error
+        result['native14_live'] = _validated(configuration, result['native14_live'], label='Invalid native14 observation policy: ', errors=_POLICY_ERRORS)
     if selected['edition'] == 'se' and (result.get('root_builder_data') or result.get('reuse_test_profile')):
         raise ConfigurationError('SE Root Builder and borrowed/reusable MO2 profiles need separate qualification; keep them disabled')
     if selected['edition'] == 'se' and any(result.get(k) for k in (
@@ -352,10 +314,7 @@ def configure(value, base=None):
         from .vr_save_mapping import staged_pins
         if selected['edition'] != 'vr' or result.get('allow_owned_save_load') is not True:
             raise ConfigurationError('vr_save_mapping requires VR and allow_owned_save_load:true')
-        try:
-            vr_save_pins = staged_pins(result['vr_save_mapping'])
-        except ValueError as error:
-            raise ConfigurationError(str(error)) from error
+        vr_save_pins = _validated(staged_pins, result['vr_save_mapping'])
     if 'reuse_test_profile' in result and type(result['reuse_test_profile']) is not bool:
         raise ConfigurationError('reuse_test_profile must be boolean')
     if 'controller_start_positions_metres' in result:

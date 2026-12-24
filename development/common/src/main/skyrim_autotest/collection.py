@@ -2,6 +2,8 @@
 from pathlib import Path
 import shutil
 
+from .storage import atomic_json, read_json, sha
+
 
 def snapshot_log(path, target):
     """Pin a bounded twice-read prefix of one open live log, allowing append.
@@ -44,7 +46,7 @@ def snapshot_log(path, target):
 
 
 def collect(session, segment=None):
-    from .runner import P, atomic_json, read_json, sha
+    from .runner import P
     import re
     from .restart_budget import segment_number
     if segment is not None:
