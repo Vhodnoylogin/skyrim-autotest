@@ -97,27 +97,11 @@ def prepare_session(value, directory, options):
         return
     # A finite scenario's native mutation grants do not carry into a live agent session.
     value.pop('native_session', None)
-    settings = dict(channelConfig=str(directory / 'channel.json'), sourceId='operator.actions',
-                    maximumSeconds=options.seconds, allowedTools=['inspect', 'menu', 'platform'])
-    if options.mode == 'agent':
-        settings['allowedTools'].extend(['input', 'papyrus'])
-        if value['game_edition'] == 'vr' and 'vr_hardware' not in value:
-            settings['allowedTools'].append('driver')
-    else:
-        if not options.conversation or not options.agent:
-            raise ValueError('Assisted sessions require --conversation and --agent for the actual player chat')
-        binding = dict(provider=options.provider, conversationId=options.conversation, agentId=options.agent)
-        settings.update(agentInput=dict(binding=binding, textSourceId='player.text', voiceSourceId='player.voice'),
-                        manageCommandEndpoint=True, ownerScene={}, timeoutPolicy='preserve-manual')
-        if options.allow_move:
-            settings['ownerScene']['returnHotkey'] = 'ctrl-shift-f10'
-            if value['game_edition'] == 'se':
-                settings['seMoveHold'] = True
-            else:
-                pins = {Path(row['destination']).name.lower(): row['sha256'] for row in value['staged_plugins']}
-                settings['vrMoveHold'] = dict(role=options.hand, devbenchSha256=pins['devbench.dll'],
-                                              observerSha256=pins['skyrimworldobserver.dll'])
-    value['interactive_session'] = settings
+    allowed = ['inspect', 'menu', 'platform', 'input', 'papyrus']
+    if value['game_edition'] == 'vr' and 'vr_hardware' not in value:
+        allowed.append('driver')
+    value['interactive_session'] = dict(channelConfig=str(directory / 'channel.json'), sourceId='operator.actions',
+                                        maximumSeconds=options.seconds, allowedTools=allowed)
 
 
 def main(argv, configuration=None):
@@ -130,16 +114,14 @@ def main(argv, configuration=None):
     parser.add_argument('--runtime', type=Path, help='External runs and dependency directory for this edition')
     parser.add_argument('--calibration', type=Path, help='Existing calibrated virtual SkyrimPrefs.ini for a new VR test profile')
     parser.add_argument('--edition', choices=component_selection.EDITIONS)
-    parser.add_argument('--mode', choices=('script', 'agent', 'assist'), default='script')
+    parser.add_argument('--mode', choices=(*component_selection.MODES, 'assist'), default='script',
+                        help='Run a script or connect an agent. Player assistance is deferred.')
     parser.add_argument('--seconds', type=int, default=900)
-    parser.add_argument('--provider', default='local')
-    parser.add_argument('--conversation')
-    parser.add_argument('--agent')
-    parser.add_argument('--allow-move', action='store_true', help='Enable witnessed movement on a prepared assisted stand')
-    parser.add_argument('--hand', choices=('left', 'right'), default='left')
-    args = parser.parse_args(argv)
-    if args.mode != 'assist' and (args.allow_move or args.agent or args.conversation):
-        parser.error('Player chat settings are only for --mode assist')
+    args, rest = parser.parse_known_args(argv)
+    if args.mode == 'assist':
+        return component_selection.deferred_assist()
+    if rest:
+        parser.error('unrecognized arguments: ' + ' '.join(rest))
     try:
         if configuration:
             if args.mo2 or args.bridge_port is not None:

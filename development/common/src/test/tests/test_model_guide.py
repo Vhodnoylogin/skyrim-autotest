@@ -25,6 +25,17 @@ class ModelGuideTests(unittest.TestCase):
         self.assertEqual(code, 0, result)
         return json.loads(result)
 
+    def test_public_editions_advertise_only_runnable_modes(self):
+        for edition in ('se', 'vr'):
+            guide = self.read_guide(roles=(edition,))
+            self.assertEqual(guide['modes'], ['script', 'agent'])
+            self.assertEqual(guide['deferredModes'], ['assist'])
+            self.assertEqual(guide['agentSetup']['manifest'], 'dependencies.json')
+            self.assertFalse(guide['agentSetup']['speechRequired'])
+            commands = set(guide['commands'])
+            self.assertTrue({'act', 'finish-interactive', 'connect', 'run'} <= commands)
+            self.assertFalse({'polygon', 'owner-text', 'owner-speech', 'asr-bridge'} & commands)
+
     def test_se_only_guide_lists_actual_interface(self):
         guide = self.read_guide(roles=('se',))
         self.assertEqual(guide['contract'], 'skyrim-autotest-guide/1')

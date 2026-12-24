@@ -14,7 +14,7 @@ def act(directory, event, action, wait):
     state, target, channel, _, _ = _active_owner_hold(directory)
     settings = state['configuration']['interactive_session']
     if 'agentInput' in settings or 'agentInput' in target:
-        raise ValueError('Player chat requires a claimed text or voice command and route-action')
+        raise ValueError('Player chat cannot use the autonomous agent channel')
     if not isinstance(action, dict) or action.get('operation') != 'tool':
         raise ValueError('Expected one tool action. Use finish-interactive to end the run.')
     text = json.dumps(action, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(',', ':'))

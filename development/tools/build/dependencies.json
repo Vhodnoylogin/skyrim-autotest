@@ -165,11 +165,44 @@
   "optional": [
     {
       "id": "assisted-voice-asr",
-      "source": "https://github.com/ggml-org/whisper.cpp/tree/b5130",
-      "requiredComponent": "external Windows whisper-cli with JSON output",
-      "modelRecipe": "https://github.com/Vhodnoylogin/speechbroker/tree/main/model-whisper-ru/weights",
-      "configuration": "External asr.json containing absolute cli/model paths and language",
-      "note": "Reuse the existing Speech Broker model store; record actual binary/model hashes in external deployment evidence. No executables, model weights, transcripts or recordings bundled."
+      "status": "deferred",
+      "requiredForModes": [],
+      "source": "https://github.com/ggml-org/whisper.cpp/releases/tag/b5130",
+      "runtime": {
+        "platform": "windows-x64-cpu",
+        "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5130/whisper-bin-x64.zip",
+        "bytes": 8573270,
+        "sha256": "f9ec6c52a2e949b62ab51fa21d0d497958f9e41c3010c157c4e42932d5316f3c",
+        "cli": "Release/whisper-cli.exe",
+        "cliSha256": "19b976e037c02c0de712fa26096842d4ebafca03c976b12e8e6123215e7aab58"
+      },
+      "defaultModel": "small",
+      "models": {
+        "small": {
+          "file": "ggml-small.bin",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
+          "bytes": 487601967,
+          "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+        },
+        "large-v3-turbo": {
+          "file": "ggml-large-v3-turbo.bin",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
+          "bytes": 1624555275,
+          "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+        }
+      },
+      "configuration": {
+        "language": "ru",
+        "cli": "<absolute path to whisper-cli.exe>",
+        "model": "<absolute path to selected GGML file>"
+      },
+      "agentInstructions": [
+        "Skip for script and agent. Voice is deferred. Prepare offline assets only when the user requests them.",
+        "Read the optional speech setup in START-HERE.md (development/docs/nexus.md in the repository). The agent performs the download, verification and configuration.",
+        "Reuse a matching local SpeechBroker runtime and model when present. Otherwise fetch only the Windows CPU runtime and one selected multilingual model from the pinned URLs. Keep all files outside the game, MO2, Git and release archives.",
+        "Check the exact size and SHA-256 of each download before use. Extract the entire runtime together. Keep the companion DLLs beside whisper-cli.exe. Verify the CLI SHA-256 and stop on a mismatch.",
+        "Write a fresh UTF-8 asr.json with absolute cli and model paths and language ru. Preserve existing settings. Never enable a microphone, start a listener or forward speech as part of dependency setup."
+      ]
     },
     {
       "id": "world-observer",

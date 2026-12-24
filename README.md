@@ -1,16 +1,20 @@
 # Skyrim Autotest
 
-**0.4.0rc1** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
+**0.4.0rc2** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
 
-Choose the SE or VR archive for your MO2 instance. Enable it in a test profile, open the mod folder and run `SKSE\SkyrimAutotest\Autotest.cmd` outside MO2. The embedded interpreter is private to the mod. The game, SKSE, MO2 API Bridge and DevBench are separate dependencies. Check the guide for SteamVR, virtual driver build requirements, optional native providers and Whisper.
+Choose the SE or VR archive for your MO2 instance. Enable it in a test profile, open the mod folder and run `SKSE\SkyrimAutotest\Autotest.cmd` outside MO2. The embedded interpreter is private to the mod. The game, SKSE, MO2 API Bridge and DevBench are separate dependencies. Check the guide for SteamVR, virtual driver build requirements, and optional native providers.
 
 **Connection prompt for your agent**
 
 ```text
-Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script, agent or assist>. Read START-HERE.md and run Autotest.cmd guide --json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Use the shared Dashboard. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. In assist mode bind this conversation, process Polygon text or final speech only, and confirm observed results. Goal: <describe the test>.
+Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md, run Autotest.cmd guide --json and read dependencies.json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Use the shared Dashboard. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. Skip deferred voice dependencies unless I request their setup. If requested, use the pinned recipe to install and configure them yourself. Goal: <describe the test>.
 ```
 
-In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. In **assist** mode the player can talk to the agent using Polygon. The public Polygon launcher is only the chat client. [Dashboard](development/docs/launch-dashboard.md) is a separate queue viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
+In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. Player assistance is deferred. Polygon and `connect --mode assist` are placeholders. [Dashboard](development/docs/launch-dashboard.md) is a separate queue viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
+
+The [agent setup recipe](development/docs/nexus.md#optional-speech-setup-for-an-agent) uses
+[verified download metadata](development/tools/build/dependencies.json) for optional offline speech preparation.
+Both active modes work without voice models. No weights are included.
 
 ## Developer setup
 
@@ -21,15 +25,14 @@ See [source paths and offline checks](development/docs/source-tree.md) and [how 
 
 The [legacy Polygon operator](development/docs/operator-series.md) remains in developer builds for existing qualification stands. Use its existing queue and root on those stands.
 
-Choose Skyrim SE, Skyrim VR, or either game with supervised owner interaction.
-The three roles share the same executor and have separately installable
-resources. [Component layout and installation](development/docs/release-components.md)
+SE and VR share the same executor. The [developer components](development/docs/release-components.md)
+include a legacy semi-test pack for earlier stands. The Nexus archives ship
+the game edition and common runtime only.
 
 [Run Skyrim Autotest on your own PC](development/docs/standalone.md) for the local setup
 and commands for operators and models. Both game editions include player input,
 scene control through DevBench, game observations, an automated game lifecycle
-and a model-neutral scenario interface. The optional semi-test component adds
-human interaction to the edition you install.
+and a model-neutral scenario interface.
 
 The earlier **0.4.0.dev0** source candidate reconciles the privately retained
 runtime with this repository, preserving the agent guide, examples and existing
@@ -125,18 +128,9 @@ isolated MO2 profile, synthetic HMD/controller input for VR, result assertions a
 independent recovery process. No project journal, AI client, shell toolkit, or
 Python third-party package is needed at runtime.
 
-For headset-assisted chat sessions, the optional [voice delivery companion](development/docs/assisted-voice.md)
-provides whole-utterance audio capture and a buffered private ASR inbox with
-separate receipt, host delivery, first reply and completion records. Version0.2.0
-keeps the legacy inbox explicit; see [voice v2 setup and qualification](development/docs/voice-v2.md).
-The AI host must wake the operator chat; microphone health alone does not provide
-continuous responses. This companion does not change automatic game execution.
-
-Version0.2.2 provides [operator-owned voice setup and polling](development/docs/voice-operator.md):
-Polygon uses the channel directly without an intermediary chat or per-phrase app
-messages. Healthy existing listeners/cursors are preserved; new listener controls
-open a bounded dialog after the owner's typed game-start statement. Fresh live
-qualification of this new setup remains pending.
+For the earlier developer-only speech experiments, see [assisted voice](development/docs/assisted-voice.md),
+[voice v2](development/docs/voice-v2.md) and [the legacy operator](development/docs/voice-operator.md).
+Those historical procedures do not enable player assistance in the MO2 packages.
 
 The independently extracted build passed a complete physical-input/world/physics
 scenario and restoration verification on 2026-10-04. See [validation](development/docs/validation.md)
@@ -161,7 +155,7 @@ For NIF/TRI geometry and morph evidence, use the separately installed
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.4.0rc1-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.4.0rc2-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 

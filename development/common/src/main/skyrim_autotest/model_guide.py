@@ -54,6 +54,10 @@ def catalogue(edition, components, commands):
         'edition': edition,
         'installedComponents': ['common', *components],
         'commands': commands,
+        'modes': list(component_selection.MODES),
+        'deferredModes': ['assist'],
+        'agentSetup': {'manifest': 'dependencies.json', 'speechRecipe': 'assisted-voice-asr',
+                       'speechRequired': False, 'speechSetup': 'only upon explicit request'},
         'platform': platform,
         'examples': [{'file': name, 'kind': scenario.get('kind', 'steps'),
                       'stepCount': len(scenario.get('steps', ())) + len(scenario.get('postSteps', ()))}

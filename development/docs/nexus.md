@@ -4,14 +4,15 @@ Test your own mods in a disposable Skyrim SE or VR session. An external agent ca
 
 * **Script** runs a prepared JSON scenario in order. No model is needed during execution.
 * **Agent** lets a local agent read the live game, decide what to try, send one bounded command and check its effect.
-* **Assist** keeps the player in the loop. Polygon sends your text or final microphone transcript to the paired agent. The agent can request permitted actions and return a linked answer. Raw speech never goes directly to the game.
+
+Player assistance is deferred. The Polygon launcher is a placeholder. Only the two modes above are available.
 
 Dashboard is a separate console program. Both editions share one FIFO launch queue under the current Windows account. Closing the viewer leaves the queue intact.
 
 ## Install from Nexus
 
 1. Use **Mod Manager Download** for exactly one archive matching the game managed by this MO2 instance. In MO2, open Downloads, double-click the archive, install it as a new mod and enable it in a dedicated test profile. Install SE and VR in their respective instances. For updates, replace the previous mod in full after all runs finish.
-2. Right-click the installed mod and choose **Open in Explorer**. Open `SKSE\SkyrimAutotest`. The three launchers run outside the game. No ESP or MCM entry is expected.
+2. Right-click the installed mod and choose **Open in Explorer**. Open `SKSE\SkyrimAutotest`. Autotest and Dashboard run outside the game. No ESP or MCM entry is expected.
 3. Close the game and MO2 normally. Leave Steam signed in. Double-click `Autotest.cmd` to discover the selected test profile of a portable MO2 instance. For custom paths, run `.\Autotest.cmd connect --mo2 "D:\Your portable MO2" --profile "Test"`. Keep the printed configuration path. Existing settings are preserved. Use `--directory` with a new absolute folder to create another setup. Use `--runtime` to choose a separate location for runs and compiled dependencies.
 4. Open `Dashboard.cmd` to follow the queue. Give your agent the instruction below or use the commands yourself. Installing the archive never starts Skyrim or opens the microphone.
 
@@ -30,7 +31,7 @@ The Windows embeddable CPython 3.14.11 distribution is included unchanged in `py
 Replace the placeholders. Use an agent with access to the local files and command line.
 
 ```text
-Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script, agent or assist>. Read START-HERE.md and run Autotest.cmd guide --json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Use the shared Dashboard. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. In assist mode bind this conversation, process Polygon text or final speech only, and confirm observed results. Goal: <describe the test>.
+Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md, run Autotest.cmd guide --json and read dependencies.json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Use the shared Dashboard. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. Skip deferred voice dependencies unless I request their setup. If requested, use the pinned recipe to install and configure them yourself. Goal: <describe the test>.
 ```
 
 ## First run in PowerShell
@@ -56,11 +57,61 @@ Read both results. For a suitable fresh world on a matching profile, proceed onl
 
 Wait for your turn. The final JSON reports `run`, `result` and `restored`. Inspect the run report and per-step evidence. If restoration fails, leave the notice open, review `status` and recover the owned run before starting another. Do not retry uncertain actions.
 
-## Live agent and player assistance
+## Live agent
 
-Use `connect --mode agent` for an agent loop. For player assistance use `connect --mode assist --provider local --agent AGENT_ID --conversation CHAT_ID` with actual IDs. An existing prepared base can be supplied with `--config $cfg` before `connect`. Use the new configuration for the run. The hold starts after the scenario finishes. Listen for `interactive-session` and select the exact live run directory in the printed runtime under `runs`. Set `$run` to that directory.
+Use `connect --mode agent` with the same MO2 and profile, or use `.\Autotest.cmd --config $cfg connect --mode agent --profile $profile` with a prepared script configuration. Set `$cfg` to the new configuration path. Run the selected scenario with this configuration. Once its steps finish, the game waits in `interactive-session`. Use another terminal for the agent. Set `$run` to the live directory for that exact run under the reported runtime's `runs` folder. The hold lasts 900 seconds by default. Use `--seconds` when connecting to set another bound.
 
-* Agent mode uses `.\Autotest.cmd act --run-directory $run --id view-1 --inspect scene`. For the next action use a fresh ID and `--request FILE` with a schemaVersion 1 tool request. Repeating the same ID and payload retrieves its existing result. Inspect the new state before claiming an effect.
-* Assist mode uses `.\Autotest.cmd attach-interactive --run-directory $run --check-http`. The external agent must consume the local channel, request an allowed action and respond. See `docs\interactive-agent.md`. Double-click `Polygon.cmd` and paste the active run directory, or start `.\Polygon.cmd chat --run-directory $run`. Enter `/quit` to leave just the chat. Polygon is only for this mode. Movement requires `--allow-move` and compatible pinned providers. Virtual VR movement needs direct wand movement with quick teleport off. Background virtual input never requests window activation. Physical handoff and return are separate player actions.
-* For voice, configure an external Whisper CLI and model. Use `.\Polygon.cmd listen --run-directory $run --asr-config C:\TestBench\asr.json --device "Unique microphone name" --session C:\TestBench\voice-001 --listen-lock C:\TestBench\listener.lock`. Choose your own device, fresh recording folder and shared lock path. Local audio and transcripts are private. Say “полигон” to open the conversation. Stop the listener with Ctrl+C. See `docs\voice-v2.md`. Voice recognition may be wrong. Verify intent before an action.
-* End the game session with `.\Autotest.cmd finish-interactive --run-directory $run` and wait for cleanup. Settings, private transcripts and evidence live outside the mod. Removing the mod in MO2 leaves them intact.
+```powershell
+.\Autotest.cmd act --run-directory $run --id view-1 --inspect scene
+.\Autotest.cmd act --run-directory $run --id player-1 --inspect player
+.\Autotest.cmd finish-interactive --run-directory $run
+```
+
+Read each result before choosing the next request. To issue a tool command, replace `--inspect scene` with `--request FILE` and supply a UTF-8 JSON object such as `{"schemaVersion":1,"operation":"tool","tool":"inspect","args":{"kind":"scene"},"timeoutSeconds":5}`. Use a fresh ID per action. Retrying the same ID and payload queries the existing command. Never resubmit an uncertain action with a new ID. Check the observed effect, end the session, then wait for the original process to finish restoration.
+
+## Optional speech setup for an agent
+
+**Deferred feature.** Neither available mode needs speech recognition. `Polygon.cmd` and `connect --mode assist` return `deferred`. Preparing files does not enable assistance. Skip this section unless asked to prepare speech dependencies separately. The agent performs the following steps without sending the user to download models.
+
+Read `dependencies.json` beside `Autotest.cmd`. In a checkout use `development/tools/build/dependencies.json`. Under `optional` find `assisted-voice-asr`. This record pins the Windows x64 CPU build of whisper.cpp and two alternative multilingual models. Use `small` by default (488 MB), or `large-v3-turbo` (1.62 GB) for the larger model. Select one. Keep the complete runtime together. Prefer an existing matching installation from SpeechBroker. Never commit or pack weights, recordings, credentials or local settings.
+
+Run the following in PowerShell from the installed folder or the repository root. Substitute known local paths for `$existingRuntimeZip` and `$existingModel` when available. The script uses a fresh external folder and verifies the files before extraction. When the complete verified runtime is already installed, use its absolute CLI path in the settings and skip extraction. Keep the DLLs supplied with that runtime.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$manifest = if (Test-Path -LiteralPath '.\dependencies.json') { '.\dependencies.json' } else { '.\development\tools\build\dependencies.json' }
+$recipe = (Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json).optional |
+    Where-Object id -eq 'assisted-voice-asr'
+$choice = $recipe.defaultModel
+$model = $recipe.models.$choice
+$existingRuntimeZip = $null
+$existingModel = $null
+$dest = Join-Path $env:LOCALAPPDATA ('SkyrimAutotest\speech\' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dest | Out-Null
+function Get-VerifiedSpeechFile($spec, $existing, $name) {
+    if ($existing) {
+        $file = (Resolve-Path -LiteralPath $existing).Path
+    } else {
+        $file = Join-Path $dest $name
+        Invoke-WebRequest -UseBasicParsing -Uri $spec.url -OutFile $file
+    }
+    if ((Get-Item -LiteralPath $file).Length -ne $spec.bytes -or
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $spec.sha256) {
+        throw "File verification failed for $name"
+    }
+    return $file
+}
+$zip = Get-VerifiedSpeechFile $recipe.runtime $existingRuntimeZip 'whisper-bin-x64.zip'
+$weights = Get-VerifiedSpeechFile $model $existingModel $model.file
+Expand-Archive -LiteralPath $zip -DestinationPath $dest
+$cli = Join-Path $dest $recipe.runtime.cli
+if ((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash -ne $recipe.runtime.cliSha256) {
+    throw 'Unexpected whisper-cli.exe'
+}
+$settings = Join-Path $dest 'asr.json'
+$json = @{cli=$cli; model=$weights; language=$recipe.configuration.language} | ConvertTo-Json
+[IO.File]::WriteAllText($settings, $json, [Text.UTF8Encoding]::new($false))
+Write-Output $settings
+```
+
+Read the new UTF-8 file back, check both absolute paths and report the settings location and model hash. Stop on any mismatch. This preparation never runs a listener, activates a microphone or starts a game.

@@ -19,9 +19,8 @@ PREFIX = 'SKSE/SkyrimAutotest/'
 PYTHON = 'python-3.14.11-embed-amd64.zip'
 PYTHON_SHA256 = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
 LAUNCHERS = {'Autotest': ('', 'connect'), 'Dashboard': ('dashboard ', 'dashboard watch'),
-             'Polygon': ('polygon ', 'polygon chat')}
-RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, 'docs/interactive-agent.md',
-           'docs/voice-v2.md', 'docs/assisted-voice.md', 'docs/nexus.md'}
+             'Polygon': ('polygon ', 'polygon')}
+RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, 'docs/nexus.md'}
 
 
 def support(embedded):
@@ -42,6 +41,8 @@ def package(directory, edition, entries, output):
         raise ValueError('Missing runtime files: ' + ', '.join(sorted(RUNTIME - files.keys())))
     payload = {name: path.read_bytes() for name, path in files.items()
                if name in RUNTIME or name.startswith('skyrim_autotest/')}
+    if any(name.lower().endswith(('.bin', '.gguf', '.onnx', '.safetensors', '.pt', '.pth')) for name in payload):
+        raise ValueError('Models belong outside the Nexus archives')
     if edition == 'se':
         payload.pop('skyrim_autotest/examples/startup.json', None)
     payload['START-HERE.md'] = payload.pop('docs/nexus.md')
@@ -67,7 +68,7 @@ def build(distribution, manifest_sha256, embedded, output):
         hashes = {}
         for edition in EDITIONS:
             directory = Path(temporary) / edition
-            components.install(parts, pin, directory, [edition, 'semi-test'])
+            components.install(parts, pin, directory, [edition])
             archive = package(directory, edition, entries, staged)
             hashes[archive.name] = sha(archive)
         (staged / 'SHA256SUMS.txt').write_bytes(''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode())

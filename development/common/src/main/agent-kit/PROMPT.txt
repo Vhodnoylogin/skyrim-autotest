@@ -73,10 +73,10 @@ was restored. Any independent review or delivery to a chat belongs to the
 operator or their chosen orchestration. For a Polygon-managed installation,
 follow its scheduling and reporting procedure.
 
-In headset-assisted mode the operator owns one listener, uses chat as the main
-channel and brief voice exceptionally. Do not replay buffered commands or use
-a developer chat as a speech relay. Before an explicitly requested screenshot,
-announce it, count down, finish the count, then capture once and verify the file.
+Use script or agent mode. Player assistance is deferred. Do not start
+Polygon or microphone services. For explicitly requested offline model setup
+read the assisted-voice-asr entry in dependencies.json and follow the agent
+instructions in docs/nexus.md. Reuse verified existing files where possible.
 
 Conclude with actual behavior exercised, observed results, missing coverage,
 tooling limits, evidence paths and restoration. A technically healthy startup

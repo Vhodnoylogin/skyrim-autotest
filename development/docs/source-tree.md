@@ -46,7 +46,7 @@ artifacts. Keep the two public archives separate. Use a fresh output directory
 and the original [CPython 3.14.11 Windows embeddable package (64-bit)](https://www.python.org/downloads/release/python-31411/).
 The builder checks the Python release digest before opening it, verifies the
 portable distribution against the supplied manifest digest, assembles each
-edition with its chat channel and reads back every compressed file.
+edition without the legacy semi-test pack and reads back every compressed file.
 
 ```powershell
 $dist = 'C:\TestBench\dist'
@@ -59,7 +59,8 @@ builder's verified record. Keep the build output JSON with the two ZIP hashes.
 The archive root is `SKSE/SkyrimAutotest/`. Compare each ZIP against
 `SHA256SUMS.txt`, extract into separate fresh folders, then run
 `Autotest.cmd guide --json`, `Dashboard.cmd list --json` and `Polygon.cmd --help`.
-Check the edition, available examples and the rejection of the opposite
-edition. The Python runtime stays unchanged with `python/LICENSE.txt`.
+Check the edition, available examples and rejection of the opposite
+edition. Verify that only script and agent are listed and that both Polygon
+and the assist connection return deferred without creating settings. The Python runtime stays unchanged with `python/LICENSE.txt`.
 The virtual driver and its third-party sources, private configurations, speech
 models and game data remain external. See [the install guide](nexus.md).

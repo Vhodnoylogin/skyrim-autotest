@@ -1,12 +1,9 @@
 # Agent input for an owned interactive session
 
-In an MO2 installation, `Autotest.cmd connect --mode assist --agent AGENT_ID
---conversation CHAT_ID` prepares a paired channel. Use a new settings folder
-for each binding. Launch a scenario with that configuration and attach to its
-live run with `Autotest.cmd attach-interactive --run-directory RUN --check-http`.
-Start `Polygon.cmd` in a terminal to chat, or use `Polygon.cmd listen` with the
-voice configuration. The agent must be connected to handle the player's messages.
-`/quit` closes the chat. `finish-interactive` requests cleanup of the session.
+The current MO2 archives support [autonomous agent sessions](nexus.md#live-agent).
+Player assistance and Polygon chat are deferred. This page preserves the
+legacy semi-test interface for developer stands. It is not a setup procedure
+for the public archives.
 
 Use this optional route with an already prepared, owned SE or VR session.
 Each input can produce one explicit action. Scene observations are available

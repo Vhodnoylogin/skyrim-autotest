@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import agent_action, command_bus, connection, dashboard, owner_attach, player_chat
+from skyrim_autotest import agent_action, cli, command_bus, component_selection, config, connection, dashboard
 from skyrim_autotest.storage import read_json
 
 
@@ -60,16 +60,35 @@ class PortableSetup(ExternalFiles):
             self.assertEqual(Path(channel[key]).parent, self.settings)
             self.assertTrue(Path(channel[key]).is_file())
 
-    def test_assist_requires_exact_pair_before_creating_any_settings(self):
-        args = [*self.options, '--mode', 'assist', '--agent', 'model']
-        with self.assertRaisesRegex(ValueError, 'conversation'):
-            connection.main(args)
-        self.assertFalse(self.settings.exists())
-        self.assertEqual(connection.main([*args, '--conversation', 'chat-1']), 0)
-        hold = read_json(self.settings / 'config.json')['interactive_session']
-        self.assertEqual(hold['agentInput']['binding']['conversationId'], 'chat-1')
-        self.assertNotIn('seMoveHold', hold)
-        self.assertTrue(hold['manageCommandEndpoint'])
+    def test_assist_and_polygon_are_inert_even_with_previous_options(self):
+        before = set(self.root.rglob('*'))
+        with (patch.object(connection, 'discover', side_effect=AssertionError('MO2 discovery')),
+              patch.object(cli, 'load', side_effect=AssertionError('read settings'))):
+            for command in (['connect', *self.options, '--mode', 'assist', '--agent', 'model', '--conversation', 'chat'],
+                            ['--config', 'missing.json', 'connect', '--mode=assist'],
+                            ['polygon'], ['polygon', 'chat'], ['polygon', 'submit', '--text', 'ignored'],
+                            ['polygon', 'listen', '--device', 'ignored']):
+                with self.subTest(command=command), redirect_stdout(StringIO()) as output:
+                    self.assertEqual(cli.main(command), 2)
+                    record = json.loads(output.getvalue())
+                    self.assertEqual((record['result'], record['availableModes']), ('deferred', ['script', 'agent']))
+        self.assertEqual(set(self.root.rglob('*')), before)
+
+    def test_edition_only_installs_support_agent_without_accepting_a_player_channel(self):
+        with patch.object(component_selection, 'selected', return_value=('se',)):
+            self.assertEqual(connection.main([*self.options, '--mode', 'agent']), 0)
+            base = read_json(self.settings / 'config.json')
+            config.configure(base)
+            for key in ('ownerScene', 'agentInput'):
+                hold = dict(base['interactive_session'], **{key: {}})
+                with self.assertRaisesRegex(config.ConfigurationError, 'semi-test'):
+                    config.configure(dict(base, interactive_session=hold))
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(cli.main(['--help']), 0)
+            message = ''.join(output.getvalue().split())
+            self.assertIn('finish-interactive', message)
+            self.assertNotIn('owner-speech', message)
+            self.assertNotIn('polygon', message)
 
     def test_no_ambiguous_provider_selection(self):
         (self.mo2 / 'profiles/Test Stand/modlist.txt').write_text('-Provider\n', encoding='utf-8')
@@ -148,11 +167,3 @@ class LiveAction(ExternalFiles):
         with self.assertRaisesRegex(ValueError, 'pinned World Observer'):
             agent_action.act(self.root, 'unbound', request, 0)
         self.assertEqual(self.bus.status('session')['commands'], {})
-
-    def test_microphone_route_cannot_follow_a_replaced_hold(self):
-        attached = dict(channelIdentity={}, channelConfig='config', agentInput={}, runId='one', expiresAtUnixSeconds=90)
-        with patch.object(owner_attach, 'describe', side_effect=[attached, dict(attached, runId='two')]):
-            route = player_chat.PlayerRoute(self.root)
-            with self.assertRaisesRegex(ValueError, 'route changed'):
-                route.forward(self.root / 'transcripts')
-            self.assertIsNone(route.bridge)

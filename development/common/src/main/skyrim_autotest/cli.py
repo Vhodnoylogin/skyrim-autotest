@@ -8,20 +8,19 @@ from . import __version__
 from . import component_selection
 from .config import P, ConfigurationError, load, template
 
-PUBLIC_COMMANDS = ("connect", "act", "polygon", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
+PUBLIC_COMMANDS = ("connect", "act", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
                    "status", "recover", "build-driver", "queue", "channel", "dashboard", "asr-bridge",
                    "owner-speech", "owner-text", "attach-interactive", "finish-interactive")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
                         "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
                         "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft")
 _SEMI_TEST_COMMANDS = {
-    'act', 'polygon', 'asr-bridge', 'channel', 'attach-interactive', 'finish-interactive', 'owner-text',
+    'asr-bridge', 'channel', 'attach-interactive', 'owner-text',
     'owner-speech', 'verify-owner-capture',
 }
 _DIRECT = {
     'asr-bridge': 'asr_bridge',
     'act': 'agent_action',
-    'polygon': 'player_chat',
     'validate-native14': 'native14_cli',
     'review-plan': 'test_plan',
     'qualify-run': 'qualification_run',
@@ -36,6 +35,12 @@ _DIRECT = {
     'attach-interactive': 'owner_attach',
 }
 _VR_COMMANDS = {'prepare-vr', 'build-driver'}
+
+
+def _commands(components, edition):
+    return [name for name in PUBLIC_COMMANDS
+            if ('semi-test' in components or name not in _SEMI_TEST_COMMANDS)
+            and (edition == 'vr' or name not in _VR_COMMANDS)]
 
 
 def _guide_parser():
@@ -63,10 +68,7 @@ def _guide(argv, configuration):
     if edition not in components:
         raise ConfigurationError('Missing installed Skyrim Autotest component: ' + edition)
     if options.example is None:
-        commands = [name for name in PUBLIC_COMMANDS
-                    if ('semi-test' in components or name not in _SEMI_TEST_COMMANDS)
-                    and (edition == 'vr' or name not in _VR_COMMANDS)]
-        result = model_guide.catalogue(edition, components, commands)
+        result = model_guide.catalogue(edition, components, _commands(components, edition))
     else:
         result = model_guide.example(edition, options.example)
     print(json.dumps(result, indent=2))
@@ -88,13 +90,14 @@ def _vr_preparation_parser():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="skyrim-autotest", add_help=False,
-                                     epilog="Local commands: " + ", ".join(PUBLIC_COMMANDS))
+    parser = argparse.ArgumentParser(prog="skyrim-autotest", add_help=False)
     parser.add_argument("-h", "--help", action="store_true", help="Show command help")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
-    parser.add_argument("command", nargs="?", metavar="COMMAND", choices=PUBLIC_COMMANDS + MAINTENANCE_COMMANDS)
+    parser.add_argument("command", nargs="?", metavar="COMMAND", choices=PUBLIC_COMMANDS + MAINTENANCE_COMMANDS + ("polygon",))
     args, rest = parser.parse_known_args(argv)
+    if args.command == 'polygon':
+        return component_selection.deferred_assist(help_only=args.help)
     if args.command == 'dashboard':
         if args.config is not None:
             parser.error('Dashboard uses --db')
@@ -118,9 +121,11 @@ def main(argv=None):
         if args.command == 'connect':
             from .connection import main as connect
             return connect(['--help'])
-        if args.command in ('act', 'polygon'):
+        if args.command == 'act':
             from importlib import import_module
             return import_module('.' + _DIRECT[args.command], __package__).main(['--help'])
+        components = component_selection.selected() or component_selection.OPTIONAL
+        parser.epilog = "Local commands: " + ", ".join(_commands(components, 'vr' if 'vr' in components else 'se'))
         parser.print_help()
         return 0
     if args.command is None:
@@ -133,7 +138,7 @@ def main(argv=None):
             component_selection.require('semi-test')
         if args.command in _DIRECT:
             from importlib import import_module
-            if args.config is not None and args.command in ('act', 'polygon', 'owner-text', 'attach-interactive'):
+            if args.config is not None and args.command in ('act', 'owner-text', 'attach-interactive'):
                 raise ConfigurationError('The attached run supplies its own exact channel configuration')
             return import_module('.' + _DIRECT[args.command], __package__).main(rest)
         if args.command == 'owner-speech':

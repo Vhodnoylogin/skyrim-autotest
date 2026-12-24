@@ -161,32 +161,6 @@ def _receive(options, attachment, bus):
         time.sleep(min(.25, remaining))
 
 
-def chat(options):
-    """A local terminal for one paired run. Never resubmit after an uncertain reply."""
-    _terminal_only(sys.stderr)
-    if not sys.stdin.isatty():
-        raise ValueError('Open Polygon chat in a terminal')
-    if not options.run_directory:
-        options.run_directory = Path(input('Active assist run directory: ').strip().strip('"'))
-    attached = describe(options.run_directory)
-    bus = _connect(attached)
-    options.receipt_directory = Path(attached['channelConfig']).parent / 'replies' / attached['runId']
-    options.wait_seconds = 120
-    print('Polygon', attached['edition'].upper(), attached['runId'], ' ·  /quit closes only this chat')
-    while True:
-        text = input('> ').strip()
-        if text == '/quit':
-            return 0
-        if text:
-            recheck(options.run_directory, attached)
-            options.command_id = submit(bus, attached, uuid.uuid4().hex, text)['commandId']
-            print('Queued', options.command_id, flush=True)
-            answer = _receive(options, attached, bus)
-            if answer['status'] != 'displayed':
-                print(json.dumps(answer))
-                return 2
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='skyrim-autotest owner-text', description=__doc__)
     modes = parser.add_subparsers(dest='operation', required=True)

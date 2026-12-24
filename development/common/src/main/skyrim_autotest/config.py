@@ -95,7 +95,8 @@ def configure(value, base=None):
     try:
         selected = target(value)
         required_components = [selected['edition']]
-        if 'interactive_session' in value:
+        hold = value.get('interactive_session')
+        if isinstance(hold, dict) and ('agentInput' in hold or 'ownerScene' in hold):
             required_components.append('semi-test')
         require(*required_components)
     except (ValueError, TypeError) as error:

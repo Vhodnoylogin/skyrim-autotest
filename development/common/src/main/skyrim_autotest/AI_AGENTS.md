@@ -1,8 +1,16 @@
 # AI-agent instructions: Skyrim Autotest
 
 For a Nexus installation start with START-HERE.md next to Autotest.cmd.
-Choose script for fixed steps, agent for one act request at a time, or assist
-for a paired player chat with Polygon. Dashboard serializes installed runs.
+Use script for fixed steps or agent for one act request at a time.
+Dashboard serializes installed runs. Player assistance is deferred.
+Polygon and connect --mode assist return deferred. Do not start a listener.
+Both active modes need no speech model. Read dependencies.json next to
+Autotest.cmd (development/tools/build/dependencies.json in a checkout).
+If the user explicitly asks to stage speech dependencies, follow the
+assisted-voice-asr record and the optional speech setup in START-HERE.md
+(development/docs/nexus.md in a checkout). The agent downloads, verifies
+and configures one model externally, reusing matching local files first.
+Do not delegate downloads to the user. Stop on a checksum mismatch.
 Read the live result and verify restoration before further tests.
 For the developer portable start with docs/standalone.md. The same CLI
 works for SE and VR. Use player input to exercise controls, DevBench to set up
@@ -10,7 +18,6 @@ the scene, and structured reads to collect world state. Supply the game profile
 and JSON scenario to the executor, which launches Skyrim, executes the scenario
 and closes the owned session. Use `run --json` for one terminal result on
 stdout and progress on stderr. Read the returned run directory for details.
-The optional semi-test pack adds an in-session human-input channel.
 
 Use `guide --json --edition se` or `guide --json --edition vr` to discover
 the installed interface. Add `--example <listed file>` to export a scenario
@@ -27,7 +34,7 @@ availability masks, exact endpoint/module pins and the owned ready game. Offline
 validation, command receipts and diagnostic history do not prove gameplay,
 rendered behavior, input consumption, equipment transactions or physics.
 Keep an existing legacy Polygon qualification stand on its own admission
-queue and runtime. The Nexus Polygon launcher handles player chat only.
+queue and runtime. Its legacy semi-test tools are for previous stands.
 
 The public workflow uses `config-check --scenario <FILE>`, `preflight`, and
 `run` with a local profile. The maintainer procedure is documented separately
@@ -42,44 +49,6 @@ New sessions require DevBench 1.39.0 or later, the exact target DLL and the
 capabilities declared by the scenario. MO2 API Bridge must advertise guarded
 launch targets and retained operation evidence. New target/provider combinations
 need their own native qualification.
-
-For headset-assisted voice delivery read docs/assisted-voice.md. Use the host's
-supported heartbeat plus skyrim_autotest.voice_inbox, an exact operator thread and
-a private cursor. Do not claim continuous accompaniment from listener health or
-queued speech. A pending delivery requires prior-response/action reconciliation;
-never repeat uncertain game mutations. Keep transcripts/receipts outside Git.
-For new sessions use docs/voice-v2.md: buffered admission/dispatch, actual first
-reply, then final completion. New input must not wait for an earlier ACK. The
-active host adapter requires an explicitly initialized/upgraded v2 inbox; never
-change an existing inbox's source queue or replay old requests. Whole-utterance
-voice_listener captures independently of ASR and stores raw audio externally.
-Only final complete speech supplies requests, still requiring intent review.
-Preserve the live singleton until the owner's explicit stop/replacement transition;
-offline replay does not qualify live latency or perfect recognition. Quick status
-and screenshot replies precede lengthy analysis while game mutations retain order.
-"Give me items" means inventory by default; world spawning requires explicit
-wording/scenario. Screenshot requests use assisted_capture with spoken countdown,
-exact manual-game identity and headset output, one capture and verified actual
-file. No focus takeover, keyboard shortcut or automatic retry. Read the voice
-guide; file verification still requires viewing the actual picture.
-
-Optional companion commands (no executor --config needed):
-For buffered sessions use `voice_inbox ... admit --wait 2`, host `dispatch`, actual
-first-reply `reply`, and completion `ack`; see the v2 guide for exact arguments.
-The following `claim` example is retained for explicitly legacy v1 inboxes:
-`python -m skyrim_autotest.voice_inbox --inbox <EXTERNAL> --thread <UUID> claim --wait 30`
-returns immediately on new speech. After processing use the same module's `ack`
-with --id, --sha256 and --response-ref. For one owner-requested screenshot:
-`python -m skyrim_autotest.assisted_capture --out <EXTERNAL> --id voice-<SEQ> --identity <GAME-IDENTITY-JSON> --port <VERIFIED> --voice-output <EXACT-DEVICE>`.
-The identity file contains the existing game's {pid,birth,path}. A missing game
-is capture unavailable; neither companion starts it. Detailed voice docs and
-the Codex host adapter live in the source repository.
-For missing speech despite ASR health, use `python -m skyrim_autotest.microphone_probe`
-to enumerate shared Windows inputs, then --device <UNIQUE-FRAGMENT> --seconds 6
---output <EXTERNAL-JSON>. It saves no audio unless --wav is explicitly supplied.
-Measured signal is not human-speech qualification; coordinate actual owner speech
-with the sample, inspect headset/streaming mute/permissions, and never silently
-switch to a desktop microphone or restart the manual game.
 
 Use this tool for autonomous, bounded Skyrim SE or VR tests after the owner has
 requested/authorized testing. Existing authorization persists; do not ask again
