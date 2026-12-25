@@ -72,9 +72,11 @@ def build_dashboard(entries, output):
         files['skyrim_autotest/' + name] = (source / name).read_bytes()
     files['skyrim_autotest/__init__.py'] = b''
     files['LICENSE'] = (dev.parent / 'LICENSE').read_bytes()
-    guide = dev / 'docs/launch-dashboard.md'
+    guide = dev / 'docs/launch-queue-install.md'
     files['START-HERE.md'] = guide.read_text(encoding='utf8').replace('\n', '\r\n').encode()
-    files['Dashboard.cmd'] = (HERE / 'launch.cmd').read_bytes().replace(b'@command@', b'').replace(b'@default@', b'watch')
+    files['Dashboard.cmd'] = (HERE / 'launch.cmd').read_bytes().replace(
+        b'@command@', b'').replace(b'@default@', b'watch').replace(
+        b'Skyrim Autotest archive', b'Skyrim Launch Queue archive')
     files['run.py'] = (setup / 'run.py').read_bytes()
     payload = {'app/' + name: raw for name, raw in files.items()}
     for name in ('Install.cmd', 'install.py'):
@@ -83,7 +85,7 @@ def build_dashboard(entries, output):
     payload['manifest.json'] = json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in files.items()},
                                           sort_keys=True).encode()
     output.mkdir()
-    archive = output / f'Skyrim-Dashboard-{VERSION}.zip'
+    archive = output / f'Skyrim-Launch-Queue-{VERSION}.zip'
     write_archive(archive, payload)
     digest = sha(archive)
     (output / 'SHA256SUMS.txt').write_text(f'{digest}  {archive.name}\n', encoding='ascii')

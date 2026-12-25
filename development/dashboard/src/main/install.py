@@ -51,9 +51,11 @@ def install(target):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--quiet']:
+        sys.argv.pop()
     if len(sys.argv) > 2:
         sys.exit('Install.cmd [directory]')
-    destination = Path(sys.argv[1]) if len(sys.argv) == 2 else Path(os.environ['LOCALAPPDATA']) / 'Skyrim Dashboard'
+    destination = Path(sys.argv[1]) if len(sys.argv) == 2 else Path(os.environ['LOCALAPPDATA']) / 'Skyrim Launch Queue'
     try:
         install(destination.resolve())
     except (ValueError, OSError, subprocess.SubprocessError) as error:

@@ -322,10 +322,12 @@ separate (`queue accept <id> --note <decision>`). Submission pins the scenario
 hash, and changed scenarios require a new order. No journal or dashboard service
 is required.
 
-## Dashboard
+## Skyrim Launch Queue (Dashboard)
+
+[Installation for users and agents](development/docs/launch-queue-install.md).
 
 [Use the local SE and VR launch board](development/docs/launch-dashboard.md).
-Install Skyrim-Dashboard once outside MO2 using Install.cmd from the standalone ZIP, or reuse the existing shared installation. Never copy the mod as a dashboard.
+Install Skyrim-Launch-Queue once outside MO2 using Install.cmd from the standalone ZIP, or reuse the existing shared installation. Never copy the mod as a dashboard.
 Verify that `Dashboard.cmd list --json`
 and both editions' `Autotest.cmd dashboard list --json` report the same
 `database` and share one `watch` viewer. Never split the queue by edition or chat.
@@ -372,7 +374,7 @@ Developed with assistance from [Codex (OpenAI)](https://github.com/codex).
 
 ```powershell
 python development/tools/build/build_nexus.py --dashboard --python-zip $embeddedPythonZip --output $freshDirectory
-Expand-Archive "$freshDirectory\Skyrim-Dashboard-*.zip" $setup
+Expand-Archive "$freshDirectory\Skyrim-Launch-Queue-*.zip" $setup
 python development/dashboard/src/test/check_install.py $setup
 ```
 
