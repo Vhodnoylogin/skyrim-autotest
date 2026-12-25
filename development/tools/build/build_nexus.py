@@ -18,7 +18,7 @@ from skyrim_autotest.storage import sha
 PREFIX = 'SKSE/SkyrimAutotest/'
 PYTHON = 'python-3.14.11-embed-amd64.zip'
 PYTHON_SHA256 = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
-LAUNCHERS = {'Autotest': ('', 'connect'), 'Dashboard': ('dashboard ', 'dashboard watch'),
+LAUNCHERS = {'Autotest': ('', 'connect'),
              'Polygon': ('polygon ', 'polygon')}
 RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, 'docs/nexus.md'}
 # These entry points belong exclusively to the deferred player-assistance mode.
@@ -41,8 +41,7 @@ def support(embedded):
 
 
 def package(directory, edition, entries, output):
-    standalone = edition == 'dashboard'
-    prefix = '' if standalone else PREFIX
+    prefix = PREFIX
     files = {path.relative_to(directory).as_posix(): path for path in directory.rglob('*') if path.is_file()}
     if RUNTIME - files.keys():
         raise ValueError('Missing runtime files: ' + ', '.join(sorted(RUNTIME - files.keys())))
@@ -53,9 +52,6 @@ def package(directory, edition, entries, output):
     if edition == 'se':
         payload.pop('skyrim_autotest/examples/startup.json', None)
     payload['START-HERE.md'] = payload.pop('docs/nexus.md')
-    if standalone:
-        payload['Autotest.md'] = payload['START-HERE.md']
-        payload['START-HERE.md'] = files['docs/launch-dashboard.md'].read_bytes()
     payload.update(entries)
     archive = output / f'Skyrim-Autotest-{edition.upper()}-{VERSION}.zip'
     write_archive(archive, {prefix + name: raw for name, raw in payload.items()})
@@ -67,18 +63,47 @@ def package(directory, edition, entries, output):
     return archive
 
 
+def build_dashboard(entries, output):
+    dev = HERE.parents[1]
+    source = dev / 'common/src/main/skyrim_autotest'
+    setup = dev / 'dashboard/src/main'
+    files = {name: raw for name, raw in entries.items() if name.startswith('python/')}
+    for name in ('dashboard.py', 'native.py'):
+        files['skyrim_autotest/' + name] = (source / name).read_bytes()
+    files['skyrim_autotest/__init__.py'] = b''
+    files['LICENSE'] = (dev.parent / 'LICENSE').read_bytes()
+    guide = dev / 'docs/launch-dashboard.md'
+    files['START-HERE.md'] = guide.read_text(encoding='utf8').replace('\n', '\r\n').encode()
+    files['Dashboard.cmd'] = (HERE / 'launch.cmd').read_bytes().replace(b'@command@', b'').replace(b'@default@', b'watch')
+    files['run.py'] = (setup / 'run.py').read_bytes()
+    payload = {'app/' + name: raw for name, raw in files.items()}
+    for name in ('Install.cmd', 'install.py'):
+        payload[name] = (setup / name).read_bytes()
+    payload['INSTALL.md'] = files['START-HERE.md']
+    payload['manifest.json'] = json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in files.items()},
+                                          sort_keys=True).encode()
+    output.mkdir()
+    archive = output / f'Skyrim-Dashboard-{VERSION}.zip'
+    write_archive(archive, payload)
+    digest = sha(archive)
+    (output / 'SHA256SUMS.txt').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
+    return {'archives': {archive.name: digest}}
+
+
 def build(distribution, manifest_sha256, embedded, output, *, dashboard=False):
     entries = support(embedded)
     output = components._fresh(output)
+    if dashboard:
+        return build_dashboard(entries, output)
     with tempfile.TemporaryDirectory(prefix='sa-', dir=output.parent) as temporary:
         parts, staged = Path(temporary) / 'parts', Path(temporary) / 'release'
         manifest = components.build(distribution, manifest_sha256, parts)
         pin = sha(parts / components.MANIFEST)
         staged.mkdir()
         hashes = {}
-        for edition in (('dashboard',) if dashboard else EDITIONS):
+        for edition in EDITIONS:
             directory = Path(temporary) / edition
-            components.install(parts, pin, directory, EDITIONS if dashboard else [edition])
+            components.install(parts, pin, directory, [edition])
             archive = package(directory, edition, entries, staged)
             hashes[archive.name] = sha(archive)
         (staged / 'SHA256SUMS.txt').write_bytes(''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode())
@@ -93,11 +118,13 @@ def build(distribution, manifest_sha256, embedded, output, *, dashboard=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--distribution', required=True, type=Path)
-    parser.add_argument('--manifest-sha256', required=True)
+    parser.add_argument('--distribution', type=Path)
+    parser.add_argument('--manifest-sha256')
     parser.add_argument('--python-zip', required=True, type=Path, help=PYTHON)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--dashboard', action='store_true', help='Build one external Dashboard with both executors')
+    parser.add_argument('--dashboard', action='store_true', help='Build the standalone queue installer without executors')
     args = parser.parse_args()
+    if not args.dashboard and not (args.distribution and args.manifest_sha256):
+        parser.error("Nexus builds require --distribution and --manifest-sha256")
     print(json.dumps(build(args.distribution, args.manifest_sha256, args.python_zip, args.output,
                            dashboard=args.dashboard), indent=2))

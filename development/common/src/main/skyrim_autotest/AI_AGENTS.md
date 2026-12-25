@@ -3,9 +3,7 @@
 For a Nexus installation start with START-HERE.md next to Autotest.cmd.
 Use script for fixed steps or agent for one act request at a time.
 Install Dashboard once outside MO2, game folders and all profiles. Reuse
-the shared tools directory across SE, VR and all agents. Prefer the combined
-DASHBOARD package. With only a Nexus archive, copy the whole SKSE/SkyrimAutotest
-folder to that external location once, including Python and the package.
+the shared tools directory across SE, VR and all agents. Install Skyrim-Dashboard once outside MO2 using Install.cmd from the standalone ZIP, or reuse the existing shared installation. Never copy the mod as a dashboard.
 Run the edition-specific Autotest.cmd from its mod folder. Compare the absolute
 database from the external Dashboard.cmd list --json with Autotest.cmd dashboard
 list --json from each installation. Require the same Windows account and queue.

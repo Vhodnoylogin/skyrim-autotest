@@ -24,6 +24,7 @@ import zipfile
 
 from .config import P, configure as configure_paths
 from . import native
+from .dashboard import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
 from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_reference_world,
                             devbench_endpoint, fence_devbench)
 from .storage import atomic_json, read_json, sha
@@ -32,10 +33,6 @@ DRIVER_URL = 'https://raw.githubusercontent.com/DubiousDuo/VR-Emulator-Driver---
 DRIVER_ZIP_HASH = '4a4015b710e0b764f4d61ad642e3e3dbba59e5100749e43e7853e1f4e6fe41bd'
 DRIVER_DLL_HASH = '798a148e3579bb790070d1800b0c753d814acdf46c010984f6c81969fd71b939'
 DRIVER_ARCHIVE_LIMIT = 64 * 1024 * 1024
-VR_NAMES = {'vrserver.exe', 'vrmonitor.exe', 'vrcompositor.exe', 'vrstartup.exe',
-            'vrdashboard.exe', 'vrwebhelper.exe', 'vrprismhost.exe'}
-VR_ACTIVE_NAMES = VR_NAMES | {'steamvr_room_setup.exe'}
-GAME_NAMES = {'skyrimvr.exe', 'sksevr_loader.exe', 'skyrimse.exe', 'skse64_loader.exe'}
 OCU = {'OpenComposite Unleashed for Skyrim VR', 'OpenComposite Unleashed for Skyrim VR - No Grip Ready Weapon'}
 ROOT = P.runtime
 RUNS = ROOT / 'runs'
@@ -2255,6 +2252,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         from .dashboard import require_turn
         admission.stage = 'launch_board'
         require_turn(*launch_notice, selected['edition'])
+        admission.stage = 'edition_and_backend'
     driver_backend, input_backend = input_route(P.snapshot(), driver_backend, input_backend)
     validate_scenario(P.snapshot(), scenario, driver_backend, input_backend)
     validate_initial_world(scenario)

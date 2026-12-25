@@ -89,6 +89,15 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(recorded['failure']['position'], 1)
         self.assertFalse(recorded['gameLaunchDispatched'])
 
+    def test_valid_ticket_does_not_mask_scenario_failure(self):
+        board = self.root / 'board.sqlite3'
+        dashboard.operate(board, 'post', id='request', requester='Model', build='v2', edition='se')
+        with patch('skyrim_autotest.editions.validate_scenario', side_effect=ValueError('scenario')):
+            with self.assertRaisesRegex(ValueError, 'scenario'):
+                runner.run('Source', self.scenario, launch_notice=(board, 'request', 'Model'))
+        receipt, = self.receipts()
+        self.assertEqual(runner.read_json(receipt)['stage'], 'edition_and_backend')
+
     def test_launch_board_rechecks_open_notice_under_session_mutex(self):
         board = self.root / 'board.sqlite3'
         dashboard.operate(board, 'post', id='request', requester='Model', build='v2', edition='se')

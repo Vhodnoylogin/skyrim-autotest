@@ -325,10 +325,8 @@ is required.
 ## Dashboard
 
 [Use the local SE and VR launch board](development/docs/launch-dashboard.md).
-The separate Dashboard package includes both editions and a Windows x64 runtime.
-The installing agent must install or reuse one external Dashboard outside MO2,
-the games and profiles. With only Nexus files, copy the complete
-`SKSE\SkyrimAutotest` folder once. Verify that `Dashboard.cmd list --json`
+Install Skyrim-Dashboard once outside MO2 using Install.cmd from the standalone ZIP, or reuse the existing shared installation. Never copy the mod as a dashboard.
+Verify that `Dashboard.cmd list --json`
 and both editions' `Autotest.cmd dashboard list --json` report the same
 `database` and share one `watch` viewer. Never split the queue by edition or chat.
 Use `Autotest.cmd --config ... run --requester ...` for automated scenarios or
@@ -369,3 +367,14 @@ or bone position alone does not prove a contact or a solver result.
 ## Development assistance
 
 Developed with assistance from [Codex (OpenAI)](https://github.com/codex).
+
+### Build the Windows Dashboard installer independently
+
+```powershell
+python development/tools/build/build_nexus.py --dashboard --python-zip $embeddedPythonZip --output $freshDirectory
+Expand-Archive "$freshDirectory\Skyrim-Dashboard-*.zip" $setup
+python development/dashboard/src/test/check_install.py $setup
+```
+
+Use the pinned Python 3.14.11 Windows x64 embeddable ZIP. The installer
+needs no Autotest distribution. Close the shared viewer before the installation check.

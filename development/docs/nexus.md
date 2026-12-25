@@ -18,7 +18,8 @@ Dashboard is a separate console program. Both editions share one FIFO launch que
 
 ### Installing agent — one shared Dashboard
 
-Use a single external tools folder for the entire stand, outside MO2, all profiles and the games. Reuse an existing combined DASHBOARD installation. If none exists, extract the combined package once. With only Nexus files, copy the complete `SKSE\SkyrimAutotest` directory from either edition once to that location, for example `%LOCALAPPDATA%\Skyrim Autotest\Dashboard`. Include the bundled Python runtime and the package. Keep each original mod intact and run its own edition-specific `Autotest.cmd`.
+Use a single external tools folder for the entire stand, outside MO2, all profiles and the games. Install Skyrim-Dashboard once outside MO2 using Install.cmd from the standalone ZIP, or reuse the existing shared installation. Never copy the mod as a dashboard.
+Keep each original mod intact and run its own edition-specific `Autotest.cmd`.
 
 Start the external `Dashboard.cmd watch` once. A second viewer shows a snapshot and exits. Compare `database` from its `Dashboard.cmd list --json` with `Autotest.cmd dashboard list --json` in every installed edition. Require the same absolute path and `viewerOpen: true` while watching. Use the same Windows account, never a separate `--db` per edition, chat or profile. Resolve mismatches before any test. The queue works with the viewer closed.
 
