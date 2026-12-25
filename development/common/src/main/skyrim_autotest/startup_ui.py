@@ -7,6 +7,19 @@ CONTRACT = 'devbench-gfx-main-menu/1'
 MOVIE = '_root.MenuHolder.Menu_mc'
 
 
+def matches_ui(native, papyrus):
+    """Require one exact encoding across a complete prompt and all its labels."""
+    if not all(isinstance(s, str) and s and '\ufffd' not in s for s in (*native, *papyrus)):
+        return False
+    if native == papyrus:
+        return True
+    # Some localized Papyrus strings expose UTF-8 bytes through Windows-1251.
+    try:
+        return native == tuple(s.encode('cp1251').decode('utf-8') for s in papyrus)
+    except UnicodeError:
+        return False
+
+
 def listener_baseline(session, cursor, deadline=None):
     """Fresh owned menu/epoch proof without queuing an ordinary game task."""
     from .runner import request, native

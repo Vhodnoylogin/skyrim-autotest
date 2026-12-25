@@ -3,6 +3,7 @@ import copy
 import math
 import time
 
+from . import actor_domain
 from .session_guard import Blocked
 from . import hardware, vr_control, vr_probe
 
@@ -267,7 +268,7 @@ def execute(session, scenario):
     papyrus = vr_probe.papyrus_call(session)
 
     def position():
-        return [papyrus('ObjectReference', 'GetPosition' + axis, target='0x14') for axis in 'XYZ']
+        return actor_domain.position(session.state, session.tool, papyrus, '0x14')
 
     def observed():
         return session.tool('input', {'device': 'vrTrackedSet', 'action': 'observe'})['frame']

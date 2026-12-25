@@ -8,7 +8,7 @@ import math
 import re
 import time
 
-from . import player_equipment, vr_button, vr_hand_motion, vr_melee
+from . import actor_domain, player_equipment, vr_button, vr_hand_motion, vr_melee
 
 READS = {'state.read', 'player.read', 'world.read', 'menu.read'}
 ACTIONS = {
@@ -90,7 +90,6 @@ def validate(args):
     if preset_domain.validate(operation, req): return
     from . import grip_exchange
     if grip_exchange.validate(operation, req): return
-    from . import actor_domain
     from . import photography
     if photography.validate(operation, req): return
     from . import actor_scene
@@ -323,19 +322,9 @@ class Backend:
 
     def reference_incarnation(self, ref):
         snapshot=self.call('inspect', {'kind':'world_observer','refs':[ref]})
-        rows=snapshot.get('refs',[])
-        if snapshot.get('ok') is not True or len(rows)!=1:
-            raise ValueError('Exact held reference observer identity unavailable')
-        row=rows[0];identity=row.get('identity',{})
-        if (row.get('status')!='available' or row.get('loaded3D') is not True or
-                row.get('deleted') is not False or row.get('disabled') is not False or
-                int(identity.get('form','0'),16)!=int(ref,16) or
-                type(identity.get('runtimeHandle')) is not int or identity['runtimeHandle']<=0 or
-                type(snapshot.get('loadGeneration')) is not int or identity.get('loadGeneration')!=snapshot['loadGeneration'] or
-                not isinstance(snapshot.get('sessionId'),str) or not snapshot['sessionId']):
+        result, row, _ = actor_domain.anchor_result(snapshot, actor_domain.form(ref))
+        if not row['loaded3D']:
             raise ValueError('Held reference incarnation unavailable')
-        result={'sessionId':snapshot['sessionId'],'loadGeneration':snapshot['loadGeneration'],
-                'runtimeHandle':identity['runtimeHandle']}
         self.s.log('platform-held-reference-incarnation',reference=ref,incarnation=result,
                    sampleId=snapshot.get('sampleId'),basis='observed runtime handle/session/generation; sequential sampled identity')
         return result
@@ -349,7 +338,7 @@ class Backend:
                                    'holdSeconds': 30})
 
     def xyz(self, target):
-        return [self.pap('ObjectReference', 'GetPosition' + a, target=target) for a in 'XYZ']
+        return actor_domain.position(self.s.state, self.call, self.pap, target)
 
     def reference_center(self, ref, hand=None):
         """Native bounds plus observed row-major scene transform; no guessed Euler order."""
@@ -357,17 +346,14 @@ class Backend:
         self.guard_world()
         if not hasattr(self, '_grip_bounds'): self._grip_bounds = {}
         if ref not in self._grip_bounds:
-            rows=self.call('inspect',{'kind':'refs','formId':ref}).get('refs',[])
-            exact=[row for row in rows if int(row.get('formId','0'),16)==int(ref,16)]
-            if len(exact)!=1:
-                raise ValueError('Exact native model bounds unavailable')
-            bounds=exact[0].get('bounds')
+            observed = actor_domain.reference(self.call, ref, strict=False)
+            bounds = observed.get('bounds')
             if not isinstance(bounds,dict):
                 from .config import P
                 if P.value.get('native_runtime_fixtures') is True:
                     from .runtime_items import identity
                     base=identity(self,ref,reference=True)
-                    reported=exact[0].get('base',{}).get('formId')
+                    reported=observed.get('base',{}).get('formId')
                     if (not isinstance(reported,str) or int(reported,16)!=int(base['runtimeId'],16)):
                         raise ValueError('Native bounds base differs from exact inspected reference')
                     bounds=base.get('bounds')
@@ -392,17 +378,10 @@ class Backend:
         snapshot=self.call('inspect',query)
         if snapshot.get('ok') is not True or snapshot.get('units')!='skyrim_engine_units' or snapshot.get('space')!='world':
             raise ValueError('Observer grip target units/space unavailable')
-        rows=snapshot.get('refs',[])
-        if len(rows)!=1:raise ValueError('Exact observed reference transform unavailable')
-        row=rows[0];identity=row.get('identity',{})
-        if (row.get('status')!='available' or row.get('loaded3D') is not True or
-                row.get('deleted') is not False or row.get('disabled') is not False or
-                int(identity.get('form','0'),16)!=int(ref,16) or
-                type(identity.get('runtimeHandle')) is not int or identity['runtimeHandle']<=0 or
-                type(snapshot.get('loadGeneration')) is not int or identity.get('loadGeneration')!=snapshot['loadGeneration'] or
-                not isinstance(snapshot.get('sessionId'),str) or not snapshot['sessionId']):
+        key, row, _ = actor_domain.anchor_result(snapshot, actor_domain.form(ref))
+        if not row['loaded3D']:
             raise ValueError('Observed grip reference identity/generation unavailable')
-        key=(snapshot['sessionId'],snapshot['loadGeneration'],identity['runtimeHandle'])
+        identity = row['identity']
         if not hasattr(self,'_grip_identity'):self._grip_identity={}
         if ref in self._grip_identity and self._grip_identity[ref]!=key:
             raise ValueError('Grip target incarnation/session/generation changed')
@@ -505,11 +484,10 @@ class Backend:
         if first:
             value['item'] = self.item(first)
             raw = self.call('inspect', {'kind': 'refs', 'formId': first})
-            rows = [row for row in raw.get('refs', [])
-                    if int(row.get('formId', '0'), 16) == int(first, 16)]
-            if len(rows) != 1 or type(rows[0].get('quantityItems')) is not int or rows[0]['quantityItems'] < 1:
+            count = actor_domain.reference_row(raw, first).get('quantityItems')
+            if type(count) is not int or count < 1:
                 raise ValueError('Actual held-reference quantity unavailable')
-            value['quantity'] = {'items': rows[0]['quantityItems']}
+            value['quantity'] = {'items': count}
             value['quantityBasis'] = 'native reference count after held sampling; sequential non-atomic read'
             value['quantityProviderObservation'] = raw
         if 'referenceTag' in req: value['matchesRequestedReference'] = first == self.tagged(req)
@@ -797,7 +775,6 @@ class Backend:
         if action==subject_state.ACTION:return subject_state.perform(self,req)
         from . import runtime_items
         if action==runtime_items.ACTION:return runtime_items.create(self,req)
-        from . import actor_domain
         if action in actor_domain.ACTIONS: return actor_domain.perform(self, req)
         from . import speech_domain
         if action == speech_domain.ACTION: return speech_domain.perform(self, req)
@@ -893,11 +870,9 @@ class Backend:
         self.s.state.setdefault('platformReferences', {})[req['referenceTag']] = {'id': ref}
         self.s.save()
         if req['quantityItems'] == 5:
-            raw = self.call('inspect', {'kind': 'refs', 'formId': ref})
-            rows = [row for row in raw.get('refs', [])
-                    if int(row.get('formId', '0'), 16) == int(ref, 16)]
-            if len(rows) != 1 or type(rows[0].get('quantityItems')) is not int or rows[0]['quantityItems'] != 5:
-                raise ValueError('Actual single-reference stack quantity is not5')
+            count = actor_domain.reference(self.call, ref, strict=False).get('quantityItems')
+            if type(count) is not int or count != 5:
+                raise ValueError('Actual single-reference stack quantity is not 5')
         heading = math.radians(self.pap('ObjectReference', 'GetAngleZ', target='0x14'))
         from .platform_math import fixture_offset
         offset=fixture_offset(placement_slot,heading)

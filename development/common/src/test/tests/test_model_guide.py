@@ -25,6 +25,12 @@ class ModelGuideTests(unittest.TestCase):
         self.assertEqual(code, 0, result)
         return json.loads(result)
 
+    def test_example_validates_only_the_named_resource(self):
+        with patch('skyrim_autotest.model_guide.validate', wraps=scenarios.validate) as validate:
+            scenario = self.read_guide('--edition', 'se', '--example', 'se-world-smoke.json')
+        validate.assert_called_once_with(scenario)
+        self.assertTrue(scenario['requireSaveCustody'])
+
     def test_public_editions_advertise_only_runnable_modes(self):
         for edition in ('se', 'vr'):
             guide = self.read_guide(roles=(edition,))
@@ -33,6 +39,9 @@ class ModelGuideTests(unittest.TestCase):
             self.assertEqual(guide['agentSetup']['manifest'], 'dependencies.json')
             self.assertFalse(guide['agentSetup']['speechRequired'])
             self.assertTrue(guide['agentSetup']['dashboard']['singleton'])
+            self.assertFalse(guide['agentSetup']['dashboard']['viewerRequired'])
+            self.assertEqual(guide['agentSetup']['dashboard']['launcher'],
+                             r'%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd')
             self.assertTrue(guide['agentSetup']['dashboard']['database'].endswith('launch-board.sqlite3'))
             commands = set(guide['commands'])
             self.assertTrue({'act', 'finish-interactive', 'connect', 'run'} <= commands)

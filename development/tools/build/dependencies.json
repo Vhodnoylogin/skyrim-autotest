@@ -1,10 +1,20 @@
 {
   "schemaVersion": 1,
-  "storagePolicy": "All third-party programs/source/archives/SDKs live outside Git. Runtime has no third-party Python dependencies.",
+  "storagePolicy": "Keep external programs, source, archives and SDKs outside Git. The MO2 archives include the unmodified Windows x64 Python runtime.",
+  "launchQueue": {
+    "archive": "Skyrim-Launch-Queue-0.5.1.zip",
+    "sha256": "5f6ec0495e3fae70288f592916064eb7627d583004a738d595e9a2070e48bff1",
+    "install": "Install.cmd --quiet",
+    "launcher": "%LOCALAPPDATA%/Skyrim Launch Queue/Dashboard.cmd",
+    "scope": "One external installation per Windows account. Use run --requester NAME for automatic acquisition and cleanup."
+  },
   "required": [
     {
       "id": "python",
       "versionMinimum": "3.11",
+      "requiredFor": "Developer checkout or portable build. Both MO2 archives include the interpreter.",
+      "embedded": "python-3.14.11-embed-amd64.zip",
+      "embeddedSha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
       "source": "https://www.python.org/downloads/windows/"
     },
     {
@@ -66,10 +76,15 @@
     },
     {
       "id": "mo2-api-bridge",
-      "testedInstalledVersion": "2.3.7",
-      "source": "https://github.com/Vhodnoylogin/MO2-ApI-Bridge/releases/tag/v2.3.7",
-      "sourceCommit": "10e52bcd50c1b112465ed66f8058319c53ac59fc",
-      "testPackageSha256": "f514bb6cdf08f4f9723fc67d65ecda7da61c1f10f68fed7ab0681b0e56278a8c",
+      "testedInstalledVersion": "2.3.8",
+      "observedBuildSha256": "750268060c9531ba5328749589d46379d9abc00583d9e069b4b35ce72273e170",
+      "source": "https://github.com/Vhodnoylogin/MO2-ApI-Bridge/releases",
+      "historical237": {
+        "testedInstalledVersion": "2.3.7",
+        "source": "https://github.com/Vhodnoylogin/MO2-ApI-Bridge/releases/tag/v2.3.7",
+        "sourceCommit": "10e52bcd50c1b112465ed66f8058319c53ac59fc",
+        "testPackageSha256": "f514bb6cdf08f4f9723fc67d65ecda7da61c1f10f68fed7ab0681b0e56278a8c"
+      },
       "note": "SE and VR service smoke verified. Use separate per-target ports and tokens. New sessions check guarded targets and retained launch evidence; staged VFS checks require the Bridge batch verification capability."
     },
     {
@@ -82,11 +97,19 @@
     {
       "id": "devbench",
       "versionMinimum": "1.39.0",
-      "observedVersion": "1.39.0",
-      "source": "https://github.com/alandtse/devbench/releases/tag/v1.39.0",
-      "sourceCommit": "294f40e5b24ff5e75cd77ebb74da0fc4e7d35262",
-      "archiveSha256": "06b1fce4103ef7cc652f2ab7ee2b92a49c34f07a4fa8dbcd315f9539a665758b",
-      "rebuild": "docs/devbench-139.md",
+      "observedVersion": "1.43.0",
+      "source": "https://github.com/alandtse/devbench/releases/tag/v1.43.0",
+      "sourceCommit": "7bd320a81e0c6e37e161d2ba40c6f67c0894332e",
+      "archive": "devbench-v1.43.0.7z",
+      "archiveSha256": "7d946700354b9552e75d7756b20390d756cfecb25a1f74c684c5b90102377d74",
+      "observedDllSha256": "c0cf1d78a43b8cf511d16de69bc1abd6e1c931b1925235d38f6987b84fc4a2ba",
+      "historical139": {
+        "observedVersion": "1.39.0",
+        "source": "https://github.com/alandtse/devbench/releases/tag/v1.39.0",
+        "sourceCommit": "294f40e5b24ff5e75cd77ebb74da0fc4e7d35262",
+        "archiveSha256": "06b1fce4103ef7cc652f2ab7ee2b92a49c34f07a4fa8dbcd315f9539a665758b",
+        "rebuild": "docs/devbench-139.md"
+      },
       "historical132": {
         "version": "1.32.0",
         "observedDllSha256": "7b105e20ac82bccce8732aef05edfe7ffeeb36a0f13fbeda3d036a9d48666188",
@@ -96,7 +119,7 @@
         "version": "1.22.0",
         "dllSha256": "45b741aca0ce5fcb8c6459958f8c41dbbb51d364c38806bf12132217eec407cb"
       },
-      "note": "Prepare the provider composition for the actual SE or VR runtime and record its own SHA-256 and capabilities. Current full-cycle native qualification is pending."
+      "note": "Use the Skyrim archive. Both editions check the live registry. Advanced scenarios may require additional pinned providers."
     }
   ],
   "devbenchModernSECandidate": {

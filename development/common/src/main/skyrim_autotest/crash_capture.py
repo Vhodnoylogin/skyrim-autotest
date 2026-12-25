@@ -1,4 +1,4 @@
-"""Opt-in CDB second-chance evidence for one already owned SE process.
+"""Opt-in CDB second-chance evidence for one already owned game process.
 
 This module neither launches a game nor changes its exception handling. The
 runner calls start after launch, before NEW, and stop after the game has ended.
@@ -12,7 +12,7 @@ import re
 import subprocess
 import time
 
-from . import native
+from . import editions, native
 
 
 READY = b'AUTOTEST_CRASH_CAPTURE_READY'
@@ -132,25 +132,29 @@ def _debugger(expected, process):
 def _health(session, game, end):
     from .runner import request
     value = request(session.state['port'], 'api/health', timeout=min(3, _remaining(end)))
-    if (not isinstance(value, dict) or value.get('ok') is not True or value.get('pid') != game['pid']
-            or value.get('exe') != Path(game['path']).name or value.get('vr') is not False
+    edition = session.state['configuration']['game_edition']
+    if (not isinstance(value, dict) or value.get('ok') is not True or type(value.get('pid')) is not int
+            or value['pid'] != game['pid'] or value.get('exe') != Path(game['path']).name
+            or value.get('vr') is not (edition == 'vr')
             or type(value.get('frame')) is not int or value['frame'] < 0):
-        raise RuntimeError('Fresh DevBench health does not identify the owned SE game')
+        raise RuntimeError('Fresh DevBench health does not identify the owned game')
     return value
 
 
 def start(session):
-    """Attach once to an owned SE game. Any unknown result is terminal for start."""
+    """Attach once to an owned game. Any unknown result is terminal for start."""
     config = validate_config(session.state.get('configuration', {}).get('crash_capture'))
     if config is None:
         return None
-    if session.state.get('configuration', {}).get('game_edition') != 'se':
-        raise ValueError('Crash capture is supported only for explicit SE configuration')
+    edition = session.state['configuration'].get('game_edition')
+    if edition not in editions.TARGETS:
+        raise ValueError('Crash capture requires an explicit game edition')
     if 'crashCapture' in session.state:
         raise RuntimeError('Crash capture intent already exists; no reattach or replay')
     pins = _verify_tools(config)
     game = copy.deepcopy(session.state.get('game'))
-    if not isinstance(game, dict) or set(game) != {'pid', 'birth', 'path'}:
+    if (not isinstance(game, dict) or set(game) != {'pid', 'birth', 'path'}
+            or Path(game['path']).name != editions.TARGETS[edition]['executable']):
         raise RuntimeError('Crash capture has no exact owned game identity')
     _game(session, game)
     seconds = config['maximumAttachSeconds']

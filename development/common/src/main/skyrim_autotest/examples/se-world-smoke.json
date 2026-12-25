@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "requireSaveCustody": true,
   "cell": "QASmoke",
   "steps": [
     {

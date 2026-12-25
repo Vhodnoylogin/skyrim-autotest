@@ -25,3 +25,25 @@ class ReadinessTests(unittest.TestCase):
         menus=dict(messageBoxOpen=False,openMenus=['Overlay'],menuStates=[row])
         self.assertFalse(menus_block_gameplay(menus))
         row['modal']=True;self.assertTrue(menus_block_gameplay(menus))
+
+    def test_allowed_menu_never_hides_another_or_ambiguous_blocker(self):
+        menu = 'InventoryMenu'
+        obs = dict(menuObservationContract='official-menu-blockedBy', openMenus=['HUD Menu', menu],
+                   blockedBy=[dict(name=menu)], messageBoxOpen=False)
+        self.assertTrue(menus_block_gameplay(obs))
+        self.assertFalse(menus_block_gameplay(obs, allowed=menu, required=True))
+        for change in (dict(openMenus=[menu, menu]), dict(openMenus=['HUD Menu']),
+                       dict(blockedBy=[dict(name=menu)] * 2), dict(blockedBy=[dict(name='Console')]),
+                       dict(openMenus=[menu, 'Console']), dict(messageBoxOpen=True)):
+            self.assertTrue(menus_block_gameplay({**obs, **change}, allowed=menu))
+        self.assertTrue(menus_block_gameplay(dict(obs, blockedBy=[]), allowed=menu, required=True))
+
+    def test_optional_inventory_still_requires_complete_legacy_flags(self):
+        row = dict(name='InventoryMenu', available=True, alwaysOpen=False, pausesGame=True,
+                   modal=False, usesCursor=True, usesMenuContext=True, freezeFramePause=False)
+        menus = dict(messageBoxOpen=False, openMenus=['InventoryMenu'], menuStates=[row])
+        self.assertFalse(menus_block_gameplay(menus, allowed='InventoryMenu'))
+        row.pop('modal')
+        self.assertTrue(menus_block_gameplay(menus, allowed='InventoryMenu'))
+        row['available'] = False
+        self.assertTrue(menus_block_gameplay(menus, allowed='InventoryMenu', required=True))

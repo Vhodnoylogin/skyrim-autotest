@@ -159,6 +159,13 @@ class VrButtonTests(unittest.TestCase):
         if self.driver_sequence == 2:
             if self.mode == 'grip-touch':
                 frame['right']['controller']['touched'] = 4
+            elif self.mode.startswith('trigger-'):
+                ctrl = frame['right']['controller']
+                ctrl['touched'] = 1 << 33
+                if self.mode != 'trigger-click':
+                    ctrl['pressed'] = 0
+                    if self.mode == 'trigger-delay':
+                        self.mode = 'trigger-click'
             elif self.mode == 'menu-touch':
                 frame['right']['controller']['touched'] = 2
             elif self.mode == 'other-touch':
@@ -497,6 +504,19 @@ class VrButtonTests(unittest.TestCase):
             self.assertEqual(self.session.state['hardwareFrame'][role]['matrix'], base[role]['matrix'])
         self.assertFalse(hardware.active(self.session.state['hardwareFrame']))
         self.focus.assert_called_once_with(GAME, activate=False)
+
+    def test_trigger_touch_requires_a_later_digital_press(self):
+        self.mode = 'trigger-delay'
+        result = self.dispatch()
+        sample = result['openVR']['press']['right']['controller']
+        self.assertEqual((sample['pressed'], sample['touched']), (1 << 33, 1 << 33))
+        self.assert_one_touch_and_neutral_release()
+
+    def test_trigger_touch_alone_never_proves_a_press(self):
+        self.mode = 'trigger-only'
+        with self.assertRaises(TimeoutError):
+            self.dispatch()
+        self.assert_one_touch_and_neutral_release()
 
     def test_openvr_menu_touch_preserves_raw_sample_and_neutral_release(self):
         self.mode = 'menu-touch'

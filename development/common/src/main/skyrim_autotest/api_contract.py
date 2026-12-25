@@ -351,11 +351,17 @@ def discover(session, timeout=3):
     plugins = False  # Legacy registry. A partial or incompatible pair must block loads.
     if any(k in game_api for k in plugin_fields):
         plugins = True if listing and all(_accepts_true(game_api.get(k, {})) for k in plugin_fields) else None
+    inspect = _properties(descriptor, 'inspect')
+    def file_read(root, encoding):
+        return (_choices(files.get('action'), 'read') and _choices(files.get('root'), root)
+                and _choices(files.get('encoding'), encoding) and files.get('path', {}).get('type') == 'string')
+
     features = {
+        'scriptFiles': file_read('data', 'base64'),
+        'refPose': _choices(inspect.get('kind'), 'refs') and inspect.get('formId', {}).get('type') == 'string',
         'game': game, 'port': port, 'gfxBatch': gfx_batch(descriptor),
         'savePlugins': plugins,
-        'saveFiles': listing and _choices(files.get('action'), 'read') and _choices(files.get('root'), 'mygames')
-                     and _choices(files.get('encoding'), 'text') and files.get('path', {}).get('type') == 'string'}
+        'saveFiles': listing and file_read('mygames', 'text')}
     if ((game, port) != (state.get('game'), state.get('port')) or
             any(v is True and not features.get(k) for k, v in state.get('devbenchFeatures', {}).items())):
         raise Blocked('DevBench endpoint changed or lost an admitted capability')
@@ -441,7 +447,6 @@ def validate_observer_descriptor(result):
 
 MOBILITY = {
     'ObjectReference': ('memberFunctions', {
-        'GetPositionX': [], 'GetPositionY': [], 'GetPositionZ': [], 'GetAngleZ': [],
         'GetItemCount': ['form'], 'PlaceAtMe': ['form', 'int', 'bool', 'bool'],
         'SetPosition': ['float', 'float', 'float'],
         'Is3DLoaded': [], 'SetMotionType': ['int', 'bool'],
@@ -459,7 +464,6 @@ MOBILITY = {
 }
 HAND = {
     'ObjectReference': ('memberFunctions', {
-        'GetPositionX': [], 'GetPositionY': [], 'GetPositionZ': [],
         'PlaceAtMe': ['form', 'int', 'bool', 'bool'],
         'MoveTo': ['objectreference', 'float', 'float', 'float', 'bool'],
         'Enable': ['bool'], 'Is3DLoaded': [], 'GetMass': [], 'Disable': ['bool'], 'Delete': [],
@@ -483,7 +487,13 @@ def validate_description(script, description, scope, methods):
     values = description.get(scope)
     if not isinstance(values, list):
         raise AssertionError('Live Papyrus function metadata unavailable: ' + script)
-    found = {str(value.get('name', '')).casefold(): value for value in values if isinstance(value, dict)}
+    found = {}
+    wanted = {key.casefold() for key in methods}
+    for value in values:
+        if isinstance(value, dict) and (key := str(value.get('name', '')).casefold()) in wanted:
+            if key in found:
+                raise AssertionError('Ambiguous live API method: ' + script + '.' + key)
+            found[key] = value
     checked = []
     for name, types in methods.items():
         value = found.get(name.casefold())
@@ -494,6 +504,8 @@ def validate_description(script, description, scope, methods):
             raise AssertionError('Live API parameter mismatch: ' + script + '.' + name)
         checked.append({'script': script, 'function': name, 'scope': scope,
                         'params': params, 'returnType': value.get('returnType'), 'native': value.get('native')})
+        if description.get('metadataSource') == 'devbench-files':
+            checked[-1].update(metadataSource='devbench-files', pexSha256=description['pexSha256'])
     return checked
 
 
@@ -524,9 +536,9 @@ def qualify(session, mobility=False, hand=False):
     for table, enabled in ((MOBILITY, mobility), (HAND, hand)):
         if enabled:
             for script, (scope, methods) in table.items():
-                if script not in required:
-                    required[script] = (scope, {})
-                required[script][1].update(methods)
+                required.setdefault(script, (scope, {}))[1].update(methods)
+    if required and not supports(session.state, 'refPose'):
+        required['ObjectReference'][1].update({'GetPosition' + axis: [] for axis in 'XYZ'})
     session.phase('qualify-live-papyrus-api', 90)
     checked = []
     for script, (scope, methods) in required.items():

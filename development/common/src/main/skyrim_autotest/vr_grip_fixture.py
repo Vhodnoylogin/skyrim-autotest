@@ -4,9 +4,8 @@ import math
 import time
 
 from . import actor_domain, hardware, native, vr_pickup
-from .api_contract import validate_description
 from .fixture_actors import PLAYER
-from .fixture_anchor import CELL, POSITION, TARGET, TARGET_POSITION, TRANSITION_RECIPE
+from .fixture_anchor import CELL, POSITION, TARGET, TARGET_POSITION, TRANSITION_RECIPE, marker_matches, resolve_marker
 from .interactive_bindings import BindingError, _native_call
 from .platform import Backend
 from .readiness_state import gameplay_ready
@@ -18,19 +17,6 @@ def _near(position, expected, tolerance):
     return (isinstance(position, list) and len(position) == 3
             and all(type(axis) in (int, float) and math.isfinite(axis) for axis in position)
             and math.dist(position, expected) <= tolerance)
-
-
-def _metadata(backend):
-    functions = [
-        ("Game", "globalFunctions", "GetFormFromFile", ["int", "string"], "form"),
-        ("ObjectReference", "memberFunctions", "MoveTo",
-         ["objectreference", "float", "float", "float", "bool"], "none"),
-    ]
-    for script, scope, function, parameters, returns in functions:
-        description = backend.call("papyrus", {"action": "describe", "script": script})
-        method, = validate_description(script, description, scope, {function: parameters})
-        if method["native"] is not True or str(method["returnType"]).casefold() != returns:
-            raise BindingError("VR grip marker requires native metadata for " + script + "." + function)
 
 
 class Transfer:
@@ -117,9 +103,7 @@ class Transfer:
         form = marker.get("identity", {})
         if (str(form.get("sourcePlugin", "")).casefold() != TARGET["plugin"].casefold()
                 or actor_domain.form(form.get("localFormId")) != "0x0002A1B9"
-                or marker.get("baseForm") != "0x0000003B" or marker.get("cellForm") != CELL
-                or not _near(marker.get("position"), TARGET_POSITION, .01)
-                or any(identity[key] != player[key] for key in ("sessionId", "loadGeneration"))):
+                or not marker_matches(identity, marker, player)):
             raise BindingError("VR grip marker native plugin, base, cell, position or epoch differs")
         return {"reference": target, **TARGET, "incarnation": identity, "position": marker["position"]}
 
@@ -128,10 +112,7 @@ class Transfer:
         if "nativeMarker" in transition or "cellRequest" in transition:
             raise BindingError("VR grip marker transfer was already attempted; never replay")
         source_cell = self._ready_source()
-        _metadata(self.backend)
-        target = actor_domain.form(self.backend.resolve(TARGET))
-        if int(target, 16) >> 24 >= 0xFE or int(target, 16) & 0xFFFFFF != int(TARGET["localId"], 16):
-            raise BindingError("VR grip marker did not resolve to a full-plugin reference")
+        target = resolve_marker(self.backend, transfer=True)
         player, _, _ = self._player(source_cell)
         marker = self._marker(target, player)
         self._ready_source()

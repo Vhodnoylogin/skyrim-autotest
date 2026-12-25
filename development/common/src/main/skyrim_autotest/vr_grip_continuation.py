@@ -8,7 +8,7 @@ from .session_guard import fence_devbench
 from . import hardware, native, vr_pickup
 from .fixture_anchor import CELL, TRANSITION_RECIPE
 from .platform import Backend
-from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block_gameplay, world_loaded
+from .readiness_state import menus_block_gameplay, world_loaded
 from .reference_state import form
 from .vr_grip_observation import BASE, PLAYER
 
@@ -86,23 +86,10 @@ def readiness(scene, menus):
     """Only a well-formed rollover may settle during the read-only window."""
     if not world_loaded(scene, 'QASmoke') or form(scene['cell'].get('formId')) != CELL_ID:
         raise ValueError('VR grip continuation lost the ready destination cell')
-    if gameplay_ready(scene, menus, 'QASmoke'):
+    if not menus_block_gameplay(menus):
         return 'ready'
-    if type(menus) is not dict or menus.get('messageBoxOpen') is not False:
-        raise ValueError('VR grip continuation encountered an unknown modal')
-    names = menus.get('openMenus')
-    if type(names) is not list or names.count(ROLLOVER) != 1:
-        raise ValueError('VR grip continuation encountered a different gameplay blocker')
-    without = {**menus, 'openMenus': [name for name in names if name != ROLLOVER]}
-    key = 'blockedBy' if menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT else 'menuStates'
-    rows = menus.get(key)
-    if (type(rows) is not list or any(type(row) is not dict for row in rows)
-            or sum(row.get('name') == ROLLOVER for row in rows) != 1
-            or key == 'blockedBy' and len(rows) != 1):
-        raise ValueError('VR grip rollover has no exact native blocker receipt')
-    without[key] = [row for row in rows if row.get('name') != ROLLOVER]
-    if menus_block_gameplay(without):
-        raise ValueError('VR grip continuation has another gameplay blocker')
+    if menus_block_gameplay(menus, allowed=ROLLOVER, required=True):
+        raise ValueError('VR grip continuation encountered an unknown modal or a different gameplay blocker')
     return 'rollover'
 
 

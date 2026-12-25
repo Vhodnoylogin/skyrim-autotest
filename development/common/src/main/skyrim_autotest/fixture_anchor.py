@@ -7,8 +7,7 @@ import time
 import uuid
 
 from . import actor_domain, native
-from .api_contract import validate_description
-from .fixture_actors import PLAYER, _pose
+from .fixture_actors import PLAYER, pose_methods, require_methods
 from .interactive_bindings import BindingError, _native_call, bounded_deadline
 from .owned_saves import Events, lifecycle
 from .platform import Backend
@@ -31,21 +30,26 @@ def validate_config(value):
     return value
 
 
-def _qualify(backend):
-    contracts = {
-        "Game": ("globalFunctions", {"GetFormFromFile": (["int", "string"], "form")}),
-        "ObjectReference": ("memberFunctions", {
-            "MoveTo": (["objectreference", "float", "float", "float", "bool"], "none"),
-            "SetAngle": (["float", "float", "float"], "none"),
-            **{name: ([], "float") for name in ("GetPositionX", "GetPositionY", "GetPositionZ", "GetAngleZ")},
-        }),
-    }
-    for script, (scope, methods) in contracts.items():
-        description = backend.call("papyrus", {"action": "describe", "script": script})
-        for function, (params, returns) in methods.items():
-            checked = validate_description(script, description, scope, {function: params})[0]
-            if checked["native"] is not True or str(checked["returnType"]).casefold() != returns:
-                raise BindingError("QA anchor native metadata differs for " + script + "." + function)
+def _qualify(backend, *, transfer=False):
+    require_methods(backend, "Game", {"GetFormFromFile": (["int", "string"], "form")}, "globalFunctions")
+    methods = {"MoveTo": (["objectreference", "float", "float", "float", "bool"], "none")}
+    if not transfer:
+        methods.update(SetAngle=(["float"] * 3, "none"), **pose_methods(backend))
+    require_methods(backend, "ObjectReference", methods)
+
+
+def resolve_marker(backend, *, transfer=False):
+    _qualify(backend, transfer=transfer)
+    target = actor_domain.form(backend.resolve(TARGET))
+    if int(target, 16) & 0xFFFFFF != int(TARGET["localId"], 16) or int(target, 16) >> 24 >= 0xFE:
+        raise BindingError("QA marker resolved to a foreign/dynamic reference")
+    return target
+
+
+def marker_matches(identity, row, player):
+    return (row.get("baseForm") == "0x0000003B" and row.get("cellForm") == CELL
+            and math.dist(actor_domain.vector(row.get("position")), TARGET_POSITION) <= .01
+            and all(identity[key] == player[key] for key in ("sessionId", "loadGeneration")))
 
 
 def transition_to_anchor(session, deadline, initial_read):
@@ -101,10 +105,7 @@ def transition_to_anchor(session, deadline, initial_read):
         return scene, menus
 
     scene, menus = source_ready()
-    _qualify(backend)
-    target = actor_domain.form(backend.resolve(TARGET))
-    if int(target, 16) & 0xFFFFFF != int(TARGET["localId"], 16) or int(target, 16) >> 24 >= 0xFE:
-        raise BindingError("QA transition marker resolved to a foreign/dynamic reference")
+    target = resolve_marker(backend, transfer=True)
     player_inc, player_row, _ = actor_domain.anchor(backend, PLAYER["reference"])
     target_inc, target_row, _ = actor_domain.anchor(backend, target)
 
@@ -114,12 +115,7 @@ def transition_to_anchor(session, deadline, initial_read):
                 or row.get("loaded3D") is not True or row.get("cellForm") != current_scene["cell"]["formId"]):
             raise BindingError("QA transition player incarnation/base/loaded source cell changed")
         incarnation, row = current_marker
-        position = row.get("position")
-        if (incarnation != target_inc or row.get("baseForm") != "0x0000003B" or row.get("cellForm") != CELL
-                or not isinstance(position, list) or len(position) != 3
-                or any(type(x) not in (int, float) or not math.isfinite(x) for x in position)
-                or math.dist(position, TARGET_POSITION) > .01
-                or any(incarnation[key] != player_inc[key] for key in ("sessionId", "loadGeneration"))):
+        if incarnation != target_inc or not marker_matches(incarnation, row, player_inc):
             raise BindingError("Actual Dragonborn QA transition marker identity/base/cell/position differs")
 
     identities((player_inc, player_row), (target_inc, target_row), scene)
@@ -206,24 +202,16 @@ def prepare_anchor(session, deadline):
         return scene, menus
 
     ready()
-    _qualify(backend)
-    target = actor_domain.form(backend.resolve(TARGET))
-    if int(target, 16) & 0xFFFFFF != int(TARGET["localId"], 16) or int(target, 16) >> 24 >= 0xFE:
-        raise BindingError("QA marker resolved to a foreign/dynamic reference")
+    target = resolve_marker(backend)
     player_inc, player_row, _ = actor_domain.anchor(backend, PLAYER["reference"])
     if player_row.get("baseForm") != PLAYER["base"] or player_row["loaded3D"] is not True or player_row.get("cellForm") != CELL:
         raise BindingError("Actual QA player reference/base/cell is unavailable")
     target_inc, target_row, _ = actor_domain.anchor(backend, target)
 
-    def marker_matches(incarnation, row):
-        position = row.get("position")
-        if (incarnation != target_inc or row.get("baseForm") != "0x0000003B" or row.get("cellForm") != CELL
-                or not isinstance(position, list) or len(position) != 3
-                or any(type(x) not in (int, float) or not math.isfinite(x) for x in position)
-                or math.dist(position, TARGET_POSITION) > .01
-                or any(incarnation[key] != player_inc[key] for key in ("sessionId", "loadGeneration"))):
+    def check_marker(incarnation, row):
+        if incarnation != target_inc or not marker_matches(incarnation, row, player_inc):
             raise BindingError("Actual Dragonborn QA marker identity/base/cell/position differs from the recipe")
-    marker_matches(target_inc, target_row)
+    check_marker(target_inc, target_row)
     entry = {"recipe": RECIPE, "status": "intent", "preparationId": uuid.uuid4().hex,
              "runId": run_id, "game": game, "worldGeneration": generation, "steps": {}, "samples": [],
              "target": {**TARGET, "reference": target, "incarnation": target_inc, "position": target_row["position"]},
@@ -238,7 +226,7 @@ def prepare_anchor(session, deadline):
         current, row, _ = actor_domain.anchor(backend, PLAYER["reference"])
         if current != player_inc or row["loaded3D"] is not True or row.get("baseForm") != PLAYER["base"] or row.get("cellForm") != CELL:
             raise BindingError("Player incarnation/base/cell changed during QA anchor preparation")
-        marker_matches(*actor_domain.anchor(backend, target)[:2])
+        check_marker(*actor_domain.anchor(backend, target)[:2])
         return scene, menus
 
     def invoke(function, values):
@@ -258,7 +246,7 @@ def prepare_anchor(session, deadline):
         settle_end = min(deadline, time.monotonic()+5)
         while True:
             guard()
-            position, heading = _pose(backend, PLAYER["reference"])
+            position, heading = actor_domain.pose(backend, PLAYER["reference"])
             sample = {"atMonotonic": time.monotonic(), "position": position, "headingDegrees": heading,
                       "positionErrorGameUnits": math.dist(position, POSITION),
                       "headingErrorDegrees": abs((heading-HEADING+180) % 360-180)}

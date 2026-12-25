@@ -1,4 +1,44 @@
-# DevBench VR type metadata compatibility candidate
+# DevBench type metadata compatibility
+
+## Skyrim SE with official 1.43.0
+
+A New Game test on 2026-12-25 failed twice at the same request, after
+`Game` metadata and before the first marker `MoveTo`. In
+`20261225-102958-833eb4` the connection closed during
+`papyrus describe ObjectReference` with process exit `0xC0000005`.
+The original run has no dump. The matching diagnostic reproduction
+`20261225-121119-be7a77` captured the second-chance exception on the owned
+Skyrim SE process. Its DevBench DLL SHA-256 is
+`c0cf1d78a43b8cf511d16de69bc1abd6e1c931b1925235d38f6987b84fc4a2ba`.
+
+The diagnostic stack reaches `ucrtbase!strlen+0x10` from DevBench return
+offsets `0x2586f1`, `0x166e3d` and `0x163c2f`. The parameter type in the
+description frame ends in `0x39`. The decoder at `devbench+0x2583f0` clears
+the bits of 11 for an object array. This produces a pointer ending in
+`0x30`. Clearing the array tag alone produces `0x38`. The class name field
+at the correct offset points to `MagicEffect`. The shifted field contains
+the exact invalid address read by `strlen`. The script declares
+`ObjectReference.CreateEnchantment` with a `MagicEffect[]` argument.
+The VM walk traverses this declaration even for a caller that only needs
+`MoveTo`. Heap alignment explains why the same request sometimes succeeds.
+The earlier incident is consistent with this stack. Its exact fault location
+cannot be established retrospectively.
+
+Autotest 0.4.0 uses the [PEX declaration path](configuration.md#devbench-143-inputs)
+for the affected stock scripts. The SE ObjectReference file produced the
+same 196 method signatures as a successful prior VM description when comparing
+name, scope, native flag, parameter types and return type case-insensitively.
+The two compiler-generated state helpers are excluded. In diagnostic run
+`20261225-122104-31dddc` both reads used the file path, the marker transfer
+and subsequent owned save/load completed, and Skyrim exited with code zero.
+The debugger helper was closed after the game had ended. No dump is distributed.
+
+This workaround leaves DevBench unchanged. It covers the identified stock
+classes in the tested SE and VR SKSE packages. Custom scripts with object
+arrays, direct requests from other clients and unrelated exit failures are
+outside this evidence. Do not use blind retries to diagnose these problems.
+
+## Historical DevBench VR type metadata compatibility candidate
 
 DevBench 1.25.0 crashed during `papyrus describe ObjectReference` in a minimal
 Realm New Game run on 2026-10-06. The collected crash stack passes through

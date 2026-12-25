@@ -14,8 +14,8 @@ import uuid
 
 from .session_guard import HTTPResponseError, ToolError
 from . import native
-from .actor_domain import bounded, form, returned_form
-from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready, menus_block_gameplay
+from .actor_domain import bounded, form, reference, returned_form, vector as _vector
+from .readiness_state import OFFICIAL_MENU_CONTRACT, menus_block_gameplay, world_loaded
 
 DOMAIN = 'se-gameplay'
 INVENTORY_EQUIPMENT_ACTIONS = frozenset(('inventory-equip-selected', 'inventory-unequip-selected'))
@@ -181,22 +181,15 @@ def _pap(b, script, function, params, result, args=(), target=None, *, nullable=
 
 def _menus(b, inventory=False):
     raw = b.call('menu', {'action': 'list', 'includeFlags': True})
-    if raw.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
-        if not inventory:
-            if menus_block_gameplay(raw):
-                raise ValueError('SE gameplay is blocked by an unexpected menu')
-            return raw, False
-        names, blockers = raw.get('openMenus'), raw.get('blockedBy', [])
-        if (not isinstance(names, list) or any(not isinstance(name, str) for name in names)
-                or len(names) != len(set(names)) or not isinstance(blockers, list)
-                or any(not isinstance(row, dict) or not isinstance(row.get('name'), str) for row in blockers)):
-            raise ValueError('Complete official menu identities unavailable')
-        opened = 'InventoryMenu' in names
-        filtered = copy.deepcopy(raw)
-        filtered['openMenus'] = [name for name in names if name != 'InventoryMenu']
-        filtered['blockedBy'] = [row for row in blockers if row['name'] != 'InventoryMenu']
-        if menus_block_gameplay(filtered):
-            raise ValueError('SE gameplay is blocked by an unexpected menu')
+    if not isinstance(raw, dict) or (raw.get('menuObservationContract') != OFFICIAL_MENU_CONTRACT
+                                     and not isinstance(raw.get('menuStates'), list)):
+        raise ValueError('Complete current native menu identities unavailable')
+    if menus_block_gameplay(raw, allowed='InventoryMenu' if inventory else None):
+        raise ValueError('SE gameplay is blocked by an unexpected menu')
+    opened = 'InventoryMenu' in raw['openMenus']
+    if opened and not inventory:
+        raise ValueError('SE gameplay is blocked by an unexpected menu')
+    if inventory and raw.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
         from .platform import read_inventory_menu
         observation = read_inventory_menu(b)
         observed = observation['menu']
@@ -208,25 +201,6 @@ def _menus(b, inventory=False):
             raise ValueError('Exact native Inventory pause, input gate or current open state unavailable')
         # Keep the UI-task evidence distinct; do not invent legacy menu flag rows.
         return dict(raw, inventoryObservation=observation), opened
-    names, states = raw.get('openMenus'), raw.get('menuStates')
-    if (not isinstance(names, list) or not isinstance(states, list)
-            or any(not isinstance(n, str) for n in names)
-            or any(not isinstance(r, dict) or not isinstance(r.get('name'), str) for r in states)
-            or len(names) != len(set(names)) or len(names) != len(states)
-            or set(names) != {r['name'] for r in states}):
-        raise ValueError('Complete current native menu identities unavailable')
-    opened = 'InventoryMenu' in raw.get('openMenus', [])
-    filtered = copy.deepcopy(raw)
-    filtered['openMenus'] = [name for name in raw.get('openMenus', []) if name != 'InventoryMenu']
-    filtered['menuStates'] = [row for row in raw.get('menuStates', []) if row.get('name') != 'InventoryMenu']
-    if menus_block_gameplay(filtered) or (opened and not inventory):
-        raise ValueError('SE gameplay is blocked by an unexpected menu')
-    # Validate the inventory menu's own native flag record as well.
-    if opened:
-        rows = [row for row in raw.get('menuStates', []) if row.get('name') == 'InventoryMenu']
-        keys = ('alwaysOpen', 'pausesGame', 'modal', 'usesCursor', 'usesMenuContext', 'freezeFramePause')
-        if len(rows) != 1 or rows[0].get('available') is not True or any(type(rows[0].get(k)) is not bool for k in keys):
-            raise ValueError('Actual inventory menu flag state unavailable')
     return raw, opened
 
 
@@ -234,14 +208,8 @@ def _ready(b, inventory=False):
     _guard(b)
     scene = b.call('inspect', {'kind': 'scene'})
     menus, opened = _menus(b, inventory)
-    filtered = copy.deepcopy(menus)
-    if inventory:
-        filtered['openMenus'] = [n for n in menus['openMenus'] if n != 'InventoryMenu']
-        if menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
-            filtered['blockedBy'] = [r for r in menus.get('blockedBy', []) if r['name'] != 'InventoryMenu']
-        else:
-            filtered['menuStates'] = [r for r in menus['menuStates'] if r['name'] != 'InventoryMenu']
-    if not gameplay_ready(scene, filtered): raise ValueError('Current owned gameplay world is not ready')
+    if not world_loaded(scene):
+        raise ValueError('Current owned gameplay world is not ready')
     if inventory and menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
         inventory_cell = menus['inventoryObservation']['menu'].get('worldCellFormId')
         if inventory_cell != form(scene['cell'].get('formId')):
@@ -249,18 +217,8 @@ def _ready(b, inventory=False):
     return scene, opened
 
 
-def _ref(b, reference):
-    raw = b.call('inspect', {'kind': 'refs', 'formId': reference})
-    rows = raw.get('refs')
-    if not isinstance(rows, list) or len(rows) != 1 or form(rows[0].get('formId')) != reference:
-        raise ValueError('Exact native reference readback unavailable')
-    return rows[0]
-
-
-def _vector(value):
-    if not isinstance(value, list) or len(value) != 3:
-        raise ValueError('Actual native position/rotation unavailable')
-    return [bounded(v, -1e7, 1e7) for v in value]
+def _ref(b, reference_id):
+    return reference(b.call, reference_id, strict=False)
 
 
 def _inventory(b):

@@ -1,5 +1,6 @@
 """Observed VRIK slot centres and bounded physical approaches; no subject routing."""
 import math
+from . import actor_domain
 from .platform_math import world_bounds_center,world_translation,fixture_offset,solve3,body_reach_envelope
 
 # VRIK's public14-slot skeleton binding, also used by BodyPouches Game::Body.
@@ -76,7 +77,8 @@ def exclusion(b, point):
 
 def plan_placement(b, specification):
     if specification!=PLACEMENT:raise ValueError('Unsupported generic fixture placement')
-    player=b.xyz('0x14');heading=math.radians(b.pap('ObjectReference','GetAngleZ',target='0x14'))
+    player, degrees = actor_domain.pose(b, '0x14')
+    heading = math.radians(degrees)
     for index in range(len(b.s.state.get('platformReferences',{})),16):
         offset=fixture_offset(index,heading);point=[a+c for a,c in zip(player,offset)]
         clear,evidence=exclusion(b,point)

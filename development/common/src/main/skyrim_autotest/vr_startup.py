@@ -164,6 +164,11 @@ class Admission:
         if proof.get('pendingDisconnect'):
             self.pending_observation = {'state': 'room-reconnect-pending', 'roomPid': room['pid']}
             return None
+        # Room Setup may briefly drop its first connection while loading.
+        # Settle before reserving the launch, never inside the final send fence.
+        if 'vrStartupAdmission' not in self.session.state and self.clock.time() - proof['connectedAt'] < .5:
+            self.pending_observation = {'state': 'room-settling', 'roomPid': room['pid']}
+            return None
         return {**proof, 'identities': identities}
 
     def wait(self):

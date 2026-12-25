@@ -7,31 +7,52 @@ Test your own mods in a disposable Skyrim SE or VR session. An external agent ca
 
 Player assistance is deferred. The Polygon launcher is a placeholder. Only the two modes above are available.
 
-Dashboard is a separate console program. Both editions share one FIFO launch queue under the current Windows account. Closing the viewer leaves the queue intact. Use `run --requester NAME` for an automatic ticket. External agents use the installed Skyrim Launch Queue START-HERE.md short-call protocol. Launch only on a fresh acquire with canLaunch:true. Never double-book an Autotest run.
+## Install with an agent
 
-## Install from Nexus
+1. Choose **Skyrim-Autotest-SE-0.4.0.zip** for Skyrim Special Edition or **Skyrim-Autotest-VR-0.4.0.zip** for Skyrim VR. Download the matching archive with **Mod Manager Download**. If multiple agents share this PC, configure the queue below before opening MO2. Handle the MO2 installation in one external queue turn.
+2. In MO2, open **Downloads**, double-click the archive, accept the `SKSE` data tree and enable the new mod in a dedicated test profile. Keep the two editions in their respective instances. When upgrading, wait for all tests to finish and replace the previous mod in full.
+3. Right-click the mod and choose **Open in Explorer**. Open `SKSE\SkyrimAutotest`. Give this absolute path and the test profile name to the agent. There is no ESP, MCM entry or background service.
+4. Close MO2, finish the installation ticket and leave Steam signed in. Run the edition's `Autotest.cmd` from that physical folder. The agent prepares the configuration and tests below. Installing the archive starts neither the game nor a microphone listener.
 
-1. Use **Mod Manager Download** for exactly one archive matching the game managed by this MO2 instance. In MO2, open Downloads, double-click the archive, install it as a new mod and enable it in a dedicated test profile. Install SE and VR in their respective instances. For updates, replace the previous mod in full after all runs finish.
-2. Right-click the installed mod and choose **Open in Explorer**. Open `SKSE\SkyrimAutotest`. Autotest and Dashboard run outside the game. No ESP or MCM entry is expected.
-3. Close the game and MO2 normally. Leave Steam signed in. Double-click `Autotest.cmd` to discover the selected test profile of a portable MO2 instance. For custom paths, run `.\Autotest.cmd connect --mo2 "D:\Your portable MO2" --profile "Test"`. Keep the printed configuration path. Existing settings are preserved. Use `--directory` with a new absolute folder to create another setup. Use `--runtime` to choose a separate location for runs and compiled dependencies.
-4. Ask the installing agent to set up one external Dashboard as described below. Installing the archive never starts Skyrim or opens the microphone.
+### One shared Skyrim Launch Queue
 
-### Installing agent — one shared Dashboard
+The installing agent sets this up once per Windows account, outside the games and all MO2 installations. Reuse `%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd`. If missing, obtain the separate **Skyrim-Launch-Queue-0.5.1.zip** and verify its SHA-256 against `launchQueue.sha256` in `dependencies.json`. Extract the complete ZIP to a temporary directory. From that directory, run `.\Install.cmd --quiet` and require exit code zero. Follow `INSTALL.md` for upgrades and external tickets.
 
-Use a single external tools folder for the entire stand, outside MO2, all profiles and the games. Install Skyrim-Dashboard once outside MO2 using Install.cmd from the standalone ZIP, or reuse the existing shared installation. Never copy the mod as a dashboard.
-Keep each original mod intact and run its own edition-specific `Autotest.cmd`.
+For an external test or an MO2 installation, read `%LOCALAPPDATA%\Skyrim Launch Queue\START-HERE.md`. Keep one private token for the operation. Request once, poll status and acquire. Only a fresh `acquired` reply with `canLaunch: true` grants the turn. Close the owned processes and restore the stand before `release --restored`. Check for `closed`. Cancel unused requests. A ticket grants access to the stand only for the authorized task.
 
-Start the external `Dashboard.cmd watch` once. A second viewer shows a snapshot and exits. Compare `database` from its `Dashboard.cmd list --json` with `Autotest.cmd dashboard list --json` in every installed edition. Require the same absolute path and `viewerOpen: true` while watching. Use the same Windows account, never a separate `--db` per edition, chat or profile. Resolve mismatches before any test. The queue works with the viewer closed.
+For an Autotest run, use `run --requester NAME`. It requests, acquires and releases the turn automatically. Never wrap it in a second ticket. No viewer is needed. Run this check from **each** installed `SKSE\SkyrimAutotest` folder under the same Windows account. Stop if the paths differ.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$q = Join-Path $env:LOCALAPPDATA 'Skyrim Launch Queue\Dashboard.cmd'
+$queue = & $q list --json | ConvertFrom-Json
+if ($LASTEXITCODE -or !$queue.database) { throw 'Queue unavailable' }
+$local = .\Autotest.cmd dashboard list --json | ConvertFrom-Json
+$expected = Join-Path $env:USERPROFILE '.skyrim-autotest\launch-board.sqlite3'
+if ($LASTEXITCODE -or $local.database -ne $expected -or $queue.database -ne $expected) {
+    throw 'Check the user account and queue installation'
+}
+```
 
 ### Requirements
 
-Windows x64, a working Steam game, matching SKSE/SKSEVR registered as **SKSE** in portable MO2, a compatible Address Library, MO2 API Bridge enabled, and one active matching DevBench provider (1.39.0 or later). The game and these dependencies are separate installs. The executor stages its test-specific DevBench configuration outside the original mod. A copied test profile protects the original profile. Use a dedicated test installation and keep backups.
+Use Windows x64, Steam, a matching SKSE or SKSEVR registered as **SKSE** in portable MO2, the matching Address Library, MO2 API Bridge and one active DevBench provider. The two archives include Autotest and its private Python runtime. Install the game and other prerequisites separately.
 
-With DevBench 1.43 the executor groups menu reads and verifies plugins before loading a test save when those interfaces are available. If `pluginCheck` reports missing or unknown, check the test profile and save first. Keep the pinned provider for advanced scenarios requiring its own observers. The optional VR `devbench-files` save mapping route still needs in-game validation.
+Use [DevBench 1.43.0 for Skyrim](https://github.com/alandtse/devbench/releases/tag/v1.43.0) (`devbench-v1.43.0.7z`). Verify the archive and DLL against `dependencies.json`. The minimum version is 1.39.0. Autotest discovers support for batched menu reads, reference poses, save plugin checks and the optional `devbench-files` mapping at runtime. If `pluginCheck` reports missing or unknown plugins, review the profile and save before launching again. Keep pinned providers for advanced scenarios that require them.
 
-VR uses SteamVR. For virtual controllers, run `.\Autotest.cmd --config $cfg build-driver` once with network access and the Visual Studio C++ desktop tools and Windows SDK. It obtains pinned upstream inputs and builds into the external runtime. First virtual setup also needs the pinned driver resource archive. For an installed headset, use `connect --hardware-driver NAME` with the actual installed driver. This route does not emulate the controllers. Choose it during setup. Advanced scenarios may also need World Observer, HIGGS, VRIK, a save fixture or other specific native providers. Read `dependencies.json` and check each scenario before running it.
+Install the matching SKSE **Scripts** folder as well as the loader. Keep the compiled `.pex` files enabled in the test profile. DevBench 1.43.0 can crash while listing functions with object arrays. For affected stock classes Autotest reads `Scripts/<Class>.pex` using DevBench `files.read` through the running game's Data view. If that read fails, check the winning script in MO2 and the provider's `data` and `base64` support. Do not retry with a direct `papyrus describe ObjectReference` request.
 
-For virtual VR, use a test profile with completed in-game calibration. When setting up a fresh profile, you can give `connect` a separate, previously calibrated virtual player's `SkyrimPrefs.ini` with `--calibration "C:\TestBench\virtual-player.ini"`. The setup pins the file. Only the disposable profile receives the calibration. Keep the file unchanged. Windows can remain on another application during virtual controller tests. Autotest never requests foreground activation.
+Start with a dedicated test profile and backups. The executor copies the profile and stages its DevBench configuration separately. Use different Bridge ports for SE and VR. This setup was tested with MO2 2.5.2 and Bridge 2.3.8. See `dependencies.json` for the build identities. An installed Bridge must expose the required guarded launch and VFS routes.
+
+VR requires SteamVR. For virtual controllers, after connecting run `.\Autotest.cmd --config $cfg build-driver` once with network access, Visual Studio C++ desktop tools and the Windows SDK. The builder obtains pinned inputs and writes to the external runtime. The first ordinary virtual run also fetches a pinned driver resource archive if absent. For an installed headset, pass `--hardware-driver NAME` when connecting with the actual installed driver. This route does not emulate controllers. Advanced scenarios may require World Observer, HIGGS, VRIK or a matching save fixture.
+
+For basic VR checks, leave experimental HIGGS builds disabled in the dedicated profile. The Synergy API test DLL with SHA-256 starting `ef0857f5ab58` produced repeated `0xC0000005` exits on a test stand after the quit request. A profile without it exited normally. This observation does not identify a faulting module.
+
+For virtual VR, use a test profile with completed in-game calibration. When setting up a fresh profile, you can give `connect` a separate, previously calibrated virtual player's `SkyrimPrefs.ini` with `--calibration "C:\TestBench\virtual-player.ini"`. The setup pins the file. Only the disposable profile receives the calibration. Keep the file unchanged. Windows can remain on another application during virtual controller tests. Autotest never requests foreground activation. This applies to the virtual file driver. Desktop keyboard input and real headsets have separate requirements.
+
+For a first VR test, start with a minimal profile. A development build of HIGGS (Synergy API Test, DLL SHA-256 beginning `ef0857f5ab58`) was associated with crashes during game exit on the test machine. The same test exited normally without it. If you see this combination, reproduce on a disposable profile and preserve the failed result. A crash during exit fails the run.
+
+Steam can keep the virtual driver loaded after VR closes. The agent must keep the queue reserved during recovery. With explicit owner permission a test configuration may set `allow_steam_client_restart` to `true` and `steam_exe` to the verified absolute path to `steam.exe`. Autotest will only request a graceful restart if the exact idle client retains the staged driver. Leave this disabled otherwise.
 
 The Windows embeddable CPython 3.14.11 distribution is included unchanged in `python`. No system Python, pip, cloud account or bundled AI model is required to run a script. See `LICENSE` for Skyrim Autotest and `python\LICENSE.txt` for Python, Microsoft redistributables and other component notices. Use the Microsoft runtime files on Windows only and retain their notices.
 
@@ -40,31 +61,47 @@ The Windows embeddable CPython 3.14.11 distribution is included unchanged in `py
 Replace the placeholders. Use an agent with access to the local files and command line.
 
 ```text
-Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md, run Autotest.cmd guide --json and read dependencies.json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Install or reuse one external Dashboard outside MO2 for all agents and editions. Compare the database paths in list --json and use run --requester NAME. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. Skip deferred voice dependencies unless I request their setup. If requested, use the pinned recipe to install and configure them yourself. Goal: <describe the test>.
+Use Skyrim Autotest at <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md and dependencies.json. Run Autotest.cmd guide --json. Install or reuse the single external Skyrim Launch Queue. Verify the same database from both launchers. Reserve external MO2 work separately. For Autotest use run --requester NAME with no extra ticket. Verify dependencies, connect and check the scenario. Managed runs preflight the profile inside the queue. Test only the requested goal, verify game evidence, exit, restoration and queue release. Report failures. Never replay uncertain actions. Skip speech setup unless explicitly requested. My goal is <describe the test>.
 ```
 
 ## First run in PowerShell
 
-From the installed folder, set `$cfg` to the path returned by `connect`. Replace the profile name. The example reads a loaded world. Test-specific scenarios need their own assertions.
+From the installed `SKSE\SkyrimAutotest` folder, run this once with a fresh external settings folder. Replace `Test` with the exact profile. Portable MO2 is detected from the installed path. Supply `--mo2 "D:\Your portable MO2"` for a custom mods directory. Keep the printed configuration path. Reuse it for later runs. To create a different setup, pass `--directory` with a new absolute directory. Use `--runtime` to choose an external folder for runs and dependencies.
 
 ```powershell
-$cfg = 'C:\TestBench\settings\config.json'
 $profile = 'Test'
-$scenario = Join-Path (Split-Path $cfg) 'smoke.json'
+$setup = .\Autotest.cmd connect --profile $profile | ConvertFrom-Json
+if ($LASTEXITCODE -or !$setup.configuration) { throw 'Connection failed' }
+$cfg = $setup.configuration
+$cfg
 $table = .\Autotest.cmd guide --json | ConvertFrom-Json
-$name = if ($table.edition -eq 'se') { 'se-world-smoke.json' } else { 'startup.json' }
-.\Autotest.cmd guide --json --example $name | Set-Content -Encoding utf8 $scenario
-.\Autotest.cmd --config $cfg config-check --scenario $scenario
-.\Autotest.cmd --config $cfg preflight --profile $profile
+if ($LASTEXITCODE -or $table.edition -ne $setup.edition) { throw 'Check edition' }
 ```
 
-Read both results. For a suitable fresh world on a matching profile, proceed only after successful checks. The VR startup example expects virtual controllers and QASmoke. With Realm of Lorkhan enabled, select `vr-realm-smoke.json` instead of `startup.json` before exporting. This starts a new game in RealmLorkhan and checks both tracked hands and the headset. Direct QASmoke startup crashed during rendering on one modded VR test profile. Use a scenario matching your initial cell and devices. Never use a personal save as a fixture.
+Prepare the VR driver if needed. Pick a scenario matching the enabled mods. For a VR profile with Realm of Lorkhan, change `startup.json` to `vr-realm-smoke.json` before exporting.
+
+```powershell
+$scenario = Join-Path (Split-Path $cfg) 'smoke.json'
+$name = if ($table.edition -eq 'se') { 'se-world-smoke.json' } else { 'startup.json' }
+if (Test-Path -LiteralPath $scenario) { throw 'Choose a fresh scenario filename' }
+$example = .\Autotest.cmd guide --json --example $name
+if ($LASTEXITCODE) { throw 'Scenario unavailable' }
+$example | Set-Content -LiteralPath $scenario -Encoding utf8
+.\Autotest.cmd --config $cfg config-check --scenario $scenario
+if ($LASTEXITCODE) { throw 'Invalid configuration or scenario' }
+```
+
+The managed `run` command obtains its turn and runs preflight before opening MO2. For a separate diagnostic on an idle stand use `.\Autotest.cmd --config $cfg preflight --profile $profile`. A `session_busy` response means another test or recovery holds the stand. Use the managed command below to join the queue once. Resolve any other preflight errors before proceeding.
+
+The VR startup example expects virtual controllers and QASmoke. The Realm example starts a new game in RealmLorkhan and checks both tracked hands and the headset. Direct QASmoke startup crashed during rendering on one modded VR test profile. Use a scenario matching your initial cell and devices. Never use a personal save as a fixture.
 
 ```powershell
 .\Autotest.cmd --config $cfg run --json --requester "My test" --profile $profile --scenario $scenario
 ```
 
-Wait for your turn. The final JSON reports `run`, `result` and `restored`. Inspect the run report and per-step evidence. If restoration fails, leave the notice open, review `status` and recover the owned run before starting another. Do not retry uncertain actions.
+Wait for exit. Require code zero, `result: passed`, `restored: true` and `launchNoticeClosed: true`. In the returned `run` directory check `report.md` and `result.json`, including the game exit and an empty `restoreErrors` list. Keep failed evidence. Never replay an uncertain action.
+
+If recovery is required, keep the ticket open. Use `.\Autotest.cmd --config $cfg status` and `.\Autotest.cmd --config $cfg recover` with the original runtime. Verify restoration before closing an interrupted managed notice. Only if the original notice remains in `recovery`, use `& $q close --id $notice.id --requester $notice.requester --restored` with `$notice` taken from that run's `result.json` field `launchNotice`. Verify the queue again. The recovery of a failed run does not turn it into a pass.
 
 ## Live agent
 

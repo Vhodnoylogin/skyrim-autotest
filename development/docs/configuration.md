@@ -63,6 +63,28 @@ Changing a selection and confirming it remain separate, single-attempt calls.
 An incomplete frame stops the action. Older registries retain their original
 individual reads. The listener is checked again after a game restart.
 
+When `inspect` advertises `refs` with a single `formId`, one native read
+provides position and rotation. The executor checks the exact form, count
+and finite vectors, then converts the Z rotation from radians to degrees.
+It selects the older Papyrus getters only before a read on a registry
+without this capability. A partial response never triggers a second route.
+
+The Skyrim SKSE scripts listed in `pex.ARRAY_CLASSES` declare object-array
+arguments or results. With `files.read`, `data` and `base64` available,
+`papyrus describe` for these classes reads the active `Scripts/<Class>.pex`
+through the same game listener. The executor checks the response root, path,
+size, Skyrim 3.2 format, class identity and declaration boundaries. It exposes
+the default-state signatures and records `metadataSource: devbench-files` and
+`pexSha256`. The script's spelling, parameter names and declaration order can
+differ from runtime display names. Match by function, scope and parameter types.
+The read proves the file declaration. Native dispatch and typed callback
+checks still apply, followed by a separate observation of the effect.
+
+On 1.43.0, missing files support blocks these requests. A failed read or
+decode never falls back to the affected VM walk. Keep the complete loose
+SKSE scripts installed. See [the SE crash analysis](devbench-compatibility.md)
+for the trigger, diagnostics and limits of the workaround.
+
 For a host advertising both save plugin options, Autotest requests
 `game.list(filter=<stem>,limit=2,checkPlugins=true)` before each pinned
 or attempt-owned load. It expects the default folder, one exact match and
@@ -197,8 +219,10 @@ intents are not replayed after an interruption. After verified file restoration,
 the executor reopens the matching client with `-silent` and records its new
 identity; this proves presence, not application readiness or ownership. The
 process/registry inventory is sampled, not an atomic exclusion of later manual
-launches. Disabled by default; the exact opt-in configuration requires live
-qualification. Missing Steam registry observations fail conservatively.
+launches. The option defaults to off. Tests with the virtual driver on SteamVR
+confirmed a graceful shutdown, original driver hash and client reopening
+when Steam retained the module. Missing Steam registry observations block
+this operation. Obtain explicit permission before enabling it.
 
 A Steam process-list row may disappear before its executable identity is read
 during graceful exit. The executor resamples the complete client inventory up to

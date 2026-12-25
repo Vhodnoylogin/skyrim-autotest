@@ -291,11 +291,12 @@ and `run` both validate the declared startup source. Semantic owned-save
 actions and observations require `allow_owned_save_load:true` in the operator
 configuration. This common path still
 needs live qualification; API responsiveness alone cannot establish readiness.
-Before mobility mutations the executor reads live `papyrus describe` metadata
-and verifies required member/global signatures, including atomic
-`ObjectReference.SetPosition(float,float,float)`. Missing/wrong class, scope or
-parameter types fail before fixture/control actions. The metadata and result
-remain in raw evidence; installed PSC source alone does not qualify the loaded VM.
+Before mobility mutations the executor verifies the required member and global
+signatures including `ObjectReference.SetPosition(float,float,float)`.
+For stock classes with object arrays the [DevBench files route](configuration.md#devbench-143-inputs)
+reads PEX declarations through the owned game's Data view. Other providers
+can supply VM descriptions. Missing or inconsistent required signatures stop
+the action. An installed PSC source is insufficient.
 The built-in physical mobility and hand probes also qualify a neutral frame
 against the owned VR server before scenario actions. Driver acknowledgements
 and neutral release receipts are retained separately from control effects.

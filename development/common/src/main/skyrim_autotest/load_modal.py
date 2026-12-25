@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import copy
 
+from .startup_ui import matches_ui
+
 CREATIONS_LOAD_KEY = 'sLoadVanillaSaveWithMods'
 KEYS = ('sConfirmLoad', 'sLoadWhilePlaying', 'sLoadFromMainMenu', CREATIONS_LOAD_KEY,
         'sYes', 'sNo', 'sOK', 'sCancel')
@@ -61,18 +63,20 @@ def _recognized(descriptor, settings):
             or any(not isinstance(button, str) for button in descriptor['buttons'])
             or type(descriptor.get('cancelIndex')) is not int):
         raise ValueError('Actual native load confirmation descriptor is unavailable; rawDescriptor=' + repr(descriptor))
-    if descriptor['bodyText'] == settings[CREATIONS_LOAD_KEY]:
-        if (descriptor['buttons'] == [settings['sYes'], settings['sNo']]
-                and descriptor['cancelIndex'] == -1):
-            return {'kind': 'creations-achievements', 'bodySetting': CREATIONS_LOAD_KEY}
-        raise ValueError('Creations load confirmation buttons/cancel semantics differ; rawDescriptor=' + repr(descriptor))
-    matching_keys = [key for key in LOAD_KEYS if descriptor['bodyText'] == settings[key]]
-    if not matching_keys:
-        raise ValueError('Unknown blocking modal during owned load; rawDescriptor=' + repr(descriptor))
-    if ((descriptor['buttons'] == [settings['sYes'], settings['sNo']] and descriptor['cancelIndex'] == 1)
-            or (descriptor['buttons'] == [settings['sOK'], settings['sCancel']] and descriptor['cancelIndex'] == -1)):
-        return {'kind': 'discard-progress', 'bodySetting': matching_keys[0]}
-    raise ValueError('Load confirmation buttons/cancel semantics differ; rawDescriptor=' + repr(descriptor))
+    # Compare the entire localized message in one encoding. Never match a
+    # translated substring, mixed encodings or the affirmative button alone.
+    shown = (descriptor['bodyText'], *descriptor['buttons'])
+    for key in (CREATIONS_LOAD_KEY, *LOAD_KEYS):
+        body = settings[key]
+        if not matches_ui(shown[:1], (body,)):
+            continue
+        creations = key == CREATIONS_LOAD_KEY
+        pairs = [('sYes', 'sNo', -1)] if creations else [('sYes', 'sNo', 1), ('sOK', 'sCancel', -1)]
+        if any(descriptor['cancelIndex'] == cancel and matches_ui(shown, (body, settings[yes], settings[no]))
+               for yes, no, cancel in pairs):
+            return {'kind': 'creations-achievements' if creations else 'discard-progress', 'bodySetting': key}
+        raise ValueError('Load confirmation buttons/cancel semantics differ; rawDescriptor=' + repr(descriptor))
+    raise ValueError('Unknown blocking modal during owned load; rawDescriptor=' + repr(descriptor))
 
 
 def handle(backend, transition, settings):

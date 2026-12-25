@@ -21,11 +21,12 @@ PYTHON_SHA256 = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec596
 LAUNCHERS = {'Autotest': ('', 'connect'),
              'Polygon': ('polygon ', 'polygon')}
 RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, 'docs/nexus.md'}
-# These entry points belong exclusively to the deferred player-assistance mode.
+# The two automated modes need neither player assistance nor standalone developer utilities.
 # The full portable, wheel and selectable developer components keep their sources.
-DEFERRED = {f'skyrim_autotest/{name}.py' for name in (
+NEXUS_EXCLUDED = {f'skyrim_autotest/{name}.py' for name in (
     'voice_audio', 'voice_listener', 'voice_operator', 'microphone_probe', 'asr_bridge',
-    'owner_speech', 'owner_text', 'owner_attach', 'owner_reply_artifact', 'owner_capture_archive')}
+    'owner_speech', 'owner_text', 'owner_attach', 'owner_reply_artifact', 'owner_capture_archive',
+    'manual_scene', 'morph_qualification', 'platform_mapping', 'dashboard_reset')}
 
 
 def support(embedded):
@@ -46,7 +47,7 @@ def package(directory, edition, entries, output):
     if RUNTIME - files.keys():
         raise ValueError('Missing runtime files: ' + ', '.join(sorted(RUNTIME - files.keys())))
     payload = {name: path.read_bytes() for name, path in files.items()
-               if name in RUNTIME or name.startswith('skyrim_autotest/') and name not in DEFERRED}
+               if name in RUNTIME or name.startswith('skyrim_autotest/') and name not in NEXUS_EXCLUDED}
     if any(name.lower().endswith(('.bin', '.gguf', '.onnx', '.safetensors', '.pt', '.pth')) for name in payload):
         raise ValueError('Models belong outside the Nexus archives')
     if edition == 'se':
@@ -112,7 +113,7 @@ def build(distribution, manifest_sha256, embedded, output, *, dashboard=False):
         (staged / 'SHA256SUMS.txt').write_bytes(''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode())
         staged.rename(output)
     installed = components._catalogue({name: pin for name, pin in manifest['components']['common']['files'].items()
-                                       if name not in DEFERRED})
+                                       if name not in NEXUS_EXCLUDED})
     return {'version': VERSION, 'python': PYTHON, 'pythonSha256': PYTHON_SHA256,
             'runtimeSourceSha256': components.digest(installed),
             'executorSourceSha256': manifest['executorSourceSha256'], 'componentManifestSha256': pin,

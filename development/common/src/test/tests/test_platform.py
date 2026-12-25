@@ -650,7 +650,7 @@ class NativeStackTests(unittest.TestCase):
 
     def test_requested5_cannot_substitute_for_native_count1(self):
         session,backend,calls=self.stack(native_count=1);req=self.request();req['quantityItems']=5
-        with self.assertRaisesRegex(ValueError,'quantity is not5'):backend.mutate(req)
+        with self.assertRaisesRegex(ValueError,'quantity is not 5'):backend.mutate(req)
         self.assertEqual(sum(c[0]=='DropObject' for c in calls),1)
         self.assertFalse(any(c[0]=='MoveTo' for c in calls))
 
@@ -666,4 +666,6 @@ class NativeStackTests(unittest.TestCase):
         backend.call=lambda *a:{'refs':[{'formId':'0xFF001234','quantityItems':5}]}
         self.assertEqual(backend.held({'hand':'right'})['hand']['quantity']['items'],5)
         backend.call=lambda *a:{'refs':[{'formId':'0xFF009999','quantityItems':5}]}
+        with self.assertRaisesRegex(ValueError,'Exact native reference'):backend.held({'hand':'right'})
+        backend.call=lambda *a:{'refs':[{'formId':'0xFF001234','quantityItems':True}]}
         with self.assertRaisesRegex(ValueError,'quantity unavailable'):backend.held({'hand':'right'})

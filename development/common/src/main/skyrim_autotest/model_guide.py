@@ -11,11 +11,13 @@ CONTRACT = 'skyrim-autotest-guide/1'
 _COMMON_EXAMPLE = 'test-extension-load-order.scenario.json'
 
 
-def _examples(edition):
+def _examples(edition, only=None):
     resources = files('skyrim_autotest').joinpath('examples').iterdir()
     examples = {}
     for entry in sorted(resources, key=lambda resource: resource.name):
         name = entry.name
+        if only is not None and name != only:
+            continue
         if not entry.is_file() or not name.endswith('.json'):
             continue
         if name != _COMMON_EXAMPLE and name.startswith('se-') != (edition == 'se'):
@@ -31,7 +33,7 @@ def _examples(edition):
 
 
 def example(edition, name):
-    scenario = _examples(edition).get(name)
+    scenario = _examples(edition, name).get(name)
     if scenario is None:
         raise ValueError('No source-valid bundled scenario with that name for ' + edition)
     return scenario
@@ -60,8 +62,10 @@ def catalogue(edition, components, commands):
         'agentSetup': {'manifest': 'dependencies.json',
                        'dashboard': {'scope': 'single external installation for SE, VR and all profiles',
                                      'database': str(DEFAULT_DB.resolve()), 'singleton': True,
+                                     'launcher': r'%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd',
                                      'verify': 'Dashboard.cmd list --json', 'viewer': 'Dashboard.cmd watch',
-                                     'run': 'Use --requester NAME without a separate hold or --db'},
+                                     'viewerRequired': False,
+                                     'run': 'Use --requester NAME. Never request a second ticket or pass --db.'},
                        'speechRecipe': 'assisted-voice-asr',
                        'speechRequired': False, 'speechSetup': 'only upon explicit request'},
         'platform': platform,

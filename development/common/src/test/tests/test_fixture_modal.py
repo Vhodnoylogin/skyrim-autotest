@@ -109,6 +109,19 @@ class FixtureModalTests(unittest.TestCase):
         self.assertFalse(matches_ui(native, (*displayed[:2], 'Other')))
         self.assertFalse(matches_ui(native, (None, *displayed[1:])))
 
+    def test_se_load_requires_exact_gmst_body_buttons_and_cancel_index_in_one_encoding(self):
+        from skyrim_autotest import load_modal
+        native = ('В данный момент активированы творения.', 'Да', 'Нет')
+        settings = {key: key for key in load_modal.KEYS}
+        settings[load_modal.CREATIONS_LOAD_KEY], settings['sYes'], settings['sNo'] = (
+            field.encode('utf8').decode('cp1251') for field in native)
+        dialog = dict(messageBoxOpen=True, bodyText=native[0], buttons=list(native[1:]), cancelIndex=-1)
+        self.assertEqual(load_modal._recognized(dialog, settings)['kind'], 'creations-achievements')
+        for change in [dict(bodyText=native[0]+'?'), dict(buttons=[settings['sYes'], native[2]]),
+                       dict(buttons=list(reversed(native[1:]))), dict(cancelIndex=1), dict(messageBoxOpen=False)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                load_modal._recognized(dict(dialog, **change), settings)
+
     def test_delayed_visible_text_is_read_only_until_matching_native_identity(self):
         class Delayed(FakeSession):
             reads=0

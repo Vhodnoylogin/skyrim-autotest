@@ -162,10 +162,6 @@ def _metadata(backend, entry):
 def validate_metadata(entry, description):
     """Validate one binding against a fresh provider description."""
     scope = "memberFunctions" if entry["scope"] == "member" else "globalFunctions"
-    rows = description.get(scope) if isinstance(description, dict) else None
-    matches = [row for row in rows if isinstance(row, dict) and str(row.get("name", "")).casefold() == entry["function"].casefold()] if isinstance(rows, list) else []
-    if len(matches) != 1:
-        raise BindingError("Unique declared native function metadata is unavailable")
     try:
         checked = validate_description(entry["script"], description, scope, {entry["function"]: entry["params"]})[0]
     except (AssertionError, TypeError, AttributeError) as exc:

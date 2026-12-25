@@ -174,8 +174,8 @@ def configure(value, base=None):
             raise ConfigurationError('Explicit copied-profile mod composition requires a cold-owned SE profile')
         result['copied_profile_mods'] = _validated(validate_copied_profile, result['copied_profile_mods'], label='Invalid copied-profile mod composition: ', errors=_POLICY_ERRORS)
     if 'crash_capture' in result:
-        if selected['edition'] != 'se':
-            raise ConfigurationError('Crash capture currently requires the SE target')
+        if 'game_edition' not in value:
+            raise ConfigurationError('Crash capture requires an explicit game edition')
         from .crash_capture import validate_config as validate_crash_capture
         result['crash_capture'] = _validated(validate_crash_capture, result['crash_capture'], label='Invalid crash capture policy: ', errors=_POLICY_ERRORS)
     if 'native_session' in result:

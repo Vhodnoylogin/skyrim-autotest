@@ -13,13 +13,14 @@ class ApiContractTests(unittest.TestCase):
 
         registry = {'tools': [
             tool('gfx', op=['get', 'batch'], menu='string', path='string', ops='array'),
-            tool('files', action=['read'], root=['mygames'], encoding=['text'], path='string'),
+            tool('files', action=['read'], root=['mygames', 'data'], encoding=['text','base64'], path='string'),
             tool('game', action=['list', 'load'], name='string', filter='string', limit='integer',
-                 checkPlugins='boolean', requirePlugins='boolean')]}
+                 checkPlugins='boolean', requirePlugins='boolean'),
+            tool('inspect', kind=['scene', 'refs'], formId='string')]}
         s = SimpleNamespace(state={'port': 99, 'game': {'pid': 2, 'birth': 7}})
         with patch('skyrim_autotest.runner.request', return_value=registry):
             api_contract.discover(s)
-            for feature in ('gfxBatch', 'savePlugins', 'saveFiles'):
+            for feature in ('gfxBatch', 'savePlugins', 'saveFiles', 'refPose', 'scriptFiles'):
                 self.assertTrue(api_contract.supports(s.state, feature))
             s.state['game']['birth'] += 1
             with self.assertRaises(api_contract.Blocked):
@@ -48,6 +49,13 @@ class ApiContractTests(unittest.TestCase):
             s.state['port'] = 3
             with self.assertRaises(api_contract.Blocked):
                 api_contract.supports(s.state, 'gfxBatch')
+
+    def test_ambiguous_native_method_is_not_a_unique_binding(self):
+        row = {'name': 'MoveTo', 'params': []}
+        with self.assertRaisesRegex(AssertionError, 'Ambiguous'):
+            api_contract.validate_description('ObjectReference', {
+                'name': 'ObjectReference', 'memberFunctions': [row, dict(row, name='moveto')]},
+                'memberFunctions', {'MoveTo': []})
 
     def test_devbench_release_gate_uses_owned_inspect_state_and_precedes_menu_checks(self):
         from unittest.mock import Mock, patch
@@ -179,3 +187,81 @@ class ApiContractTests(unittest.TestCase):
         with self.assertRaises(AssertionError):api_contract.qualify(session,mobility=True)
         self.assertTrue(all(name=='papyrus' and args['action']=='describe' for name,args in session.calls))
         self.assertNotIn('livePapyrusApi',session.state)
+
+
+class ScriptMetadataTests(unittest.TestCase):
+    @staticmethod
+    def script():
+        # One member with an object-array parameter. No game files or player data.
+        from struct import pack
+        words = (b'', b'ObjectReference', b'Form', b'Example', b'None', b'items', b'MagicEffect[]')
+        table = pack('>H', len(words)) + b''.join(pack('>H', len(w)) + w for w in words)
+        header = bytes.fromhex('fa57c0de03020001') + bytes(14) + table + bytes(3)
+        body = pack('>HHIHHHHH', 2, 0, 0, 0, 0, 0, 1, 0) + pack('>H', 1)
+        body += pack('>HHHIBHHHHH', 3, 4, 0, 0, 2, 1, 5, 6, 0, 0)
+        return header + pack('>HHI', 1, 1, 4 + len(body)) + body
+
+    @staticmethod
+    def reply(data):
+        import base64
+        return dict(root='data', path='Scripts/ObjectReference.pex', bytes=len(data),
+                    encoding='base64', content=base64.b64encode(data).decode())
+
+    def test_live_files_route_preserves_signature_and_never_walks_the_vm(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch, Mock
+        from skyrim_autotest import runner
+        from hashlib import sha256
+        game = {'pid': 7}
+        state = dict(game=game, port=41, devbenchVersion='1.43.0',
+                     devbenchFeatures=dict(game=game, port=41, scriptFiles=True))
+        session = SimpleNamespace(state=state, heartbeat_failed=SimpleNamespace(is_set=lambda: False), log=Mock())
+        data = self.script()
+        for payload in (data, data[:-1]):
+            with patch.object(runner.native, 'alive', return_value=True), patch.object(
+                    runner, 'request', side_effect=[game, self.reply(payload)]) as send:
+                def describe():
+                    return runner.Session.tool(session, 'papyrus', dict(action='describe', script='oBjEcTrEfErEnCe'))
+                if payload == data:
+                    result = describe()
+                    row, = api_contract.validate_description('ObjectReference', result, 'memberFunctions',
+                                                              {'Example': ['magiceffect[]']})
+                    self.assertIs(row['native'], True)
+                    self.assertEqual(row['pexSha256'], sha256(data).hexdigest())
+                    self.assertEqual(row['metadataSource'], 'devbench-files')
+                    self.assertNotIn(self.reply(data)['content'], str(session.log.mock_calls))
+                else:
+                    with self.assertRaises(api_contract.Blocked):
+                        describe()
+                self.assertEqual([c.args[1] for c in send.call_args_list], ['api/health', 'api/tool/files'])
+                self.assertEqual(send.call_args.args[2], dict(root='data', action='read',
+                    path='Scripts/ObjectReference.pex', encoding='base64'))
+
+    def test_wrong_object_bytes_location_and_encoding_fail_closed(self):
+        from skyrim_autotest import pex
+        data = self.script()
+        reply = self.reply(data)
+        for payload in (data[:8], data + b'x', data.replace(b'ObjectReference', b'Wrong_Reference'),
+                        data[:-2] + b'\0\1',
+                        bytes(8) + data[8:]):
+            with self.assertRaises(api_contract.Blocked):
+                pex.describe('ObjectReference', lambda _: self.reply(payload))
+        for extra in (dict(path='../ObjectReference.pex'), dict(root='mygames'), dict(encoding='text'),
+                      dict(bytes=True), dict(bytes=len(data)+10), dict(content='?'*len(reply['content'])), dict(error='busy')):
+            with self.assertRaises(api_contract.Blocked):
+                pex.describe('ObjectReference', lambda _: {**reply, **extra})
+
+    def test_never_fall_back_to_unsafe_description_after_missing_or_stale_capability(self):
+        from skyrim_autotest import pex
+        args = dict(action='describe', script='Utility')
+        state = dict(devbenchVersion='1.43.0')
+        with self.assertRaises(api_contract.Blocked):
+            pex.routed_script(state, args)
+        with self.assertRaises(api_contract.Blocked):
+            pex.routed_script(state, dict(args, script='ObjectReference\0extra'))
+        self.assertIsNone(pex.routed_script(state, dict(args, script='UI')))
+        self.assertIsNone(pex.routed_script(state, dict(args, action='call')))
+        self.assertIsNone(pex.routed_script(dict(devbenchVersion='1.39.0'), args))
+        state['devbenchFeatures'] = dict(game={'pid':1}, scriptFiles=True)
+        with self.assertRaises(api_contract.Blocked):
+            pex.routed_script(state, args)

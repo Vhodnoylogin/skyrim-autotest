@@ -23,7 +23,7 @@ import uuid
 import zipfile
 
 from .config import P, configure as configure_paths
-from . import native
+from . import native, pex
 from .dashboard import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
 from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_reference_world,
                             devbench_endpoint, fence_devbench)
@@ -828,7 +828,11 @@ class Session:
             request_timeout = bounded_timeout(timeout)
             capture_start = start_capture_interval() if measure_capture else None
             try:
-                result = request(port, f'api/tool/{name}', args, timeout=request_timeout)
+                if name == 'papyrus' and (script := pex.routed_script(self.state, args)):
+                    diagnostics['metadataTransport'] = 'files.read'
+                    result = pex.describe(script, lambda query: request(port, 'api/tool/files', query, timeout=request_timeout))
+                else:
+                    result = request(port, f'api/tool/{name}', args, timeout=request_timeout)
             finally:
                 if measure_capture:
                     diagnostics['captureOperationInterval'] = finish_capture_interval(capture_start)

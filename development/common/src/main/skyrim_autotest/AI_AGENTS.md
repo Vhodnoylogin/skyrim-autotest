@@ -7,11 +7,21 @@ Use one Skyrim Launch Queue installation per Windows user. See
 Run the edition-specific Autotest.cmd from its mod folder. Compare the absolute
 database from the external Dashboard.cmd list --json with Autotest.cmd dashboard
 list --json from each installation. Require the same Windows account and queue.
-Never set --db per chat, profile or edition. Dashboard.cmd watch is a singleton.
+Never set --db per chat, profile or edition. The optional watch viewer can stay closed.
 Use run --requester NAME for an automatic turn. External tests without Autotest
 must persist a private token, request once, poll status and acquire, and launch
 only on a fresh canLaunch:true. After cleanup use release --restored and check
-closed. Cancel unclaimed tickets. Never reserve around Autotest run. Player assistance is deferred.
+closed. Cancel unclaimed tickets. Never reserve around Autotest run.
+Use a queue ticket for MO2 installation and configuration sessions too.
+Managed runs preflight after acquiring the stand. If a standalone preflight
+reports session_busy, queue the managed run once and let it check the stand.
+Keep the SKSE script files enabled. For stock object-array signatures use
+Autotest and the winning PEX via DevBench files.read. Never retry a failed
+read through direct VM enumeration on DevBench 1.43.0.
+A managed run must report restored:true and launchNoticeClosed:true.
+Read result.json for restoreErrors and gameTermination. Never accept a
+nonzero process exit, even if all scenario checks succeeded.
+Player assistance is deferred.
 Polygon and connect --mode assist return deferred. Do not start a listener.
 Both active modes need no speech model. Read dependencies.json next to
 Autotest.cmd (development/tools/build/dependencies.json in a checkout).
@@ -54,7 +64,7 @@ agent-kit/PROMPT.txt. Select the target explicitly (`init --edition se|vr`), kee
 independent configurations and never install VR runtime resources for SE. Use
 review-plan to critique relevant behavior and weighted planned coverage; technical
 startup assertions and unavailable checks do not count as exercised mod behavior.
-New sessions require DevBench 1.39.0 or later, the exact target DLL and the
+Prefer DevBench 1.43.0. New sessions require 1.39.0 or later, the exact target DLL and the
 capabilities declared by the scenario. MO2 API Bridge must advertise guarded
 launch targets and retained operation evidence. New target/provider combinations
 need their own native qualification.
@@ -71,8 +81,9 @@ installation must remain within the owner's requested scope.
    criteria. Put every mutable input/output file in `extra_files`, and stage an
    optional observation plugin through `staged_plugins` with SHA-256. Keep saves,
    tokens, binaries, backups and generated artifacts outside Git.
-3. Run `config-check`, build the external pinned driver if missing/stale, then
-   `preflight --profile <name>`. An idle MO2 restart is explicit. Never take over
+3. Run `config-check` and build the pinned driver if missing or stale.
+   Use `preflight --profile <name>` for a separate idle-stand diagnostic.
+   An idle MO2 restart is explicit. Never take over
    a user's running game/SteamVR or force-close unrelated processes.
    A foreign game appearing during shutdown also blocks closing shared SteamVR;
    retain the refusal and use the original recovery path after it safely ends.

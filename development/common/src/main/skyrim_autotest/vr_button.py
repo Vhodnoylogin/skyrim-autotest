@@ -43,22 +43,7 @@ def require_backend(edition, driver, input_backend):
 def _ready(scene, menus, expected):
     if not world_loaded(scene):
         raise ValueError('Vive button input requires a loaded gameplay world')
-    if expected is not None:
-        names = menus.get('openMenus') if isinstance(menus, dict) else None
-        if (not isinstance(names, list) or names.count(expected) != 1
-                or any(not isinstance(name, str) for name in names)):
-            raise ValueError('Requested Vive button menu is not the exact open menu')
-        key = 'blockedBy' if menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT else 'menuStates'
-        rows = menus.get(key)
-        if (not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)
-                or sum(row.get('name') == expected for row in rows) != 1):
-            raise ValueError('Requested Vive button menu has no exact native observation')
-        if key == 'menuStates' and any(row.get('available') is not True
-                                      for row in rows if row.get('name') == expected):
-            raise ValueError('Requested Vive button menu is unavailable')
-        menus = {**menus, 'openMenus': [name for name in names if name != expected],
-                 key: [row for row in rows if row.get('name') != expected]}
-    if menus_block_gameplay(menus):
+    if menus_block_gameplay(menus, allowed=expected, required=expected is not None):
         raise ValueError('Vive button input is blocked by a different or unknown menu')
 
 
@@ -105,17 +90,19 @@ def _sample(backend, origin, identities=None):
     return frame, devices
 
 
-def _button_matches(frame, command, hand):
+def _button_matches(frame, command, hand, *, transition=False):
     if vr_pickup.input_matches(frame, command, hand):
         return True
-    # OpenVR can mirror Application Menu or Grip as touch on the same button.
-    # Keep the raw observation and require exact neutral on release.
+    # SteamVR may mirror a digital press as touch on that button. A trigger
+    # can also report its full axis and touch before the click bit arrives.
     controls = command[hand]['controller']
     mask = controls['pressed']
-    if mask not in (1 << BUTTON_BITS['application-menu'], 1 << BUTTON_BITS['grip']) or controls['touched'] != 0:
+    if not mask or controls['touched']:
         return False
-    mirrored = copy.deepcopy(command)
-    mirrored[hand]['controller']['touched'] = mask
+    observed = frame[hand]['controller']
+    if transition and mask == 1 << BUTTON_BITS['trigger'] and observed.get('pressed') == 0:
+        controls = dict(controls, pressed=0)
+    mirrored = {**command, hand: {'controller': dict(controls, touched=mask)}}
     return vr_pickup.input_matches(frame, mirrored, hand)
 
 
@@ -127,7 +114,7 @@ def _edge(backend, expected, previous, allowed, hand, origin, identities):
         if (_button_matches(frame, expected, hand)
                 and frame[hand]['controller']['packetNumber'] != previous_packet):
             return frame
-        if not any(_button_matches(frame, control, hand) for control in (allowed, expected)):
+        if not any(_button_matches(frame, control, hand, transition=True) for control in (allowed, expected)):
             raise ValueError('Unexpected OpenVR controls during the Vive button input')
         backend.pause(min(.025, backend.remaining()))
 

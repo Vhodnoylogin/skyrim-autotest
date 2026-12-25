@@ -59,14 +59,16 @@ builder's verified record. Keep the build output JSON with the two ZIP hashes.
 Add `--dashboard` in a separate invocation with a fresh output directory
 to produce the standalone SE + VR installation. Extract it once, outside
 all MO2 installations. Follow [the shared queue instructions](launch-dashboard.md).
-The Nexus and standalone packages omit the deferred speech and player-chat
-entry points. `runtimeSourceSha256` identifies the delivered executor files.
+The MO2 packages omit deferred speech and player assistance. The developer
+distributions retain the manual scene and morph qualification scripts,
+Polygon mapping and the launch board reset tool. `runtimeSourceSha256` identifies the delivered executor files.
 `executorSourceSha256` identifies the complete portable source catalogue,
 including the deferred implementation, for reproducible developer builds.
 
 The archive root is `SKSE/SkyrimAutotest/`. Compare each ZIP against
 `SHA256SUMS.txt`, extract into separate fresh folders, then run
-`Autotest.cmd guide --json`, `Dashboard.cmd list --json` and `Polygon.cmd --help`.
+`Autotest.cmd guide --json`, `Autotest.cmd dashboard list --json` and `Polygon.cmd --help`.
+Compare the queue path with the external Launch Queue installation.
 Check the edition, available examples and rejection of the opposite
 edition. Verify that only script and agent are listed and that both Polygon
 and the assist connection return deferred without creating settings. The Python runtime stays unchanged with `python/LICENSE.txt`.

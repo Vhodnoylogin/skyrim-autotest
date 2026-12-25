@@ -16,7 +16,7 @@ of the actual winning DevBench binary. This example edits an in-memory
 configuration object. Confirm the expected file before using its hash.
 
 ```powershell
-$config.allow_owned_save_load = $true
+$config | Add-Member -Force -NotePropertyName allow_owned_save_load -NotePropertyValue $true
 $config | Add-Member -Force -NotePropertyName vr_save_mapping -NotePropertyValue @{
     mode = 'devbench-files'
     devbenchSha256 = (Get-FileHash -LiteralPath $devbenchDll -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -34,9 +34,10 @@ after a failed read. SE uses this route for a native nonce when advertised,
 with a staged, VFS or unique preflight DevBench hash. Pinned ESS mapping
 and the legacy SE NPC provider remain available on their original routes.
 
-This route has offline coverage. A live check on the intended USVFS profile
-is still needed. The DevBench response cannot attest to the file handle
-inside the game. Keep the two-DLL route below for that guarantee. An
+An owned Skyrim VR 1.4.15.0 run with MO2 2.5.2 and DevBench 1.43.0
+verified the nonce through USVFS and completed a disposable save/load
+round trip in RealmLorkhan. Other profile layouts require their own check.
+The DevBench response cannot attest to the file handle inside the game. Keep the two-DLL route below for that guarantee. An
 existing two-pin configuration always requests its original provider.
 
 ## Dedicated VR observer

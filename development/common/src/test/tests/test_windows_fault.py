@@ -38,6 +38,23 @@ def _events(*events):
 
 
 class WindowsFaultTests(unittest.TestCase):
+    def test_capture_requires_the_owned_edition_and_current_devbench_endpoint(self):
+        from types import SimpleNamespace
+        import time
+        from skyrim_autotest import crash_capture, editions
+        for edition, details in editions.TARGETS.items():
+            session = SimpleNamespace(state={'configuration': {'game_edition': edition}, 'port': 29993})
+            game = dict(GAME, path=str(Path(GAME['path']).with_name(details['executable'])))
+            health = dict(ok=True, pid=game['pid'], exe=details['executable'], vr=edition == 'vr', frame=12)
+            with patch('skyrim_autotest.runner.request') as request:
+                end = time.monotonic() + 5
+                request.return_value = health
+                self.assertEqual(crash_capture._health(session, game, end), health)
+                for change in (dict(pid=99), dict(vr=not health['vr']), dict(exe='wrong.exe'), dict(frame=True)):
+                    request.return_value = {**health, **change}
+                    with self.assertRaisesRegex(RuntimeError, 'owned game'):
+                        crash_capture._health(session, game, end)
+
     def test_matches_actual_event_1000_format_and_keeps_only_diagnostic_fields(self):
         def read(start, end):
             self.assertEqual(start, datetime.fromisoformat('2026-11-20T14:44:19.007Z'))

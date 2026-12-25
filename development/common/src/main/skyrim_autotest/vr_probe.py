@@ -5,7 +5,9 @@ import json
 import math
 import time
 
+from . import actor_domain
 from .session_guard import HTTPResponseError, ToolError
+from .startup_ui import matches_ui
 
 
 def wait_test_cell(session, cell):
@@ -93,19 +95,6 @@ def log_modal_queue(session, name):
         value = {'available': False, 'reason': str(error), 'diagnosticOnly': True}
     session.log(name, result=value)
     return value
-
-
-def matches_ui(native, papyrus):
-    """Require one exact encoding across a complete prompt and all its labels."""
-    if not all(isinstance(s, str) and s and '\ufffd' not in s for s in (*native, *papyrus)):
-        return False
-    if native == papyrus:
-        return True
-    # Some localized Papyrus strings expose UTF-8 bytes through Windows-1251.
-    try:
-        return native == tuple(s.encode('cp1251').decode('utf-8') for s in papyrus)
-    except UnicodeError:
-        return False
 
 
 def accept_known_vr_modal(session, modal, answered_ids):
@@ -493,7 +482,7 @@ def execute(session, scenario, *, retire_before_continuation=False, unattended=F
         obj = papyrus('ObjectReference', 'PlaceAtMe', [{'form': scenario.get('object', '0x0006F993')}, 1, True, True], '0x14')
         ref = obj['formId']
         session.bind_probe_reference(ref, cursor)
-        player_pos = [papyrus('ObjectReference', 'GetPosition' + axis, target='0x14') for axis in 'XYZ']
+        player_pos = actor_domain.position(session.state, session.tool, papyrus, '0x14')
         # Place within the palm's near cast. The small forward offset avoids forcing
         # a contact impulse before the grip transition.
         finger_base = [papyrus('NetImmerse', 'GetNodeWorldPosition' + axis,
@@ -527,7 +516,7 @@ def execute(session, scenario, *, retire_before_continuation=False, unattended=F
         settled_end = time.monotonic() + 8
         last_pos, stable_since = None, None
         while time.monotonic() < settled_end:
-            position = [papyrus('ObjectReference', 'GetPosition' + axis, target=ref) for axis in 'XYZ']
+            position = actor_domain.position(session.state, session.tool, papyrus, ref)
             if last_pos is not None and math.dist(last_pos, position) < .2:
                 stable_since = stable_since or time.monotonic()
                 if time.monotonic() - stable_since >= .5:
@@ -560,7 +549,7 @@ def execute(session, scenario, *, retire_before_continuation=False, unattended=F
         if not loaded_3d:
             raise AssertionError('Spawned test object has no loaded 3D')
         record('test object has loaded 3D', loaded_3d)
-        session.log('object-position', form=ref, position=[papyrus('ObjectReference', 'GetPosition' + axis, target=ref) for axis in 'XYZ'])
+        session.log('object-position', form=ref, position=actor_domain.position(session.state, session.tool, papyrus, ref))
         record('test object placed near hand', {'form': ref, 'hand': moved_hand, 'objectPosition': position})
     gripping = copy.deepcopy(moved)
     button = scenario.get('button', 'grip')
@@ -588,7 +577,7 @@ def execute(session, scenario, *, retire_before_continuation=False, unattended=F
             session.log('failed-grip-hand-state', rightCanGrab=papyrus('HiggsVR', 'CanGrabObject', [False]),
                         rightGrabbedNode=papyrus('HiggsVR', 'GetGrabbedNodeName', [False]),
                         leftGrabbed=papyrus('HiggsVR', 'GetGrabbedObject', [True]),
-                        ownedObjectPosition=[papyrus('ObjectReference', 'GetPosition' + axis, target=ref) for axis in 'XYZ'])
+                        ownedObjectPosition=actor_domain.position(session.state, session.tool, papyrus, ref))
             # ReadController can dispatch mod callbacks; avoid perturbing input
             # edges during the assertion interval. Diagnose only after failure.
             session.log('failed-grip-observed', result=session.tool('input', {'device': 'vrTrackedSet', 'action': 'observe'}))

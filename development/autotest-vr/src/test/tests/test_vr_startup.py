@@ -110,6 +110,21 @@ class StartupTests(unittest.TestCase):
         self.assertNotIn('vrSkseDispatch', self.state)
         self.assertNotIn('game', self.state['launchIntents'])
 
+    def test_short_initial_room_connection_settles_before_admission(self):
+        self.clock.elapsed = 4.4
+        connected = self.srv.read.return_value
+        gap = connected + 'Sun Nov 22 2026 13:42:24.460 [Info] - Process 13: steamvr_room_setup disconnected\n'
+        restored = gap + connected.splitlines(keepends=True)[-1].replace('24.340', '24.700')
+        self.srv.read.side_effect = lambda: connected if self.clock.elapsed < 4.46 else (
+            gap if self.clock.elapsed < 4.7 else restored)
+        self.gate.ready()
+        self.assertAlmostEqual(self.clock.elapsed, 5.2)
+        self.assertEqual(self.state['vrStartupAdmission']['proof']['roomPid'], 13)
+        self.srv.read.side_effect = None
+        self.srv.read.return_value = restored + 'Sun Nov 22 2026 13:42:25.150 [Info] - Process 13: steamvr_room_setup disconnected\n'
+        with self.assertRaisesRegex(vr_startup.Refused, 'became unavailable'):
+            self.gate.confirm_dispatch_room()
+
     def test_reconnect_timeout_retains_room_pid_and_underlying_deadline(self):
         self.srv.read.return_value += (
             'Sun Nov 22 2026 13:42:24.550 [Info] - Process 13: steamvr_room_setup disconnected\n')

@@ -15,7 +15,7 @@ import uuid
 
 from .native_session import settings as native_settings
 from . import actor_domain, native
-from .api_contract import CapabilityError, require_npc_identity, validate_description
+from .api_contract import CapabilityError, require_npc_identity, supports, validate_description
 from .interactive_bindings import BindingError, _native_call, bounded_deadline, frozen_policy, validate
 from .platform import Backend
 from .readiness_state import gameplay_ready
@@ -23,12 +23,12 @@ from .readiness_state import gameplay_ready
 
 PLAYER = {"reference": "0x00000014", "base": "0x00000007"}
 FIXED_BASIS = "prepared-qasmoke-anchor-v1"
+_GETTERS = {name: ([], "float") for name in ("GetPositionX", "GetPositionY", "GetPositionZ", "GetAngleZ")}
 _SIGNATURES = {
     "ObjectReference": {
         "PlaceAtMe": (["form", "int", "bool", "bool"], "objectreference"),
         "MoveTo": (["objectreference", "float", "float", "float", "bool"], "none"),
         "SetAngle": (["float", "float", "float"], "none"),
-        **{name: ([], "float") for name in ("GetPositionX", "GetPositionY", "GetPositionZ", "GetAngleZ")},
     },
     "Actor": {"GetActorBase": ([], "actorbase"), "GetRace": ([], "race"), "SetDontMove": (["bool"], "none")},
     "ActorBase": {"GetSex": ([], "int"), "GetRace": ([], "race"), "GetWeight": ([], "float")},
@@ -195,37 +195,30 @@ def guard(session, spec, deadline, policy):
     return observed
 
 
+def require_methods(backend, script, methods, scope="memberFunctions"):
+    description = backend.call("papyrus", {"action": "describe", "script": script})
+    try:
+        rows = validate_description(script, description, scope, {k: v[0] for k, v in methods.items()})
+    except (AssertionError, AttributeError, TypeError) as error:
+        raise BindingError(f"Fixture API metadata mismatch for {script}: {error}") from error
+    for row in rows:
+        name = row["function"]
+        # Only the stock Actor.GetActorBase read may be a scripted wrapper.
+        wrapper = (script, name) == ("Actor", "GetActorBase") and row["native"] is False
+        if (not wrapper and row["native"] is not True or
+                str(row["returnType"]).casefold() != methods[name][1]):
+            raise BindingError(f"Fixture API metadata mismatch for {script}.{name}: {row!r}")
+
+
+def pose_methods(backend):
+    return {} if supports(backend.s.state, "refPose") else _GETTERS
+
+
 def _qualify(backend):
     for script, methods in _SIGNATURES.items():
-        description = backend.call("papyrus", {"action": "describe", "script": script})
-        for function, (params, return_type) in methods.items():
-            # Stock Actor.GetActorBase is a zero-argument Papyrus read wrapper,
-            # observed native:false in the retained SE qualification metadata.
-            # This exception does not admit scripted setters or other getters.
-            read_wrapper = (script, function) == ("Actor", "GetActorBase")
-            rows = description.get("memberFunctions") if isinstance(description, dict) else None
-            matches = [row for row in rows or [] if isinstance(row, dict) and str(row.get("name", "")).casefold() == function.casefold()]
-            actual = {"script": description.get("name") if isinstance(description, dict) else None,
-                      "matches": [{"params": row.get("params"), "returnType": row.get("returnType"), "native": row.get("native")} for row in matches]}
-            expected = {"script": script, "scope": "memberFunctions", "params": params, "returnType": return_type,
-                        "native": "true or false for this stock read wrapper only" if read_wrapper else True}
-            reason = f"Fixture API metadata mismatch for {script}.{function}: actual={actual!r}; expected={expected!r}"
-            if len(matches) != 1:
-                raise BindingError(reason)
-            try:
-                item = validate_description(script, description, "memberFunctions", {function: params})[0]
-            except (AssertionError, AttributeError, TypeError) as error:
-                raise BindingError(reason) from error
-            native_flag = item["native"]
-            if (not (native_flag is True or (read_wrapper and native_flag is False)) or
-                    str(item["returnType"]).casefold() != return_type):
-                raise BindingError(reason)
-
-
-def _pose(backend, ref):
-    xyz = [actor_domain.bounded(backend.pap("ObjectReference", "GetPosition" + axis, target=ref), -1e7, 1e7) for axis in "XYZ"]
-    angle = actor_domain.bounded(backend.pap("ObjectReference", "GetAngleZ", target=ref), -36000, 36000)
-    return xyz, float(angle % 360)
+        if script == "ObjectReference":
+            methods = {**methods, **pose_methods(backend)}
+        require_methods(backend, script, methods)
 
 
 def _qualify_persistent_identity(backend):
@@ -297,7 +290,7 @@ def create(session, request, deadline, policy):
     if player["actor"]["loaded3D"] is not True:
         raise BindingError("Actual player anchor is not loaded")
     frame = _fixed_frame(backend, player["incarnation"]) if request.get("basis") == FIXED_BASIS else None
-    pos, heading = (frame["originPosition"], frame["headingDegrees"]) if frame else _pose(backend, PLAYER["reference"])
+    pos, heading = (frame["originPosition"], frame["headingDegrees"]) if frame else actor_domain.pose(backend, PLAYER["reference"])
     prior = backend.call("inspect", {"kind": "refs", "formType": "Actor", "radius": 0, "limit": 1024})
     rows = prior.get("refs")
     if (not isinstance(rows, list) or prior.get("truncated") is not False or type(prior.get("count")) is not int or
@@ -384,7 +377,7 @@ def create(session, request, deadline, policy):
             move_target = frame["target"]["reference"]
             offsets = [destination[i] - frame["target"]["position"][i] for i in range(3)]
         else:
-            current, _ = _pose(backend, PLAYER["reference"])
+            current, _ = actor_domain.pose(backend, PLAYER["reference"])
             if math.dist(current, pos) > 1:
                 raise BindingError("Player moved before relative fixture placement; never repeat creation")
             move_target, offsets = PLAYER["reference"], [float(dx), float(dy), 0.0]
@@ -403,7 +396,7 @@ def create(session, request, deadline, policy):
             final = observe_new()
             if final["incarnation"] != entry["incarnation"] or final["actor"]["loaded3D"] is not True:
                 raise BindingError("Created actor incarnation/loaded state changed during placement")
-            actual_pos, actual_heading = _pose(backend, ref)
+            actual_pos, actual_heading = actor_domain.pose(backend, ref)
             sample = {"atMonotonic": time.monotonic(), "position": actual_pos, "headingDegrees": actual_heading,
                       "positionErrorGameUnits": math.dist(actual_pos, destination),
                       "headingErrorDegrees": abs((actual_heading-heading+180) % 360-180)}

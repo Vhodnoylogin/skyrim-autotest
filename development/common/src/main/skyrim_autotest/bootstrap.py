@@ -182,7 +182,7 @@ def wait_new_game_transition(session, cell, selection, before, last_seq):
         initial_scene = session.tool('inspect', {'kind':'scene'}) if closed and loading and loaded else {}
         transition = new_game_transition(closed, loading, loaded, initial_scene)
         if transition:
-            initial_menus = session.tool('menu', {'action':'list','includeFlags':True})
+            initial_menus = session.tool('menu', {'action': 'list'})
             if {'Main Menu','Loading Menu'} & set(initial_menus.get('openMenus',[])):
                 time.sleep(.5)
                 continue

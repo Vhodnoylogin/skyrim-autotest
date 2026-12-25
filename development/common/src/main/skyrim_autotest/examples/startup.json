@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "requireSaveCustody": true,
   "name": "Fresh Skyrim VR and DevBench startup",
   "cell": "QASmoke",
   "scope": "Startup and capability discovery only; does not claim hand interaction coverage.",

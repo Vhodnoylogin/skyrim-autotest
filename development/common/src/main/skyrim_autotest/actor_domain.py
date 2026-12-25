@@ -26,6 +26,48 @@ def bounded(value, low, high):
     return value
 
 
+def vector(value):
+    if not isinstance(value, list) or len(value) != 3:
+        raise ValueError('Actual native position/rotation unavailable')
+    return [bounded(v, -1e7, 1e7) for v in value]
+
+
+def reference(call, ref, *, strict=True):
+    """One exact DevBench reference, never a partial grid search."""
+    return reference_row(call('inspect', {'kind': 'refs', 'formId': ref}), ref, strict=strict)
+
+
+def reference_row(raw, ref, *, strict=False):
+    rows = raw.get('refs') if isinstance(raw, dict) else None
+    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+            or form(rows[0].get('formId')) != form(ref)
+            or (strict or 'count' in raw) and (type(raw.get('count')) is not int or raw['count'] != 1)
+            or raw.get('truncated', False) is not False or raw.get('incomplete', False) is not False):
+        raise ValueError('Exact native reference readback unavailable')
+    return rows[0]
+
+
+def position(state, call, pap, ref):
+    from .api_contract import supports
+    if supports(state, 'refPose'):
+        return vector(reference(call, ref).get('position'))
+    return vector([pap('ObjectReference', 'GetPosition' + axis, target=ref) for axis in 'XYZ'])
+
+
+def pose(backend, ref):
+    """Read position and heading on one game-thread task. Papyrus returns degrees."""
+    from .api_contract import supports
+    state = backend.s.state
+    if supports(state, 'refPose'):
+        row = reference(backend.call, ref)
+        xyz = vector(row.get('position'))
+        angle = math.degrees(vector(row.get('rotation'))[2])
+    else:
+        xyz = position(state, backend.call, backend.pap, ref)
+        angle = backend.pap('ObjectReference', 'GetAngleZ', target=ref)
+    return xyz, float(bounded(angle, -36000, 36000) % 360)
+
+
 def validate(operation, req):
     selector = req.get('quantity') if operation == 'world.read' else req.get('action')
     if selector not in READS | ACTIONS: return False
@@ -77,14 +119,17 @@ def anchor(b, ref):
 
 
 def anchor_result(raw, ref):
-    rows = raw.get('refs', [])
-    if raw.get('ok') is not True or len(rows) != 1: raise ValueError('Actor observer unavailable')
-    row = rows[0]; ident = row.get('identity', {})
-    if (row.get('status') != 'available' or row.get('deleted') is not False or
+    rows = raw.get('refs') if isinstance(raw, dict) else None
+    if not isinstance(rows, list) or raw.get('ok') is not True or len(rows) != 1 or not isinstance(rows[0], dict):
+        raise ValueError('Actor observer unavailable')
+    row = rows[0]
+    ident = row.get('identity')
+    if (not isinstance(ident, dict) or row.get('status') != 'available' or row.get('deleted') is not False or
             row.get('disabled') is not False or form(ident.get('form')) != ref or
             type(row.get('loaded3D')) is not bool or
             type(ident.get('runtimeHandle')) is not int or ident['runtimeHandle'] <= 0 or
-            type(raw.get('loadGeneration')) is not int or ident.get('loadGeneration') != raw['loadGeneration'] or
+            type(raw.get('loadGeneration')) is not int or type(ident.get('loadGeneration')) is not int or
+            ident['loadGeneration'] != raw['loadGeneration'] or
             not isinstance(raw.get('sessionId'), str) or not raw['sessionId']):
         raise ValueError('Actor incarnation/session/generation unavailable')
     return {'sessionId': raw['sessionId'], 'loadGeneration': raw['loadGeneration'],

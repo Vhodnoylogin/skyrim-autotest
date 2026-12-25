@@ -1,18 +1,18 @@
 # Skyrim Autotest
 
-**0.4.0rc4** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
+**0.4.0** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
 
 Choose the SE or VR archive for your MO2 instance. Enable it in a test profile, open the mod folder and run `SKSE\SkyrimAutotest\Autotest.cmd` outside MO2. The embedded interpreter is private to the mod. The game, SKSE, MO2 API Bridge and DevBench are separate dependencies. Check the guide for SteamVR, virtual driver build requirements, and optional native providers.
 
 **Connection prompt for your agent**
 
 ```text
-Use Skyrim Autotest in <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md, run Autotest.cmd guide --json and read dependencies.json. Check the installed edition and prerequisites, prepare a fresh external configuration, validate the scenario and preflight the profile. Install or reuse one external Dashboard outside MO2 for all agents and editions. Compare the database paths in list --json and use run --requester NAME. Run only the requested test, verify game evidence and restoration, report failures and never replay uncertain actions. Skip deferred voice dependencies unless I request their setup. If requested, use the pinned recipe to install and configure them yourself. Goal: <describe the test>.
+Use Skyrim Autotest at <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md and dependencies.json. Run Autotest.cmd guide --json. Install or reuse the single external Skyrim Launch Queue. Verify the same database from both launchers. Reserve external MO2 work separately. For Autotest use run --requester NAME with no extra ticket. Verify dependencies, connect and check the scenario. Managed runs preflight the profile inside the queue. Test only the requested goal, verify game evidence, exit, restoration and queue release. Report failures. Never replay uncertain actions. Skip speech setup unless explicitly requested. My goal is <describe the test>.
 ```
 
-In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. Player assistance is deferred. Polygon and `connect --mode assist` are placeholders. [Dashboard](development/docs/launch-dashboard.md) is a separate queue viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
+In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. Player assistance is deferred. Polygon and `connect --mode assist` are placeholders. [Skyrim Launch Queue](development/docs/launch-queue-install.md) is a separate utility with an optional viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
 
-With [DevBench 1.43](development/docs/configuration.md#devbench-143-inputs), the executor can batch menu reads, check required plugins before loading a save and verify the MO2 save mapping with a private nonce. It detects support from the running game. See the [VR mapping options](development/docs/vr-save-mapping.md) before changing a pinned provider.
+With [DevBench 1.43](development/docs/configuration.md#devbench-143-inputs), the executor can batch menu reads, query a reference position and heading in one game task, check array signatures using the active SKSE scripts, check required plugins before loading a save and verify the MO2 save mapping with a private nonce. It detects support from the running game. See the [VR mapping options](development/docs/vr-save-mapping.md) before changing a pinned provider.
 
 The [agent setup recipe](development/docs/nexus.md#optional-speech-setup-for-an-agent) uses
 [verified download metadata](development/tools/build/dependencies.json) for optional offline speech preparation.
@@ -157,7 +157,7 @@ For NIF/TRI geometry and morph evidence, use the separately installed
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.4.0rc4-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.4.0-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
@@ -330,7 +330,7 @@ is required.
 Install Skyrim-Launch-Queue once outside MO2 using Install.cmd from the standalone ZIP, or reuse the existing shared installation. Never copy the mod as a dashboard.
 Verify that `Dashboard.cmd list --json`
 and both editions' `Autotest.cmd dashboard list --json` report the same
-`database` and share one `watch` viewer. Never split the queue by edition or chat.
+`database`. The `watch` viewer is optional. Never split the queue by edition or chat.
 Use `Autotest.cmd --config ... run --requester ...` for automated scenarios or
 [short Dashboard calls](development/docs/launch-queue-install.md) for external tests.
 

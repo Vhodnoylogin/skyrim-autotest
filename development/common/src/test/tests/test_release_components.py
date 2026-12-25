@@ -29,13 +29,13 @@ def _sha(raw):
 
 class NativeRecipeTests(unittest.TestCase):
     @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
-    def test_nexus_omits_only_deferred_modules_outside_the_active_import_graph(self):
+    def test_nexus_omits_only_modules_outside_the_active_import_graph(self):
         import ast
-        from tools.build.build_nexus import DEFERRED
+        from tools.build.build_nexus import NEXUS_EXCLUDED
         from skyrim_autotest.cli import _DIRECT, _SEMI_TEST_COMMANDS
 
-        omitted = {Path(path).stem for path in DEFERRED}
-        self.assertTrue(all((MAIN / name).is_file() for name in DEFERRED))
+        omitted = {Path(path).stem for path in NEXUS_EXCLUDED}
+        self.assertTrue(all((MAIN / name).is_file() for name in NEXUS_EXCLUDED))
         self.assertFalse(omitted.intersection(mod for key, mod in _DIRECT.items() if key not in _SEMI_TEST_COMMANDS))
         for path in (MAIN / 'skyrim_autotest').glob('*.py'):
             if path.stem in omitted:

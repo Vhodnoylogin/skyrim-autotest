@@ -6,6 +6,30 @@ from skyrim_autotest import actor_domain as domain, platform
 ACTOR = {'reference': '0x00000014', 'base': '0x00000007'}
 
 
+class ReferencePoseTests(unittest.TestCase):
+    def test_one_reference_read_in_engine_units_and_radians(self):
+        import math
+        from unittest.mock import Mock
+        b = Mock()
+        b.s.state = {'game': {'pid': 1}, 'port': 4,
+                     'devbenchFeatures': {'refPose': True, 'game': {'pid': 1}, 'port': 4}}
+        row = dict(formId='0x00000014', position=[1, 2.5, 3], rotation=[0, 0, -math.pi / 2])
+        b.call.return_value = dict(count=1, refs=[row])
+        self.assertEqual(domain.pose(b, '0x14'), ([1, 2.5, 3], 270))
+        b.call.assert_called_once_with('inspect', {'kind': 'refs', 'formId': '0x14'})
+        for altered in [dict(count=True), dict(count=2), dict(truncated=True), dict(refs=[]),
+                        dict(refs=[dict(row, formId='0x15')]), dict(refs=[dict(row, position=[0, True, 0])]),
+                        dict(refs=[dict(row, rotation=[0, 1, math.inf])]), dict(refs=[dict(row, rotation=[])])]:
+            b.call.return_value = dict({'count': 1, 'refs': [row]}, **altered)
+            with self.subTest(altered=altered), self.assertRaises(ValueError):
+                domain.pose(b, '0x14')
+        b.pap.assert_not_called()
+        b.s.state = {}
+        b.pap.side_effect = [1, 2.5, 3, -90]
+        self.assertEqual(domain.pose(b, '0x14'), ([1, 2.5, 3], 270))
+        self.assertEqual(b.pap.call_count, 4)
+
+
 class Session:
     def __init__(self): self.events = []
     def log(self, *args, **kw): self.events.append((args, kw))
