@@ -10,8 +10,9 @@ Install or reuse a SINGLE external Dashboard for every edition and agent on
 the stand. Follow docs/launch-dashboard.md. Check that the real database
 reported by Dashboard.cmd list --json and every executor's dashboard list
 --json matches. Use run --requester NAME with the default database. For
-external tests only, wait for hold to grant held and confirm restored after
-cleanup. Never reserve twice or start a game merely to verify installation.
+external tests only, follow the installed START-HERE.md short calls. Save the
+token, request once, check status and acquire until canLaunch:true. After
+restoration release --restored and confirm closed. Never reserve twice or start a game merely to verify installation.
 
 First challenge the proposed test goals. Read the mod's actual design and public
 user flows. Identify its main value and common usage, meaningful variants (e.g.

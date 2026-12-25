@@ -332,7 +332,7 @@ Verify that `Dashboard.cmd list --json`
 and both editions' `Autotest.cmd dashboard list --json` report the same
 `database` and share one `watch` viewer. Never split the queue by edition or chat.
 Use `Autotest.cmd --config ... run --requester ...` for automated scenarios or
-`Dashboard.cmd hold` for external MO2 or game tests that need the same stand.
+[short Dashboard calls](development/docs/launch-queue-install.md) for external tests.
 
 ## Build and checks
 

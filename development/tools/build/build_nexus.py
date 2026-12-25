@@ -64,6 +64,7 @@ def package(directory, edition, entries, output):
 
 
 def build_dashboard(entries, output):
+    from skyrim_autotest.dashboard import QUEUE_VERSION
     dev = HERE.parents[1]
     source = dev / 'common/src/main/skyrim_autotest'
     setup = dev / 'dashboard/src/main'
@@ -85,7 +86,7 @@ def build_dashboard(entries, output):
     payload['manifest.json'] = json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in files.items()},
                                           sort_keys=True).encode()
     output.mkdir()
-    archive = output / f'Skyrim-Launch-Queue-{VERSION}.zip'
+    archive = output / f'Skyrim-Launch-Queue-{QUEUE_VERSION}.zip'
     write_archive(archive, payload)
     digest = sha(archive)
     (output / 'SHA256SUMS.txt').write_text(f'{digest}  {archive.name}\n', encoding='ascii')

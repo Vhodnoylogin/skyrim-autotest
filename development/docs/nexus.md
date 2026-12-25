@@ -7,7 +7,7 @@ Test your own mods in a disposable Skyrim SE or VR session. An external agent ca
 
 Player assistance is deferred. The Polygon launcher is a placeholder. Only the two modes above are available.
 
-Dashboard is a separate console program. Both editions share one FIFO launch queue under the current Windows account. Closing the viewer leaves the queue intact. Use `run --requester NAME` for an automatic ticket. External operators can use `Dashboard.cmd hold --edition se --requester NAME --build BUILD` (or `vr`), wait for `held`, and type `restored` in that terminal after cleanup. Never nest an Autotest run inside a hold.
+Dashboard is a separate console program. Both editions share one FIFO launch queue under the current Windows account. Closing the viewer leaves the queue intact. Use `run --requester NAME` for an automatic ticket. External agents use the installed Skyrim Launch Queue START-HERE.md short-call protocol. Launch only on a fresh acquire with canLaunch:true. Never double-book an Autotest run.
 
 ## Install from Nexus
 

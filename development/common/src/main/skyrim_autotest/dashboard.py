@@ -1,6 +1,7 @@
 """One FIFO for installed runs and external tests sharing the same Windows session."""
 import argparse
 from contextlib import closing, contextmanager, nullcontext
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,9 @@ import sys
 import time
 import uuid
 
+QUEUE_VERSION = '0.5.0'
+SHORT = ('request', 'status', 'acquire', 'release', 'cancel')
+OCCUPANT = 'CREATE TABLE IF NOT EXISTS occupant (slot INTEGER PRIMARY KEY, id TEXT, mode TEXT, owner INTEGER)'
 DEFAULT_DB = Path.home() / '.skyrim-autotest' / 'launch-board.sqlite3'
 VR_NAMES = {'vrserver.exe', 'vrmonitor.exe', 'vrcompositor.exe', 'vrstartup.exe',
             'vrdashboard.exe', 'vrwebhelper.exe', 'vrprismhost.exe'}
@@ -108,7 +112,7 @@ def _snapshot(connection):
         head = notices[0]
         slot = connection.execute('SELECT mode FROM occupant WHERE id=?', (head['id'],)).fetchone()
         if slot:
-            head['status'] = slot['mode'] if _locked(_lock_path(connection)) else 'recovery'
+            head['status'] = slot['mode'] if slot['mode'] == 'acquired' or _locked(_lock_path(connection)) else 'recovery'
     return notices
 
 
@@ -151,6 +155,8 @@ def operate(database, action, *, id=None, requester=None, build=None, edition=No
                 raise ValueError('Unknown request ID or requester')
             if not existing['closed']:
                 head = _snapshot(connection)[0]
+                if head['id'] == id and head['status'] == 'acquired':
+                    raise ValueError('Use release with the original token after restoration')
                 if head['id'] == id and head['status'] in ('running', 'held'):
                     if connection.execute('SELECT owner FROM occupant WHERE id=?', (id,)).fetchone()[0] != os.getpid():
                         raise ValueError('The active Dashboard owner must finish this test')
@@ -169,6 +175,53 @@ def operate(database, action, *, id=None, requester=None, build=None, edition=No
         else:
             result = next(row for row in _snapshot(connection) if row['id'] == id)
         return {'schemaVersion': 1, 'request': result}
+
+def short_call(database, action, *, token, restored=False, **fields):
+    """A caller retains its token, never a live process. Only a fresh grant permits launch."""
+    if not re.fullmatch('[0-9a-f]{32}', token):
+        raise ValueError('Expected a private 32-character lowercase hex token')
+    identity = 'ext-' + hashlib.sha256(token.encode('ascii')).hexdigest()
+    if action == 'request':
+        row = operate(database, 'post', id=identity, **fields)['request']
+        return dict(row, canLaunch=False)
+    with closing(_connect(database, create=False)) as db, db:
+        db.execute('BEGIN' if action == 'status' else 'BEGIN IMMEDIATE')
+        ticket = db.execute('SELECT * FROM notices WHERE id=?', (identity,)).fetchone()
+        if not ticket:
+            raise ValueError('Unknown ticket')
+        if ticket['closed']:
+            return dict(id=identity, status='closed', position=None, canLaunch=False)
+        row = next(item for item in _snapshot(db) if item['id'] == identity)
+        row['canLaunch'] = False
+        state = row['status']
+        if action == 'status' or (action == 'acquire' and state != 'ready'):
+            return row
+        if action == 'cancel':
+            if state not in ('queued', 'ready'):
+                raise ValueError('Cannot cancel an active ticket. Restore and release it.')
+        else:
+            if action == 'release' and (state != 'acquired' or not restored):
+                raise ValueError('Release requires an acquired ticket and --restored')
+            with exclusive_session():
+                if _locked(_lock_path(db)):
+                    raise ValueError('Another session is still active')
+                if busy := _busy_processes():
+                    return dict(row, busy=busy)
+                if action == 'acquire':
+                    db.execute(OCCUPANT)
+                    # Older clients see recovery without a sidecar lock. Even a legacy
+                    # close --restored must not advance a live short-call reservation.
+                    db.execute("""CREATE TRIGGER IF NOT EXISTS protect_acquired
+                        BEFORE UPDATE OF closed ON notices
+                        WHEN NEW.closed=1 AND EXISTS (
+                            SELECT 1 FROM occupant WHERE id=OLD.id AND mode='acquired')
+                        BEGIN SELECT RAISE(ABORT, 'Use Dashboard release'); END""")
+                    db.execute("INSERT OR REPLACE INTO occupant VALUES (1, ?, 'acquired', NULL)", (identity,))
+                    return dict(row, status='acquired', canLaunch=True)
+                db.execute("DELETE FROM occupant WHERE id=? AND mode='acquired'", (identity,))
+        db.execute('UPDATE notices SET closed=1 WHERE id=?', (identity,))
+        return dict(row, status='closed', position=None)
+
 
 def require_turn(database, id, requester, edition, *, claiming=False):
     try:
@@ -195,7 +248,7 @@ def claim(notice, edition, mode='running'):
             connection.execute('BEGIN IMMEDIATE')
             if _snapshot(connection)[:1] != [head]:
                 raise ValueError('Dashboard turn changed before ownership')
-            connection.execute('CREATE TABLE IF NOT EXISTS occupant (slot INTEGER PRIMARY KEY, id TEXT, mode TEXT, owner INTEGER)')
+            connection.execute(OCCUPANT)
             connection.execute('INSERT OR REPLACE INTO occupant VALUES (1,?,?,?)', (identity, mode, os.getpid()))
         yield dict(head, status=mode)
 
@@ -323,7 +376,17 @@ def _watch(database, viewer):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='skyrim-autotest dashboard')
     parser.add_argument('--db', type=Path, default=DEFAULT_DB)
+    parser.add_argument('--version', action='version', version=QUEUE_VERSION)
     commands = parser.add_subparsers(dest='action', required=True)
+    for name in SHORT:
+        command = commands.add_parser(name)
+        command.add_argument('--token', required=True)
+        if name == 'request':
+            command.add_argument('--requester', required=True)
+            command.add_argument('--build', required=True)
+            command.add_argument('--edition', required=True, choices=('se', 'vr'))
+        if name == 'release':
+            command.add_argument('--restored', action='store_true')
     commands.add_parser('watch', help='Follow the shared SE and VR queue until Ctrl+C')
     post = commands.add_parser('post')
     reserve = commands.add_parser('hold', help='Reserve the stand for an external test until you type restored')
@@ -347,13 +410,19 @@ def main(argv=None):
     try:
         if action == 'watch':
             return _watch(database, viewer)
-        record = hold(database, **args) if action == 'hold' else operate(database, action, **args)
+        if action in SHORT:
+            record = short_call(database, action, **args)
+        else:
+            record = hold(database, **args) if action == 'hold' else operate(database, action, **args)
         if json_listing:
             record.update(database=str(database), viewerOpen=_locked(viewer))
     except KeyboardInterrupt:
         return 0 if action == 'watch' else 130
     except (ValueError, OSError, sqlite3.Error) as error:
-        print(str(error), file=sys.stderr)
+        if action in SHORT:
+            print(json.dumps(dict(status='error', canLaunch=False, error=str(error))))
+        else:
+            print(str(error), file=sys.stderr)
         return 2
     print(render(record['notices']) if action == 'list' and not json_listing else
           json.dumps(record, ensure_ascii=True))
