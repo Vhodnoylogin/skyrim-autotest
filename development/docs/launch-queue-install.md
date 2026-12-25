@@ -1,113 +1,60 @@
-# Skyrim Launch Queue — установка для Windows x64
+# Skyrim Launch Queue 0.5.1 | Windows x64 agent guide
 
-Утилита показывает, кто сейчас тестирует Skyrim и кто ждёт запуска.
-Для Skyrim SE и VR нужна одна установка на учётную запись Windows.
-Все участники должны работать под этой записью. Очередь действует для
-запусков через Autotest и для явно зарезервированных сеансов. Прямой
-запуск игры из Steam или MO2 сам по себе в очередь не попадает.
+Use one queue per Windows account for all agents, profiles, MO2 instances, Skyrim SE and VR. Run in the same Windows account as MO2 with access to the host process list. Never pass --db or create a private installation. No viewer, service, administrator rights or separate Python installation is required. Direct launches bypass the queue. A grant coordinates access only. It does not authorize a test.
 
-**Постоянная папка** — `%LOCALAPPDATA%\Skyrim Launch Queue`.
+## 1. Discover or install once
 
-**Запуск** — `%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd`.
-
-## Установка через Проводник
-
-1. Нажмите Win+R, вставьте `%LOCALAPPDATA%\Skyrim Launch Queue` и нажмите Enter.
-   Если там уже есть Dashboard.cmd, перейдите к проверке. Если папка не найдена,
-   закройте сообщение. Установщик создаст папку сам.
-2. Скачайте отдельный архив `Skyrim-Launch-Queue-<версия>.zip`. Сохраните его
-   в «Загрузки». В Проводнике нажмите правой кнопкой по ZIP, выберите
-   «Извлечь всё» и откройте распакованную папку. В ней рядом с Install.cmd
-   должны лежать install.py, manifest.json и папка app.
-3. Дважды щёлкните **Install.cmd**. Используйте обычную учётную запись,
-   с которой запускаете MO2. Права администратора и отдельный Python не нужны.
-   Не устанавливайте этот ZIP как мод в MO2, в Data или в папку игры.
-4. Дождитесь строк `Queue:` и `Dashboard:`. Вторая показывает полный путь
-   к установленному Dashboard.cmd. При ошибке сохраните текст сообщения.
-   После успешной проверки можно удалить распакованную папку из «Загрузок».
-
-## Проверка и ежедневный запуск
-
-Нажмите Win+R и вставьте `%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd`.
-Откроется окно с очередью. `No open launch requests.` означает, что заявок нет.
-При повторном запуске `Dashboard is already open.` означает, что просмотр
-уже открыт. Ctrl+C закрывает просмотр и не отменяет заявки.
-Для удобства создайте ярлык на установленный Dashboard.cmd.
-
-## Установка агентом в PowerShell
-
-Используйте обычный терминал текущего пользователя Windows. Перейдите
-в распакованную папку с Install.cmd. Выполните блок целиком без изменения путей.
+Run this PowerShell block. If the launcher is missing, first verify the standalone Skyrim-Launch-Queue-0.5.1.zip against the trusted SHA256SUMS.txt, extract the entire archive into a temporary folder and run the block from the directory containing Install.cmd, install.py, manifest.json and app. Keep the installation outside MO2, Data and game folders.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$dashboard = Join-Path $env:LOCALAPPDATA 'Skyrim Launch Queue\Dashboard.cmd'
-if (-not (Test-Path -LiteralPath $dashboard -PathType Leaf)) {
+$q = Join-Path $env:LOCALAPPDATA 'Skyrim Launch Queue\Dashboard.cmd'
+if (-not (Test-Path -LiteralPath $q -PathType Leaf)) {
     & .\Install.cmd --quiet
     if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
 }
-$board = & $dashboard list --json | ConvertFrom-Json
+$version = & $q --version
+if ($LASTEXITCODE -ne 0 -or $version -ne '0.5.1') { throw 'Check installed version before proceeding' }
+$board = & $q list --json | ConvertFrom-Json
 $expected = Join-Path $env:USERPROFILE '.skyrim-autotest\launch-board.sqlite3'
-if ($LASTEXITCODE -ne 0 -or $board.database -ne $expected) { throw 'Check Windows account and queue path' }
-$dashboard
+if ($LASTEXITCODE -ne 0 -or $board.database -ne $expected) { throw 'Check host account and queue path' }
 $board
 ```
 
-Если установлены игровые исполнители, в папке каждого Autotest.cmd выполните
-`.\Autotest.cmd dashboard list --json`. Поле `database` у всех клиентов должно
-совпадать с `$board.database`. При открытом просмотре проверьте `viewerOpen: true`.
-При расхождении остановитесь и проверьте учётную запись. Не указывайте отдельную
-базу для игры, профиля или агента. Для проверки не нужно запускать игру или MO2.
+Verify that each installed Autotest.cmd dashboard list --json reports the same database. Stop on mismatch. For managed Autotest runs, use the normal run command with --requester NAME. It queues automatically. Check restored and launchNoticeClosed afterwards. Never wrap it in a second reservation.
 
-## Короткие команды для агента · версия 0.5.0
+## 2. Request one external test
 
-При запуске через Autotest используйте только `run --requester NAME`. Исполнитель
-сам получает и освобождает слот. Проверьте `restored` и `launchNoticeClosed`.
-Не резервируйте очередь дважды.
-
-Для внешнего теста откройте PowerShell под общей учётной записью Windows
-с доступом к системному списку процессов. Запускать просмотрщик не требуется.
-Каждая команда ниже завершается сразу после ответа. Для SE и VR используйте
-одну и ту же утилиту без `--db`.
-
-### 1. Зарегистрировать один тест
-
-Замените Player и smoke именем агента и названием сборки. Для VR укажите vr.
-Сохраните путь к файлу ключа в записи своего задания до отправки заявки.
-При возобновлении используйте этот файл, не создавайте второй ключ.
+For standalone MO2 or game tests, replace Player and smoke with your agent and build names. Use vr for VR. Create one private key per test. Record the file path in your private task state before requesting. Never print or share the key.
 
 ```powershell
-$q = Join-Path $env:LOCALAPPDATA 'Skyrim Launch Queue\Dashboard.cmd'
-& $q --version
 $keyFile = Join-Path $env:LOCALAPPDATA "Skyrim-ticket-$([guid]::NewGuid()).txt"
 [guid]::NewGuid().ToString('N') | Set-Content -LiteralPath $keyFile -Encoding ascii
 $keyFile
-$key = Get-Content -LiteralPath $keyFile
-& $q request --token $key --edition se --requester Player --build smoke
 ```
 
-В новой оболочке восстановите `$q` и прочитайте `$key` из сохранённого файла.
-Ключ нужен до закрытия заявки. Не публикуйте его. При потере ответа на request
-повторите команду с тем же ключом и параметрами. Дубликата не будет.
-
-### 2. Дождаться права запуска
+In a new shell restore $q and $keyFile first. If the request response is lost, repeat with identical arguments and key.
 
 ```powershell
-& $q list --json
+$key = Get-Content -LiteralPath $keyFile
+& $q request --token $key --edition se --requester Player --build smoke
 & $q status --token $key
-$grant = & $q acquire --token $key | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $grant.canLaunch -ne $true) { throw 'Do not launch' }
 ```
 
-Только успешный `acquire` с `canLaunch: true` разрешает начать один тест.
-Позиция 0 и `ready` означают лишь первое место. При `queued` или непустом
-`busy` подождите 10 секунд и повторите проверку с тем же ключом.
-Ошибку, отсутствие JSON и неизвестный статус трактуйте как запрет запуска.
-Если передумали до получения слота, выполните `& $q cancel --token $key`.
+## 3. Acquire before touching the shared setup
 
-### 3. Освободить стенд
+Each call exits immediately. While queued, wait 10 seconds and repeat status with the same key. Position zero or ready only means you are first. When ready, run this once.
 
-Закройте запущенные вами процессы и восстановите профиль и файлы. Только затем:
+```powershell
+$grant = & $q acquire --token $key | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $grant.status -ne 'acquired' -or $true -ne $grant.canLaunch) { throw 'Do not launch' }
+```
+
+Only a fresh successful acquire with JSON boolean canLaunch=true grants one test. On busy, wait 10 seconds and recheck status. On errors, missing JSON or unknown states, stop. To withdraw before acquisition use `& $q cancel --token $key`. Never close another agent's processes or tickets.
+
+## 4. Restore and release
+
+Close your own processes, restore files and profile, and verify cleanup before confirming restoration.
 
 ```powershell
 $result = & $q release --token $key --restored | ConvertFrom-Json
@@ -115,27 +62,10 @@ if ($LASTEXITCODE -ne 0 -or $result.status -ne 'closed') { throw 'Slot not relea
 Remove-Item -LiteralPath $keyFile
 ```
 
-При занятости стенда проверьте `busy` и повторите release после очистки.
-Не закрывайте чужие процессы. После сбоя сначала вызовите status. При `acquired`
-заявка остаётся за вами даже после выхода всех процессов. Повторный acquire
-не выдаёт разрешение второй раз. Проверьте, что произошло, восстановите стенд
-и подтвердите release. При потере ключа остановитесь и обратитесь к оператору.
-Автоматического снятия брони по таймеру нет. Старые клиенты могут показывать
-такую бронь как recovery. Не сбрасывайте её через close или удаление базы.
+If busy, inspect busy processes and retry release after cleanup. After interruption check status first. An acquired ticket survives process exit and has no timeout. Never replay a launch. Inspect the run, restore and release. If the key is lost, stop and contact the operator. Older clients may show recovery. Never force close or delete the database.
 
-Ручной режим `hold` по-прежнему доступен в интерактивном терминале.
-Используйте его отдельно от коротких команд и Autotest run.
+## Maintenance and manual use
 
+For upgrades, coordinate a pause in requests, verify empty notices and viewerOpen=false, rename the installed folder to a unique backup and run the new installer. On failure move the new folder aside and restore the backup. Never overwrite unknown files or downgrade a newer version. Keep the shared database and history during upgrades and uninstall. Redirect old Skyrim Dashboard shortcuts to the installed launcher.
 
-## Обновление и удаление
-
-Дождитесь пустой очереди и закройте просмотр. Откройте `%LOCALAPPDATA%`
-через Win+R. Для обновления переименуйте папку `Skyrim Launch Queue` в
-`Skyrim Launch Queue.backup` и повторите установку. Если новая версия не работает,
-уберите её папку и верните резервной исходное имя. При сообщении `No overwrite`
-проверьте содержимое папки и сохраните свои файлы перед обновлением.
-
-Если раньше использовали `Skyrim Dashboard`, переведите ярлыки и команды агентов
-на новый путь. После проверки можно убрать старую копию. Для удаления утилиты
-удалите только её папку и ярлыки. База и история в `%USERPROFILE%\.skyrim-autotest`
-используются также игровыми исполнителями. Не удаляйте и не перемещайте их.
+Manual users can double-click Install.cmd in the extracted folder. Open %LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd to view the queue. Ctrl+C closes the viewer without cancelling tickets. Interactive hold is separate from short calls and managed runs.
