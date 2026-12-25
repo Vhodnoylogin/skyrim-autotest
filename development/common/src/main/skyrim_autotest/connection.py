@@ -60,11 +60,8 @@ def discover(mo2, edition, profile, port):
     mods = Path(value['mods'])
     active = [line[1:] for line in (source / 'modlist.txt').read_text(encoding='utf-8-sig').splitlines()
               if line.startswith('+')]
-    plugins = {mod: profile_inputs.plugin_directory(mods, mod) for mod in active}
-    providers = [mod for mod in active if (plugins[mod] / 'devbench.dll').is_file()]
-    if len(providers) != 1:
-        raise ValueError('Enable exactly one DevBench mod in the test profile, or supply a pinned --config')
-    value['required_mods'] = providers
+    from .installed_plugins import discover
+    value['required_mods'] = discover(value, active, require_devbench=True)
     game = Path(value['game'])
     if not game.is_absolute():
         raise ValueError('MO2 must specify an absolute game path')

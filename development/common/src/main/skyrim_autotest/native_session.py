@@ -14,12 +14,14 @@ def validate(settings):
     if 'npcPersistence' in settings and type(settings['npcPersistence']) is not bool:
         raise ValueError('npcPersistence requires an explicit boolean')
     if 'morphSession' in settings:
-        from .morph_session import validate_config
+        from .legacy_adapters import require
+        validate_config = require("morph_session").validate_config
         result['morphSession'] = validate_config(settings['morphSession'], result['nativeBindings'])
     if 'matrixLifecycle' in settings:
         if 'morphSession' in settings or settings.get('npcPersistence') is not True:
             raise ValueError('matrixLifecycle requires NPC persistence and a separate policy from morphSession')
-        from .matrix_lifecycle import validate_config
+        from .legacy_adapters import require
+        validate_config = require("matrix_lifecycle").validate_config
         result['matrixLifecycle'] = validate_config(settings['matrixLifecycle'], result['nativeBindings'])
     if 'npcPersistenceRoster' in settings:
         from .npc_persistence import validate_roster_config

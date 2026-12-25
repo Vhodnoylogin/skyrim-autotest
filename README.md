@@ -145,12 +145,27 @@ a versioned file protocol with exclusive owner tokens, monotonic leases and
 driver component acknowledgements. Protocol v2 has native harness coverage;
 its separate live-game qualification is still pending. See [ownership and credits](development/docs/ownership.md).
 
-This is an external developer tool, not an SKSE mod. Skyrim World Observer is an
-optional in-game data provider; install/stage it separately when a scenario uses
-its `inspect` kind. DevBench provides the in-game tool transport. Devkit's AHK
-frontend is optional and is not a serial prerequisite for this executor.
-For NIF/TRI geometry and morph evidence, use the separately installed
-[Morphbench companion](development/common/src/main/skyrim_autotest/examples/morphbench/README.md).
+Install the core as an MO2 mod and run the agent tools from its physical folder.
+DevBench provides the in-game transport. Skyrim World Observer is a separate
+provider for its `inspect` kind. Devkit's AHK frontend is optional.
+For offline NIF/TRI comparisons see the [MorphBench companion](development/integrations/morphbench/src/main/README.md).
+
+## Install optional observers
+
+Use the [SE/VR core and separate MO2 plugin instructions](development/docs/nexus.md).
+[Geometry](development/docs/geometry-plugin.md) samples meshes, skinning weights,
+bone transforms and optionally Havok in a single request. Havok, FSMP and CBPC
+are also available independently. Keep mod-specific scenarios and provider
+projects in their owning repositories. Legacy CLAW workflows require the developer kit.
+
+## Write a plugin for your mod
+
+Start with the [plugin SDK guide](development/docs/plugin-api.md). Keep your
+manifest, test DLL source, fixtures and assertions in your own repository.
+Use the existing declarative routes for commands. For new read-only data the
+SDK generates an actor or world observer. Autotest manages Launch Queue,
+startup, admission, evidence and recovery. The SE and VR core archives
+contain no observer DLLs.
 
 ## Developer wheel and portable installation
 

@@ -93,6 +93,16 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):d.validate('object.perform',r)
 
 class PlatformIntegrationTests(unittest.TestCase):
+    def test_legacy_selectors_stay_explicit(self):
+        from skyrim_autotest import platform
+        for name in d.ACTIONS | d.READS:
+            key = 'action' if name in d.ACTIONS else 'quantity'
+            self.assertIs(platform.preset_adapter({key: name}), d)
+        self.assertIsNone(platform.preset_adapter({'action': 'unrelated'}))
+        self.assertIsNone(platform.semantic_domain('state.read', {}))
+        with self.assertRaisesRegex(ValueError, 'Wrong morph-preset operation'):
+            platform.validate({'operation': 'object.perform', 'request': {'quantity': 'morph-preset-state'}})
+
     def test_platform_dispatch_and_candidate_fields(self):
         import time
         from skyrim_autotest import platform

@@ -18,7 +18,7 @@ from . import native
 from .restart_budget import digest
 from .command_bus import BusError, CommandBus, _json, _validate_json, action_ingress, load_config, routed_action_kind, strict_json
 
-TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'native14', 'driver', 'capture'}
+TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'native14', 'driver', 'capture', 'test-extension'}
 KEYS = {'W', 'A', 'S', 'D', 'SPACE'}
 INPUT_CONTRACT = {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}}
 INLINE_RESULT_BYTES = 16 * 1024
@@ -47,6 +47,8 @@ def validate(settings):
         raise InteractiveError('interactive_session sourceId must be operator.actions')
     result = dict(settings, channelConfig=str(Path(settings['channelConfig']).resolve()), allowedTools=list(allowed))
     if 'agentInput' in settings:
+        if 'test-extension' in allowed:
+            raise InteractiveError('Plugin reads require an unpaired agent session')
         if 'inspect' not in allowed:
             raise InteractiveError('agentInput requires the explicit inspect allowlist')
         result['agentInput'] = action_ingress(settings['agentInput'])
@@ -82,12 +84,14 @@ def validate(settings):
         if type(settings['npcPersistence']) is not bool: raise InteractiveError('npcPersistence requires an explicit boolean')
         if settings['npcPersistence'] and not result.get('nativeBindings'): raise InteractiveError('NPC persistence requires frozen native actor bindings')
     if 'morphSession' in settings:
-        from .morph_session import validate_config
+        from .legacy_adapters import require
+        validate_config = require("morph_session").validate_config
         result['morphSession'] = validate_config(settings['morphSession'],result.get('nativeBindings'))
     if 'matrixLifecycle' in settings:
         if 'morphSession' in settings or settings.get('npcPersistence') is not True:
             raise InteractiveError('matrixLifecycle requires NPC persistence and a separate policy from morphSession')
-        from .matrix_lifecycle import validate_config
+        from .legacy_adapters import require
+        validate_config = require("matrix_lifecycle").validate_config
         result['matrixLifecycle'] = validate_config(settings['matrixLifecycle'], result.get('nativeBindings'))
     if 'npcPersistenceRoster' in settings:
         from .npc_persistence import validate_roster_config
@@ -158,7 +162,10 @@ def _request(text, settings, session):
     edition = session.state.get('configuration', {}).get('game_edition', 'vr')
     if edition == 'se' and tool in ('driver', 'native14'):
         raise InteractiveError('VR-only tool is unavailable in this SE session')
-    if tool == 'inspect':
+    if tool == 'test-extension':
+        from .test_extension import agent_template
+        agent_template(session.state, args)
+    elif tool == 'inspect':
         if args.get('kind') == 'world_observer':
             from .observer_query import validate as validate_observer_query
             try:
@@ -194,7 +201,7 @@ def _request(text, settings, session):
         if 'timeoutMs' in args and (type(args['timeoutMs']) is not int or not 1 <= args['timeoutMs'] <= timeout * 1000):
             raise InteractiveError('Papyrus timeoutMs must fit the enclosing request deadline')
     elif tool == 'platform':
-        from . import platform, preset_domain
+        from . import platform
         platform.validate(args)
         operation, request = args.get('operation'), args.get('request', {})
         if operation == 'controller.perform':
@@ -208,8 +215,7 @@ def _request(text, settings, session):
             controller_dependencies([value], configuration)
             if _lease(value) > timeout:
                 raise InteractiveError('Controller motion and cleanup must fit the request timeout')
-        from . import morph_session
-        if morph_session.validate(operation,request):
+        if platform.semantic_domain(operation, request):
             from .npc_persistence import generic_roster
             generic_domain = request.get('domain') in ('save-state', 'actor-visual-freeze') and generic_roster(session.state.get('configuration', {})) is not None
             if edition!='se' or not (settings.get('morphSession') or settings.get('matrixLifecycle') or generic_domain) or not settings.get('nativeBindings'):
@@ -219,7 +225,7 @@ def _request(text, settings, session):
             return value
         if not (operation in platform.READS or
                 operation == 'controller.perform' and request.get('action') in platform.ACTIONS['controller.perform'] or
-                operation == 'object.perform' and request.get('action') in preset_domain.ACTIONS):
+                operation == 'object.perform' and platform.preset_adapter(request) is not None):
             raise InteractiveError('Interactive semantic actions allow bounded controllers and guarded morph presets only; no world/fixture/save/race mutation')
         if operation == 'object.perform' and not settings.get('nativeBindings'):
             raise InteractiveError('Interactive preset mutations require a frozen nativeBindings fixture policy and a newly created actor witness')
@@ -713,6 +719,9 @@ def run(session, settings):
                     elif request['operation'] == 'fixture-create':
                         from .fixture_actors import create
                         result = create(session, request['request'], deadline, settings['nativeBindings'])
+                    elif request['tool'] == 'test-extension':
+                        from .test_extension import agent_read
+                        result = agent_read(session, request['args'], command['id'], deadline)
                     else:
                         keyboard_owned |= request['tool'] == 'input' and request['args'].get('action') == 'down'
                         if (request['tool'] == 'platform' and request['args'].get('operation') == 'object.perform' and

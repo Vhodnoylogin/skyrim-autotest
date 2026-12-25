@@ -33,8 +33,8 @@ def package_files():
         ) == 1
     )
 
-def write_archive(path, entries):
-    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
+def write_archive(path, entries, *, exclusive=False):
+    with zipfile.ZipFile(path, 'x' if exclusive else 'w', zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(entries.items()):
             info = zipfile.ZipInfo(name, (2026, 10, 4, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
@@ -56,7 +56,8 @@ def main():
     if CHECKOUT:
         entries['README.md'] = (entries['README.md'].replace(b'development/common/src/main/', b'')
                                 .replace(b'development/tools/build/', b'')
-                                .replace(b'development/tools/', b'tools/').replace(b'development/docs/', b'docs/'))
+                                .replace(b'development/tools/', b'tools/').replace(b'development/docs/', b'docs/')
+                                .replace(b'development/plugins/', b'plugins/'))
     for name in ('tests/fixtures/vr13b-exit-observations.json', 'tools/native/devbench_136_arraydecode.xmake.lua',
                  'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock',
                  'tools/native/vr_original_capture.xmake.lua', 'tools/native/vr_original_capture.lock',
@@ -65,6 +66,13 @@ def main():
     allowed = {'docs': {'.md'}, 'tests': {'.py', '.cpp', '.h'}, 'tools': {'.py', '.cpp', '.h'},
                'native': {'.cpp', '.h', '.inl', '.psc'}, 'integrations': {'.js'}, 'agent-kit': {'.txt', '.md', '.json'}}
     trees = [(folder, source(folder), suffixes) for folder, suffixes in allowed.items()]
+    # Keep the reviewed SDK and examples in the developer kits only. Never collect
+    # arbitrary projects, generated manifests or local toolchain settings.
+    observers = ('plugins/havok', 'plugins/cbpc', 'plugins/fsmp', 'plugins/geometry')
+    for name in ('plugin-sdk/plugin.py', 'plugins/NOTICE.md', *(folder + '/plugin.json' for folder in observers)):
+        entries[name] = (DEV / name).read_bytes()
+    for folder in ('plugin-sdk', *observers, 'plugins/physics-evidence'):
+        trees.append((folder + '/src', DEV / folder / 'src', {'.py', '.cpp', '.h', '.md'}))
     if CHECKOUT:
         trees.extend([('native', SE_MAIN / 'native', allowed['native']),
                       ('tests', SE_TEST / 'tests', allowed['tests']),

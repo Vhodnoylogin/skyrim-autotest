@@ -2,14 +2,18 @@
 
 Give the agent this extracted archive, `PROMPT.txt`, a description of the mod,
 and an external configuration appropriate to the actual game. The agent needs
-Windows file/process/command access; no particular AI vendor or chat API is used.
-Python3.11+ is acquired separately. This kit contains our source and instructions,
-not Skyrim, MO2, SKSE, DevBench, drivers, models or private saves.
+Windows file, process and command access. Any AI vendor can use the kit.
+Install Python 3.11+ separately. You supply the game, MO2, SKSE, DevBench,
+drivers and any required private test assets.
+
+Resolve all paths from the directory containing `run.py` and `docs`.
+If reading this file in the `agent-kit` subfolder, go up one level first.
+For a wheel, resolve the guides from the installed `skyrim_autotest` package.
 
 Read `docs/standalone.md` in the distribution for the configuration and the
 complete CLI sequence. In a wheel installation, use
 `python -m skyrim_autotest` in the same commands.
-Set up [one external Dashboard](docs/launch-dashboard.md) for the entire stand.
+Set up one external Dashboard for the entire stand using `docs/launch-queue-install.md`.
 Share it across all editions and agents. Include `--requester NAME` on each run.
 
 1. Read `PROMPT.txt` and `docs/operation-notes.md`. Establish the actual requested scope.
@@ -51,6 +55,8 @@ Share it across all editions and agents. Include `--requester NAME` on each run.
    SE QASmoke example proves only basic tool/world access, not the tested mod.
    Supply subject actions and actual game-observed outcomes. SE New Game UI is
    unqualified; choose a declared cell or authorized hash-pinned ESS/SKSE pair.
+   For an extra native observation, see `docs/plugin-api.md`. Keep the plugin
+   in the mod repository. The full developer kit includes `plugin-sdk/plugin.py`.
    For mod-owned native bindings, read `docs/test-extension-abi.md`. Add the mod's
    pinned manifest and approved binding policy to the external configuration,
    then run `config-check --scenario PATH` on the exact scenario.
@@ -58,15 +64,16 @@ Share it across all editions and agents. Include `--requester NAME` on each run.
    in the standalone guide. Parse the result from stdout and read the returned
    run directory for game observations and restoration status. Choose the VR
    route and its providers for the requested test.
-7. Follow the local operator's scheduler if they use one. For a Polygon-managed
-   installation, see the separate Dashboard contract.
+7. Confirm `restored` and `launchNoticeClosed` are both true. Resolve an open
+   ticket through the shared Launch Queue before the next launch. See
+   `docs/launch-dashboard.md`. The managed runner acquires its own ticket.
 
 Full command reference, supported boundaries and recovery are in README and docs.
 Source/offline tests do not establish live acceptance of a new game/provider build.
 
-For an authorized interactive hold, follow `docs/interactive-agent.md` to bind an
-agent and separate player text and final-ASR sources, request a scene observation
-and confirm a reply through the selected output adapter.
+For an autonomous agent, see “Live agent” in `docs/nexus.md` and
+“Read the plugin from a live agent” in `docs/plugin-api.md`.
+Player assistance and voice input are deferred.
 
 For a qualified producer's already collected native14 diagnostics, use
 `validate-native14 --snapshot FILE --expected-pid PID --max-age-micros AGE`.

@@ -1,0 +1,11 @@
+{
+  "id": "autotest.havok", "version": "1.1.0", "editions": ["se", "vr"],
+  "name": "AutotestHavok", "provider": "autotest_havok", "author": "Skyrim Autotest",
+  "resultTypes": {
+    "bodyStatus": "string", "truncated": "boolean", "gameUnitsPerHavokUnit": "number",
+    "poseWindow.startNs": "integer", "poseWindow.endNs": "integer",
+    "poseWindow.knockStateBefore": "integer", "poseWindow.knockStateAfter": "integer",
+    "poseWindow.knockStateStable": "boolean", "poseWindow.frameStable": "boolean",
+    "poseWindow.traversalComplete": "boolean", "poseWindow.consistent": "boolean"
+  }
+}

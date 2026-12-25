@@ -481,6 +481,24 @@ HAND = {
 }
 
 
+def validate_papyrus_numbers(call, name):
+    """DevBench packs JSON integers as Papyrus Int even in a Float slot."""
+    if call.get('action') != 'call' or not isinstance(call.get('args'), list):
+        return
+    script, function = call.get('script'), call.get('function')
+    if not isinstance(script, str) or not isinstance(function, str):
+        return
+    for table in (MOBILITY, HAND):
+        params = table.get(script, (None, {}))[1].get(function)
+        if params is None:
+            continue
+        for i, (value, expected) in enumerate(zip(call['args'], params)):
+            if expected == 'float' and type(value) is int:
+                raise ValueError(f'{name}: {script}.{function} args[{i}] needs Papyrus Float, '
+                                 f'got JSON Int {value}. Write {value}.0 to preserve the Float type.')
+        return
+
+
 def validate_description(script, description, scope, methods):
     if str(description.get('name', '')).casefold() != script.casefold():
         raise AssertionError('Live Papyrus script identity mismatch: ' + script)

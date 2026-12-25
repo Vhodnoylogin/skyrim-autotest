@@ -29,6 +29,22 @@ def _sha(raw):
 
 class NativeRecipeTests(unittest.TestCase):
     @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
+    def test_nexus_installed_guides_are_navigable_offline(self):
+        from tools.build.build_nexus import GUIDES, PREFIX, RUNTIME, package
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in RUNTIME:
+                path = root/name
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes((DEV/name).read_bytes() if name in GUIDES else b'')
+            with ZipFile(package(root, 'se', {}, root)) as archive:
+                for name in GUIDES.values():
+                    guide = archive.read(PREFIX+name).decode('utf-8')
+                    for target in re.findall(r'\]\(([^)]+)\)', guide):
+                        if '://' not in target and not target.startswith('#'):
+                            self.assertIn(PREFIX+target.split('#')[0], archive.namelist(), name)
+
+    @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
     def test_nexus_omits_only_modules_outside_the_active_import_graph(self):
         import ast
         from tools.build.build_nexus import NEXUS_EXCLUDED

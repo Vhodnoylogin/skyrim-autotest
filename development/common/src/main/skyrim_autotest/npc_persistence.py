@@ -474,7 +474,7 @@ def observe(session, request, deadline, policy):
 def execute_generic(session, args, deadline, policy):
     """Owned fixture creation/identity/save/load without subject morph ledgers."""
     from .interactive_bindings import child_deadline
-    from .morph_session import validate as validate_semantic
+    from .fixture_request import validate as validate_semantic
     roster = generic_roster(session.state.get("configuration", {}))
     if roster is None:
         raise BindingError("Generic NPC semantics require their explicit frozen roster")

@@ -87,7 +87,7 @@ def _validated(check, *args, label='', errors=(ValueError,)):
         raise ConfigurationError(label + str(error)) from error
 
 
-def configure(value, base=None):
+def configure(value, base=None, *, discover_installed=False):
     if type(value) is not dict or type(value.get("schemaVersion")) is not int or value["schemaVersion"] != SCHEMA:
         raise ConfigurationError("Configuration needs schemaVersion 1")
     from .component_selection import require
@@ -430,12 +430,17 @@ def configure(value, base=None):
         raise ConfigurationError("Runtime data must be outside Git check-outs")
     if any(runtime == Path(result[k]) or runtime.is_relative_to(Path(result[k])) for k in ("game", "mods", "profiles", "overwrite", "mo2")):
         raise ConfigurationError("Runtime data must be outside live MO2/game directories")
+    # Bind installed plugins once, before publishing the same inputs to both
+    # config-check and the runner. Recovery uses an already frozen configuration.
+    if discover_installed:
+        from .installed_plugins import discover
+        _validated(discover, result, mods, errors=(ValueError, OSError, RuntimeError))
     P.value = result
     return P.snapshot()
 
 def load(path):
     path = Path(path).resolve()
-    return configure(json.loads(path.read_text(encoding="utf-8-sig")), path.parent)
+    return configure(json.loads(path.read_text(encoding="utf-8-sig")), path.parent, discover_installed=True)
 
 def template(edition='vr'):
     from .editions import target

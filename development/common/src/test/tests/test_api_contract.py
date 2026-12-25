@@ -3,6 +3,23 @@ from skyrim_autotest import api_contract
 
 
 class ApiContractTests(unittest.TestCase):
+    def test_scenario_preserves_papyrus_float_offsets(self):
+        from skyrim_autotest import scenarios
+        args = [{'form': '0x14'}, -110.0, 130.0, 0.0, False]
+        call = dict(action='call', script='ObjectReference', function='MoveTo', args=args)
+        step = {'tool':'papyrus', 'name':'place', 'args':call, 'assert':[{'path':'called','equals':True}]}
+        doc = dict(schemaVersion=1, cell='QASmoke', steps=[step])
+        scenarios.validate(doc)
+        for i in (1,2,3):
+            original = args[i]
+            args[i] = int(original)
+            with self.assertRaisesRegex(ValueError, rf'MoveTo args\[{i}\].*Float'):
+                scenarios.validate(doc)
+            args[i] = original
+        call['script'] = 'ThirdParty'
+        args[1] = -110
+        scenarios.validate(doc)
+
     def test_optional_features_are_bound_to_the_live_registry_and_process(self):
         from types import SimpleNamespace
         from unittest.mock import patch

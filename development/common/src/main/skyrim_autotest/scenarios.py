@@ -8,7 +8,7 @@ import re
 # The held executor ships as one self-contained script. Reuse its pure
 # predicates here so the same observations always receive the same verdict.
 from .session_guard import ToolError, fence_devbench
-from . import subject_reads
+from . import api_contract, subject_reads
 from .semantic_companion import (
     OPERATORS as _ASSERTION_OPERATORS, RESULT_TYPES, check, evaluate, field,
     json_equal, result_type, schema_one, validate_assertion as _validate_assertion,
@@ -125,6 +125,8 @@ def validate(scenario, configuration=None):
         if not isinstance(step.get('args', {}), dict):
             raise ValueError('Step args must be an object')
         validate_refs(step.get('args', {}))
+        if step['tool'] == 'papyrus':
+            api_contract.validate_papyrus_numbers(step.get('args', {}), step['name'])
         timeout = step.get('timeout', 20)
         if not result_type(timeout, 'number') or not 0 < timeout <= 180:
             raise ValueError('Step timeout must be finite and within (0, 180]')
@@ -289,6 +291,8 @@ def _execute_step(session, step, evidence):
                 result = execute_extension(session, step, end)
             else:
                 args = resolve_args(step.get('args', {}), session.state)
+                if step['tool'] == 'papyrus':
+                    api_contract.validate_papyrus_numbers(args, name)
                 if step['tool'] == 'inspect' and isinstance(args.get('kind'), str) and args['kind'] in (inspect_dependencies or {}):
                     from .inspect_dependencies import observe
                     result = observe(session, args, end)

@@ -88,6 +88,23 @@ class OwnedSnapshotV2Tests(unittest.TestCase):
                           })
         return {'basis': 'loaded_player3d_attached_cell_no_startup_menu', 'cellFormId': int(cell, 16)}
 
+    def test_external_observer_cold_start_requires_the_matching_owned_game(self):
+        seed = self.vr_origin()
+        self.export['provider'] = 'external_probe'
+        self.export['inputSchema']['properties']['kind']['const'] = 'external_probe'
+        capabilities = dict(self.envelope(), actions=['snapshot'], lifecycleEpoch=1, nativeStartupWitness=seed)
+        for edition, mode in [('vr','new-game'), ('se','cell')]:
+            self.state['gameEdition'] = edition
+            self.state['initialWorldTransition']['mode'] = mode
+            self.assertEqual(self.admit(capabilities)['nativeStartupWitness'], seed)
+            for invalid in [dict(capabilities, lifecycleEpoch=2), dict(capabilities, initialWorld=seed),
+                            dict(capabilities, nativeStartupWitness=dict(seed,cellFormId=1))]:
+                with self.assertRaisesRegex(ValueError, 'startup cell'):
+                    self.admit(invalid)
+        self.state['ownedLoadTransition'] = {'completed': True}
+        with self.assertRaisesRegex(ValueError, 'startup cell'):
+            self.admit(capabilities)
+
     def test_vr_initial_capability_and_sample_bind_native_and_executor_independently(self):
         initial = self.vr_origin()
         capabilities = dict(self.envelope(), actions=['snapshot'], lifecycleEpoch=1, initialWorld=initial)

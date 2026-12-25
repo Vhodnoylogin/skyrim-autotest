@@ -140,6 +140,9 @@ def main():
     env.pop('PYTHONPATH',None)
     env['PYTHONUTF8']='1'
     checks = ['release-bundle-verifier']
+    for suite in ('plugin-sdk', 'physics-evidence'):
+        call([sys.executable, '-I', '-B', str(portable / 'tools/run_tests.py'), suite], empty, env)
+        checks.append('portable-' + suite)
     def verify(label,command, *, timeout=60):
         call(command,empty,env,timeout=timeout)
         checks.append(label)
@@ -248,6 +251,9 @@ def main():
     checks.append('init-refuses-overwrite')
     installed=work/'installed'
     call([sys.executable,'-m','pip','install','--no-index','--no-deps','--target',str(installed),str(wheel_archive)],empty,env)
+    if any((installed / name).exists() for name in ('plugin-sdk', 'plugins', 'skyrim_autotest/examples/morphbench')):
+        raise RuntimeError('Optional plugin sources leaked into the executor wheel')
+    checks.append('wheel-excludes-optional-plugin-sources')
     catalogue_command = '''
 import json
 from pathlib import Path

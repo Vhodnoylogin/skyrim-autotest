@@ -14,6 +14,10 @@ def main():
     if CHECKOUT:
         suites['se'] = SE_TEST / 'tests'
         suites['vr'] = VR_TEST / 'tests'
+    for name in ('plugin-sdk', 'integrations/morphbench', 'plugins/physics-evidence'):
+        directory = DEV / name / 'src/test'
+        if CHECKOUT or directory.is_dir():
+            suites[directory.parents[1].name] = directory
     if len(sys.argv) == 1:
         codes = [subprocess.call([sys.executable, '-I', '-B', __file__, name]) for name in suites]
         return int(any(codes))

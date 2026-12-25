@@ -110,6 +110,40 @@ class ActorSceneTests(unittest.TestCase):
         result=self.read('actor.skeleton_physics',nodeNames=['NPC L Thigh [LThg]'],perspective='third-person')
         self.assertTrue(result['skeleton']['leftThigh']['node']['available'])
         self.assertEqual(result['skeleton']['leftThigh']['bodies'],[])
+    def test_vr_interactive_nodes_without_subscription(self):
+        from skyrim_autotest import observer_query
+        args={'kind':'world_observer','nodes':[{'ref':'0x14','name':'NPC R Hand [RHnd]','firstPerson':True}]}
+        self.assertIs(observer_query.validate(args,5,'vr'),args)
+        for field in ('physics','cbpc','fsmp','captureAction'):
+            with self.assertRaises(ValueError):observer_query.validate({**args,field:True},5,'vr')
+
+    def test_first_person_never_inherits_third_person_bodies(self):
+        self.addnode()
+        req={'observation':'actor.skeleton_physics','actor':SPEC,'nodeNames':['3BA'],'perspective':'first-person'}
+        with self.assertRaises(ValueError):a.validate('world.read',req)
+        req['actor']={'plugin':'Skyrim.esm','localId':'14'}
+        a.validate('world.read',req)
+        self.b.resolve=lambda spec:'0x14'
+        self.ident.update(sourcePlugin='Skyrim.esm',localFormId='0x14',form='0x14')
+        self.raw['nodes'][0].update(form='0x14',identity=self.ident,firstPerson=True)
+        self.raw.update(producerFrame=81,physics={'bodies':[{'form':'0x14','node':'3BA'}]})
+        result=self.b.observe(req)
+        self.assertTrue(self.calls[-1]['nodes'][0]['firstPerson'])
+        self.assertNotIn('physics',self.calls[-1])
+        self.assertEqual(result['sample']['producerFrame'],81)
+        self.assertEqual(result['physics']['status'],'unavailable')
+        self.assertEqual(result['skeleton']['nodes']['3BA']['bodies'],[])
+        self.raw['nodes'][0]['firstPerson']=False
+        with self.assertRaises(ValueError):self.b.observe(req)
+
+    def test_se_keeps_nodes_when_physics_unsupported(self):
+        self.s.state['configuration']={'game_edition':'se'}
+        self.addnode()
+        result=self.read('actor.skeleton_physics',nodeNames=['3BA'],perspective='third-person')
+        self.assertNotIn('physics',self.calls[-1])
+        self.assertEqual(result['physics']['status'],'unavailable')
+        self.assertTrue(result['skeleton']['nodes']['3BA']['node']['available'])
+
     def test_fixture_mutations_require_allowlist_and_owned_profile(self):
         req={'action':'set_fixture_actor_movement','actor':SPEC,'movement':'disabled'}
         config.P.value={}

@@ -49,6 +49,33 @@ def vector(value):
     return [number(v, -5, 5) for v in value['xyz']]
 
 
+def semantic_domain(operation, request):
+    """Load the legacy fixture/morph adapter only for explicit domain requests."""
+    if 'domain' in request:
+        from . import fixture_request, legacy_adapters
+        if fixture_request.validate(operation, request):
+            return fixture_request
+        if request['domain'] == 'actor-visual-freeze':
+            from . import visual_freeze
+            if visual_freeze.validate(operation, request):
+                return visual_freeze
+        adapter = legacy_adapters.optional('morph_session')
+        if adapter and adapter.validate(operation, request):
+            return adapter
+
+
+def preset_adapter(request):
+    """Keep the legacy preset adapter off unrelated reads and controller actions."""
+    selector = request.get('quantity') or request.get('action')
+    if isinstance(selector, str):
+        from .legacy_adapters import optional
+        preset_domain = optional('preset_domain')
+        if preset_domain is None:
+            return None
+        if selector in preset_domain.READS or selector in preset_domain.ACTIONS:
+            return preset_domain
+
+
 def validate(args):
     operation = args.get('operation')
     if set(args) - {'operation', 'request'} or operation not in READS | ACTIONS.keys():
@@ -84,10 +111,10 @@ def validate(args):
     if frame_progress.validate(operation, req): return
     from . import se_gameplay
     if se_gameplay.validate(operation, req): return
-    from . import morph_session
-    if morph_session.validate(operation,req): return
-    from . import preset_domain
-    if preset_domain.validate(operation, req): return
+    if semantic_domain(operation, req): return
+    if adapter := preset_adapter(req):
+        adapter.validate(operation, req)
+        return
     from . import grip_exchange
     if grip_exchange.validate(operation, req): return
     from . import photography
@@ -537,8 +564,8 @@ class Backend:
                             'basis': 'native Potion and MagicEffect queries; sequential non-atomic snapshot'}}
 
     def observe(self, req):
-        from . import preset_domain
-        if req.get('quantity') in preset_domain.READS: return preset_domain.observe(self, req)
+        if (adapter := preset_adapter(req)) and req.get('quantity') in adapter.READS:
+            return adapter.observe(self, req)
         from . import photography
         if req.get('observation') in photography.READS:return photography.observe(self,req)
         from . import actor_scene
@@ -764,8 +791,8 @@ class Backend:
         return {'inputIssued': True, 'observedGameplaySuccess': None, 'publication': response}
 
     def mutate(self, req):
-        from . import preset_domain
-        if req.get('action') in preset_domain.ACTIONS: return preset_domain.perform(self, req)
+        if (adapter := preset_adapter(req)) and req.get('action') in adapter.ACTIONS:
+            return adapter.perform(self, req)
         action = req['action']
         from . import photography
         if action in photography.ACTIONS:return photography.perform(self,req)
@@ -945,13 +972,16 @@ def execute(session, args, deadline):
     from . import se_gameplay
     if se_gameplay.validate(op, req):
         return se_gameplay.observe(backend, req) if op == 'world.read' else se_gameplay.perform(backend, req)
-    from . import morph_session
-    if morph_session.validate(op,req):
+    if domain := semantic_domain(op, req):
         policy=native_settings(session.state.get('configuration',{})).get('nativeBindings')
         from . import npc_persistence
         if req.get('domain') in ('save-state', 'actor-fixture', 'actor-fixture-identity') and npc_persistence.generic_roster(session.state.get('configuration', {})) is not None:
             return npc_persistence.execute_generic(session,args,deadline,policy)
-        return morph_session.execute(session,args,deadline,policy)
+        from . import legacy_adapters
+        if req.get('domain') == 'actor-visual-freeze' and not native_settings(session.state.get('configuration',{})).get('matrixLifecycle'):
+            from .interactive_bindings import child_deadline
+            return domain.execute(session, args, child_deadline(deadline), policy)
+        return legacy_adapters.require('morph_session').execute(session,args,deadline,policy)
     if op == 'state.read':
         scene = backend.call('inspect', {'kind': 'scene'})
         menus = backend.call('menu', {'action': 'list', 'includeFlags': True})

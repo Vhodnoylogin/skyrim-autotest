@@ -679,6 +679,31 @@ int main()
                 refused["taskAuthority"]["currentTid"] != GetCurrentThreadId() &&
                 refused["taskAuthority"]["handleWait"] == WAIT_TIMEOUT,
                 "legacy dispatch mismatch is diagnosed without sampling or rebinding");
+        struct NativeReader : SyntheticAnchoredVR { using NativeStartupWitness = void; };
+        using Mode = autotest::observation::SKSETaskThread::Mode;
+        for (auto mode : {Mode::seWindow, Mode::vrWindow}) {
+            syntheticWindows = {true, 1, reinterpret_cast<HWND>(3), GetCurrentThreadId()};
+            autotest::observation::Provider<NativeReader> cold(queue, mode == Mode::vrWindow);
+            cold.CaptureStartupThread(mode, FakeSEWindows);
+            auto probe = NextTask();
+            OnEvent(cold, Message::kDataLoaded);
+            if (mode == Mode::seWindow) Run(probe.get());
+            const auto admit = [&] {
+                auto sent = NextPump();
+                auto call = std::async(std::launch::async, [&] { return cold.HandleRequest(capabilities); });
+                Require(sent.wait_for(2s) == std::future_status::ready, "cold capability must reach the pump");
+                sent.get().sample(mode == Mode::seWindow ? firstPumpReturn : firstVRPumpReturn);
+                return call.get();
+            };
+            NativeReader::cell = 0;
+            Require(admit()["error"] == "world_unavailable", "no attached cell");
+            NativeReader::cell = 42;
+            const auto caps = admit();
+            Require(caps.at("lifecycleEpoch") == 1 && caps.at("nativeStartupWitness").at("cellFormId") == 42
+                    && cold.HasActiveWorld(1), "plain capabilities establish the witnessed first epoch");
+            OnEvent(cold, Message::kPreLoadGame);
+            Require(cold.HandleRequest(capabilities)["error"] == "world_unavailable", "no bootstrap during load");
+        }
         std::cout << "Passed native parser, identity, lifecycle and task-queue checks with synthetic snapshots.\n";
         return 0;
     } catch (const std::exception& error) {

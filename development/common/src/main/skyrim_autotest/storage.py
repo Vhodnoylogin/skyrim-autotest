@@ -28,18 +28,22 @@ def sha(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def atomic_json(path, value):
+def atomic_json(path, value, *, compact=False):
+    # Encode before opening the temporary file. A multi-MiB run state otherwise
+    # makes hundreds of thousands of tiny writes on every checkpoint.
+    payload = json.dumps(value, ensure_ascii=False, indent=None if compact else 2,
+                         separators=(',', ':') if compact else None)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-    with temp.open('w', encoding='utf-8') as f:
-        json.dump(value, f, indent=2, ensure_ascii=False)
+    with temp.open('x', encoding='utf-8') as f:
+        f.write(payload)
         f.flush()
         os.fsync(f.fileno())
     for attempt in range(20):
         try:
             os.replace(temp, path)
-            break
+            return
         except PermissionError:
             # Windows can briefly deny replacement while the guardian reads it.
             if attempt == 19:

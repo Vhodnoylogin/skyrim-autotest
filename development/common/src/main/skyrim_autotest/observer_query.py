@@ -1,4 +1,4 @@
-"""Strict admission of the SE observer's bounded, read-only inspection schema.
+"""Strict admission of the SE and VR observers' bounded, read-only inspection schema.
 
 This validates request shape only. Existing session ownership, absolute deadline,
 provider qualification and returned evidence checks remain the caller's job.
@@ -67,8 +67,8 @@ def _wire_size(args):
 
 def validate(args, timeoutSeconds, edition):
     """Raise ValueError on refusal; return the same unmodified args on success."""
-    if type(edition) is not str or edition != 'se':
-        raise ValueError('This World Observer query schema is admitted only for SE')
+    if type(edition) is not str or edition not in ('se', 'vr'):
+        raise ValueError('World Observer requires SE or VR')
     if type(timeoutSeconds) not in (int, float):
         raise ValueError('Observer enclosing timeoutSeconds must be finite and positive')
     try:
@@ -77,7 +77,10 @@ def validate(args, timeoutSeconds, edition):
         finite = False
     if not finite or timeoutSeconds <= 0:
         raise ValueError('Observer enclosing timeoutSeconds must be finite and positive')
-    _object(args, _TOP_FIELDS, 'Observer query', {'kind'})
+    # VR physics snapshots can create a subscription. Keep them on the
+    # managed actor path, never the generic interactive read channel.
+    allowed = _TOP_FIELDS if edition == 'se' else {'kind', 'action', 'refs', 'nodes', 'timeoutMs'}
+    _object(args, allowed, 'Observer query', {'kind'})
     if type(args['kind']) is not str or args['kind'] != 'world_observer':
         raise ValueError('Observer query requires kind world_observer')
     action = args.get('action', 'snapshot')

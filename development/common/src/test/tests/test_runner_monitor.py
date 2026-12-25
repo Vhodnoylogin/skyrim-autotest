@@ -21,6 +21,29 @@ class MonitorTests(unittest.TestCase):
 
     def write_pulse(self,pulse):runner.atomic_json(self.root/'heartbeat.json',pulse)
 
+    def test_compact_checkpoint_preserves_observations_and_preceding_durable_state(self):
+        current = self.root/'state.json'
+        self.state['checks'] = [{'name':'Проверка\nкисти', 'observation':{'weights':[0,0.5,1], 'origin':None}}]*66
+        self.session.save()
+        original = current.read_bytes()
+        self.assertEqual(json.loads(original), self.state)
+        self.assertNotIn(b'\n', original)
+        self.assertIn('кисти'.encode(), original)
+        self.state['invalid'] = object()
+        with self.assertRaises(TypeError):
+            self.session.save()
+        self.assertEqual(current.read_bytes(), original)
+        self.assertEqual(list(self.root.glob('*.tmp')), [])
+        del self.state['invalid']
+        self.state['phase'] = 'stop-and-restore'
+        with patch('skyrim_autotest.storage.os.fsync', side_effect=OSError('disk fault')):
+            with self.assertRaisesRegex(OSError, 'disk fault'):
+                self.session.save()
+        self.assertEqual(current.read_bytes(), original)
+        self.session.save()
+        self.assertEqual(runner.read_json(current), self.state)
+        self.assertEqual(runner.Session(self.root).state, self.state)
+
     def test_background_save_never_traverses_main_owned_mutable_lifecycle(self):
         class UnserializableLifecycle:
             def __deepcopy__(self,memo):raise AssertionError('Cannot traverse mutable lifecycle')

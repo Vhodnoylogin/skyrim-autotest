@@ -327,7 +327,7 @@ class Session:
                 atomic_json(self.dir/'heartbeat.json',runner_monitor.snapshot(self.state))
                 return
             self.state['stateSavedAt'] = time.time()
-            atomic_json(self.dir / 'state.json', self.state)
+            atomic_json(self.dir / 'state.json', self.state, compact=True)
 
     def log(self, kind, **details):
         from .scenario_evidence import journal_context

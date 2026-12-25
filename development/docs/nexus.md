@@ -14,6 +14,14 @@ Player assistance is deferred. The Polygon launcher is a placeholder. Only the t
 3. Right-click the mod and choose **Open in Explorer**. Open `SKSE\SkyrimAutotest`. Give this absolute path and the test profile name to the agent. There is no ESP, MCM entry or background service.
 4. Close MO2, finish the installation ticket and leave Steam signed in. Run the edition's `Autotest.cmd` from that physical folder. The agent prepares the configuration and tests below. Installing the archive starts neither the game nor a microphone listener.
 
+### Optional observer mods (agent setup)
+
+The core works without observer mods. Keep the edition prerequisites below, including SKSE, DevBench, MO2 API Bridge and the shared queue. For each extra observation install one matching SE or VR ZIP as a **separate** MO2 mod. Enable it in the test profile before connecting. Do not merge into the core, copy to Overwrite or stage a second DLL. Only enable trusted binaries after checking their archive hashes. SKSE loads enabled DLLs at startup even if the agent never requests a sample.
+
+Run the normal profile connection again after changing the enabled set. The connector reads active mods, records their manifests and pins the physical DLL winners. For a hand-written config, include the exact enabled folder names in `required_mods`. Remove obsolete pins when changing versions. A missing required mod, wrong edition, duplicate provider or mismatched winner blocks the run. Select a provider with its supplied `test-extension` step. Disabling a mod and reconnecting removes it from new sessions. Close the game before switching.
+
+[Geometry](geometry-plugin.md) reads actor meshes, selected vertices, weights and bones. It can include Havok in the same sample without installing a second observer. Havok alone observes rigid bodies and pose boundaries. CBPC requires matching CBPC and reports events. FSMP requires matching hdtsmp64 and reports bodies and constraints. Stock FSMP does not supply solver contact points. Use the matching plugin scenario and module hashes. Legacy CLAW presets, morph sessions and matrix workflows require the full developer kit. MorphBench file analysis is maintained separately.
+
 ### One shared Skyrim Launch Queue
 
 The installing agent sets this up once per Windows account, outside the games and all MO2 installations. Reuse `%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd`. If missing, obtain the separate **Skyrim-Launch-Queue-0.5.1.zip** and verify its SHA-256 against `launchQueue.sha256` in `dependencies.json`. Extract the complete ZIP to a temporary directory. From that directory, run `.\Install.cmd --quiet` and require exit code zero. Follow `INSTALL.md` for upgrades and external tickets.
@@ -114,6 +122,8 @@ Use `connect --mode agent` with the same MO2 and profile, or use `.\Autotest.cmd
 ```
 
 Read each result before choosing the next request. To issue a tool command, replace `--inspect scene` with `--request FILE` and supply a UTF-8 JSON object such as `{"schemaVersion":1,"operation":"tool","tool":"inspect","args":{"kind":"scene"},"timeoutSeconds":5}`. Use a fresh ID per action. Retrying the same ID and payload queries the existing command. Never resubmit an uncertain action with a new ID. Check the observed effect, end the session, then wait for the original process to finish restoration.
+
+For mod-specific read-only tools, see `docs/plugin-api.md` in the matching full developer kit. Ask the mod author for their pinned observer and scenario. Plugin reads require explicit opt-in and a prepared scenario step.
 
 ## Optional speech setup for an agent
 

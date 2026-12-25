@@ -1,0 +1,25 @@
+{
+  "id": "autotest.geometry", "version": "1.0.2", "editions": ["se", "vr"],
+  "name": "AutotestGeometry", "provider": "autotest_geometry", "author": "Skyrim Autotest",
+  "selection": {
+    "type": "object", "additionalProperties": false,
+    "properties": {
+      "perspective": {"enum": ["third-person", "first-person"]},
+      "name": {"type": "string", "minLength": 1, "maxLength": 255},
+      "contains": {"type": "string", "minLength": 1, "maxLength": 255},
+      "path": {"type": "string", "minLength": 1, "maxLength": 512},
+      "indices": {"type": "array", "maxItems": 128, "items": {"type": "integer", "minimum": 0, "maximum": 65534}},
+      "nodes": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 255}},
+      "topology": {"type": "boolean"},
+      "includeHavok": {"type": "boolean"}
+    }
+  },
+  "resultTypes": {
+    "geometry.status": "string", "geometry.reason": "string", "geometry.matchCount": "integer",
+    "geometry.skinStatus": "string", "geometry.vertexStatus": "string", "geometry.cacheStatus": "string",
+    "geometry.topologyStatus": "string", "geometry.vertexSamples": "integer", "geometry.boneCount": "integer",
+    "geometry.transformCount": "integer",
+    "geometry.window.consistent": "boolean", "geometry.sameFrameHavok": "boolean",
+    "geometry.drawObserved": "boolean", "truncated": "boolean", "bodyStatus": "string"
+  }
+}

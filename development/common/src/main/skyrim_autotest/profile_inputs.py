@@ -57,20 +57,30 @@ def selected_mods(configuration, modlist):
 
 
 def installed_dlls(mods_directory, required, *, fingerprint):
-    mods_directory = Path(mods_directory)
-    return {str(file.relative_to(mods_directory)): fingerprint(file) for mod in sorted(required)
-            for file in plugin_directory(mods_directory, mod).glob('*.dll')}
+    return {str(file.relative_to(mods_directory)): fingerprint(file)
+            for _, _, plugins in plugin_directories(Path(mods_directory), sorted(required))
+            for file in plugins.glob('*.dll')}
 
 
-def plugin_directory(mods_directory, mod):
-    root = mods_directory / mod
-    if (not root.resolve().is_relative_to(mods_directory.resolve()) or root.resolve() == mods_directory.resolve()
-            or PureWindowsPath(mod).name != mod or mod in ('.', '..')):
-        raise Blocked('Enabled mod path escapes the configured mods directory')
-    plugins = root / 'SKSE/Plugins'
-    if not plugins.resolve().is_relative_to(root.resolve()):
-        raise Blocked('SKSE plugin directory escapes its mod directory: ' + mod)
-    return plugins
+def plugin_directories(mods_directory, mods):
+    """Validate each enabled folder once per scan, preserving its MO2 spelling."""
+    parent = mods_directory.resolve()
+    for mod in mods:
+        if not mod or PureWindowsPath(mod).name != mod or mod in ('.', '..'):
+            raise Blocked('Enabled mod path escapes the configured mods directory')
+        root = mods_directory / mod
+        base = root.resolve()
+        if base == parent or not base.is_relative_to(parent):
+            raise Blocked('Enabled mod path escapes the configured mods directory')
+        # Most mods have no SKSE folder. A broken link still needs validation.
+        try:
+            (root / 'SKSE').lstat()
+        except FileNotFoundError:
+            continue
+        plugins = root / 'SKSE/Plugins'
+        if not plugins.resolve().is_relative_to(base):
+            raise Blocked('SKSE plugin directory escapes its mod directory: ' + mod)
+        yield mod, base, plugins
 
 
 def root_builder_files(configuration, source, edition, *, require_idle=True):

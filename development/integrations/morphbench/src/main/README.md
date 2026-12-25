@@ -8,10 +8,10 @@ Use Python 3.11+ for the companion and a separate clean Windows x64 copy of Morp
 
 Follow [Morphbench installation](https://github.com/Vhodnoylogin/morphbench/blob/v0.8.8/src/main/docs/install-layout.md) and initialize its default settings in that copy. Leave `pynifly` and `addonDirectory` empty in `app/morphbench.json`. The companion requires the structured deployment with its original app and runtime manifests, bundled Python and PyNifly, and no local add-ons or unlisted files. The runtime is obtained separately.
 
-From an unpacked Autotest release, save a pin for the approved installation. Reapprove the manifests and settings when upgrading Morphbench.
+From the repository’s `development` directory, save a pin for the approved installation. Reapprove the manifests and settings when upgrading Morphbench.
 
 ```powershell
-$companion = 'skyrim_autotest/examples/morphbench/run.py'
+$companion = 'integrations/morphbench/src/main/run.py'
 $tool = 'D:/Autotest-tools/Morphbench'
 $work = 'D:/Autotest-artifacts/morph-check'
 python -B -X utf8 $companion pin --tool-root $tool | Set-Content -Encoding utf8NoBOM "$work/morphbench.pin.json"

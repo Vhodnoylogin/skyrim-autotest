@@ -259,6 +259,8 @@ def admit(backend, export, game, registry, requests, *, required_capabilities=No
         raise ValueError('Inspect provider module changed during capabilities')
     admission = {'module': image, 'session': token, 'epoch': epoch,
                  'inputSchemaSha256': digest(export['inputSchema'])}
+    if 'nativeStartupWitness' in capabilities:
+        admission['nativeStartupWitness'] = require_plugin_startup(state, export, game, generation, epoch, capabilities)
     if 'initialWorld' in capabilities:
         if current_transition_key(state) == 'ownedLoadTransition':
             raise ValueError('Initial VR observation cannot establish a loaded save')
@@ -445,14 +447,30 @@ def _supports_initial_vr(export):
     return export['responseContract'] == _OWNED_V2 and export['provider'] in _VR_INITIAL_PROVIDERS
 
 
+def require_plugin_startup(state, export, game, generation, epoch, capabilities):
+    """Bind a plugin's native startup observation to an independently settled world."""
+    cell = _initial_cell(state, game, generation, allow_desktop=True)
+    witness = capabilities['nativeStartupWitness']
+    if (export['responseContract'] != _OWNED_V2 or 'initialWorld' in capabilities
+            or current_transition_key(state) != 'initialWorldTransition' or epoch != 1
+            or cell is None or not json_equal(witness, {'basis': _VR_INITIAL_BASIS, 'cellFormId': cell})):
+        raise ValueError('Plugin startup cell does not match the owned initial world')
+    return witness
+
+
 def _initial_vr_cell(state, game, generation):
+    return _initial_cell(state, game, generation, allow_desktop=False)
+
+
+def _initial_cell(state, game, generation, *, allow_desktop):
     from .owned_saves import lifecycle
     from .readiness_state import gameplay_ready
 
     origin = state.get('initialWorldTransition', {})
-    if (state.get('gameEdition') != 'vr' or not state.get('testProfile')
+    desktop = allow_desktop and state.get('gameEdition') == 'se'
+    if ((not desktop and state.get('gameEdition') != 'vr') or not state.get('testProfile')
             or not _bounded(generation, 1) or type(origin) is not dict
-            or origin.get('mode') != 'new-game' or not json_equal(origin.get('beforeGame'), game)):
+            or origin.get('mode') != ('cell' if desktop else 'new-game') or not json_equal(origin.get('beforeGame'), game)):
         return None
     origin_generation = origin.get('worldGeneration')
     if generation != origin_generation:
@@ -576,6 +594,8 @@ def snapshot_cursor(export, request, raw, game, world_generation, admission, non
             raise ValueError('World Observer snapshot lacks phase, world epoch or units')
         _observer_rows(request, raw, witnesses or {})
     else:
+        if not json_equal(raw.get('nativeStartupWitness'), admission.get('nativeStartupWitness')):
+            raise ValueError('Plugin startup cell changed after admission')
         if not json_equal(raw.get('initialWorld'), admission.get('initialWorld')):
             raise ValueError('Inspect snapshot initial world source changed after admission')
         sample = raw.get('sample')

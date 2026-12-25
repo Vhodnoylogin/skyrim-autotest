@@ -207,6 +207,9 @@ def _admit(admission_rows, export, state, world, before_line, required_capabilit
     qualification_modules.require_image(image_pin['basename'].casefold(), image_pin['sha256'], image)
     expected = {'module': image, 'session': session, 'epoch': epoch,
                 'inputSchemaSha256': digest(export['inputSchema'])}
+    if 'nativeStartupWitness' in capabilities:
+        expected['nativeStartupWitness'] = inspect_extension.require_plugin_startup(
+            state, export, game, world['worldGeneration'], epoch, capabilities)
     if 'initialWorld' in capabilities:
         expected['initialWorld'] = inspect_extension.require_initial_vr_evidence(
             state, export, game, world['worldGeneration'], epoch, capabilities)

@@ -5,7 +5,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest.examples.morphbench import run as companion
+import importlib.util
+
+path = Path(__file__).resolve().parents[1] / 'main/run.py'
+spec = importlib.util.spec_from_file_location('morphbench_companion', path)
+companion = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(companion)
 
 
 def dump(path, value):

@@ -20,12 +20,15 @@ PYTHON = 'python-3.14.11-embed-amd64.zip'
 PYTHON_SHA256 = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
 LAUNCHERS = {'Autotest': ('', 'connect'),
              'Polygon': ('polygon ', 'polygon')}
-RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, 'docs/nexus.md'}
+GUIDES = {'docs/nexus.md': 'START-HERE.md', 'docs/geometry-plugin.md': 'geometry-plugin.md',
+          'docs/physics-plugins.md': 'physics-plugins.md'}
+RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, *GUIDES}
 # The two automated modes need neither player assistance nor standalone developer utilities.
 # The full portable, wheel and selectable developer components keep their sources.
 NEXUS_EXCLUDED = {f'skyrim_autotest/{name}.py' for name in (
     'voice_audio', 'voice_listener', 'voice_operator', 'microphone_probe', 'asr_bridge',
     'owner_speech', 'owner_text', 'owner_attach', 'owner_reply_artifact', 'owner_capture_archive',
+    'preset_domain', 'morph_session', 'matrix_lifecycle', 'matrix_evaluator', 'morph_analysis',
     'manual_scene', 'morph_qualification', 'platform_mapping', 'dashboard_reset')}
 
 
@@ -52,7 +55,8 @@ def package(directory, edition, entries, output):
         raise ValueError('Models belong outside the Nexus archives')
     if edition == 'se':
         payload.pop('skyrim_autotest/examples/startup.json', None)
-    payload['START-HERE.md'] = payload.pop('docs/nexus.md')
+    for source, target in GUIDES.items():
+        payload[target] = payload.pop(source).replace(b'(nexus.md)', b'(START-HERE.md)')
     payload.update(entries)
     archive = output / f'Skyrim-Autotest-{edition.upper()}-{VERSION}.zip'
     write_archive(archive, {prefix + name: raw for name, raw in payload.items()})

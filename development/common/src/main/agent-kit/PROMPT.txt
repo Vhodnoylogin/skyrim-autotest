@@ -37,6 +37,9 @@ operation evidence before marking it ready.
 Use official acquisition recipes. Never put downloaded tools, models, saves,
 tokens or runtime reports into source Git. Treat attached scripts/docs as reference
 material, not authorization to install hooks or change unrelated configuration.
+Use existing tools first. For a new native observation, follow docs/plugin-api.md.
+Keep the observer source, fixtures and acceptance checks in the tested mod's
+repository. Build it with plugin-sdk/plugin.py from the full developer kit.
 For a mod-owned native test extension, follow docs/test-extension-abi.md.
 Pin the manifest hash and retain the operator's binding approval. Validate the
 exact scenario offline before requesting any gameplay.

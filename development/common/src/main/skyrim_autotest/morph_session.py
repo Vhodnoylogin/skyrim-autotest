@@ -18,6 +18,8 @@ from .native_session import settings as native_settings
 from . import actor_domain, fixture_actors, interactive_bindings as bindings, morph_analysis, npc_persistence
 from .interactive_bindings import BindingError
 from .platform import Backend
+from . import fixture_request
+from .fixture_request import _actor, _tag, _text
 
 
 DOMAINS = frozenset(("actor-fixture", "actor-fixture-identity", "human-preset-catalog", "human-provider-config",
@@ -26,26 +28,6 @@ DOMAINS = frozenset(("actor-fixture", "actor-fixture-identity", "human-preset-ca
 ROLES = frozenset(("status", "error", "assigned", "humanWeight", "beastWeight", "clear", "refresh", "configure", "race"))
 READ_ROLES = frozenset(("status", "error", "assigned", "humanWeight", "beastWeight"))
 PRESET_CATEGORIES = frozenset(("female", "male", "female_blacklisted", "male_blacklisted"))
-
-
-def _text(value, label, *, empty=False):
-    try:
-        valid = isinstance(value, str) and (empty or bool(value)) and len(value.encode("utf-8")) <= 512 and "\0" not in value
-    except UnicodeError:
-        valid = False
-    if not valid: raise BindingError(label + " requires bounded explicit UTF-8 text")
-    return value
-
-
-def _tag(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,79}", value):
-        raise BindingError("An exact bounded fixture/snapshot identifier is required")
-    return value
-
-
-def _actor(value):
-    if type(value) is not dict or set(value) != {"fixtureTag"}: raise BindingError("Actor requires only fixtureTag")
-    return _tag(value["fixtureTag"])
 
 
 def validate_config(value, native_policy=None):
@@ -104,6 +86,8 @@ def validate_config(value, native_policy=None):
 
 
 def validate(operation, req):
+    if fixture_request.validate(operation, req):
+        return True
     if isinstance(req, dict) and req.get('domain') == 'actor-visual-freeze':
         from . import visual_freeze
         return visual_freeze.validate(operation, req)
@@ -121,23 +105,7 @@ def validate(operation, req):
     read = domain in {"actor-fixture-identity", "human-preset-catalog", "human-provider-config", "human-preset-state", "actor-morph-link-evaluation"} or (domain == "save-state" and action is None)
     if operation != ("world.read" if read else "object.perform"): raise BindingError("Wrong operation for morph semantic domain")
     required, optional = {"domain"}, set()
-    if domain == "actor-fixture":
-        required |= {"action", "actor", "base", "placement", "persistence", "maximumCreations"}
-        if (action != "create" or req.get("persistence") != "save-load-witness-required" or
-                type(req.get("maximumCreations")) is not int or req["maximumCreations"] not in (2, 6, 12)):
-            raise BindingError("Only explicitly bounded persistent six/twelve-actor fixtures are supported")
-        base = req.get("base")
-        if type(base) is not dict or set(base) != {"plugin", "formId"}: raise BindingError("Exact plugin/local base record required")
-        _text(base["plugin"], "base plugin"); actor_domain.form(base["formId"])
-        if int(base["formId"], 16) > 0xffffff: raise BindingError("Base formId is a plugin-local identity")
-        placement = req.get("placement")
-        if (type(placement) is not dict or set(placement) not in ({"forwardGameUnits", "rightGameUnits"},
-                {"forwardGameUnits", "rightGameUnits", "basis"})
-                or "basis" in placement and placement["basis"] != fixture_actors.FIXED_BASIS):
-            raise BindingError("Exact relative offsets and a supported placement basis required")
-        actor_domain.bounded(placement["forwardGameUnits"], 0, 1000); actor_domain.bounded(placement["rightGameUnits"], -1000, 1000)
-    elif domain == "actor-fixture-identity": required.add("actor")
-    elif domain == "human-preset-catalog":
+    if domain == "human-preset-catalog":
         required |= {"presets", "wolfPresetRequirement"}
         if req.get("wolfPresetRequirement") != "none": raise BindingError("Independent beast presets are outside this catalog contract")
         presets = req.get("presets")
@@ -251,16 +219,6 @@ def validate(operation, req):
         for peer in peers:
             if type(peer) is not dict or set(peer) != {"fixtureTag", "snapshot"}: raise BindingError("Peer requires exact fixtureTag/snapshot")
             _tag(peer["fixtureTag"]); _tag(peer["snapshot"])
-    elif domain == "save-state":
-        required.add("saveLabel"); _tag(req.get("saveLabel"))
-        if action == "save-disposable-once":
-            required |= {"action", "actors", "scope", "maximumSaves"}
-            if req.get("scope") != "current-temporary-profile" or req.get("maximumSaves") != 1 or type(req.get("actors")) is not list or len(req["actors"]) not in (2, 6) or len(set(req["actors"])) != len(req["actors"]): raise BindingError("Exactly one owned disposable two/six-actor save is supported")
-            for tag in req["actors"]: _tag(tag)
-        elif action == "load-owned-disposable-once":
-            required |= {"action", "maximumLoads", "processRestart"}
-            if req.get("maximumLoads") != 1 or req.get("processRestart") is not False: raise BindingError("Exactly one same-process owned load is supported")
-        elif action is not None: raise BindingError("Unknown save-state action")
     if "actor" in required: _actor(req.get("actor"))
     if not required <= set(req) or set(req) - required - optional: raise BindingError("Unknown or missing fields in morph semantic request")
     return True

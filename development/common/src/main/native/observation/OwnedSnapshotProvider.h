@@ -34,7 +34,13 @@ class Provider {
     static constexpr bool requiresTarget = requires(const Json& field) {
         { Policy::ParseTarget(field) } -> std::same_as<std::uint32_t>;
     };
+    // Only explicitly selectable actor snapshots can receive a frozen selector.
+    static constexpr bool withSelection = requires(Json& reply, std::uint32_t target, const Json& selection) {
+        { Policy::SampleSelected(reply, target, selection) } -> std::same_as<const char*>;
+    };
+    static_assert(!withSelection || (requiresTarget && !withOperationNonce));
 
+    static constexpr bool nativeStartup = requires { typename Policy::NativeStartupWitness; };
     static constexpr bool hasVRInitialObservation = requires {
         { Policy::ObserveVRInitialCell() } -> std::same_as<std::uint32_t>;
     };
@@ -144,7 +150,8 @@ public:
         for (const auto& field : input.items()) {
             const auto& key = field.key();
             if (key != "kind" && key != "action" && key != "timeoutMs" && key != "requestNonce" &&
-                !(requiresTarget && key == "targetFormId") && !(withOperationNonce && key == "operationNonce")) {
+                !(requiresTarget && key == "targetFormId") && !(withOperationNonce && key == "operationNonce") &&
+                !(withSelection && key == "selection" && field.value().is_object() && input.at("action")=="snapshot")) {
                 return Failure(world, "invalid_request_key");
             }
         }
@@ -160,7 +167,10 @@ public:
         if (action == "capabilities" && !input.contains("requestNonce") && !input.contains("targetFormId") &&
             !input.contains("operationNonce")) {
             // Supplying a native budget opts into the bounded initial observation.
-            if (world == 0 && allowInitialVR_ && input.contains("timeoutMs")) {
+            const auto mode = taskThread_.DispatchMode();
+            const bool native = nativeStartup && hasVRInitialObservation &&
+                (mode == DispatchMode::seWindow || (mode == DispatchMode::vrWindow && allowInitialVR_));
+            if (world == 0 && (native || (allowInitialVR_ && input.contains("timeoutMs")))) {
                 return Dispatch(world, std::chrono::milliseconds(timeoutMs), {}, 0, {}, true);
             }
             return Capabilities(world);
@@ -186,7 +196,7 @@ public:
             }
         }
         return Dispatch(world, std::chrono::milliseconds(timeoutMs), nonce.get<std::string>(), target,
-                        std::move(operationNonce), false);
+                        std::move(operationNonce), false, input.value("selection", Json{}));
     }
 
 private:
@@ -214,6 +224,7 @@ private:
         SKSETaskThread::Lease lease;
         std::uintptr_t pumpReturnRva = 0;
         std::uint32_t initialVRCell = 0;
+        Json selection;
     };
 
     static bool ValidNonce(std::string_view value)
@@ -234,9 +245,9 @@ private:
             }}
         };
         const auto cell = observedCell ? observedCell : initialCell_.load();
-        if ((world == initialActiveVR || (world == initialActive && taskThread_.DispatchMode() != DispatchMode::vrWindow))
+        if ((world == initialActiveVR || (!nativeStartup && world == initialActive && taskThread_.DispatchMode() != DispatchMode::vrWindow))
             && cell != 0) {
-            reply["initialWorld"] = {{"basis", "loaded_player3d_attached_cell_no_startup_menu"}, {"cellFormId", cell}};
+            reply[nativeStartup ? "nativeStartupWitness" : "initialWorld"] = {{"basis", "loaded_player3d_attached_cell_no_startup_menu"}, {"cellFormId", cell}};
         }
         Policy::Describe(reply);
         return reply;
@@ -318,7 +329,7 @@ private:
             if (Clock::now() >= request.deadline) {
                 return Failure(world_.load(), "snapshot_deadline_elapsed");
             }
-            if (taskThread_.DispatchMode() == DispatchMode::vrWindow) {
+            if (nativeStartup || taskThread_.DispatchMode() == DispatchMode::vrWindow) {
                 // Keep the witness private until the exact import has been restored.
                 request.initialVRCell = cell;
                 auto reply = Envelope(request.world);
@@ -388,7 +399,9 @@ private:
             return TaskFailure(world, "snapshot_deadline_elapsed", request.lease, true, request.pumpReturnRva);
         }
         const char* error = nullptr;
-        if constexpr (withOperationNonce) {
+        if constexpr (withSelection) {
+            error = Policy::SampleSelected(reply, request.target, request.selection);
+        } else if constexpr (withOperationNonce) {
             error = Policy::Sample(reply, request.target, std::string_view(request.operationNonce));
         } else if constexpr (requiresTarget) {
             error = Policy::Sample(reply, request.target);
@@ -449,7 +462,7 @@ private:
     }
 
     Json Dispatch(std::uint64_t world, std::chrono::milliseconds timeout, std::string nonce, std::uint32_t target,
-                  std::string operationNonce, bool initial)
+                  std::string operationNonce, bool initial, Json selection = {})
     {
         if (!initial && (world & active) == 0) {
             return Failure(world, "world_unavailable");
@@ -468,7 +481,8 @@ private:
         const auto mode = taskThread_.DispatchMode();
         const bool usePump = mode != DispatchMode::deferred;
         auto request = std::make_shared<Request>(Request{{}, world, deadline, std::move(nonce), target,
-                                                        std::move(operationNonce), initial, world, lease});
+                                                        std::move(operationNonce), initial, world, lease, 0, 0,
+                                                        std::move(selection)});
         auto future = request->response.get_future();
         {
             std::scoped_lock lock(pendingMutex_);
@@ -516,7 +530,7 @@ private:
         }
         auto reply = future.get();
         if (usePump && reply.value("ok", false)) {
-            if (mode == DispatchMode::vrWindow && initial) {
+            if ((nativeStartup || mode == DispatchMode::vrWindow) && initial) {
                 return PublishInitialVR(*request, std::move(reply));
             }
             const auto current = taskThread_.Acquire();

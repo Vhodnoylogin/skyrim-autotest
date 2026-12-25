@@ -42,17 +42,16 @@ def pin_paths(value, base):
         path = Path(row['path'])
         if path.suffix.casefold() != '.json':
             raise ValueError('Extension manifests must be JSON files')
-        path = base / path
-        key = str(path.resolve()).casefold()
+        path = (base / path).resolve()
+        key = str(path).casefold()
         if key in seen:
             raise ValueError('Duplicate extension manifest path')
         seen.add(key)
-        pins.append({'path': str(path.resolve()), 'sha256': row['sha256']})
+        pins.append({'path': str(path), 'sha256': row['sha256']})
     return pins
 
 
-def _read(pin):
-    path = Path(pin['path'])
+def manifest_bytes(path):
     try:
         if not stat.S_ISREG(path.stat().st_mode):
             raise ValueError('Extension manifest must be a regular file')
@@ -60,7 +59,15 @@ def _read(pin):
             data = stream.read(MAX_MANIFEST + 1)
     except OSError as error:
         raise ValueError(f'Extension manifest unavailable: {path}') from error
-    if not 0 < len(data) <= MAX_MANIFEST or hashlib.sha256(data).hexdigest() != pin['sha256']:
+    if not 0 < len(data) <= MAX_MANIFEST:
+        raise ValueError(f'Extension manifest exceeds its bound or is empty: {path}')
+    return data
+
+
+def _read(pin):
+    path = Path(pin['path'])
+    data = manifest_bytes(path)
+    if hashlib.sha256(data).hexdigest() != pin['sha256']:
         raise ValueError(f'Extension manifest exceeds its bound or differs from its pin: {path}')
     return parse_manifest(data), data
 
@@ -181,7 +188,11 @@ def prepare(configuration, scenario):
     from . import vr_melee
 
     ordered = _ordered_steps(scenario)
+    interactive = configuration.get('interactive_session')
+    agent_reads = isinstance(interactive, dict) and TOOL in (interactive.get('allowedTools') or ())
     if not any(step.get('tool') == TOOL for _, _, step in ordered):
+        if agent_reads:
+            raise ValueError('Interactive test-extension needs a prepared read-only snapshot step')
         if any(vr_melee.planned_request(step) for _, _, step in ordered):
             raise ValueError(vr_melee.FIXTURE_REQUIRED)
         return {}, {}
@@ -272,13 +283,12 @@ def prepare(configuration, scenario):
                 operation_nonce = '0' * 32 if effect['role'] == 'readback' and producer_timing.FIELD in effect['spec'] else None
                 request = effect_witness.wire(export, request, effect['spec'], '0xFF000001', operation_nonce=operation_nonce)
             inspect_extension.validate_request(export, request, edition, step.get('timeout', 20))
-            contract = inspect_extension.provider_contract(export)
-            if not json_equal(providers.setdefault(export['provider'], contract), contract):
+            # Repeated samples share the same parsed export. Compare contracts
+            # only across distinct declarations, still checking every request.
+            first = providers.setdefault(export['provider'], export)
+            if first is not export and not json_equal(
+                    inspect_extension.provider_contract(first), inspect_extension.provider_contract(export)):
                 raise ValueError('Conflicting contracts for one inspect provider')
-            image = export['providerModule']
-            previous = images.setdefault(image['basename'].casefold(), image)
-            if previous['sha256'] != image['sha256']:
-                raise ValueError('Conflicting test extension provider SHA-256 pins: ' + previous['basename'])
         else:
             binding_id = export['binding'].get('id')
             admitted = authorized.get(binding_id) if type(binding_id) is str else None
@@ -304,6 +314,15 @@ def prepare(configuration, scenario):
                 record['subjectWitness'] = subject_witness
         if effect is not None:
             record[effect_witness.FIELD] = effect
+        # A process can supply only one qualified image under a given DLL name.
+        # Check the selected operations together before MO2 or the game starts.
+        modules = export.get('requiredModules', ())
+        if 'providerModule' in export:
+            modules = (*modules, export['providerModule'])
+        for image in modules:
+            previous = images.setdefault(image['basename'].casefold(), image)
+            if previous['sha256'] != image['sha256']:
+                raise ValueError('Conflicting test extension provider SHA-256 pins: ' + previous['basename'])
         steps[slot] = record
     for stage in configuration.get('staged_plugins', ()):
         target = PureWindowsPath(stage['destination'])
@@ -312,31 +331,40 @@ def prepare(configuration, scenario):
         image = images.get(target.name.casefold())
         if image and image['sha256'] != stage['sha256']:
             raise ValueError('Staged DLL SHA-256 conflicts with the test extension provider pin: ' + image['basename'])
+    if agent_reads and not any(_agent_template(record) for record in steps.values()):
+        raise ValueError('Interactive test-extension needs a prepared read-only snapshot step')
     effect_witness.check_plan(effect_parts, steps, scenario)
     return steps, sources
+
+
+def _describe_operation(record):
+    export = record['export']
+    operation = {key: record[key] for key in ('extension', 'version', 'operation', 'manifestSha256')}
+    kind = operation['kind'] = export['kind']
+    if kind == inspect_extension.KIND:
+        operation.update(effect='read', provider={
+            'id': export['provider'], 'version': export['providerVersion'], 'module': export['providerModule'],
+            'inputSchemaSha256': digest(export['inputSchema']), 'responseContract': export['responseContract'],
+        })
+    elif kind == 'native-binding':
+        binding = export['binding']
+        operation.update(effect=binding['effect'], bindingId=binding['id'], bindingSha256=digest(binding))
+    else:
+        operation['effect'] = 'mutate'
+    if 'requiredModules' in export:
+        operation['requiredModules'] = export['requiredModules']
+    operation['steps'] = []
+    return operation
 
 
 def describe_plan(plan):
     """Expose the frozen declarations a candidate will admit inside its owned game."""
     operations = {}
     for record in plan.values():
-        export = record['export']
-        operation = {key: record[key] for key in ('extension', 'version', 'operation', 'manifestSha256')}
-        kind = operation['kind'] = export['kind']
-        if kind == inspect_extension.KIND:
-            operation.update(effect='read', provider={
-                'id': export['provider'], 'version': export['providerVersion'], 'module': export['providerModule'],
-                'inputSchemaSha256': digest(export['inputSchema']), 'responseContract': export['responseContract'],
-            })
-        elif kind == 'native-binding':
-            binding = export['binding']
-            operation.update(effect=binding['effect'], bindingId=binding['id'], bindingSha256=digest(binding))
-        else:
-            operation['effect'] = 'mutate'
-        if 'requiredModules' in export:
-            operation['requiredModules'] = export['requiredModules']
         key = record['extension'], record['operation']
-        item = operations.setdefault(key, {**operation, 'steps': []})
+        if key not in operations:
+            operations[key] = _describe_operation(record)
+        item = operations[key]
         item['steps'].append(record['step'])
         if 'convergence' in record:
             item.setdefault('convergenceSteps', []).append({'step': record['step'], 'sampling': record['convergence']})
@@ -478,6 +506,41 @@ def _world(backend):
     return dict(game), generation
 
 
+def _agent_template(record):
+    export = record['export']
+    return (record['step']['section'] == 'steps' and export['kind'] == inspect_extension.KIND
+            and export['responseContract'] == 'owned-snapshot-v2' and effect_witness.FIELD not in record)
+
+
+def agent_template(state, args):
+    """Only a completed, immutable snapshot in the same game and world may supply a fresh read."""
+    if type(args) is not dict or set(args) != {'step'} or type(args['step']) is not int or args['step'] < 0:
+        raise ValueError('Use an exact zero-based snapshot step index')
+    plan = state.get('testExtensionPlan', {})
+    slot = f'steps:{args["step"]}'
+    record = plan.get(slot)
+    prior = state.get('testExtensionAttempts', {}).get(slot, {})
+    evidence = prior.get('evidence', {})
+    if (not record or state.get('testExtensionPlanSha256') != digest(plan) or not _agent_template(record)
+            or prior.get('status') != 'returned' or evidence.get('step') != record['step']
+            or evidence.get('manifestSha256') != record['manifestSha256']
+            or evidence.get('runId') != state.get('id') or evidence.get('game') != state.get('game')
+            or evidence.get('worldGeneration') != state.get('ownedWorldGeneration')):
+        raise ValueError('No completed read-only snapshot step in the current owned world')
+    return record
+
+
+def agent_read(session, args, command_id, deadline):
+    state = session.state
+    settings = state.get('configuration', {}).get('interactive_session', {})
+    if (state.get('phase') != 'interactive-session' or TOOL not in settings.get('allowedTools', ())
+            or 'agentInput' in settings or not re.fullmatch('[0-9a-f]{32}', command_id)):
+        raise ValueError('Plugin read requires the active unpaired agent route and command identity')
+    record = agent_template(state, args)
+    with fence_devbench(session) as port:
+        return _dispatch(session, record, record['request'], None, deadline, port, command_id=command_id)
+
+
 def execute(session, step, deadline):
     """Dispatch one frozen extension step and preserve identity and timing with its receipt."""
     with fence_devbench(session) as port:
@@ -493,22 +556,33 @@ def _execute(session, step, deadline, port):
     if (record is None or plan_hash != digest(plan) or record['step'] != step_id
             or step_identity(step_id['section'], step_id['index'], step) != step_id):
         raise ValueError('Extension dispatch requires the exact prepared scenario step')
+    sampling = record['convergence'] if step.get('poll') is True else step['args'].get('sampling')
+    return _dispatch(session, record, step['args']['request'], sampling, deadline, port)
+
+
+def _dispatch(session, record, args, sampling, deadline, port, *, command_id=None):
+    state, step_id = session.state, record['step']
+    plan, plan_hash = state['testExtensionPlan'], state['testExtensionPlanSha256']
     backend = Backend(session, deadline)
     game, generation = _world(backend)
+    if command_id:
+        agent_template(state, {'step': step_id['index']})
     current = state.get('testExtensionAdmission', {})
     if (current.get('game'), current.get('worldGeneration'), current.get('port'), current.get('planSha256')) != (
             game, generation, port, plan_hash):
         qualify(session, deadline)
         current = state['testExtensionAdmission']
     export = record['export']
-    args = step['args']['request']
-    sampling = record['convergence'] if step.get('poll') is True else step['args'].get('sampling')
     evidence = {'runId': state['id'], 'scenarioSha256': state['scenarioHash'],
                 'phase': state['phase'], 'gameEdition': state['gameEdition'], 'game': game,
                 'worldGeneration': generation, 'port': port, 'step': step_id, 'manifestSha256': record['manifestSha256']}
     identity = {key: record[key] for key in ('extension', 'version', 'operation', 'abiVersion')}
-    attempt = f'{step_id["section"]}:{step_id["index"]}'
-    attempts = state.setdefault('testExtensionAttempts', {})
+    if command_id:
+        evidence['interactiveCommandId'] = command_id
+        evidence['sourceStep'] = evidence.pop('step')
+    prefix = 'interactive-extension' if command_id else 'test-extension'
+    attempt = command_id or f'{step_id["section"]}:{step_id["index"]}'
+    attempts = state.setdefault('interactiveExtensionAttempts' if command_id else 'testExtensionAttempts', {})
     if attempt in attempts:
         raise ValueError('Extension step already attempted; never replay')
     required = export.get('requiredModules', ())
@@ -536,7 +610,7 @@ def _execute(session, step, deadline, port):
                 raise ValueError('Effect witness observation provider changed after the baseline; mutation was not dispatched')
     attempts[attempt] = {'status': 'intent', 'extension': identity, 'evidence': evidence}
     session.save()
-    session.log('test-extension-intent', extension=identity, evidence=evidence)
+    session.log(prefix + '-intent', extension=identity, evidence=evidence)
     started = time.monotonic()
     cursor = None
     if export['kind'] == inspect_extension.KIND:
@@ -625,5 +699,5 @@ def _execute(session, step, deadline, port):
         state.setdefault('testExtensionReadCursors', {})[provider] = cursor
     attempts[attempt]['status'] = 'returned'
     session.save()
-    session.log('test-extension-returned', extension=identity, evidence=result['evidence'])
+    session.log(prefix + '-returned', extension=identity, evidence=result['evidence'])
     return result

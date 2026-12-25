@@ -89,6 +89,21 @@ class TestExtensionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Extension requiredModules|Duplicate extension requiredModules'):
                     self.prepare()
 
+    def test_repeated_reads_keep_step_details_and_check_other_provider_declarations(self):
+        self.manifest['exports'] = {'first': owned_export(), 'second': owned_export()}
+        self.scenario['steps'] = [step(name, {}, **{'assert': [{'path': 'result.ok', 'equals': True}]})
+                                  for name in ('first', 'first', 'second')]
+        self.write_manifest()
+        plan, _ = self.prepare()
+        first, second = test_extension.describe_plan(plan)['operations']
+        self.assertEqual([s['index'] for s in first['steps']], [0, 1])
+        self.assertEqual(second['steps'], [plan['steps:2']['step']])
+        self.assertEqual(first['provider'], second['provider'])
+        self.manifest['exports']['second']['providerVersion'] = '1.2.4'
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, 'Conflicting contracts'):
+            self.prepare()
+
     def test_required_modules_extend_the_strict_inspect_export_without_weakening_it(self):
         export = owned_export()
         export['requiredModules'] = [{'basename': 'subject.dll', 'sha256': 'a' * 64}]
@@ -260,6 +275,121 @@ class TestExtensionTests(unittest.TestCase):
         self.write_manifest()
         with self.assertRaisesRegex(ValueError, 'Conflicting test extension provider SHA-256 pins: ExampleState.dll'):
             self.prepare()
+
+    def test_selected_dependencies_must_agree_with_each_other_and_staging(self):
+        first, second = owned_export(), owned_export()
+        second['provider'] = 'another_probe'
+        second['inputSchema']['properties']['kind']['const'] = second['provider']
+        for export in (first, second):
+            export['requiredModules'] = [{'basename': 'solver.dll', 'sha256': 'b' * 64}]
+        self.manifest['exports'].update(first=first, second=second)
+        self.scenario['steps'] = [step(op, {}, observe=True) for op in ('first', 'second')]
+        self.scenario['steps'][-1]['assert'] = [{'path': 'result.subject.runtime.assignmentCount', 'min': 1}]
+        self.write_manifest()
+        self.prepare()
+        self.configuration['staged_plugins'] = [
+            {'destination': 'SKSE/Plugins/SOLVER.DLL', 'source': 'unused.dll', 'sha256': 'c' * 64}]
+        with self.assertRaisesRegex(ValueError, 'SHA-256 conflicts.*solver.dll'):
+            self.prepare()
+        self.configuration['staged_plugins'].clear()
+        second['requiredModules'][0]['sha256'] = 'a' * 64
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, 'Conflicting.*SHA-256 pins.*solver.dll'):
+            self.prepare()
+        # An operation absent from the plan imposes no dependency.
+        self.scenario['steps'] = [self.scenario['steps'][1]]
+        self.prepare()
+
+    def agent_session(self):
+        self.configuration.pop('native_session')
+        self.configuration['interactive_session'] = {'allowedTools': ['test-extension']}
+        export = inspect_extension.snapshot_export('example_state', 'ExampleState.dll', IMAGE['sha256'],
+                                                   {'playerCell': 'integer'})
+        self.manifest['exports']['read'] = export
+        self.write_manifest()
+        self.scenario['steps'] = [step('read', {}, **{'assert': [{'path': 'result.playerCell', 'min': 1}]})]
+        session = self.session(*self.prepare())
+        state = session.state
+        state['phase'] = 'interactive-session'
+        record = state['testExtensionPlan']['steps:0']
+        state['testExtensionAdmission'] = dict(game=state['game'], worldGeneration=1, port=state['port'],
+                                               planSha256=state['testExtensionPlanSha256'],
+                                               observations={'example_state': dict(module=IMAGE, inputSchemaSha256='a' * 64)})
+        proof = dict(step=record['step'], manifestSha256=record['manifestSha256'], runId=state['id'],
+                     game=state['game'], worldGeneration=1)
+        state['testExtensionAttempts'] = {'steps:0': {'status': 'returned', 'evidence': proof}}
+        return session
+
+    def test_agent_snapshot_has_independent_intent_and_fresh_command_id(self):
+        from skyrim_autotest import interactive
+        session = self.agent_session()
+        state = session.state
+        original = copy.deepcopy(state['testExtensionAttempts'])
+        args = {'step': 0}
+        wire = json.dumps(dict(schemaVersion=1, operation='tool', tool='test-extension', args=args,
+                               timeoutSeconds=10))
+        self.assertEqual(interactive._request(wire, state['configuration']['interactive_session'], session)['args'], args)
+        with (patch.object(Backend, 'guard_world'), patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(inspect_extension, 'snapshot', side_effect=[
+                  ({'playerCell': 100}, {'sequence': 2}), ({'playerCell': 100}, {'sequence': 3})]) as read):
+            for i, command in enumerate(('a' * 32, 'b' * 32)):
+                reply = test_extension.agent_read(session, args, command, time.monotonic() + 15)
+                self.assertEqual(reply['evidence']['interactiveCommandId'], command)
+                self.assertEqual(reply['evidence']['sourceStep']['index'], 0)
+                self.assertNotIn('step', reply['evidence'])
+                self.assertEqual(reply['evidence']['provider']['sample']['sequence'], i + 2)
+                self.assertEqual(state['interactiveExtensionAttempts'][command]['status'], 'returned')
+                self.assertEqual(read.call_args.args[2], {})
+                with self.assertRaisesRegex(ValueError, 'already attempted'):
+                    test_extension.agent_read(session, args, command, time.monotonic() + 15)
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(state['testExtensionAttempts'], original)
+        self.assertNotIn('activeScenarioStep', state)
+
+    def test_agent_snapshot_never_replays_an_uncertain_command(self):
+        session = self.agent_session()
+        command = 'a' * 32
+        args = {'step': 0}
+        with (patch.object(Backend, 'guard_world'), patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(inspect_extension, 'snapshot', side_effect=TimeoutError('unknown')) as read):
+            with self.assertRaises(TimeoutError):
+                test_extension.agent_read(session, args, command, time.monotonic() + 10)
+            with self.assertRaisesRegex(ValueError, 'already attempted'):
+                test_extension.agent_read(session, args, command, time.monotonic() + 10)
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(session.state['interactiveExtensionAttempts'][command]['status'], 'intent')
+        self.assertEqual(session.state['testExtensionAttempts']['steps:0']['status'], 'returned')
+
+    def test_agent_rejects_retargeting_and_unavailable_or_mutating_templates(self):
+        session = self.agent_session()
+        state = session.state
+        for args in ({'step': -1}, {'step': 1}, {'step': False}, {'step': 0, 'targetFormId': 20}, {}):
+            with self.assertRaises(ValueError):
+                test_extension.agent_template(state, args)
+        for change in ({'ownedWorldGeneration': 2}, {'testExtensionPlanSha256': '0' * 64},
+                       {'testExtensionAttempts': {}}, {'game': {'pid': 42}}):
+            with self.assertRaises(ValueError):
+                test_extension.agent_template(state | change, {'step': 0})
+        for fields in ({'export': {'kind': 'fixture-npc'}}, {'export': EXTENSION['exports']['mod-index']},
+                       {'export': owned_export()}, {test_extension.effect_witness.FIELD: {}}):
+            plan = copy.deepcopy(state['testExtensionPlan'])
+            plan['steps:0'].update(fields)
+            changed = state | dict(testExtensionPlan=plan, testExtensionPlanSha256=digest(plan))
+            with self.assertRaises(ValueError):
+                test_extension.agent_template(changed, {'step': 0})
+        state['configuration']['interactive_session']['allowedTools'] = ['inspect']
+        with self.assertRaisesRegex(ValueError, 'unpaired'):
+            test_extension.agent_read(session, {'step': 0}, 'a' * 32, time.monotonic() + 10)
+        self.assertNotIn('interactiveExtensionAttempts', state)
+
+    def test_interactive_plugin_opt_in_requires_a_frozen_template(self):
+        from skyrim_autotest import interactive
+        settings = dict(sourceId='operator.actions', channelConfig=str(self.directory / 'channel.json'),
+                        maximumSeconds=100, allowedTools=['test-extension'])
+        with self.assertRaisesRegex(ValueError, 'unpaired'):
+            interactive.validate(settings | {'agentInput': {}})
+        with self.assertRaisesRegex(ValueError, 'prepared read-only'):
+            test_extension.prepare({'interactive_session': settings}, {'steps': []})
 
     def test_uncertain_callback_is_never_replayed_on_same_step(self):
         session = self.session(*self.prepare())

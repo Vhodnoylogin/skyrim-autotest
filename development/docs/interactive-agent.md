@@ -1,6 +1,7 @@
 # Agent input for an owned interactive session
 
 The current MO2 archives support [autonomous agent sessions](nexus.md#live-agent).
+For an autonomous agent using native observers, follow [live plugin reads](plugin-api.md#read-the-plugin-from-a-live-agent).
 Player assistance and Polygon chat are deferred. This page preserves the
 legacy semi-test interface for developer stands. It is not a setup procedure
 for the public archives.

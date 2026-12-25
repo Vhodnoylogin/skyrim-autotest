@@ -34,7 +34,9 @@ def validate(operation,req):
           'push_fixture_actor':{'action','source','target','strength'}}[kind]
     if set(req)!=keys:raise ValueError('Unsupported/missing actor scene request fields')
     selector(req.get('actor',req.get('target')))
-    if 'perspective' in req and req['perspective']!='third-person':raise ValueError('Actor scene requires explicit third-person')
+    if 'perspective' in req and req['perspective']!='third-person':
+        if req['perspective']!='first-person' or selector(req['actor'])!='skyrim.esm:000014':
+            raise ValueError('First-person nodes require the player reference')
     names=[req['nodeName']] if 'nodeName' in req else req.get('nodeNames',[])
     if 'nodeNames' in req and (not isinstance(names,list) or not 1<=len(names)<=16):
         raise ValueError('Actor nodes require1..16unique names')
@@ -56,10 +58,10 @@ def validate(operation,req):
     return True
 
 
-def snapshot(b,spec,nodes=(),physics=None,details=False):
+def snapshot(b,spec,nodes=(),physics=None,details=False,first=False):
     key=selector(spec);b.guard_world();ref=form(b.resolve(spec))
     args={'kind':'world_observer','refs':[ref]}
-    if nodes:args['nodes']=[{'ref':ref,'name':n,'firstPerson':False} for n in nodes]
+    if nodes:args['nodes']=[{'ref':ref,'name':n,'firstPerson':first} for n in nodes]
     if physics is not None:args['physics']={'refs':[ref],**physics}
     if details:args['actorState']=True
     raw=b.call('inspect',args)
@@ -87,8 +89,8 @@ def snapshot(b,spec,nodes=(),physics=None,details=False):
     return actor,row,raw
 
 
-def node(raw,ref,name):
-    rows=[r for r in raw.get('nodes',[]) if r.get('name')==name and r.get('firstPerson') is False and form(r.get('form'))==ref]
+def node(raw,ref,name,first=False):
+    rows=[r for r in raw.get('nodes',[]) if r.get('name')==name and r.get('firstPerson') is first and form(r.get('form'))==ref]
     if len(rows)!=1:raise ValueError('Exact requested actor node outcome unavailable')
     row=rows[0]
     if row.get('status')!='available':return {'available':False,'reason':row.get('reason','Node unavailable')}
@@ -114,14 +116,23 @@ def observe(b,req):
     kind=req['observation'];spec=req['actor']
     if kind in ('actor.contact_capture','actor.contacts'):return contacts(b,req)
     nodes=[req['nodeName']] if kind=='scene.node' else req.get('nodeNames',[])
-    actor,row,raw=snapshot(b,spec,nodes,{} if kind=='actor.skeleton_physics' else None,details=kind=='actor.scene')
+    first=req.get('perspective')=='first-person'
+    # The Havok collector traverses the loaded third-person tree only.
+    se=b.s.state.get('configuration',{}).get('game_edition')=='se'
+    physics_request={} if kind=='actor.skeleton_physics' and not (first or se) else None
+    actor,row,raw=snapshot(b,spec,nodes,physics_request,details=kind=='actor.scene',first=first)
     if kind=='actor.scene' and row.get('actorState',{}).get('status')!='available':raise ValueError('Actual actor state unavailable')
     result={'actor':actor,'providerObservation':raw,'atomicPhysicsSceneSnapshot':False}
-    if kind=='scene.node':result['scene']={'node':node(raw,actor['reference'],nodes[0])}
+    if kind=='scene.node':result['scene']={'node':node(raw,actor['reference'],nodes[0],first)}
     if kind=='actor.skeleton_physics':
-        physics=raw.get('physics',{});result['physics']=physics;result['skeleton']={'nodes':{}}
+        physics=(raw.get('physics') if physics_request is not None else None) or {
+            'status':'unavailable','reason':'No native physics sample for the requested edition and perspective'}
+        result['physics']=physics
+        result['skeleton']={'nodes':{},'perspective':req['perspective']}
+        result['sample']={'provider':'world_observer',**{k:raw.get(k) for k in
+                          ('observerVersion','producerFrame','producerMonotonicNs','sampleId')}}
         for name in nodes:
-            part={'node':node(raw,actor['reference'],name),'bodies':[v for v in physics.get('bodies',[]) if v.get('node')==name and form(v.get('form'))==actor['reference']],
+            part={'node':node(raw,actor['reference'],name,first),'bodies':[v for v in physics.get('bodies',[]) if v.get('node')==name and form(v.get('form'))==actor['reference']],
                   'bodyMappingBasis':'exact native source node name only; absent body mapping is unavailable'}
             result['skeleton']['nodes'][name]=part
             if name in JOINTS:result['skeleton'][JOINTS[name]]=part
