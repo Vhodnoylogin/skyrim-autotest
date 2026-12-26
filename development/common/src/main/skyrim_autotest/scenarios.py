@@ -87,6 +87,9 @@ def validate(scenario, configuration=None):
                        for key in ('essSha256', 'skseSha256'))):
             raise ValueError('Fixture needs safe saveStem and pinned ESS/SKSE hashes')
     kind = scenario.get('kind')
+    if scenario.get('runtimeSlots'):
+        from .legacy_adapters import require
+        require('body_scene')
     if 'pickupBindingMode' in scenario:
         if kind != 'vr-mobility-probe' or scenario['pickupBindingMode'] != 'direct-vive-primary':
             raise ValueError('Explicit direct Vive activation requires the VR mobility probe')
@@ -158,7 +161,8 @@ def validate(scenario, configuration=None):
             from .platform import validate as validate_platform
             validate_platform(step.get('args', {}))
         if step['tool'] == 'native14':
-            from .native14_live import validate_request
+            from .legacy_adapters import require
+            validate_request = require('native14_live').validate_request
             validate_request(step.get('args', {}))
         if step['tool'] == 'test-extension':
             from .test_extension import validate_step
@@ -349,7 +353,8 @@ def _execute_step(session, step, evidence):
 def _poll_checkpoint(session, deadline, previous):
     from .initial_world import guard_checkpoint
     from .platform import Backend
-    from .runner import native, request
+    from . import native
+    from .transport import request
     from .scenario_evidence import ObservationUnavailable
 
     backend = Backend(session, deadline)
@@ -423,7 +428,7 @@ def scenario_platform_call(session, step, remaining, deadline):
     same frozen step yields the same ID, so an uncertain mutation cannot acquire
     a new identity and be replayed. This is not a retry/permission mechanism.
     """
-    from .restart_budget import digest
+    from .semantic_companion import canonical_hash as digest
     if 'activeSemanticCommandId' in session.state:
         raise ValueError('A scenario cannot replace an active semantic command')
     identity = session.state.get('activeScenarioStep')

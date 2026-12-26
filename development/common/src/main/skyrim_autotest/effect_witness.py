@@ -4,9 +4,9 @@ import re
 
 from . import actor_domain, fixture_actors, inspect_extension, producer_timing
 from .qualification_steps import read_step_receipt
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 from .scenario_evidence import journal_context
-from .scenarios import field, json_equal, result_type
+from .semantic_companion import field, json_equal, result_type
 
 
 FIELD = 'effectWitness'

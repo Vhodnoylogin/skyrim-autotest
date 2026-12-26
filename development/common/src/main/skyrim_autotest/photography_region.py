@@ -3,7 +3,7 @@
 import math
 
 from .actor_domain import bounded
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 CAPABILITY = 'bone-segment-aabb/1'

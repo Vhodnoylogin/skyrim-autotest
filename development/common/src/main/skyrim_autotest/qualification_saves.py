@@ -9,7 +9,7 @@ import time
 
 from . import owned_saves, save_custody, save_protection
 from .readiness_state import gameplay_ready
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 _REQUIRED_ROOTS = {'source-profile', 'documents-saves', 'documents-mo2-alias'}

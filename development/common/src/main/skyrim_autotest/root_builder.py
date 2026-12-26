@@ -297,6 +297,10 @@ def cache_path(mo2, game):
 
 def discover(mo2, game, mods, active):
     loaders = [name for name in active if (mods / name / 'Root/sksevr_loader.exe').is_file()]
+    # A different queued profile may have deployed a temporary game-root copy.
+    # Prefer this profile's pinned source. Standalone installs are rechecked at launch.
+    if not loaders and (game / 'sksevr_loader.exe').is_file():
+        return None
     if len(loaders) != 1:
         _fail('Enable exactly one SKSEVR loader in the active Root Builder profile')
     root = mods / loaders[0] / 'Root'

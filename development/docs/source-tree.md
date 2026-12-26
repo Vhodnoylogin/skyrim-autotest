@@ -10,7 +10,7 @@ For source work the equivalent checkout paths are below.
 
 | Portable | Checkout |
 | --- | --- |
-| skyrim_autotest, shared native sources, integrations, agent-kit | development/common/src/main/ |
+| skyrim_autotest, shared native sources, agent-kit | development/common/src/main/ |
 | SE native observers, photography and SE DevBench inputs | development/autotest/src/main/native/ |
 | VR native sources (capture, inventory, observation and device provenance) | development/autotest-vr/src/main/native/ |
 | tests | development/{common,autotest,autotest-vr}/src/test/tests/ |
@@ -21,9 +21,9 @@ For source work the equivalent checkout paths are below.
 
 For direct native builds include both the common and edition-specific native/observation directories. The portable archive merges them.
 
-The shared Python executor includes both editions and their packaged scenarios.
-Keep it together so source evidence and resource discovery see the same package
-in a checkout, a portable extraction and a wheel. The distribution builder
+The checkout, portable ZIP and wheel support both editions. The release builder
+selects Python modules and resources by role for standalone installations.
+Keep the selected files together so the executor can verify its source. The distribution builder
 merges the module trees and places the launchers and packaging metadata at
 the archive root. Use pyproject.toml from that extraction for setuptools.
 
@@ -59,11 +59,11 @@ builder's verified record. Keep the build output JSON with the two ZIP hashes.
 Add `--dashboard` in a separate invocation with a fresh output directory
 to produce the standalone SE + VR installation. Extract it once, outside
 all MO2 installations. Follow [the shared queue instructions](launch-dashboard.md).
-The MO2 packages omit deferred speech and player assistance. The developer
-distributions retain the manual scene and morph qualification scripts,
-Polygon mapping and the launch board reset tool. `runtimeSourceSha256` identifies the delivered executor files.
-`executorSourceSha256` identifies the complete portable source catalogue,
-including the deferred implementation, for reproducible developer builds.
+The MO2 packages omit deferred speech and player assistance. Developer
+distributions retain Polygon mapping and the launch board reset tool.
+In the Nexus build receipt, `runtimeSourceSha256.se` and `runtimeSourceSha256.vr`
+identify the delivered executor files for each edition. `executorSourceSha256`
+identifies the full portable source catalogue for reproducible developer builds.
 
 The archive root is `SKSE/SkyrimAutotest/`. Compare each ZIP against
 `SHA256SUMS.txt`, extract into separate fresh folders, then run
@@ -74,3 +74,39 @@ edition. Verify that only script and agent are listed and that both Polygon
 and the assist connection return deferred without creating settings. The Python runtime stays unchanged with `python/LICENSE.txt`.
 The virtual driver and its third-party sources, private configurations, speech
 models and game data remain external. See [the install guide](nexus.md).
+
+## Private test adapters
+
+The normal SE and VR installs need none of these sources. For a mod-specific
+test, use a trusted checkout of that mod plus a matching Autotest checkout or
+full portable kit. Keep private runners outside MO2 and the game. Only compiled
+SKSE plugins and their manifests use MO2 activation. The executor never imports
+test code from the virtual game directory.
+
+| Option or tool | Directory relative to the repositories folder | Purpose |
+| --- | --- | --- |
+| `--claw` | `claw/development/claw/test/python/autotest` | Presets, matrix capture, morph evaluation and manual scene tests |
+| `--vrik` | `vrik/tests/autotest` | Native14, pose, slot observation and reconciliation |
+| `--body --vrik` | `body-slots/development/src/test/autotest` plus the VRIK directory | Body Pouches settings, assignments and potion fixtures |
+| `--speech` | `speechbroker/development/bridge/src/test/autotest` | Speech Broker commands and its recognized startup notice |
+| standalone | `morphbench/development/src/test/game/plugins/semantic-companion` | Offline NIF and TRI checks |
+| plugin | `morphbench/development/src/test/game/plugins/fsmp-frame` | FSMP constraint frames and cached values |
+
+Read the README at the selected path for the fixtures and pins. Example for
+CLAW from the Autotest checkout, using a new directory under an existing parent.
+
+```powershell
+$repos = 'C:\Repos'
+$runner = 'C:\TestBench\claw-runner'
+python -I -B development/tools/prepare_adapter.py --claw "$repos/claw/development/claw/test/python/autotest" --output $runner --check
+if ($LASTEXITCODE -ne 0) { throw 'Adapter checks failed' }
+python -I -B "$runner/run.py" --help
+```
+
+In the full portable kit run `tools/prepare_adapter.py` instead. Pass each
+option its own path. The builder records the selected source hashes in
+`test-sources.json`. Use a fresh output after changing sources. Inspect
+`native14.md` and `native14-live.md` inside the VRIK adapter before using its
+diagnostics. Run MorphBench tools from their own directories. For a managed
+game test use `run --requester NAME` with the shared Launch Queue, without
+an extra external ticket. Offline adapter checks start neither MO2 nor Skyrim.

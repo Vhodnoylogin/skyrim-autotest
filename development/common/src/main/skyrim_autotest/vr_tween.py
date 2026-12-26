@@ -3,7 +3,7 @@
 from . import vr_inventory
 from .owned_saves import Events, lifecycle
 from .readiness_state import OFFICIAL_BENIGN_MENUS
-from .scenarios import result_type
+from .semantic_companion import result_type
 
 
 MENU = 'TweenMenu'

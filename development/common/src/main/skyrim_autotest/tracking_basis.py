@@ -5,8 +5,45 @@ import time
 from .platform_math import world_translation, solve3
 
 
+HEAD='NPC Head [Head]'
+
+
+def transforms(b, nodes):
+    b.guard_world()
+    query=[{'ref':'0x14','name':name,'firstPerson':first} for name,first in nodes]
+    raw=b.call('inspect',{'kind':'world_observer','nodes':query})
+    if (raw.get('ok') is not True or raw.get('space')!='world' or raw.get('units')!='skyrim_engine_units' or
+            not isinstance(raw.get('sessionId'),str) or not raw['sessionId'] or
+            type(raw.get('loadGeneration')) is not int or raw['loadGeneration']<=0):
+        raise ValueError('Observed body scene session/generation/units unavailable')
+    result={};handle=None
+    for name,first in nodes:
+        rows=[row for row in raw.get('nodes',[]) if row.get('name')==name and row.get('firstPerson') is first and
+              int(row.get('form','0'),16)==0x14]
+        if len(rows)!=1 or rows[0].get('status')!='available':raise ValueError('Exact observed body node unavailable: '+name)
+        row=rows[0];identity=row.get('identity',{})
+        if (int(identity.get('form','0'),16)!=0x14 or identity.get('loadGeneration')!=raw['loadGeneration'] or
+                type(identity.get('runtimeHandle')) is not int or identity['runtimeHandle']<=0):
+            raise ValueError('Observed body node incarnation unavailable')
+        if handle is not None and handle!=identity['runtimeHandle']:raise ValueError('Body nodes belong to different incarnations')
+        handle=identity['runtimeHandle']
+        transform=row.get('world',{})
+        # Node world origins (head clearance / arm chain) need translation only.
+        # Consumers applying a local offset must separately validate the full
+        # rotation/scale via world_bounds_center; never normalize native data.
+        world_translation(transform)
+        result[(name,first)]=transform
+    key=(raw['sessionId'],raw['loadGeneration'],handle)
+    if hasattr(b,'_body_scene_identity') and b._body_scene_identity!=key:
+        raise ValueError('Body scene incarnation changed during action')
+    b._body_scene_identity=key
+    b._body_scene_snapshot=raw
+    b.guard_world();b.s.log('platform-body-scene',snapshot=raw,atomicWithSettings=False,
+                          validationBasis='exact native incarnation/units and finite world origins; local-offset consumers separately require rigid rotation/scale')
+    return result
+
+
 def sample(b, hand):
-    from .body_scene import transforms, HEAD
     name='NPC L Hand [LHnd]' if hand=='left' else 'NPC R Hand [RHnd]'
     observed=transforms(b,[(name,True),(HEAD,False)])
     raw=b._body_scene_snapshot

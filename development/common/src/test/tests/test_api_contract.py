@@ -35,7 +35,7 @@ class ApiContractTests(unittest.TestCase):
                  checkPlugins='boolean', requirePlugins='boolean'),
             tool('inspect', kind=['scene', 'refs'], formId='string')]}
         s = SimpleNamespace(state={'port': 99, 'game': {'pid': 2, 'birth': 7}})
-        with patch('skyrim_autotest.runner.request', return_value=registry):
+        with patch('skyrim_autotest.transport.request', return_value=registry):
             api_contract.discover(s)
             for feature in ('gfxBatch', 'savePlugins', 'saveFiles', 'refPose', 'scriptFiles'):
                 self.assertTrue(api_contract.supports(s.state, feature))
@@ -108,7 +108,7 @@ class ApiContractTests(unittest.TestCase):
         from unittest.mock import patch, Mock
         from skyrim_autotest.runner import Blocked
         session = Mock(); session.state = {'port': 1}
-        with patch('skyrim_autotest.runner.request', return_value={'tools': [{'name':'menu','inputSchema':{'properties':{}}}]}):
+        with patch('skyrim_autotest.transport.request', return_value={'tools': [{'name':'menu','inputSchema':{'properties':{}}}]}):
             with self.assertRaisesRegex(Blocked, 'blocking-menu annotation interface unavailable'):
                 api_contract.qualify_readiness(session)
         session.tool.assert_not_called()
@@ -119,12 +119,12 @@ class ApiContractTests(unittest.TestCase):
         descriptor={'tools':[{'name':'menu','inputSchema':{'properties':{'includeFlags':{'type':'boolean'}}}}]}
         session=Mock();session.state={'port':1}
         session.tool.return_value={'openMenus':[],'menuStates':[],'messageBoxOpen':False}
-        with patch('skyrim_autotest.runner.request',return_value=descriptor):
+        with patch('skyrim_autotest.transport.request',return_value=descriptor):
             api_contract.qualify_readiness(session)
         self.assertNotIn('gameplayBootstrap',session.state)
         self.assertEqual(session.state['readinessApi'],{'nativeMenuFlags':True})
         session.tool.return_value={'openMenus':['HUD Menu'],'menuStates':[],'messageBoxOpen':False}
-        with patch('skyrim_autotest.runner.request',return_value=descriptor):
+        with patch('skyrim_autotest.transport.request',return_value=descriptor):
             with self.assertRaisesRegex(Blocked,'incomplete'):api_contract.qualify_readiness(session)
     def test_extension_schema_qualifies_refs_independently_of_host_core_inspect(self):
         descriptor={'readOnly':True,'inputSchema':{'properties':{
@@ -236,7 +236,7 @@ class ScriptMetadataTests(unittest.TestCase):
         data = self.script()
         for payload in (data, data[:-1]):
             with patch.object(runner.native, 'alive', return_value=True), patch.object(
-                    runner, 'request', side_effect=[game, self.reply(payload)]) as send:
+                    runner.transport, 'request', side_effect=[game, self.reply(payload)]) as send:
                 def describe():
                     return runner.Session.tool(session, 'papyrus', dict(action='describe', script='oBjEcTrEfErEnCe'))
                 if payload == data:

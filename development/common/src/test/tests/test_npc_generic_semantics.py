@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import fixture_actors, morph_session, npc_persistence, platform
+from skyrim_autotest import fixture_actors, npc_persistence, platform
 from skyrim_autotest.interactive_bindings import BindingError
 
 
@@ -39,7 +39,7 @@ class GenericNPCSemanticsTests(unittest.TestCase):
         with (patch.object(npc_persistence, 'Backend') as backend,
               patch.object(fixture_actors, '_owned') as owned,
               patch.object(fixture_actors, 'create', return_value=native) as create,
-              patch.object(morph_session, 'execute', side_effect=AssertionError('subject adapter reached'))):
+              patch.object(platform.legacy_adapters, 'require', side_effect=AssertionError('subject adapter reached'))):
             backend.return_value.resolve.return_value = BASE
             result = platform.execute(self.session, self.creation(), self.deadline)
         self.assertIs(result, native)
@@ -89,7 +89,7 @@ class GenericNPCSemanticsTests(unittest.TestCase):
         args = {'operation': 'world.read', 'request': {'domain': 'actor-fixture-identity', 'actor': {'fixtureTag': 'first'}}}
         with (patch.object(fixture_actors, 'guard', return_value=observation) as guard,
               patch.object(fixture_actors, '_persistent_identity', return_value=native) as read,
-              patch.object(morph_session, 'execute', side_effect=AssertionError('subject adapter reached'))):
+              patch.object(platform.legacy_adapters, 'require', side_effect=AssertionError('subject adapter reached'))):
             result = platform.execute(self.session, args, self.deadline)
         guard.assert_called_once_with(self.session, spec, self.deadline, self.policy)
         self.assertEqual(read.call_args.args[1:], (spec, observation, native))

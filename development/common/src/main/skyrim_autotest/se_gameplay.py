@@ -34,6 +34,30 @@ PLAYER = '0x00000014'
 CONTROLS = {'forward': 'Forward', 'back': 'Back', 'left': 'Strafe Left', 'right': 'Strafe Right'}
 
 
+def admit_input(b, world, *, mode, devbench_pin, export, probes, read_controls, current_world):
+    """Pin both loaded images around an input-specific capability probe and the same owned world."""
+    from . import inspect_extension
+    from .transport import request
+
+    def registry(validate):
+        tools = request(world['port'], 'api/tools', timeout=min(3, b.remaining()))
+        schema = validate(tools)
+        b.s.log(f'se-{mode}-input-registry', registry=tools)
+        return schema
+
+    inspect_extension.validate_export(export)
+    image = inspect_extension._module(b, world['game'], {'basename': 'devbench.dll', 'sha256': devbench_pin})
+    controls = read_controls(registry)
+    observer = inspect_extension.admit(b, export, world['game'], b.call('inspect', {'kind': 'extensions'}), probes)
+    if current_world(b) != world:
+        raise ValueError(f'Owned world changed during SE {mode} admission')
+    record = dict(world=world, devbenchModule=image, observer=observer, **controls)
+    b.s.state[f'se{mode.title()}Capability'] = record
+    b.s.save()
+    b.s.log(f'se-{mode}-capability', **record)
+    return record
+
+
 def planned_inputs(scenario, configuration, matches, reason):
     """Match a provider's requests before checking that the SE executor can run them."""
     for section in ('steps', 'postSteps'):
@@ -150,10 +174,10 @@ def validate(operation, request):
 
 
 def _guard(b):
-    from .fixture_actors import _owned
+    from .platform_client import require_owned_world
     if b.s.state.get('configuration', {}).get('game_edition') != 'se':
         raise ValueError('SE gameplay is unavailable for another game edition')
-    _owned(b, b.s.state.get('game'))
+    require_owned_world(b, b.s.state.get('game'))
 
 
 def _pap(b, script, function, params, result, args=(), target=None, *, nullable=False):

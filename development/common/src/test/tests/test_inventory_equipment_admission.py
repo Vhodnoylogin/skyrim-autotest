@@ -36,9 +36,9 @@ class InventoryEquipmentAdmissionTests(unittest.TestCase):
             tools = [self.readback, self.input]
         if response is None:
             response = [{'tools': tools}, self.health]
-        with (patch('skyrim_autotest.fixture_actors.native.alive', return_value=True),
-              patch('skyrim_autotest.platform.Backend.guard_world') as world,
-              patch('skyrim_autotest.runner.request', side_effect=response) as transport):
+        with (patch('skyrim_autotest.native.alive', return_value=True),
+              patch('skyrim_autotest.platform_client.PlatformClient.guard_world') as world,
+              patch('skyrim_autotest.transport.request', side_effect=response) as transport):
             qualify_inventory_equipment(self.session, {'steps': steps, 'postSteps': post_steps})
         if not movie_sample:
             self.session.tool.assert_not_called()

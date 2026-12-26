@@ -39,8 +39,8 @@ class SENewGameTests(unittest.TestCase):
         with patch.object(bootstrap, 'prepare_startup_screen'), \
              patch.object(bootstrap, 'start_new_game') as start, \
              patch.object(bootstrap, 'wait_gameplay_ready', return_value=(fixtures.SCENE, fixtures.MENUS)), \
-             patch.object(bootstrap.vr_probe, 'guard_fixture_modal', return_value=False), \
-             patch.object(bootstrap.vr_probe, 'wait_test_cell', return_value=fixtures.SCENE), \
+             patch.object(bootstrap.startup_world, 'guard_fixture_modal', return_value=False), \
+             patch.object(bootstrap.startup_world, 'wait_test_cell', return_value=fixtures.SCENE), \
              patch('skyrim_autotest.initial_world.InitialWorld') as initial:
             initial.return_value.read.return_value = ['newGame']
             bootstrap.prepare_gameplay(session, scenario)
@@ -64,7 +64,7 @@ class SENewGameTests(unittest.TestCase):
                 session.state['newGameStarted'] = dict(events=events, saveLoaded=False,
                     consoleBootstrap=False, initialScene=fixtures.SCENE)
                 initial = InitialWorld(session, 'new-game')
-                with patch.object(runner, 'request', return_value=dict(headSeq=events[-1]['seq'], events=events)):
+                with patch.object(runner.transport, 'request', return_value=dict(headSeq=events[-1]['seq'], events=events)):
                     if native_new_game:
                         initial.complete(fixtures.SCENE, fixtures.MENUS)
                         self.assertTrue(initial.record['completed'])
@@ -96,9 +96,9 @@ class SENewGameTests(unittest.TestCase):
 
                 with patch.object(bootstrap, 'start_new_game', side_effect=start), \
                      patch.object(bootstrap, 'wait_gameplay_ready', return_value=(scene, fixtures.MENUS)) as ready, \
-                     patch.object(bootstrap.vr_probe, 'guard_fixture_modal', return_value=False), \
-                     patch.object(bootstrap.vr_probe, 'wait_test_cell') as transfer, \
-                     patch.object(runner, 'request', side_effect=[dict(headSeq=events[-1]['seq'], events=events),
+                     patch.object(bootstrap.startup_world, 'guard_fixture_modal', return_value=False), \
+                     patch.object(bootstrap.startup_world, 'wait_test_cell') as transfer, \
+                     patch.object(runner.transport, 'request', side_effect=[dict(headSeq=events[-1]['seq'], events=events),
                                                                  dict(headSeq=events[-1]['seq'], events=[])]):
                     if native_new_game:
                         bootstrap.prepare_gameplay(session, scenario)

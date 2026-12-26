@@ -14,7 +14,7 @@ from .storage import atomic_json, sha
 from .actor_domain import actor_spec, anchor, base_state, bounded, form, returned_form
 from .actor_scene import selector
 from . import photography_region
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 ACTIONS = {'create_fixture_actor', 'configure_fixture_actor', 'set_fixture_body_morphs',
            'update_fixture_body_model', 'clear_fixture_body_morph_key', 'frame_fixture_actor',
@@ -646,7 +646,7 @@ def photo(b,req):
             raise ValueError('Provider returned a different capture path')
         data=capture_artifact.read(file,folder)
         entry.update(image=str(file),sha256=hashlib.sha256(data).hexdigest(),bytes=len(data));save(b)
-        from .assisted_capture import image_info
+        from .capture_artifact import image_info
         info=image_info(data)
         if info['format']!='png' or info['width']<req['minimumWidthPixels'] or info['height']<req['minimumHeightPixels']:raise ValueError('Original image resolution below request')
         if region:

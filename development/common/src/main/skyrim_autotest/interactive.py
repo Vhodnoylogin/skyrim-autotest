@@ -15,7 +15,7 @@ import uuid
 
 from .session_guard import changes_reference_world, devbench_endpoint, fence_devbench
 from . import native
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 from .command_bus import BusError, CommandBus, _json, _validate_json, action_ingress, load_config, routed_action_kind, strict_json
 
 TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'native14', 'driver', 'capture', 'test-extension'}
@@ -43,6 +43,9 @@ def validate(settings):
     if (not isinstance(allowed, list) or not allowed or any(not isinstance(item, str) for item in allowed) or
             len(set(allowed)) != len(allowed) or not set(allowed) <= TOOLS):
         raise InteractiveError('interactive_session allowedTools must be a unique nonempty supported subset')
+    if 'native14' in allowed:
+        from .legacy_adapters import require
+        require('native14_live')
     if settings['sourceId'] != 'operator.actions':
         raise InteractiveError('interactive_session sourceId must be operator.actions')
     result = dict(settings, channelConfig=str(Path(settings['channelConfig']).resolve()), allowedTools=list(allowed))
@@ -58,6 +61,8 @@ def validate(settings):
         if settings['seMoveHold'] and ('agentInput' not in settings or 'platform' not in allowed):
             raise InteractiveError('seMoveHold requires agentInput and the explicit platform allowlist')
     if 'vrMoveHold' in settings:
+        from .component_selection import require as require_component
+        require_component('vr')
         from .vr_motion import policy
 
         if 'agentInput' not in settings or 'platform' not in allowed or settings.get('seMoveHold'):
@@ -77,25 +82,8 @@ def validate(settings):
         raise InteractiveError('timeoutPolicy must be stop or preserve-manual')
     if 'manageCommandEndpoint' in settings and type(settings['manageCommandEndpoint']) is not bool:
         raise InteractiveError('manageCommandEndpoint requires an explicit boolean')
-    if 'nativeBindings' in settings:
-        from .interactive_bindings import validate as validate_bindings
-        result['nativeBindings'] = validate_bindings(settings['nativeBindings'])
-    if 'npcPersistence' in settings:
-        if type(settings['npcPersistence']) is not bool: raise InteractiveError('npcPersistence requires an explicit boolean')
-        if settings['npcPersistence'] and not result.get('nativeBindings'): raise InteractiveError('NPC persistence requires frozen native actor bindings')
-    if 'morphSession' in settings:
-        from .legacy_adapters import require
-        validate_config = require("morph_session").validate_config
-        result['morphSession'] = validate_config(settings['morphSession'],result.get('nativeBindings'))
-    if 'matrixLifecycle' in settings:
-        if 'morphSession' in settings or settings.get('npcPersistence') is not True:
-            raise InteractiveError('matrixLifecycle requires NPC persistence and a separate policy from morphSession')
-        from .legacy_adapters import require
-        validate_config = require("matrix_lifecycle").validate_config
-        result['matrixLifecycle'] = validate_config(settings['matrixLifecycle'], result.get('nativeBindings'))
-    if 'npcPersistenceRoster' in settings:
-        from .npc_persistence import validate_roster_config
-        result['npcPersistenceRoster'] = validate_roster_config(settings, result.get('nativeBindings'))
+    from .native_session import policies
+    result.update(policies(settings, error=InteractiveError))
     return result
 
 
@@ -203,6 +191,7 @@ def _request(text, settings, session):
     elif tool == 'platform':
         from . import platform
         platform.validate(args)
+        platform.legacy_adapters.check_edition(args.get('request', {}), edition)
         operation, request = args.get('operation'), args.get('request', {})
         if operation == 'controller.perform':
             from .inspect_dependencies import controller_dependencies
@@ -225,7 +214,7 @@ def _request(text, settings, session):
             return value
         if not (operation in platform.READS or
                 operation == 'controller.perform' and request.get('action') in platform.ACTIONS['controller.perform'] or
-                operation == 'object.perform' and platform.preset_adapter(request) is not None):
+                operation == 'object.perform' and platform.legacy_adapters.allows_interactive(request)):
             raise InteractiveError('Interactive semantic actions allow bounded controllers and guarded morph presets only; no world/fixture/save/race mutation')
         if operation == 'object.perform' and not settings.get('nativeBindings'):
             raise InteractiveError('Interactive preset mutations require a frozen nativeBindings fixture policy and a newly created actor witness')
@@ -235,7 +224,8 @@ def _request(text, settings, session):
         if args.get('holdSeconds', 0) > timeout:
             raise InteractiveError('Driver lease must fit the request deadline')
     elif tool == 'native14':
-        from .native14_live import validate_request
+        from .legacy_adapters import require
+        validate_request = require('native14_live').validate_request
         validate_request(args)
         if args.get('transition', 'same-context') != 'same-context':
             raise InteractiveError('Interactive native14 reads must retain the same reference world')
@@ -399,7 +389,7 @@ def _perform_routed(session, action_id, request, deadline, settings, verify_sour
         return _observe_scene(session, action_id, deadline)
     from .runner import trace_interactive_action
 
-    from . import owner_scene, vr_motion
+    from . import owner_scene
 
     if request['tool'] == 'capture' or request['args'] == owner_scene.HANDOFF_ARGS:
         from .platform import Backend
@@ -415,7 +405,8 @@ def _perform_routed(session, action_id, request, deadline, settings, verify_sour
 
     movement_id = 'routed-' + action_id
     motion = request['args']['request']
-    if motion['domain'] == vr_motion.DOMAIN:
+    if motion['domain'] == 'vr-gameplay':
+        from . import vr_motion
         with fence_devbench(session), trace_interactive_action(session, action_id):
             receipt = vr_motion.perform(session, motion, action_id, deadline, settings['vrMoveHold'], verify_source)
             devbench_endpoint(session)
@@ -657,16 +648,18 @@ def run(session, settings):
                           if provenance is not None and request['tool'] == 'platform'
                           and request['args'].get('operation') == 'input.perform' else None)
                 if motion is not None:
-                    from . import se_motion, vr_motion
-
-                    from .vr_control import input_window
-                    if motion['domain'] == vr_motion.DOMAIN and not input_window(session, session.state['game']):
-                        _reject(bus, session, session_id, binding, command, 'Enable background input for the virtual VR driver or focus the owned Skyrim VR window')
-                        command = None
-                        continue
-                    reserve = vr_motion.STEP_OVERHEAD if motion['domain'] == vr_motion.DOMAIN else se_motion.STEP_OVERHEAD
+                    if motion['domain'] == 'vr-gameplay':
+                        from .vr_control import input_window
+                        from .vr_motion import STEP_OVERHEAD as reserve
+                        label = 'VR'
+                        if not input_window(session, session.state['game']):
+                            _reject(bus, session, session_id, binding, command, 'Enable background input for the virtual VR driver or focus the owned Skyrim VR window')
+                            command = None
+                            continue
+                    else:
+                        from .se_motion import STEP_OVERHEAD as reserve
+                        label = 'SE'
                     if deadline < now + (motion['durationSeconds'] + reserve):
-                        label = 'VR' if motion['domain'] == vr_motion.DOMAIN else 'SE'
                         _reject(bus, session, session_id, binding, command,
                                 f'Active claim and session cannot contain the {label} movement hold and its reserve')
                         command = None

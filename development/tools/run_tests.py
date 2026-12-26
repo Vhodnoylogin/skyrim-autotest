@@ -14,7 +14,7 @@ def main():
     if CHECKOUT:
         suites['se'] = SE_TEST / 'tests'
         suites['vr'] = VR_TEST / 'tests'
-    for name in ('plugin-sdk', 'integrations/morphbench', 'plugins/physics-evidence'):
+    for name in ('plugin-sdk', 'plugins/physics-evidence'):
         directory = DEV / name / 'src/test'
         if CHECKOUT or directory.is_dir():
             suites[directory.parents[1].name] = directory

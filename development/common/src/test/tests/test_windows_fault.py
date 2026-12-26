@@ -46,7 +46,7 @@ class WindowsFaultTests(unittest.TestCase):
             session = SimpleNamespace(state={'configuration': {'game_edition': edition}, 'port': 29993})
             game = dict(GAME, path=str(Path(GAME['path']).with_name(details['executable'])))
             health = dict(ok=True, pid=game['pid'], exe=details['executable'], vr=edition == 'vr', frame=12)
-            with patch('skyrim_autotest.runner.request') as request:
+            with patch('skyrim_autotest.transport.request') as request:
                 end = time.monotonic() + 5
                 request.return_value = health
                 self.assertEqual(crash_capture._health(session, game, end), health)

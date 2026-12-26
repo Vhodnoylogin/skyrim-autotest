@@ -4,8 +4,8 @@ For a mod-owned, versioned test manifest, use the [test extension ABI](test-exte
 Its steps share the executor's world, deadline and evidence, and resolve only
 operator-approved native calls and disposable NPC fixtures.
 
-The optional executor-local `native14` read is documented in
-[owned native14 reads](native14-live.md). It uses the common owned gameplay
+The optional `native14` read requires the [private VRIK test adapter](source-tree.md#private-test-adapters).
+See `native14-live.md` in its directory. It uses the common owned gameplay
 session, configured module pins, finite deadline and mask-checked measurements.
 It does not move startup handling into a mod scenario or qualify a platform by
 being syntactically accepted.

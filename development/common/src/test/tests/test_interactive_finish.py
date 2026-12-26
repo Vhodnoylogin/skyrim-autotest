@@ -246,7 +246,7 @@ class InteractiveFinishTests(unittest.TestCase):
                 self.assertEqual(self.bus.status(self.input_session)['commands'], {'delivered': 1, 'received': 1})
             return scene if len(reads) == 1 else traveled
 
-        with patch.object(interactive.native, 'alive', side_effect=self.alive), patch.object(runner, 'request', side_effect=endpoint):
+        with patch.object(interactive.native, 'alive', side_effect=self.alive), patch.object(runner.transport, 'request', side_effect=endpoint):
             result = interactive.run(session, self.settings)
         self.assertEqual(result['reason'], 'owner-finished')
         self.assertEqual(len(reads), 2)
@@ -296,7 +296,7 @@ class InteractiveFinishTests(unittest.TestCase):
             reads.append(route)
             return {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}
 
-        with patch.object(interactive.native, 'alive', side_effect=self.alive), patch.object(runner, 'request', side_effect=endpoint), \
+        with patch.object(interactive.native, 'alive', side_effect=self.alive), patch.object(runner.transport, 'request', side_effect=endpoint), \
                 patch.object(interactive.time, 'monotonic', side_effect=lambda: ticks[0]):
             with self.assertRaisesRegex(interactive.InteractiveError, 'deadline exhausted'):
                 interactive.run(session, self.settings)
@@ -354,7 +354,7 @@ class InteractiveFinishTests(unittest.TestCase):
             return {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}
 
         with patch.object(interactive.native, 'alive', side_effect=lambda identity: process_live and fixture.alive(identity)), \
-                patch.object(runner, 'request', side_effect=endpoint):
+                patch.object(runner.transport, 'request', side_effect=endpoint):
             with self.assertRaisesRegex(interactive.InteractiveError, message):
                 interactive.run(session, fixture.settings)
         source, = sources

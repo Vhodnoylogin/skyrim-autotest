@@ -3,6 +3,7 @@
 #include "SECameraBasis.h"
 #include "SEDirectPump.h"
 #include "SEExistingHandle.h"
+#include "SEObserver.h"
 
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
@@ -12,19 +13,13 @@
 
 namespace {
 using autotest::observation::Json;
-using autotest::observation::se_camera::BlockingMenu;
+using autotest::observation::se::BlockingMenu;
 using autotest::observation::se_camera::CameraBasis;
 using autotest::observation::se_camera::Point;
 using autotest::observation::se_camera::PrimaryCamera;
 
-constexpr auto supportedRuntime = SKSE::RUNTIME_SSE_1_7_104;
 constexpr std::uint32_t playerForm = 0x00000014;
 constexpr std::uint32_t playerBase = 0x00000007;
-
-bool SupportsRuntime(const SKSE::QueryInterface* skse)
-{
-    return skse && !skse->IsEditor() && skse->RuntimeVersion() == supportedRuntime;
-}
 
 std::string Form(std::uint32_t value)
 {
@@ -124,26 +119,17 @@ SKSE_EXPORT constinit SKSE::PluginDeclaration SKSEPlugin_Version({
     .Name = "AutotestSECameraObserver",
     .Author = "Skyrim Autotest",
     .StructCompatibility = SKSE::StructCompatibility::Dependent,
-    .RuntimeCompatibility = {supportedRuntime}
+    .RuntimeCompatibility = {autotest::observation::se::Runtime}
 });
 
 SKSEPluginQuery(const SKSE::QueryInterface* skse, SKSE::PluginInfo* pluginInfo)
 {
-    if (!SupportsRuntime(skse) || !pluginInfo) {
-        return false;
-    }
-    pluginInfo->infoVersion = SKSE::PluginInfo::kVersion;
-    pluginInfo->name = SKSEPlugin_Version.GetName().data();
-    pluginInfo->version = SKSEPlugin_Version.GetVersion().pack();
-    return true;
+    return autotest::observation::se::Query(skse, pluginInfo, SKSEPlugin_Version);
 }
 
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
-    if (!SupportsRuntime(load) || REL::Module::IsVR() || REL::Module::get().version() != supportedRuntime ||
-        !provider.Initialize(load, true)) {
-        return false;
-    }
-    const auto* messaging = SKSE::GetMessagingInterface();
-    return messaging && messaging->RegisterListener(OnMessage);
+    return autotest::observation::se::Load(load, OnMessage, [](const auto* skse) {
+        return provider.Initialize(skse, true);
+    });
 }

@@ -95,6 +95,8 @@ def main():
     for name in ('tools/polygon/board.html', 'tools/polygon/LICENSE', 'tools/polygon/README.md',
                  'tools/polygon/host-config.example.json', 'docs/polygon-archive.txt'):
         entries[name] = source(name).read_bytes()
+    if CHECKOUT:
+        entries['tools/polygon/README.md'] = entries['tools/polygon/README.md'].replace(b'(../../../docs/', b'(../../docs/')
     for guide in (POLYGON / 'docs').glob('*.md'):
         entries['tools/polygon/docs/' + guide.name] = guide.read_bytes()
     portable = output / ('skyrim-autotest-' + VERSION + '-portable.zip')

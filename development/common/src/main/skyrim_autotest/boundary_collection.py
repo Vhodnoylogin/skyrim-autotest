@@ -13,9 +13,18 @@ import time
 from .storage import atomic_json, sha
 
 
-OBSERVATIONS = {'subject.settings', 'hand.held_item', 'inventory.quantity',
-                'inventory.alchemy', 'body_slot.settings', 'body_slot.display',
+OBSERVATIONS = {'hand.held_item', 'inventory.quantity',
+                'inventory.alchemy',
                 'reference.state', 'reference.physics'}
+
+
+def observations():
+    from .legacy_adapters import optional
+    names = set(OBSERVATIONS)
+    for name in ('body_scene', 'subject_state'):
+        if adapter := optional(name):
+            names.update(adapter.READS)
+    return names
 
 
 def digest(value):
@@ -62,7 +71,7 @@ def validate(plan, scenario=None, scenario_sha256=None):
         args = row['args']
         if (not isinstance(args, dict) or not isinstance(args.get('request', {}), dict) or
                 args.get('operation') not in ('player.read', 'world.read') or
-                (args['operation'] == 'world.read' and args.get('request', {}).get('observation') not in OBSERVATIONS)):
+                (args['operation'] == 'world.read' and args.get('request', {}).get('observation') not in observations())):
             raise ValueError('Boundary collection only supports explicit non-mutating semantic reads')
         from .platform import validate as validate_request
         validate_request(args)
@@ -131,7 +140,7 @@ def after_step(session, index, step):
         raise ValueError('Boundary collection durable plan/run identity mismatch')
     if step.get('name') != rows[0][1]['after']['name'] or digest(step) != rows[0][1]['after']['stepSha256']:
         raise ValueError('Completed checkpoint differs from boundary anchor')
-    from .platform import Backend
+    from .platform_client import PlatformClient
     end = time.monotonic() + plan['boundaryBudgetSeconds']
     session.phase('boundary-collection after: ' + step['name'], plan['boundaryBudgetSeconds'] + 15)
     for n, row in rows:
@@ -156,10 +165,10 @@ def after_step(session, index, step):
                     'nativeEvidence': 'Only fields actually returned by providers; missing native identity/phase/clock is unavailable'}
         failure = None
         try:
-            Backend(session, deadline).guard_world()
+            PlatformClient(session, deadline).guard_world()
             evidence['response'] = session.tool('platform', copy.deepcopy(row['args']),
                                                 timeout=min(12, max(.001, deadline-time.monotonic())), deadline=deadline)
-            Backend(session, deadline).guard_world()
+            PlatformClient(session, deadline).guard_world()
             evidence['after'] = identity(session)
             before, after = evidence['before'], evidence['after']
             if (before['game'] != after['game'] or before['executorWorldGeneration'] != after['executorWorldGeneration']):

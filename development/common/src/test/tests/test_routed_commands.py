@@ -54,6 +54,39 @@ class RoutedCommandsTests(unittest.TestCase):
         return self.bus.reply_action(self.inputs, source['id'], source['claimId'], self.agent,
                                      'response', 'The player is in QASmoke.')
 
+    def test_both_directions_reject_wrong_owner_and_commit_expiry_without_reclaim(self):
+        self.submit('text.delivery')
+        command = self.claim_input()
+        self.bus.speech(self.inputs, self.agent, 'speech.delivery', 'Answer')
+        item = self.bus.outbox_next(self.inputs, 'speech', 'listener')['item']
+        self.bus.outbox_delivered(self.inputs, item['id'], item['claimId'], 'listener')
+        lanes = [(command, self.agent, self.executor, self.bus.renew, self.bus.complete),
+                 (item, 'listener', 'stranger', self.bus.outbox_renew, self.bus.outbox_complete)]
+        self.now += 3
+        for row, owner, foreign, renew, complete in lanes:
+            args = self.inputs, row['id'], row['claimId']
+            with self.assertRaises(BusError):
+                complete(*args, foreign)
+            self.assertEqual(renew(*args, owner)['claimUntil'], self.now + 30)
+        self.now += 30
+        for row, owner, _, renew, complete in lanes:
+            with self.assertRaisesRegex(BusError, 'Expired'):
+                renew(self.inputs, row['id'], row['claimId'], owner)
+            with self.assertRaises(BusError):
+                complete(self.inputs, row['id'], row['claimId'], owner)
+        restarted = CommandBus(self.database, clock=lambda: self.now, initialize=False)
+        self.assertEqual(restarted.next(self.inputs, self.agent)['blocked']['state'], 'uncertain')
+        self.assertEqual(restarted.outbox_next(self.inputs, 'speech', 'listener')['blocked']['state'], 'uncertain')
+        with self.assertRaises(BusError):
+            restarted.reconcile(self.inputs, command['id'], None, 'not_delivered', 'Missing binding')
+        with self.assertRaises(BusError):
+            restarted.outbox_reconcile(self.inputs, item['id'], 'not_delivered', 'Consumer cannot retry',
+                                        claimId=item['claimId'], consumerId='listener')
+        restarted.reconcile(self.inputs, command['id'], self.agent, 'not_delivered', 'Verified absent')
+        restarted.outbox_reconcile(self.inputs, item['id'], 'not_delivered', 'Verified absent')
+        self.assertNotEqual(restarted.next(self.inputs, self.agent)['command']['claimId'], command['claimId'])
+        self.assertNotEqual(restarted.outbox_next(self.inputs, 'speech', 'listener')['item']['claimId'], item['claimId'])
+
     def test_human_ingress_remains_durable_while_agent_and_executor_are_busy(self):
         self.submit('text.one')
         first = self.claim_input()

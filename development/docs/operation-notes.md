@@ -10,7 +10,7 @@ snapshot and restoration, native readiness and action readback. The generated
 template alone does not stage it. The 0.3.9 new-game UI route has separate
 qualification. Never restore a hardlinked executable over a live game.
 
-Use [native14](native14.md) availability masks and pin the actual provider.
+Use the [private VRIK adapter](source-tree.md#private-test-adapters) and native14 availability masks and pin the actual provider.
 A native haptic request cannot establish hardware delivery. A positive contact
 requires a matching current-generation body and reference, signed separation
 at most zero, speculative=false and disabled=false. The callback alone cannot

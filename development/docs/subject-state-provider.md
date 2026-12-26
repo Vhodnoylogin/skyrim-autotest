@@ -1,5 +1,8 @@
 # Read-only subject state binding
 
+This is the contract for the [Body Pouches test adapter](source-tree.md#private-test-adapters).
+Prepare it with both `--body` and `--vrik`. The public executor omits these tests.
+
 Some tests require effective settings or private assignment counts that a
 launcher cannot infer from a configuration file. A configuration write receipt
 proves bytes, not that the subject loaded or applied them. Until a native

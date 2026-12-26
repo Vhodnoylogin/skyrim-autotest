@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import inspect_dependencies, inspect_extension, native, platform, runner, scenarios
+from skyrim_autotest import inspect_dependencies, inspect_extension, native, platform_client, runner, scenarios
 from skyrim_autotest.restart_budget import digest
 
 
@@ -65,7 +65,7 @@ class InspectDependencyTests(unittest.TestCase):
         self.module = Mock(side_effect=self.image)
         self.session.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for target in (
-            patch.object(platform, 'Backend', return_value=self.backend),
+            patch.object(platform_client, 'PlatformClient', return_value=self.backend),
             patch.object(native, 'alive', return_value=True),
             patch.object(inspect_extension, '_module', self.module),
         ):
@@ -170,7 +170,7 @@ class InspectDependencyTests(unittest.TestCase):
 
         self.backend.call.side_effect = retarget
         with (patch('skyrim_autotest.initial_world.guard_checkpoint', return_value=checkpoint),
-              patch.object(runner, 'request') as request):
+              patch.object(runner.transport, 'request') as request):
             with self.assertRaisesRegex(runner.Blocked, 'endpoint or owned world changed'):
                 inspect_dependencies.observe(self.session, {'kind': PROVIDER, **REQUEST}, self.deadline())
         request.assert_not_called()

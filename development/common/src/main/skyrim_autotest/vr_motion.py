@@ -4,7 +4,7 @@ import math
 import re
 import time
 
-from .scenarios import result_type
+from .semantic_companion import result_type
 
 
 DOMAIN = 'vr-gameplay'
@@ -89,7 +89,7 @@ def perform(session, request, action_id, deadline, settings, verify_source):
     """Execute exactly one forward pulse and retain its independent movement receipt."""
     from . import hardware, inspect_extension, mobility_probe, vr_control
     from .api_contract import validate_observer_descriptor
-    from .fixture_actors import owned_world
+    from .platform_client import owned_world
     from .platform import Backend
     from .readiness_state import gameplay_ready
 

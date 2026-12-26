@@ -10,7 +10,8 @@ from . import inventory_events, qualification_modules, qualification_se_motion a
 from .owned_saves import lifecycle
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
 from .readiness_state import gameplay_ready
-from .scenarios import json_equal, validate
+from .semantic_companion import json_equal
+from .scenarios import validate
 
 
 _INITIAL = 'initial-world-completed'

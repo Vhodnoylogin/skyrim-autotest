@@ -98,7 +98,7 @@ class CalibrationRecoveryTests(unittest.TestCase):
             if name=='menu' and s.frames:value['messageBoxOpen']=True
             return value
         s.tool=tool
-        with patch.object(bootstrap.vr_probe,'guard_fixture_modal',side_effect=AssertionError('unknown modal')):
+        with patch.object(bootstrap.startup_world,'guard_fixture_modal',side_effect=AssertionError('unknown modal')):
             with self.assertRaisesRegex(AssertionError,'unknown modal'): self.run_case(s)
         self.assertEqual(len(s.frames),1)
 

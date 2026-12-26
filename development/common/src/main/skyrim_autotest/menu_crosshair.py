@@ -5,7 +5,7 @@ import time
 import uuid
 
 from . import se_look
-from .fixture_actors import owned_world
+from .platform_client import owned_world
 from .inspect_extension import _module
 from .platform import Backend
 from .readiness_state import gameplay_ready
@@ -110,7 +110,7 @@ class NativeRelease:
         return sample
 
     def _admit(self):
-        from .runner import request
+        from .transport import request
         module = _module(self.backend, self.world['game'], self.image)
         registry = request(self.world['port'], 'api/tools', timeout=min(3, self.backend.remaining()))
         schema = se_look.require_input_schema(registry)

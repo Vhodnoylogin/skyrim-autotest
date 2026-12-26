@@ -9,7 +9,7 @@ from . import launch_lineage, launch_receipts, launch_vfs, restart_budget
 from .editions import TARGETS
 from .qualification_run import _entries, _PROOF_ERRORS, _require, _RUN_ID
 from .qualification_steps import journal_rows, _read_json
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 _TARGET = 'skse-predispatch-bridge-verified'

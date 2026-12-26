@@ -222,7 +222,7 @@ def create_archive(root, *, regional=False):
     with patch.object(runner, 'configure'):
         session = runner.Session(root, state)
     session.log('initial-world-completed', transition=state['initialWorldTransition'])
-    with (patch.object(runner, 'request', side_effect=model.call),
+    with (patch.object(runner.transport, 'request', side_effect=model.call),
           patch.object(runner.native, 'alive', return_value=True),
           patch('skyrim_autotest.inspect_extension._module', side_effect=synthetic_module),
           patch('skyrim_autotest.platform.Backend.pause')):

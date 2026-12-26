@@ -156,3 +156,21 @@ def palm_cast_target(center, transform, geometry, columns, hand):
     metres_per_unit=math.sqrt(sum(v*v for v in solve3(columns,ray)))
     distance=geometry['nearCastDistanceMetres']/metres_per_unit
     return [center[i]-offset[i]-ray[i]*distance for i in range(3)]
+
+
+def finite_number(value, low, high, error):
+    if type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value):
+        raise ValueError(error)
+    return value
+
+
+def number(value, low, high):
+    return finite_number(value, low, high, 'Semantic numeric value outside bounded domain')
+
+
+def vector(value):
+    if not isinstance(value, dict) or set(value) != {'units', 'xyz'} or value['units'] != 'metres':
+        raise ValueError('Tracking position requires explicit metres')
+    if not isinstance(value['xyz'], list) or len(value['xyz']) != 3:
+        raise ValueError('Tracking position needs three values')
+    return [number(v, -5, 5) for v in value['xyz']]

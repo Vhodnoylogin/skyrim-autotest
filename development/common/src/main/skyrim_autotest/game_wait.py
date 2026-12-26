@@ -5,10 +5,11 @@ import time
 
 from .api_contract import qualify_action
 from .actor_domain import form
-from .fixture_actors import _owned
+from .platform_client import require_owned_world
 from .readiness_state import gameplay_ready
-from .restart_budget import digest
-from .scenarios import VR_PROBE_KINDS, result_type
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import result_type
+from .scenarios import VR_PROBE_KINDS
 
 
 ACTION = 'wait_game_hours'
@@ -44,7 +45,7 @@ def validate(operation, request):
 def _world(backend):
     state = backend.s.state
     game = copy.deepcopy(state.get('game'))
-    _owned(backend, game)
+    require_owned_world(backend, game)
     return {'runId': state['id'], 'game': game, 'worldGeneration': state['ownedWorldGeneration'], 'port': state['port']}
 
 
@@ -74,7 +75,7 @@ def _hours_schema(registry):
 
 
 def _qualify(backend, world, hours):
-    from .runner import request
+    from .transport import request
     state = backend.s.state
     registry = request(world['port'], 'api/tools', timeout=min(3, backend.remaining()))
     health = request(world['port'], 'api/health', timeout=min(3, backend.remaining()))

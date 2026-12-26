@@ -6,7 +6,7 @@ import struct
 import zlib
 
 from .storage import atomic_json, sha
-from .assisted_capture import image_info
+from .capture_artifact import image_info
 from .capture_artifact import read as read_artifact
 
 

@@ -11,8 +11,10 @@ from . import actor_domain, fixture_actors, interactive_bindings as bindings, na
 from . import effect_witness, inspect_extension, inspect_series, mapped_images, producer_timing
 from .native_session import settings
 from .platform import Backend
-from .restart_budget import digest, step_identity
-from .scenarios import VR_PROBE_KINDS, json_equal
+from .semantic_companion import canonical_hash as digest
+from .restart_budget import step_identity
+from .semantic_companion import json_equal
+from .scenarios import VR_PROBE_KINDS
 
 
 TOOL = 'test-extension'
@@ -185,7 +187,9 @@ def _ordered_steps(scenario):
 def prepare(configuration, scenario):
     """Bind exact manifest bytes and authorized operations before MO2 recovery or setup."""
     from .owned_saves import declares_plain_load
-    from . import vr_melee
+    from .component_selection import HAS_VR
+    if HAS_VR:
+        from . import vr_melee
 
     ordered = _ordered_steps(scenario)
     interactive = configuration.get('interactive_session')
@@ -193,7 +197,7 @@ def prepare(configuration, scenario):
     if not any(step.get('tool') == TOOL for _, _, step in ordered):
         if agent_reads:
             raise ValueError('Interactive test-extension needs a prepared read-only snapshot step')
-        if any(vr_melee.planned_request(step) for _, _, step in ordered):
+        if HAS_VR and any(vr_melee.planned_request(step) for _, _, step in ordered):
             raise ValueError(vr_melee.FIXTURE_REQUIRED)
         return {}, {}
     if scenario.get('kind') not in VR_PROBE_KINDS and any(section == 'postSteps' for section, _, _ in ordered):
@@ -233,7 +237,7 @@ def prepare(configuration, scenario):
         if step.get('tool') != TOOL:
             if step.get('tool') == 'platform' and declares_plain_load(step.get('args', {})):
                 world += 1
-            if swing := vr_melee.planned_request(step):
+            if HAS_VR and (swing := vr_melee.planned_request(step)):
                 tag = swing['actorTag']
                 if tag not in disposable or fixtures[tag] != world:
                     raise ValueError(vr_melee.FIXTURE_REQUIRED)

@@ -5,7 +5,7 @@ from unittest.mock import patch
 from skyrim_autotest import platform, scenarios
 from skyrim_autotest.platform_math import solve3
 from skyrim_autotest.platform_mapping import operations
-from skyrim_autotest.readiness_state import OFFICIAL_MENU_CONTRACT
+from skyrim_autotest.readiness_state import OFFICIAL_MENU_CONTRACT, menus_block_gameplay
 
 
 class Session:
@@ -457,20 +457,20 @@ class PlatformTests(unittest.TestCase):
                    pausesGame=False, modal=False, usesCursor=False,
                    usesMenuContext=False, freezeFramePause=False)
         state = dict(messageBoxOpen=False, openMenus=[row['name']], menuStates=[row])
-        self.assertFalse(platform.menus_block_gameplay(state))
+        self.assertFalse(menus_block_gameplay(state))
         for flag in ('pausesGame', 'modal', 'usesCursor', 'usesMenuContext', 'freezeFramePause'):
             with self.subTest(flag=flag):
                 row[flag] = True
-                self.assertTrue(platform.menus_block_gameplay(state))
+                self.assertTrue(menus_block_gameplay(state))
                 row[flag] = False
         row['available'] = False
-        self.assertTrue(platform.menus_block_gameplay(state))
+        self.assertTrue(menus_block_gameplay(state))
 
     def test_missing_or_inconsistent_menu_flags_never_claim_gameplay_ready(self):
         for state in ({'messageBoxOpen': False, 'openMenus': ['WSActivateRollover']},
                       {'messageBoxOpen': False, 'openMenus': ['MessageBoxMenu'], 'menuStates': []},
                       {'messageBoxOpen': True, 'openMenus': [], 'menuStates': []}):
-            self.assertTrue(platform.menus_block_gameplay(state))
+            self.assertTrue(menus_block_gameplay(state))
 
 
 if __name__ == '__main__': unittest.main()
@@ -542,7 +542,7 @@ class MultiTagAlchemyTests(unittest.TestCase):
         return {'action': 'create_fixture_reference', 'referenceTag': tag,
                 'item': {'plugin': 'Skyrim.esm', 'localId': '03EADD'},
                 'quantityItems': 1,
-                'placement': 'settled reachable surface away from slot 13 and mouth'}
+                'placement': 'settled reachable surface'}
 
     def test_duplicate_cap_and_stale_world_refuse_before_mutation(self):
         for reason in ('duplicate', 'cap', 'stale'):

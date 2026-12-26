@@ -91,7 +91,7 @@ class _RestartBindingFixture:
         self.patch(native, 'processes', self.inventory)
         self.patch(native, 'close', self.close)
         self.patch(native, 'terminate', self.terminate)
-        self.patch(runner, 'request', self.transport)
+        self.patch(runner.transport, 'request', self.transport)
         self.patch('skyrim_autotest.vr_process_custody', 'discover', lambda *_: self.inventory())
 
         launch_lineage.record(self.session, self.receipt(self.old_key, self.old_loader),

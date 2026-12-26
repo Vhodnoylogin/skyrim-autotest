@@ -60,7 +60,7 @@ class OwnerCaptureArchiveTests(unittest.TestCase):
         with (patch.object(interactive.native, 'alive', side_effect=fixture.fixture.alive),
               patch.object(interactive.native, 'focus_owned', side_effect=focus),
               patch.object(inspect_extension, '_module', side_effect=module),
-              patch.object(runner, 'request', side_effect=fixture.endpoint)):
+              patch.object(runner.transport, 'request', side_effect=fixture.endpoint)):
             self.assertEqual(interactive.run(fixture.session, fixture.settings)['reason'], 'owner-finished')
         self.action_id = fixture.links['screenshot']['actionId']
         self.handoff_id = fixture.links['handoff']['actionId']
@@ -116,7 +116,7 @@ class OwnerCaptureArchiveTests(unittest.TestCase):
 
     def test_verifies_archive_and_reports_cli_result_without_contacting_the_game(self):
         unavailable = AssertionError('archive verifier consulted live game state')
-        with (patch.object(runner, 'request', side_effect=unavailable),
+        with (patch.object(runner.transport, 'request', side_effect=unavailable),
               patch.object(interactive.native, 'alive', side_effect=unavailable),
               patch.object(mapped_images, 'collect', side_effect=unavailable)):
             verified = self.replay()

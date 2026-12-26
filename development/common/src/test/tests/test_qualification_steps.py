@@ -296,7 +296,7 @@ class QualificationStepTests(unittest.TestCase):
                         'down': edge, 'up': {**edge, 'released': True}}
             return backend.call(route.removeprefix('api/tool/'), arguments)
 
-        with (patch.object(runner, 'request', side_effect=transport),
+        with (patch.object(runner.transport, 'request', side_effect=transport),
               patch.object(runner.native, 'alive', return_value=True),
               StepReceipt(session, step_identity('steps', 0, step), step) as receipt):
             receipt.attempt = 1

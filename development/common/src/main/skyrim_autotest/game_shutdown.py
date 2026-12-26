@@ -15,10 +15,8 @@ from .exit_projection import first_exit_observation, terminal_exit_observation
 
 
 def _identity(value):
-    if (type(value) is not dict or set(value) != {'pid', 'birth', 'path'}
-            or type(value.get('pid')) is not int or value['pid'] <= 0
-            or type(value.get('birth')) is not int or value['birth'] <= 0
-            or not isinstance(value.get('path'), str) or not value['path'] or '\0' in value['path']):
+    from .exit_projection import process_identity
+    if not process_identity(value):
         raise ValueError('Graceful game exit requires exact PID/birth/path identity')
     return copy.deepcopy(value)
 
@@ -62,6 +60,25 @@ def window_close_receipt(value):
                     and type(row.get('message')) is int and row['message'] == 0x10
                     and row.get('accepted') is True and type(row.get('error')) is int and row['error'] == 0
                     for row in value['windows']))
+
+
+def blocked_vr_startup(session):
+    """A failed NEW in a modal must not enqueue console input into it."""
+    state = session.state
+    if (state.get('configuration', {}).get('game_edition', 'vr') != 'vr'
+            or state.get('initialWorldTransition', {}).get('mode') != 'new-game'
+            or state.get('initialWorldTransition', {}).get('completed') is True
+            or state.get('gracefulGameExit')):
+        return False
+    from .readiness_state import menus_block_gameplay
+    try:
+        menus = session.tool('menu', {'action': 'list', 'includeFlags': True}, timeout=3)
+        if not menus_block_gameplay(menus):
+            return False
+        session.log('vr-startup-quit-suppressed', menus=menus, reason='Unfinished New Game has blocking UI')
+    except Exception as error:
+        session.log('vr-startup-quit-suppressed', reason='Cannot verify startup UI', error=str(error))
+    return True
 
 
 def request_and_wait(session, seconds=10, *, route='qqq'):
@@ -241,3 +258,69 @@ def vr_exit(state):
             'exitCode': terminal['exitCode'], 'exitCodeHex': terminal['exitCodeHex'],
             'exitCodeAvailable': True, 'identityVerified': True, 'forcedGameStop': forced,
             'observationStage': terminal.get('stage'), 'observedAtUtc': terminal.get('observedAtUtc')}
+
+
+def stop_owned_processes(session):
+    """Exit the owned game, launchers and VR before restoring any files."""
+    if session.state.get('game') and native.alive(session.state['game']):
+        configuration = session.state.get('configuration', {})
+        se = configuration.get('game_edition') == 'se'
+        if se and configuration.get('se_shutdown') == 'window-close-v1':
+            request_and_wait(session, seconds=30, route='window-close')
+        elif not session.state.get('port'):
+            session.log('devbench-quit-unavailable', reason='Startup had no admitted DevBench endpoint')
+        elif blocked_vr_startup(session):
+            # Let the existing owned-window fallback handle this failed session.
+            pass
+        elif 'main-menu-v1' in (configuration.get('se_shutdown'), configuration.get('vr_shutdown')):
+            from . import menu_shutdown
+            menu_shutdown.request_and_wait(session)
+        elif se or configuration.get('vr_shutdown') == 'console-qqq-grace-v1':
+            request_and_wait(session)
+        else:
+            try:
+                session.tool('console', {'action': 'exec', 'command': 'qqq'}, timeout=4)
+            except Exception as e:
+                session.log('exit-request', error=str(e))
+    roles = ('game', 'loader', 'mo2', 'vr')
+    for role in roles:
+        session.discover()
+        session.guard_shutdown()
+        if role == 'vr' and session.state.get('configuration', {}).get('vr_process_custody'):
+            from . import vr_process_custody
+            process_api = native
+            if session.state.get('driverBackend') == 'hardware':
+                from .vr_hardware import CloseGuard
+                process_api = CloseGuard(session, native)
+            vr_process_custody.shutdown(session, process_api, time)
+            continue
+        owned = [p['identity'] for p in session.state['owned'] if p['role'] == role and native.alive(p['identity'])]
+        for ident in owned:
+            session.guard_shutdown()
+            prior_exit = session.state.get('gracefulGameExit', {})
+            if (role == 'game' and prior_exit.get('game') == ident
+                    and prior_exit.get('command') == 'window-close' and prior_exit.get('requestAttempted') is True):
+                session.log('owned-window-close-not-replayed', game=ident)
+            else:
+                receipt = native.close(ident)
+                if role == 'game' and isinstance(receipt, dict):
+                    session.log('owned-game-window-close', requested=receipt['requested'],
+                             accepted=any(row['accepted'] for row in receipt['windows']))
+        end = time.monotonic() + (12 if owned else 0)
+        while time.monotonic() < end and any(native.alive(i) for i in owned):
+            time.sleep(.5)
+        for ident in owned:
+            if native.alive(ident):
+                session.guard_shutdown()
+                if role == 'mo2' and session.state.get('seSkseDispatch', {}).get('outcome') == 'bridge-refused-before-start':
+                    raise RuntimeError('Owned MO2 did not accept graceful close after the Bridge refusal')
+                session.log('forced-stop', role=role, pid=ident['pid'])
+                if role == 'game':
+                    session.state['forcedGameStop'] = True
+                    session.save()
+                native.terminate(ident)
+        end = time.monotonic() + 4
+        while time.monotonic() < end and any(native.alive(i) for i in owned):
+            time.sleep(.2)
+        if any(native.alive(i) for i in owned):
+            raise RuntimeError(f'Owned {role} process did not exit; refusing file restoration')

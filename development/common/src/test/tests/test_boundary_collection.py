@@ -49,7 +49,7 @@ class BoundaryTests(unittest.TestCase):
         self.path = Path(self.temp.name)
         self.session = Session(self.path, plan())
         bc.initialize(self.session, plan())
-        self.guard = patch('skyrim_autotest.platform.Backend.guard_world')
+        self.guard = patch('skyrim_autotest.platform_client.PlatformClient.guard_world')
         self.guard.start()
     def tearDown(self):
         self.guard.stop()
@@ -99,7 +99,7 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(self.session.calls, [])
 
     def test_native_guard_failure_is_recorded_without_tool_request(self):
-        with patch('skyrim_autotest.platform.Backend.guard_world', side_effect=ValueError('cursor gap')):
+        with patch('skyrim_autotest.platform_client.PlatformClient.guard_world', side_effect=ValueError('cursor gap')):
             with self.assertRaisesRegex(ValueError, 'cursor gap'): self.run_boundary()
         self.assertEqual(self.session.calls, [])
         self.assertEqual(self.records()[0]['status'], 'unavailable')

@@ -7,16 +7,24 @@ import concurrent.futures
 import copy
 import threading
 import time
-from . import native, runner
+from . import native, transport
+from .session_guard import Blocked
 
 GETTERS = {
-    'SpeechBroker': frozenset(('IsAvailable GetInterfaceVersion GetAdapters GetSource '
-        'GetNamespaces Translate GetText GetTopic GetOutcome GetWinner GetEngineId '
-        'GetLatencyMs GetScore GetComplete IsFinal GetVocabularyScore GetDenyReason IsWinner').split()),
     'ObjectReference': frozenset(('GetPositionX GetPositionY GetPositionZ').split()),
     'NetImmerse': frozenset(('GetNodeWorldPositionX GetNodeWorldPositionY GetNodeWorldPositionZ').split()),
-    'VRIK': frozenset(('VrikGetSlot',)),
 }
+
+
+def getters(script):
+    if script in GETTERS:
+        return GETTERS[script]
+    from .legacy_adapters import optional
+    for name in ('speech_domain', 'body_scene'):
+        adapter = optional(name)
+        if adapter and script in adapter.GETTERS:
+            return adapter.GETTERS[script]
+    return ()
 
 
 def execute(session, calls, deadline):
@@ -25,7 +33,7 @@ def execute(session, calls, deadline):
     calls=copy.deepcopy(calls)
     for call in calls:
         if (not isinstance(call,dict) or set(call)-{'script','function','args','self'} or
-                call.get('function') not in GETTERS.get(call.get('script'), ()) or
+                call.get('function') not in getters(call.get('script')) or
                 not isinstance(call.get('args',[]),list)):
             raise ValueError('Read batch only accepts allowlisted native getters')
     game=copy.deepcopy(session.state['game']);port=session.state['port']
@@ -37,15 +45,15 @@ def execute(session, calls, deadline):
         return min(limit,value)
 
     def identity():
-        health=runner.request(port,'api/health',timeout=remaining(3))
+        health=transport.request(port,'api/health',timeout=remaining(3))
         if health.get('pid')!=game['pid'] or not native.alive(game) or session.state['game']!=game:
-            raise runner.Blocked('Read batch game identity changed')
+            raise Blocked('Read batch game identity changed')
 
     def read(index):
         args={'action':'call',**calls[index],'timeoutMs':max(1,int(remaining(6)*1000))}
-        if not native.alive(game):raise runner.Blocked('Read batch owned game exited')
+        if not native.alive(game):raise Blocked('Read batch owned game exited')
         begin=time.monotonic()
-        result=runner.request(port,'api/tool/papyrus',args,timeout=remaining(12))
+        result=transport.request(port,'api/tool/papyrus',args,timeout=remaining(12))
         session.log('native-read-batch-item',index=index,args=args,result=result,
                     elapsedMs=int((time.monotonic()-begin)*1000),game=game)
         if (not isinstance(result,dict) or result.get('isError') or result.get('error') or

@@ -93,7 +93,7 @@ class StartupUITests(unittest.TestCase):
 
     def test_new_game_uses_native_reads_one_select_one_confirm_then_actual_transition_gate(self):
         s=Session()
-        with patch.object(runner,'request',side_effect=request),patch.object(runner.native,'alive',return_value=True),patch.object(bootstrap,'wait_new_game_transition')as wait:
+        with patch.object(runner.transport,'request',side_effect=request),patch.object(runner.native,'alive',return_value=True),patch.object(bootstrap,'wait_new_game_transition')as wait:
             startup_ui.start_new_game(s,'QASmoke')
         self.assertEqual([x[1]['path'].split('.')[-1] for x in s.calls if x[1]['op']=='call'],['onItemPress','onAcceptPress'])
         self.assertEqual(len([x for x in s.calls if x[1]['op']=='set']),1)
@@ -104,20 +104,20 @@ class StartupUITests(unittest.TestCase):
 
     def test_uncertain_selection_write_is_never_replayed_or_followed_by_invocation(self):
         s=Session();s.timeout=True
-        with patch.object(runner,'request',side_effect=request),patch.object(runner.native,'alive',return_value=True),self.assertRaises(TimeoutError):startup_ui.start_new_game(s,'QASmoke')
+        with patch.object(runner.transport,'request',side_effect=request),patch.object(runner.native,'alive',return_value=True),self.assertRaises(TimeoutError):startup_ui.start_new_game(s,'QASmoke')
         mutations=[x[1]['op'] for x in s.calls if x[1]['op']!='get']
         self.assertEqual(mutations,['set'])
 
     def test_uncertain_selection_invocation_is_never_replayed_or_followed_by_confirmation(self):
         s=Session();s.timeout_on='call'
-        with patch.object(runner,'request',side_effect=request),patch.object(runner.native,'alive',return_value=True),self.assertRaises(TimeoutError):
+        with patch.object(runner.transport,'request',side_effect=request),patch.object(runner.native,'alive',return_value=True),self.assertRaises(TimeoutError):
             startup_ui.start_new_game(s,'QASmoke')
         mutations=[(args['op'],args['path'].split('.')[-1]) for _,args in s.calls if args['op']!='get']
         self.assertEqual(mutations,[('set','selectedIndex'),('call','onItemPress')])
 
     def test_lost_owner_identity_refuses_before_listener_or_movie_access(self):
         s=Session()
-        with patch.object(runner,'request') as listener,patch.object(runner.native,'alive',return_value=False),self.assertRaisesRegex(ValueError,'admission is unavailable'):
+        with patch.object(runner.transport,'request') as listener,patch.object(runner.native,'alive',return_value=False),self.assertRaisesRegex(ValueError,'admission is unavailable'):
             startup_ui.start_new_game(s,'QASmoke')
         listener.assert_not_called();self.assertEqual(s.calls,[])
 
@@ -125,7 +125,7 @@ class StartupUITests(unittest.TestCase):
         for bad_receipt,bad_index in [(True,False),(False,True)]:
             s=Session();s.read_ok=not bad_receipt
             if bad_index:s.data['entries'][0]['index']=True
-            with patch.object(runner,'request',side_effect=request),patch.object(runner.native,'alive',return_value=True),self.assertRaises(ValueError):startup_ui.start_new_game(s,'QASmoke')
+            with patch.object(runner.transport,'request',side_effect=request),patch.object(runner.native,'alive',return_value=True),self.assertRaises(ValueError):startup_ui.start_new_game(s,'QASmoke')
             self.assertTrue(s.calls);self.assertTrue(all(args['op']=='get' for _,args in s.calls))
 
     def test_confirmation_for_continue_or_missing_selection_is_refused(self):

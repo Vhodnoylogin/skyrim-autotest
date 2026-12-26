@@ -144,7 +144,7 @@ class Admission(vr_startup.Admission):
             self.pending_observation = {'state': 'headset-or-calibration-pending'}
             return None
         self.remaining()
-        from .restart_budget import digest
+        from .semantic_companion import canonical_hash as digest
         proof = {'mode': MODE, 'identities': identities, 'routing': route['routing'],
                  'driver': image, 'scene': scene, 'nullAbsent': True, 'roomSetupObserved': False}
         self.driver_image = image
@@ -209,7 +209,7 @@ def require_owner_scene(state):
 def observe_owner_scene(backend, world):
     """Read the current physical route for the original game without sending input."""
     from . import native
-    from .fixture_actors import owned_world
+    from .platform_client import owned_world
 
     state = backend.s.state
     admitted = require_owner_scene(state)
@@ -306,9 +306,9 @@ class CloseGuard:
 
 
 def require_proof(state, proof):
-    from .restart_budget import digest
+    from .semantic_companion import canonical_hash as digest
     from .vr_process_custody import IMAGES, identity, normalized
-    from .scenarios import json_equal
+    from .semantic_companion import json_equal
 
     route = state.get('preflight', {}).get('vrHardware', {})
     if (type(proof) is not dict or proof.keys() != {'mode', 'identities', 'routing', 'driver', 'scene',

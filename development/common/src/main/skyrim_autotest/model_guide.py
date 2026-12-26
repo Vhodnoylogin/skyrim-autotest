@@ -8,19 +8,23 @@ from .scenarios import validate
 
 
 CONTRACT = 'skyrim-autotest-guide/1'
-_COMMON_EXAMPLE = 'test-extension-load-order.scenario.json'
+
+
+def resources_for(edition):
+    for item in sorted(files('skyrim_autotest').joinpath('examples').iterdir(), key=lambda f: f.name):
+        if not item.is_file() or not item.name.endswith('.json'):
+            continue
+        if item.name.startswith('test-extension-load-order.') or item.name.startswith('se-') == (edition == 'se'):
+            yield item
 
 
 def _examples(edition, only=None):
-    resources = files('skyrim_autotest').joinpath('examples').iterdir()
     examples = {}
-    for entry in sorted(resources, key=lambda resource: resource.name):
+    for entry in resources_for(edition):
         name = entry.name
         if only is not None and name != only:
             continue
-        if not entry.is_file() or not name.endswith('.json'):
-            continue
-        if name != _COMMON_EXAMPLE and name.startswith('se-') != (edition == 'se'):
+        if name.endswith('.manifest.json'):
             continue
         scenario = json.loads(entry.read_bytes())
         try:
@@ -46,7 +50,9 @@ def catalogue(edition, components, commands):
     write_operations = sorted(name for name in ACTIONS if edition == 'vr' or name != 'controller.perform')
     platform = {'readOperations': sorted(READS), 'writeOperations': write_operations}
     if edition == 'vr':
-        platform['controllerActions'] = sorted(ACTIONS['controller.perform'])
+        from .legacy_adapters import optional
+        slots = optional('body_scene')
+        platform['controllerActions'] = sorted(ACTIONS['controller.perform'] | (slots.ACTIONS if slots else set()))
     else:
         from .se_gameplay import ACTIONS as gameplay_actions
         platform['seGameplayActions'] = sorted(gameplay_actions)

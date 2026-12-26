@@ -5,8 +5,8 @@ import uuid
 
 from . import mapped_images, observer_query
 from .initial_world import current_transition_key
-from .restart_budget import digest
-from .scenarios import RESULT_TYPES, field, json_equal, result_type
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import RESULT_TYPES, field, json_equal, result_type
 
 
 KIND = 'devbench-inspect'
@@ -230,14 +230,26 @@ def _envelope(export, reply, game):
     return f'{game["pid"]}:{game["birth"]}'
 
 
-def require_registration(registry, provider, input_schema):
+def registry_descriptors(registry, error):
+    """A case-insensitive collision invalidates both names, including exact matches."""
     rows = registry.get('extensions') if type(registry) is dict else None
     if type(rows) is not list or len(rows) > 512:
-        raise ValueError('Inspect extension registry unavailable')
-    providers = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
-                 and row['kind'].casefold() == provider]
-    descriptor = providers[0].get('descriptor') if len(providers) == 1 else None
-    if (type(descriptor) is not dict or providers[0]['kind'] != provider
+        raise ValueError(error)
+    index = {}
+    for row in rows:
+        if type(row) is dict and type(row.get('kind')) is str:
+            key = row['kind'].casefold()
+            index[key] = None if key in index else row
+
+    def lookup(name):
+        row = index.get(name.casefold())
+        return row.get('descriptor') if row and row['kind'] == name else None
+    return lookup
+
+
+def require_registration(registry, provider, input_schema):
+    descriptor = registry_descriptors(registry, 'Inspect extension registry unavailable')(provider)
+    if (type(descriptor) is not dict
             or descriptor.get('readOnly') is not True
             or not json_equal(descriptor.get('inputSchema'), input_schema)):
         raise ValueError('Inspect provider registration is missing, ambiguous or has a different schema')

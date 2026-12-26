@@ -205,7 +205,7 @@ class InteractiveOwnerSceneTests(unittest.TestCase):
         with (patch.object(interactive.native, 'alive', side_effect=self.fixture.alive),
               patch.object(interactive.native, 'focus_owned', side_effect=self.focus),
               patch.object(inspect_extension, '_module', side_effect=mapped_module),
-              patch.object(runner, 'request', side_effect=self.endpoint)):
+              patch.object(runner.transport, 'request', side_effect=self.endpoint)):
             return interactive.run(self.session, self.settings)
 
     def status(self, identifier):

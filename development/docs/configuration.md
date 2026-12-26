@@ -45,9 +45,9 @@ a hardcoded mod getter require the reviewed declaration at migration. Historical
 archives retain their original executor and configuration.
 
 
-Optional `native14_live` pins the actual modules/expected absence and freshness
+The [private VRIK test adapter](source-tree.md#private-test-adapters) is required for `native14_live`. This option pins the actual modules/expected absence and freshness
 policy for executor-local read-only native14 steps. It is VR-only and requires
-separate live qualification; see [owned native14 reads](native14-live.md).
+separate live qualification. See `native14-live.md` in that adapter.
 
 Optional `vr_save_mapping` enables a game-process read of the MO2 local-save
 alias without an initial ESS. Enable `allow_owned_save_load: true` and select
@@ -109,6 +109,10 @@ See the [native Inventory contract](devbench-136-inventory-menu.md).
 Optional `root_builder` and `root_builder_data` select the explicitly pinned VR
 Root Builder copy-mode lifecycle. The loader may be absent in the physical game
 root before MO2 autobuild, but its exact enabled source bundle must be present.
+When connecting a VR profile, the enabled Root Builder source takes priority
+over any temporary loader in the game directory. Multiple enabled sources
+are rejected. Reconnect profiles prepared with an older runner if their
+configuration omitted this policy during another test.
 Borrowed/reusable MO2 and SE are not admitted in this mode. See
 [Root Builder planning and restoration](root-builder.md). Without this policy,
 the legacy physical game-root loader requirement remains in force.

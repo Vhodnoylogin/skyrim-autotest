@@ -167,6 +167,39 @@ class RootBuilderTests(unittest.TestCase):
         self.session.state['rootBuilderMO2Finished'] = {'verified': True, 'game': self.session.state.get('game'),
             'ownedMO2': [row['identity'] for row in self.session.state['owned'] if row['role'] == 'mo2'], 'at': 123.0}
 
+    def test_connect_uses_profile_bundle_even_during_a_different_deployment(self):
+        from skyrim_autotest import connection, vr_startup, editions, profile_inputs
+
+        bridge = self.mo2 / 'plugins/mo2aibridge'
+        bridge.mkdir()
+        (bridge / '__init__.py').touch()
+        plugins = self.source.parent / 'SKSE/Plugins'
+        plugins.mkdir(parents=True)
+        (plugins / 'devbench.dll').touch()
+        self.ini.write_text(f'[General]\ngamePath={self.game}\n[Settings]\nbase_directory={self.root}\n'
+                            + self.ini.read_text())
+        transient = self.game / 'sksevr_loader.exe'
+        transient.write_bytes(b'unrelated temporary deployment')
+        with mock.patch.object(vr_startup, 'prepare_process_custody', return_value={}):
+            observed, _, _ = connection.discover(self.mo2, 'vr', 'Source', 8930)
+            self.assertEqual(transient.read_bytes(), b'unrelated temporary deployment')
+            transient.unlink()
+            clean, _, _ = connection.discover(self.mo2, 'vr', 'Source', 8930)
+        self.assertEqual(observed.get('root_builder'), self.config['root_builder'])
+        self.assertEqual(observed.get('root_builder_data'), str(self.data))
+        self.assertEqual(observed, clean)
+        observed.update(mo2_exe=str(self.mo2 / 'ModOrganizer.exe'), mo2_ini=str(self.ini))
+        profile_inputs.launch_files(observed, 'Source', editions.target(observed))
+
+    def test_discover_requires_a_unique_source_or_a_real_standalone_loader(self):
+        with self.assertRaises(rb.RootBuilderError):
+            rb.discover(self.mo2, self.game, self.mods, [])
+        (self.game / 'sksevr_loader.exe').write_bytes(b'standalone loader')
+        self.assertIsNone(rb.discover(self.mo2, self.game, self.mods, []))
+        shutil.copytree(self.source, self.mods / 'Other loader/Root')
+        with self.assertRaises(rb.RootBuilderError):
+            rb.discover(self.mo2, self.game, self.mods, [self.loader_mod, 'Other loader'])
+
     def test_read_only_plan_accepts_absent_physical_loader_without_hashing_data(self):
         original = rb._hash
         def bounded(path, **kwargs):

@@ -8,9 +8,8 @@ import uuid
 from .api_contract import qualify_action
 from . import inspect_extension
 from .actor_domain import form
-from .fixture_actors import owned_world as _world
-from .platform import Backend
-from .scenarios import json_equal, result_type
+from .platform_client import PlatformClient, owned_world as _world
+from .semantic_companion import json_equal, result_type
 from .se_gameplay import CONTROLS, DOMAIN, INPUT_CONTRACT, _pap, _ready, require_keyboard_capabilities
 
 
@@ -110,24 +109,17 @@ def require_input_registry(registry):
 
 
 def _admit(b, world):
+    from .se_gameplay import admit_input
+
+    def controls(registry):
+        keyboard = _keyboard(b)
+        registry(require_input_registry)
+        return {'maximumMaxHoldMs': keyboard['maximumMaxHoldMs'], 'fencedHold': FENCE}
+
     pins = policy(b.s.state['configuration'].get('se_motion'))
-    export = _export(pins['locomotionSha256'])
-    inspect_extension.validate_export(export)
-    image = inspect_extension._module(b, world['game'], {'basename': 'devbench.dll', 'sha256': pins['devbenchSha256']})
-    keyboard = _keyboard(b)
-    from .runner import request
-    registry = request(world['port'], 'api/tools', timeout=min(3, b.remaining()))
-    require_input_registry(registry)
-    b.s.log('se-motion-input-registry', registry=registry)
-    observer = inspect_extension.admit(b, export, world['game'], b.call('inspect', {'kind': 'extensions'}), [{}])
-    if _world(b) != world:
-        raise ValueError('Owned SE world changed during movement capability admission')
-    record = {'world': world, 'devbenchModule': image, 'observer': observer,
-              'maximumMaxHoldMs': keyboard['maximumMaxHoldMs'], 'fencedHold': FENCE}
-    b.s.state['seMotionCapability'] = record
-    b.s.save()
-    b.s.log('se-motion-capability', **record)
-    return record
+    return admit_input(b, world, mode='motion', devbench_pin=pins['devbenchSha256'],
+                       export=_export(pins['locomotionSha256']), probes=[{}], read_controls=controls,
+                       current_world=_world)
 
 
 def qualify_scenario(session, scenario):
@@ -289,7 +281,7 @@ def _hold(b, world, args, duration, observe, record, save):
     owner, code = args['owner'], args['key']
     generation = None
     original_error = None
-    motion = Backend(b.s, b.end - CLEANUP_RESERVE)
+    motion = PlatformClient(b.s, b.end - CLEANUP_RESERVE)
     if motion.remaining() < duration + 1:
         raise TimeoutError('Insufficient step time for SE movement and its release reserve')
     save('intent', downRequest=args, downIntentHostNs=time.monotonic_ns())
@@ -311,7 +303,7 @@ def _hold(b, world, args, duration, observe, record, save):
             now = time.monotonic()
             if stop - now <= .25:
                 break
-            sample_backend = Backend(b.s, min(stop, now + 1.4))
+            sample_backend = PlatformClient(b.s, min(stop, now + 1.4))
             if _world(sample_backend) != world:
                 raise ValueError('Owned world changed during the movement hold')
             bracket = {'index': len(record['heldSamples'])}
@@ -425,7 +417,7 @@ def perform(b, request):
     b.s.log('se-motion-sampled-coverage', actionId=action_id, sampledMovement=sampled)
     if _world(b) != world:
         raise ValueError('SE world changed before the post-release sample')
-    settle = Backend(b.s, min(b.end, time.monotonic() + 3))
+    settle = PlatformClient(b.s, min(b.end, time.monotonic() + 3))
     previous = None
     while True:
         sample = observe(settle)

@@ -13,7 +13,7 @@ import struct
 from . import mapped_images, minidump
 from .exit_projection import first_exit_observation, terminal_exit_observation
 from .game_shutdown import _observed_vr_menu_quit
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 from .run_outcomes import project
 from .windows_fault import _utc
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import mean
 
 from . import photo_archive
-from .assisted_capture import image_info
+from .capture_artifact import image_info
 from .capture_artifact import read
 from .photo_index import thumbnail
 

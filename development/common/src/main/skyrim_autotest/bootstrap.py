@@ -4,7 +4,10 @@ from pathlib import Path
 import time
 
 from .session_guard import fence_devbench
-from . import hardware, vr_probe
+from . import startup_world
+from .component_selection import HAS_VR
+if HAS_VR:
+    from . import vr_probe
 from .editions import INITIAL_WORLD_REQUIREMENT
 
 
@@ -14,7 +17,7 @@ def advance_calibration(session):
     if 'CalibrationOptionMenu' not in menus.get('openMenus', []):
         return False
     if menus.get('messageBoxOpen'):
-        vr_probe.guard_fixture_modal(session)
+        startup_world.guard_fixture_modal(session)
         menus = session.tool('menu', {'action': 'list'})
     scene = session.tool('inspect', {'kind': 'scene'})
     if menus.get('messageBoxOpen') or scene.get('cell', {}).get('editorId') != 'VRPlayroom01':
@@ -31,7 +34,7 @@ def advance_calibration(session):
     def current_screen():
         current = session.tool('menu', {'action': 'list'})
         if current.get('messageBoxOpen'):
-            vr_probe.guard_fixture_modal(session)
+            startup_world.guard_fixture_modal(session)
             current = session.tool('menu', {'action': 'list'})
         if 'CalibrationOptionMenu' not in current.get('openMenus', []):
             session.log('gameplay-startup-screen-cleared', menus=current)
@@ -65,6 +68,7 @@ def advance_calibration(session):
             raise TimeoutError('Startup calibration input deadline exhausted')
         session.log('gameplay-startup-screen', menus=current, scene=scene,
                     attempt=attempt, hand=hand, button=button)
+        from . import hardware
         frame = hardware.neutral()
         mask = 1 << (33 if button == 'trigger' else 2)
         frame[hand]['controller'].update(pressed=mask, touched=0,
@@ -94,7 +98,7 @@ def start_new_game(session, cell):
         return direct_start(session, cell)
     from . import startup_ui
     from .api_contract import supports
-    from .runner import request
+    from .transport import request
     menu, root = 'Main Menu', startup_ui.MOVIE
     batch = supports(session.state, 'gfxBatch')
     ui = startup_ui.papyrus_ui(session, menu, 'SetInt', 'InvokeInt', 'InvokeBool', reads=not batch)
@@ -102,7 +106,7 @@ def start_new_game(session, cell):
     def main_state():
         menus = session.tool('menu', {'action': 'list'})
         if menus.get('messageBoxOpen'):
-            vr_probe.guard_fixture_modal(session)
+            startup_world.guard_fixture_modal(session)
             menus = session.tool('menu', {'action': 'list'})
         if menu not in menus.get('openMenus', []):
             return None
@@ -148,6 +152,8 @@ def start_new_game(session, cell):
     if not selected_new(wait_for('MainConfirm', 10), 'MainConfirm'):
         raise AssertionError('Main menu confirmation is for a different action')
     before = session.tool('inspect', {'kind': 'state'})
+    if before.get('vr') is True:
+        before = dict(before, playroom=session.tool('inspect', {'kind': 'scene'}).get('cell'))
     baseline = request(session.state['port'], 'api/events')
     last_seq = max([event.get('seq', 0) for event in baseline.get('events', [])] + [0])
     session.log('new-game-request', selection=entry, before=before, afterSeq=last_seq)
@@ -157,7 +163,7 @@ def start_new_game(session, cell):
 
 
 def wait_new_game_transition(session, cell, selection, before, last_seq):
-    from .runner import request
+    from .transport import request
     end = time.monotonic() + 90
     last_logged_seq = last_seq
     while time.monotonic() < end:
@@ -179,21 +185,28 @@ def wait_new_game_transition(session, cell, selection, before, last_seq):
         loaded = [event for event in fresh if event.get('topic') == 'scene.cellLoaded'
                   and isinstance(event.get('data', {}).get('cell'), str)
                   and event['data']['cell'] not in ('', 'VRPlayroom01')]
-        initial_scene = session.tool('inspect', {'kind':'scene'}) if closed and loading and loaded else {}
-        transition = new_game_transition(closed, loading, loaded, initial_scene)
-        if transition:
+        fallback = not loaded and before.get('vr') is True and any(
+            e.get('topic') == 'menu' and e.get('data') == {'name': 'RaceSex Menu', 'opening': True} for e in fresh)
+        initial_scene = session.tool('inspect', {'kind': 'scene'}) if closed and loading and (loaded or fallback) else {}
+        if initial_scene:
             initial_menus = session.tool('menu', {'action': 'list'})
+            proof = dict(events=fresh, selection=selection, initialScene=initial_scene, initialMenus=initial_menus,
+                         requestedFixtureCell=cell, saveLoaded=False, consoleBootstrap=False,
+                         lifecycleNewGameObserved=any(e.get('topic') == 'lifecycle' and
+                                                      e.get('data', {}).get('event') == 'newGame' for e in fresh))
+            if fallback:
+                proof['vrCreation'] = dict(before=before, cursor=last_seq,
+                                           after=session.tool('inspect', {'kind': 'state'}),
+                                           scene=session.tool('inspect', {'kind': 'scene'}))
+            if not verified_start(session.state, proof):
+                time.sleep(.5)
+                continue
             if {'Main Menu','Loading Menu'} & set(initial_menus.get('openMenus',[])):
                 time.sleep(.5)
                 continue
-            session.state['newGameStarted'] = {'events': fresh, 'selection': selection,
-                                              'evidenceBasis': 'Identified NEW confirmation and fresh menu/loading/cell transition',
-                                              'initialScene': initial_scene, 'initialMenus': initial_menus,
-                                              'requestedFixtureCell': cell,
-                                              'lifecycleNewGameObserved': any(
-                                                  e.get('topic') == 'lifecycle' and e.get('data', {}).get('event') == 'newGame'
-                                                  for e in fresh),
-                                              'saveLoaded': False, 'consoleBootstrap': False}
+            proof['evidenceBasis'] = ('Identified NEW, VR playroom exit, loading cycle and fresh character creation'
+                                      if fallback else 'Identified NEW confirmation and fresh menu/loading/cell transition')
+            session.state['newGameStarted'] = proof
             check = {'name': 'new game world transition observed', 'result': 'passed',
                      'observation': session.state['newGameStarted'],
                      'provenance': {'schemaVersion': 1, 'component': 'skyrim-autotest',
@@ -206,7 +219,7 @@ def wait_new_game_transition(session, cell, selection, before, last_seq):
             # retained state and the durable event log, never trust its name alone.
             session.log('executor-check', name=check['name'], result=check['result'],
                         provenance=check['provenance'])
-            session.log('gameplay-new-game-started', events=loaded)
+            session.log('gameplay-new-game-started', events=fresh if fallback else loaded, basis=proof['evidenceBasis'])
             return
         time.sleep(.5)
     session.log('new-game-transition-timeout', events=events,
@@ -225,6 +238,50 @@ def new_game_transition(closed, loading, loaded, scene):
                and event.get('data', {}).get('cell') == current for event in loaded)
 
 
+def verified_start(state, proof):
+    """Re-evaluate live and archived evidence. This admits startup UI, never gameplay."""
+    from .readiness_state import menus_block_gameplay, world_loaded
+    from .exit_projection import process_identity
+
+    fresh, scene = proof['events'], proof.get('initialScene', {})
+    menus = [e for e in fresh if e.get('topic') == 'menu']
+    closed = [e for e in menus if e.get('data') == dict(name='Main Menu', opening=False)]
+    loading = [e for e in menus if e.get('data') == dict(name='Loading Menu', opening=True)]
+    loaded = [e for e in fresh if e.get('topic') == 'scene.cellLoaded']
+    if 'vrCreation' not in proof:
+        return new_game_transition(closed, loading, loaded, scene)
+    # Official VR may omit cellLoaded entirely. Never override a conflicting cell,
+    # a stale menu, a different game, a missing event or a save transition.
+    record, game = state.get('initialWorldTransition', {}), state.get('game')
+    sample = proof['vrCreation']
+    before, after, cursor = sample['before'], sample['after'], sample['cursor']
+    target, again = scene.get('cell'), sample['scene']
+    entry = proof.get('selection', {})
+    opening = 'RaceSex Menu'
+    if (state.get('configuration', {}).get('game_edition', 'vr') != 'vr'
+            or not process_identity(game) or game != record.get('beforeGame') or record.get('mode') != 'new-game'
+            or type(cursor) is not int or not 0 <= record.get('cursorBefore', -1) <= cursor
+            or not fresh or entry.get('text') != '$NEW' or entry.get('index') != 1 or entry.get('disabled') is not False
+            or not all(s.get('vr') is True and s.get('exe') == 'SkyrimVR.exe' and s.get('pid') == game['pid']
+                       and s.get('port') == state.get('port') and type(s.get('frame')) is int for s in (before, after))
+            or (before.get('playroom') or {}).get('editorId') != 'VRPlayroom01'
+            or not world_loaded(scene) or not world_loaded(again) or again['cell'] != target
+            or not target.get('formId') or target['formId'] == before['playroom'].get('formId')
+            or menus_block_gameplay(proof['initialMenus'], allowed=opening, required=True)
+            or any(e.get('data', {}).get('cell') != 'VRPlayroom01' for e in loaded)):
+        return False
+    frame = before['frame']
+    for seq, event in enumerate(fresh, cursor + 1):
+        if (type(event.get('seq')) is not int or event['seq'] != seq or type(event.get('frame')) is not int
+                or not frame <= event['frame'] <= after['frame']
+                or event.get('topic') == 'lifecycle' and event.get('data', {}).get('event') != 'newGame'):
+            return False
+        frame = event['frame']
+    expected = [dict(name='Main Menu', opening=False), dict(name='Loading Menu', opening=True),
+                dict(name='Loading Menu', opening=False), dict(name=opening, opening=True)]
+    return [e['data'] for e in menus if e['data'].get('name') in ('Main Menu', 'Loading Menu', opening)] == expected
+
+
 def _character_confirmation(settings, modal):
     """Match the entire stock prompt in a single transport encoding."""
     index, buttons = modal.get('cancelIndex'), modal.get('buttons')
@@ -236,7 +293,7 @@ def _character_confirmation(settings, modal):
     shown = (modal.get('bodyText'), *buttons)
     for prompt in ('sRSMConfirm', 'sRSMFinishedWarning'):
         expected = tuple(settings.get(key) for key in (prompt, *labels))
-        if expected[1] != expected[2] and vr_probe.matches_ui(shown, expected):
+        if expected[1] != expected[2] and startup_world.matches_ui(shown, expected):
             return True
     return False
 
@@ -405,7 +462,7 @@ def wait_gameplay_ready(session, cell, new_game, deadline=None, lifecycle_poll=N
             lifecycle_poll()
         menus = session.tool('menu', {'action': 'list', 'includeFlags': True})
         if menus.get('messageBoxOpen'):
-            vr_probe.guard_fixture_modal(session)
+            startup_world.guard_fixture_modal(session)
             stable_since = None
             continue
         opened = set(menus.get('openMenus', []))
@@ -491,7 +548,7 @@ def load_pinned_fixture(session, fixture, transition, *, startup_listener=False,
     session.save()
     end = time.monotonic() + 90
     while time.monotonic() < end:
-        if not probe_fixture:
+        if not probe_fixture and session.state.get('configuration', {}).get('owned_fixture_confirmation'):
             from .fixture_confirmation import confirm_pending_fixture
             confirm_pending_fixture(session, end)
         if transition.fixture_loaded():
@@ -511,7 +568,7 @@ def load_pinned_fixture(session, fixture, transition, *, startup_listener=False,
 def prepare_vr_grip_cell(session, scenario):
     """Prepare the built-in mobility probe's distinct grip fixture after mobility."""
     from .initial_world import InitialWorld
-    from .platform import Backend
+    from .platform_client import PlatformClient
     from .readiness_state import world_loaded
 
     state = session.state
@@ -525,7 +582,7 @@ def prepare_vr_grip_cell(session, scenario):
     if not fixture and scenario['cell'] == cell:
         session.phase('probe-fixture-verify-existing-cell', 120)
         wait_gameplay_ready(session, cell, False)
-        Backend(session, time.monotonic() + 5).guard_world()
+        PlatformClient(session, time.monotonic() + 5).guard_world()
         return cell
 
     if state.get('configuration', {}).get('vr_grip_fixture_transition') is not None:
@@ -556,13 +613,13 @@ def prepare_vr_grip_cell(session, scenario):
     session.phase('probe-fixture-destination', 120)
     cursor = None
     if not world_loaded(loaded_scene, cell):
-        vr_probe.guard_fixture_modal(session)
+        startup_world.guard_fixture_modal(session)
         transition.read()
         cursor = transition.record['cursor']
         transition.record.update(cellRequest={'cell': cell, 'cursorBefore': cursor})
         session.save()
         session.tool('console', {'action': 'exec', 'command': 'coc ' + cell})
-        vr_probe.wait_test_cell(session, cell)
+        startup_world.wait_test_cell(session, cell)
     scene, menus = wait_gameplay_ready(session, cell, False, lifecycle_poll=transition.read)
     if cursor is not None:
         transition.read()
@@ -590,8 +647,10 @@ def prepare_gameplay(session, scenario):
         raise AssertionError('New Game cannot load a save fixture')
     # The explicit SE route has listener-side Main Menu admission and its own
     # fenced UI-queue contract. Ordinary inspect/scene tasks may be paused there.
-    from .se_startup import pinned_owned_fixture
-    fixture_boot = bool(fixture) and pinned_owned_fixture(session)
+    fixture_boot = False
+    if fixture and session.state.get('configuration', {}).get('game_edition') == 'se':
+        from .se_startup import pinned_owned_fixture
+        fixture_boot = pinned_owned_fixture(session)
     if fixture_boot:
         from .startup_ui import listener_baseline
         listener_baseline(session, session.state.get('seStartupAdmission', {}).get('cursor'))
@@ -614,7 +673,7 @@ def prepare_gameplay(session, scenario):
     if fixture:
         loaded_scene = load_pinned_fixture(session, fixture, initial, startup_listener=fixture_boot)
     session.phase('gameplay-world-ready', 120)
-    vr_probe.guard_fixture_modal(session)
+    startup_world.guard_fixture_modal(session)
     if cell:
         already_in_cell = ((fixture or new_game) and loaded_scene.get('playerLoaded') is True and
                            loaded_scene.get('cell', {}).get('editorId') == cell)
@@ -635,10 +694,10 @@ def prepare_gameplay(session, scenario):
         elif already_in_cell:
             session.log('gameplay-cell-transition-skipped', cell=cell,
                         reason='initialized fixture/new game already loaded in declared cell')
-        scene = vr_probe.wait_test_cell(session, cell)
+        scene = startup_world.wait_test_cell(session, cell)
     else:
         scene = session.tool('inspect', {'kind': 'scene'})
-    if vr_probe.guard_fixture_modal(session):
+    if startup_world.guard_fixture_modal(session):
         # New-game scripts may post their notification only after cell loading.
         # Re-read the world after answering a classified notification.
         scene = session.tool('inspect', {'kind': 'scene'})

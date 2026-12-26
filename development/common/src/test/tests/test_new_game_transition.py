@@ -39,8 +39,8 @@ class NewGameTransitionTests(unittest.TestCase):
             return (initial if cell is None else final),{}
         with patch('skyrim_autotest.initial_world.InitialWorld'), patch.object(bootstrap,'prepare_startup_screen'),patch.object(bootstrap,'start_new_game') as start, \
              patch.object(bootstrap,'wait_gameplay_ready',side_effect=ready), \
-             patch.object(bootstrap.vr_probe,'guard_fixture_modal',return_value=False), \
-             patch.object(bootstrap.vr_probe,'wait_test_cell',return_value=final):
+             patch.object(bootstrap.startup_world,'guard_fixture_modal',return_value=False), \
+             patch.object(bootstrap.startup_world,'wait_test_cell',return_value=final):
             bootstrap.prepare_gameplay(s,{'cell':'QASmoke','startMode':'new-game'})
             start.assert_called_once_with(s,'QASmoke')
         return s,order

@@ -222,7 +222,7 @@ class MovementQualificationTests(unittest.TestCase):
         def tool(name, args, *, timeout=12, deadline=None):
             if name != 'menu':
                 return original_tool(name, args, timeout=timeout, deadline=deadline)
-            with patch.object(runner, 'request', side_effect=request), patch.object(runner.native, 'alive', return_value=True):
+            with patch.object(runner.transport, 'request', side_effect=request), patch.object(runner.native, 'alive', return_value=True):
                 return runner.Session.tool(session, name, args, timeout=timeout)
 
         session.tool = tool
@@ -232,19 +232,19 @@ class MovementQualificationTests(unittest.TestCase):
             {'name': 'gfx', 'inputSchema': {'properties': {'op': {'enum': ['get', 'set', 'call']}, **{
                 key: {'type': kind} for key, kind in (('menu', 'string'), ('path', 'string'), ('args', 'array'))}}}},
         ]}
-        with patch.object(runner, 'request', return_value=descriptor):
+        with patch.object(runner.transport, 'request', return_value=descriptor):
             api_contract.qualify_readiness(session)
         return requests
 
     def execute(self, session, scenario):
         registry = {'tools': [{'name': 'input', 'inputSchema': {
             'properties': {'expectedGeneration': {'type': 'integer', 'minimum': 1}}}}]}
-        with (patch.object(runner, 'request', return_value=registry),
+        with (patch.object(runner.transport, 'request', return_value=registry),
               patch.object(inspect_extension, '_module', side_effect=lambda backend, game, pin: (
                   MODULES['images'][pin['basename'].casefold()])),
               patch.object(se_motion, '_world', side_effect=session.world),
               patch.object(se_gameplay, '_guard'),
-              patch.object(se_motion, 'Backend', Backend),
+              patch.object(se_motion, 'PlatformClient', Backend),
               patch.object(se_motion, 'time', session.clock),
               patch.object(scenarios, 'time', session.clock),
               patch.object(scenario_evidence, 'time', session.clock)):

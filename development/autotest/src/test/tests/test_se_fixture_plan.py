@@ -44,6 +44,50 @@ def scenario(*steps):
     return {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': list(steps)}
 
 
+class ExactConfirmationTests(unittest.TestCase):
+    def test_one_attempt_persisted_before_reply_and_never_replayed(self):
+        from skyrim_autotest.fixture_confirmation import confirm_pending_fixture
+        from unittest.mock import Mock
+        import time
+        policy = dict(bodyText='Load?', buttons=['Yes', 'No'], index=0)
+        for receipt in ({'queued': True, 'index': False}, {'queued': True, 'index': 0.0},
+                        {'queued': True, 'index': 0, 'action': 'cancel'}, TimeoutError('reply lost'),
+                        {'queued': True, 'index': 0}):
+            with self.subTest(receipt=receipt), patch('skyrim_autotest.se_startup.pinned_owned_fixture', return_value=True):
+                game, fixture = {'pid': 7}, {'file': 'fixture.ess'}
+                config = dict(game_edition='se', allow_owned_save_load=True, owned_fixture_confirmation=policy)
+                intent = dict(game=game, fixture=fixture, requestAttempted=True, acknowledged=True)
+                session = Mock(state=dict(game=game, configuration=config, scenario=dict(fixture=fixture),
+                                          initialWorldTransition=dict(mode='fixture', completed=False, beforeGame=game),
+                                          initialFixtureLoadIntent=intent))
+                persisted, attempts = [], []
+                session.save.side_effect = lambda: persisted.append(deepcopy(session.state))
+
+                def tool(name, args, **limits):
+                    self.assertEqual(name, 'menu')
+                    if args['action'] == 'accept':
+                        self.assertTrue(persisted[-1]['initialFixtureConfirmation']['requestAttempted'])
+                        self.assertFalse(persisted[-1]['initialFixtureConfirmation']['acknowledged'])
+                        attempts.append(args)
+                        if isinstance(receipt, Exception):
+                            raise receipt
+                        return receipt
+                    return dict(policy, messageBoxOpen=True)
+
+                session.tool.side_effect = tool
+                deadline = time.monotonic() + 5
+                if isinstance(receipt, dict) and type(receipt['index']) is int and 'action' not in receipt:
+                    self.assertTrue(confirm_pending_fixture(session, deadline))
+                    self.assertTrue(persisted[-1]['initialFixtureConfirmation']['acknowledged'])
+                else:
+                    with self.assertRaises((ValueError, TimeoutError)):
+                        confirm_pending_fixture(session, deadline)
+                    self.assertFalse(persisted[-1]['initialFixtureConfirmation']['acknowledged'])
+                session.state = persisted[-1]
+                self.assertFalse(confirm_pending_fixture(session, deadline))
+                self.assertEqual(attempts, [dict(action='accept', index=0)])
+
+
 class SEFixturePlanTests(unittest.TestCase):
     def test_shared_pickup_and_combat_budget_is_projected_without_mutating_the_plan(self):
         value = scenario(create('item', False), create('first'), attack('first'), create('unused'))

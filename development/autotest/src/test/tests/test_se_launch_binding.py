@@ -66,7 +66,7 @@ class SELaunchBindingTests(unittest.TestCase):
         self.state['configuration'] = self.configuration
         self.patch(runner, 'P', SimpleNamespace(**paths, value=self.configuration, bridge_port=18982,
                                                 snapshot=lambda: dict(self.configuration)))
-        self.patch(runner, 'request', self.request)
+        self.patch(runner.transport, 'request', self.request)
         self.patch(runner.time, 'time', lambda: self.wall)
         self.patch(runner.time, 'monotonic', lambda: self.monotonic)
         self.patch(runner.time, 'sleep', self.advance)
@@ -274,7 +274,7 @@ class SELaunchBindingTests(unittest.TestCase):
                 target.write_bytes(b'mutated while MO2 was starting')
             return self.request(port, route, *args, **kwargs)
 
-        with patch.object(runner, 'request', side_effect=request), \
+        with patch.object(runner.transport, 'request', side_effect=request), \
              self.assertRaisesRegex(runner.Blocked, 'Prepared plugin differs at SKSE dispatch'):
             self.session.launch()
         self.assertIn('session', self.calls)
@@ -332,7 +332,7 @@ class SELaunchBindingTests(unittest.TestCase):
 
     def test_staged_dll_winner_is_verified_and_persisted_before_skse(self):
         target = self.stage_provider()
-        with patch.object(runner, 'request', side_effect=self.vfs_response(target, winner=target)):
+        with patch.object(runner.transport, 'request', side_effect=self.vfs_response(target, winner=target)):
             self.session.launch()
         self.assertEqual(self.calls.count('vfs/verify'), 1)
         self.assertEqual(self.calls.count('run'), 1)
@@ -362,7 +362,7 @@ class SELaunchBindingTests(unittest.TestCase):
         from skyrim_autotest.launch_vfs import require_proof
 
         target, pin, roster = self.stage_ordered_plugin()
-        with patch.object(runner, 'request', side_effect=self.vfs_response(target, winner=target, pin=pin, plugin_rows=roster)):
+        with patch.object(runner.transport, 'request', side_effect=self.vfs_response(target, winner=target, pin=pin, plugin_rows=roster)):
             self.session.launch()
         self.assertEqual([route for route in self.calls if route in ('vfs/verify', 'plugins', 'run')],
                          ['vfs/verify', 'plugins', 'run'])
@@ -377,7 +377,7 @@ class SELaunchBindingTests(unittest.TestCase):
     def test_esp_vfs_winner_that_is_disabled_refuses_before_skse(self):
         target, pin, roster = self.stage_ordered_plugin()
         roster[0].update(active=False, loadOrder=-1)
-        with (patch.object(runner, 'request', side_effect=self.vfs_response(target, winner=target, pin=pin, plugin_rows=roster)),
+        with (patch.object(runner.transport, 'request', side_effect=self.vfs_response(target, winner=target, pin=pin, plugin_rows=roster)),
               self.assertRaisesRegex(runner.Blocked, 'Required active MO2 plugin is disabled: Graphless.esp')):
             self.session.launch()
         self.assertIn('plugins', self.calls)
@@ -389,7 +389,7 @@ class SELaunchBindingTests(unittest.TestCase):
         changed = copy.deepcopy(roster)
         changed[0]['priority'] += 1
         transport = self.vfs_response(target, winner=target, pin=pin, plugin_rows=roster, changed_rows=changed)
-        with (patch.object(runner, 'request', side_effect=transport),
+        with (patch.object(runner.transport, 'request', side_effect=transport),
               self.assertRaisesRegex(runner.Blocked, 'MO2 native plugin order differs from the verified VFS snapshot')):
             self.session.launch()
         self.assertNotIn('run', self.calls)
@@ -419,7 +419,7 @@ class SELaunchBindingTests(unittest.TestCase):
                 result['capabilities']['vfsBatchPathLimit'] = next(capacities)
             return result
 
-        with patch.object(runner, 'request', side_effect=request), \
+        with patch.object(runner.transport, 'request', side_effect=request), \
              self.assertRaisesRegex(runner.Blocked, '(?i)vfs'):
             self.session.launch()
         self.assertEqual(self.calls.count('session'), 3)
@@ -459,7 +459,7 @@ class SELaunchBindingTests(unittest.TestCase):
                 self.assertEqual(proof['observation']['count'], len(paths))
             return self.request(port, route, body, token=token, timeout=timeout)
 
-        with patch.object(runner, 'request', side_effect=request):
+        with patch.object(runner.transport, 'request', side_effect=request):
             self.session.launch()
         self.assertEqual([route for route in self.calls if route in ('vfs/verify', 'run')], ['vfs/verify', 'run'])
 
@@ -494,7 +494,7 @@ class SELaunchBindingTests(unittest.TestCase):
                     {'observation': reply, 'recheck': reply} for reply in parts])
             return self.request(port, route, body, token=token, timeout=timeout)
 
-        with patch.object(runner, 'request', side_effect=request):
+        with patch.object(runner.transport, 'request', side_effect=request):
             self.session.launch()
         self.assertEqual([route for route in self.calls if route in ('vfs/verify', 'run')],
                          ['vfs/verify'] * 5 + ['run'])
@@ -504,7 +504,7 @@ class SELaunchBindingTests(unittest.TestCase):
         other = self.session.dir / 'other' / target.name
         other.parent.mkdir()
         other.write_bytes(target.read_bytes())
-        with patch.object(runner, 'request', side_effect=self.vfs_response(target, winner=other)), \
+        with patch.object(runner.transport, 'request', side_effect=self.vfs_response(target, winner=other)), \
              self.assertRaisesRegex(runner.Blocked, 'physical winner'):
             self.session.launch()
         self.assertEqual(self.calls.count('vfs/verify'), 1)
@@ -524,7 +524,7 @@ class SELaunchBindingTests(unittest.TestCase):
         self.configuration['vfs_pins'] = [pin]
         self.state['testProfile'] = str(Path(self.configuration['profiles']) / self.profile)
 
-        with patch.object(runner, 'request', side_effect=self.vfs_response(winner, winner=winner, pin=pin)):
+        with patch.object(runner.transport, 'request', side_effect=self.vfs_response(winner, winner=winner, pin=pin)):
             self.session.launch()
         self.assertEqual([route for route in self.calls if route in ('vfs/verify', 'run')], ['vfs/verify', 'run'])
         self.assertEqual(self.state['seSkseDispatch']['prelaunchVfs']['entries'], normalize_pins([pin]))
@@ -548,7 +548,7 @@ class SELaunchBindingTests(unittest.TestCase):
                 result['files'][0].update(winner='Inherited Overlay', origins=['Inherited Overlay'])
             return result
 
-        with patch.object(runner, 'request', side_effect=request), \
+        with patch.object(runner.transport, 'request', side_effect=request), \
              self.assertRaisesRegex(runner.Blocked, 'required to be absent'):
             self.session.launch()
         self.assertEqual(self.calls.count('vfs/verify'), 1)

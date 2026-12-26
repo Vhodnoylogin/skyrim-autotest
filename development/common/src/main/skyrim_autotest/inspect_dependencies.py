@@ -3,8 +3,9 @@ import copy
 import json
 import time
 
+from .component_selection import HAS_SE, HAS_VR
 from .session_guard import Blocked, devbench_endpoint, fence_devbench
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 INSPECT_ENDPOINT_EVIDENCE = 1
@@ -13,7 +14,7 @@ INSPECT_MODULE_EVIDENCE = 1
 
 def policy(value):
     from .inspect_extension import _DLL, _PATH, _PROVIDER, _SHA256, _name
-    from .scenarios import result_type
+    from .semantic_companion import result_type
 
     if type(value) is not dict or not 1 <= len(value) <= 8:
         raise ValueError('inspect_dependencies requires between one and eight named providers')
@@ -44,12 +45,15 @@ def policy(value):
 
 
 def controller_dependencies(steps, configuration):
-    from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee, vr_tween, vr_weapon
-
     kinds = set()
     controller_actions = [step['args'].get('request', {}).get('action') for step in steps
                           if step.get('tool') == 'platform'
                           and step.get('args', {}).get('operation') == 'controller.perform']
+    if not controller_actions:
+        return kinds
+    if not HAS_VR:
+        raise ValueError('Physical VR controller operations cannot run against Skyrim SE')
+    from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee, vr_tween, vr_weapon
     if any(action in vr_inventory.ACTIONS for action in controller_actions):
         vr_inventory.require_configuration(configuration, equip=vr_inventory.EQUIP_ACTION in controller_actions)
         kinds.add(vr_inventory.KIND)
@@ -78,12 +82,13 @@ def planned(scenario, configuration):
         return
     if unused := sorted(set(dependencies) - kinds):
         raise ValueError('Unused inspect dependencies in this scenario: ' + ', '.join(unused))
-    from .engine_hit_witness import planned as planned_hits
-    if planned_hits(scenario, configuration):
-        hit_pin = configuration['engine_hit_witness']['devbenchSha256']
-        if any(sha != hit_pin for item in dependencies.values() for name, sha in item['modules'].items()
-               if name.casefold() == 'devbench.dll'):
-            raise ValueError('Inspect dependencies and engine hit witness require the same DevBench.dll pin')
+    if HAS_SE:
+        from .engine_hit_witness import planned as planned_hits
+        if planned_hits(scenario, configuration):
+            hit_pin = configuration['engine_hit_witness']['devbenchSha256']
+            if any(sha != hit_pin for item in dependencies.values() for name, sha in item['modules'].items()
+                   if name.casefold() == 'devbench.dll'):
+                raise ValueError('Inspect dependencies and engine hit witness require the same DevBench.dll pin')
     pins = {}
     for item in dependencies.values():
         for name, sha in item['modules'].items():
@@ -109,15 +114,12 @@ def _context(state, dependencies):
 def registry_proof(dependencies, registry):
     from .inspect_extension import _matches, _schema
 
-    rows = registry.get('extensions') if type(registry) is dict else None
-    if type(rows) is not list or len(rows) > 512:
-        raise ValueError('Inspect dependency registry unavailable')
+    from .inspect_extension import registry_descriptors
+    lookup = registry_descriptors(registry, 'Inspect dependency registry unavailable')
 
     providers, modules = {}, {}
     for kind, declaration in dependencies.items():
-        found = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
-                 and row['kind'].casefold() == kind]
-        descriptor = found[0].get('descriptor') if len(found) == 1 and found[0]['kind'] == kind else None
+        descriptor = lookup(kind)
         if type(descriptor) is not dict or descriptor.get('readOnly') is not True:
             raise ValueError('Inspect dependency registration missing, ambiguous or mutable: ' + kind)
         schema = descriptor.get('inputSchema')
@@ -141,16 +143,17 @@ def probe_request(kind, declaration):
 
 
 def _check_scenario_requests(state, providers):
-    from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee
+    if HAS_VR:
+        from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee
     from .inspect_extension import _matches
     from .scenarios import resolve_args, uses_probe_reference
 
     scenario = state.get('scenario', {})
     for section in ('steps', 'postSteps'):
         for index, step in enumerate(scenario.get(section, ())):
-            if vr_melee.planned_request(step):
+            if HAS_VR and vr_melee.planned_request(step):
                 requests = (vr_hand_world.target_query('0xFF000001'), {'kind': vr_inventory.KIND})
-            elif vr_hand_motion.planned_observation(step):
+            elif HAS_VR and vr_hand_motion.planned_observation(step):
                 requests = (vr_hand_world.QUERY,)
             elif step.get('tool') == 'inspect':
                 requests = (step.get('args', {}),)
@@ -166,7 +169,7 @@ def _check_scenario_requests(state, providers):
 
 
 def require_probe(kind, declaration, observed):
-    from .scenarios import field, json_equal
+    from .semantic_companion import field, json_equal
 
     try:
         matches = all(json_equal(field(observed, path), value) for path, value in declaration['probe']['equals'].items())
@@ -202,9 +205,9 @@ def _ensure(session, deadline, dependencies):
             and state.get('inspectDependencyAdmission', {}).get('context') == context):
         return
     from . import native
-    from .platform import Backend
+    from .platform_client import PlatformClient
 
-    backend = Backend(session, min(deadline, time.monotonic() + 20))
+    backend = PlatformClient(session, min(deadline, time.monotonic() + 20))
     game = context['game']
     if not state.get('testProfile') or not game or not context['port'] or not native.alive(game):
         raise ValueError('Inspect dependencies require a live owned game and endpoint')
@@ -256,10 +259,10 @@ def observe(session, args, deadline):
 
 def _observe(session, args, deadline):
     from .initial_world import guard_checkpoint
-    from .platform import Backend
+    from .platform_client import PlatformClient
 
     admission = validate_request(session, args)
-    backend = Backend(session, deadline)
+    backend = PlatformClient(session, deadline)
     before = guard_checkpoint(backend)
     keys = ('game', 'port', 'worldGeneration')
     if any(before[key] != admission['context'][key] for key in keys):

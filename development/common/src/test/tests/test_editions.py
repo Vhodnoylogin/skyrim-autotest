@@ -385,4 +385,5 @@ class EditionTests(unittest.TestCase):
         self.assertNotIn('openvr_paths', value)
         self.assertEqual(sorted(p.name for p in dest.glob('*.json')),
                          ['config.json', 'se-aim-pickup.scenario.json', 'se-full-cycle.scenario.json', 'se-inventory-equipment.scenario.json',
-                          'se-movement-hold.scenario.json', 'se-world-smoke.json'])
+                          'se-movement-hold.scenario.json', 'se-world-smoke.json',
+                          'test-extension-load-order.manifest.json', 'test-extension-load-order.scenario.json'])

@@ -50,7 +50,7 @@ class VrHandMotionTests(unittest.TestCase):
         self.playback_reads = 0
         self.enterContext(patch('skyrim_autotest.runner.native.alive', return_value=True))
         self.focus = self.enterContext(patch('skyrim_autotest.native.focus_owned', return_value={'focused': True}))
-        self.enterContext(patch('skyrim_autotest.runner.request', side_effect=self.http_request))
+        self.enterContext(patch('skyrim_autotest.transport.request', side_effect=self.http_request))
         self.enterContext(patch('skyrim_autotest.owned_saves.Events.read', autospec=True, return_value=[]))
         self.enterContext(patch('skyrim_autotest.hardware.tick_ms', side_effect=self.tick))
         self.enterContext(patch('time.monotonic', side_effect=lambda: self.clock))

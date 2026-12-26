@@ -3,8 +3,7 @@ import ctypes
 import time
 
 from . import native, owner_scene
-from .fixture_actors import owned_world
-from .platform import Backend
+from .platform_client import PlatformClient, owned_world
 
 
 def _keys():
@@ -71,7 +70,7 @@ class ReturnGesture:
         if not self._released(time.monotonic(), _keys()):
             return
         self.reset()
-        backend = Backend(session, min(end, time.monotonic() + 8))
+        backend = PlatformClient(session, min(end, time.monotonic() + 8))
         try:
             world = owned_world(backend)
             if any(hand.get(k) != v for k, v in world.items()):

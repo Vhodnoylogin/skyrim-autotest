@@ -31,9 +31,9 @@ class FixtureTransitionTests(unittest.TestCase):
                             if cell is None else ready_scene), {'openMenus': ['HUD Menu']}
                 with patch('skyrim_autotest.initial_world.InitialWorld'), patch.object(bootstrap, 'advance_calibration', return_value=True), \
                      patch.object(bootstrap, 'wait_gameplay_ready', side_effect=ready), \
-                     patch.object(bootstrap.vr_probe, 'guard_fixture_modal', return_value=False), \
-                     patch.object(bootstrap.vr_probe, 'wait_test_cell', return_value=ready_scene), \
-                     patch.object(runner, 'request', return_value={'events': [
+                     patch.object(bootstrap.startup_world, 'guard_fixture_modal', return_value=False), \
+                     patch.object(bootstrap.startup_world, 'wait_test_cell', return_value=ready_scene), \
+                     patch.object(runner.transport, 'request', return_value={'events': [
                          {'topic': 'lifecycle', 'event': 'postLoadGame', 'frame': 101}]}):
                     session = Session()
                     session.state = {'port': 1, 'game': {'pid':17,'birth':3,'path':'SkyrimVR.exe'},

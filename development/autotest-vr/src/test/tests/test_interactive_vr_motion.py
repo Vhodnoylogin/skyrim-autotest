@@ -175,11 +175,12 @@ class InteractiveVRMotionTests(unittest.TestCase):
               patch.object(runner.native, 'focus_owned', side_effect=self.focus),
               patch.object(inspect_extension, '_module', side_effect=mapped_module),
               patch.object(interactive, 'time', self.time), patch.object(platform, 'time', self.time),
+              patch('skyrim_autotest.platform_client.time', self.time), patch.object(runner.transport, 'time', self.time),
               patch.object(runner, 'time', self.time), patch.object(vr_control, 'time', self.time),
               patch.object(mobility_probe, 'time', self.time), patch.object(vr_motion, 'time', self.time),
               patch.object(hardware, 'PATH', self.frame_path), patch.object(hardware, '_SEQUENCES', {}),
               patch.object(hardware, 'tick_ms', self.tick_ms), patch.object(hardware, 'publish', self.model_driver),
-              patch.object(runner, 'request', side_effect=self.endpoint)):
+              patch.object(runner.transport, 'request', side_effect=self.endpoint)):
             self.session.publish_hardware(self.state['hardwareFrame'], new_command=True)
             return interactive.run(self.session, self.settings)
 

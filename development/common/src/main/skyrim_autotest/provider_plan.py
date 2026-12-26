@@ -3,7 +3,7 @@
 from pathlib import PureWindowsPath
 
 from .mapped_images import MAX_PINNED_MODULES
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 _PLUGIN_ROOT = PureWindowsPath('SKSE/Plugins')
@@ -11,7 +11,7 @@ _PLUGIN_ROOT = PureWindowsPath('SKSE/Plugins')
 
 def validate(configuration, scenario, extension_plan):
     """Cross-check the staged DLLs and the providers of the selected steps."""
-    from . import engine_hit_witness, photography, se_look, se_motion, vr_hardware_pickup
+    from .component_selection import HAS_VR
     from .owned_saves import uses_owned_saves
 
     steps = [*scenario.get('steps', ()), *scenario.get('postSteps', ())]
@@ -67,9 +67,12 @@ def validate(configuration, scenario, extension_plan):
 
         add('Owner original PNG capture', module_pins(scene))
 
-    add('Physical VR owner pickup', vr_hardware_pickup.planned(configuration, scenario))
+    if HAS_VR:
+        from . import vr_hardware_pickup
+        add('Physical VR owner pickup', vr_hardware_pickup.planned(configuration, scenario))
     edition = configuration.get('game_edition', 'vr')
     if edition == 'se':
+        from . import engine_hit_witness, photography, se_look, se_motion
         if engine_hit_witness.planned(scenario, configuration):
             add('SE engine hit witness', {'DevBench.dll': configuration['engine_hit_witness']['devbenchSha256']})
         if se_motion.planned(scenario, configuration) or configuration.get('interactive_session', {}).get('seMoveHold'):
@@ -96,7 +99,8 @@ def validate(configuration, scenario, extension_plan):
 
             add('VR save mapping', staged_pins(configuration['vr_save_mapping']))
         if any(step['tool'] == 'native14' for step in steps):
-            from .native14_live import configuration as native14_policy
+            from .legacy_adapters import require
+            native14_policy = require('native14_live').configuration
 
             native14 = native14_policy(configuration['native14_live'])
             add('VR Native14 observation', {PureWindowsPath(item['path']).name: item['sha256']

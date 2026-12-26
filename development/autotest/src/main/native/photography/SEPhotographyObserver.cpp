@@ -1,6 +1,8 @@
 // A read-only DevBench inspect provider in a separate, flat Skyrim SKSE DLL.
 #include "DevBenchAPI.h"
 #include "../observation/SKSETaskThread.h"
+#include "../observation/SEObserver.h"
+#include "../observation/SECameraBasis.h"
 
 #include <Windows.h>
 #include <nlohmann/json.hpp>
@@ -28,7 +30,6 @@ namespace {
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
-constexpr auto supportedRuntime = SKSE::RUNTIME_SSE_1_7_104;
 constexpr auto provider = "autotest_se_photography";
 constexpr auto providerVersion = "1.1.0";
 constexpr auto contract = "owned-snapshot-v2";
@@ -37,7 +38,6 @@ constexpr auto projectionSource = "primary-flat-ni-camera-world-to-cam";
 constexpr auto regionProjection = "bone-segment-aabb/1";
 constexpr std::uint32_t playerFormId = 0x14;
 constexpr std::uint64_t worldActive = 1;
-constexpr std::size_t cameraTreeLimit = 128;
 constexpr std::size_t requestLimit = 1024;
 constexpr std::size_t boneNameLimit = 128;
 constexpr double minimumPadding = 0.25;
@@ -91,11 +91,6 @@ std::atomic<std::uint64_t> worldState{0};
 std::uint64_t sequence = 0; // Game thread only.
 std::mutex pendingMutex;
 std::weak_ptr<SnapshotRequest> pendingRead;
-
-bool SupportsRuntime(const SKSE::QueryInterface* skse)
-{
-    return skse && !skse->IsEditor() && skse->RuntimeVersion() == supportedRuntime;
-}
 
 Json Envelope(std::uint64_t world)
 {
@@ -210,39 +205,6 @@ bool FiniteFloats(const Json& value)
         }
     }
     return true;
-}
-
-const RE::NiCamera* FindPrimaryCamera(RE::NiAVObject& root)
-{
-    std::array<RE::NiAVObject*, cameraTreeLimit> discovered{&root};
-    std::size_t size = 1;
-    const RE::NiCamera* result = nullptr;
-    for (std::size_t index = 0; index < size; ++index) {
-        auto* current = discovered[index];
-        if (auto* camera = netimmerse_cast<RE::NiCamera*>(current)) {
-            if (result) {
-                return nullptr;
-            }
-            result = camera;
-        }
-        if (auto* node = current->AsNode()) {
-            const auto& children = node->GetChildren();
-            if (children.size() > cameraTreeLimit) {
-                return nullptr;
-            }
-            for (const auto& child : children) {
-                const auto end = discovered.begin() + size;
-                if (!child || std::find(discovered.begin(), end, child.get()) != end) {
-                    continue;
-                }
-                if (size == cameraTreeLimit) {
-                    return nullptr;
-                }
-                discovered[size++] = child.get();
-            }
-        }
-    }
-    return result;
 }
 
 bool FinitePoint(const RE::NiPoint3& point)
@@ -400,7 +362,7 @@ Json Observe(const SnapshotRequest& request)
     if (!playerCamera || !playerCamera->cameraRoot || !ui || !main) {
         return Failure(world, "game_camera_or_ui_unavailable");
     }
-    const auto* camera = FindPrimaryCamera(*playerCamera->cameraRoot);
+    const auto* camera = autotest::observation::se_camera::PrimaryCamera(*playerCamera->cameraRoot);
     if (!camera) {
         return Failure(world, "unique_flat_primary_camera_unavailable");
     }
@@ -624,27 +586,19 @@ SKSE_EXPORT constinit SKSE::PluginDeclaration SKSEPlugin_Version({
     .Name = "AutotestSEPhotographyObserver",
     .Author = "Skyrim Autotest",
     .StructCompatibility = SKSE::StructCompatibility::Dependent,
-    .RuntimeCompatibility = {supportedRuntime}
+    .RuntimeCompatibility = {autotest::observation::se::Runtime}
 });
 
 SKSEPluginQuery(const SKSE::QueryInterface* skse, SKSE::PluginInfo* pluginInfo)
 {
-    if (!SupportsRuntime(skse) || !pluginInfo) {
-        return false;
-    }
-    pluginInfo->infoVersion = SKSE::PluginInfo::kVersion;
-    pluginInfo->name = SKSEPlugin_Version.GetName().data();
-    pluginInfo->version = SKSEPlugin_Version.GetVersion().pack();
-    return true;
+    return autotest::observation::se::Query(skse, pluginInfo, SKSEPlugin_Version);
 }
 
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
-    if (!SupportsRuntime(load) || REL::Module::IsVR() || REL::Module::get().version() != supportedRuntime) {
-        return false;
-    }
-    SKSE::Init(load);
-    tasks = SKSE::GetTaskInterface();
-    const auto* messaging = SKSE::GetMessagingInterface();
-    return tasks && messaging && messaging->RegisterListener(OnMessage);
+    return autotest::observation::se::Load(load, OnMessage, [](const auto* skse) {
+        SKSE::Init(skse);
+        tasks = SKSE::GetTaskInterface();
+        return tasks != nullptr;
+    });
 }

@@ -2,7 +2,7 @@
 
 #include <SKSE/SKSE.h>
 
-namespace autotest::example {
+namespace autotest::observation {
 
 inline bool ExactSEThreadRuntime(REL::Version loader, bool editor, bool vr, REL::Version executable) noexcept
 {

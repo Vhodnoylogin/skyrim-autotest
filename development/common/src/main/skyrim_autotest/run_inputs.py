@@ -2,7 +2,7 @@
 import hashlib
 import re
 
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 VERSION = 1

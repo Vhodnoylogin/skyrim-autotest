@@ -8,7 +8,8 @@ from pathlib import Path
 import re
 import stat
 
-from .restart_budget import digest, step_identity
+from .semantic_companion import canonical_hash as digest
+from .restart_budget import step_identity
 from .scenarios import VR_PROBE_KINDS, first_step_failure, retryable_observation, validate
 from . import inventory_events
 from .storage import json_checks
@@ -225,6 +226,8 @@ def _timed_quit_request(row, line_number, boundary):
     if kind != 'graceful-game-exit-request' and not menu_return:
         return
     if menu_return:
+        from .component_selection import require
+        require('se')
         from .se_standard_shutdown import _TO_MENU
 
         matches = (boundary.get('stockMainMenu') is True and boundary['command'] == 'menu-main-quit'
@@ -242,8 +245,12 @@ def _timed_quit_request(row, line_number, boundary):
 
 def _read_journal(path, slots, *, example_provider=None, se_admissions=None, motion_lifecycle=None,
                   timed_exit=None):
-    from . import qualification_se_look as se_look
-    from . import qualification_se_motion as se_motion
+    from .component_selection import HAS_SE
+    if HAS_SE:
+        from . import qualification_se_look as se_look
+        from . import qualification_se_motion as se_motion
+    elif se_admissions is not None or any('lookRows' in slot or 'motionRows' in slot for slot in slots):
+        raise ValueError('SE input evidence requires the SE component')
 
     by_id = {slot['proof']['receiptId']: slot for slot in slots}
     hasher = hashlib.sha256()
@@ -502,7 +509,8 @@ def verify(directory, scenario, run_id, *, scenario_sha256=None, inventory_movie
         for index, slot in enumerate(timed_slots, start=first_index):
             slot.update(timed=qualification_state['testExtensionPlan'][f'{timed_section}:{index}'], intents={})
         timed_slots[0]['fixtureRows'] = {}
-    from . import inventory_movie as inventory
+    if inventory_movie is not None:
+        from . import inventory_movie as inventory
     for slot in slots:
         if slot['proof']['tool'] == 'test-extension' and 'timed' not in slot:
             slot['extension'] = _extension_details(slot, run_id, scenario_sha256)

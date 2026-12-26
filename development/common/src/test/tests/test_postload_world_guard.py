@@ -18,7 +18,7 @@ class PostloadTests(unittest.TestCase):
 
     def test_actual_empty_hand_after_known_load_does_not_resurrect_old_probe(self):
         b=self.backend(); b.pap=Mock(return_value=None)
-        with patch.object(runner,'request',return_value=dict(headSeq=20,events=[])):
+        with patch.object(runner.transport,'request',return_value=dict(headSeq=20,events=[])):
             result=b.held(dict(hand='left',continuityWindowSeconds=0))
         self.assertFalse(result['hand']['occupied'])
         self.assertFalse(b.s.state['probeObjectLive'])
@@ -28,7 +28,7 @@ class PostloadTests(unittest.TestCase):
 
     def test_old_tag_not_restored_even_when_current_world_is_valid(self):
         b=self.backend()
-        with patch.object(runner,'request',return_value=dict(headSeq=20,events=[])), \
+        with patch.object(runner.transport,'request',return_value=dict(headSeq=20,events=[])), \
              self.assertRaisesRegex(ValueError,'Reference tag is unavailable'):
             b.tagged(dict(referenceTag='old'))
         self.assertEqual(b.s.state['invalidatedReferenceTags'],['old'])
@@ -36,7 +36,7 @@ class PostloadTests(unittest.TestCase):
     def test_new_actual_held_incarnation_can_be_tagged_without_reviving_probe(self):
         b=self.backend();b.pap=Mock(return_value={'formId':'0xFF009999'})
         b.reference_incarnation=Mock(return_value=dict(sessionId='new',loadGeneration=2,runtimeHandle=91))
-        with patch.object(runner,'request',return_value=dict(headSeq=20,events=[])):
+        with patch.object(runner.transport,'request',return_value=dict(headSeq=20,events=[])):
             result=b.mutate(dict(action='tag_held_reference',hand='left',referenceTag='new-held'))
         self.assertEqual(result['reference']['id'],'0xFF009999')
         self.assertEqual(b.s.state['platformReferences']['new-held']['incarnation']['runtimeHandle'],91)
@@ -47,10 +47,10 @@ class PostloadTests(unittest.TestCase):
         for reply in (dict(headSeq=21,events=[dict(seq=21,topic='lifecycle',data=dict(event='postLoadGame'))]),
                       dict(headSeq=23,events=[dict(seq=23,topic='menu',data={})])):
             b=self.backend()
-            with self.subTest(reply=reply),patch.object(runner,'request',return_value=reply),self.assertRaises(ValueError):
+            with self.subTest(reply=reply),patch.object(runner.transport,'request',return_value=reply),self.assertRaises(ValueError):
                 b.guard_world()
             self.assertTrue(b.s.state['ownedLoadTransition']['worldInvalidated'])
-            with patch.object(runner,'request') as request,self.assertRaisesRegex(ValueError,'unavailable or invalidated'):
+            with patch.object(runner.transport,'request') as request,self.assertRaisesRegex(ValueError,'unavailable or invalidated'):
                 b.guard_world()
             request.assert_not_called()
 
@@ -62,7 +62,7 @@ class PostloadTests(unittest.TestCase):
             # Preserve distinct before/after dictionaries for process-reuse case.
             b.s.state['ownedLoadTransition']['afterGame']=dict(b.s.state['game'])
             change(b.s.state)
-            with self.subTest(change=change),patch.object(runner,'request') as request, \
+            with self.subTest(change=change),patch.object(runner.transport,'request') as request, \
                  self.assertRaisesRegex(ValueError,'unavailable or invalidated'):
                 b.guard_world()
             request.assert_not_called()

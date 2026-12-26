@@ -10,7 +10,7 @@ def validate(operation, request):
         return False
     if operation != 'world.read' or set(request) != {'domain', 'observationSeconds', 'minimumAdvance'}:
         raise ValueError('Frame progress is an exact read-only observation')
-    from .platform import number
+    from .platform_math import number
     number(request['observationSeconds'], .05, 2)
     advance = request['minimumAdvance']
     if type(advance) is not int or not 1 <= advance <= 600:
@@ -21,7 +21,7 @@ def validate(operation, request):
 def observe(backend, request):
     validate('world.read', request)
     from . import fixture_actors
-    from .runner import request as health_request
+    from .transport import request as health_request
     state = backend.s.state
     game = copy.deepcopy(state.get('game'))
     generation, run = state.get('ownedWorldGeneration'), state.get('id')

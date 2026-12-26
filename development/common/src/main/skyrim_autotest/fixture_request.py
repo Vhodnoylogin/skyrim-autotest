@@ -27,13 +27,17 @@ def _actor(value):
     return _tag(value["fixtureTag"])
 
 
+def _once(value):
+    return type(value) is int and value == 1
+
+
 def validate(operation, req):
-    if type(req) is not dict or req.get("domain") not in DOMAINS:
+    if type(req) is not dict or not isinstance(req.get("domain"), str) or req["domain"] not in DOMAINS:
         return False
     domain, action = req["domain"], req.get("action")
     read = domain == "actor-fixture-identity" or (domain == "save-state" and action is None)
     if operation != ("world.read" if read else "object.perform"):
-        raise BindingError("Wrong operation for morph semantic domain")
+        raise BindingError("Wrong operation for fixture domain")
     required, optional = {"domain"}, set()
     if domain == "actor-fixture":
         required |= {"action", "actor", "base", "placement", "persistence", "maximumCreations"}
@@ -55,12 +59,16 @@ def validate(operation, req):
         required.add("saveLabel"); _tag(req.get("saveLabel"))
         if action == "save-disposable-once":
             required |= {"action", "actors", "scope", "maximumSaves"}
-            if req.get("scope") != "current-temporary-profile" or req.get("maximumSaves") != 1 or type(req.get("actors")) is not list or len(req["actors"]) not in (2, 6) or len(set(req["actors"])) != len(req["actors"]): raise BindingError("Exactly one owned disposable two/six-actor save is supported")
-            for tag in req["actors"]: _tag(tag)
+            actors = req.get("actors")
+            if (req.get("scope") != "current-temporary-profile" or not _once(req.get("maximumSaves"))
+                    or type(actors) is not list or len(actors) not in (2, 6)):
+                raise BindingError("Exactly one owned disposable two/six-actor save is supported")
+            if len({_tag(tag) for tag in actors}) != len(actors):
+                raise BindingError("Disposable save requires distinct actor tags")
         elif action == "load-owned-disposable-once":
             required |= {"action", "maximumLoads", "processRestart"}
-            if req.get("maximumLoads") != 1 or req.get("processRestart") is not False: raise BindingError("Exactly one same-process owned load is supported")
+            if not _once(req.get("maximumLoads")) or req.get("processRestart") is not False: raise BindingError("Exactly one same-process owned load is supported")
         elif action is not None: raise BindingError("Unknown save-state action")
     if "actor" in required: _actor(req.get("actor"))
-    if not required <= set(req) or set(req) - required - optional: raise BindingError("Unknown or missing fields in morph semantic request")
+    if not required <= set(req) or set(req) - required - optional: raise BindingError("Unknown or missing fields in fixture request")
     return True

@@ -53,14 +53,14 @@ void CheckExactRuntime()
     SKSE::Impl::SKSEInterface abi{};
     const auto* query = reinterpret_cast<const SKSE::QueryInterface*>(&abi);
     SKSE::PluginInfo info{};
-    abi.runtimeVersion = supportedRuntime.pack();
+    abi.runtimeVersion = SKSE::RUNTIME_SSE_1_7_104.pack();
     Require(SKSEPlugin_Query(query, &info) && std::string_view(info.name) == "AutotestSEPhotographyObserver",
             "exact flat runtime");
     abi.runtimeVersion = SKSE::RUNTIME_VR_1_4_15.pack();
     Require(!SKSEPlugin_Query(query, &info), "VR runtime excluded");
     abi.runtimeVersion = REL::Version{1, 6, 1170, 0}.pack();
     Require(!SKSEPlugin_Query(query, &info), "other flat runtime excluded");
-    abi.runtimeVersion = supportedRuntime.pack();
+    abi.runtimeVersion = SKSE::RUNTIME_SSE_1_7_104.pack();
     abi.isEditor = 1;
     Require(!SKSEPlugin_Query(query, &info), "editor excluded");
 }

@@ -69,7 +69,7 @@ class NewGameTests(unittest.TestCase):
         def loaded(*args):
             session.open = True
             return {'playerLoaded': True, 'cell': {'editorId': 'RealmLorkhan'}}
-        with patch('skyrim_autotest.initial_world.InitialWorld'), patch.object(bootstrap.vr_probe, 'wait_test_cell', side_effect=loaded):
+        with patch('skyrim_autotest.initial_world.InitialWorld'), patch.object(bootstrap.startup_world, 'wait_test_cell', side_effect=loaded):
             with self.assertRaisesRegex(AssertionError, 'unclassified modal'):
                 bootstrap.prepare_gameplay(session, {'cell': 'RealmLorkhan'})
         self.assertNotIn('gameplayBootstrap', session.state)
@@ -107,7 +107,7 @@ class NewGameTests(unittest.TestCase):
         for index in (1, 7):
             s = Batched(selected=index)
             s.state['devbenchFeatures'] = {'game': None, 'port': 1, 'gfxBatch': True}
-            with patch.object(runner, 'request', return_value={'events': []}), patch.object(bootstrap, 'wait_new_game_transition') as wait:
+            with patch.object(runner.transport, 'request', return_value={'events': []}), patch.object(bootstrap, 'wait_new_game_transition') as wait:
                 if index == 1:
                     bootstrap.start_new_game(s, 'QASmoke')
                     wait.assert_called_once()
@@ -131,7 +131,7 @@ class NewGameTests(unittest.TestCase):
         session = Session(); clock = Clock()
         old = {'events': [{'topic': 'lifecycle', 'data': {'event': 'newGame'},
                            'seq': 1, 'frame': 10}]}
-        with patch.object(runner, 'request', return_value=old), \
+        with patch.object(runner.transport, 'request', return_value=old), \
                 patch.object(bootstrap.time, 'monotonic', clock.monotonic), \
                 patch.object(bootstrap.time, 'sleep', clock.sleep):
             with self.assertRaisesRegex(AssertionError, 'fresh world transition'):
@@ -146,7 +146,7 @@ class NewGameTests(unittest.TestCase):
             {'topic': 'menu', 'data': {'name': 'Main Menu', 'opening': False}, 'seq': 2, 'frame': 11},
             {'topic': 'menu', 'data': {'name': 'Loading Menu', 'opening': True}, 'seq': 3, 'frame': 11},
             {'topic': 'scene.cellLoaded', 'data': {'cell': 'RealmLorkhan'}, 'seq': 4, 'frame': 12}]}
-        with patch.object(runner, 'request', side_effect=[{'events': []}, events]), \
+        with patch.object(runner.transport, 'request', side_effect=[{'events': []}, events]), \
                 patch.object(bootstrap.time, 'monotonic', clock.monotonic), \
                 patch.object(bootstrap.time, 'sleep', clock.sleep):
             bootstrap.start_new_game(session, 'QASmoke')
@@ -172,7 +172,7 @@ class NewGameTests(unittest.TestCase):
                 events = [
                     {'topic': 'menu', 'data': {'name': 'Main Menu', 'opening': False}, 'seq': 2, 'frame': 11},
                     {'topic': 'menu', 'data': {'name': 'Loading Menu', 'opening': True}, 'seq': 3, 'frame': 11}, *events]
-            with self.subTest(cell=cell), patch.object(runner, 'request', side_effect=lambda *a: {
+            with self.subTest(cell=cell), patch.object(runner.transport, 'request', side_effect=lambda *a: {
                     'events': events if session.started else []}), \
                     patch.object(bootstrap.time, 'monotonic', clock.monotonic), \
                     patch.object(bootstrap.time, 'sleep', clock.sleep):
@@ -196,7 +196,7 @@ class NewGameTests(unittest.TestCase):
                         'messageBoxOpen': self.lists == 1}
         session = CalibrationSession()
         with patch.object(bootstrap.time, 'sleep'), \
-                patch.object(bootstrap.vr_probe, 'guard_fixture_modal') as modal:
+                patch.object(bootstrap.startup_world, 'guard_fixture_modal') as modal:
             self.assertTrue(bootstrap.advance_calibration(session))
         modal.assert_called_once()
         self.assertIs(modal.call_args.args[0].session,session)

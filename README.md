@@ -1,6 +1,6 @@
 # Skyrim Autotest
 
-**0.4.0** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
+**0.5.0** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
 
 Choose the SE or VR archive for your MO2 instance. Enable it in a test profile, open the mod folder and run `SKSE\SkyrimAutotest\Autotest.cmd` outside MO2. The embedded interpreter is private to the mod. The game, SKSE, MO2 API Bridge and DevBench are separate dependencies. Check the guide for SteamVR, virtual driver build requirements, and optional native providers.
 
@@ -27,7 +27,8 @@ See [source paths and offline checks](development/docs/source-tree.md) and [how 
 
 The [legacy Polygon operator](development/docs/operator-series.md) remains in developer builds for existing qualification stands. Use its existing queue and root on those stands.
 
-SE and VR share the same executor. The [developer components](development/docs/release-components.md)
+Each archive contains the shared executor and its own edition implementation.
+The [developer components](development/docs/release-components.md)
 include a legacy semi-test pack for earlier stands. The Nexus archives ship
 the game edition and common runtime only.
 
@@ -96,10 +97,10 @@ Source tests do not establish live qualification of this new launch path.
 
 Version0.3.3 adds the optional owned-session `native14` read: exact endpoint and
 declared loaded-module checks, bounded fresh native samples, explicit load/body
-transition comparisons and transactional evidence tags. See [live-read contract](development/docs/native14-live.md).
+transition comparisons and transactional evidence tags. See the [VRIK test adapter](development/docs/source-tree.md#private-test-adapters).
 It does not attach to another runner or qualify a new platform without a game run.
 
-Version0.3.2 adds [read-only native14 result validation](development/docs/native14.md), exact
+Version0.3.2 adds read-only native14 result validation (now in the VRIK adapter), exact
 uint64/IEEE preservation, mask-aware measurements and bounded haptic-request
 history checks. `validate-native14` checks an already collected file without a
 game/configuration; its success is not live platform or mod-test acceptance.
@@ -148,7 +149,7 @@ its separate live-game qualification is still pending. See [ownership and credit
 Install the core as an MO2 mod and run the agent tools from its physical folder.
 DevBench provides the in-game transport. Skyrim World Observer is a separate
 provider for its `inspect` kind. Devkit's AHK frontend is optional.
-For offline NIF/TRI comparisons see the [MorphBench companion](development/integrations/morphbench/src/main/README.md).
+For offline NIF/TRI comparisons see the MorphBench companion in the MorphBench repository at `development/src/test/game/plugins/semantic-companion/`.
 
 ## Install optional observers
 
@@ -156,7 +157,7 @@ Use the [SE/VR core and separate MO2 plugin instructions](development/docs/nexus
 [Geometry](development/docs/geometry-plugin.md) samples meshes, skinning weights,
 bone transforms and optionally Havok in a single request. Havok, FSMP and CBPC
 are also available independently. Keep mod-specific scenarios and provider
-projects in their owning repositories. Legacy CLAW workflows require the developer kit.
+projects in their owning repositories. Use [private test adapters](development/docs/source-tree.md#private-test-adapters) for CLAW, VRIK, Body Slots and Speech Broker. MorphBench owns the offline NIF/TRI checks and the FSMP frame probe.
 
 ## Write a plugin for your mod
 
@@ -172,7 +173,7 @@ contain no observer DLLs.
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.4.0-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.5.0-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
@@ -286,8 +287,8 @@ The built-in `vr-hand-probe` enters QASmoke, verifies both hands, spawns dynamic
 non-equippable firewood, calibrates an approach, and checks exact-reference HIGGS
 grab, stable one-second hold, release and continued world presence. The larger
 `NearCastRadius=0.5` is a temporary fixture setting, not general grip qualification.
-Only the exact known one-button Speech Broker startup message may be dismissed;
-unknown modals fail. Both the hand and mobility probes can run optional
+The Speech Broker test adapter can dismiss its exact one-button startup message.
+Unrecognized dialogs stop the run. Both the hand and mobility probes can run optional
 `postSteps` after passing. A direct hand probe can pass its exact spawned
 reference with `{"$state":"probeObject"}` until a world transition invalidates
 it. The mobility probe disposes of its grip fixture first.

@@ -27,7 +27,7 @@ class ReadinessRequestTraceTests(unittest.TestCase):
         error = HTTPResponseError(504, 'api/tool/gfx', json.dumps({'code': 504, 'error': ABANDONED}))
         healthy = {'pid': 23}
         response = {'value': 'title'}
-        with (patch('skyrim_autotest.runner.request', side_effect=[healthy, error, healthy, response]) as request,
+        with (patch('skyrim_autotest.transport.request', side_effect=[healthy, error, healthy, response]) as request,
               patch('skyrim_autotest.runner.native.alive', return_value=True),
               patch('skyrim_autotest.readiness_reads.time.sleep')):
             got = ReadinessSession(session, monotonic() + 5).tool('gfx', ARGS)
@@ -46,7 +46,7 @@ class ReadinessRequestTraceTests(unittest.TestCase):
             with self.subTest(args=args, message=message):
                 session = self.session()
                 error = HTTPResponseError(504, 'api/tool/gfx', json.dumps({'code': 504, 'error': message}))
-                with (patch('skyrim_autotest.runner.request', side_effect=[{'pid': 23}, error]) as request,
+                with (patch('skyrim_autotest.transport.request', side_effect=[{'pid': 23}, error]) as request,
                       patch('skyrim_autotest.runner.native.alive', return_value=True)):
                     with self.assertRaises(HTTPResponseError):
                         ReadinessSession(session, monotonic() + 5).tool('gfx', args)

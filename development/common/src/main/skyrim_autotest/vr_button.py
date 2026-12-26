@@ -6,7 +6,7 @@ import time
 from .session_guard import fence_devbench
 from . import hardware, vr_inventory, vr_pickup, vr_tween, vr_weapon
 from .readiness_state import OFFICIAL_BENIGN_MENUS, OFFICIAL_MENU_CONTRACT, menus_block_gameplay, world_loaded
-from .scenarios import result_type
+from .semantic_companion import result_type
 
 
 ACTION = 'press-vive-button'

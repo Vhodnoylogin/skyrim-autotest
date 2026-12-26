@@ -165,7 +165,7 @@ class MotionLeaseTests(unittest.TestCase):
         self.device = Keyboard()
         self.record = {'actionId': 'test', 'heldSamples': []}
         self.backend = TimedBackend(self.device, 38.)
-        self.enterContext(patch.object(se_motion, 'Backend', TimedBackend))
+        self.enterContext(patch.object(se_motion, 'PlatformClient', TimedBackend))
         self.enterContext(patch.object(se_motion, 'time', self.device))
         self.enterContext(patch.object(se_motion, '_world', lambda backend: self.device.world))
 

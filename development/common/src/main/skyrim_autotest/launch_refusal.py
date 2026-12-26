@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 
 from . import launch_lineage, launch_receipts
 from .qualification_steps import _artifact, _decode
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 OUTCOME = 'bridge-refused-before-start'
@@ -97,7 +97,7 @@ def _operation(original, reservation):
 
 
 def _inventory(rows):
-    from .runner import VR_ACTIVE_NAMES
+    from .dashboard import VR_ACTIVE_NAMES
 
     launch_lineage._require(type(rows) is list and rows, 'Complete native refusal process inventory unavailable')
     launch_lineage._require(all(

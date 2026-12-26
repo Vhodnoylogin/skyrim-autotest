@@ -5,7 +5,7 @@ import time
 import uuid
 
 from .storage import atomic_json, sha
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 _active = ContextVar('scenario_step_evidence', default=None)

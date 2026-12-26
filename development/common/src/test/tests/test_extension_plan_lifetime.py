@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import mapped_image_win32, mapped_images, scenarios, subject_state, test_extension
+from skyrim_autotest import mapped_image_win32, mapped_images, scenarios, test_extension
 from skyrim_autotest.platform import Backend
 from skyrim_autotest.restart_budget import step_identity
 from test_qualification_modules import MappedFileTransport
@@ -28,14 +28,6 @@ def platform_step(operation, request):
 def plain_saves(action):
     return platform_step('input.perform', {'action': action, 'saveTag': SAVE_LABEL,
                                            'scope': 'owned-disposable-profile'})
-
-
-def subject_settings_restart():
-    return platform_step('object.perform', {
-        'action': subject_state.ACTION, 'subject': 'test-module', 'saveTag': SAVE_LABEL,
-        'scope': 'owned-disposable-profile', 'settings': {'language': 'en', 'logLevel': 'info', 'mayEnableSlots': True},
-        'inputHandedness': 'right', 'bodySlotFixtures': [], 'restoration': subject_state.RESTORATION,
-    })
 
 
 def spawn(tag, base=BASE, *, persistent=False):
@@ -76,7 +68,7 @@ class ExtensionPlanLifetimeTests(unittest.TestCase):
         return plan
 
     def test_refuses_old_actor_after_plain_owned_load_or_restart(self):
-        for transition in (plain_saves('load_game'), plain_saves('restart_game'), subject_settings_restart()):
+        for transition in (plain_saves('load_game'), plain_saves('restart_game')):
             with self.subTest(action=transition['name']):
                 with self.assertRaisesRegex(ValueError, 'TestNpc is from a previous world'):
                     self.prepare(spawn('TestNpc'), plain_saves('save_game'), transition, read_actor('TestNpc'))

@@ -82,7 +82,7 @@ $files = @(
     'tests/native/vr_save_mapping_observer.cpp'
     'tests/native/owned_vr_pump.cpp'
     'tests/native/owned_timed_action_example.cpp'
-    'native/examples/ExampleEngineRuntime.h'
+    'native/observation/EngineRuntime.h'
     'native/observation/OwnedSnapshotProvider.h'
     'native/observation/SKSETaskThread.h'
     'native/observation/SEGameWindow.h'
@@ -94,6 +94,7 @@ $files = @(
     'native/observation/SELookObserver.cpp'
     'native/observation/SELookGeometry.h'
     'native/observation/SECameraBasis.h'
+    'native/observation/SEObserver.h'
     'native/observation/SECameraObserver.cpp'
     'native/observation/VRInitialWorld.h'
     'tests/native/owned_snapshot_example.cpp'
@@ -215,7 +216,7 @@ paths in the pinned SDK build directory:
 ```text
 native/examples/OwnedTimedActionExample.cpp
 native/examples/OwnedTimedActionState.h
-native/examples/ExampleEngineRuntime.h
+native/observation/EngineRuntime.h
 native/examples/AutotestTimedExample.psc
 tests/native/owned_timed_action_example.cpp
 ```

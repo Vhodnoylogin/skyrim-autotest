@@ -108,8 +108,8 @@ def _same_hardware_scene(backend, world, handoff_record):
 def handoff(backend, action_id, verify_source):
     """Commit one readback-backed transfer while keeping the owned session open."""
     from . import native
-    from .fixture_actors import owned_world
-    from .restart_budget import digest
+    from .platform_client import owned_world
+    from .semantic_companion import canonical_hash as digest
 
     session = backend.s
     if session.state.get('ownerSceneHandoff'):
@@ -162,10 +162,10 @@ def _locations(session, action_id):
 def capture(backend, action_id, settings, verify_source):
     """Capture the owner's existing camera via the registered provider."""
     from . import capture_artifact, capture_events, inspect_extension
-    from .assisted_capture import image_info
-    from .fixture_actors import owned_world
-    from .restart_budget import digest
-    from .runner import request
+    from .capture_artifact import image_info
+    from .platform_client import owned_world
+    from .semantic_companion import canonical_hash as digest
+    from .transport import request
 
     session, config = backend.s, policy(settings)['capture']
     world = owned_world(backend)
@@ -266,7 +266,7 @@ def capture(backend, action_id, settings, verify_source):
 def collect(session, copy_file):
     from . import capture_artifact
     from .qualification_steps import _decode
-    from .scenarios import json_equal
+    from .semantic_companion import json_equal
 
     for action_id, entry in session.state.get('ownerSceneCaptures', {}).items():
         checkpoint, root, image, report = _locations(session, action_id)

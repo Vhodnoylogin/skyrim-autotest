@@ -2,11 +2,11 @@
 from copy import deepcopy
 
 
-def _identity(value):
+def process_identity(value):
     return (isinstance(value, dict) and set(value) == {'pid', 'birth', 'path'}
             and type(value['pid']) is int and 0 < value['pid'] <= 0xffffffff
             and type(value['birth']) is int and value['birth'] > 0
-            and isinstance(value['path'], str) and bool(value['path']))
+            and isinstance(value['path'], str) and bool(value['path']) and '\0' not in value['path'])
 
 
 def terminal_exit_observation(observations, expected_identity):
@@ -26,7 +26,7 @@ def first_exit_observation(observations, expected_identity):
 
 def _select_exit_observation(observations, expected_identity, *, latest):
     expected = expected_identity
-    if not isinstance(observations, list) or not _identity(expected):
+    if not isinstance(observations, list) or not process_identity(expected):
         return None
     selected = None
     ordered = reversed(observations) if latest else observations
@@ -34,7 +34,7 @@ def _select_exit_observation(observations, expected_identity, *, latest):
         if (not isinstance(row, dict) or type(row.get('schemaVersion')) is not int or row['schemaVersion'] != 1
                 or row.get('status') != 'exited' or row.get('identityVerified') is not True
                 or row.get('handleRetained') is not True or row.get('exitCodeAvailable') is not True
-                or not _identity(row.get('identity')) or not _identity(row.get('expectedIdentity'))
+                or not process_identity(row.get('identity')) or not process_identity(row.get('expectedIdentity'))
                 or row.get('identity') != expected or row.get('expectedIdentity') != expected):
             continue
         code = row.get('exitCode')

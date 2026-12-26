@@ -48,7 +48,8 @@ copy package, existing game/version cache and unique SKSEVR source bundle; use
 only cold-owned MO2. Never copy the loader manually to bypass preflight, change
 cache exclusions or restore the hardlinked game executable. The new lifecycle
 requires its own live qualification and does not clear an old queue reservation.
-For native14 read docs/native14.md and docs/native14-live.md: validate actual
+For native14 read native14.md and native14-live.md in the VRIK test adapter.
+Validate actual
 availability masks, exact endpoint/module pins and the owned ready game. Offline
 validation, command receipts and diagnostic history do not prove gameplay,
 rendered behavior, input consumption, equipment transactions or physics.
@@ -138,14 +139,13 @@ installation must remain within the owner's requested scope.
 Commands: `python -m skyrim_autotest --config <external JSON> <command>`.
 For portable extraction use `python <absolute distribution>/run.py ...`.
 Commands are init, config-check, build-driver, preflight, run, status, recover and
-queue, with offline review-plan and validate-native14. Native14 file checks
-preserve decimal uint64/IEEE bits; require field availability before consuming
-values. Request-site haptic records do not prove hardware delivery, and file
-validation does not establish a live provider or authorize a run. See
-docs/native14.md in the source/portable kit. `guide` prints these instructions.
-The optional executor-local native14 step additionally requires operator policy,
-the common owned game/bootstrap, module/endpoint/world attestation and fresh
-samples; see docs/native14-live.md. It is not an attachment/takeover command.
+queue, with offline review-plan. `guide` prints these instructions.
+Only the private VRIK test runner supplies validate-native14. Build it from
+vrik/tests/autotest and a matching developer kit outside MO2. Native14 file
+checks preserve decimal uint64/IEEE bits. Require field availability before
+using values. A request-site haptic record does not prove hardware delivery.
+A live native14 step requires operator policy, an owned ready game, verified
+module, endpoint and world identities, and fresh samples.
 Fault injection requires a deliberate recovery-test task; its expected failed
 result is not a mod regression.
 

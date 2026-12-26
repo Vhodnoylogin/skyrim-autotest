@@ -5,12 +5,12 @@ import time
 
 from . import inspect_extension, vr_pickup
 from .api_contract import validate_observer_descriptor
-from .fixture_actors import owned_world
+from .platform_client import owned_world
 from .initial_world import current_transition_key
 from .platform_math import world_translation
 from .reference_state import form
-from .restart_budget import digest
-from .scenarios import json_equal
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import json_equal
 
 
 PLAYER = '0x00000014'

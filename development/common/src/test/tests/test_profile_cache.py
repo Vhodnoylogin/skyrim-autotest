@@ -111,7 +111,7 @@ class BorrowedMO2RecoveryTests(unittest.TestCase):
             with patch.dict(runner.P.value, {'bridge_token': str(token), 'bridge_port': 1}), \
                     patch.object(native, 'alive', return_value=True), patch.object(native, 'processes', return_value=[{'pid':4,'parent':0,'name':'System'}]), \
                     patch.object(runner.time, 'sleep') as sleep, \
-                    patch.object(runner, 'request', side_effect=responses) as request:
+                    patch.object(runner.transport, 'request', side_effect=responses) as request:
                 session.bridge_profile('Owner', restoring=True)
             self.assertEqual(sum(c.args[1] == 'profiles/select' for c in request.call_args_list), 1)
             sleep.assert_called_once_with(.5)
@@ -127,7 +127,7 @@ class BorrowedMO2RecoveryTests(unittest.TestCase):
                     patch.object(native, 'alive', return_value=True), patch.object(native, 'processes', return_value=[{'pid':4,'parent':0,'name':'System'}]), \
                     patch.object(native, 'close') as close, \
                     patch.object(runner.time, 'monotonic', side_effect=[0, 31]), \
-                    patch.object(runner, 'request', side_effect=[bridge, {'busy': True}]) as request:
+                    patch.object(runner.transport, 'request', side_effect=[bridge, {'busy': True}]) as request:
                 with self.assertRaisesRegex(runner.Blocked, 'bounded restoration'):
                     session.bridge_profile('Owner', restoring=True)
             self.assertEqual(request.call_count, 2)
@@ -142,7 +142,7 @@ class BorrowedMO2RecoveryTests(unittest.TestCase):
             with patch.dict(runner.P.value, {'bridge_token': str(token), 'bridge_port': 1}), \
                     patch.object(native, 'alive', return_value=True), \
                     patch.object(native, 'processes', return_value=[{'name': 'SkyrimVR.exe', 'pid': 20}]), \
-                    patch.object(runner, 'request', side_effect=[{'mo2Pid': 17}, {'busy': True}]) as request:
+                    patch.object(runner.transport, 'request', side_effect=[{'mo2Pid': 17}, {'busy': True}]) as request:
                 with self.assertRaisesRegex(runner.Blocked, 'Unexpected game/VR'):
                     session.bridge_profile('Owner', restoring=True)
             self.assertEqual(request.call_count, 2)
@@ -155,7 +155,7 @@ class BorrowedMO2RecoveryTests(unittest.TestCase):
                 'preflight': {'bridgeSession': {'mo2Pid': 17}}})
             with patch.dict(runner.P.value, {'bridge_token': str(token), 'bridge_port': 1}), \
                     patch.object(native, 'alive', return_value=True), patch.object(runner.time, 'sleep') as sleep, \
-                    patch.object(runner, 'request', side_effect=[{'mo2Pid': 17}, {'busy': True}]) as request:
+                    patch.object(runner.transport, 'request', side_effect=[{'mo2Pid': 17}, {'busy': True}]) as request:
                 with self.assertRaisesRegex(runner.Blocked, 'MO2 is busy'):
                     session.bridge_profile('Test')
             sleep.assert_not_called()
@@ -185,7 +185,7 @@ class BorrowedMO2RecoveryTests(unittest.TestCase):
             session = runner.Session(Path(tmp), state)
             with patch.dict(runner.P.value, {'bridge_token': str(token), 'bridge_port': 1}), \
                     patch.object(native, 'alive', return_value=True), \
-                    patch.object(runner, 'request', return_value={'mo2Pid': 18}) as request:
+                    patch.object(runner.transport, 'request', return_value={'mo2Pid': 18}) as request:
                 with self.assertRaisesRegex(runner.Blocked, 'session changed'):
                     session.bridge_profile('Owner')
             self.assertEqual(request.call_count, 1)
@@ -201,7 +201,7 @@ class BorrowedMO2RecoveryTests(unittest.TestCase):
             responses = [bridge, {}, {'profile': 'Owner'}, {'applied': True, 'current': 'Test'}, {'profile': 'Test'}]
             with patch.dict(runner.P.value, {'bridge_token': str(token), 'bridge_port': 1}), \
                     patch.object(native, 'alive', return_value=True), \
-                    patch.object(runner, 'request', side_effect=responses) as request:
+                    patch.object(runner.transport, 'request', side_effect=responses) as request:
                 session.bridge_profile('Test')
             body = request.call_args_list[3].args[2]
             self.assertEqual(body['expectedProfile'], 'Owner')

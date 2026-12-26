@@ -87,7 +87,7 @@ class VrMeleeTests(unittest.TestCase):
             'inputSchema': INVENTORY_SCHEMA, 'readOnly': True,
         }})
         self.enterContext(patch.object(inspect_extension, '_module', side_effect=self.module))
-        self.enterContext(patch.object(runner, 'request', side_effect=self.request))
+        self.enterContext(patch.object(runner.transport, 'request', side_effect=self.request))
         owned_saves.Events.read.side_effect = self.read_events
 
     def module(self, backend, game, pin):

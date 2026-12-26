@@ -90,7 +90,7 @@ class VrButtonTests(unittest.TestCase):
         self.mode = 'normal'
         self.enterContext(patch('skyrim_autotest.runner.native.alive', return_value=True))
         self.focus = self.enterContext(patch('skyrim_autotest.native.focus_owned', return_value={'focused': True}))
-        self.enterContext(patch('skyrim_autotest.runner.request', side_effect=self.request))
+        self.enterContext(patch('skyrim_autotest.transport.request', side_effect=self.request))
         self.enterContext(patch('skyrim_autotest.owned_saves.Events.read', autospec=True, side_effect=self.read_events))
         self.enterContext(patch('skyrim_autotest.hardware.tick_ms', side_effect=self.tick))
         self.enterContext(patch('skyrim_autotest.vr_button.time.monotonic', side_effect=lambda: self.clock))

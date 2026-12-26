@@ -188,7 +188,7 @@ def create_archive(root, edition='se', *, with_readback=False, restart_model=Non
         state['readinessApi'] = {'contract': 'official-menu-blockedBy', 'nativeMenuFlags': False}
         session.log('readiness-api-contract', gameplayReady=False, **state['readinessApi'])
     session.log('initial-world-completed', transition=state['initialWorldTransition'])
-    with (patch.object(runner, 'request', side_effect=request),
+    with (patch.object(runner.transport, 'request', side_effect=request),
           patch.object(runner.native, 'alive', side_effect=restart_model.alive if restart_model else lambda _: True),
           patch.object(game_restart, 'start', side_effect=restart),
           patch.object(owned_saves, 'time', clock),

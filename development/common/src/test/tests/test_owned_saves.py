@@ -85,7 +85,7 @@ class OwnedSaveTests(unittest.TestCase):
         self.assertTrue(self.b.s.state['ownedSaveMappingRequired'])
     def complete(self):
         replies=[{'headSeq':1,'events':[event(1,'saveGame')]}, *[{'headSeq':1,'events':[]}]*2]
-        with patch('skyrim_autotest.runner.request',side_effect=replies),patch.object(owned_saves.time,'monotonic',side_effect=[0,0,2]):
+        with patch('skyrim_autotest.transport.request',side_effect=replies),patch.object(owned_saves.time,'monotonic',side_effect=[0,0,2]):
             return owned_saves.perform(self.b,self.request())
     def test_completion_requires_native_event_and_owned_pair(self):
         result=self.complete()
@@ -95,7 +95,7 @@ class OwnedSaveTests(unittest.TestCase):
         self.assertEqual(sum(tool=='game' and args['action']=='save' for tool,args in self.b.calls),1)
     def test_queued_save_without_event_never_claims_completion_or_retries(self):
         self.b.pause=lambda value:(_ for _ in ()).throw(TimeoutError('stop'))
-        with patch('skyrim_autotest.runner.request',return_value={'headSeq':0,'events':[]}):
+        with patch('skyrim_autotest.transport.request',return_value={'headSeq':0,'events':[]}):
             with self.assertRaises(TimeoutError):owned_saves.perform(self.b,self.request())
         self.assertFalse(self.b.s.state['ownedSaves']['stocked-a']['completed'])
         self.assertEqual(sum(tool=='game' and args['action']=='save' for tool,args in self.b.calls),1)
@@ -118,7 +118,7 @@ class OwnedSaveTests(unittest.TestCase):
     def test_same_process_load_requires_ordered_events_common_readiness_and_old_tag_invalidation(self):
         self.complete()
         native=[event(1,'preLoadGame'),event(2,'postLoadGame')]
-        with patch('skyrim_autotest.runner.request',side_effect=[{'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
+        with patch('skyrim_autotest.transport.request',side_effect=[{'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
              patch('skyrim_autotest.bootstrap.wait_gameplay_ready',return_value=({'playerLoaded':True,'cell':{'editorId':'QASmoke'}},{})) as common, \
              patch('skyrim_autotest.platform.initialize_controllers'):
             value=owned_saves.perform(self.b,self.request('load_game'))['lifecycle']
@@ -137,7 +137,7 @@ class OwnedSaveTests(unittest.TestCase):
         cell = self.b.scene['cell']
         self.complete()
         native = [event(1,'preLoadGame'), event(2,'postLoadGame')]
-        with patch('skyrim_autotest.runner.request', side_effect=[{'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
+        with patch('skyrim_autotest.transport.request', side_effect=[{'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
              patch('skyrim_autotest.bootstrap.wait_gameplay_ready') as common, \
              patch('skyrim_autotest.platform.initialize_controllers'):
             lifecycle = owned_saves.perform(self.b, self.request('load_game'))['lifecycle']
@@ -147,7 +147,7 @@ class OwnedSaveTests(unittest.TestCase):
         self.assertEqual(state['ownedLoadTransition']['loadIntent']['destinationCell'], cell)
         self.assertEqual(state['ownedSaves']['stocked-a']['sourceWorldGeneration'], 2)
         self.b.scene = {'playerLoaded':True, 'cell':{'editorId':'QASmoke', 'formId':'0x00000018'}}
-        with patch('skyrim_autotest.runner.request', return_value={'headSeq':2,'events':[]}):
+        with patch('skyrim_autotest.transport.request', return_value={'headSeq':2,'events':[]}):
             self.assertFalse(owned_saves.observe(self.b, {'observation':'lifecycle.state',
                                                           'afterSaveTag':'stocked-a'})['lifecycle']['worldReady'])
 
@@ -155,7 +155,7 @@ class OwnedSaveTests(unittest.TestCase):
         self.complete()
         self.b.scene['cell']['formId'] = '0x00000018'
         native = [event(1,'preLoadGame'), event(2,'postLoadGame')]
-        with patch('skyrim_autotest.runner.request', return_value={'headSeq':2,'events':native}), \
+        with patch('skyrim_autotest.transport.request', return_value={'headSeq':2,'events':native}), \
              patch('skyrim_autotest.bootstrap.wait_gameplay_ready'), \
              self.assertRaisesRegex(ValueError, 'saved gameplay cell'):
             owned_saves.perform(self.b, self.request('load_game'))
@@ -176,7 +176,7 @@ class OwnedSaveTests(unittest.TestCase):
     def test_save_does_not_complete_if_a_cell_transition_occurs_while_settling(self):
         replies = [{'headSeq':1,'events':[event(1,'saveGame')]}, {'headSeq':1,'events':[]},
                    {'headSeq':2,'events':[{'seq':2,'topic':'scene.cellLoaded','data':{'cell':'Other'}}]}]
-        with patch('skyrim_autotest.runner.request', side_effect=replies), \
+        with patch('skyrim_autotest.transport.request', side_effect=replies), \
              patch.object(owned_saves.time, 'monotonic', side_effect=[0,0,2]), \
              self.assertRaisesRegex(ValueError, 'World changed while saving'):
             owned_saves.perform(self.b, self.request())
@@ -190,7 +190,7 @@ class OwnedSaveTests(unittest.TestCase):
             owned_saves.perform(self.b, self.request('load_game'))
         state['scenario'] = {'cell':'QASmoke'}
         native = [event(1,'preLoadGame'), event(2,'postLoadGame')]
-        with patch('skyrim_autotest.runner.request', side_effect=[{'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
+        with patch('skyrim_autotest.transport.request', side_effect=[{'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
              patch('skyrim_autotest.bootstrap.wait_gameplay_ready'), \
              patch('skyrim_autotest.platform.initialize_controllers'):
             lifecycle = owned_saves.perform(self.b, self.request('load_game'))['lifecycle']
@@ -198,7 +198,7 @@ class OwnedSaveTests(unittest.TestCase):
         self.assertEqual(lifecycle['destinationCell'], {'editorId':'QASmoke'})
     def test_unordered_postload_cannot_be_completion(self):
         self.complete()
-        with patch('skyrim_autotest.runner.request',return_value={'headSeq':1,'events':[event(1,'postLoadGame')]}):
+        with patch('skyrim_autotest.transport.request',return_value={'headSeq':1,'events':[event(1,'postLoadGame')]}):
             with self.assertRaisesRegex(ValueError,'unique ordered'):owned_saves.perform(self.b,self.request('load_game'))
         self.assertFalse(self.b.s.state['gameplayBootstrap']['completed'])
 
@@ -211,7 +211,7 @@ class OwnedSaveTests(unittest.TestCase):
         def wait_for_world(*args, lifecycle_poll, **kwargs):
             lifecycle_poll()
 
-        with (patch('skyrim_autotest.runner.request', side_effect=replies),
+        with (patch('skyrim_autotest.transport.request', side_effect=replies),
               patch('skyrim_autotest.bootstrap.wait_gameplay_ready', side_effect=wait_for_world),
               self.assertRaisesRegex(ValueError, 'Additional world transition')):
             owned_saves.perform(self.b, self.request('load_game'))
@@ -223,7 +223,7 @@ class OwnedSaveTests(unittest.TestCase):
         self.complete()
         native = [event(1, 'preLoadGame'), event(2, 'postLoadGame')]
         native[1]['data']['success'] = False
-        with (patch('skyrim_autotest.runner.request', return_value={'headSeq': 2, 'events': native}),
+        with (patch('skyrim_autotest.transport.request', return_value={'headSeq': 2, 'events': native}),
               self.assertRaisesRegex(ValueError, 'failed owned load')):
             owned_saves.perform(self.b, self.request('load_game'))
         self.assertFalse(self.b.s.state['ownedLoadTransition']['completed'])
@@ -237,7 +237,7 @@ class OwnedSaveTests(unittest.TestCase):
         native=[event(1,'preLoadGame'),event(2,'postLoadGame')]
         with patch('skyrim_autotest.game_restart.start',side_effect=restart), \
              patch('skyrim_autotest.bootstrap.prepare_startup_screen') as startup, \
-             patch('skyrim_autotest.runner.request',side_effect=[{'headSeq':0,'events':[]},
+             patch('skyrim_autotest.transport.request',side_effect=[{'headSeq':0,'events':[]},
                  {'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
              patch('skyrim_autotest.bootstrap.wait_gameplay_ready',return_value=({'playerLoaded':True,'cell':{'editorId':'QASmoke'}},{})) as ready, \
              patch('skyrim_autotest.platform.initialize_controllers'):
@@ -277,7 +277,7 @@ class OwnedSaveTests(unittest.TestCase):
              patch('skyrim_autotest.startup_ui.listener_baseline', return_value=({}, 5)) as baseline, \
              patch('skyrim_autotest.load_modal.prepare') as gmst, \
              patch('skyrim_autotest.bootstrap.prepare_startup_screen') as startup, \
-             patch('skyrim_autotest.runner.request', side_effect=[{'headSeq': 5, 'events': native_startup},
+             patch('skyrim_autotest.transport.request', side_effect=[{'headSeq': 5, 'events': native_startup},
                  {'headSeq': 7, 'events': lifecycle}, {'headSeq': 7, 'events': []}]), \
              patch('skyrim_autotest.bootstrap.wait_gameplay_ready', return_value=({'playerLoaded': True}, {})), \
              patch('skyrim_autotest.platform.initialize_controllers'):
@@ -304,9 +304,9 @@ class OwnedSaveTests(unittest.TestCase):
                 owned_saves._verify_restart_save_mapping(self.b, Path(state['ownedSaveDirectory']), marker)
         invoke.assert_called_once_with('game', {'action': 'list', 'filter': marker, 'limit': 2, 'detail': True})
     def test_lifecycle_gap_and_leading_head_are_not_skipped(self):
-        with patch('skyrim_autotest.runner.request',return_value={'headSeq':2,'events':[event(2,'saveGame')]}):
+        with patch('skyrim_autotest.transport.request',return_value={'headSeq':2,'events':[event(2,'saveGame')]}):
             with self.assertRaisesRegex(ValueError,'gap'):owned_saves.Events(self.b,0).read()
-        with patch('skyrim_autotest.runner.request',side_effect=[{'headSeq':1,'events':[]},{'headSeq':1,'events':[event(1,'saveGame')]}]):
+        with patch('skyrim_autotest.transport.request',side_effect=[{'headSeq':1,'events':[]},{'headSeq':1,'events':[event(1,'saveGame')]}]):
             self.assertEqual(len(owned_saves.Events(self.b,0).read()),1)
     def test_flat_names_and_valid_pair_headers_required(self):
         directory=Path(self.b.s.state['ownedSaveDirectory'])
@@ -544,7 +544,7 @@ class OwnedSaveTests(unittest.TestCase):
         self.complete()
         native = [event(1, 'preLoadGame'), event(2, 'postLoadGame')]
         replies = [{'headSeq': 2, 'events': native}, {'headSeq': 2, 'events': []}]
-        with (patch('skyrim_autotest.runner.request', side_effect=replies),
+        with (patch('skyrim_autotest.transport.request', side_effect=replies),
               patch('skyrim_autotest.bootstrap.wait_gameplay_ready')):
             result = owned_saves.perform(self.b, self.request('load_game'))
         self.assertTrue(result['lifecycle']['worldReady'])

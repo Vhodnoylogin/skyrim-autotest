@@ -6,8 +6,8 @@ def operations():
         'state.read': ['world.ready'],
         'player.read': ['player.health.points', 'actor.reference', 'actor.base', 'actor.sex',
                         'actor.race', 'actor.loaded3D', 'actor.weight'],
-        'world.read': ['gameFrames.advanced', 'gameFrames.delta', 'catalog.presetNames','catalog.sex','catalog.emptyAvailabilityUnknown',
-                       'preset.name','preset.status','preset.statusName','preset.lastError','save.completed', 'save.ownedByAttempt', 'save.essSha256', 'save.skseSha256',
+        'world.read': ['gameFrames.advanced', 'gameFrames.delta',
+                       'save.completed', 'save.ownedByAttempt', 'save.essSha256', 'save.skseSha256',
                        'lifecycle.worldReady', 'lifecycle.pidChanged', 'lifecycle.generationChanged',
                        'lifecycle.oldReferenceTagsInvalidated', 'alchemy.effects.0.runtimeId', 'alchemy.runtimeId', 'alchemy.poison', 'alchemy.hostile', 'alchemy.food',
                        'alchemy.effectCount', 'alchemy.effects', 'alchemy.hasDetrimentalEffect',
@@ -18,19 +18,13 @@ def operations():
                        'hand.quantity.items', 'hand.item.plugin', 'hand.item.localId', 'hand.matchesRequestedReference',
                        'hand.item.runtimeCreated','hand.item.runtimeId','hand.item.sourceFilePolicy','hand.matchesRequestedItem',
                        'hand.continuousHold.seconds', 'inventory.entries', 'inventory.quantity.items',
-                       'body_slot.allowSmall', 'body_slot.displayed', 'body_slot.position.x.gameUnits',
-                       'body_slot.suspended','subject.settings.language','subject.settings.logLevel','subject.settings.mayEnableSlots',
-                       'subject.settings.inputHandedness','subject.settings.pouches','subject.runtime.assignmentCount',
-                       'body_slot.position.y.gameUnits', 'body_slot.position.z.gameUnits',
                        'reference.existsInLoadedWorld', 'reference.id', 'reference.quantity.items',
                        'reference.item.plugin', 'reference.item.localId', 'actor.reference', 'actor.base',
                        'reference.item.runtimeCreated','reference.item.runtimeId','reference.item.sourceFilePolicy',
                        'actor.sex', 'actor.race', 'actor.loaded3D', 'actor.weight',
-                       'actor.movementEnabled','actor.aiEnabled','actor.collisionsEnabled','actor.aggression','morph.configuration.values',
-                       'actorBase.sex', 'actorBase.race', 'morph.value', 'speech.broker.available',
-                       'speech.broker.interfaceVersion', 'speech.broker.adapters', 'speech.broker.asrSource',
-                       'speech.subscribers.namespaces', 'speech.vocabulary.phrase', 'speech.events.roundtripCompleted',
-                       'speech.recognition.doorTextCount', 'speech.auction.doorGreedyAwardCount', 'speech.utterances.records'],
+                       'actor.movementEnabled','actor.aiEnabled','actor.collisionsEnabled','actor.aggression',
+                       'actorBase.sex', 'actorBase.race', 'morph.value',
+                         ],
         'controller.perform': ['inputIssued','gripExchange.singlePublication'], 'object.perform': ['action.admitted','action.completed',
             'fixture.status', 'fixture.creationId', 'actor.reference', 'actor.base', 'actor.race', 'actor.loaded3D',
             'preparation.completed', 'actor.displayName', 'fixture.registryIdentityMatch', 'fixture.dontMove',
@@ -93,35 +87,13 @@ def operations():
     fields['object.perform'].extend(['save.completed', 'lifecycle.worldReady', *persistence])
     fields['world.read'].extend([*persistence, 'actor.sameRunCreationWitnessCount',
                                  'actor.persistentSaveWitnessAvailable'])
+    from .legacy_adapters import selectors
+    for adapter in dict.fromkeys(selectors().values()):
+        fields['world.read'].extend(getattr(adapter, 'WORLD_FIELDS', ()))
     result = {}
     for op, names in fields.items():
         args = {'operation': op}
         if op in ('world.read', 'controller.perform', 'object.perform', 'input.perform', 'menu.read'):
             args['request'] = {'$parameter': 'request'}
         result[op] = {'tool': 'platform', 'args': args, 'fields': {name: name for name in names}}
-    return result
-
-
-def matrix_operations():
-    """Explicit candidate fields; never selects/replaces a qualified platform.
-
-    Complete vector objects remain available as raw measurements; native parity
-    and source/trait availability must be asserted separately by the subject.
-    """
-    result = operations()
-    fields = ('matrix.sources', 'matrix.targets', 'matrix.traits', 'matrix.nativePrediction',
-              'matrix.selectedFamily', 'matrix.selectedFamily.available', 'matrix.selectedFamily.value',
-              'matrix.requestedFamily', 'matrix.availability', 'matrix.publicTargetCount',
-              'matrix.nativeParityAvailable', 'matrix.selectedFamily.matchesRequested',
-              'matrix.ownKeyPresentCount', 'matrix.zeroExpectedOwnKeyPresentCount', 'matrix.inputTraits',
-              'matrix.mismatchCount', 'matrix.sourcePreserved', 'matrix.traitsPreserved',
-              'matrix.weightPreserved', 'matrix.ordinarySourceMapAvailable', 'matrix.ordinarySourceMapEmpty',
-              'matrix.counterfactual', 'actor.weightRaw', 'actor.weightNormalized')
-    result['world.read']['fields'].update({field: field for field in fields})
-    result['world.read']['fields'].update({field: field for field in (
-        'fixture.visualFrozen', 'fixture.dontMove', 'actor.referenceCollisionsEnabled', 'inspectionFreeze')})
-    result['object.perform']['fields'].update({field: field for field in (
-        'fixture.visualFrozen', 'fixture.dontMove', 'actor.aiEnabled', 'actor.collisionsEnabled',
-        'actor.referenceCollisionsEnabled', 'inspectionFreeze', 'freezeEvidence', 'preparation.completed',
-        'request.admitted', 'request.completed')})
     return result

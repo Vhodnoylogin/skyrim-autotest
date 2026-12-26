@@ -6,8 +6,8 @@ from pathlib import Path
 from .storage import sha
 from .editions import target
 from .qualification_run import canonical_scenario, standard_se_scenario
-from .restart_budget import digest
-from .scenarios import json_equal
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import json_equal
 
 
 def profile_input_sha256(proof):

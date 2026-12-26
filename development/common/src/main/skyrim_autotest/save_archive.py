@@ -13,8 +13,9 @@ from .qualification_steps import (
     IncompleteStepReceipt, journal_rows, _read_json, read_step_receipt,
 )
 from .readiness_state import OFFICIAL_MENU_CONTRACT
-from .scenarios import json_equal, validate
-from .vr_save_mapping import MODE as VR_NONCE_MODE
+from .semantic_companion import json_equal
+from .scenarios import validate
+from .save_mapping import VR_NONCE_MODE
 
 
 _WORLDS = {

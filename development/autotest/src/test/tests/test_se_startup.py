@@ -33,7 +33,7 @@ class SEStartupTests(unittest.TestCase):
             if late: clock[0] = 2.0
             return result
         def sleep(seconds): clock[0] += seconds
-        with patch.object(runner, 'request', side_effect=request), \
+        with patch.object(runner.transport, 'request', side_effect=request), \
              patch.object(runner.native, 'alive', return_value=True), \
              patch.object(se_startup.time, 'monotonic', side_effect=lambda: clock[0]), \
              patch.object(se_startup.time, 'sleep', side_effect=sleep):

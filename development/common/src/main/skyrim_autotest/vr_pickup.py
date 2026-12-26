@@ -27,7 +27,7 @@ def _reference(row, requested, generation):
 
 
 def read_sample(backend, reference, base, previous=None):
-    from .fixture_actors import owned_world
+    from .platform_client import owned_world
 
     world = owned_world(backend)
     raw = backend.call('inspect', {'kind': 'world_observer', 'refs': ['0x00000014', reference]})

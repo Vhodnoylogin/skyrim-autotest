@@ -6,7 +6,7 @@ Only the frozen operator configuration supplies that trust and the actor scope.
 import re
 
 from .actor_domain import form
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 _NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,95}')

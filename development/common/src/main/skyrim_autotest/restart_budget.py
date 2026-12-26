@@ -1,12 +1,6 @@
 """Restart slots derived from the frozen scenario, never permission or a retry loop."""
-import hashlib
-import json
 import re
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
-        separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
+from .semantic_companion import canonical_hash as digest
 
 
 def step_identity(section, index, step):

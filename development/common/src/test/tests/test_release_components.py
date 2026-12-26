@@ -11,7 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import test_release_bundle as canonical
 from skyrim_autotest import executor_sources
-from skyrim_autotest.restart_budget import digest
+from skyrim_autotest.semantic_companion import canonical_hash as digest
 from tools import release_components
 from tools.release_bundle import verify_bundle
 
@@ -30,14 +30,20 @@ def _sha(raw):
 class NativeRecipeTests(unittest.TestCase):
     @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
     def test_nexus_installed_guides_are_navigable_offline(self):
-        from tools.build.build_nexus import GUIDES, PREFIX, RUNTIME, package
+        from tools.build.build_nexus import GUIDES, PREFIX, RUNTIME, package, runtime
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             for name in RUNTIME:
                 path = root/name
                 path.parent.mkdir(exist_ok=True)
                 path.write_bytes((DEV/name).read_bytes() if name in GUIDES else b'')
+            for name in runtime('se') | {'skyrim_autotest/AI_AGENTS.md'}:
+                path = root / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes((MAIN / name).read_bytes())
+            (root / 'skyrim_autotest/debug.py').write_bytes(b'private test')
             with ZipFile(package(root, 'se', {}, root)) as archive:
+                self.assertNotIn(PREFIX + 'skyrim_autotest/debug.py', archive.namelist())
                 for name in GUIDES.values():
                     guide = archive.read(PREFIX+name).decode('utf-8')
                     for target in re.findall(r'\]\(([^)]+)\)', guide):
@@ -45,28 +51,22 @@ class NativeRecipeTests(unittest.TestCase):
                             self.assertIn(PREFIX+target.split('#')[0], archive.namelist(), name)
 
     @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
-    def test_nexus_omits_only_modules_outside_the_active_import_graph(self):
-        import ast
-        from tools.build.build_nexus import NEXUS_EXCLUDED
-        from skyrim_autotest.cli import _DIRECT, _SEMI_TEST_COMMANDS
-
-        omitted = {Path(path).stem for path in NEXUS_EXCLUDED}
-        self.assertTrue(all((MAIN / name).is_file() for name in NEXUS_EXCLUDED))
-        self.assertFalse(omitted.intersection(mod for key, mod in _DIRECT.items() if key not in _SEMI_TEST_COMMANDS))
-        for path in (MAIN / 'skyrim_autotest').glob('*.py'):
-            if path.stem in omitted:
-                continue
-            for node in ast.walk(ast.parse(path.read_bytes())):
-                if isinstance(node, ast.ImportFrom) and node.level == 1:
-                    targets = {node.module} if node.module else {a.name for a in node.names}
-                    if path.stem == 'cli':
-                        targets.discard('owner_speech')  # Behind component_selection.require('semi-test').
-                    self.assertFalse(omitted & targets, (path.name, node.lineno, targets & omitted))
-                elif isinstance(node, (ast.Import, ast.ImportFrom)):
-                    names = ([node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names])
-                    for name in names:
-                        if name and name.startswith('skyrim_autotest.'):
-                            self.assertNotIn(name.split('.')[1], omitted, path.name)
+    def test_nexus_roles_are_exhaustive_disjoint_and_exclude_unassigned_code(self):
+        from tools.build.build_nexus import runtime
+        inventory = release_components.runtime_files('common', 'se', 'vr', 'developer', 'semi-test')
+        actual = {'skyrim_autotest/' + name for name in executor_sources.read(MAIN / 'skyrim_autotest')}
+        self.assertEqual(inventory, actual)
+        for role in ('se', 'vr'):
+            names = runtime(role)
+            self.assertNotIn('skyrim_autotest/voice_inbox.py', names)
+            self.assertNotIn('skyrim_autotest/platform_mapping.py', names)
+            self.assertIn('skyrim_autotest/runner.py', names)
+            self.assertEqual('skyrim_autotest/vr_controller.py' in names, role == 'vr')
+            self.assertEqual('skyrim_autotest/driver_sources.json' in names, role == 'vr')
+            self.assertEqual('skyrim_autotest/se_gameplay.py' in names, role == 'se')
+        self.assertEqual(runtime('se') & runtime('vr'), release_components.runtime_files('common'))
+        with self.assertRaisesRegex(ValueError, 'Unassigned'):
+            release_components._role('skyrim_autotest/unreviewed.py')
 
     def test_portable_observer_recipe_supplies_all_target_sources(self):
         root = DEV
@@ -144,7 +144,7 @@ class ReleaseComponentsTests(unittest.TestCase):
                     self.assertEqual(member in record['files'], role == other)
         self.assertEqual(projected, {name: _sha(raw) for name, raw in self.source_files.items()})
 
-    def test_installs_only_selected_role_and_retains_the_exact_executor(self):
+    def test_installs_only_selected_role_and_pins_the_delivered_executor(self):
         for role in ('vr', 'semi-test'):
             (self.components / self.roles[role]['artifact']['name']).unlink()
         target = self.workspace / 'selected se'
@@ -161,10 +161,52 @@ class ReleaseComponentsTests(unittest.TestCase):
             'componentManifestSha256': self.component_pin,
         })
         installed = executor_sources.catalogue(executor_sources.read(target / 'skyrim_autotest'))
-        self.assertEqual(digest(installed), self.release['executorSourceSha256'])
+        self.assertEqual(digest(installed), receipt['runtimeSourceSha256'])
+        self.assertNotEqual(receipt['runtimeSourceSha256'], self.release['executorSourceSha256'])
+        self.assertIn('se_gameplay.py', installed)
+        self.assertNotIn('vr_controller.py', installed)
+        self.assertNotIn('voice_listener.py', installed)
         member = ROLE_FILES['se']
         self.assertEqual((target / member).read_bytes(), self.source_files[member])
         self.assertFalse(any((target / ROLE_FILES[role]).exists() for role in ('vr', 'semi-test')))
+
+    def test_one_edition_imports_without_unselected_sources_or_the_checkout(self):
+        import subprocess
+        import sys
+        script = """
+import importlib, pathlib, sys
+root, edition = pathlib.Path(sys.argv[1]), sys.argv[2]
+sys.path.insert(0, str(root))
+from skyrim_autotest import component_selection, platform, provider_plan, editions, test_extension, command_bus_mcp
+if component_selection.selected() != (edition,):
+    raise AssertionError('wrong edition')
+for module in (root / 'skyrim_autotest').glob('*.py'):
+    if module.stem != '__main__':
+        imported = importlib.import_module('skyrim_autotest.' + module.stem)
+        if pathlib.Path(imported.__file__).resolve() != module.resolve():
+            raise AssertionError('import outside the selected components')
+configuration = {'game_edition': edition}
+plan = {'cell': 'QASmoke', 'steps': [{'tool': 'platform', 'args': {'operation': 'state.read'}}]}
+platform.validate(plan['steps'][0]['args'])
+editions.validate_scenario(configuration, plan, *editions.input_route(configuration))
+provider_plan.validate(configuration, plan, {})
+test_extension.prepare(configuration, plan)
+command_bus_mcp._property('action')
+inactive = ({'operation': 'controller.perform', 'request': {'action': 'release_all'}}
+            if edition == 'se' else {'operation': 'world.read', 'request': {'domain': 'se-gameplay', 'observation': 'snapshot'}})
+try:
+    platform.validate(inactive)
+except ValueError:
+    pass
+else:
+    raise AssertionError('foreign edition admitted')
+"""
+        for edition in ('se', 'vr'):
+            target = self.workspace / ('only-' + edition)
+            release_components.install(self.components, self.component_pin, target, (edition,))
+            result = subprocess.run([sys.executable, '-I', '-B', '-c', script, str(target), edition],
+                                    capture_output=True, timeout=45)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
     def test_installs_semi_test_with_one_edition_and_without_the_other_archive(self):
         (self.components / self.roles['se']['artifact']['name']).unlink()

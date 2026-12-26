@@ -2,7 +2,7 @@
 
 import re
 
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 _RESOURCE = 'Interface/InventoryMenu.swf'

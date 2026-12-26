@@ -90,7 +90,8 @@ def _validated(check, *args, label='', errors=(ValueError,)):
 def configure(value, base=None, *, discover_installed=False):
     if type(value) is not dict or type(value.get("schemaVersion")) is not int or value["schemaVersion"] != SCHEMA:
         raise ConfigurationError("Configuration needs schemaVersion 1")
-    from .component_selection import require
+    from .component_selection import require as require_component
+    from . import legacy_adapters
     from .editions import target
     try:
         selected = target(value)
@@ -98,7 +99,7 @@ def configure(value, base=None, *, discover_installed=False):
         hold = value.get('interactive_session')
         if isinstance(hold, dict) and ('agentInput' in hold or 'ownerScene' in hold):
             required_components.append('semi-test')
-        require(*required_components)
+        require_component(*required_components)
     except (ValueError, TypeError) as error:
         raise ConfigurationError(str(error)) from error
     required = REQUIRED - ({'openvr_paths'} if selected['edition'] == 'se' else set())
@@ -113,43 +114,43 @@ def configure(value, base=None, *, discover_installed=False):
     result = dict(value)
     result['game_edition'] = selected['edition']
     if 'vr_hardware' in result:
-        from .vr_hardware import policy
         if selected['edition'] != 'vr' or not result.get('vr_process_custody'):
             raise ConfigurationError('Installed hardware routing requires VR with exact SteamVR custody')
         if result.get('allow_steam_client_restart'):
             raise ConfigurationError('Installed hardware routing cannot use the staged-driver Steam restart')
+        from .vr_hardware import policy
         result['vr_hardware'] = _validated(policy, result['vr_hardware'])
     if 'vr_hardware_pickup' in result:
-        from .vr_hardware_pickup import policy
         if 'vr_hardware' not in result:
             raise ConfigurationError('Physical VR pickup requires the installed hardware SteamVR route')
+        from .vr_hardware_pickup import policy
         result['vr_hardware_pickup'] = _validated(policy, result['vr_hardware_pickup'])
     if 'inventory_movie' in result:
-        from .inventory_movie import policy as inventory_movie_policy
         if selected['edition'] != 'se':
             raise ConfigurationError('Inventory movie identity requires the SE target')
+        from .inventory_movie import policy as inventory_movie_policy
         result['inventory_movie'] = _validated(inventory_movie_policy, result['inventory_movie'])
     if 'vr_process_custody' in result:
-        from .vr_process_custody import Refused, configuration as custody_configuration
         if selected['edition'] != 'vr':
             raise ConfigurationError('SteamVR process custody requires the VR target')
+        from .vr_process_custody import Refused, configuration as custody_configuration
         result['vr_process_custody'] = _validated(custody_configuration, result['vr_process_custody'], errors=(Refused, OSError, ValueError))
     if 'engine_hit_witness' in result:
-        from .engine_hit_witness import policy as hit_policy
         if selected['edition'] != 'se':
             raise ConfigurationError('Engine hit witness configuration is an SE candidate')
+        from .engine_hit_witness import policy as hit_policy
         result['engine_hit_witness'] = _validated(hit_policy, result['engine_hit_witness'])
     motion_pins = {}
     if 'se_motion' in result:
-        from .se_motion import staged_pins
         if selected['edition'] != 'se':
             raise ConfigurationError('SE movement hold configuration requires the SE target')
+        from .se_motion import staged_pins
         motion_pins = _validated(staged_pins, result['se_motion'])
     look_pins = {}
     if 'se_look' in result:
-        from .se_look import staged_pins as look_staged_pins
         if selected['edition'] != 'se':
             raise ConfigurationError('Native SE gameplay aim requires the SE target')
+        from .se_look import staged_pins as look_staged_pins
         look_pins = _validated(look_staged_pins, result['se_look'])
         host = look_pins['devbench.dll']
         if (motion_pins and motion_pins['devbench.dll'] != host
@@ -218,6 +219,8 @@ def configure(value, base=None, *, discover_installed=False):
             selected['edition'] != 'vr' or result['vr_shutdown'] not in ('console-qqq-grace-v1', 'main-menu-v1')):
         raise ConfigurationError('vr_shutdown requires VR console-qqq-grace-v1 or main-menu-v1')
     if 'vr_virtual_calibration' in result:
+        if selected['edition'] != 'vr':
+            raise ConfigurationError('Virtual calibration requires the VR target')
         from . import virtual_calibration
         try:
             virtual_calibration.read(result)
@@ -245,6 +248,8 @@ def configure(value, base=None, *, discover_installed=False):
         if not result.get('root_builder_data') or selected['edition'] != 'vr' or result.get('reuse_test_profile'):
             raise ConfigurationError('Explicit Root Builder requires VR, root_builder_data and a cold-owned MO2 profile')
     if 'root_builder_passive' in result:
+        if selected['edition'] != 'se':
+            raise ConfigurationError('Passive Root Builder requires the SE target')
         from .root_builder_passive import configuration as passive_configuration
         result['root_builder_passive'] = _validated(passive_configuration, result['root_builder_passive'], label='Invalid passive Root Builder policy: ', errors=_POLICY_ERRORS)
         if selected['edition'] != 'se' or result.get('root_builder') or result.get('root_builder_data') or result.get('reuse_test_profile'):
@@ -252,7 +257,7 @@ def configure(value, base=None, *, discover_installed=False):
     if 'native14_live' in result:
         if selected['edition'] != 'vr':
             raise ConfigurationError('Native14 observations require the VR target')
-        from .native14_live import configuration
+        configuration = legacy_adapters.require('native14_live').configuration
         result['native14_live'] = _validated(configuration, result['native14_live'], label='Invalid native14 observation policy: ', errors=_POLICY_ERRORS)
     if selected['edition'] == 'se' and (result.get('root_builder_data') or result.get('reuse_test_profile')):
         raise ConfigurationError('SE Root Builder and borrowed/reusable MO2 profiles need separate qualification; keep them disabled')
@@ -312,9 +317,9 @@ def configure(value, base=None, *, discover_installed=False):
         raise ConfigurationError('allow_owned_save_load must be boolean')
     vr_save_pins = {}
     if 'vr_save_mapping' in result:
-        from .vr_save_mapping import staged_pins
         if selected['edition'] != 'vr' or result.get('allow_owned_save_load') is not True:
             raise ConfigurationError('vr_save_mapping requires VR and allow_owned_save_load:true')
+        from .vr_save_mapping import staged_pins
         vr_save_pins = _validated(staged_pins, result['vr_save_mapping'])
     if 'reuse_test_profile' in result and type(result['reuse_test_profile']) is not bool:
         raise ConfigurationError('reuse_test_profile must be boolean')
@@ -348,42 +353,10 @@ def configure(value, base=None, *, discover_installed=False):
         raise ConfigurationError('collected_files must be explicit snapshotted extra_files')
     if len(result['collected_files']) != len({p.casefold() for p in result['collected_files']}):
         raise ConfigurationError('Duplicate collected_files')
-    bindings=result.get('subject_state_bindings',{})
-    if not isinstance(bindings,dict) or len(bindings)>16:raise ConfigurationError('Bounded subject state bindings object required')
-    normalized_bindings={}
-    write_fields={'settingsDestination','bodySlotsDestination','bodySlotsSource','handednessProfileIni'}
-    destinations=set()
-    for subject,binding in bindings.items():
-        if not isinstance(subject,str) or not 1<=len(subject)<=96 or any(ord(c)<32 for c in subject):raise ConfigurationError('Stable subject binding name required')
-        if (not isinstance(binding,dict) or 'inspectKind' not in binding or set(binding)-{'inspectKind'}-write_fields or
-                not isinstance(binding['inspectKind'],str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,96}',binding['inspectKind'])):
-            raise ConfigurationError('Subject binding requires exact inspect extension key')
-        normalized_bindings[subject]=binding=dict(binding)
-        if set(binding)&write_fields:
-            if (not write_fields<=set(binding) or not isinstance(binding['handednessProfileIni'],str) or
-                    binding['handednessProfileIni'].lower() not in ('skyrimprefs.ini','skyrimvr.ini')):
-                raise ConfigurationError('Complete owned subject fixture write binding required')
-            for key,suffix in (('settingsDestination','.json'),('bodySlotsDestination','.ini')):
-                relative=binding[key]
-                if (not isinstance(relative,str) or PureWindowsPath(relative).is_absolute() or PureWindowsPath(relative).drive or
-                        not relative.lower().startswith('skse/plugins/') or not relative.lower().endswith(suffix) or
-                        any(part in ('','.','..') for part in relative.replace('\\','/').split('/'))):
-                    raise ConfigurationError('Fixture destination must be a safe explicit overwrite SKSE/Plugins path')
-                target=Path(result['overwrite'])/relative
-                if str(target).casefold() in destinations:raise ConfigurationError('Conflicting fixture write destinations')
-                destinations.add(str(target).casefold())
-                for path in (target,target.with_name(target.name+'.autotest-fixture.tmp')):
-                    resolved=str(path.resolve())
-                    if resolved.casefold() not in {x.casefold() for x in result['extra_files']}:result['extra_files'].append(resolved)
-            source=binding['bodySlotsSource']
-            if (not isinstance(source,dict) or set(source)!={'path','sha256'} or not isinstance(source['path'],str) or
-                    not isinstance(source['sha256'],str) or not re.fullmatch(r'[0-9a-f]{64}',source['sha256'])):
-                raise ConfigurationError('Pinned immutable external body-slot baseline required')
-            path=(base/Path(source['path'])).resolve()
-            if any(path.is_relative_to(Path(result[key])) for key in ('mods','profiles','overwrite','game')):
-                raise ConfigurationError('Body-slot baseline must be an immutable external copy')
-            binding['bodySlotsSource']={**source,'path':str(path)}
-    result['subject_state_bindings']=normalized_bindings
+    if result.get('subject_state_bindings', {}) != {}:
+        legacy_adapters.require('subject_state').configure(result, base)
+    else:
+        result['subject_state_bindings'] = {}
     normalized = []
     for index, plugin in enumerate(plugins):
         destination = plugin['destination']

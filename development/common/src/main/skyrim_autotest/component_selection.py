@@ -7,6 +7,9 @@ import stat
 
 FILENAME = 'component-selection.json'
 EDITIONS = ('se', 'vr')
+# Developer builds contain both implementations. Public packages ship only the selected one.
+HAS_SE = Path(__file__).with_name('se_gameplay.py').is_file()
+HAS_VR = Path(__file__).with_name('vr_controller.py').is_file()
 MODES = ('script', 'agent')
 OPTIONAL = (*EDITIONS, 'semi-test')
 SCHEMA = 'skyrim-autotest-component-selection/1'
@@ -41,6 +44,9 @@ def selected():
 
 def require(*required):
     components = selected()
+    for edition, present in (('se', HAS_SE), ('vr', HAS_VR)):
+        if edition in required and not present:
+            raise ValueError('Missing installed Skyrim Autotest component: ' + edition)
     if components is not None:
         missing = sorted(set(required) - set(components))
         if missing:
@@ -49,7 +55,7 @@ def require(*required):
 
 def default_edition():
     components = selected()
-    return 'se' if components is not None and 'vr' not in components else 'vr'
+    return 'se' if not HAS_VR or components is not None and 'vr' not in components else 'vr'
 
 
 def deferred_assist(*, help_only=False):

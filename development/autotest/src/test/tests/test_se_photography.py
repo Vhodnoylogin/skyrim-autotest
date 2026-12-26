@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from skyrim_autotest import inspect_extension, se_photography, photography, editions
 from skyrim_autotest.platform import Backend
+from skyrim_autotest.platform_client import PlatformClient
 from skyrim_autotest.restart_budget import digest
 
 
@@ -52,9 +53,9 @@ class SEPhotographyTests(unittest.TestCase):
         self.sequence = 0
         self.stale_nonce = None
         self.deadline = time.monotonic() + 15
-        self.guard = patch.object(Backend, 'guard_world', return_value=[]).start()
+        self.guard = patch.object(PlatformClient, 'guard_world', return_value=[]).start()
         self.pin = patch.object(inspect_extension, '_module', side_effect=lambda b, game, pin: dict(pin)).start()
-        self.discover = patch('skyrim_autotest.runner.request', return_value={'tools': [
+        self.discover = patch('skyrim_autotest.transport.request', return_value={'tools': [
             {'name': 'capture', 'inputSchema': {'properties': {'requireProviderEvent': {'type': 'boolean'}}}}]}).start()
         self.addCleanup(patch.stopall)
 

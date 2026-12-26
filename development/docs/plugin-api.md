@@ -16,9 +16,8 @@ when a run succeeds. The Launch Queue installer remains separate. Keep
 installation choices, physics semantics, model-specific fixtures and assertions
 with their consuming mods. Enable only the observers a test needs. SKSE loads
 enabled DLLs on startup, even when the scenario requests no snapshots.
-Use the full developer kit for legacy CLAW preset, morph and matrix adapters.
-They are omitted from the SE/VR core archives. The offline MorphBench tool
-is a checkout-only handoff. MO2 Bridge is a host
+See [private test adapters](source-tree.md#private-test-adapters) for the separate
+CLAW, VRIK, Body Slots, Speech Broker and MorphBench sources. MO2 Bridge is a host
 dependency. Keep its management routes outside the SKSE observer API.
 
 We counted each operation at most once per restored, passing run, including
@@ -56,7 +55,7 @@ evidence contract. The run counts above predate both implementations.
 | Run existing Autotest tools | Supply a scenario. No new plugin is required. |
 | Call your mod's Papyrus commands or request a disposable actor | Declare `native-binding` or `fixture-npc` in the [test extension ABI](test-extension-abi.md). The operator approves exact native bindings and effects. |
 | Read extra native state | Build a separate observer with this SDK. Choose `actor` for one loaded actor or `world` for a global sample. |
-| Analyze files after a run | Run a separate offline tool such as the Morphbench companion under `integrations/morphbench/src/main`. |
+| Analyze files after a run | Run a separate offline tool such as the Morphbench companion in MorphBench under `development/src/test/game/plugins/semantic-companion`. |
 
 Discovery reads JSON only under SKSE/AutotestPlugins in enabled profile
 mods at connection or in explicitly required mods at config load. There is

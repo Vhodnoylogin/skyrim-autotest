@@ -48,11 +48,10 @@ def routed_action_kind(action):
             return 'capture-original-png'
     if (action['tool'] == 'platform' and set(args) == {'operation', 'request'}
             and args['operation'] == 'input.perform' and type(args['request']) is dict):
-        from . import se_motion, vr_motion
-        from .se_gameplay import validate
-
+        from .component_selection import HAS_SE, HAS_VR
         request = args['request']
-        if request.get('domain') == vr_motion.DOMAIN:
+        if HAS_VR and request.get('domain') == 'vr-gameplay':
+            from . import vr_motion
             try:
                 vr_motion.validate_request(request)
             except ValueError as error:
@@ -60,8 +59,11 @@ def routed_action_kind(action):
             if request['durationSeconds'] + vr_motion.STEP_OVERHEAD <= timeout <= vr_motion.MAX_TIMEOUT:
                 return 'vr-move-hold'
             raise BusError('Routed VR movement timeout must reserve 16 seconds beyond sampling and be at most 32 seconds')
-        if (request.get('domain') == se_motion.DOMAIN and request.get('action') == se_motion.ACTION
-                and 'actionId' not in request):
+        if HAS_SE and request.get('domain') == 'se-gameplay' and 'actionId' not in request:
+            from . import se_motion
+            from .se_gameplay import validate
+            if request.get('action') != se_motion.ACTION:
+                raise BusError('Only movement holds can be routed as SE input')
             try:
                 validate('input.perform', dict(request, actionId='routed-validation'))
             except (TypeError, ValueError) as error:
@@ -270,6 +272,141 @@ def read_interactive_route(database, channel, input_session, action_session, age
         return expires, {'inspect-scene', *(entry['action_kind'] for entry in permissions)}
 
 
+class _Delivery:
+    """Claim transitions shared by addressed commands and consumer-owned output."""
+
+    def __init__(self, bus, *, outbound):
+        self.bus = bus
+        self.outbound = outbound
+        self.table, self.kind = ("outbox", "outbox") if outbound else ("commands", "command")
+        self.key, self.view = ("item", bus._outgoing) if outbound else ("command", bus._command)
+        self.id_key = self.kind + "Id"
+
+    def row(self, con, session, key):
+        row = con.execute(f"SELECT * FROM {self.table} WHERE id=? AND session_id=?", (key, session)).fetchone()
+        if row is None:
+            label = "Outbox item" if self.outbound else "Command"
+            raise BusError(f"{label} does not exist in this session", "not_found", 404)
+        return row
+
+    def mark_expired(self, con, session, key, reason="claim_expired; delivery must be reconciled explicitly"):
+        con.execute(f"UPDATE {self.table} SET state='uncertain' WHERE id=?", (key,))
+        self.bus._event(con, session, self.kind + ".uncertain",
+                        {"id": key, "reason": reason})
+
+    def expire(self, con, session, channel=None):
+        where = "session_id=? AND state IN ('claimed','delivered') AND claim_until<=?"
+        args = [session, self.bus.clock()]
+        if channel is not None:
+            where += " AND channel=?"
+            args.append(channel)
+        for row in con.execute(f"SELECT id FROM {self.table} WHERE {where}", args).fetchall():
+            self.mark_expired(con, session, row["id"])
+
+    def claimed(self, con, session, key, claim, owner):
+        self.bus._session(con, session, None if self.outbound else owner)
+        _identifier(key, self.id_key)
+        _identifier(claim, "claimId")
+        if self.outbound:
+            _identifier(owner, "consumerId")
+        row = self.row(con, session, key)
+        matches = row["consumer_id"] == owner if self.outbound else row["binding"] == _json(binding_value(owner))
+        if row["claim_id"] != claim or not matches:
+            raise _conflict(self.kind.capitalize() + " claim does not match")
+        if row["state"] in ("claimed", "delivered") and row["claim_until"] <= self.bus.clock():
+            self.mark_expired(con, session, key)
+            # _transaction commits this transition even though the operation is refused.
+            raise _ExpiredClaim(f"Expired {self.kind} claim is uncertain and requires reconciliation", "conflict", 409)
+        return row
+
+    def _record(self, con, session, key, owner, state, **extra):
+        fields = {self.id_key: key, **extra}
+        if self.outbound:
+            fields["consumerId"] = owner
+        self.bus._event(con, session, self.kind + "." + state, fields)
+        return {self.key: self.view(self.row(con, session, key)), "duplicate": False}
+
+    def delivered(self, session, key, claim, owner):
+        with self.bus._transaction() as con:
+            row = self.claimed(con, session, key, claim, owner)
+            if row["state"] == "delivered":
+                return {self.key: self.view(row), "duplicate": True}
+            if row["state"] != "claimed":
+                raise _conflict("Only a currently claimed item can be marked delivered")
+            con.execute(f"UPDATE {self.table} SET state='delivered' WHERE id=?", (key,))
+            return self._record(con, session, key, owner, "delivered")
+
+    def renew(self, session, key, claim, owner):
+        with self.bus._transaction() as con:
+            row = self.claimed(con, session, key, claim, owner)
+            if row["state"] not in ("claimed", "delivered"):
+                raise _conflict("Only an active claim can be renewed")
+            now = self.bus.clock()
+            if row["claim_until"] <= now:
+                self.mark_expired(con, session, key)
+                raise _ExpiredClaim("Expired claim is uncertain and requires explicit reconciliation", "conflict", 409)
+            until = now + self.bus.claim_timeout
+            con.execute(f"UPDATE {self.table} SET claim_until=? WHERE id=?", (until, key))
+            return {self.id_key: key, "claimUntil": until}
+
+    def complete(self, session, key, claim, owner, result, observed_channel=None):
+        value = _json({} if result is None else result)
+        with self.bus._transaction() as con:
+            row = self.claimed(con, session, key, claim, owner)
+            if row["state"] == "completed":
+                if row["result"] != value:
+                    raise _conflict("Completion was already recorded with another result")
+                return {self.key: self.view(row), "duplicate": True}
+            if row["state"] != "delivered":
+                raise _conflict("Record delivery before completion; reconcile uncertain delivery explicitly")
+            result = json.loads(value)
+            if self.outbound:
+                if row['source_event_id'].startswith('action-reply.') and _action_reply_receipt(row, result) is None:
+                    raise BusError('Linked reply completion needs the exact output provider receipt and original binding')
+            elif observed_channel is not None:
+                self.bus._routed_source(con, row, observed_channel)
+                con.execute('UPDATE interactive_links SET observed=1 WHERE action_id=?', (key,))
+            con.execute(f"UPDATE {self.table} SET state='completed',result=? WHERE id=?", (value, key))
+            return self._record(con, session, key, owner, "completed", result=result)
+
+    def reconcile(self, session, key, disposition, note, *, binding=None, result=None, claim=None, consumer=None):
+        _text(note, "note", 4096)
+        if disposition not in ("uncertain", "not_delivered", "completed", "abandoned"):
+            raise BusError("disposition must be uncertain, not_delivered, completed or abandoned")
+        value = _json({} if result is None else result)
+        with self.bus._transaction() as con:
+            if self.outbound and (claim is not None or consumer is not None):
+                if claim is None or consumer is None or disposition != "uncertain":
+                    raise BusError("An outbox consumer can only report uncertainty on its exact claim")
+                row = self.claimed(con, session, key, claim, consumer)
+            else:
+                self.bus._session(con, session, binding)
+                row = self.row(con, session, key)
+            if disposition == "uncertain":
+                if row["state"] not in ("claimed", "delivered", "uncertain"):
+                    raise _conflict("Only an active delivery can become uncertain")
+                state = "uncertain"
+            else:
+                if row["state"] != "uncertain":
+                    raise _conflict(f"Only an uncertain {self.kind} can be reconciled")
+                pending = "pending" if self.outbound else "received"
+                state = pending if disposition == "not_delivered" else "completed"
+            if self.outbound:
+                receipt = _json({"reconciled": disposition, "note": note}) if state == "completed" else None
+                con.execute("UPDATE outbox SET state=?,claim_id=NULL,consumer_id=NULL,claim_until=NULL,result=? WHERE id=?",
+                            (state, receipt, key))
+            else:
+                if disposition == "abandoned":
+                    value = _json({"outcome": "abandoned", "note": note})
+                con.execute("UPDATE commands SET state=?,result=?,claim_id=?,claim_until=? WHERE id=?",
+                            (state, value if state == "completed" else None,
+                             None if state == "received" else row["claim_id"],
+                             None if state == "received" else row["claim_until"], key))
+            self.bus._event(con, session, self.kind + ".reconciled",
+                            {self.id_key: key, "disposition": disposition, "note": note})
+            return {self.key: self.view(self.row(con, session, key))}
+
+
 class CommandBus:
     """One external SQLite database; connections are never shared across threads."""
 
@@ -278,6 +415,8 @@ class CommandBus:
         if isinstance(claim_timeout, bool) or not isinstance(claim_timeout, (int, float)) or not 5 <= claim_timeout <= 3600:
             raise BusError("claim timeout must be between 5 and 3600 seconds")
         self.claim_timeout, self.clock = claim_timeout, clock
+        self._inbound = _Delivery(self, outbound=False)
+        self._outbound = _Delivery(self, outbound=True)
         self.existing = not initialize
         if self.existing:
             with closing(self._connect()) as con:
@@ -553,7 +692,7 @@ class CommandBus:
         kind = routed_action_kind(action)
         encoded = _json(action)
         with self._transaction() as con:
-            origin = self._claimed(con, sessionId, commandId, claimId, binding)
+            origin = self._inbound.claimed(con, sessionId, commandId, claimId, binding)
             route = con.execute('SELECT * FROM interactive_routes WHERE input_session=?', (sessionId,)).fetchone()
             if route is None or not _recorded_input(origin):
                 raise _conflict('This input has no owned route or its immutable record changed')
@@ -596,7 +735,7 @@ class CommandBus:
         if link is None or route is None or route['expires'] <= self.clock():
             raise _conflict('The action has no active owned input route')
         session = self._session(con, route['input_session'])
-        source = self._claimed(con, session['id'], link['input_id'], link['input_claim'], json.loads(session['binding']))
+        source = self._inbound.claimed(con, session['id'], link['input_id'], link['input_claim'], json.loads(session['binding']))
         expected = hashlib.sha256(_json({'inputDigest': source['digest'], 'sessionId': command['session_id'],
                                          'action': strict_json(command['text'])}).encode('utf-8')).hexdigest()
         if source['state'] != 'delivered' or not _recorded_input(source) or command['digest'] != expected:
@@ -622,7 +761,7 @@ class CommandBus:
 
     def routed_source(self, session_id, action_id, claim_id, binding, channel):
         with self._transaction() as con:
-            command = self._claimed(con, session_id, action_id, claim_id, binding)
+            command = self._inbound.claimed(con, session_id, action_id, claim_id, binding)
             return self._routed_source(con, command, channel)
 
     def action_status(self, sessionId, commandId, binding):
@@ -648,7 +787,7 @@ class CommandBus:
         if channel not in ('response', 'speech'):
             raise BusError('Linked reply channel must be response or speech')
         with self._transaction() as con:
-            source = self._claimed(con, sessionId, commandId, claimId, binding)
+            source = self._inbound.claimed(con, sessionId, commandId, claimId, binding)
             link = self._linked(con, commandId)
             if (source['state'] not in ('delivered', 'completed') or not _recorded_input(source)
                     or link is None or link['input_claim'] != claimId
@@ -656,18 +795,6 @@ class CommandBus:
                 raise _conflict('A linked reply requires a completed owned observation for this input claim')
             return self._enqueue_outbox(con, sessionId, channel, 'action-reply.' + link['action_id'], text, commandId,
                                         linked=True)
-
-    def _expire(self, con, table, sessionId, channel=None):
-        clause = "session_id=? AND state IN ('claimed','delivered') AND claim_until<=?"
-        params = [sessionId, self.clock()]
-        if channel is not None:
-            clause += " AND channel=?"
-            params.append(channel)
-        rows = con.execute(f"SELECT id FROM {table} WHERE {clause}", params).fetchall()
-        for row in rows:
-            con.execute(f"UPDATE {table} SET state='uncertain' WHERE id=?", (row["id"],))
-            self._event(con, sessionId, "command.uncertain" if table == "commands" else "outbox.uncertain",
-                        {"id": row["id"], "reason": "claim_expired; delivery must be reconciled explicitly"})
 
     def next(self, sessionId, binding, *, reviewOf=None):
         # Internal executor review lane. It never reconciles or reclaims an
@@ -680,7 +807,7 @@ class CommandBus:
                 _identifier(item, "reviewOf commandId")
         with self._transaction() as con:
             session = self._session(con, sessionId, binding)
-            self._expire(con, "commands", sessionId)
+            self._inbound.expire(con, sessionId)
             if reviewOf is not None:
                 rows = con.execute("SELECT * FROM commands WHERE session_id=? ORDER BY seq", (sessionId,)).fetchall()
                 for item in reviewOf:
@@ -705,91 +832,18 @@ class CommandBus:
                 self._event(con, sessionId, "command.review-claimed", {"commandId": row['id'], "reviewOf": reviewOf})
             return {"command": self._command(con.execute("SELECT * FROM commands WHERE id=?", (row["id"],)).fetchone(), True), "blocked": None}
 
-    def _claimed(self, con, sessionId, commandId, claimId, binding):
-        self._session(con, sessionId, binding)
-        _identifier(commandId, "commandId")
-        _identifier(claimId, "claimId")
-        row = con.execute("SELECT * FROM commands WHERE id=? AND session_id=?", (commandId, sessionId)).fetchone()
-        if row is None:
-            raise BusError("Command does not exist in this session", "not_found", 404)
-        if row["claim_id"] != claimId or row["binding"] != _json(binding_value(binding)):
-            raise _conflict("Command claim does not match")
-        if row["state"] in ("claimed", "delivered") and row["claim_until"] <= self.clock():
-            con.execute("UPDATE commands SET state='uncertain' WHERE id=?", (commandId,))
-            self._event(con, sessionId, "command.uncertain", {"id": commandId, "reason": "claim_expired; delivery must be reconciled explicitly"})
-            raise _ExpiredClaim("Expired command claim is uncertain and requires reconciliation", "conflict", 409)
-        return row
-
     def delivered(self, sessionId, commandId, claimId, binding):
-        with self._transaction() as con:
-            row = self._claimed(con, sessionId, commandId, claimId, binding)
-            if row["state"] == "delivered":
-                return {"command": self._command(row), "duplicate": True}
-            if row["state"] != "claimed":
-                raise _conflict("Only a currently claimed command can be marked delivered")
-            con.execute("UPDATE commands SET state='delivered' WHERE id=?", (commandId,))
-            self._event(con, sessionId, "command.delivered", {"commandId": commandId})
-            return {"command": self._command(con.execute("SELECT * FROM commands WHERE id=?", (commandId,)).fetchone()), "duplicate": False}
+        return self._inbound.delivered(sessionId, commandId, claimId, binding)
 
     def renew(self, sessionId, commandId, claimId, binding):
-        with self._transaction() as con:
-            row = self._claimed(con, sessionId, commandId, claimId, binding)
-            if row["state"] not in ("claimed", "delivered"):
-                raise _conflict("Only an active claim can be renewed")
-            if row["claim_until"] <= self.clock():
-                self._expire(con, "commands", sessionId)
-                expired = True
-            else:
-                until = self.clock() + self.claim_timeout
-                con.execute("UPDATE commands SET claim_until=? WHERE id=?", (until, commandId))
-                expired = False
-        if expired:
-            raise _conflict("Expired claim is uncertain and requires explicit reconciliation")
-        return {"commandId": commandId, "claimUntil": until}
+        return self._inbound.renew(sessionId, commandId, claimId, binding)
 
     def complete(self, sessionId, commandId, claimId, binding, result=None, *, observed_channel=None):
-        value = _json({} if result is None else result)
-        with self._transaction() as con:
-            row = self._claimed(con, sessionId, commandId, claimId, binding)
-            if row["state"] == "completed":
-                if row["result"] != value:
-                    raise _conflict("Completion was already recorded with another result")
-                return {"command": self._command(row), "duplicate": True}
-            if row["state"] != "delivered":
-                raise _conflict("Record delivery before completion; reconcile uncertain delivery explicitly")
-            if observed_channel is not None:
-                self._routed_source(con, row, observed_channel)
-                con.execute('UPDATE interactive_links SET observed=1 WHERE action_id=?', (commandId,))
-            con.execute("UPDATE commands SET state='completed',result=? WHERE id=?", (value, commandId))
-            self._event(con, sessionId, "command.completed", {"commandId": commandId, "result": json.loads(value)})
-            return {"command": self._command(con.execute("SELECT * FROM commands WHERE id=?", (commandId,)).fetchone()), "duplicate": False}
+        return self._inbound.complete(sessionId, commandId, claimId, binding, result, observed_channel)
 
     def reconcile(self, sessionId, commandId, binding, disposition, note, result=None):
-        _text(note, "note", 4096)
-        if disposition not in ("uncertain", "not_delivered", "completed", "abandoned"):
-            raise BusError("disposition must be uncertain, not_delivered, completed or abandoned")
-        value = _json({} if result is None else result)
-        with self._transaction() as con:
-            self._session(con, sessionId, binding)
-            row = con.execute("SELECT * FROM commands WHERE id=? AND session_id=?", (commandId, sessionId)).fetchone()
-            if row is None:
-                raise BusError("Command does not exist in this session", "not_found", 404)
-            if disposition == "uncertain":
-                if row["state"] not in ("claimed", "delivered", "uncertain"):
-                    raise _conflict("Only an active delivery can become uncertain")
-                state = "uncertain"
-            else:
-                if row["state"] != "uncertain":
-                    raise _conflict("Only an uncertain command can be reconciled")
-                state = "received" if disposition == "not_delivered" else "completed"
-            if disposition == "abandoned":
-                value = _json({"outcome": "abandoned", "note": note})
-            clear_claim = state == "received"
-            con.execute("UPDATE commands SET state=?, result=?, claim_id=?, claim_until=? WHERE id=?",
-                        (state, value if state == "completed" else None,
-                         None if clear_claim else row["claim_id"], None if clear_claim else row["claim_until"], commandId))
-            self._event(con, sessionId, "command.reconciled", {"commandId": commandId, "disposition": disposition, "note": note})
-            return {"command": self._command(con.execute("SELECT * FROM commands WHERE id=?", (commandId,)).fetchone())}
+        return self._inbound.reconcile(sessionId, commandId, disposition, note,
+                                       binding=binding_value(binding), result=result)
 
     def _enqueue_outbox(self, con, sessionId, channel, sourceEventId, text, commandId, *, linked=False):
         _identifier(sourceEventId, "sourceEventId")
@@ -814,7 +868,7 @@ class CommandBus:
 
     def respond(self, sessionId, commandId, claimId, binding, sourceEventId, text):
         with self._transaction() as con:
-            row = self._claimed(con, sessionId, commandId, claimId, binding)
+            row = self._inbound.claimed(con, sessionId, commandId, claimId, binding)
             if row["state"] not in ("delivered", "completed"):
                 raise _conflict("Responses require a delivered command")
             return self._enqueue_outbox(con, sessionId, "response", sourceEventId, text, commandId)
@@ -832,7 +886,7 @@ class CommandBus:
             raise BusError("channel must be speech or response")
         with self._transaction() as con:
             self._session(con, sessionId, linkedBinding)
-            self._expire(con, "outbox", sessionId, channel)
+            self._outbound.expire(con, sessionId, channel)
             row = con.execute("SELECT * FROM outbox WHERE session_id=? AND channel=? AND state!='completed' ORDER BY seq LIMIT 1", (sessionId, channel)).fetchone()
             if row is None:
                 return {"item": None, "blocked": None}
@@ -887,95 +941,21 @@ class CommandBus:
             if row['state'] == 'pending':
                 return self._claim_output(con, row, consumerId)
             if row['state'] in ('claimed', 'delivered') and row['claim_until'] <= self.clock():
-                con.execute("UPDATE outbox SET state='uncertain' WHERE id=?", (row['id'],))
-                self._event(con, sessionId, 'outbox.uncertain', {'id': row['id'], 'reason': 'claim_expired'})
+                self._outbound.mark_expired(con, sessionId, row['id'], 'claim_expired')
                 return {'item': None, 'blocked': {'id': row['id'], 'state': 'uncertain'}}
             return {'item': None, 'blocked': {'id': row['id'], 'state': row['state']}}
 
     def outbox_complete(self, sessionId, outboxId, claimId, consumerId, result=None):
-        value = _json({} if result is None else result)
-        with self._transaction() as con:
-            row = self._claimed_outbox(con, sessionId, outboxId, claimId, consumerId)
-            if row["state"] == "completed":
-                if row["result"] != value:
-                    raise _conflict("Outbox completion already has another result")
-                return {"item": self._outgoing(row), "duplicate": True}
-            if row["state"] != "delivered":
-                raise _conflict("Record outbound delivery before completion; reconcile uncertainty explicitly")
-            if row['source_event_id'].startswith('action-reply.') and _action_reply_receipt(row, json.loads(value)) is None:
-                raise BusError('Linked reply completion needs the exact output provider receipt and original binding')
-            con.execute("UPDATE outbox SET state='completed',result=? WHERE id=?", (value, outboxId))
-            self._event(con, sessionId, "outbox.completed", {"outboxId": outboxId, "consumerId": consumerId, "result": json.loads(value)})
-            return {"item": self._outgoing(con.execute("SELECT * FROM outbox WHERE id=?", (outboxId,)).fetchone()), "duplicate": False}
-
-    def _claimed_outbox(self, con, sessionId, outboxId, claimId, consumerId):
-        self._session(con, sessionId)
-        for value, name in ((outboxId, "outboxId"), (claimId, "claimId"), (consumerId, "consumerId")):
-            _identifier(value, name)
-        row = con.execute("SELECT * FROM outbox WHERE id=? AND session_id=?", (outboxId, sessionId)).fetchone()
-        if row is None:
-            raise BusError("Outbox item does not exist in this session", "not_found", 404)
-        if row["claim_id"] != claimId or row["consumer_id"] != consumerId:
-            raise _conflict("Outbox claim does not match")
-        if row["state"] in ("claimed", "delivered") and row["claim_until"] <= self.clock():
-            con.execute("UPDATE outbox SET state='uncertain' WHERE id=?", (outboxId,))
-            self._event(con, sessionId, "outbox.uncertain", {"id": outboxId, "reason": "claim_expired; delivery must be reconciled explicitly"})
-            raise _ExpiredClaim("Expired outbox claim is uncertain and requires reconciliation", "conflict", 409)
-        return row
+        return self._outbound.complete(sessionId, outboxId, claimId, consumerId, result)
 
     def outbox_delivered(self, sessionId, outboxId, claimId, consumerId):
-        with self._transaction() as con:
-            row = self._claimed_outbox(con, sessionId, outboxId, claimId, consumerId)
-            if row["state"] == "delivered":
-                return {"item": self._outgoing(row), "duplicate": True}
-            if row["state"] != "claimed":
-                raise _conflict("Only a currently claimed outbox item can be marked delivered")
-            con.execute("UPDATE outbox SET state='delivered' WHERE id=?", (outboxId,))
-            self._event(con, sessionId, "outbox.delivered", {"outboxId": outboxId, "consumerId": consumerId})
-            return {"item": self._outgoing(con.execute("SELECT * FROM outbox WHERE id=?", (outboxId,)).fetchone()), "duplicate": False}
+        return self._outbound.delivered(sessionId, outboxId, claimId, consumerId)
 
     def outbox_renew(self, sessionId, outboxId, claimId, consumerId):
-        with self._transaction() as con:
-            row = self._claimed_outbox(con, sessionId, outboxId, claimId, consumerId)
-            if row["state"] not in ("claimed", "delivered"):
-                raise _conflict("Only an active outbox claim can be renewed")
-            if row["claim_until"] <= self.clock():
-                self._expire(con, "outbox", sessionId, row["channel"])
-                expired = True
-            else:
-                until = self.clock() + self.claim_timeout
-                con.execute("UPDATE outbox SET claim_until=? WHERE id=?", (until, outboxId))
-                expired = False
-        if expired:
-            raise _conflict("Expired outbox claim is uncertain and requires reconciliation")
-        return {"outboxId": outboxId, "claimUntil": until}
+        return self._outbound.renew(sessionId, outboxId, claimId, consumerId)
 
     def outbox_reconcile(self, sessionId, outboxId, disposition, note, *, claimId=None, consumerId=None):
-        _text(note, "note", 4096)
-        if disposition not in ("uncertain", "not_delivered", "completed", "abandoned"):
-            raise BusError("Invalid outbox disposition")
-        with self._transaction() as con:
-            if claimId is not None or consumerId is not None:
-                if claimId is None or consumerId is None or disposition != "uncertain":
-                    raise BusError("An outbox consumer can only report uncertainty on its exact claim")
-                row = self._claimed_outbox(con, sessionId, outboxId, claimId, consumerId)
-            else:
-                self._session(con, sessionId)
-                row = con.execute("SELECT * FROM outbox WHERE id=? AND session_id=?", (outboxId, sessionId)).fetchone()
-            if row is None:
-                raise BusError("Outbox item does not exist in this session", "not_found", 404)
-            if disposition == "uncertain":
-                if row["state"] not in ("claimed", "delivered", "uncertain"):
-                    raise _conflict("Only an active outbox delivery can become uncertain")
-                state = "uncertain"
-            else:
-                if row["state"] != "uncertain":
-                    raise _conflict("Only an uncertain outbox item can be reconciled")
-                state = "pending" if disposition == "not_delivered" else "completed"
-            con.execute("UPDATE outbox SET state=?,claim_id=NULL,consumer_id=NULL,claim_until=NULL,result=? WHERE id=?",
-                        (state, _json({"reconciled": disposition, "note": note}) if state == "completed" else None, outboxId))
-            self._event(con, sessionId, "outbox.reconciled", {"outboxId": outboxId, "disposition": disposition, "note": note})
-            return {"item": self._outgoing(con.execute("SELECT * FROM outbox WHERE id=?", (outboxId,)).fetchone())}
+        return self._outbound.reconcile(sessionId, outboxId, disposition, note, claim=claimId, consumer=consumerId)
 
     def action_result(self, session_id, binding, channel, command_id):
         """Poll an existing machine command without resubmitting or claiming it."""

@@ -183,7 +183,7 @@ def request_and_wait(session, seconds=45):
             # Recheck the actual provider before any teardown mutation. The
             # startup contract name is shared by providers without QUIT support.
             from .api_contract import gfx_batch, validate_menu_shutdown_descriptor
-            from .runner import request
+            from .transport import request
             descriptor = request(session.state['port'], 'api/tools', timeout=min(3, remaining()))
             record['startupApi'] = validate_menu_shutdown_descriptor(descriptor)
             batch = gfx_batch(descriptor)
@@ -200,7 +200,7 @@ def request_and_wait(session, seconds=45):
                         or api[1].get('native') is not True or str(api[1].get('returnType')).casefold() != 'objectreference'):
                     raise ValueError('Native Game.QuitToMainMenu signature unavailable')
                 release_guard = release_crosshair(call, mutate, record, session, remaining)
-                from .runner import request
+                from .transport import request
                 envelope = request(session.state['port'], 'api/events', timeout=min(3, remaining()))
                 cursor = envelope.get('headSeq')
                 if type(cursor) is not int or cursor < 0:

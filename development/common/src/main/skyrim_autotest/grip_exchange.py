@@ -16,7 +16,7 @@ def validate(operation, request):
     tag = request['referenceTag']
     if not isinstance(tag, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,63}', tag):
         raise ValueError('Grip exchange requires a valid live reference tag')
-    from .platform import number
+    from .platform_math import number
     number(request['settleSeconds'], .1, 2)
     return True
 

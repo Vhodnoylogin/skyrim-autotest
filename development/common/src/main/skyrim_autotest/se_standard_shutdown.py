@@ -7,7 +7,8 @@ import math
 import time
 
 from . import actor_domain, fixture_anchor as arena, se_camera, se_look
-from .fixture_actors import PLAYER, owned_world
+from .fixture_actors import PLAYER
+from .platform_client import owned_world
 from .interactive_bindings import BindingError, _native_call
 from .menu_crosshair import _engine_camera
 from .readiness_state import gameplay_ready
@@ -275,9 +276,9 @@ def guard_cache(session, record, anchor):
     if require_prepared(session.state) is not anchor:
         raise BindingError('Standard anchor changed before the main-menu return')
     _cache_samples(record, anchor)
-    from .platform import Backend
+    from .platform_client import PlatformClient
 
-    _require_neutral_keyboard(Backend(session, record['deadlineMonotonic']))
+    _require_neutral_keyboard(PlatformClient(session, record['deadlineMonotonic']))
 
 
 def _choose(rows, predicate, reason):
@@ -301,7 +302,7 @@ def _tool(rows, name, arguments):
 
 def _camera_line(rows, view, state, anchor, admission):
     from .inspect_extension import snapshot_cursor
-    from .scenarios import json_equal
+    from .semantic_companion import json_equal
 
     projection = view['projectionSample']
     nonce = projection['requestNonce']
@@ -323,7 +324,7 @@ def _camera_line(rows, view, state, anchor, admission):
 
 
 def _anchor_lines(rows, state, anchor):
-    from .scenarios import json_equal
+    from .semantic_companion import json_equal
 
     intent_line, intent = _kind(rows, 'se-standard-shutdown-anchor-intent')
     ready_line, ready = _kind(rows, 'se-standard-shutdown-anchor-prepared')
@@ -378,7 +379,7 @@ def _anchor_lines(rows, state, anchor):
 
 
 def _cache_lines(rows, state, record, anchor, ready_line, menu_line):
-    from .scenarios import json_equal
+    from .semantic_companion import json_equal
 
     samples = _cache_samples(record, anchor)
     release_line, logged = _kind(rows, 'menu-exit-crosshair-released')
@@ -444,7 +445,7 @@ def _menu_lifecycle(rows, record, world, returned, selected_line):
 def _menu_snapshot(rows, first, last, remembered=None, *, menu_state, selected=False):
     from . import startup_ui
     from .menu_shutdown import selection
-    from .scenarios import json_equal
+    from .semantic_companion import json_equal
 
     gets = [(i, row) for i, row in rows if first < i < last and row.get('kind') == 'tool'
             and row.get('tool') == 'gfx' and row.get('args', {}).get('op') in ('get', 'batch')]
@@ -468,7 +469,7 @@ def verify(directory, state, result, terminal):
     from . import startup_ui
     from .exit_projection import first_exit_observation
     from .qualification_run import _bytes
-    from .scenarios import json_equal
+    from .semantic_companion import json_equal
 
     record = state['gracefulGameExit']
     anchor = require_prepared(state)

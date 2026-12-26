@@ -1,8 +1,8 @@
 # Skyrim Autotest integrated Polygon operator
 
 This directory contains the historical project qualification tools and tests.
-Use the parent repository's [operator entrypoint](../../docs/operator-series.md).
-The public Dashboard is a passive [script and database](../../docs/launch-dashboard.md).
+Use the parent repository's [operator entrypoint](../../../docs/operator-series.md).
+The public Dashboard is a passive [script and database](../../../docs/launch-dashboard.md).
 The legacy multi-chat workflows below are preserved for existing installations.
 They do not require creating a chat or starting a service for normal use.
 
@@ -439,7 +439,7 @@ Skyrim-Poligon-Dashboard is the development chat for this service/dashboard.
 Skyrim-Polygon is the separate operator chat; its queue and heartbeat remain
 independent of development conversations. The owner chose the spelling Poligon
 for this repository/development chat; existing Polygon CLI/runtime/order IDs
-remain compatible. See [operation notes](../../docs/operation-notes.md).
+remain compatible. See [operation notes](../../../docs/operation-notes.md).
 
 This repository was extracted with its original tool history from ai-project-meta,
 prefix projects/claude-skyrim-vr/tools/skyrim-polygon at source commit 963e412.

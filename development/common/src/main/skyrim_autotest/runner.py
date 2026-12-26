@@ -23,7 +23,7 @@ import uuid
 import zipfile
 
 from .config import P, configure as configure_paths
-from . import native, pex
+from . import native, transport
 from .dashboard import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
 from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_reference_world,
                             devbench_endpoint, fence_devbench)
@@ -107,43 +107,9 @@ def stock_driver_archive(runtime=None, *, download=False):
     return raw
 
 
-def request(port, route, body=None, token=None, timeout=12):
-    headers = {'Content-Type': 'application/json'}
-    if token:
-        headers['X-Token'] = token
-    req = urllib.request.Request(f'http://127.0.0.1:{int(port)}/{route.lstrip("/")}',
-        data=None if body is None else json.dumps(body).encode(), headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode('utf-8', errors='replace')
-        diagnostics = {key: str(e.headers.get(key))[:2048]
-                       for key in ('EXCEPTION_WHAT', 'Content-Type', 'X-Request-ID')
-                       if e.headers and e.headers.get(key)}
-        raise HTTPResponseError(e.code, route, detail, diagnostics) from None
-
-
-def start_capture_interval():
-    try:
-        return native.qpc_frequency(), native.qpc_ticks()
-    except OSError:
-        return None
-
-
-def finish_capture_interval(start):
-    unavailable = {'schemaVersion': 1, 'status': 'unavailable'}
-    if start is None:
-        return unavailable
-    frequency, request_qpc = start
-    try:
-        response_qpc = native.qpc_ticks()
-    except OSError:
-        return unavailable
-    if not 0 <= request_qpc <= response_qpc:
-        return unavailable
-    return {'schemaVersion': 1, 'status': 'measured', 'clock': 'windows-qpc',
-            'qpcFrequency': frequency, 'requestQpc': request_qpc, 'responseQpc': response_qpc}
+def request(*args, **kwargs):
+    """MO2 dispatch hook used by Polygon's pre-launch authorization guard and older clients."""
+    return transport.request(*args, **kwargs)
 
 
 def set_ini(text, section, key, value):
@@ -570,104 +536,24 @@ class Session:
             return health
 
     def pause_focus_input(self):
-        from . import hardware
-        with self.lock:
-            frame = self.state.get('hardwareFrame')
-            active = bool(frame and hardware.active(frame))
-            self.state['focusInputPaused'] = True
-            if frame:
-                hardware.release(frame)
-                self.publish_hardware(frame, new_command=True)
-                self.state['hardwareHoldUntil'] = time.time()
-                self.state['hardwareHoldUntilTickMs'] = hardware.tick_ms()
-            self.save()
-            self.log('focus-input-paused', activeInputReleased=active)
-            return active
+        from .vr_session import pause_focus_input
+        return pause_focus_input(self)
 
     def resume_focus_input(self):
-        with self.lock:
-            self.state['focusInputPaused'] = False
-            self.save()
-            self.log('focus-input-resumed', replayedInput=False)
+        from .vr_session import resume_focus_input
+        return resume_focus_input(self)
 
     def driver_tool(self, args, *, deadline=None):
-        if self.state.get('inputBackend') != 'driver' or self.state.get('driverBackend') != 'file':
-            raise Blocked('Local driver tools require the qualified file-adapter backend')
-        from . import hardware
-        from .scenarios import validate_driver
-        validate_driver(args)
-        action = args.get('action')
-        with self.lock:
-            time_left = None if deadline is None else deadline - time.monotonic()
-            if time_left is not None and time_left <= 0:
-                raise TimeoutError('VR driver action deadline expired under the input lock')
-            if action == 'status':
-                result = {'backend': 'physical-driver', 'published': bool(self.state.get('hardwareFrame')), 'holdUntil': self.state.get('hardwareHoldUntil')}
-            elif action == 'release':
-                frame = copy.deepcopy(self.state['hardwareFrame'])
-                hardware.release(frame)
-                self.publish_hardware(frame, new_command=True)
-                self.state['hardwareFrame'] = frame
-                self.state['hardwareHoldUntil'] = time.time()
-                self.state['hardwareHoldUntilTickMs'] = hardware.tick_ms()
-                result = {'published': True, 'released': True}
-            elif action == 'publish':
-                if self.state.get('focusInputPaused'):
-                    raise Blocked('Input publication paused while waiting for owned game focus')
-                frame = copy.deepcopy(args['frame'])
-                duration = args['holdSeconds']
-                tick = hardware.tick_ms()
-                lease = math.ceil(duration * 1000)
-                if time_left is not None:
-                    lease = min(lease, math.floor(time_left * 1000))
-                    if lease <= 0:
-                        raise TimeoutError('VR driver publication has no remaining boot-clock lease')
-                until = tick + lease
-                wall_until = time.time() + lease / 1000
-                self.publish_hardware(frame, new_command=True,
-                                      hold_until_tick_ms=until if hardware.active(frame) else None)
-                self.state['hardwareFrame'] = frame
-                self.state['hardwareHoldUntil'] = wall_until
-                self.state['hardwareHoldUntilTickMs'] = until
-                result = {'published': True, 'holdSeconds': duration}
-            else:
-                raise ValueError('Unknown driver action')
-            if action != 'status':
-                # Recovery needs the latest leased input, not another copy of
-                # every accumulated subject check on each centimetre of motion.
-                # Keep the independently monitored heartbeat separate: input
-                # traffic must not hide a failed/stalled heartbeat.
-                from . import runner_monitor
-                atomic_json(self.dir / 'input-state.json',
-                            runner_monitor.snapshot(self.state, self.heartbeat_error))
-            result.update(self.driver_acknowledgement())
-            current_frame = self.state.get('hardwareFrame')
-            result['publication'] = copy.deepcopy((current_frame or {}).get('_publication'))
-            result['controlsNeutral'] = not hardware.active(current_frame) if current_frame else None
-            self.log('driver', action=action, result=result,
-                     frame=self.state.get('hardwareFrame') if action != 'status' else None)
-            return result
+        from .vr_session import driver_tool
+        return driver_tool(self, args, deadline=deadline)
 
     def publish_hardware(self, frame, new_command=False, *, hold_until_tick_ms=None):
-        from . import hardware
-        frame['_owner']=self.state.setdefault('hardwareOwner',uuid.uuid4().hex)
-        if new_command:frame['_command']=uuid.uuid4().hex
-        if hold_until_tick_ms is not None:
-            return hardware.publish(frame, hold_until_tick_ms=hold_until_tick_ms)
-        return hardware.publish(frame)
+        from .vr_session import publish_hardware
+        return publish_hardware(self, frame, new_command, hold_until_tick_ms=hold_until_tick_ms)
 
     def driver_acknowledgement(self):
-        from . import hardware
-        result=hardware.acknowledgement(self.state.get('hardwareFrame') or {})
-        if result.get('driverInstance'):
-            pid,birth=map(int,result['driverInstance'].split('-'))
-            actual=native.identity(pid)
-            from .vr_process_custody import active_owned
-            owned = [p['identity'] for p in active_owned(self) if p['role'] == 'vr']
-            if (actual is None or actual not in owned or actual['birth'] != birth
-                    or Path(actual['path']).name.casefold() != 'vrserver.exe'):
-                result.update(acknowledgedByDriver=False,unavailableReason='Acknowledging driver is not the exact active owned VR server')
-        return result
+        from .vr_session import driver_acknowledgement
+        return driver_acknowledgement(self)
 
     def invalidate_probe_reference(self, reason):
         self.state['probeObjectLive'] = False
@@ -675,7 +561,7 @@ class Session:
         self.log('probe-reference-invalidated', reason=reason, probeBinding=self.state.get('probeReferenceBinding'))
 
     def capture_probe_cursor(self):
-        envelope = request(self.state['port'], 'api/events', timeout=3)
+        envelope = transport.request(self.state['port'], 'api/events', timeout=3)
         events = envelope.get('events')
         if not isinstance(events, list) or any(not isinstance(event, dict) or type(event.get('seq')) is not int for event in events):
             raise Blocked('Cannot establish probe reference lifecycle cursor')
@@ -683,7 +569,7 @@ class Session:
 
     def prepare_probe_reference(self, timeout=3):
         from .initial_world import completed_transition
-        from .platform import Backend
+        from .platform_client import PlatformClient
 
         state = self.state
         if state.get('probeObjectLive') or state.get('probeReferencePreparation'):
@@ -692,7 +578,7 @@ class Session:
         game = dict(state['game'])
         if not native.alive(game):
             raise Blocked('Probe creation requires the exact live owned game')
-        Backend(self, time.monotonic() + timeout).guard_world()
+        PlatformClient(self, time.monotonic() + timeout).guard_world()
         if completed_transition(state) != (key, world) or state.get('game') != game or not native.alive(game):
             raise Blocked('Owned world changed before probe creation')
         cursor = world['cursor']
@@ -724,7 +610,7 @@ class Session:
     def validate_probe_reference(self, timeout=3):
         from .initial_world import completed_transition
         from .owned_saves import Events, lifecycle
-        from .platform import Backend
+        from .platform_client import PlatformClient
 
         state = self.state
         if state.get('probeObjectLive') is not True:
@@ -739,7 +625,7 @@ class Session:
                     or binding.get('worldGeneration') != generation or game != state['game'] or not native.alive(game)
                     or type(state.get('probeEventCursor')) is not int or cursor != state['probeEventCursor']):
                 raise Blocked('Probe reference no longer follows its exact owned game or world cursor')
-            backend = Backend(self, time.monotonic() + timeout)
+            backend = PlatformClient(self, time.monotonic() + timeout)
             events = Events(backend, cursor, transition_key=key, probe_binding=binding)
             batch = events.read()
             for event in batch:
@@ -790,7 +676,8 @@ class Session:
             if name == 'platform':
                 from .platform import execute
             else:
-                from .native14_live import execute
+                from .legacy_adapters import require
+                execute = require('native14_live').execute
             started = time.monotonic()
             try:
                 result = execute(self, args, deadline if deadline is not None else started + timeout)
@@ -800,58 +687,7 @@ class Session:
                 raise
             self.log('tool', tool=name, args=args, result=result)
             return result
-        def bounded_timeout(limit):
-            if deadline is None:
-                return limit
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError('Tool readiness deadline exceeded: ' + name)
-            return min(limit, remaining)
-        port, fenced = devbench_endpoint(self)
-        health = request(port, 'api/health', timeout=bounded_timeout(3))
-        if health.get('pid') != self.state['game']['pid'] or not native.alive(self.state['game']):
-            raise Blocked('DevBench identity no longer matches the owned game')
-        if fenced:
-            devbench_endpoint(self)
-        official_menu = (name == 'menu' and args.get('action') == 'list' and
-                         self.state.get('readinessApi', {}).get('contract') == 'official-menu-blockedBy')
-        omitted_flags = official_menu and 'includeFlags' in args
-        if omitted_flags:
-            args = {key: value for key, value in args.items() if key != 'includeFlags'}
-        measure_capture = (name == 'capture' and isinstance(args, dict)
-                           and args.get('kind') not in ('providers', 'extensions')
-                           and args.get('action') != 'status')
-        diagnostics = {'port': port} if fenced else {}
-        started = time.monotonic()
-        request_id = uuid.uuid4().hex
-        try:
-            request_timeout = bounded_timeout(timeout)
-            capture_start = start_capture_interval() if measure_capture else None
-            try:
-                if name == 'papyrus' and (script := pex.routed_script(self.state, args)):
-                    diagnostics['metadataTransport'] = 'files.read'
-                    result = pex.describe(script, lambda query: request(port, 'api/tool/files', query, timeout=request_timeout))
-                else:
-                    result = request(port, f'api/tool/{name}', args, timeout=request_timeout)
-            finally:
-                if measure_capture:
-                    diagnostics['captureOperationInterval'] = finish_capture_interval(capture_start)
-        except Exception as error:
-            if isinstance(error, HTTPResponseError):
-                error.client_request_id = request_id
-            self.log('tool-error', tool=name, args=args, clientRequestId=request_id,
-                     error=str(error), elapsedMs=int((time.monotonic() - started) * 1000), **diagnostics)
-            raise
-        if official_menu and isinstance(result, dict):
-            result = dict(result, menuObservationContract='official-menu-blockedBy')
-            if omitted_flags:
-                result['adapterWarnings'] = ['includeFlags unavailable in official DevBench; conservative menu names and blockedBy are used']
-        self.log('tool', tool=name, args=args, result=result, clientRequestId=request_id, **diagnostics)
-        if fenced:
-            devbench_endpoint(self)
-        if isinstance(result, dict) and (result.get('isError') or result.get('error')):
-            raise ToolError(name, args, result, client_request_id=request_id)
-        return result
+        return transport.exchange(self, name, args, timeout, deadline)
 
     def bridge_profile(self, desired, restoring=False):
         """No writes to MO2's in-memory selected profile or settings on disk."""
@@ -1389,8 +1225,10 @@ class Session:
         raise Blocked('Fresh matching DevBench with advancing game frames not found')
 
     def complete_startup_admission(self, selected):
-        from .se_startup import pinned_owned_fixture
-        fixture_boot = selected['edition'] == 'se' and pinned_owned_fixture(self)
+        fixture_boot = False
+        if selected['edition'] == 'se':
+            from .se_startup import pinned_owned_fixture
+            fixture_boot = pinned_owned_fixture(self)
         if (selected['edition'] == 'se'
                 and (self.state.get('configuration', {}).get('se_new_game_ui') is True or fixture_boot)):
             admission = self.state.get('seStartupAdmission', {})
@@ -1570,67 +1408,8 @@ class Session:
         cleanup_photography(self)
         self.discover()
         self.guard_shutdown()
-        if self.state.get('game') and native.alive(self.state['game']):
-            configuration = self.state.get('configuration', {})
-            se = configuration.get('game_edition') == 'se'
-            if se and configuration.get('se_shutdown') == 'window-close-v1':
-                from .game_shutdown import request_and_wait
-                request_and_wait(self, seconds=30, route='window-close')
-            elif not self.state.get('port'):
-                self.log('devbench-quit-unavailable', reason='Startup had no admitted DevBench endpoint')
-            elif 'main-menu-v1' in (configuration.get('se_shutdown'), configuration.get('vr_shutdown')):
-                from .menu_shutdown import request_and_wait
-                request_and_wait(self)
-            elif se or configuration.get('vr_shutdown') == 'console-qqq-grace-v1':
-                from .game_shutdown import request_and_wait
-                request_and_wait(self)
-            else:
-                try:
-                    self.tool('console', {'action': 'exec', 'command': 'qqq'}, timeout=4)
-                except Exception as e:
-                    self.log('exit-request', error=str(e))
-        roles = ('game', 'loader', 'mo2', 'vr')
-        for role in roles:
-            self.discover()
-            self.guard_shutdown()
-            if role == 'vr' and self.state.get('configuration', {}).get('vr_process_custody'):
-                from . import vr_process_custody
-                process_api = native
-                if self.state.get('driverBackend') == 'hardware':
-                    from .vr_hardware import CloseGuard
-                    process_api = CloseGuard(self, native)
-                vr_process_custody.shutdown(self, process_api, time)
-                continue
-            owned = [p['identity'] for p in self.state['owned'] if p['role'] == role and native.alive(p['identity'])]
-            for ident in owned:
-                self.guard_shutdown()
-                prior_exit = self.state.get('gracefulGameExit', {})
-                if (role == 'game' and prior_exit.get('game') == ident
-                        and prior_exit.get('command') == 'window-close' and prior_exit.get('requestAttempted') is True):
-                    self.log('owned-window-close-not-replayed', game=ident)
-                else:
-                    receipt = native.close(ident)
-                    if role == 'game' and isinstance(receipt, dict):
-                        self.log('owned-game-window-close', requested=receipt['requested'],
-                                 accepted=any(row['accepted'] for row in receipt['windows']))
-            end = time.monotonic() + (12 if owned else 0)
-            while time.monotonic() < end and any(native.alive(i) for i in owned):
-                time.sleep(.5)
-            for ident in owned:
-                if native.alive(ident):
-                    self.guard_shutdown()
-                    if role == 'mo2' and self.state.get('seSkseDispatch', {}).get('outcome') == 'bridge-refused-before-start':
-                        raise RuntimeError('Owned MO2 did not accept graceful close after the Bridge refusal')
-                    self.log('forced-stop', role=role, pid=ident['pid'])
-                    if role == 'game':
-                        self.state['forcedGameStop'] = True
-                        self.save()
-                    native.terminate(ident)
-            end = time.monotonic() + 4
-            while time.monotonic() < end and any(native.alive(i) for i in owned):
-                time.sleep(.2)
-            if any(native.alive(i) for i in owned):
-                raise RuntimeError(f'Owned {role} process did not exit; refusing file restoration')
+        from .game_shutdown import stop_owned_processes
+        stop_owned_processes(self)
         Session.observe_game_exit(self, 'owned-processes-ended')
         if self.state.get('crashCapture'):
             from .crash_capture import stop as stop_crash_capture
@@ -1923,7 +1702,7 @@ def _guardian_recheck(directory, previous, last_health, health_changed, connecti
             result['reasons'].append('owned-game-unavailable')
         elif state.get('port'):
             try:
-                health = request(state['port'], 'api/health', timeout=2)
+                health = transport.request(state['port'], 'api/health', timeout=2)
                 result['health'] = health
                 marker = (health.get('frame'), health.get('lastTaskFrame'))
                 if health.get('pid') != state['game']['pid']:
@@ -2002,7 +1781,7 @@ def guardian(directory, nonce=None):
                 reason, expired = _OWNED_GAME_UNAVAILABLE, True
             elif state.get('port'):
                 try:
-                    health = request(state['port'], 'api/health', timeout=2)
+                    health = transport.request(state['port'], 'api/health', timeout=2)
                     if health.get('pid') != state['game']['pid']:
                         reason, expired = 'DevBench process identity changed', True
                     connection_failed = None
@@ -2020,7 +1799,7 @@ def guardian(directory, nonce=None):
                         if diagnostics:
                             record.update(diagnosticOnly=True, manualHealthDiagnostics=diagnostics)
                         f.write(json.dumps(record) + '\n')
-                    events = request(state['port'], f'api/events?since={since}', timeout=2)
+                    events = transport.request(state['port'], f'api/events?since={since}', timeout=2)
                     if events.get('events'):
                         with (Path(directory) / 'events.jsonl').open('a', encoding='utf-8') as f:
                             for event in events['events']:
@@ -2408,14 +2187,18 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             run_outcomes.start(session, 'qualification')
             from .api_contract import qualify_declared_capabilities, qualify_inventory_equipment
             qualify_declared_capabilities(session)
-            from .vr_save_mapping import qualify as qualify_vr_save_mapping
-            qualify_vr_save_mapping(session)
-            qualify_inventory_equipment(session, scenario)
-            from . import game_wait, engine_hit_witness, se_motion, se_look
-            for provider in (game_wait, engine_hit_witness, se_motion, se_look):
-                provider.qualify_scenario(session, scenario)
-            from .vr_control import qualify_probe as qualify_vr_driver
-            qualify_vr_driver(session, scenario)
+            from . import game_wait
+            if selected['edition'] == 'se':
+                from . import engine_hit_witness, se_motion, se_look
+                qualify_inventory_equipment(session, scenario)
+                for provider in (game_wait, engine_hit_witness, se_motion, se_look):
+                    provider.qualify_scenario(session, scenario)
+            else:
+                from .vr_save_mapping import qualify as qualify_vr_save_mapping
+                from .vr_control import qualify_probe as qualify_vr_driver
+                qualify_vr_save_mapping(session)
+                game_wait.qualify_scenario(session, scenario)
+                qualify_vr_driver(session, scenario)
             if photo_operations:
                 from .se_photography import require as qualify_se_photography
                 capture_provider = photography_config['captureProvider'] if 'capture_fixture_photo' in photo_operations else None

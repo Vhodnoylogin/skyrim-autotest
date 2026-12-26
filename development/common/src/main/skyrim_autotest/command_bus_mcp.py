@@ -19,20 +19,8 @@ MAX_LINE_BYTES = 131072
 
 def _property(name):
     if name == 'action':
-        from . import owner_scene, vr_motion
-        from .se_gameplay import CONTROLS, DOMAIN
-        from .se_motion import ACTION, MAX_SECONDS, MIN_SECONDS, MODES, STEP_OVERHEAD
-
-        motion = {'domain': {'const': DOMAIN}, 'action': {'const': ACTION},
-                  'direction': {'enum': list(CONTROLS)},
-                  'durationSeconds': {'type': 'number', 'minimum': MIN_SECONDS, 'maximum': MAX_SECONDS},
-                  'locomotion': {'enum': list(MODES)},
-                  'minimumTravelGameUnits': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 1_000_000},
-                  'minimumSampledMovementSeconds': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': MAX_SECONDS}}
-        vr = {'domain': {'const': vr_motion.DOMAIN}, 'action': {'const': vr_motion.ACTION},
-              'direction': {'const': 'forward'},
-              'durationSeconds': {'type': 'number', 'minimum': vr_motion.MIN_SECONDS, 'maximum': vr_motion.MAX_SECONDS},
-              'minimumTravelGameUnits': {'type': 'number', 'minimum': 10, 'maximum': 1_000_000}}
+        from . import owner_scene
+        from .component_selection import HAS_SE, HAS_VR
 
         def movement(schema, minimum, maximum, optional=()):
             args = {'type': 'object', 'required': ['operation', 'request'], 'additionalProperties': False,
@@ -42,6 +30,27 @@ def _property(name):
                                                'additionalProperties': False}}}
             return {'properties': {'tool': {'const': 'platform'}, 'args': args,
                                    'timeoutSeconds': {'minimum': minimum, 'maximum': maximum}}}
+
+        moves = []
+        if HAS_SE:
+            from .se_gameplay import CONTROLS, DOMAIN
+            from .se_motion import ACTION, MAX_SECONDS, MIN_SECONDS, MODES, STEP_OVERHEAD
+
+            motion = {'domain': {'const': DOMAIN}, 'action': {'const': ACTION},
+                      'direction': {'enum': list(CONTROLS)},
+                      'durationSeconds': {'type': 'number', 'minimum': MIN_SECONDS, 'maximum': MAX_SECONDS},
+                      'locomotion': {'enum': list(MODES)},
+                      'minimumTravelGameUnits': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 1_000_000},
+                      'minimumSampledMovementSeconds': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': MAX_SECONDS}}
+            moves.append(movement(motion, MIN_SECONDS + STEP_OVERHEAD, MAX_SECONDS + STEP_OVERHEAD,
+                                  ('minimumSampledMovementSeconds',)))
+        if HAS_VR:
+            from . import vr_motion
+            vr = {'domain': {'const': vr_motion.DOMAIN}, 'action': {'const': vr_motion.ACTION},
+                  'direction': {'const': 'forward'},
+                  'durationSeconds': {'type': 'number', 'minimum': vr_motion.MIN_SECONDS, 'maximum': vr_motion.MAX_SECONDS},
+                  'minimumTravelGameUnits': {'type': 'number', 'minimum': 10, 'maximum': 1_000_000}}
+            moves.append(movement(vr, vr_motion.MIN_SECONDS + vr_motion.STEP_OVERHEAD, vr_motion.MAX_TIMEOUT))
 
         return {'type': 'object', 'properties': {'schemaVersion': {'const': 1}, 'operation': {'const': 'tool'},
                 'tool': {'enum': ['inspect', 'platform', 'capture']}, 'args': {'type': 'object'},
@@ -54,9 +63,7 @@ def _property(name):
                                     'timeoutSeconds': {'maximum': owner_scene.TIMEOUT}}},
                     {'properties': {'tool': {'const': 'capture'}, 'args': {'const': owner_scene.CAPTURE_ARGS},
                                     'timeoutSeconds': {'maximum': owner_scene.TIMEOUT}}},
-                    movement(motion, MIN_SECONDS + STEP_OVERHEAD, MAX_SECONDS + STEP_OVERHEAD,
-                             ('minimumSampledMovementSeconds',)),
-                    movement(vr, vr_motion.MIN_SECONDS + vr_motion.STEP_OVERHEAD, vr_motion.MAX_TIMEOUT)]}
+                    *moves]}
     if name in ("binding", "expectedBinding"):
         return {"type": "object", "properties": {key: {"type": "string", "minLength": 1, "maxLength": 200}
                 for key in ("provider", "conversationId", "agentId")},

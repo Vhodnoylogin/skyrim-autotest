@@ -36,7 +36,7 @@ class PlayerEquipmentTests(unittest.TestCase):
         self.request = lambda: self.raw
         self.deadline = time.monotonic() + 10
         self.enterContext(patch('skyrim_autotest.runner.native.alive', return_value=True))
-        self.enterContext(patch('skyrim_autotest.runner.request', side_effect=self.respond))
+        self.enterContext(patch('skyrim_autotest.transport.request', side_effect=self.respond))
         self.enterContext(patch('skyrim_autotest.owned_saves.Events.read', return_value=[]))
 
     def respond(self, port, route, *args, **kwargs):

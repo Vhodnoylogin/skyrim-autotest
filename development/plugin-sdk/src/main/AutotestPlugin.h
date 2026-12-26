@@ -4,7 +4,7 @@
 #include "OwnedSnapshotProvider.h"
 #include "SEDirectPump.h"
 #include "VRInitialWorld.h"
-#include "ExampleEngineRuntime.h"
+#include "EngineRuntime.h"
 
 namespace autotest::plugin {
 using observation::Json;
@@ -130,7 +130,7 @@ struct Host {
     }
     static bool Load(const SKSE::LoadInterface* load)
     {
-        const auto anchors=example::AnchoredRuntime(load);
+        const auto anchors=observation::AnchoredRuntime(load);
         if (!(anchors.se && config::se) && !(anchors.vr && config::vr)) return false;
         if (!provider.Initialize(load,anchors.se,anchors.vr)) return false;
         const auto* messaging=SKSE::GetMessagingInterface();

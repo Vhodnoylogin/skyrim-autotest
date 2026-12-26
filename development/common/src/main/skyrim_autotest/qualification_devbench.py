@@ -4,7 +4,7 @@ import hashlib
 
 from .api_contract import MINIMUM_DEVBENCH, require_devbench_release
 from .qualification_steps import journal_rows
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 def _require(value, reason):

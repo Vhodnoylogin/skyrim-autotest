@@ -154,7 +154,7 @@ class VRGripMarkerTransferTests(unittest.TestCase):
         self.session = VRMarkerSession()
         self.enterContext(patch.object(native, "alive", return_value=True))
         self.enterContext(patch.object(native, "identity", return_value=self.session.state["game"]))
-        self.enterContext(patch.object(runner, "request", side_effect=lambda *a, **k: self.session.events_request(*a, **k)))
+        self.enterContext(patch.object(runner.transport, "request", side_effect=lambda *a, **k: self.session.events_request(*a, **k)))
         self.enterContext(patch.object(bootstrap, "wait_gameplay_ready", side_effect=self.ready))
 
     @staticmethod

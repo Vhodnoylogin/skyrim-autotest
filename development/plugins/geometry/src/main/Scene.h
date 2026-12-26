@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../havok/src/main/ActorHavok.h"
+#include "ActorHavok.h"
 #include "Mesh.h"
 #include <format>
 #include <string>

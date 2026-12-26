@@ -2,6 +2,8 @@
 from pathlib import Path
 import re
 
+from .component_selection import HAS_SE, HAS_VR, require as require_component
+
 INITIAL_WORLD_REQUIREMENT = 'Gameplay scenario requires an initial cell, pinned save or explicit New Game'
 
 TARGETS = {
@@ -62,6 +64,7 @@ def input_route(configuration, driver_backend=None, input_backend=None):
 
 def validate_scenario(configuration, scenario, driver_backend, input_backend):
     edition = target(configuration)['edition']
+    require_component(edition)
     if 'vr_virtual_calibration' in configuration and (edition, driver_backend, input_backend) != ('vr', 'file', 'driver'):
         raise ValueError('In-game calibration template requires virtual VR input')
     if ('vrMoveHold' in configuration.get('interactive_session', {})
@@ -73,12 +76,13 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('VR ownerScene requires owned installed SteamVR or the virtual OpenVR file adapter')
     from .game_wait import planned_hours as validate_game_waits
     validate_game_waits(scenario)
-    from .engine_hit_witness import planned as validate_hit_witness
-    validate_hit_witness(scenario, configuration)
-    from .se_motion import planned as validate_motion_hold
-    validate_motion_hold(scenario, configuration)
-    from .se_look import planned as validate_gameplay_aim
-    validate_gameplay_aim(scenario, configuration)
+    if HAS_SE:
+        from .engine_hit_witness import planned as validate_hit_witness
+        validate_hit_witness(scenario, configuration)
+        from .se_motion import planned as validate_motion_hold
+        validate_motion_hold(scenario, configuration)
+        from .se_look import planned as validate_gameplay_aim
+        validate_gameplay_aim(scenario, configuration)
     from .inspect_dependencies import planned as validate_inspect_dependencies
     validate_inspect_dependencies(scenario, configuration)
     if configuration.get('se_fixture_anchor') is not None:
@@ -98,15 +102,31 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             raise ValueError('vr_grip_fixture_transition requires the VR file driver and an explicit '
                              'New Game mobility probe with physicalGrab:true and a named gameplay cell without a pinned save')
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
-    from . import vr_button, vr_hand_motion, vr_melee
-    controller_actions = [step.get('args', {}).get('request', {}).get('action') for step in steps
-                          if step.get('tool') == 'platform']
-    if any(action in vr_button.ACTIONS for action in controller_actions):
-        vr_button.require_backend(edition, driver_backend, input_backend)
-    if any(action in (vr_hand_motion.ACTION, vr_melee.ACTION) for action in controller_actions):
-        vr_hand_motion.require_backend(edition, driver_backend, input_backend)
-    from .vr_hardware_pickup import planned as validate_hardware_pickup
-    validate_hardware_pickup(configuration, scenario)
+    for step in steps:
+        if step.get('tool') != 'platform':
+            continue
+        req = step['args'].get('request', {})
+        if req.get('domain') == 'actor-fixture-visibility':
+            from .native_session import settings
+            policies = settings(configuration)
+            if not policies.get('nativeBindings') or policies.get('npcPersistence') is not True:
+                raise ValueError('Fixture visibility requires native bindings and NPC persistence')
+        from .legacy_adapters import check_edition
+        check_edition(req, edition)
+        if edition == 'se' and (req.get('action') in ('place_fixture_reference_in_hand', 'tag_held_reference',
+                                                     'observe_vr_hardware_pickup')
+                                or req.get('observation') == 'hand.held_item'):
+            raise ValueError('VR hand and controller requests require the Skyrim VR target')
+    if HAS_VR:
+        from . import vr_button, vr_hand_motion, vr_melee
+        controller_actions = [step.get('args', {}).get('request', {}).get('action') for step in steps
+                              if step.get('tool') == 'platform']
+        if any(action in vr_button.ACTIONS for action in controller_actions):
+            vr_button.require_backend(edition, driver_backend, input_backend)
+        if any(action in (vr_hand_motion.ACTION, vr_melee.ACTION) for action in controller_actions):
+            vr_hand_motion.require_backend(edition, driver_backend, input_backend)
+        from .vr_hardware_pickup import planned as validate_hardware_pickup
+        validate_hardware_pickup(configuration, scenario)
     if driver_backend == 'hardware':
         from .restart_budget import plan as restart_plan
         if restart_plan(scenario)['maximum']:
@@ -130,8 +150,7 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             elif settings(configuration).get('npcPersistence') is not True:
                 raise ValueError('VR owned-save operations require a pinned fixture or the native save mapping provider')
     if edition == 'vr':
-        from .se_gameplay import DOMAIN as SE_GAMEPLAY
-        if any(step.get('tool') == 'platform' and step.get('args', {}).get('request', {}).get('domain') == SE_GAMEPLAY
+        if any(step.get('tool') == 'platform' and step.get('args', {}).get('request', {}).get('domain') == 'se-gameplay'
                for step in steps):
             raise ValueError('The se-gameplay domain requires the Skyrim SE target')
         if any(step.get('tool') == 'platform' and step.get('args', {}).get('request', {}).get('inventoryEquipment') is True
@@ -148,7 +167,8 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
     if any(step.get('tool') == 'native14' for step in steps):
         if edition != 'vr':
             raise ValueError('Native14 scenario reads require the VR target')
-        from .native14_live import configuration as native14_policy
+        from .legacy_adapters import require
+        native14_policy = require('native14_live').configuration
         native14_policy(configuration.get('native14_live'))
     from .photography import validate_edition as validate_photography
     validate_photography(edition, steps, configuration.get('photography', {}),

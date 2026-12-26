@@ -162,7 +162,7 @@ class MonitorTests(unittest.TestCase):
     def test_failed_input_checkpoint_stops_publication_call_and_preserves_prior_durable_state(self):
         self.state.update(inputBackend='driver',driverBackend='file',hardwareFrame=hardware.neutral())
         self.session.save();before=(self.root/'state.json').read_bytes()
-        with patch.object(hardware,'PATH',self.root/'frame.txt'),patch.object(runner,'atomic_json',side_effect=PermissionError('disk fault')):
+        with patch.object(hardware,'PATH',self.root/'frame.txt'),patch('skyrim_autotest.vr_session.atomic_json',side_effect=PermissionError('disk fault')):
             with self.assertRaisesRegex(PermissionError,'disk fault'):
                 self.session.driver_tool({'action':'publish','frame':hardware.neutral(),'holdSeconds':1})
         self.assertEqual((self.root/'state.json').read_bytes(),before)

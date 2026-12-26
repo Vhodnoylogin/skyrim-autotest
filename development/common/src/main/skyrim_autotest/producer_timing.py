@@ -3,7 +3,7 @@
 import re
 
 from . import inspect_extension
-from .scenarios import field, json_equal
+from .semantic_companion import field, json_equal
 
 
 FIELD = 'producerTiming'

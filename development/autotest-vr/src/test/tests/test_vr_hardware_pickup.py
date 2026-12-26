@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from skyrim_autotest import fixture_actors, platform, runner, vr_hardware, vr_hardware_pickup as pickup, vr_pickup
+from skyrim_autotest import platform_client, platform, runner, vr_hardware, vr_hardware_pickup as pickup, vr_pickup
 from test_vr_pickup import BINDING, FIXTURE, snapshot
 
 
@@ -243,7 +243,7 @@ class ReferenceEffectTests(unittest.TestCase):
         retired['refs'][1]['disabled'] = True
         backend.call.side_effect = [unloaded, retired]
         backend.remaining.return_value = 1.0
-        with patch.object(fixture_actors, 'owned_world', return_value=WORLD), patch.object(pickup.time, 'sleep'):
+        with patch.object(platform_client, 'owned_world', return_value=WORLD), patch.object(pickup.time, 'sleep'):
             count, final = pickup._effect(backend, FIXTURE, before, 5)
         self.assertEqual(count, 6)
         self.assertEqual(final['raw'], retired)
@@ -266,7 +266,7 @@ class ObserveTests(unittest.TestCase):
         self.backend = platform.Backend(self.session, time.monotonic() + 15)
         self.enterContext(patch.object(platform.Backend, 'tagged', return_value=FIXTURE))
         self.enterContext(patch('skyrim_autotest.vr_hardware_pickup.fence_devbench', return_value=nullcontext()))
-        self.enterContext(patch.object(fixture_actors, 'owned_world', return_value=WORLD))
+        self.enterContext(patch.object(platform_client, 'owned_world', return_value=WORLD))
         self.enterContext(patch.object(pickup, '_cue'))
         self.enterContext(patch.object(pickup.time, 'sleep'))
         scope = {'world': WORLD, 'server': SERVER, 'driver': {}, 'gameOpenVR': {}, 'providers': {},

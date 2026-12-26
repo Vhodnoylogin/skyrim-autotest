@@ -28,9 +28,9 @@ class PlayerMotion:
         self.world = None
 
     def read(self, deadline=None):
-        from .fixture_actors import owned_world
+        from .platform_client import owned_world
         from .platform import Backend
-        from .scenarios import result_type
+        from .semantic_companion import result_type
 
         end = time.monotonic() + 3
         b = Backend(self.session, min(end, deadline) if deadline is not None else end)

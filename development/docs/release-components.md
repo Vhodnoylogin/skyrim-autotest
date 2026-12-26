@@ -11,8 +11,9 @@ Skyrim Autotest has a common executor and three selectable components.
 
 Each installation includes the [same five core capabilities](standalone.md).
 Select one or both game editions. The semi-test pack extends the selected
-edition with human interaction. Each role installs its selected resources with
-the common executor. The complete portable ZIP and wheel offer a single
+edition with human interaction. Each role installs its Python implementation and resources with
+the common executor. A single-edition install omits the other edition’s code.
+[Private mod adapters](source-tree.md#private-test-adapters) live in their own repositories. The complete portable ZIP and wheel offer a single
 download for a standalone installation.
 
 ## Install
@@ -60,6 +61,6 @@ python tools/release_components.py verify --directory <component-directory> --ma
   VR capture additionally needs a compatible [strict renderer](vr-original-capture.md). External callbacks
   and audibility need their own evidence.
 
-The installation receipt records the selected resources and common executor
-hash. Native qualification records the tested edition, assets and delivery.
+The installation receipt records the selected resources, the full source hash
+(`executorSourceSha256`) and the installed runtime hash (`runtimeSourceSha256`). Native qualification records the tested edition, assets and delivery.
 [Edition qualification](executor-qualification.md)

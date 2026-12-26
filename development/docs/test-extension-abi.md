@@ -22,7 +22,7 @@ editions, rather than qualifying the installed provider or a game flow.
 For a new mod-owned observer, start with the [plugin SDK guide](plugin-api.md).
 For a direct registration example, see the [native player observation example](owned-snapshot-example.md).
 For external file evidence, the
-MorphBench companion in the source checkout (`integrations/morphbench/src/main/README.md`)
+MorphBench companion in the MorphBench checkout (`development/src/test/game/plugins/semantic-companion/README.md`)
 has its own request and receipt format. The operator runs it separately
 and attaches the result to the test report.
 

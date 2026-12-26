@@ -2,7 +2,7 @@
 #include "../observation/OwnedSnapshotProvider.h"
 #include "../observation/SEDirectPump.h"
 #include "../observation/VRInitialWorld.h"
-#include "ExampleEngineRuntime.h"
+#include "../observation/EngineRuntime.h"
 
 #include <cmath>
 
@@ -61,7 +61,7 @@ struct ExamplePlayer : autotest::observation::VRInitialWorld {
     }
 };
 
-using autotest::example::ExactSEThreadRuntime;
+using autotest::observation::ExactSEThreadRuntime;
 
 autotest::observation::Provider<ExamplePlayer> provider;
 
@@ -76,7 +76,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* load)
     if (!load) {
         return false;
     }
-    const auto anchors = autotest::example::AnchoredRuntime(load);
+    const auto anchors = autotest::observation::AnchoredRuntime(load);
     if (!provider.Initialize(load, anchors.se, anchors.vr)) {
         return false;
     }

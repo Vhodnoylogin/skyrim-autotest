@@ -76,7 +76,7 @@ class ObserverRetryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             session = runner.Session(directory, {'port': 1, 'game': {'pid': 42}})
             result = {'ok': False, 'error': 'queued read expired', 'outcome': 'abandoned_before_start'}
-            with patch.object(runner, 'request', side_effect=[{'pid': 42}, result]), patch.object(runner.native, 'alive', return_value=True):
+            with patch.object(runner.transport, 'request', side_effect=[{'pid': 42}, result]), patch.object(runner.native, 'alive', return_value=True):
                 with self.assertRaises(runner.ToolError) as raised:
                     session.tool('inspect', {'kind': 'world_observer'})
             self.assertEqual(raised.exception.result, result)

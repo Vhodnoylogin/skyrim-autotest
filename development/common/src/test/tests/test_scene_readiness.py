@@ -6,7 +6,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-from skyrim_autotest import runner, vr_probe
+from skyrim_autotest import runner, startup_world, vr_probe
 
 
 class Clock:
@@ -40,8 +40,8 @@ class Session:
 class SceneReadinessTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        self.time_patch = patch.object(vr_probe.time, 'monotonic', self.clock.monotonic)
-        self.sleep_patch = patch.object(vr_probe.time, 'sleep', self.clock.sleep)
+        self.time_patch = patch.object(startup_world.time, 'monotonic', self.clock.monotonic)
+        self.sleep_patch = patch.object(startup_world.time, 'sleep', self.clock.sleep)
         self.time_patch.start()
         self.sleep_patch.start()
         self.addCleanup(self.time_patch.stop)
@@ -51,7 +51,7 @@ class SceneReadinessTests(unittest.TestCase):
         errors = [runner.HTTPResponseError(code, 'api/tool/inspect', 'details-' + str(code))
                   for code in (500, 502, 503, 504)]
         session = Session(self.clock, errors)
-        self.assertEqual(vr_probe.wait_test_cell(session, 'QASmoke'),
+        self.assertEqual(startup_world.wait_test_cell(session, 'QASmoke'),
                          {'playerLoaded': True, 'cell': {'editorId': 'QASmoke'}})
         retries = [data for kind, data in session.logs if kind == 'bootstrap-scene-retry']
         self.assertEqual([data['status'] for data in retries], [500, 502, 503, 504])
@@ -64,7 +64,7 @@ class SceneReadinessTests(unittest.TestCase):
         error = runner.HTTPResponseError(500, 'api/tool/inspect', '')
         session = Session(self.clock, [error] * 100)
         with self.assertRaises(runner.HTTPResponseError):
-            vr_probe.wait_test_cell(session, 'QASmoke')
+            startup_world.wait_test_cell(session, 'QASmoke')
         self.assertEqual(self.clock.now, 2)
         self.assertEqual(len(session.calls), 3)
         self.assertEqual(session.logs[-1][1]['reason'], 'persistent-server-error')
@@ -76,18 +76,18 @@ class SceneReadinessTests(unittest.TestCase):
             with self.subTest(interruption=interruption):
                 self.clock.now = 0
                 session = Session(self.clock, [{'playerLoaded': True, 'cell': {'editorId': 'QASmoke'}}] * 4 + [interruption])
-                vr_probe.wait_test_cell(session, 'QASmoke')
+                startup_world.wait_test_cell(session, 'QASmoke')
                 self.assertEqual(self.clock.now, 10)
 
     def test_matching_text_only_in_error_is_not_readiness(self):
         session = Session(self.clock, [runner.HTTPResponseError(500, 'api/tool/inspect', 'QASmoke')] * 100)
         with self.assertRaises(runner.HTTPResponseError):
-            vr_probe.wait_test_cell(session, 'QASmoke')
+            startup_world.wait_test_cell(session, 'QASmoke')
 
     def test_wrong_cell_until_deadline_never_passes(self):
         session = Session(self.clock, [{'playerLoaded': True, 'cell': {'editorId': 'OtherCell'}}] * 100)
         with self.assertRaises(AssertionError):
-            vr_probe.wait_test_cell(session, 'QASmoke')
+            startup_world.wait_test_cell(session, 'QASmoke')
         self.assertEqual(self.clock.now, 90)
 
     def test_unknown_health_client_transport_and_started_errors_are_terminal(self):
@@ -102,18 +102,18 @@ class SceneReadinessTests(unittest.TestCase):
             with self.subTest(error=str(error)):
                 session = Session(self.clock, [error])
                 with self.assertRaises(type(error)):
-                    vr_probe.wait_test_cell(session, 'QASmoke')
+                    startup_world.wait_test_cell(session, 'QASmoke')
                 self.assertEqual(len(session.calls), 1)
 
     def test_only_structured_not_started_scene_read_is_retryable(self):
         error = runner.ToolError('inspect', {'kind': 'scene'},
                                  {'ok': False, 'error': 'busy', 'outcome': 'abandoned_before_start'})
         session = Session(self.clock, [error])
-        vr_probe.wait_test_cell(session, 'QASmoke')
+        startup_world.wait_test_cell(session, 'QASmoke')
         self.assertEqual(session.logs[0][1]['result'], error.result)
         other_read = runner.ToolError('inspect', {'kind': 'state'}, error.result)
         with self.assertRaises(runner.ToolError):
-            vr_probe.wait_test_cell(Session(self.clock, [other_read]), 'QASmoke')
+            startup_world.wait_test_cell(Session(self.clock, [other_read]), 'QASmoke')
 
     def test_late_success_never_passes(self):
         def late_scene():
@@ -121,7 +121,7 @@ class SceneReadinessTests(unittest.TestCase):
             return {'playerLoaded': True, 'cell': {'editorId': 'QASmoke'}}
         session = Session(self.clock, [late_scene])
         with self.assertRaisesRegex(TimeoutError, 'after readiness deadline'):
-            vr_probe.wait_test_cell(session, 'QASmoke')
+            startup_world.wait_test_cell(session, 'QASmoke')
         self.assertEqual(session.logs[-1][1]['reason'], 'response-after-deadline')
 
     def test_hand_probe_does_not_load_or_transfer_without_common_readiness(self):
@@ -138,7 +138,7 @@ class SceneReadinessTests(unittest.TestCase):
                                        io.BytesIO(b'{"error":"busy"}'))
         with patch.object(runner.urllib.request, 'urlopen', side_effect=error):
             with self.assertRaises(runner.HTTPResponseError) as raised:
-                runner.request(1, 'api/tool/inspect', {'kind': 'scene'})
+                runner.transport.request(1, 'api/tool/inspect', {'kind': 'scene'})
         self.assertEqual((raised.exception.status, raised.exception.route, raised.exception.body),
                          (500, 'api/tool/inspect', '{"error":"busy"}'))
 
@@ -147,10 +147,10 @@ class SceneReadinessTests(unittest.TestCase):
             session = runner.Session(directory, {'port': 1, 'game': {'pid': 42}})
             replies = [{'pid': 42}, {'messageBoxOpen': False}, {'pid': 42},
                        runner.HTTPResponseError(500, 'api/tool/inspect', ''), {'pid': 99}]
-            with patch.object(runner, 'request', side_effect=replies) as request, \
+            with patch.object(runner.transport, 'request', side_effect=replies) as request, \
                  patch.object(runner.native, 'alive', return_value=True):
                 with self.assertRaisesRegex(runner.Blocked, 'identity'):
-                    vr_probe.wait_test_cell(session, 'QASmoke')
+                    startup_world.wait_test_cell(session, 'QASmoke')
             self.assertEqual([call.args[1] for call in request.call_args_list],
                              ['api/health', 'api/tool/menu', 'api/health', 'api/tool/inspect', 'api/health'])
             self.assertIn('bootstrap-scene-retry', (Path(directory) / 'steps.jsonl').read_text())
@@ -160,7 +160,7 @@ class SceneReadinessTests(unittest.TestCase):
             '[json.exception.type_error.316] incomplete UTF-8 string; last byte: 0xC7')
         session = Session(self.clock, [error])
         with self.assertRaises(runner.HTTPResponseError):
-            vr_probe.wait_test_cell(session, 'QASmoke')
+            startup_world.wait_test_cell(session, 'QASmoke')
         self.assertEqual(len(session.calls), 1)
         self.assertEqual(self.clock.now, 0)
         self.assertEqual(session.logs[-1][1]['reason'], 'provider-text-serialization')
@@ -171,7 +171,7 @@ class SceneReadinessTests(unittest.TestCase):
                       {'playerLoaded': True, 'cell': {'editorId': 'QASmokeExtended'}}):
             self.clock.now = 0
             with self.subTest(scene=scene), self.assertRaises(AssertionError):
-                vr_probe.wait_test_cell(Session(self.clock, [scene] * 100), 'QASmoke')
+                startup_world.wait_test_cell(Session(self.clock, [scene] * 100), 'QASmoke')
 
     def test_late_known_modal_during_cell_wait_is_handled_before_scene_stability(self):
         clock = self.clock
@@ -190,8 +190,8 @@ class SceneReadinessTests(unittest.TestCase):
         def clear(actual):
             self.assertIs(actual, session)
             session.open = False
-        with patch.object(vr_probe, 'guard_fixture_modal', side_effect=clear) as guard:
-            vr_probe.wait_test_cell(session, 'QASmoke')
+        with patch.object(startup_world, 'guard_fixture_modal', side_effect=clear) as guard:
+            startup_world.wait_test_cell(session, 'QASmoke')
         self.assertEqual(guard.call_count, 1)
         self.assertEqual(self.clock.now, 7)
 
@@ -205,17 +205,17 @@ class SceneReadinessTests(unittest.TestCase):
                 raise AssertionError('No scene or mutations may follow unknown modal')
         session = Unknown(self.clock, [])
         with self.assertRaisesRegex(AssertionError, 'unclassified modal'):
-            vr_probe.wait_test_cell(session, 'QASmoke')
+            startup_world.wait_test_cell(session, 'QASmoke')
 
     def test_encoding_diagnostics_do_not_hide_unavailable_cell_identity(self):
         good = {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'name': None},
                 'textEncodingDiagnostics': {'invalidStringCount': 1}}
         session = Session(self.clock, [good] * 20)
-        self.assertEqual(vr_probe.wait_test_cell(session, 'QASmoke'), good)
+        self.assertEqual(startup_world.wait_test_cell(session, 'QASmoke'), good)
         self.clock.now = 0
         bad = {**good, 'cell': {'editorId': None, 'name': 'QASmoke'}}
         with self.assertRaises(AssertionError):
-            vr_probe.wait_test_cell(Session(self.clock, [bad] * 100), 'QASmoke')
+            startup_world.wait_test_cell(Session(self.clock, [bad] * 100), 'QASmoke')
 
     def test_deadline_accounts_for_health_and_does_not_start_late_scene_read(self):
         for health_duration in (2.5, 3):
@@ -228,7 +228,7 @@ class SceneReadinessTests(unittest.TestCase):
                         return {'pid': 42}
                     self.assertEqual(options['timeout'], .5)
                     return {'cell': 'QASmoke'}
-                with patch.object(runner, 'request', side_effect=request) as mocked, \
+                with patch.object(runner.transport, 'request', side_effect=request) as mocked, \
                      patch.object(runner.native, 'alive', return_value=True):
                     if health_duration == 3:
                         with self.assertRaises(TimeoutError):

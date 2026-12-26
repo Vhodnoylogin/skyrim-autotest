@@ -46,7 +46,7 @@ def snapshot_log(path, target):
 
 
 def collect(session, segment=None):
-    from .runner import P
+    from .config import P
     import re
     from .restart_budget import segment_number
     if segment is not None:

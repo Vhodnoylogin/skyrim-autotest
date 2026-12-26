@@ -31,7 +31,7 @@ def snapshot(sequence, *, handle=123, absent=False):
 
 class VRPickupTests(unittest.TestCase):
     def read(self, raw, previous=None):
-        with patch('skyrim_autotest.fixture_actors.owned_world', return_value={'worldGeneration': 1}):
+        with patch('skyrim_autotest.platform_client.owned_world', return_value={'worldGeneration': 1}):
             backend = Mock()
             backend.call.return_value = raw
             return vr_pickup.read_sample(backend, FIXTURE, BASE, previous)

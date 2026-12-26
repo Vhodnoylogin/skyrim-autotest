@@ -125,8 +125,9 @@ class InteractiveMotionTests(unittest.TestCase):
         with (patch.object(interactive.native, 'alive', side_effect=lambda identity: identity in (GAME, self.owner)),
               patch.object(inspect_extension, '_module', side_effect=mapped_module),
               patch.object(interactive, 'time', self.time), patch.object(platform, 'time', self.time),
+              patch('skyrim_autotest.platform_client.time', self.time), patch.object(runner.transport, 'time', self.time),
               patch.object(runner, 'time', self.time), patch.object(se_motion, 'time', self.time),
-              patch.object(runner, 'request', side_effect=self.endpoint)):
+              patch.object(runner.transport, 'request', side_effect=self.endpoint)):
             return interactive.run(self.session, self.settings)
 
     def receipt(self):

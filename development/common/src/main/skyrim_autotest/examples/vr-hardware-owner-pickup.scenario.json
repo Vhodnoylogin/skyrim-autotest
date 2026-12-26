@@ -18,7 +18,7 @@
           },
           "quantityItems": 1,
           "referenceTag": "hardware-firewood",
-          "placement": "settled reachable surface away from slot 13 and mouth"
+          "placement": "settled reachable surface"
         }
       },
       "timeout": 30,

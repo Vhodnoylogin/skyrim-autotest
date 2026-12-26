@@ -189,7 +189,7 @@ class TestExtensionTests(unittest.TestCase):
                 return {'pid': session.state['game']['pid']}
             self.fail('Tool request must not be sent after changing listener')
 
-        with (runner.fence_devbench(session), patch.object(runner, 'request', side_effect=request),
+        with (runner.fence_devbench(session), patch.object(runner.transport, 'request', side_effect=request),
               patch.object(runner.native, 'alive', return_value=True)):
             with self.assertRaisesRegex(runner.Blocked, 'endpoint or owned world changed'):
                 runner.Session.tool(session, 'papyrus', {'action': 'call'})
@@ -207,7 +207,7 @@ class TestExtensionTests(unittest.TestCase):
             session.state['port'] = 8801
             return {'called': True}
 
-        with (runner.fence_devbench(session), patch.object(runner, 'request', side_effect=request),
+        with (runner.fence_devbench(session), patch.object(runner.transport, 'request', side_effect=request),
               patch.object(runner.native, 'alive', return_value=True)):
             with self.assertRaisesRegex(runner.Blocked, 'endpoint or owned world changed'):
                 runner.Session.tool(session, 'papyrus', {'action': 'call'})
@@ -693,7 +693,7 @@ class TestExtensionTests(unittest.TestCase):
                 return {**image, 'path': r'C:\Replacement\ExampleState.dll'}
             return image
 
-        with (guarded, observation, physical_fixture, patch('skyrim_autotest.runner.request', side_effect=events),
+        with (guarded, observation, physical_fixture, patch('skyrim_autotest.transport.request', side_effect=events),
               patch.object(test_extension.native, 'alive', return_value=True),
               patch.object(inspect_extension, '_module', side_effect=provider_image),
               patch.object(mapped_images, 'collect', side_effect=required_images),

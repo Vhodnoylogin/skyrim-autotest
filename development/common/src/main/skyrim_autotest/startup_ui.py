@@ -22,7 +22,8 @@ def matches_ui(native, papyrus):
 
 def listener_baseline(session, cursor, deadline=None):
     """Fresh owned menu/epoch proof without queuing an ordinary game task."""
-    from .runner import request, native
+    from . import native
+    from .transport import request
     game = session.state.get('game')
     admission = session.state.get('seStartupAdmission', {})
     if (not isinstance(game, dict) or admission.get('completed') is not True or

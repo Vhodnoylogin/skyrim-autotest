@@ -183,7 +183,7 @@ def _native_call(backend, entry, arguments, target, *, invocation=None):
         raise BindingError("Native callback/typed return is unavailable; never replay this call")
     value = _value(response["returned"], entry["returnType"], returned=True)
     if invocation is not None:
-        from .restart_budget import digest
+        from .semantic_companion import canonical_hash as digest
 
         invocation.update(requestSha256=digest(request), responseSha256=digest(response))
         backend.s.log('interactive-binding-invocation', bindingId=entry['id'], **invocation)

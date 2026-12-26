@@ -10,9 +10,9 @@ import time
 from pathlib import Path
 
 from .storage import atomic_json
-from . import engine_hit_witness, mapped_images, se_look, se_motion, vr_save_mapping
-from .fixture_actors import owned_world
-from .platform import Backend
+from . import mapped_images
+from .component_selection import HAS_SE, HAS_VR
+from .platform_client import PlatformClient, owned_world
 
 
 _FILE = 'qualification-modules.json'
@@ -23,14 +23,15 @@ QUALIFICATION_MAPPED_IMAGE_EVIDENCE = 2
 _SHA256 = re.compile(r'[0-9a-f]{64}')
 _COMMON = ('devbench.dll', 'skyrimworldobserver.dll', 'autotestexampleobserver.dll')
 _VR_INSTALLED = ('vrik.dll', 'higgs_vr.dll')
-_MODULES = {
-    'se': _COMMON + (se_look.MODULE.casefold(), se_motion.DLL.casefold()),
-    'vr': _COMMON + (vr_save_mapping.MODULE.casefold(),) + _VR_INSTALLED,
-}
-_POLICIES = {
-    'se': {'se_look': se_look.staged_pins, 'se_motion': se_motion.staged_pins},
-    'vr': {'vr_save_mapping': vr_save_mapping.staged_pins},
-}
+_MODULES, _POLICIES = {}, {}
+if HAS_SE:
+    from . import engine_hit_witness, se_look, se_motion
+    _MODULES['se'] = _COMMON + (se_look.MODULE.casefold(), se_motion.DLL.casefold())
+    _POLICIES['se'] = {'se_look': se_look.staged_pins, 'se_motion': se_motion.staged_pins}
+if HAS_VR:
+    from . import vr_save_mapping
+    _MODULES['vr'] = _COMMON + (vr_save_mapping.MODULE.casefold(),) + _VR_INSTALLED
+    _POLICIES['vr'] = {'vr_save_mapping': vr_save_mapping.staged_pins}
 
 
 def _pins(state, edition, *, resolve_installed=True):
@@ -143,7 +144,7 @@ def capture(session, edition):
     path = Path(session.dir) / _FILE
     if 'qualificationModules' in state or path.exists() or path.is_symlink():
         raise ValueError('Qualification module evidence was already recorded')
-    backend = Backend(session, time.monotonic() + 28)
+    backend = PlatformClient(session, time.monotonic() + 28)
     pins = _pins(state, edition)
     binding = _binding(state, edition)
     generation = _initial_generation(state, binding['game'])

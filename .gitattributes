@@ -13,5 +13,13 @@ development/tools/native/*.lua text eol=lf
 development/tools/native/*.lock text eol=lf
 development/common/src/main/integrations/*.js text eol=lf
 development/common/src/main/agent-kit/*.txt text eol=lf
+# Keep the verified 0.5.0 distribution and its pinned Launch Queue 0.5.1
+# byte-identical on a fresh checkout. Two launcher/runtime inputs use mixed EOLs.
+development/tools/build/launch.cmd text eol=lf
+development/dashboard/src/main/Install.cmd text eol=lf
+development/dashboard/src/main/run.py -text whitespace=cr-at-eol
+development/common/src/main/skyrim_autotest/installed_plugins.py -text whitespace=cr-at-eol
+development/common/src/main/skyrim_autotest/npc_persistence.py text eol=crlf
+development/plugin-sdk/src/test/test_plugin_sdk.py text eol=crlf
 # Preserve the original bytes of historical proof inputs and measurements.
 architecture/verification/sa-package-w4/*/* -text whitespace=cr-at-eol

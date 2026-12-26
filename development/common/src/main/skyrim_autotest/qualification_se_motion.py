@@ -6,8 +6,8 @@ import re
 from . import inspect_extension, se_motion as motion
 from .qualification_se_look import _body, _call, _one, _require, request
 from .readiness_state import OFFICIAL_MENU_CONTRACT, gameplay_ready
-from .restart_budget import digest
-from .scenarios import json_equal
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import json_equal
 
 
 _REGISTRY = {'kind': 'extensions'}

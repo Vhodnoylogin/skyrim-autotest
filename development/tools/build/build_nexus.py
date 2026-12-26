@@ -23,13 +23,19 @@ LAUNCHERS = {'Autotest': ('', 'connect'),
 GUIDES = {'docs/nexus.md': 'START-HERE.md', 'docs/geometry-plugin.md': 'geometry-plugin.md',
           'docs/physics-plugins.md': 'physics-plugins.md'}
 RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, *GUIDES}
-# The two automated modes need neither player assistance nor standalone developer utilities.
-# The full portable, wheel and selectable developer components keep their sources.
-NEXUS_EXCLUDED = {f'skyrim_autotest/{name}.py' for name in (
-    'voice_audio', 'voice_listener', 'voice_operator', 'microphone_probe', 'asr_bridge',
-    'owner_speech', 'owner_text', 'owner_attach', 'owner_reply_artifact', 'owner_capture_archive',
-    'preset_domain', 'morph_session', 'matrix_lifecycle', 'matrix_evaluator', 'morph_analysis',
-    'manual_scene', 'morph_qualification', 'platform_mapping', 'dashboard_reset')}
+
+
+def runtime(edition):
+    return components.runtime_files(components.COMMON, edition)
+
+
+def _payload(files, edition):
+    required = RUNTIME | runtime(edition) | {'skyrim_autotest/AI_AGENTS.md'}
+    if missing := required - files.keys():
+        raise ValueError('Missing runtime files: ' + ', '.join(sorted(missing)))
+    examples = {name for name in files if name.startswith('skyrim_autotest/examples/')
+                and name.endswith('.json') and components._role(name) in (components.COMMON, edition)}
+    return {name: files[name].read_bytes() for name in required | examples}
 
 
 def support(embedded):
@@ -47,14 +53,7 @@ def support(embedded):
 def package(directory, edition, entries, output):
     prefix = PREFIX
     files = {path.relative_to(directory).as_posix(): path for path in directory.rglob('*') if path.is_file()}
-    if RUNTIME - files.keys():
-        raise ValueError('Missing runtime files: ' + ', '.join(sorted(RUNTIME - files.keys())))
-    payload = {name: path.read_bytes() for name, path in files.items()
-               if name in RUNTIME or name.startswith('skyrim_autotest/') and name not in NEXUS_EXCLUDED}
-    if any(name.lower().endswith(('.bin', '.gguf', '.onnx', '.safetensors', '.pt', '.pth')) for name in payload):
-        raise ValueError('Models belong outside the Nexus archives')
-    if edition == 'se':
-        payload.pop('skyrim_autotest/examples/startup.json', None)
+    payload = _payload(files, edition)
     for source, target in GUIDES.items():
         payload[target] = payload.pop(source).replace(b'(nexus.md)', b'(START-HERE.md)')
     payload.update(entries)
@@ -116,10 +115,11 @@ def build(distribution, manifest_sha256, embedded, output, *, dashboard=False):
             hashes[archive.name] = sha(archive)
         (staged / 'SHA256SUMS.txt').write_bytes(''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode())
         staged.rename(output)
-    installed = components._catalogue({name: pin for name, pin in manifest['components']['common']['files'].items()
-                                       if name not in NEXUS_EXCLUDED})
+    sources = {name: digest for role in manifest['components'].values() for name, digest in role['files'].items()}
+    pins = {edition: components.digest(components._catalogue({n: sources[n] for n in runtime(edition)}))
+            for edition in EDITIONS}
     return {'version': VERSION, 'python': PYTHON, 'pythonSha256': PYTHON_SHA256,
-            'runtimeSourceSha256': components.digest(installed),
+            'runtimeSourceSha256': pins,
             'executorSourceSha256': manifest['executorSourceSha256'], 'componentManifestSha256': pin,
             'manifestSha256': manifest_sha256, 'archives': hashes}
 

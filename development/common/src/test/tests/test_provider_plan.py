@@ -75,21 +75,6 @@ class ProviderPlanTests(unittest.TestCase):
             validate_scenario(cfg, {}, 'stock', 'devbench')
         validate_scenario(cfg, {}, 'file', 'driver')
 
-    def test_native14_and_save_mapping_are_compared_only_when_they_will_run(self):
-        inspect = {'tool': 'native14', 'args': {'select': {'enabled': 'frame.holstersEnabled'}}}
-        save = platform_step('input.perform', action='save_game', scope='owned-disposable-profile', saveTag='a')
-        cfg = {'game_edition': 'vr', 'allow_owned_save_load': True,
-               'vr_save_mapping': {'devbenchSha256': 'a' * 64, 'providerSha256': 'c' * 64},
-               'native14_live': {'maxAgeMicros': 1_000_000, 'absentModules': ['BodySlots.dll'],
-                                 'modules': [{'path': r'C:\Synthetic\DevBench.dll', 'sha256': 'b' * 64},
-                                             {'path': r'C:\Synthetic\VRIK.dll', 'sha256': 'd' * 64}]}}
-        with self.assertRaisesRegex(ValueError, r'devbench\.dll: VR save mapping and VR Native14 observation'):
-            provider_plan.validate(cfg, {'steps': [inspect, save]}, {})
-        provider_plan.validate(cfg, {'steps': [inspect]}, {})
-        provider_plan.validate(cfg, {'steps': [save]}, {})
-        cfg['native14_live']['modules'][0]['sha256'] = cfg['vr_save_mapping']['devbenchSha256']
-        provider_plan.validate(cfg, {'steps': [inspect, save]}, {})
-
     def test_only_root_skse_dll_staging_contributes_module_declarations(self):
         steps = [{'tool': 'inspect', 'args': {'kind': {'$state': 'DynamicProvider'}}},
                  {'tool': 'inspect', 'args': {'kind': PROVIDER}}]
@@ -125,30 +110,6 @@ class ProviderPlanTests(unittest.TestCase):
                                       'export': {'requiredModules': pins}}
         with self.assertRaisesRegex(ValueError, 'more than 64 distinct DLLs'):
             provider_plan.validate({}, {}, plan)
-
-    def test_native14_expected_absence_conflicts_with_an_active_module(self):
-        sample = {'tool': 'native14', 'args': {'select': {'enabled': 'frame.holstersEnabled'}}}
-        passive = {'tool': 'inspect', 'args': {'kind': 'scene'}}
-        steps = {'steps': [sample]}
-        cfg = {'game_edition': 'vr',
-               'native14_live': {'maxAgeMicros': 1_000_000, 'absentModules': ['Bodyslots.DLL'],
-                                 'modules': [{'path': 'C:/Synthetic/DevBench.dll', 'sha256': 'a' * 64},
-                                             {'path': 'C:/Synthetic/VRIK.dll', 'sha256': 'b' * 64}]},
-               'staged_plugins': [{'destination': 'SKSE/Plugins/resources/BodySlots.dll', 'sha256': 'c' * 64}]}
-        provider_plan.validate(cfg, steps, {})
-
-        cfg['staged_plugins'][0]['destination'] = 'skse/PLUGINS/BodySlots.DlL'
-        provider_plan.validate(cfg, {'steps': [passive]}, {})
-        with self.assertRaisesRegex(ValueError, r'Native14 requires bodyslots\.dll to be absent, but staged '):
-            provider_plan.validate(cfg, steps, {})
-
-        cfg['staged_plugins'].clear()
-        extension = {'steps:1': {'extension': 'example.body', 'operation': 'observe',
-                                  'export': {'providerModule': {'basename': 'BodySlots.dll', 'sha256': 'c' * 64}}}}
-        extension_step = {'tool': 'test-extension', 'args': {'extension': 'example.body',
-                                                            'operation': 'observe', 'request': {}}}
-        with self.assertRaisesRegex(ValueError, r'test extension example\.body/observe requires it'):
-            provider_plan.validate(cfg, {'steps': [sample, extension_step]}, extension)
 
     def test_config_check_and_runner_reject_the_same_abi_and_raw_inspect_conflict(self):
         with tempfile.TemporaryDirectory() as temporary:

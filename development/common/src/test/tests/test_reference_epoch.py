@@ -29,7 +29,7 @@ class ReferenceEpochTests(unittest.TestCase):
             session=self.session(directory, bound=False)
             responses=[{'headSeq':10,'events':[]},
                        {'headSeq':11,'events':[{'seq':11,'topic':'lifecycle','data':{'event':'newGame'}}]}]
-            with patch.object(runner,'request',side_effect=responses) as request:
+            with patch.object(runner.transport,'request',side_effect=responses) as request:
                 cursor=session.prepare_probe_reference()
                 with self.assertRaisesRegex(runner.Blocked,'world lifecycle'):
                     session.bind_probe_reference('0xFF001234',cursor)
@@ -42,7 +42,7 @@ class ReferenceEpochTests(unittest.TestCase):
             with self.subTest(field=field),tempfile.TemporaryDirectory() as directory:
                 session=self.session(directory)
                 response={'headSeq':11,'events':[{'seq':11,'topic':'lifecycle','data':{field:'preLoadGame'}}]}
-                with patch.object(runner,'request',return_value=response):
+                with patch.object(runner.transport,'request',return_value=response):
                     with self.assertRaisesRegex(runner.Blocked,'world lifecycle'):
                         session.validate_probe_reference()
                 self.assertFalse(session.state['probeObjectLive'])
@@ -50,7 +50,7 @@ class ReferenceEpochTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             session=self.session(directory)
             response={'headSeq':13,'events':[{'seq':13,'topic':'menu','data':{}}]}
-            with patch.object(runner,'request',return_value=response):
+            with patch.object(runner.transport,'request',return_value=response):
                 with self.assertRaisesRegex(runner.Blocked,'event gap'):
                     session.validate_probe_reference()
             self.assertFalse(session.state['probeObjectLive'])
@@ -58,7 +58,7 @@ class ReferenceEpochTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             session=self.session(directory)
             responses=[{'headSeq':11,'events':[]},{'headSeq':11,'events':[{'seq':11,'topic':'lifecycle','data':{'event':'postLoadGame'}}]}]
-            with patch.object(runner,'request',side_effect=responses) as request:
+            with patch.object(runner.transport,'request',side_effect=responses) as request:
                 with self.assertRaisesRegex(runner.Blocked,'world lifecycle'):
                     session.validate_probe_reference()
             self.assertEqual(request.call_count,2)
@@ -68,7 +68,7 @@ class ReferenceEpochTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             session=self.session(directory)
             responses=[{'headSeq':12,'events':[{'seq':11,'topic':'menu','data':{}}]},{'headSeq':12,'events':[{'seq':12,'topic':'menu','data':{}}]}]
-            with patch.object(runner,'request',side_effect=responses) as request:
+            with patch.object(runner.transport,'request',side_effect=responses) as request:
                 session.validate_probe_reference()
             self.assertEqual(session.state['probeEventCursor'],12)
             self.assertEqual(session.state['initialWorldTransition']['cursor'],12)
@@ -77,7 +77,7 @@ class ReferenceEpochTests(unittest.TestCase):
     def test_unseen_head_is_bounded_and_never_accepted_as_observed(self):
         with tempfile.TemporaryDirectory() as directory:
             session=self.session(directory)
-            with patch.object(runner,'request',return_value={'headSeq':12,'events':[]}) as request:
+            with patch.object(runner.transport,'request',return_value={'headSeq':12,'events':[]}) as request:
                 with self.assertRaisesRegex(runner.Blocked,'Unseen lifecycle head'):
                     session.validate_probe_reference()
             self.assertEqual(request.call_count,3)
@@ -91,11 +91,11 @@ class ReferenceEpochTests(unittest.TestCase):
                   {'headSeq': 12, 'events': [{'seq': 12, 'topic': 'menu'}]}], 'stream reset')):
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
                 session = self.session(directory)
-                with patch.object(runner, 'request', side_effect=replies), self.assertRaisesRegex(runner.Blocked, reason):
+                with patch.object(runner.transport, 'request', side_effect=replies), self.assertRaisesRegex(runner.Blocked, reason):
                     session.validate_probe_reference()
                 self.assertEqual(session.state['initialWorldTransition']['cursor'], 10)
                 self.assertFalse(session.state['probeObjectLive'])
-                with patch.object(runner, 'request') as request, self.assertRaisesRegex(ValueError, 'unavailable or invalidated'):
+                with patch.object(runner.transport, 'request') as request, self.assertRaisesRegex(ValueError, 'unavailable or invalidated'):
                     platform.Backend(session, time.monotonic() + 5).guard_world()
                 request.assert_not_called()
 
@@ -104,7 +104,7 @@ class ReferenceEpochTests(unittest.TestCase):
                               ({'topic': 'lifecycle', 'data': {}}, 'malformed lifecycle event')):
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
                 session = self.session(directory)
-                with patch.object(runner, 'request', return_value={'headSeq': 11, 'events': [{'seq': 11, **event}]}), \
+                with patch.object(runner.transport, 'request', return_value={'headSeq': 11, 'events': [{'seq': 11, **event}]}), \
                      self.assertRaisesRegex(runner.Blocked, reason):
                     session.validate_probe_reference()
                 self.assertTrue(session.state['initialWorldTransition']['worldInvalidated'])
@@ -114,7 +114,7 @@ class ReferenceEpochTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             session = self.session(directory)
             event = {'seq': 11, 'topic': 'menu', 'data': {'name': 'InventoryMenu', 'opening': False}}
-            with patch.object(runner, 'request', side_effect=[{'headSeq': 11, 'events': [event]}, {'headSeq': 11, 'events': []}]) as request:
+            with patch.object(runner.transport, 'request', side_effect=[{'headSeq': 11, 'events': [event]}, {'headSeq': 11, 'events': []}]) as request:
                 session.validate_probe_reference()
                 session.invalidate_probe_reference('deliberate retirement')
                 platform.Backend(session, time.monotonic() + 5).guard_world()
@@ -129,7 +129,7 @@ class ReferenceEpochTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             session = self.session(directory)
             self.alive.return_value = False
-            with patch.object(runner, 'request') as request, self.assertRaisesRegex(runner.Blocked, 'exact owned game'):
+            with patch.object(runner.transport, 'request') as request, self.assertRaisesRegex(runner.Blocked, 'exact owned game'):
                 session.validate_probe_reference()
             request.assert_not_called()
             self.assertFalse(session.state['probeObjectLive'])

@@ -6,10 +6,11 @@ import re
 
 from .session_guard import fence_devbench
 from . import actor_domain, fixture_anchor, inspect_extension, se_camera
-from .fixture_actors import PLAYER, owned_world
+from .fixture_actors import PLAYER
+from .platform_client import owned_world
 from .readiness_state import gameplay_ready
-from .restart_budget import digest
-from .scenarios import json_equal
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import json_equal
 
 
 ACTION = 'prepare-combat-lane'

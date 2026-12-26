@@ -23,14 +23,6 @@ inline Vector Point(const RE::NiPoint3& point)
     return {point.x, point.y, point.z};
 }
 
-inline bool BlockingMenu(RE::UI& ui)
-{
-    return ui.IsModalMenuOpen() || ui.IsItemMenuOpen() || ui.IsApplicationMenuOpen() ||
-           ui.IsMenuOpen(RE::MainMenu::MENU_NAME) || ui.IsMenuOpen(RE::LoadingMenu::MENU_NAME) ||
-           ui.IsMenuOpen(RE::RaceSexMenu::MENU_NAME) || ui.IsMenuOpen(RE::MessageBoxMenu::MENU_NAME) ||
-           ui.IsMenuOpen(RE::FaderMenu::MENU_NAME) || ui.IsMenuOpen(RE::DialogueMenu::MENU_NAME);
-}
-
 inline RE::NiCamera* PrimaryCamera(RE::NiAVObject& root)
 {
     std::array<RE::NiAVObject*, cameraTreeLimit> discovered{&root};

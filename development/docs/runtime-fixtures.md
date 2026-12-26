@@ -34,7 +34,11 @@ reused after an uncertain attempt. Native duplicate/source-array behavior and
 save/reload behavior need live verification; this adapter does not delete an
 uncertain engine form or pretend creation is rolled back inside a running game.
 
-Generic fixture placement measures all fourteen VRIK slot centers and the head
+The common `settled reachable surface` placement has no VRIK slot policy.
+Use the [private VRIK adapter](source-tree.md#private-test-adapters) for the
+slot-aware placement below and add the Body Slots adapter for potion tests.
+
+The slot-aware placement measures all fourteen VRIK slot centers and the head
 from actual scene transforms and native slot offsets. It checks separation
 before allocating a form and again at the settled reference. These positions
 are geometric exclusion, not evidence of absent contacts or a solver result.

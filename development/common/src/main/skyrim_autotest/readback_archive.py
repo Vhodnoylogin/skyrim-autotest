@@ -5,9 +5,10 @@ from collections import defaultdict
 from . import inspect_dependencies, inspect_extension, inventory_events
 from .qualification_modules import require_image
 from .qualification_run import _require, archived_evidence_marker
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 from .save_archive import _checkpoint, _kind, _one, _tool
-from .scenarios import first_step_failure, json_equal
+from .semantic_companion import json_equal
+from .scenarios import first_step_failure
 
 
 _REQUEST_ID = re.compile(r'[0-9a-f]{32}\Z')

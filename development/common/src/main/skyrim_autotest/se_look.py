@@ -7,9 +7,8 @@ import uuid
 
 from .api_contract import qualify_action
 from . import inspect_extension
-from .fixture_actors import owned_world
-from .platform import Backend
-from .scenarios import json_equal, result_type
+from .platform_client import PlatformClient, owned_world
+from .semantic_companion import json_equal, result_type
 
 
 ACTION = 'look-at-fixture'
@@ -63,14 +62,6 @@ def _export(pin):
         targetFormId={'type': 'string', 'pattern': '^0x[0-9a-fA-F]{1,8}$'})
 
 
-def _input_schema(b, world):
-    from .runner import request
-    registry = request(world['port'], 'api/tools', timeout=min(3, b.remaining()))
-    schema = require_input_schema(registry)
-    b.s.log('se-look-input-registry', registry=registry)
-    return schema
-
-
 def require_input_schema(registry):
     rows = registry.get('tools') if type(registry) is dict else None
     matches = [row for row in rows if type(row) is dict and row.get('name') == TOOL] if type(rows) is list else []
@@ -102,23 +93,19 @@ def require_input_capability(caps):
 
 
 def _admit(b, world):
-    from .restart_budget import digest
+    from .se_gameplay import admit_input
+    from .semantic_companion import canonical_hash
+
+    def controls(registry):
+        schema = registry(require_input_schema)
+        caps = b.call(TOOL, {'action': 'capabilities'})
+        require_input_capability(caps)
+        return {'inputSchemaSha256': canonical_hash(schema), 'inputCapability': caps}
+
     pins = policy(b.s.state['configuration'].get('se_look'))
-    export = _export(pins['observerSha256'])
-    inspect_extension.validate_export(export)
-    image = inspect_extension._module(b, world['game'], {'basename': 'devbench.dll', 'sha256': pins['devbenchSha256']})
-    schema = _input_schema(b, world)
-    caps = b.call(TOOL, {'action': 'capabilities'})
-    require_input_capability(caps)
-    observer = inspect_extension.admit(b, export, world['game'], b.call('inspect', {'kind': 'extensions'}), [])
-    if owned_world(b) != world:
-        raise ValueError('Owned world changed during SE aiming admission')
-    result = {'world': world, 'devbenchModule': image, 'inputSchemaSha256': digest(schema),
-              'inputCapability': caps, 'observer': observer}
-    b.s.state['seLookCapability'] = result
-    b.s.save()
-    b.s.log('se-look-capability', **result)
-    return result
+    return admit_input(b, world, mode='look', devbench_pin=pins['devbenchSha256'],
+                       export=_export(pins['observerSha256']), probes=[], read_controls=controls,
+                       current_world=owned_world)
 
 
 def qualify_scenario(session, scenario):
@@ -279,7 +266,7 @@ class Aim:
         return after, delta
 
     def settled_after(self, before):
-        b = Backend(self.session, min(self.b.end, time.monotonic() + 2.4))
+        b = PlatformClient(self.session, min(self.b.end, time.monotonic() + 2.4))
         prior = None
         while True:
             sample = self.read(b)

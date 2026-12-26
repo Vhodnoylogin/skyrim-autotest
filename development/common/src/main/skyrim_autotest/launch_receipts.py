@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from . import bridge_vfs, launch_lineage, launch_vfs, managed_profile_archive
 from .editions import TARGETS
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 Refused = launch_lineage.Refused

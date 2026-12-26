@@ -5,8 +5,8 @@ import re
 
 from . import engine_hit_witness as hits, inspect_extension, se_gameplay, se_look
 from . import se_combat_lane
-from .restart_budget import digest
-from .scenarios import json_equal
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import json_equal
 
 
 _NONCE = re.compile(r'[0-9a-f]{32}')

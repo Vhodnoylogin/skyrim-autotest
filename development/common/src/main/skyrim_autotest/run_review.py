@@ -11,7 +11,7 @@ from .actor_domain import form
 from .api_contract import NPC_IDENTITY_FIELDS, NPC_IDENTITY_OUTCOMES
 from .exit_projection import first_exit_observation, terminal_exit_observation
 from .qualification_steps import _decode
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 from .run_outcomes import ASSERTION_FAILURES, project as project_outcomes
 from .collected_fault import collected_game_faults
 from .readiness_reads import _abandoned_timeout
@@ -141,7 +141,7 @@ def scenario_gate(row, phase):
 
 def game_wait_outcome(row, phase):
     from .game_wait import OUTCOMES
-    from .scenarios import result_type
+    from .semantic_companion import result_type
     status, code = row.get('status'), row.get('reasonCode')
     hours, elapsed = row.get('requestedGameHours'), row.get('elapsedGameHours')
     if (not isinstance(status, str) or not isinstance(code, str) or code not in OUTCOMES.get(status, ())

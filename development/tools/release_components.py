@@ -12,7 +12,7 @@ sys.path[:0] = [str(ROOT / 'common/src/main'), str(ROOT)]
 
 from skyrim_autotest import __version__, component_selection
 from skyrim_autotest.command_bus import external_path
-from skyrim_autotest.restart_budget import digest
+from skyrim_autotest.semantic_companion import canonical_hash as digest
 from tools import release_bundle as canonical
 from tools.build_distribution import write_archive
 
@@ -21,12 +21,74 @@ MANIFEST = 'components.json'
 CONTRACT = 'skyrim-autotest-components/1'
 COMMON = 'common'
 PARTS = (COMMON, *component_selection.OPTIONAL)
+# Every executor input gets an explicit owner. New runtime code must not silently ship in both editions.
+_MODULES = {
+    'common': '''
+        __init__ __main__ actor_domain actor_inspection actor_scene admission_receipts agent_action
+        api_contract bootstrap boundary_collection bridge_vfs capture_artifact capture_events cli
+        collected_fault collection command_bus command_bus_http command_bus_mcp command_endpoint
+        component_selection config connection copied_profile crash_capture dashboard devbench_startup
+        draft_readiness editions effect_archive effect_witness executor_sources exit_projection
+        fixture_actors fixture_anchor fixture_files fixture_request fixture_settings fixture_visibility
+        frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity
+        inspect_dependencies inspect_extension inspect_series installed_plugins interactive
+        interactive_artifacts interactive_bindings inventory_events launch_attempts launch_lineage
+        launch_receipts launch_recovery launch_refusal launch_vfs legacy_adapters managed_profile_archive
+        manual_timeout mapped_image_win32 mapped_images menu_shutdown minidump modal_debug model_guide
+        native native_session npc_persistence observer_query owned_saves owner_return owner_scene pex
+        photo_index photography photography_pose photography_region platform platform_client platform_math
+        player_equipment plugin_forms plugin_order process_exit producer_timing profile_cache profile_inputs
+        provider_plan qualification_devbench qualification_example qualification_inputs
+        qualification_modules qualification_run qualification_saves qualification_steps qualification_timing
+        queue read_batch readback_archive readiness_reads readiness_state reference_state restart_archive
+        restart_budget root_builder run_inputs run_outcomes run_review runner runner_monitor runtime_items
+        save_archive save_custody save_mapping save_protection scenario_evidence scenarios
+        semantic_companion session_guard setup snapshot_archive startup_ui startup_world steam_restore
+        storage subject_reads subject_shutdown test_extension test_plan transport vfs_compare visual_freeze
+        windows_fault
+    '''.split(),
+    'se': '''
+        engine_hit_witness fixture_confirmation inventory_actions inventory_movie load_modal menu_crosshair
+        menu_pick_comparison motion_archive photo_archive photo_selection qualification_inventory
+        qualification_se_look qualification_se_motion root_builder_passive se_camera se_combat_lane
+        se_fixture_plan se_fixture_retirement se_gameplay se_look se_motion se_official_profile
+        se_photography se_standard_shutdown se_startup skyui_navigation
+    '''.split(),
+    'vr': '''
+        build_driver grip_exchange hardware mobility_probe qualification_vr qualification_vr_continuation
+        raw_openvr reach_posture tracking_basis virtual_calibration vr_button vr_control vr_controller
+        vr_grip_continuation vr_grip_fixture vr_grip_observation vr_hand_motion vr_hand_world
+        vr_handler_debug vr_hardware vr_hardware_pickup vr_inventory vr_melee vr_motion vr_pickup
+        vr_pickup_binding vr_pin_review vr_probe vr_process_custody vr_save_mapping vr_session vr_startup
+        vr_startup_evidence vr_tween vr_weapon
+    '''.split(),
+    'semi-test': '''
+        asr_bridge assisted_capture microphone_probe owner_attach owner_capture_archive owner_reply_artifact
+        owner_speech owner_text voice_audio voice_inbox voice_listener voice_operator
+    '''.split(),
+    'developer': '''
+        dashboard_reset platform_mapping
+    '''.split(),
+}
+_RUNTIME = {
+    f'skyrim_autotest/{name}.py': role for role, modules in _MODULES.items() for name in modules
+}
+if len(_RUNTIME) != sum(map(len, _MODULES.values())):
+    raise ValueError('Executor module assigned to more than one role')
+_RUNTIME.update({'skyrim_autotest/' + name: 'vr'
+                 for name in ('autotest_protocol.h', 'driver_protocol_v2.h', 'driver_sources.json')})
+
+
+def runtime_files(*roles):
+    return {name for name, role in _RUNTIME.items() if role in roles}
+
+
 _FILES = {
     'se': ('skyrim_autotest/examples/se-', 'docs/se-', 'docs/devbench-136-engine-hit.md',
            'docs/devbench-136-inventory-menu.md', 'docs/devbench-136-se-combined.md',
            'docs/devbench-modern-se.md', 'docs/photography-se.md', 'native/devbench/SEGameplayLook.h',
            'tools/apply_devbench_136_se_combined.py', 'tools/devbench_136_se_look.py'),
-    'vr': ('skyrim_autotest/examples/vr-', 'docs/vr-', 'docs/driver-protocol.md', 'docs/root-builder.md',
+    'vr': ('skyrim_autotest/examples/vr-', 'skyrim_autotest/examples/startup.json', 'docs/vr-', 'docs/driver-protocol.md', 'docs/root-builder.md',
            'native/devbench/VRDeviceProvenance.inl',
            'native/vr-capture/', 'tests/native/vr_png_', 'tools/native/vr_original_capture.',
            'native/vr-inventory/', 'tests/native/InventorySelectionTest.cpp', 'tools/native/vr_inventory_selection.',
@@ -38,6 +100,12 @@ _FILES = {
 
 
 def _role(name):
+    if name in _RUNTIME:
+        # Tools for the full developer installation never enter the public allowlist.
+        return COMMON if _RUNTIME[name] == 'developer' else _RUNTIME[name]
+    path = PurePosixPath(name)
+    if path.parent == canonical._PACKAGE and path.suffix in canonical._CATALOGUE_SUFFIXES:
+        raise ValueError('Unassigned executor input: ' + name)
     return next((role for role, paths in _FILES.items() if name.startswith(paths)), COMMON)
 
 
@@ -108,7 +176,7 @@ def _manifest(directory, manifest_sha256):
     if (len(names) != len(all_files) or len(names) > canonical._MAX_FILES
             or any(str(parent).casefold() in names for name in all_files for parent in PurePosixPath(name).parents)
             or component_selection.FILENAME.casefold() in names
-            or not {'run.py', 'skyrim_autotest/cli.py', 'skyrim_autotest/component_selection.py'} <= all_files.keys()
+            or 'run.py' not in all_files or not _RUNTIME.keys() <= all_files.keys()
             or manifest['canonicalSourceFilesSha256'] != digest(all_files)
             or manifest['executorSourceSha256'] != digest(_catalogue(all_files))):
         raise ValueError('Component inventory differs from the common executor and canonical projection')
@@ -192,7 +260,9 @@ def install(directory, manifest_sha256, output, selected):
             'contract': component_selection.SCHEMA, 'roles': selected, 'componentManifestSha256': manifest_sha256,
         }))
         staged.rename(output)
+    installed = {name: pin for role in present for name, pin in parts[role]['files'].items()}
     return {'root': str(output), 'roles': list(selected), 'componentManifestSha256': manifest_sha256,
+            'runtimeSourceSha256': digest(_catalogue(installed)),
             'executorSourceSha256': manifest['executorSourceSha256'], 'liveQualified': False}
 
 

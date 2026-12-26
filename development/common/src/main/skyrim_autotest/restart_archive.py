@@ -8,7 +8,7 @@ from . import launch_lineage, launch_receipts, owned_saves, restart_budget
 from .editions import TARGETS
 from .qualification_run import _entries, _require
 from .save_archive import _kind, _lifecycle, _one, _restart_for_game, _tool
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 def _vfs_checks(scoped, state, dispatch, target, target_line, launch_line, expires_at):

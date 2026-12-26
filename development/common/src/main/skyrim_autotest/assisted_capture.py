@@ -9,68 +9,15 @@ import json
 import os
 from pathlib import Path
 import re
-import struct
 import subprocess
 import time
-from urllib.request import Request, urlopen
 import zlib
+from urllib.request import Request, urlopen
 
-from .voice_inbox import atomic, locked
+from .storage import atomic, locked
 
 
-def image_info(data):
-    if data.startswith(b'\x89PNG\r\n\x1a\n'):
-        offset, compressed, dimensions = 8, bytearray(), None
-        ended = False
-        while offset + 12 <= len(data):
-            size = struct.unpack_from('>I', data, offset)[0]
-            kind = data[offset + 4:offset + 8]
-            end = offset + 12 + size
-            if end > len(data):
-                raise ValueError('Truncated PNG chunk')
-            payload = data[offset + 8:offset + 8 + size]
-            if zlib.crc32(kind + payload) & 0xffffffff != struct.unpack_from('>I', data, end - 4)[0]:
-                raise ValueError('PNG CRC mismatch')
-            if dimensions is None:
-                if kind != b'IHDR' or size != 13:
-                    raise ValueError('PNG header missing')
-                width, height, depth, colour, compression, filtering, interlace = struct.unpack('>IIBBBBB', payload)
-                if depth != 8 or colour not in (0, 2, 4, 6) or compression or filtering or interlace:
-                    raise ValueError('Unsupported PNG encoding; do not claim verified image')
-                dimensions = width, height
-                channels = {0: 1, 2: 3, 4: 2, 6: 4}[colour]
-            elif kind == b'IDAT':
-                compressed.extend(payload)
-            elif kind == b'IEND':
-                if size or end != len(data):
-                    raise ValueError('Invalid PNG end')
-                ended = True
-                break
-            offset = end
-        if not ended or not dimensions or not compressed:
-            raise ValueError('Incomplete PNG')
-        width, height = dimensions
-        expected = height * (1 + width * channels)
-        if not width or not height or expected > 128 * 1024 * 1024:
-            raise ValueError('Image dimensions exceed bounded decoder')
-        decoder = zlib.decompressobj()
-        raw = decoder.decompress(compressed, expected + 1)
-        if len(raw) != expected or not decoder.eof or decoder.unused_data:
-            raise ValueError('Incomplete/excess PNG pixels')
-        stride = 1 + width * channels
-        if any(raw[i] > 4 for i in range(0, len(raw), stride)):
-            raise ValueError('Invalid PNG row filter')
-        return dict(format='png', width=width, height=height)
-    if data.startswith(b'BM') and len(data) >= 54:
-        declared, offset = struct.unpack_from('<I', data, 2)[0], struct.unpack_from('<I', data, 10)[0]
-        header, width, height, planes, bits, compression = struct.unpack_from('<IiiHHI', data, 14)
-        if header < 40 or width <= 0 or not height or planes != 1 or bits not in (24, 32) or compression != 0:
-            raise ValueError('Unsupported BMP encoding')
-        expected = abs(height) * (((width * bits + 31) // 32) * 4)
-        if declared != len(data) or offset < 14 + header or offset + expected > len(data):
-            raise ValueError('Incomplete BMP pixels')
-        return dict(format='bmp', width=width, height=abs(height))
-    raise ValueError('Unsupported/invalid image; expected PNG or uncompressed BMP')
+from .capture_artifact import image_info
 
 
 def speak(text, output):

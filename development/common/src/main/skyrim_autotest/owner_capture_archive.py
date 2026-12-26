@@ -7,12 +7,12 @@ import zlib
 
 from . import capture_artifact, capture_events, inventory_events, mapped_images, owner_scene
 from .actor_domain import form
-from .assisted_capture import image_info
+from .capture_artifact import image_info
 from .qualification_modules import _valid_game
 from .qualification_steps import journal_rows, _artifact, _decode, _is_digest, _read_json
 from .readiness_state import gameplay_ready
-from .restart_budget import digest
-from .scenarios import json_equal
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import json_equal
 
 
 _WORLD = ('runId', 'game', 'port', 'worldGeneration')

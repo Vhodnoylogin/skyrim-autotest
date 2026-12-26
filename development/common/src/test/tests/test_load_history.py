@@ -16,7 +16,7 @@ class LoadHistoryTests(unittest.TestCase):
             f.b.s.capture_probe_cursor=lambda:self.fail('same-process load must use the guarded world cursor')
             events=[fixture.event(cursor+1,'preLoadGame'),fixture.event(cursor+2,'postLoadGame')]
             responses=[{'headSeq':cursor+2,'events':events},{'headSeq':cursor+2,'events':[]}]
-            with patch('skyrim_autotest.runner.request',side_effect=responses), \
+            with patch('skyrim_autotest.transport.request',side_effect=responses), \
                  patch('skyrim_autotest.bootstrap.wait_gameplay_ready',return_value=(scene,{})), \
                  patch('skyrim_autotest.platform.initialize_controllers'):
                 owned_saves.perform(f.b,f.request('load_game'))
@@ -36,7 +36,7 @@ class LoadHistoryTests(unittest.TestCase):
         f=fixture.OwnedSaveTests();f.setUp();self.addCleanup(f.doCleanups)
         records=[];f.b.s.log=lambda kind,**data:records.append(data)
         malformed={'headSeq':2,'events':[fixture.event(2,'postLoadGame')]}
-        with patch('skyrim_autotest.runner.request',return_value=malformed),self.assertRaisesRegex(ValueError,'gap'):
+        with patch('skyrim_autotest.transport.request',return_value=malformed),self.assertRaisesRegex(ValueError,'gap'):
             owned_saves.Events(f.b,0).read()
         self.assertEqual(records[0]['envelope'],malformed)
 

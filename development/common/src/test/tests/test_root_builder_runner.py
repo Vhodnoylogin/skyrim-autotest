@@ -372,7 +372,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
                    mock.patch.object(session, 'discover'),
                    mock.patch.object(session, 'own', side_effect=AssertionError('PID-only ownership forbidden')),
                    mock.patch.object(session, 'wait_task_queue'),
-                   mock.patch.object(runner, 'request', side_effect=request),
+                   mock.patch.object(runner.transport, 'request', side_effect=request),
                    mock.patch('skyrim_autotest.vr_startup.require_configuration'),
                    mock.patch('skyrim_autotest.vr_startup.Admission', return_value=admission),
                    mock.patch('skyrim_autotest.launch_lineage.record', side_effect=record_launch),

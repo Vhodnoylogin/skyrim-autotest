@@ -17,7 +17,7 @@ from .native_session import settings as native_settings
 from . import actor_domain, native
 from .api_contract import CapabilityError, require_npc_identity, supports, validate_description
 from .interactive_bindings import BindingError, _native_call, bounded_deadline, frozen_policy, validate
-from .platform import Backend
+from .platform_client import PlatformClient, require_owned_world as _owned
 from .readiness_state import gameplay_ready
 
 
@@ -159,25 +159,6 @@ def require_fixture_tag(session, tag):
     return entry
 
 
-def _owned(backend, game):
-    state = backend.s.state
-    if (not game or state.get("game") != game or not native.alive(game) or not state.get("testProfile") or
-            state.get("gameplayBootstrap", {}).get("completed") is not True or
-            type(state.get("ownedWorldGeneration")) is not int or state["ownedWorldGeneration"] <= 0):
-        raise BindingError("Fixture operation requires the exact owned disposable gameplay world")
-    backend.remaining()
-    backend.guard_world()
-    backend.remaining()
-
-
-def owned_world(backend):
-    state = backend.s.state
-    game = copy.deepcopy(state.get('game'))
-    _owned(backend, game)
-    return {'game': game, 'worldGeneration': state['ownedWorldGeneration'],
-            'runId': state['id'], 'port': state['port']}
-
-
 def guard(session, spec, deadline, policy):
     """Reusable actual witness guard for existing semantic NPC mutations."""
     policy = frozen_policy(session, policy)
@@ -186,7 +167,7 @@ def guard(session, spec, deadline, policy):
     if spec["base"] not in policy["fixtureActorBases"]:
         raise BindingError("Actor base is outside the frozen fixture allowlist")
     require_fixture(session, spec)
-    backend = Backend(session, deadline)
+    backend = PlatformClient(session, deadline)
     game = copy.deepcopy(session.state.get("game"))
     _owned(backend, game)
     observed = actor_domain.observe_actor(backend, spec)
@@ -269,7 +250,7 @@ def create(session, request, deadline, policy):
     records = session.state.setdefault("interactiveActorFixtures", {})
     if not isinstance(records, dict) or request["tag"] in records or len(records) >= 16:
         raise BindingError("Fixture tag already attempted or sixteen-actor limit reached; never replay")
-    backend = Backend(session, deadline)
+    backend = PlatformClient(session, deadline)
     game = copy.deepcopy(session.state.get("game"))
     def ready():
         _owned(backend, game)

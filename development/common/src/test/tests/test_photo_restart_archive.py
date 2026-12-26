@@ -170,7 +170,7 @@ def _record_archive(root, custody, *, replacement_session):
     custody.state = custody.session.state = session.state
     session.log('readiness-api-contract', gameplayReady=False, **readiness)
     session.log('initial-world-completed', transition=state['initialWorldTransition'])
-    with (patch.object(runner, 'request', side_effect=model.call),
+    with (patch.object(runner.transport, 'request', side_effect=model.call),
           patch.object(game_restart, 'start', side_effect=restart),
           patch.object(owned_saves, 'time', SimpleNamespace(monotonic=count().__next__)),
           patch('skyrim_autotest.inspect_extension._module', side_effect=image),

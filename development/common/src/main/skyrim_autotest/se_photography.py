@@ -7,7 +7,7 @@ import time
 from .session_guard import Blocked
 from . import inspect_extension, photography_region
 from .capture_events import require_capture_registration, validate_capture_receipt
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 _PROVIDER = 'autotest_se_photography'
@@ -122,11 +122,11 @@ def _open_shaders_sdr(backend):
 
 def qualify(session, policy, capture_provider, deadline, *, owned_load=None):
     """Bind the declared providers to the common gameplay epoch before fixture actions."""
-    from .platform import Backend
-    from .runner import request
+    from .platform_client import PlatformClient
+    from .transport import request
     from .capture_events import validate_descriptor
 
-    backend = Backend(session, deadline)
+    backend = PlatformClient(session, deadline)
     state = session.state
     context = _context(state, policy)
     game, generation = context['game'], context['worldGeneration']
@@ -345,7 +345,7 @@ def pose(backend, policy, entry):
 
 def validate_snapshot(value, reference):
     from .actor_domain import form
-    from .scenarios import result_type
+    from .semantic_companion import result_type
 
     camera, actor, ui = (value.get(name, {}) for name in ('camera', 'actor', 'ui'))
     matrix = camera.get('worldToCam')

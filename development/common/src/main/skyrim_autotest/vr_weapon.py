@@ -1,7 +1,7 @@
 """Observe one weapon draw or sheathe on the stock virtual Vive lane."""
 from . import vr_inventory
 from .readiness_state import OFFICIAL_BENIGN_MENUS, menus_block_gameplay
-from .scenarios import result_type
+from .semantic_companion import result_type
 
 
 ACTION = 'ready-vive-weapon'

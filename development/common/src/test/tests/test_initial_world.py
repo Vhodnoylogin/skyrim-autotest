@@ -108,9 +108,9 @@ class InitialWorldTests(unittest.TestCase):
             return dict(headSeq=12, events=[])
         with patch.object(bootstrap, 'prepare_startup_screen'), \
              patch.object(bootstrap, 'wait_gameplay_ready', return_value=(SCENE, MENUS)), \
-             patch.object(bootstrap.vr_probe, 'guard_fixture_modal', return_value=False), \
-             patch.object(bootstrap.vr_probe, 'wait_test_cell', return_value=SCENE), \
-             patch.object(runner, 'request', side_effect=native_request):
+             patch.object(bootstrap.startup_world, 'guard_fixture_modal', return_value=False), \
+             patch.object(bootstrap.startup_world, 'wait_test_cell', return_value=SCENE), \
+             patch.object(runner.transport, 'request', side_effect=native_request):
             bootstrap.prepare_gameplay(s, dict(cell='QASmoke', fixture=fixture))
             platform.Backend(s, time.monotonic()+10).guard_world()
         self.assertEqual(s.state['ownedWorldGeneration'], 1)
@@ -196,9 +196,9 @@ class InitialWorldTests(unittest.TestCase):
                     return {}
 
                 s.tool.side_effect = call
-                with patch.object(runner, 'request', side_effect=native_request), \
-                     patch.object(bootstrap.vr_probe, 'guard_fixture_modal', return_value=False), \
-                     patch.object(bootstrap.vr_probe, 'wait_test_cell', return_value=SCENE), \
+                with patch.object(runner.transport, 'request', side_effect=native_request), \
+                     patch.object(bootstrap.startup_world, 'guard_fixture_modal', return_value=False), \
+                     patch.object(bootstrap.startup_world, 'wait_test_cell', return_value=SCENE), \
                      patch.object(bootstrap, 'wait_gameplay_ready', side_effect=lambda _s,cell,new,**k: (SCENE if cell else realm, MENUS)):
                     self.assertEqual(bootstrap.prepare_vr_grip_cell(s, scenario), 'QASmoke')
                     self.assertEqual(bootstrap.vr_probe.require_probe_world(s, {'cell':'QASmoke'}), SCENE)
@@ -221,7 +221,7 @@ class InitialWorldTests(unittest.TestCase):
         s.state.update(scenario=scenario, gameplayBootstrap=dict(completed=True, scene=scene, menus=MENUS),
                        initialWorldTransition=dict(completed=True, afterGame=s.state['game'], worldGeneration=1, cursor=10),
                        ownedWorldGeneration=1)
-        with patch.object(runner, 'request', return_value=dict(headSeq=11, events=[event(11, 'preLoadGame')])) as request, \
+        with patch.object(runner.transport, 'request', return_value=dict(headSeq=11, events=[event(11, 'preLoadGame')])) as request, \
              self.assertRaisesRegex(ValueError, 'Later world transition'):
             bootstrap.prepare_vr_grip_cell(s, scenario)
         self.assertEqual(request.call_args.args[1], 'api/events?since=10')
@@ -236,9 +236,9 @@ class InitialWorldTests(unittest.TestCase):
         s.state.update(scenario=scenario, gameplayBootstrap=dict(completed=True, scene=realm, menus=MENUS),
                        initialWorldTransition=dict(completed=True, afterGame=s.state['game'], worldGeneration=1, cursor=10),
                        ownedWorldGeneration=1)
-        with patch.object(runner, 'request', return_value=dict(headSeq=10, events=[])), \
-             patch.object(bootstrap.vr_probe, 'guard_fixture_modal', return_value=False), \
-             patch.object(bootstrap.vr_probe, 'wait_test_cell', return_value=SCENE), \
+        with patch.object(runner.transport, 'request', return_value=dict(headSeq=10, events=[])), \
+             patch.object(bootstrap.startup_world, 'guard_fixture_modal', return_value=False), \
+             patch.object(bootstrap.startup_world, 'wait_test_cell', return_value=SCENE), \
              patch.object(bootstrap, 'wait_gameplay_ready', return_value=(SCENE, MENUS)):
             with self.assertRaisesRegex(ValueError, 'fresh native destination event'):
                 bootstrap.prepare_vr_grip_cell(s, scenario)
@@ -250,7 +250,7 @@ class InitialWorldTests(unittest.TestCase):
     def prepared(self):
         s = Session()
         w = InitialWorld(s, 'fixture')
-        with patch.object(runner, 'request', return_value=dict(headSeq=12, events=[
+        with patch.object(runner.transport, 'request', return_value=dict(headSeq=12, events=[
                 event(11, 'preLoadGame'), event(12, 'postLoadGame')])):
             w.complete(SCENE, MENUS)
         s.state['gameplayBootstrap'] = dict(completed=True)
@@ -266,7 +266,7 @@ class InitialWorldTests(unittest.TestCase):
         for reply in replies:
             with self.subTest(reply=reply):
                 s = Session(); w = InitialWorld(s, 'fixture')
-                with patch.object(runner, 'request', return_value=reply), self.assertRaises(ValueError):
+                with patch.object(runner.transport, 'request', return_value=reply), self.assertRaises(ValueError):
                     w.complete(SCENE, MENUS)
                 self.assertFalse(s.state['initialWorldTransition']['completed'])
                 self.assertNotIn('ownedWorldGeneration', s.state)
@@ -274,18 +274,18 @@ class InitialWorldTests(unittest.TestCase):
     def test_later_event_invalidates_initial_guard_permanently(self):
         s, w = self.prepared()
         b = platform.Backend(s, time.monotonic()+10)
-        with patch.object(runner, 'request', return_value=dict(headSeq=13, events=[event(13, 'preLoadGame')])), \
+        with patch.object(runner.transport, 'request', return_value=dict(headSeq=13, events=[event(13, 'preLoadGame')])), \
              self.assertRaisesRegex(ValueError, 'Later world'):
             b.guard_world()
         self.assertTrue(w.record['worldInvalidated'])
-        with patch.object(runner, 'request') as request, self.assertRaises(ValueError):
+        with patch.object(runner.transport, 'request') as request, self.assertRaises(ValueError):
             b.guard_world()
         request.assert_not_called()
 
     def test_incomplete_later_owned_load_never_falls_back_to_valid_initial_world(self):
         s, _ = self.prepared()
         s.state['ownedLoadTransition'] = dict(completed=False)
-        with patch.object(runner, 'request') as request, self.assertRaises(ValueError):
+        with patch.object(runner.transport, 'request') as request, self.assertRaises(ValueError):
             platform.Backend(s, time.monotonic()+10).guard_world()
         request.assert_not_called()
 
@@ -294,25 +294,25 @@ class InitialWorldTests(unittest.TestCase):
                        lambda s:s.state.update(ownedWorldGeneration=2),
                        lambda s:s.state['gameplayBootstrap'].update(completed=False)):
             s, _ = self.prepared(); change(s)
-            with patch.object(runner, 'request') as request, self.assertRaises(ValueError):
+            with patch.object(runner.transport, 'request') as request, self.assertRaises(ValueError):
                 platform.Backend(s, time.monotonic()+10).guard_world()
             request.assert_not_called()
         s = Session(); w = InitialWorld(s, 'fixture')
-        with patch.object(runner, 'request', return_value=dict(headSeq=12, events=[
+        with patch.object(runner.transport, 'request', return_value=dict(headSeq=12, events=[
                 event(11, 'preLoadGame'), event(12, 'postLoadGame')])), self.assertRaises(ValueError):
             w.complete(SCENE, dict(messageBoxOpen=True, openMenus=[], menuStates=[]))
         self.assertNotIn('ownedWorldGeneration', s.state)
 
     def test_cell_and_new_game_require_their_actual_native_transition_proofs(self):
         s = Session(); w = InitialWorld(s, 'cell')
-        with patch.object(runner, 'request', return_value=dict(headSeq=10, events=[])), self.assertRaises(ValueError):
+        with patch.object(runner.transport, 'request', return_value=dict(headSeq=10, events=[])), self.assertRaises(ValueError):
             w.complete(SCENE, MENUS)
-        with patch.object(runner, 'request', return_value=dict(headSeq=11, events=[
+        with patch.object(runner.transport, 'request', return_value=dict(headSeq=11, events=[
                 dict(seq=11, topic='scene.cellLoaded', data=dict(cell='QASmoke'))])):
             w.complete(SCENE, MENUS)
         self.assertEqual(s.state['ownedWorldGeneration'], 1)
         s = Session(); w = InitialWorld(s, 'new-game')
-        with patch.object(runner, 'request', return_value=dict(headSeq=10, events=[])), self.assertRaises(ValueError):
+        with patch.object(runner.transport, 'request', return_value=dict(headSeq=10, events=[])), self.assertRaises(ValueError):
             w.complete(SCENE, MENUS)
 
     def test_new_game_accepts_only_the_same_contiguous_native_menu_cell_proof(self):
@@ -322,7 +322,7 @@ class InitialWorldTests(unittest.TestCase):
                  dict(seq=13, topic='scene.cellLoaded', data=dict(cell='QASmoke'))]
         s.state['newGameStarted'] = dict(saveLoaded=False, consoleBootstrap=False,
                                          events=fresh, initialScene=SCENE)
-        with patch.object(runner, 'request', return_value=dict(headSeq=13, events=fresh)):
+        with patch.object(runner.transport, 'request', return_value=dict(headSeq=13, events=fresh)):
             w.complete(SCENE, MENUS)
         with self.assertRaisesRegex(ValueError, 'no replay'):
             w.complete(SCENE, MENUS)

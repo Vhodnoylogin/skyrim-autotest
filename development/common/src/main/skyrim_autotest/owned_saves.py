@@ -10,14 +10,14 @@ import time
 from .session_guard import devbench_endpoint
 from .api_contract import supports
 from .actor_domain import form
+# Retain the load boundary even when reviewing an archive without its test module.
+RESTART_WITH_SETTINGS = 'restart_with_fixture_subject_settings'
 from .native_session import settings as native_settings
 from .readiness_state import gameplay_ready
 
 
 def declares_plain_load(args):
     """Identify a declared owned load without the persistence remap operation."""
-    from .subject_state import ACTION as RESTART_WITH_SETTINGS
-
     request = args.get('request', {})
     operation, action = args.get('operation'), request.get('action')
     return (request.get('scope') == 'owned-disposable-profile' and
@@ -26,8 +26,6 @@ def declares_plain_load(args):
 
 
 def uses_owned_saves(scenario):
-    from .subject_state import ACTION as RESTART_WITH_SETTINGS
-
     for section in ('steps', 'postSteps'):
         for step in scenario.get(section, []):
             if step.get('tool') != 'platform':
@@ -57,7 +55,7 @@ def prepare_required_mapping_probe(session, target):
 def prepare_mapping_probe(session, target):
     """Stage a nonce or save-list witness before MO2 constructs the process's USVFS map."""
     import uuid
-    from . import vr_save_mapping
+    from . import save_mapping
     state=session.state
     if state.get('game') or state.get('launchIntents',{}).get('game'):
         raise ValueError('Save mapping probe must precede game launch')
@@ -67,7 +65,8 @@ def prepare_mapping_probe(session, target):
     fixture = state.get('fixture') or state.get('scenario', {}).get('fixture')
     vr_nonce = (configuration.get('game_edition') == 'vr' and 'vr_save_mapping' in configuration and not fixture)
     if vr_nonce:
-        vr_save_mapping.staged_pins(configuration['vr_save_mapping'])
+        from .vr_save_mapping import staged_pins
+        staged_pins(configuration['vr_save_mapping'])
     native_nonce = (native_settings(configuration).get('npcPersistence') is True or
                     (configuration.get('game_edition') == 'se' and
                      configuration.get('allow_owned_save_load') is True and not fixture))
@@ -76,7 +75,7 @@ def prepare_mapping_probe(session, target):
         challenge = target / ('Autotest_Map_' + marker + '.probe')
         with challenge.open('xb') as stream:
             stream.write(nonce.encode('ascii'))
-        probe = {'kind': vr_save_mapping.MODE if vr_nonce else 'native-nonce/1',
+        probe = {'kind': save_mapping.VR_NONCE_MODE if vr_nonce else 'native-nonce/1',
                  'marker': marker, 'nonce': nonce, 'sha256': hashlib.sha256(nonce.encode('ascii')).hexdigest()}
     else:
         if not fixture or not fixture.get('saveStem'):
@@ -117,7 +116,7 @@ def _check_probe(challenge, digest):
 def save_listing(state, result, stem, *, detail=False, alias_only=False):
     """Use the engine's own folder, and require an unambiguous filter result."""
     import ntpath
-    from .vr_save_mapping import ALIAS
+    from .save_mapping import ALIAS
 
     entries = result.get('saves') if type(result) is dict else None
     count = int(stem is not None)
@@ -146,7 +145,7 @@ def require_clean_save(row):
 
 def load_request(state, stem, *, fixture=False, se_restart=False):
     """A strict native load must use the engine folder. Never retry with a dir override."""
-    from .vr_save_mapping import MODE
+    from .save_mapping import VR_NONCE_MODE as MODE
     request = {'action': 'load', 'name': stem}
     if supports(state, 'savePlugins'):
         request['requirePlugins'] = True
@@ -178,7 +177,7 @@ def check_ack(request, reply):
 def verify_mo2_save_mapping(backend, target, observed):
     """Read the prelaunch nonce through the game's default virtual directory."""
     import configparser
-    from . import vr_save_mapping
+    from . import save_mapping
     state=backend.s.state
     settings=configparser.ConfigParser(interpolation=None)
     settings.read(target.parent/'settings.ini',encoding='utf-8-sig')
@@ -186,7 +185,7 @@ def verify_mo2_save_mapping(backend, target, observed):
         raise ValueError('MO2 save mapping requires owned local saves/settings')
     probe=state.get('ownedSaveMappingProbe',{})
     kind = probe.get('kind')
-    if kind in ('native-nonce/1', vr_save_mapping.MODE):
+    if kind in ('native-nonce/1', save_mapping.VR_NONCE_MODE):
         marker,nonce=probe.get('marker'),probe.get('nonce')
         if (not isinstance(marker,str) or not re.fullmatch(r'[0-9a-f]{32}',marker) or
                 not isinstance(nonce,str) or not re.fullmatch(r'[0-9a-f]{32}',nonce) or
@@ -198,9 +197,9 @@ def verify_mo2_save_mapping(backend, target, observed):
             observed_bytes = stream.read(33)
             if observed_bytes != nonce.encode('ascii') or hashlib.sha256(observed_bytes).hexdigest() != probe.get('sha256'):
                 raise ValueError('Owned mapping nonce changed')
-            if kind == vr_save_mapping.MODE or (state['configuration'].get('game_edition') == 'se' and supports(state, 'saveFiles')):
-                expected = Path(state['configuration']['skse_logs']).parent / vr_save_mapping.ALIAS
-                receipt = vr_save_mapping.read_probe(backend, marker, nonce, expected)
+            if kind == save_mapping.VR_NONCE_MODE or (state['configuration'].get('game_edition') == 'se' and supports(state, 'saveFiles')):
+                expected = Path(state['configuration']['skse_logs']).parent / save_mapping.ALIAS
+                receipt = save_mapping.read_probe(backend, marker, nonce, expected)
                 backend.s.log('owned-save-virtual-mapping-verified', probe=probe, nativeReceipt=receipt,
                               basis='Process read the prelaunch nonce through the default MO2 local-save alias')
                 return
@@ -246,7 +245,7 @@ def _owned_directory(state):
 
 
 def directory(backend):
-    from .vr_save_mapping import MODE as VR_NONCE_MODE
+    from .save_mapping import VR_NONCE_MODE
 
     target = _owned_directory(backend.s.state)
     observed = backend.pap('Utility', 'GetINIString', ['sLocalSavePath:General'])
@@ -319,7 +318,7 @@ class Events:
         self.probe_binding = probe_binding
         self.save_action = save_action
     def read(self):
-        from .runner import request
+        from .transport import request
         b, collected = self.backend, []
         frontier = self.cursor
         if type(frontier) is not int or frontier < 0:

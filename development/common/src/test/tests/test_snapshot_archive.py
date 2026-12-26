@@ -135,7 +135,7 @@ class SnapshotArchiveTests(unittest.TestCase):
 
         with (patch.object(time, 'monotonic', lambda: now), patch.object(time, 'monotonic_ns', timestamp),
               patch.object(platform.Backend, 'pause', advance),
-              patch.object(runner, 'request', side_effect=events), patch.object(test_extension.native, 'alive', return_value=True),
+              patch.object(runner.transport, 'request', side_effect=events), patch.object(test_extension.native, 'alive', return_value=True),
               patch('skyrim_autotest.vr_probe.execute'),
               patch.object(inspect_extension, '_module',
                            return_value=mapped_image('C:/Synthetic/ExampleState.dll', IMAGE['sha256'])),

@@ -10,13 +10,14 @@ import zlib
 from . import capture_artifact, capture_events, inspect_extension, inventory_events, owned_saves, save_archive
 from . import photography, photography_pose, photography_region, se_photography
 from .actor_domain import form
-from .assisted_capture import image_info
+from .capture_artifact import image_info
 from .qualification_modules import _valid_game, require_image
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
 from .qualification_steps import _read_json, read_step_receipt
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 from .save_archive import _WORLDS, _checkpoint, _journal, _kind, _one, _tool
-from .scenarios import json_equal, validate
+from .semantic_companion import json_equal
+from .scenarios import validate
 
 
 _FRAME = 'photography-frame-ready'

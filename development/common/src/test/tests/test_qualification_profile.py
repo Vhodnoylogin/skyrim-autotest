@@ -43,7 +43,7 @@ class ProfileQualificationTests(unittest.TestCase):
         before = {file.name: file.read_bytes() for file in self.source.iterdir()}
         original_ini = self.ini.read_bytes()
         with (patch.object(runner.native, 'processes', side_effect=AssertionError('process query')),
-              patch.object(runner, 'request', side_effect=AssertionError('Bridge request')),
+              patch.object(runner.transport, 'request', side_effect=AssertionError('Bridge request')),
               patch.object(runner, 'recover', side_effect=AssertionError('recovery'))):
             result = qualification_inputs.check_profile(self.configuration, self.source.name, {})
         self.assertEqual(result['scope'], 'profile-files-only')

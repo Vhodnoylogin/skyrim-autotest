@@ -1,7 +1,7 @@
 """Meaningful safety checks for delayed fixture startup menus; no game launch."""
 import unittest
 from unittest.mock import patch
-from skyrim_autotest.vr_probe import guard_fixture_modal
+from skyrim_autotest.startup_world import guard_fixture_modal
 
 class FakeSession:
     def __init__(self,body,buttons):
@@ -27,9 +27,16 @@ class FakeSession:
         raise AssertionError(args)
     def log(self,*args,**kwargs):pass
 
-class FixtureModalTests(unittest.TestCase):
+class WithStartupNotice(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch('skyrim_autotest.legacy_adapters.startup_notice',
+                               side_effect=lambda body: 'test-notice' if body.startswith('Test provider ready') else None))
+
+
+
+class FixtureModalTests(WithStartupNotice):
     def test_native_vr_notification_batches_only_typed_reads_and_rechecks_the_target(self):
-        from skyrim_autotest.vr_probe import accept_known_vr_modal
+        from skyrim_autotest.startup_world import accept_known_vr_modal
         class Batch(FakeSession):
             def tool(self, name, args):
                 if name == 'papyrus':
@@ -48,7 +55,7 @@ class FixtureModalTests(unittest.TestCase):
             s.failed = failed
             s.state['devbenchFeatures'] = {'gfxBatch': True}
             modal = dict(bodyText=s.body, buttons=s.buttons)
-            with patch('skyrim_autotest.vr_probe.log_modal_queue', return_value={'available': False}):
+            with patch('skyrim_autotest.startup_world.log_modal_queue', return_value={'available': False}):
                 if failed:
                     with self.assertRaises(ValueError):
                         accept_known_vr_modal(s, modal, set())
@@ -62,20 +69,20 @@ class FixtureModalTests(unittest.TestCase):
         class Stale(FakeSession):
             def tool(self,name,args):
                 if name=='papyrus' and args.get('function')=='GetString' and args['args'][1].endswith('.Message.text'):
-                    return {'returned':'Speech Broker на связи: old closed box'}
+                    return {'returned':'Test provider ready: old closed box'}
                 return super().tool(name,args)
-        session=Stale('Speech Broker на связи: new native box',['OK'])
-        session.state['lastClosedStartupModal']={'bodyText':'Speech Broker на связи: old closed box','buttons':['OK']}
+        session=Stale('Test provider ready: new native box',['OK'])
+        session.state['lastClosedStartupModal']={'bodyText':'Test provider ready: old closed box','buttons':['OK']}
         before=self.queue(['A'],session.body)
         with patch('skyrim_autotest.vr_probe.ensure_owned_focus'), \
-             patch('skyrim_autotest.vr_probe.log_modal_queue',return_value=before), \
-             patch('skyrim_autotest.vr_probe.time.monotonic',side_effect=[0,4,5,5.1]):
+             patch('skyrim_autotest.startup_world.log_modal_queue',return_value=before), \
+             patch('skyrim_autotest.startup_world.time.monotonic',side_effect=[0,4,5,5.1]):
             self.assertTrue(guard_fixture_modal(session))
         self.assertEqual(len(session.accepts),1)
     def test_closed_character_view_needs_all_old_labels_and_one_exact_native_box(self):
         class CharacterView(FakeSession):
             def __init__(self, second):
-                super().__init__('Speech Broker на связи: current native', ['OK'])
+                super().__init__('Test provider ready: current native', ['OK'])
                 self.second = second
                 self.state['lastClosedStartupModal'] = {'bodyText':'Finish and name?',
                                                         'buttons':['OK','Cancel']}
@@ -92,15 +99,15 @@ class FixtureModalTests(unittest.TestCase):
             session=CharacterView(second); before=self.queue(['A'],session.body)
             with self.subTest(second=second), \
                  patch('skyrim_autotest.vr_probe.ensure_owned_focus'), \
-                 patch('skyrim_autotest.vr_probe.log_modal_queue',return_value=before), \
-                 patch('skyrim_autotest.vr_probe.time.monotonic',side_effect=[0,4,5,5.1]):
+                 patch('skyrim_autotest.startup_world.log_modal_queue',return_value=before), \
+                 patch('skyrim_autotest.startup_world.time.monotonic',side_effect=[0,4,5,5.1]):
                 if allowed: self.assertTrue(guard_fixture_modal(session))
                 else:
                     with self.assertRaisesRegex(AssertionError,'does not match'):
                         guard_fixture_modal(session)
             self.assertEqual(len(session.accepts),1 if allowed else 0)
     def test_russian_ui_must_match_all_native_fields_in_one_encoding(self):
-        from skyrim_autotest.vr_probe import matches_ui
+        from skyrim_autotest.startup_world import matches_ui
 
         native = ('Закончить и выбрать имя персонажа?', 'OK', 'Отмена')
         displayed = tuple(s.encode('utf8').decode('cp1251') for s in native)
@@ -132,13 +139,13 @@ class FixtureModalTests(unittest.TestCase):
                 if name=='menu' and args['action']=='accept':
                     if self.reads<2:raise AssertionError('Premature answer before visible identity')
                 return super().tool(name,args)
-        session=Delayed('Speech Broker на связи',['OK'])
-        with patch('skyrim_autotest.vr_probe.ensure_owned_focus'),patch('skyrim_autotest.vr_probe.time.sleep'):
+        session=Delayed('Test provider ready',['OK'])
+        with patch('skyrim_autotest.vr_probe.ensure_owned_focus'),patch('skyrim_autotest.startup_world.time.sleep'):
             self.assertTrue(guard_fixture_modal(session))
         self.assertEqual(session.reads,2)
         self.assertEqual(len(session.accepts),1)
     def test_realm_begin_requires_exact_body_button_and_fresh_character_world(self):
-        from skyrim_autotest.vr_probe import classify_startup_modal
+        from skyrim_autotest.startup_world import classify_startup_modal
         modal={'bodyText':'You find yourself someplace unknown... Somewhere outside of time and space.',
                'buttons':['Begin'],'cancelIndex':-1}
         session=FakeSession(modal['bodyText'],modal['buttons'])
@@ -187,7 +194,7 @@ class FixtureModalTests(unittest.TestCase):
 
     def test_se_realm_uses_exact_native_description_and_verified_closure(self):
         session, calls = self.se_realm()
-        with patch('skyrim_autotest.vr_probe.log_modal_queue', side_effect=AssertionError('VR diagnostic used in SE')):
+        with patch('skyrim_autotest.startup_world.log_modal_queue', side_effect=AssertionError('VR diagnostic used in SE')):
             self.assertTrue(guard_fixture_modal(session))
         self.assertEqual(calls, [
             ('menu', {'action': 'list'}), ('menu', {'action': 'describe'}), ('inspect', {'kind': 'scene'}),
@@ -208,8 +215,8 @@ class FixtureModalTests(unittest.TestCase):
         for closed in ({'openMenus': []}, {'messageBoxOpen': False, 'openMenus': ['MessageBoxMenu']}):
             with self.subTest(closed=closed):
                 session, _ = self.se_realm(closed=closed)
-                with patch('skyrim_autotest.vr_probe.time.monotonic', side_effect=[0, 0, 4]), \
-                     patch('skyrim_autotest.vr_probe.time.sleep'):
+                with patch('skyrim_autotest.startup_world.time.monotonic', side_effect=[0, 0, 4]), \
+                     patch('skyrim_autotest.startup_world.time.sleep'):
                     with self.assertRaisesRegex(AssertionError, 'did not close'):
                         guard_fixture_modal(session)
                 self.assertEqual(session.accepts, [{'action': 'accept', 'index': 0}])
@@ -226,7 +233,7 @@ class FixtureModalTests(unittest.TestCase):
                 self.assertEqual(calls[-1], ('menu', {'action': 'accept', 'index': 0}))
                 self.assertNotIn('realmStartupAcknowledged', session.state)
 
-    def queue(self, ids, body='Speech Broker на связи'):
+    def queue(self, ids, body='Test provider ready'):
         return {'available':True,'depth':len(ids),
                 'queued':[{'id':i,'bodyText':body,'buttons':['OK']} for i in ids]}
     def test_two_identical_notifications_each_answered_once_then_menu_closes(self):
@@ -235,9 +242,9 @@ class FixtureModalTests(unittest.TestCase):
                 if name=='menu' and args['action']=='accept':
                     self.accepts.append(args);self.open=len(self.accepts)<2;return {'queued':True}
                 return super().tool(name,args)
-        session=Duplicate('Speech Broker на связи',['OK'])
+        session=Duplicate('Test provider ready',['OK'])
         with patch('skyrim_autotest.vr_probe.ensure_owned_focus'), \
-                patch('skyrim_autotest.vr_probe.log_modal_queue',side_effect=[
+                patch('skyrim_autotest.startup_world.log_modal_queue',side_effect=[
                     self.queue(['A','B']),self.queue(['A']),self.queue(['A']),self.queue([])]):
             self.assertTrue(guard_fixture_modal(session))
         self.assertEqual(len(session.accepts),2)
@@ -248,10 +255,10 @@ class FixtureModalTests(unittest.TestCase):
                 if name=='menu' and args['action']=='accept':
                     self.accepts.append(args);self.body='Unknown choice';return {'queued':True}
                 return super().tool(name,args)
-        session=UnknownNext('Speech Broker на связи',['OK'])
+        session=UnknownNext('Test provider ready',['OK'])
         before=self.queue(['A'],'Unknown choice');before['queued']+=self.queue(['B'])['queued'];before['depth']=2
         with patch('skyrim_autotest.vr_probe.ensure_owned_focus'), \
-                patch('skyrim_autotest.vr_probe.log_modal_queue',side_effect=[before,self.queue(['A'],'Unknown choice')]):
+                patch('skyrim_autotest.startup_world.log_modal_queue',side_effect=[before,self.queue(['A'],'Unknown choice')]):
             with self.assertRaisesRegex(AssertionError,'unclassified modal'):
                 guard_fixture_modal(session)
         self.assertEqual(len(session.accepts),1)
@@ -261,22 +268,22 @@ class FixtureModalTests(unittest.TestCase):
                 if name=='menu' and args['action']=='accept':
                     self.accepts.append(args);return {'queued':True}
                 return super().tool(name,args)
-        session=StillOpen('Speech Broker на связи',['OK'])
+        session=StillOpen('Test provider ready',['OK'])
         with patch('skyrim_autotest.vr_probe.ensure_owned_focus'), \
-                patch('skyrim_autotest.vr_probe.log_modal_queue',return_value=self.queue(['A'])), \
-                patch('skyrim_autotest.vr_probe.time.monotonic',side_effect=[0,0,4]), \
-                patch('skyrim_autotest.vr_probe.time.sleep'):
+                patch('skyrim_autotest.startup_world.log_modal_queue',return_value=self.queue(['A'])), \
+                patch('skyrim_autotest.startup_world.time.monotonic',side_effect=[0,0,4]), \
+                patch('skyrim_autotest.startup_world.time.sleep'):
             with self.assertRaisesRegex(AssertionError,'did not close'):
                 guard_fixture_modal(session)
         self.assertEqual(len(session.accepts),1)
     def test_late_known_message_is_closed_with_exact_body(self):
-        session=FakeSession('Speech Broker на связи: fixture startup',['OK'])
-        with patch('skyrim_autotest.vr_probe.time.sleep'), patch('skyrim_autotest.vr_probe.ensure_owned_focus'):
+        session=FakeSession('Test provider ready: fixture startup',['OK'])
+        with patch('skyrim_autotest.startup_world.time.sleep'), patch('skyrim_autotest.vr_probe.ensure_owned_focus'):
             self.assertTrue(guard_fixture_modal(session))
         self.assertEqual(session.accepts,[{'action':'accept','index':0}])
         self.assertFalse(guard_fixture_modal(session))
     def test_unknown_or_choice_prompt_is_not_accepted(self):
-        for body,buttons in [('Unknown confirmation',['OK']),('Speech Broker на связи',['Yes','No'])]:
+        for body,buttons in [('Unknown confirmation',['OK']),('Test provider ready',['Yes','No'])]:
             with self.subTest(body=body,buttons=buttons):
                 session=FakeSession(body,buttons)
                 with self.assertRaisesRegex(AssertionError,'unclassified modal'):guard_fixture_modal(session)
@@ -287,7 +294,7 @@ class FixtureModalTests(unittest.TestCase):
                 if name=='papyrus' and args.get('function')=='GetString' and args['args'][1].endswith('.Message.text'):
                     return {'returned':'Different dialog'}
                 return super().tool(name,args)
-        session=Changed('Speech Broker на связи',['OK'])
+        session=Changed('Test provider ready',['OK'])
         with self.assertRaisesRegex(AssertionError,'does not match'):
             guard_fixture_modal(session)
         self.assertEqual(session.accepts,[])
@@ -297,10 +304,10 @@ class FixtureModalTests(unittest.TestCase):
                 if name=='menu' and args['action']=='accept':
                     self.accepts.append(args);return {'queued':True}
                 return super().tool(name,args)
-        session=StillOpen('Speech Broker на связи',['OK'])
+        session=StillOpen('Test provider ready',['OK'])
         with patch('skyrim_autotest.vr_probe.ensure_owned_focus'), \
-                patch('skyrim_autotest.vr_probe.time.monotonic',side_effect=[0,0,4]), \
-                patch('skyrim_autotest.vr_probe.time.sleep'):
+                patch('skyrim_autotest.startup_world.time.monotonic',side_effect=[0,0,4]), \
+                patch('skyrim_autotest.startup_world.time.sleep'):
             with self.assertRaisesRegex(AssertionError,'did not close'):
                 guard_fixture_modal(session)
         self.assertEqual(session.accepts,[{'action':'accept','index':0}])
@@ -309,9 +316,9 @@ class FixtureModalTests(unittest.TestCase):
 if __name__=='__main__':unittest.main()
 
 
-class NativeModalRoutingTests(unittest.TestCase):
+class NativeModalRoutingTests(WithStartupNotice):
     def test_known_native_notice_requires_no_os_focus_or_keyboard(self):
-        session=FakeSession('Speech Broker на связи',['OK'])
+        session=FakeSession('Test provider ready',['OK'])
         with patch('skyrim_autotest.vr_probe.ensure_owned_focus',side_effect=AssertionError('OS focus must not be requested')):
             self.assertTrue(guard_fixture_modal(session))
         self.assertEqual(len(session.accepts),1)

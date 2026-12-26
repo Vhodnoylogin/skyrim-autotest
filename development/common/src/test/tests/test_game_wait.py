@@ -123,7 +123,7 @@ class GameWaitTests(unittest.TestCase):
         for target, replacement in (
                 ('skyrim_autotest.game_wait.time.monotonic', self.clock.monotonic),
                 ('skyrim_autotest.runner.native.alive', lambda game: self.transport.alive),
-                ('skyrim_autotest.runner.request', lambda *args, **kw: self.transport.request(*args, **kw))):
+                ('skyrim_autotest.transport.request', lambda *args, **kw: self.transport.request(*args, **kw))):
             mocked = patch(target, side_effect=replacement)
             mocked.start()
             self.addCleanup(mocked.stop)

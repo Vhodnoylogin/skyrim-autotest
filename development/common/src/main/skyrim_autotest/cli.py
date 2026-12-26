@@ -21,7 +21,6 @@ _SEMI_TEST_COMMANDS = {
 _DIRECT = {
     'asr-bridge': 'asr_bridge',
     'act': 'agent_action',
-    'validate-native14': 'native14_cli',
     'review-plan': 'test_plan',
     'qualify-run': 'qualification_run',
     'verify-motion': 'motion_archive',
@@ -136,6 +135,13 @@ def main(argv=None):
             return connect(rest, args.config)
         if args.command in _SEMI_TEST_COMMANDS:
             component_selection.require('semi-test')
+        if args.command == 'validate-native14':
+            from .legacy_adapters import require
+            return require('native14_cli').main(rest)
+        if args.command in _VR_COMMANDS:
+            component_selection.require('vr')
+        if args.command in ('verify-motion', 'verify-photo'):
+            component_selection.require('se')
         if args.command in _DIRECT:
             from importlib import import_module
             if args.config is not None and args.command in ('act', 'owner-text', 'attach-interactive'):
@@ -196,11 +202,8 @@ def main(argv=None):
             directory.mkdir(parents=True, exist_ok=True)
             with (directory / "config.json").open("x", encoding="utf-8") as stream:
                 json.dump(settings, stream, indent=2)
-            from importlib.resources import files
-            examples = files("skyrim_autotest").joinpath("examples")
-            for file in examples.iterdir():
-                if not file.name.endswith(".json") or file.name.startswith('se-') != (options.edition == 'se'):
-                    continue
+            from .model_guide import resources_for
+            for file in resources_for(options.edition):
                 with (directory / file.name).open("xb") as stream:
                     stream.write(file.read_bytes())
             instruction = "Replace the local paths and confirm the MO2 API Bridge port. Supply a hash-pinned save fixture when the scenario requires one."
@@ -211,8 +214,6 @@ def main(argv=None):
         from . import runner, native
         if args.command == "prepare-vr":
             from .vr_startup import prepare_process_custody
-
-            component_selection.require('vr')
             if args.config is not None:
                 raise ConfigurationError('Use prepare-vr --openvr-paths PATH to select the OpenVR registration')
             options = _vr_preparation_parser().parse_args(rest)

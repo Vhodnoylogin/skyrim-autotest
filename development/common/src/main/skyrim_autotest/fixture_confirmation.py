@@ -22,6 +22,30 @@ def fingerprint(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _matches(descriptor, policy):
+    return (isinstance(descriptor, dict) and descriptor.get('messageBoxOpen') is True
+            and descriptor.get('bodyText') == policy['bodyText'] and descriptor.get('buttons') == policy['buttons'])
+
+
+def _answer_once(session, call, policy, before, fresh, target, key, identity, event, *, require_action=False):
+    # Persist the intent before calling the game. A timeout or invalid reply must never permit a retry.
+    answer = dict(copy.deepcopy(identity), fingerprint=fingerprint(policy), index=policy['index'],
+                  before=copy.deepcopy(before), freshBefore=copy.deepcopy(fresh),
+                  requestAttempted=True, acknowledged=False)
+    target[key] = answer
+    session.save()
+    session.log(event + '-intent', intent=copy.deepcopy(answer))
+    receipt = call({'action': 'accept', 'index': policy['index']})
+    if (not isinstance(receipt, dict) or receipt.get('queued') is not True
+            or receipt.get('action', None if require_action else 'accept') != 'accept'
+            or type(receipt.get('index')) is not int or receipt['index'] != policy['index']):
+        raise ValueError('Fixture confirmation acknowledgement unavailable; never replay')
+    answer.update(acknowledged=True, receipt=copy.deepcopy(receipt), after=copy.deepcopy(call({'action': 'list'})))
+    session.save()
+    session.log(event + '-observed', receipt=copy.deepcopy(answer), acceptedAsLoadCompletion=False)
+    return True
+
+
 def confirm_pending_fixture(session, deadline):
     raw_policy = session.state.get('configuration', {}).get('owned_fixture_confirmation')
     if raw_policy is None:
@@ -52,8 +76,7 @@ def confirm_pending_fixture(session, deadline):
 
     def describe():
         observed = call({'action': 'describe'})
-        if (not isinstance(observed, dict) or observed.get('messageBoxOpen') is not True
-                or observed.get('bodyText') != policy['bodyText'] or observed.get('buttons') != policy['buttons']):
+        if not _matches(observed, policy):
             raise ValueError('Fixture-load confirmation differs from the exact authorized message')
         return observed
 
@@ -68,20 +91,8 @@ def confirm_pending_fixture(session, deadline):
     if not pinned_owned_fixture(session):
         raise ValueError('Pinned owned fixture is unavailable during confirmation')
     fresh = describe()
-    record = {'game': copy.deepcopy(intent['game']), 'fixture': copy.deepcopy(intent['fixture']),
-              'fingerprint': fingerprint(policy), 'index': policy['index'], 'before': copy.deepcopy(before),
-              'freshBefore': copy.deepcopy(fresh), 'requestAttempted': True, 'acknowledged': False}
-    session.state['initialFixtureConfirmation'] = record
-    session.save()
-    session.log('owned-fixture-confirmation-intent', intent=copy.deepcopy(record))
-    acknowledgement = call({'action': 'accept', 'index': policy['index']})
-    if (not isinstance(acknowledgement, dict) or acknowledgement.get('queued') is not True
-            or acknowledgement.get('index') != policy['index']):
-        raise ValueError('Fixture confirmation acknowledgement unavailable; do not replay')
-    record.update(acknowledged=True, receipt=copy.deepcopy(acknowledgement), after=copy.deepcopy(call({'action': 'list'})))
-    session.save()
-    session.log('owned-fixture-confirmation-observed', receipt=copy.deepcopy(record), acceptedAsLoadCompletion=False)
-    return True
+    return _answer_once(session, call, policy, before, fresh, session.state, 'initialFixtureConfirmation',
+                        {'game': intent['game'], 'fixture': intent['fixture']}, 'owned-fixture-confirmation')
 
 
 def confirm_pending_owned_load(backend, transition, record):
@@ -110,10 +121,9 @@ def confirm_pending_owned_load(backend, transition, record):
         raise ValueError('Exact confirmation is outside this acknowledged owned save load')
     backend.remaining()
     descriptor = backend.call('menu', {'action': 'describe'})
-    if (not isinstance(descriptor, dict) or descriptor.get('messageBoxOpen') is not True
-            or descriptor.get('bodyText') != policy['bodyText'] or descriptor.get('buttons') != policy['buttons']):
+    if not _matches(descriptor, policy):
         return False
-    if descriptor.get('cancelIndex') != -1:
+    if type(descriptor.get('cancelIndex')) is not int or descriptor['cancelIndex'] != -1:
         raise ValueError('Configured owned load confirmation cancel semantics changed')
     previous = transition.get('exactConfirmation')
     if previous is not None:
@@ -123,24 +133,8 @@ def confirm_pending_owned_load(backend, transition, record):
     if pair(Path(intent['directory']), intent['stem']) != intent['files']:
         raise ValueError('Owned save pair changed before exact confirmation')
     fresh = backend.call('menu', {'action': 'describe'})
-    if fresh != descriptor:
+    if fresh != descriptor or type(fresh.get('cancelIndex')) is not int:
         raise ValueError('Owned save confirmation changed before answer')
-    answer = {'game': copy.deepcopy(intent['game']), 'saveTag': intent['saveTag'],
-              'stem': intent['stem'], 'files': copy.deepcopy(intent['files']),
-              'fingerprint': fingerprint(policy), 'index': policy['index'],
-              'before': copy.deepcopy(descriptor), 'freshBefore': copy.deepcopy(fresh),
-              'requestAttempted': True, 'acknowledged': False}
-    transition['exactConfirmation'] = answer
-    session.save()
-    session.log('owned-save-exact-confirmation-intent', intent=copy.deepcopy(answer))
-    receipt = backend.call('menu', {'action': 'accept', 'index': policy['index']})
-    if (not isinstance(receipt, dict) or receipt.get('queued') is not True
-            or receipt.get('action') != 'accept' or type(receipt.get('index')) is not int
-            or receipt['index'] != policy['index']):
-        raise ValueError('Owned save confirmation reply unavailable; never replay')
-    answer.update(acknowledged=True, receipt=copy.deepcopy(receipt),
-                  after=copy.deepcopy(backend.call('menu', {'action': 'list'})))
-    session.save()
-    session.log('owned-save-exact-confirmation-observed', receipt=copy.deepcopy(answer),
-                acceptedAsLoadCompletion=False)
-    return True
+    return _answer_once(session, lambda args: backend.call('menu', args), policy, descriptor, fresh,
+                        transition, 'exactConfirmation', {k: intent[k] for k in ('game', 'saveTag', 'stem', 'files')},
+                        'owned-save-exact-confirmation', require_action=True)

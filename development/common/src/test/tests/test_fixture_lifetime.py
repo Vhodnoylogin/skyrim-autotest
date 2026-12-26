@@ -72,7 +72,7 @@ class FixtureLifetimeTests(unittest.TestCase):
     def test_world_change_invalidates_typed_reference_before_reused_form_can_be_requested(self):
         with tempfile.TemporaryDirectory() as directory:
             session=runner.Session(directory,{'probeObject':'0xFF001234','probeObjectLive':True,'postStepsActive':True,'port':1,'game':{'pid':42}})
-            with patch.object(runner,'request',side_effect=[{'pid':42},{'queued':True}]),patch.object(runner.native,'alive',return_value=True):
+            with patch.object(runner.transport,'request',side_effect=[{'pid':42},{'queued':True}]),patch.object(runner.native,'alive',return_value=True):
                 session.tool('game',{'action':'load','name':'another'})
             with self.assertRaisesRegex(ValueError,'invalidated'):
                 scenarios.resolve_args({'self':{'form':{'$state':'probeObject'}}},session.state)
@@ -123,7 +123,7 @@ class PersistentFixtureAdmissionTests(unittest.TestCase):
                       patch.object(fixture_actors.native, 'alive', return_value=True),
                       patch.object(fixture_actors, '_qualify', side_effect=RuntimeError('fixture metadata reached')),
                       patch.object(fixture_actors, '_native_call') as mutation,
-                      patch.object(runner, 'request', side_effect=[{'tools': tools}, {'pid': pid}]) as registry):
+                      patch.object(runner.transport, 'request', side_effect=[{'tools': tools}, {'pid': pid}]) as registry):
                     error = fixture_actors.BindingError if refusal else RuntimeError
                     message = refusal or 'fixture metadata reached'
                     with self.assertRaisesRegex(error, message):
@@ -145,7 +145,7 @@ class PersistentFixtureAdmissionTests(unittest.TestCase):
         fields['action']['enum'] = ['read', 'bind']
         old_schema = {'name': 'npc_persistence', 'inputSchema': {'type': 'object', 'properties': fields}}
         with (patch.object(fixture_actors.native, 'alive', return_value=True),
-              patch.object(runner, 'request', side_effect=[{'tools': [old_schema]}, {'pid': 41}]) as registry):
+              patch.object(runner.transport, 'request', side_effect=[{'tools': [old_schema]}, {'pid': 41}]) as registry):
             qualify_declared_capabilities(session)
             registry.assert_not_called()
             session.phase.assert_not_called()

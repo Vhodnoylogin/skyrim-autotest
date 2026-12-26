@@ -256,7 +256,7 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
                                        side_effect=lambda pid: GAME if self.session.alive and pid == GAME['pid'] else None))
         self.enterContext(patch.object(game_shutdown.native, 'alive',
                                        side_effect=lambda identity: self.session.alive and identity == GAME))
-        self.enterContext(patch.object(runner, 'request', side_effect=lambda *a, **kw: self.session.request(*a, **kw)))
+        self.enterContext(patch.object(runner.transport, 'request', side_effect=lambda *a, **kw: self.session.request(*a, **kw)))
 
     def native_admission(self, *, simulate_scope=True):
         from skyrim_autotest import menu_crosshair

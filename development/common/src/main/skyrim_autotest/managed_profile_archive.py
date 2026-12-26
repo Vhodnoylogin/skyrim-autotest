@@ -8,7 +8,7 @@ import re
 
 from . import root_builder
 from .copied_profile import FILES
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 COLD_EVENT = 'root-builder-profile-cold'

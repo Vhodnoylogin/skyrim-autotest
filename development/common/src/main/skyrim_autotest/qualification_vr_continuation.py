@@ -4,7 +4,7 @@ from . import hardware, inventory_events, vr_pickup
 from .fixture_anchor import CELL, TRANSITION_RECIPE
 from .owned_saves import lifecycle
 from .readiness_state import gameplay_ready
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 from .vr_grip_continuation import PARK_RECIPE, is_park_frame, observed_frame, pick_status, readiness, reference_stage
 
 

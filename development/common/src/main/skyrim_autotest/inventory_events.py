@@ -1,7 +1,7 @@
 """Corroborate observed menu transitions using the owned world guard journal."""
 
 from .owned_saves import lifecycle
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 ENVELOPE = 'owned-save-lifecycle-envelope'

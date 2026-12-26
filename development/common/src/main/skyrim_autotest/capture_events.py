@@ -3,7 +3,7 @@ import re
 import secrets
 
 from .actor_domain import form
-from .scenarios import json_equal
+from .semantic_companion import json_equal
 
 
 _TOPICS = {'capture.ready', 'capture.saved', 'capture.abandoned'}
@@ -107,14 +107,11 @@ def verify(intent, window, receipt, image):
 
 
 def require_capture_registration(registry, provider, pin):
-    from .restart_budget import digest
+    from .semantic_companion import canonical_hash as digest
 
-    rows = registry.get('extensions') if type(registry) is dict else None
-    if type(rows) is not list or len(rows) > 512:
-        raise ValueError('Original capture registry is unavailable')
-    selected = [row for row in rows if type(row) is dict and type(row.get('kind')) is str
-                and row['kind'].casefold() == provider.casefold()]
-    descriptor = selected[0].get('descriptor') if len(selected) == 1 and selected[0]['kind'] == provider else None
+    from .inspect_extension import registry_descriptors
+    lookup = registry_descriptors(registry, 'Original capture registry is unavailable')
+    descriptor = lookup(provider)
     if type(descriptor) is not dict or digest(descriptor) != pin['descriptorSha256']:
         raise ValueError('Original capture provider is absent or has a different descriptor')
 

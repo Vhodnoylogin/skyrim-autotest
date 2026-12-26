@@ -5,76 +5,14 @@ bridge/heartbeat must invoke claim, process the speech, then acknowledge it. A c
 is delivery evidence, not proof of a reply or permission to repeat an action.
 """
 import argparse
-from contextlib import contextmanager
-import errno
-import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import time
 import uuid
 
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                                    separators=(",", ":")).encode("utf-8")).hexdigest()
-
-
-def atomic(path, value):
-    temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
-    try:
-        with temporary.open("x", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=False, indent=2)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-class InboxBusy(OSError):
-    """Known contention before reading or mutating any inbox state."""
-
-
-@contextmanager
-def locked(folder, wait=0):
-    if not math.isfinite(wait) or not 0 <= wait <= 2:
-        raise ValueError('Inbox lock wait must be finite and between0 and2seconds')
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / "consumer.lock").open("a+b") as stream:
-        # Windows denies reading a byte another process locked. File size does
-        # not read that byte and lets us classify actual lock acquisition busy.
-        if stream.seek(0, os.SEEK_END) == 0:
-            stream.write(b"0")
-            stream.flush()
-        stream.seek(0)
-        if os.name == "nt":
-            import msvcrt
-        else:
-            import fcntl
-        deadline = time.monotonic() + wait
-        while True:
-            try:
-                if os.name == 'nt':
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError as error:
-                if error.errno not in (errno.EACCES, errno.EAGAIN):
-                    raise
-                if time.monotonic() >= deadline:
-                    raise InboxBusy('Consumer lock busy before inbox access') from error
-                time.sleep(min(.01, max(0, deadline - time.monotonic())))
-        try:
-            yield
-        finally:
-            stream.seek(0)
-            if os.name == "nt":
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(stream, fcntl.LOCK_UN)
+from .semantic_companion import canonical_hash as digest
+from .storage import atomic, locked, InboxBusy
 
 
 def records(path):

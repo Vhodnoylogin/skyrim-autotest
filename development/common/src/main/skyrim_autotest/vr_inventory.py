@@ -1,7 +1,7 @@
 """Admit and observe bounded virtual Vive Inventory actions."""
 import re
 
-from .scenarios import result_type
+from .semantic_companion import result_type
 
 
 ACTION = 'touch-vive-inventory'

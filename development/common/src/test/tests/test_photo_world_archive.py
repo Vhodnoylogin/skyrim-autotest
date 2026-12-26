@@ -128,7 +128,7 @@ def create_archive(root):
         session = runner.Session(root, state)
     session.log('readiness-api-contract', gameplayReady=False, **readiness)
     session.log('initial-world-completed', transition=state['initialWorldTransition'])
-    with (patch.object(runner, 'request', side_effect=model.call),
+    with (patch.object(runner.transport, 'request', side_effect=model.call),
           patch.object(runner.native, 'alive', return_value=True),
           patch('skyrim_autotest.inspect_extension._module', side_effect=image),
           patch('skyrim_autotest.platform.Backend.pause'),

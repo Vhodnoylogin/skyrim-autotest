@@ -7,7 +7,7 @@ from pathlib import PureWindowsPath
 import time
 
 from . import bridge_vfs, plugin_order
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 _PLUGIN_DIRECTORY = PureWindowsPath('SKSE/Plugins')

@@ -70,10 +70,12 @@ def discover(mo2, edition, profile, port):
             from . import root_builder_passive
             value['root_builder_passive'] = root_builder_passive.discover(mo2, game)
             value['extra_files'].append(str(game / 'd3dx9_42.log'))
-        elif not (game / selected['loader']).exists():
+        else:
             from . import root_builder
-            value['root_builder'] = root_builder.discover(mo2, game, mods, active)
-            value['root_builder_data'] = str(root_builder.cache_path(mo2, game))
+            policy = root_builder.discover(mo2, game, mods, active)
+            if policy:
+                value['root_builder'] = policy
+                value['root_builder_data'] = str(root_builder.cache_path(mo2, game))
     profile_inputs.launch_files(dict(value, mo2_exe=str(mo2 / 'ModOrganizer.exe'),
                                 mo2_ini=str(mo2 / 'ModOrganizer.ini')), name, selected)
     if edition == 'vr':

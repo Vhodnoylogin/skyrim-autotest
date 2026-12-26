@@ -63,7 +63,7 @@ def npc_identity_schema(descriptor):
 def require_npc_identity(session, deadline, *, stage):
     """Verify the published request schema within the existing owned deadline."""
     from . import native
-    from .runner import request
+    from .transport import request
     game = dict(session.state.get('game') or {})
     port = session.state['port']
 
@@ -155,7 +155,7 @@ def _inventory_requests(scenario, edition):
 
 def _inventory_equipment_schema(registry, read_fields, common_fields, require_input):
     """Return bounded evidence and an explicit diagnosis for the exact registry."""
-    from .restart_budget import digest
+    from .semantic_companion import canonical_hash as digest
 
     rows = registry.get('tools') if isinstance(registry, dict) else None
     if not isinstance(rows, list):
@@ -215,9 +215,9 @@ def _inventory_equipment_schema(registry, read_fields, common_fields, require_in
 def qualify_inventory_equipment(session, scenario):
     """Check the owned registry before any declared SE native Inventory step."""
     from . import inventory_movie
-    from .fixture_actors import _owned
-    from .platform import Backend
-    from .runner import request
+    from .platform_client import require_owned_world
+    from .platform_client import PlatformClient
+    from .transport import request
 
     state = session.state
     configuration = state.get('configuration', {})
@@ -231,7 +231,7 @@ def qualify_inventory_equipment(session, scenario):
         common_fields = {'assetIdentity'}  # Also checked by a standalone read of the closed movie.
 
     session.phase('qualify-inventory-equipment', 8)
-    backend = Backend(session, time.monotonic() + 7)
+    backend = PlatformClient(session, time.monotonic() + 7)
     game, port = copy.deepcopy(state.get('game')), state.get('port')
     generation = state.get('ownedWorldGeneration')
     run_id = state.get('id')
@@ -241,7 +241,7 @@ def qualify_inventory_equipment(session, scenario):
     try:
         if edition != 'se' or type(port) is not int or not 0 < port <= 65535:
             raise CapabilityError('Inventory equipment qualification requires the owned SE endpoint')
-        _owned(backend, game)
+        require_owned_world(backend, game)
         outcome = 'registry-unavailable'
         registry = request(port, 'api/tools', timeout=min(3, backend.remaining()))
         outcome = 'endpoint-identity-unverified'
@@ -253,7 +253,7 @@ def qualify_inventory_equipment(session, scenario):
                 or state.get('id') != run_id):
             raise CapabilityError('Inventory equipment registry lost the exact owned SE endpoint or world')
         outcome = 'owned-world-unverified'
-        _owned(backend, game)
+        require_owned_world(backend, game)
         if state.get('port') != port or state.get('ownedWorldGeneration') != generation or state.get('id') != run_id:
             raise CapabilityError('Inventory equipment world changed during discovery')
         outcome = 'invalid-registry'
@@ -265,7 +265,7 @@ def qualify_inventory_equipment(session, scenario):
             observed = inventory_movie.validate(raw_asset, movie['sha256'])
             if observed['open'] or raw_asset.get('worldPaused') is not False:
                 raise CapabilityError('Inventory must be closed during common readiness qualification')
-            _owned(backend, game)
+            require_owned_world(backend, game)
             if state.get('port') != port or state.get('ownedWorldGeneration') != generation or state.get('id') != run_id:
                 raise CapabilityError('Inventory movie world changed during observation')
             evidence['inventoryMovie'] = observed
@@ -299,9 +299,9 @@ def qualify_inventory_equipment(session, scenario):
 
 def qualify_action(session, phase, seconds, budget, provider, label, check):
     """Run one planned capability probe within its original phase and call limits."""
-    from .platform import Backend
+    from .platform_client import PlatformClient
     session.phase('qualify-' + phase, seconds)
-    backend = Backend(session, time.monotonic() + budget)
+    backend = PlatformClient(session, time.monotonic() + budget)
     try:
         check(backend)
     except Exception as error:
@@ -339,7 +339,7 @@ def _accepts_true(field):
 
 def discover(session, timeout=3):
     """Read the listener registry even when the SE task queue is not running yet."""
-    from .runner import request
+    from .transport import request
     state = session.state
     game, port = copy.deepcopy(state.get('game')), state['port']
     descriptor = request(port, 'api/tools', timeout=timeout)

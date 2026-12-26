@@ -36,7 +36,7 @@ def guard_checkpoint(backend):
 
 class InitialWorld:
     def __init__(self, session, mode, *, probe_fixture=False):
-        from .platform import Backend
+        from .platform_client import PlatformClient
         self.s, self.mode = session, mode
         self.probe_fixture = probe_fixture
         key = 'probeFixtureTransition' if probe_fixture else 'initialWorldTransition'
@@ -50,12 +50,12 @@ class InitialWorld:
             source_key, source = completed_transition(session.state)
             if session.state.get('probeObjectLive'):
                 raise ValueError('Grip fixture transfer requires the prior probe reference to be retired')
-            Backend(session, time.monotonic() + 3).guard_world()
+            PlatformClient(session, time.monotonic() + 3).guard_world()
             cursor = source['cursor']
             origin = {'transitionKey': source_key, 'worldGeneration': source['worldGeneration'], 'cursor': cursor}
         else:
             cursor = session.capture_probe_cursor()
-        self.events = Events(Backend(session, time.monotonic()+360), cursor, transition_key=key)
+        self.events = Events(PlatformClient(session, time.monotonic()+360), cursor, transition_key=key)
         self.record = dict(completed=False, mode=mode, beforeGame=game,
                            cursorBefore=cursor, cursor=cursor, events=[])
         if origin is not None:
@@ -98,18 +98,12 @@ class InitialWorld:
         if self.mode == 'new-game':
             if state.get('configuration', {}).get('game_edition') == 'se' and names != ['newGame']:
                 raise ValueError('SE New Game requires the actual unique native newGame lifecycle, not only a menu/cell transition')
-            from .bootstrap import new_game_transition
+            from .bootstrap import verified_start
             proof = state.get('newGameStarted', {})
             if (proof.get('saveLoaded') is not False or proof.get('consoleBootstrap') is not False
                     or not proof.get('events') or not all(e in self.record['events'] for e in proof['events'])):
                 raise ValueError('Initial New Game transition proof is unavailable')
-            fresh = proof['events']
-            closed = [e for e in fresh if e.get('topic') == 'menu' and
-                      e.get('data') == dict(name='Main Menu', opening=False)]
-            loading = [e for e in fresh if e.get('topic') == 'menu' and
-                       e.get('data') == dict(name='Loading Menu', opening=True)]
-            loaded = [e for e in fresh if e.get('topic') == 'scene.cellLoaded']
-            if not new_game_transition(closed, loading, loaded, proof.get('initialScene', {})):
+            if not verified_start(state, proof):
                 raise ValueError('Initial New Game lacks native menu/loading/cell provenance')
         if self.mode == 'cell' and not any(
                 e.get('topic') == 'scene.cellLoaded' and isinstance(e.get('data'), dict)

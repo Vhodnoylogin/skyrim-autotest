@@ -131,7 +131,7 @@ def build(project, output, toolchain, tests=False):
     dev = Path(settings['devbench']).resolve(strict=True)
     clib = dev/'lib/commonlibsse-ng'
     native = COMMON/'native'
-    includes = [output, SDK/'src/main', native/'observation', native/'examples', dev/'include',
+    includes = [output, SDK/'src/main', native/'observation', dev/'include',
                 clib/'include', clib/'extern/openvr/headers', *map(Path, settings['includes'])]
     libs = [str(Path(p).resolve(strict=True)) for p in settings['libraries']]
     output.mkdir(parents=True, exist_ok=False)

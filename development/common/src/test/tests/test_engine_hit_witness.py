@@ -394,7 +394,7 @@ class EngineHitAdmissionTests(unittest.TestCase):
         from skyrim_autotest import runner
         backend = Mock()
         backend.remaining.return_value = 10
-        with patch.object(runner, 'request', return_value=registry()) as get:
+        with patch.object(runner.transport, 'request', return_value=registry()) as get:
             result = hit._registry(backend, WORLD)
         self.assertRegex(result, r'^[0-9a-f]{64}$')
         get.assert_called_once_with(8920, 'api/tools', timeout=3)
@@ -415,7 +415,7 @@ class EngineHitAdmissionTests(unittest.TestCase):
                 mutate(value)
                 backend = Mock()
                 backend.remaining.return_value = 10
-                with patch.object(runner, 'request', return_value=value), self.assertRaises(ValueError):
+                with patch.object(runner.transport, 'request', return_value=value), self.assertRaises(ValueError):
                     hit._registry(backend, WORLD)
                 backend.call.assert_not_called()
 

@@ -16,7 +16,7 @@ class MobilityProbeTests(unittest.TestCase):
                               'loaded3D': True, 'disabled': False, 'deleted': False, 'position': [1., 2., 3.],
                               'identity': {'form': '0x00000014', 'loadGeneration': 13, 'runtimeHandle': 42}}]}
         session = Mock()
-        with patch('skyrim_autotest.fixture_actors.owned_world', return_value=world):
+        with patch('skyrim_autotest.platform_client.owned_world', return_value=world):
             collector = mobility_probe.PlayerMotion(session)
             session.tool.return_value = snapshot
             first = collector.read()
@@ -215,8 +215,8 @@ class MobilityProbeTests(unittest.TestCase):
                                                           usesMenuContext=False,freezeFramePause=False)]}
         session=Session();scene={'playerLoaded':True,'cell':{'editorId':'RealmLorkhan'}}
         with patch('skyrim_autotest.initial_world.InitialWorld'), patch.object(bootstrap,'advance_calibration',return_value=True), \
-                patch.object(bootstrap.vr_probe,'guard_fixture_modal',return_value=False), \
-                patch.object(bootstrap.vr_probe,'wait_test_cell',return_value=scene), \
+                patch.object(bootstrap.startup_world,'guard_fixture_modal',return_value=False), \
+                patch.object(bootstrap.startup_world,'wait_test_cell',return_value=scene), \
                 patch.object(bootstrap.time,'monotonic',side_effect=iter(range(100))), \
                 patch.object(bootstrap.time,'sleep'):
             bootstrap.prepare_gameplay(session,{'cell':'RealmLorkhan'})
@@ -233,8 +233,8 @@ class MobilityProbeTests(unittest.TestCase):
             def tool(self,name,args,**kwargs):
                 return {'cell':{'editorId':'Other'}} if name=='inspect' else {'openMenus':['Main Menu']}
         session=Session()
-        with patch('skyrim_autotest.initial_world.InitialWorld'), patch.object(bootstrap.vr_probe,'guard_fixture_modal'), \
-                patch.object(bootstrap.vr_probe,'wait_test_cell',return_value={'playerLoaded':True,'cell':{'editorId':'RealmLorkhan'}}), \
+        with patch('skyrim_autotest.initial_world.InitialWorld'), patch.object(bootstrap.startup_world,'guard_fixture_modal'), \
+                patch.object(bootstrap.startup_world,'wait_test_cell',return_value={'playerLoaded':True,'cell':{'editorId':'RealmLorkhan'}}), \
                 patch.object(bootstrap.time,'monotonic',side_effect=iter(range(1000))), \
                 patch.object(bootstrap.time,'sleep'):
             with self.assertRaises((AssertionError,TimeoutError)):

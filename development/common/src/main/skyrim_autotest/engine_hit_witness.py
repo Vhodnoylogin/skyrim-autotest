@@ -6,10 +6,10 @@ import uuid
 from .api_contract import qualify_action
 from . import native
 from .actor_domain import form
-from .fixture_actors import owned_world as _world
+from .platform_client import owned_world as _world
 from .inspect_extension import _module
 from .platform import Backend
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 CONTRACT = 'devbench-engine-hit/1'
@@ -60,7 +60,7 @@ def _image(backend, world):
 
 
 def _registry(backend, world):
-    from .runner import request
+    from .transport import request
     registry = request(world['port'], 'api/tools', timeout=min(3, backend.remaining()))
     return registry_schema_digest(registry)
 

@@ -4,10 +4,11 @@ import time
 from .storage import atomic_json
 from . import inspect_extension
 from .interactive_bindings import child_deadline
-from .platform import Backend
+from .platform_client import PlatformClient
 from .scenario_evidence import ObservationUnavailable
-from .restart_budget import digest
-from .scenarios import field, first_unsatisfied, json_equal, result_type
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import field, json_equal, result_type
+from .scenarios import first_unsatisfied
 
 
 def reserve(export):
@@ -243,7 +244,7 @@ def collect(backend, export, request, admission, sampling, evidence, attempt, wo
                 raise TimeoutError('Inspect sample missed its scheduled slot or safe submission deadline')
             stage = 'snapshot'
             requested_at = time.monotonic_ns()
-            raw, cursor = inspect_extension.snapshot(Backend(session, child_deadline(backend.end)),
+            raw, cursor = inspect_extension.snapshot(PlatformClient(session, child_deadline(backend.end)),
                                                      export, request, *expected, admission)
             received_at = time.monotonic_ns()
             accepted_evidence = {}

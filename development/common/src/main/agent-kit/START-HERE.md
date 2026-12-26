@@ -75,7 +75,8 @@ For an autonomous agent, see “Live agent” in `docs/nexus.md` and
 “Read the plugin from a live agent” in `docs/plugin-api.md`.
 Player assistance and voice input are deferred.
 
-For a qualified producer's already collected native14 diagnostics, use
+For a qualified producer's already collected native14 diagnostics, use the
+private VRIK test runner from vrik/tests/autotest with
 `validate-native14 --snapshot FILE --expected-pid PID --max-age-micros AGE`.
-Read docs/native14.md before selecting measurements or haptic intervals. Offline
+Read native14.md in that adapter before selecting measurements or haptic intervals. Offline
 validation never supplies gameplay readiness, producer identity or launch authority.

@@ -118,7 +118,7 @@ class SEPhotoWorldLoadTests(unittest.TestCase):
             'files': owned_saves.pair(directory, STEM)}}
         with patch.object(runner, 'configure'):
             self.session = runner.Session(root, self.state)
-        stack.enter_context(patch.object(runner, 'request', side_effect=self.model.call))
+        stack.enter_context(patch.object(runner.transport, 'request', side_effect=self.model.call))
         stack.enter_context(patch.object(runner.native, 'alive', return_value=True))
         stack.enter_context(patch.object(Backend, 'pause'))
         stack.enter_context(patch('skyrim_autotest.load_modal.prepare', return_value={}))

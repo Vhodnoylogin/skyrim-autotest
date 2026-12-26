@@ -20,7 +20,8 @@ class CollectionRecoveryTests(unittest.TestCase):
             'checks':[],'launchIntents':{},'preflight':{'profile':'Owner','vrpaths':str(vrpaths)}})
         self.file=self.root/'original.ini'; self.file.write_bytes(b'original')
         self.session.write(self.file,b'modified')
-        self.patcher=patch.object(runner,'P',self.config); self.patcher.start(); self.addCleanup(self.patcher.stop)
+        self.enterContext(patch.object(runner, 'P', self.config))
+        self.enterContext(patch('skyrim_autotest.config.P', self.config))
         self.processes=patch.object(native,'processes',return_value=[{'pid':4,'parent':0,'name':'System'}]); self.processes.start(); self.addCleanup(self.processes.stop)
 
     def test_log_sharing_violation_retains_error_but_restores_files(self):
@@ -281,7 +282,7 @@ class DeadlineAndSchemaTests(unittest.TestCase):
                 routes.append(route);now[0]+=2;return {'pid':10}
             scenario={'steps':[{'name':'mutation','tool':'console','args':{'action':'exec','command':'fixture'},
                 'timeout':1,'assert':[{'path':'completed','equals':True}]}]}
-            with patch.object(runner,'request',side_effect=request),patch.object(native,'alive',return_value=True), \
+            with patch.object(runner.transport,'request',side_effect=request),patch.object(native,'alive',return_value=True), \
                     patch.object(runner.time,'monotonic',side_effect=lambda:now[0]):
                 with self.assertRaises(TimeoutError):scenarios.execute(s,scenario)
             self.assertEqual(routes,['api/health'])

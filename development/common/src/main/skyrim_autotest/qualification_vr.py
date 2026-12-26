@@ -9,7 +9,7 @@ import stat
 from .session_guard import Blocked
 from . import hardware, mobility_probe, vr_control, vr_grip_observation as grip_observer, vr_pickup, vr_probe
 from .reference_state import form
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 
 
 _BASE = '0x0006F993'

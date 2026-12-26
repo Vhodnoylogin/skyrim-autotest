@@ -10,8 +10,8 @@ import re
 import stat
 
 from . import executor_sources, qualification_timing
-from .restart_budget import digest
-from .scenarios import json_equal
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import json_equal
 
 
 _FULL = {'se': 'se-full-cycle.scenario.json', 'vr': 'vr-full-cycle.scenario.json'}
@@ -445,7 +445,7 @@ def _vr_marker_transfer(directory, state, grip, scenario):
 
 
 def _world(state, scenario, edition, *, directory=None):
-    from .bootstrap import new_game_transition
+    from .bootstrap import verified_start
     from .owned_saves import lifecycle
     from .readiness_state import gameplay_ready
     transition = state['initialWorldTransition']
@@ -460,10 +460,7 @@ def _world(state, scenario, edition, *, directory=None):
              and fresh and all(e in events for e in fresh)
              and gameplay_ready(transition['scene'], transition['menus'], scenario['cell']),
              'The initial fresh game transition and playable test world are unverified')
-    _require(new_game_transition(
-        [e for e in fresh if e['topic'] == 'menu' and e.get('data') == {'name': 'Main Menu', 'opening': False}],
-        [e for e in fresh if e['topic'] == 'menu' and e.get('data') == {'name': 'Loading Menu', 'opening': True}],
-        [e for e in fresh if e['topic'] == 'scene.cellLoaded'], new['initialScene']),
+    _require(verified_start(state, new),
         'Native New Game lacks the actual menu, loading and initial cell observations')
     world = {'initialCell': scenario['cell'], 'epochs': state['ownedWorldGeneration']}
     if edition == 'vr':

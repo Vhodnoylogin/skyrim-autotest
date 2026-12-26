@@ -13,8 +13,9 @@ from .native_session import settings
 from .owned_saves import lifecycle
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
 from .qualification_steps import journal_rows, _read_json, read_step_receipt
-from .restart_budget import digest
-from .scenarios import json_equal, validate
+from .semantic_companion import canonical_hash as digest
+from .semantic_companion import json_equal
+from .scenarios import validate
 
 
 _MAX_WINDOW = 96 * 1024**2

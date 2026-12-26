@@ -13,7 +13,7 @@ class CaptureOperationTimingTests(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.ledger = Path(directory) / 'steps.jsonl'
         self.enterContext(patch.object(runner.native, 'alive', return_value=True))
-        self.request = self.enterContext(patch.object(runner, 'request'))
+        self.request = self.enterContext(patch.object(runner.transport, 'request'))
         self.session = runner.Session(directory, {'port': 1, 'game': {'pid': 42}})
 
     def rows(self):

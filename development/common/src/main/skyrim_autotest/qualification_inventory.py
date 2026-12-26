@@ -3,7 +3,7 @@
 import re
 
 from .platform import _inventory_binding
-from .restart_budget import digest
+from .semantic_companion import canonical_hash as digest
 from .se_gameplay import INPUT_CONTRACT, _verify_keyboard_tap
 from .skyui_navigation import SCANCODES
 

@@ -21,9 +21,8 @@ def actor_spec(value):
 
 
 def bounded(value, low, high):
-    if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
-        raise ValueError('Actor numeric value unavailable or out of bounds')
-    return value
+    from .platform_math import finite_number
+    return finite_number(value, low, high, 'Actor numeric value unavailable or out of bounds')
 
 
 def vector(value):

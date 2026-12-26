@@ -27,7 +27,7 @@ class ScenarioEvidenceTests(unittest.TestCase):
 
     def execute(self, *responses):
         traffic = [row for response in responses for row in ({'pid': 42}, response)]
-        with patch.object(runner, 'request', side_effect=traffic), patch.object(runner.native, 'alive', return_value=True):
+        with patch.object(runner.transport, 'request', side_effect=traffic), patch.object(runner.native, 'alive', return_value=True):
             scenarios.execute(self.session, {'schemaVersion': 1, 'steps': [self.step]})
 
     def receipts(self):
@@ -47,7 +47,7 @@ class ScenarioEvidenceTests(unittest.TestCase):
             advance(50_000_000)
             return next(remaining_responses)
 
-        with (patch.object(runner, 'request', side_effect=transport),
+        with (patch.object(runner.transport, 'request', side_effect=transport),
               patch.object(runner.native, 'alive', return_value=True),
               patch.object(time, 'monotonic', side_effect=lambda: now / 1_000_000_000),
               patch.object(time, 'monotonic_ns', side_effect=lambda: now),
@@ -92,14 +92,14 @@ class ScenarioEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Each step needs'):
             scenarios.validate(dict(scenario, postSteps=[{}]))
         with (patch.object(mobility_probe, 'execute', side_effect=AssertionError('Physical check failed')),
-              patch.object(runner, 'request') as request):
+              patch.object(runner.transport, 'request') as request):
             with self.assertRaisesRegex(AssertionError, 'Physical check failed'):
                 scenarios.execute(self.session, scenario)
             request.assert_not_called()
         self.assertFalse(self.receipts())
 
         with (patch.object(mobility_probe, 'execute') as probe,
-              patch.object(runner, 'request', side_effect=[{'pid': 42}, {'value': 4}]),
+              patch.object(runner.transport, 'request', side_effect=[{'pid': 42}, {'value': 4}]),
               patch.object(runner.native, 'alive', return_value=True)):
             scenarios.execute(self.session, scenario)
         probe.assert_called_once_with(self.session, scenario)
@@ -157,7 +157,7 @@ class ScenarioEvidenceTests(unittest.TestCase):
             other.log('parallel-session')
             return next(replies)
 
-        with (patch.object(runner, 'request', side_effect=transport),
+        with (patch.object(runner.transport, 'request', side_effect=transport),
               patch.object(runner.native, 'alive', return_value=True),
               patch.object(scenarios.time, 'sleep')):
             scenarios.execute(self.session, {'schemaVersion': 1, 'steps': [self.step]})
@@ -199,7 +199,7 @@ class ScenarioEvidenceTests(unittest.TestCase):
                 return envelopes.pop(0)
             self.assertEqual(route, 'api/tool/inspect')
             return replies.pop(0)
-        with (patch.object(runner, 'request', side_effect=transport),
+        with (patch.object(runner.transport, 'request', side_effect=transport),
               patch.object(runner.native, 'alive', return_value=True),
               patch.object(scenarios.time, 'sleep')):
             scenarios.execute(self.session, scenario)

@@ -627,7 +627,7 @@ class InspectExtensionTests(unittest.TestCase):
                 bad_transition(transition.record, origin, bus)
 
         session.tool.side_effect = answer
-        with (patch.object(runner, 'request', side_effect=events),
+        with (patch.object(runner.transport, 'request', side_effect=events),
               patch('skyrim_autotest.mobility_probe.execute', side_effect=probe_to_qasmoke),
               patch.object(test_extension.native, 'alive', return_value=True),
               patch.object(mapped_images, 'collect', side_effect=self.collect_modules)):

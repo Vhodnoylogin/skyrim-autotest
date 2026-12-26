@@ -3,8 +3,10 @@
 import re
 from pathlib import PureWindowsPath
 
-from .restart_budget import digest, step_identity
-from .scenarios import VR_PROBE_KINDS, json_equal
+from .semantic_companion import canonical_hash as digest
+from .restart_budget import step_identity
+from .semantic_companion import json_equal
+from .scenarios import VR_PROBE_KINDS
 
 
 TIMED_DLL = 'AutotestTimedActionExample.dll'

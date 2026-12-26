@@ -2,7 +2,7 @@
 #include "../observation/OwnedSnapshotProvider.h"
 #include "../observation/VRInitialWorld.h"
 #include "../observation/SEDirectPump.h"
-#include "ExampleEngineRuntime.h"
+#include "../observation/EngineRuntime.h"
 #include "OwnedTimedActionState.h"
 
 #include <algorithm>
@@ -588,7 +588,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
 
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
-    const auto anchors = autotest::example::AnchoredRuntime(load);
+    const auto anchors = autotest::observation::AnchoredRuntime(load);
     if ((!anchors.se && !anchors.vr) || !provider.Initialize(load, anchors.se, anchors.vr)) {
         return false;
     }

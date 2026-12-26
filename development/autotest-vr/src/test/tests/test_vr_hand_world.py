@@ -57,7 +57,7 @@ class VrHandWorldTests(unittest.TestCase):
         self.wire_order = []
         self.mode = None
         self.enterContext(patch.object(inspect_extension, '_module', side_effect=self.module))
-        self.enterContext(patch.object(runner, 'request', side_effect=self.request))
+        self.enterContext(patch.object(runner.transport, 'request', side_effect=self.request))
 
     def module(self, backend, game, pin):
         self.assertIs(backend.s, self.session)

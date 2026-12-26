@@ -9,7 +9,7 @@ Player assistance is deferred. The Polygon launcher is a placeholder. Only the t
 
 ## Install with an agent
 
-1. Choose **Skyrim-Autotest-SE-0.4.0.zip** for Skyrim Special Edition or **Skyrim-Autotest-VR-0.4.0.zip** for Skyrim VR. Download the matching archive with **Mod Manager Download**. If multiple agents share this PC, configure the queue below before opening MO2. Handle the MO2 installation in one external queue turn.
+1. Choose **Skyrim-Autotest-SE-0.5.0.zip** for Skyrim Special Edition or **Skyrim-Autotest-VR-0.5.0.zip** for Skyrim VR. Download the matching archive with **Mod Manager Download**. If multiple agents share this PC, configure the queue below before opening MO2. Handle the MO2 installation in one external queue turn.
 2. In MO2, open **Downloads**, double-click the archive, accept the `SKSE` data tree and enable the new mod in a dedicated test profile. Keep the two editions in their respective instances. When upgrading, wait for all tests to finish and replace the previous mod in full.
 3. Right-click the mod and choose **Open in Explorer**. Open `SKSE\SkyrimAutotest`. Give this absolute path and the test profile name to the agent. There is no ESP, MCM entry or background service.
 4. Close MO2, finish the installation ticket and leave Steam signed in. Run the edition's `Autotest.cmd` from that physical folder. The agent prepares the configuration and tests below. Installing the archive starts neither the game nor a microphone listener.
@@ -20,7 +20,7 @@ The core works without observer mods. Keep the edition prerequisites below, incl
 
 Run the normal profile connection again after changing the enabled set. The connector reads active mods, records their manifests and pins the physical DLL winners. For a hand-written config, include the exact enabled folder names in `required_mods`. Remove obsolete pins when changing versions. A missing required mod, wrong edition, duplicate provider or mismatched winner blocks the run. Select a provider with its supplied `test-extension` step. Disabling a mod and reconnecting removes it from new sessions. Close the game before switching.
 
-[Geometry](geometry-plugin.md) reads actor meshes, selected vertices, weights and bones. It can include Havok in the same sample without installing a second observer. Havok alone observes rigid bodies and pose boundaries. CBPC requires matching CBPC and reports events. FSMP requires matching hdtsmp64 and reports bodies and constraints. Stock FSMP does not supply solver contact points. Use the matching plugin scenario and module hashes. Legacy CLAW presets, morph sessions and matrix workflows require the full developer kit. MorphBench file analysis is maintained separately.
+[Geometry](geometry-plugin.md) reads actor meshes, selected vertices, weights and bones. It can include Havok in the same sample without installing a second observer. Havok alone observes rigid bodies and pose boundaries. CBPC requires matching CBPC and reports events. FSMP requires matching hdtsmp64 and reports bodies and constraints. Stock FSMP does not supply solver contact points. Use the matching plugin scenario and module hashes. Mod-specific Python tests are maintained by their own projects. See the repository guide `development/docs/source-tree.md` for the separate developer setup.
 
 ### One shared Skyrim Launch Queue
 

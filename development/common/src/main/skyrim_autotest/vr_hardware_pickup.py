@@ -6,7 +6,7 @@ import uuid
 
 from .session_guard import fence_devbench
 from . import input_activity, mapped_images, native, vr_hardware, vr_pickup
-from .fixture_actors import owned_world
+from .platform_client import owned_world
 from .reference_state import form
 
 ACTION = 'observe_vr_hardware_pickup'

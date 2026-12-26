@@ -130,7 +130,7 @@ def _debugger(expected, process):
 
 
 def _health(session, game, end):
-    from .runner import request
+    from .transport import request
     value = request(session.state['port'], 'api/health', timeout=min(3, _remaining(end)))
     edition = session.state['configuration']['game_edition']
     if (not isinstance(value, dict) or value.get('ok') is not True or type(value.get('pid')) is not int

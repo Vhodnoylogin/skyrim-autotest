@@ -6,20 +6,16 @@ import ntpath
 from pathlib import Path
 import time
 
+from .exit_projection import process_identity
+
 RECOVERY_KEYS = ('owned', 'hardwareFrame', 'hardwareOwner', 'hardwareHoldUntil', 'hardwareHoldUntilTickMs')
-
-
-def _identity(ident):
-    return (isinstance(ident,dict) and set(ident)=={'pid','birth','path'} and type(ident['pid']) is int
-            and type(ident['birth']) is int and ident['pid']>0 and ident['birth']>0
-            and isinstance(ident['path'],str) and bool(ident['path']))
 
 
 def _owned_capture(state, ident):
     """A new role cannot authorize its own adoption from the sidecar."""
     capture,config=state.get('crashCapture'),state.get('configuration')
     game=state.get('game')
-    if not isinstance(capture,dict) or not isinstance(config,dict) or not _identity(game):return False
+    if not isinstance(capture,dict) or not isinstance(config,dict) or not process_identity(game):return False
     setting=config.get('crash_capture')
     return (config.get('game_edition')=='se' and isinstance(setting,dict) and setting.get('provider')=='cdb'
             and isinstance(setting.get('executable'),str) and bool(setting['executable'])
@@ -55,7 +51,7 @@ def read(directory, state, filename='heartbeat.json'):
     for row in owned:
         if not isinstance(row,dict):return None
         ident=row.get('identity')
-        if not _identity(ident):return None
+        if not process_identity(ident):return None
         if row.get('role') not in ('game','loader','mo2','vr'):
             if row.get('role')!='crash-capture' or not _owned_capture(state,ident):return None
     return value

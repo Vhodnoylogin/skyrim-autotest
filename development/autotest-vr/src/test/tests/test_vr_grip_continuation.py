@@ -412,7 +412,7 @@ class ContinuationSupport:
         self.enterContext(patch("time.sleep",side_effect=self.clock.sleep))
         self.enterContext(patch.object(native,"alive",return_value=True))
         self.enterContext(patch.object(native,"identity",side_effect=lambda *_: self.s.game.copy()))
-        self.enterContext(patch.object(runner,"request",side_effect=self.s.event_request))
+        self.enterContext(patch.object(runner.transport,"request",side_effect=self.s.event_request))
 
     def transfer(self):
         return vr_grip_continuation.retire(self.s,self.controller,self.s.park,ITEM)

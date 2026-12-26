@@ -1,31 +1,39 @@
 """Frozen native capabilities for finite scenarios, independent of manual holds."""
-import copy
 
 
 def validate(settings):
     if (type(settings) is not dict or 'nativeBindings' not in settings or
             set(settings) - {'nativeBindings', 'npcPersistence', 'morphSession', 'matrixLifecycle', 'npcPersistenceRoster'}):
         raise ValueError('native_session requires nativeBindings and only documented persistence/morph/matrix policies')
+    return policies(settings, required=True)
+
+
+def policies(settings, *, required=False, error=ValueError):
     from .interactive_bindings import validate as validate_bindings
-    result = copy.deepcopy(settings)
-    result['nativeBindings'] = validate_bindings(settings['nativeBindings'])
-    if result['nativeBindings'] is None:
-        raise ValueError('native_session requires an enabled explicit nativeBindings policy')
-    if 'npcPersistence' in settings and type(settings['npcPersistence']) is not bool:
-        raise ValueError('npcPersistence requires an explicit boolean')
+    result = {}
+    if 'nativeBindings' in settings:
+        result['nativeBindings'] = validate_bindings(settings['nativeBindings'])
+    if required and not result.get('nativeBindings'):
+        raise error('native_session requires an enabled explicit nativeBindings policy')
+    if 'npcPersistence' in settings:
+        if type(settings['npcPersistence']) is not bool:
+            raise error('npcPersistence requires an explicit boolean')
+        if settings['npcPersistence'] and not result.get('nativeBindings'):
+            raise error('NPC persistence requires frozen native actor bindings')
+        result['npcPersistence'] = settings['npcPersistence']
     if 'morphSession' in settings:
         from .legacy_adapters import require
         validate_config = require("morph_session").validate_config
-        result['morphSession'] = validate_config(settings['morphSession'], result['nativeBindings'])
+        result['morphSession'] = validate_config(settings['morphSession'], result.get('nativeBindings'))
     if 'matrixLifecycle' in settings:
         if 'morphSession' in settings or settings.get('npcPersistence') is not True:
-            raise ValueError('matrixLifecycle requires NPC persistence and a separate policy from morphSession')
+            raise error('matrixLifecycle requires NPC persistence and a separate policy from morphSession')
         from .legacy_adapters import require
         validate_config = require("matrix_lifecycle").validate_config
-        result['matrixLifecycle'] = validate_config(settings['matrixLifecycle'], result['nativeBindings'])
+        result['matrixLifecycle'] = validate_config(settings['matrixLifecycle'], result.get('nativeBindings'))
     if 'npcPersistenceRoster' in settings:
         from .npc_persistence import validate_roster_config
-        result['npcPersistenceRoster'] = validate_roster_config(settings, result['nativeBindings'])
+        result['npcPersistenceRoster'] = validate_roster_config(settings, result.get('nativeBindings'))
     return result
 
 

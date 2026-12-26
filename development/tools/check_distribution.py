@@ -180,6 +180,7 @@ def main():
                    'native/observation/SELocomotionObserver.cpp',
                    'native/observation/SELookObserver.cpp', 'native/observation/SELookGeometry.h',
                    'native/observation/SECameraObserver.cpp', 'native/observation/SECameraBasis.h',
+                   'native/observation/SEObserver.h',
                    'tests/native/se_camera_observer.cpp',
                    'native/observation/VRSaveMappingObserver.cpp', 'tests/native/owned_snapshot_example.cpp',
                    'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock'):

@@ -19,7 +19,7 @@ class ReleaseHandTests(unittest.TestCase):
             b.pause=lambda seconds:None
             req={'action':'release_hand','hand':hand,'settleSeconds':1.2}
             platform.validate({'operation':'controller.perform','request':req})
-            with patch('skyrim_autotest.vr_probe.ensure_owned_focus'),patch('skyrim_autotest.body_scene.pose',side_effect=AssertionError('no reapproach')):
+            with patch('skyrim_autotest.vr_probe.ensure_owned_focus'),patch('skyrim_autotest.legacy_adapters.route',return_value=None):
                 result=b.controller(req)
             self.assertTrue(result['inputIssued']);self.assertIsNone(result['observedGameplaySuccess'])
             self.assertEqual(len(publications),1)
