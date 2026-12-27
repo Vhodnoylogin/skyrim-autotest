@@ -64,7 +64,11 @@ resolution, timestamp and degraded/unavailable labels.
 Respect existing manual games, real-headset sessions and process ownership.
 Use one exclusive live installation/game session. Use an isolated test profile,
 reuse within a compatible series where supported, restore the original session,
-then archive copied profiles/saves outside MO2's ordinary list. Never force-stop
+then verify restoration and queue closure. Clean up after every attempt,
+including failures. Use the assigned work drive and follow the cleanup checklist
+in docs/nexus.md. Let the runner protect only files that may change.
+After recovery, verify that all rollback copies have been removed and
+remove your own disposable files and report the space released. Never force-stop
 foreign processes or blindly repeat uncertain mutations. On interruption use
 recover with the original runtime/distribution and inspect restored/restoreErrors.
 
@@ -84,10 +88,12 @@ was restored. Any independent review or delivery to a chat belongs to the
 operator or their chosen orchestration. For a Polygon-managed installation,
 follow its scheduling and reporting procedure.
 
-Use script or agent mode. Player assistance is deferred. Do not start
-Polygon or microphone services. For explicitly requested offline model setup
-read the assisted-voice-asr entry in dependencies.json and follow the agent
-instructions in docs/nexus.md. Reuse verified existing files where possible.
+Choose script for a fixed plan, agent for live decisions, or assist when the
+player asks for a conversation. Follow docs/player-dialogue.md for Polygon.
+Text works without audio. Only use explicit audio devices at the player's
+request. For optional speech read speech-broker-v1 in dependencies.json and
+follow the matching Speech Broker AudioLab guide. Reuse verified local files.
+Keep a separate finish-interactive command available even during voice turns.
 
 Conclude with actual behavior exercised, observed results, missing coverage,
 tooling limits, evidence paths and restoration. A technically healthy startup

@@ -660,6 +660,65 @@ class NativeStackTests(unittest.TestCase):
         self.assertEqual(sum(c[0]=='AddItem' for c in calls),1)
         self.assertFalse(any(c[0]=='DropObject' for c in calls))
 
+    def test_grip_only_requires_matched_reference_and_base_and_rechecks_the_hand(self):
+        req = dict(hand='right', observation='hand.held_item', referenceTag='seed-potion',
+                   continuityWindowSeconds=0, requireQuantity=False)
+        platform.validate({'operation': 'world.read', 'request': req})
+        with self.assertRaisesRegex(ValueError, 'requireQuantity'):
+            platform.validate({'operation': 'world.read', 'request': dict(req, requireQuantity=0)})
+        backend = self.backend()
+        row = {'formId': '0xFF001234', 'base': {'formId': '0x0003EADD'}}
+        backend.item = lambda ref: {'runtimeId': '0x0003EADD'}
+        backend.pap = lambda *args: {'formId': row['formId']}
+        backend.call = lambda *args: {'count': 1, 'refs': [row]}
+        hand = backend.held(req)['hand']
+        self.assertTrue(hand['matchesRequestedReference'])
+        self.assertEqual(hand['quantityStatus'], 'unavailable')
+        self.assertNotIn('quantity', hand)
+        self.assertNotIn('incarnation', hand['reference'])
+        with self.assertRaisesRegex(ValueError, 'quantity unavailable'):
+            backend.held(dict(req, requireQuantity=True))
+        backend.reference_incarnation = lambda ref: {'runtimeHandle': 19}
+        hand = backend.held(dict(req, requireHandle=True))['hand']
+        self.assertEqual(hand['reference']['incarnation']['runtimeHandle'], 19)
+        row['base']['formId'] = '0x0003EAAA'
+        with self.assertRaisesRegex(ValueError, 'base differs'):
+            backend.held(req)
+        row['base']['formId'] = '0x0003EADD'
+        calls = iter([{'formId': row['formId']}, None])
+        backend.pap = lambda *args: next(calls)
+        with self.assertRaisesRegex(ValueError, 'changed during identity'):
+            backend.held(req)
+
+    def test_only_an_advancing_world_with_the_same_held_reference_allows_rollover_motion(self):
+        menus = {'openMenus': ['HUD Menu', 'WSActivateRollover'], 'messageBoxOpen': False,
+                 'blockedBy': [{'name': 'WSActivateRollover'}], 'menuObservationContract': 'official-menu-blockedBy'}
+        scene = {'cell': {'editorId': 'RealmLorkhan', 'formId': '0x0601A5C6'},
+                 'playerLoaded': True, 'daysPassed': .3}
+        backend = self.backend()
+        backend.pap = lambda *a: {'formId': '0xFF001234'}
+        later = dict(scene, daysPassed=.3001)
+        backend.call = lambda tool, args: menus if tool == 'menu' else later
+        self.assertTrue(backend._held_rollover(menus, scene, 'right'))
+        for change in (dict(openMenus=menus['openMenus']+['Console']), dict(messageBoxOpen=True),
+                       dict(blockedBy=[]), dict(blockedBy=menus['blockedBy'] * 2)):
+            self.assertFalse(backend._held_rollover(dict(menus, **change), scene, 'right'))
+        for change in (dict(daysPassed=.3), dict(playerLoaded=False),
+                       dict(cell=dict(scene['cell'], formId='0x00000001'))):
+            later = dict(scene, daysPassed=.301) | change
+            self.assertFalse(backend._held_rollover(menus, scene, 'right'))
+        later = dict(scene, daysPassed=.301)
+        samples = iter([{'formId': '0xFF001234'}, {'formId': '0xFF001235'}])
+        backend.pap = lambda *a: next(samples)
+        self.assertFalse(backend._held_rollover(menus, scene, 'right'))
+        flags = dict(available=True, pausesGame=False, modal=False, freezeFramePause=False,
+                     usesMenuContext=False, alwaysOpen=True, usesCursor=False)
+        extended = dict(messageBoxOpen=False, openMenus=menus['openMenus'],
+                        menuStates=[dict(flags, name=name) for name in menus['openMenus']])
+        self.assertTrue(backend._only_rollover(extended))
+        extended['menuStates'][1]['pausesGame'] = True
+        self.assertFalse(backend._only_rollover(extended))
+
     def test_held_quantity_is_native_exact_reference_not_requested_count(self):
         backend=self.backend();backend.pap=lambda *a,**k:{'formId':'0xFF001234'}
         backend.item=lambda ref:{'plugin':'Skyrim.esm','localId':'03EADD'}

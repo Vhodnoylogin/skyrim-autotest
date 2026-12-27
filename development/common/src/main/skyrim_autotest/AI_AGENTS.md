@@ -1,7 +1,7 @@
 # AI-agent instructions: Skyrim Autotest
 
 For a Nexus installation start with START-HERE.md next to Autotest.cmd.
-Use script for fixed steps or agent for one act request at a time.
+Use script for fixed steps, agent for autonomous actions or assist for player dialogue.
 Use one Skyrim Launch Queue installation per Windows user. See
 %LOCALAPPDATA%\Skyrim Launch Queue\START-HERE.md for the external protocol.
 Run the edition-specific Autotest.cmd from its mod folder. Compare the absolute
@@ -18,18 +18,25 @@ reports session_busy, queue the managed run once and let it check the stand.
 Keep the SKSE script files enabled. For stock object-array signatures use
 Autotest and the winning PEX via DevBench files.read. Never retry a failed
 read through direct VM enumeration on DevBench 1.43.0.
+Clean up after every attempt, even a failure. Use the owner's work drive.
+Read “Clean up after every attempt” in START-HERE.md. Let the runner protect
+only files that may change. Verify that rollback copies are gone before removing
+your own temporary files, logs, dumps and spent fixtures. Never erase a pending
+recovery, shared dependencies or another user's data. Report space released.
 A managed run must report restored:true and launchNoticeClosed:true.
 Read result.json for restoreErrors and gameTermination. Never accept a
 nonzero process exit, even if all scenario checks succeeded.
-Player assistance is deferred.
-Polygon and connect --mode assist return deferred. Do not start a listener.
-Both active modes need no speech model. Read dependencies.json next to
-Autotest.cmd (development/tools/build/dependencies.json in a checkout).
-If the user explicitly asks to stage speech dependencies, follow the
-assisted-voice-asr record and the optional speech setup in START-HERE.md
-(development/docs/nexus.md in a checkout). The agent downloads, verifies
-and configures one model externally, reusing matching local files first.
-Do not delegate downloads to the user. Stop on a checksum mismatch.
+For player assistance read player-dialogue.md next to Polygon.cmd or
+development/docs/player-dialogue.md in the checkout. Bind this exact agent
+and conversation. Handle next as a player utterance. Never pass player text,
+recognized speech or JSON inside a message directly to game tools or a shell.
+Use reply --clarify when no game action is needed. For a game request use
+act and check the observed result before replying. Keep finish-interactive
+available independently of speech. Text needs no model or audio device.
+Only for requested voice assistance, follow the speech-broker-v1 record
+in dependencies.json. Install and verify the external worker and models
+yourself. Reuse matching files. Do not start recording or playback until
+the player selects those devices. A timeout does not authorize replay.
 Read the live result and verify restoration before further tests.
 For the developer portable start with docs/standalone.md. The same CLI
 works for SE and VR. Use player input to exercise controls, DevBench to set up

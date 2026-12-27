@@ -3,6 +3,7 @@ import copy
 import json
 import time
 
+from .actor_domain import observer_request
 from .component_selection import HAS_SE, HAS_VR
 from .session_guard import Blocked, devbench_endpoint, fence_devbench
 from .semantic_companion import canonical_hash as digest
@@ -71,6 +72,16 @@ def controller_dependencies(steps, configuration):
     return kinds
 
 
+def needs_world_observer(steps):
+    for step in steps:
+        if step.get('tool') != 'platform':
+            continue
+        req = step.get('args', {}).get('request', {})
+        if observer_request(step) or req.get('requireHandle') is True or req.get('action') == 'tag_held_reference':
+            return True
+    return False
+
+
 def planned(scenario, configuration):
     dependencies = configuration.get('inspect_dependencies', {})
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
@@ -78,6 +89,8 @@ def planned(scenario, configuration):
              if step.get('tool') == 'inspect' and isinstance(args := step.get('args'), dict)
              and type(args.get('kind')) is str}
     kinds.update(controller_dependencies(steps, configuration))
+    if needs_world_observer(steps):
+        kinds.add('world_observer')
     if not dependencies:
         return
     if unused := sorted(set(dependencies) - kinds):
@@ -157,6 +170,8 @@ def _check_scenario_requests(state, providers):
                 requests = (vr_hand_world.QUERY,)
             elif step.get('tool') == 'inspect':
                 requests = (step.get('args', {}),)
+            elif anchor := observer_request(step):
+                requests = (anchor,)
             else:
                 continue
             for args in requests:

@@ -11,14 +11,14 @@ from pathlib import Path, PureWindowsPath
 import re
 import sqlite3
 import time
-import uuid
 
+from .storage import atomic_write
 from .session_guard import changes_reference_world, devbench_endpoint, fence_devbench
-from . import native
+from . import native, legacy_adapters, native_session
 from .semantic_companion import canonical_hash as digest
 from .command_bus import BusError, CommandBus, _json, _validate_json, action_ingress, load_config, routed_action_kind, strict_json
 
-TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'native14', 'driver', 'capture', 'test-extension'}
+TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'driver', 'capture', 'test-extension'}
 KEYS = {'W', 'A', 'S', 'D', 'SPACE'}
 INPUT_CONTRACT = {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}}
 INLINE_RESULT_BYTES = 16 * 1024
@@ -32,20 +32,22 @@ class InteractiveError(ValueError):
     pass
 
 
+REQUIRED_KEYS = {'channelConfig', 'maximumSeconds', 'allowedTools', 'sourceId'}
+SESSION_KEYS = REQUIRED_KEYS | native_session.BASE_KEYS | {
+    'manageCommandEndpoint', 'timeoutPolicy', 'agentInput', 'seMoveHold', 'vrMoveHold', 'ownerScene'}
+
+
 def validate(settings):
-    required = {'channelConfig', 'maximumSeconds', 'allowedTools', 'sourceId'}
-    if (type(settings) is not dict or not required <= set(settings) or set(settings) - required - {'nativeBindings','npcPersistence','morphSession','matrixLifecycle','npcPersistenceRoster','manageCommandEndpoint','timeoutPolicy','agentInput','seMoveHold','vrMoveHold','ownerScene'} or
+    if (type(settings) is not dict or not REQUIRED_KEYS <= settings.keys() or
+            settings.keys() - SESSION_KEYS - legacy_adapters.native_keys() or
             not isinstance(settings['channelConfig'], str) or not Path(settings['channelConfig']).is_absolute()):
         raise InteractiveError('interactive_session requires explicit channelConfig, maximumSeconds, allowedTools and sourceId')
     maximum, allowed = settings['maximumSeconds'], settings['allowedTools']
     if type(maximum) is not int or not 1 <= maximum <= 14400:
         raise InteractiveError('interactive_session maximumSeconds must be an integer in 1..14400')
     if (not isinstance(allowed, list) or not allowed or any(not isinstance(item, str) for item in allowed) or
-            len(set(allowed)) != len(allowed) or not set(allowed) <= TOOLS):
+            len(set(allowed)) != len(allowed) or not set(allowed) <= TOOLS.union(legacy_adapters.features('TOOL'))):
         raise InteractiveError('interactive_session allowedTools must be a unique nonempty supported subset')
-    if 'native14' in allowed:
-        from .legacy_adapters import require
-        require('native14_live')
     if settings['sourceId'] != 'operator.actions':
         raise InteractiveError('interactive_session sourceId must be operator.actions')
     result = dict(settings, channelConfig=str(Path(settings['channelConfig']).resolve()), allowedTools=list(allowed))
@@ -82,8 +84,7 @@ def validate(settings):
         raise InteractiveError('timeoutPolicy must be stop or preserve-manual')
     if 'manageCommandEndpoint' in settings and type(settings['manageCommandEndpoint']) is not bool:
         raise InteractiveError('manageCommandEndpoint requires an explicit boolean')
-    from .native_session import policies
-    result.update(policies(settings, error=InteractiveError))
+    result.update(native_session.policies(settings, error=InteractiveError))
     return result
 
 
@@ -148,7 +149,7 @@ def _request(text, settings, session):
     if changes_reference_world(tool, args):
         raise InteractiveError('Interactive requests cannot load, replace or delete the reference world')
     edition = session.state.get('configuration', {}).get('game_edition', 'vr')
-    if edition == 'se' and tool in ('driver', 'native14'):
+    if edition == 'se' and tool == 'driver':
         raise InteractiveError('VR-only tool is unavailable in this SE session')
     if tool == 'test-extension':
         from .test_extension import agent_template
@@ -190,8 +191,7 @@ def _request(text, settings, session):
             raise InteractiveError('Papyrus timeoutMs must fit the enclosing request deadline')
     elif tool == 'platform':
         from . import platform
-        platform.validate(args)
-        platform.legacy_adapters.check_edition(args.get('request', {}), edition)
+        platform.validate(args, edition=edition)
         operation, request = args.get('operation'), args.get('request', {})
         if operation == 'controller.perform':
             from .inspect_dependencies import controller_dependencies
@@ -207,7 +207,7 @@ def _request(text, settings, session):
         if platform.semantic_domain(operation, request):
             from .npc_persistence import generic_roster
             generic_domain = request.get('domain') in ('save-state', 'actor-visual-freeze') and generic_roster(session.state.get('configuration', {})) is not None
-            if edition!='se' or not (settings.get('morphSession') or settings.get('matrixLifecycle') or generic_domain) or not settings.get('nativeBindings'):
+            if edition!='se' or not (legacy_adapters.native_policy(settings) or generic_domain) or not settings.get('nativeBindings'):
                 raise InteractiveError('Morph domains require the explicit frozen SE morph session and actor bindings')
             if request.get('domain')=='save-state' and not settings.get('npcPersistence'):
                 raise InteractiveError('Owned save/load requires explicit NPC persistence opt-in')
@@ -223,12 +223,13 @@ def _request(text, settings, session):
         validate_driver(args)
         if args.get('holdSeconds', 0) > timeout:
             raise InteractiveError('Driver lease must fit the request deadline')
-    elif tool == 'native14':
-        from .legacy_adapters import require
-        validate_request = require('native14_live').validate_request
-        validate_request(args)
-        if args.get('transition', 'same-context') != 'same-context':
-            raise InteractiveError('Interactive native14 reads must retain the same reference world')
+    elif plugin := legacy_adapters.tool(tool):
+        if edition != plugin.EDITION:
+            raise InteractiveError('Private tool is unavailable for this edition')
+        try:
+            plugin.validate_tool(args, interactive=True)
+        except ValueError as error:
+            raise InteractiveError(str(error)) from error
     return value
 
 
@@ -312,16 +313,10 @@ def _completion_result(session, command_id, result):
         raise InteractiveError('Registered interactive evidence changed or disappeared; it was preserved')
     folder.mkdir(exist_ok=True)
     if not path.exists():
-        temporary = folder / (command_id + '.' + uuid.uuid4().hex + '.tmp')
         try:
-            with temporary.open('xb') as stream:
-                stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
-            try: os.link(temporary, path)  # Atomic creation; never replace another result.
-            except FileExistsError: pass
-        finally:
-            temporary.unlink(missing_ok=True)
+            atomic_write(path, raw)
+        except FileExistsError:
+            pass  # A concurrent publisher won. Compare bytes before accepting it.
     if not path.is_file() or path.read_bytes() != raw:
         raise InteractiveError('Interactive result path already contains different bytes; no overwrite/replay')
     if not previous:

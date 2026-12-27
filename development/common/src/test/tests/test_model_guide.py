@@ -34,8 +34,10 @@ class ModelGuideTests(unittest.TestCase):
     def test_public_editions_advertise_only_runnable_modes(self):
         for edition in ('se', 'vr'):
             guide = self.read_guide(roles=(edition,))
-            self.assertEqual(guide['modes'], ['script', 'agent'])
-            self.assertEqual(guide['deferredModes'], ['assist'])
+            self.assertEqual(guide['modes'], ['script', 'agent', 'assist'])
+            self.assertEqual(guide['deferredModes'], [])
+            self.assertEqual(guide['assist']['defaultActions'], ['inspect-scene'])
+            self.assertEqual(guide['assist']['command'], 'polygon')
             self.assertEqual(guide['agentSetup']['manifest'], 'dependencies.json')
             self.assertFalse(guide['agentSetup']['speechRequired'])
             self.assertTrue(guide['agentSetup']['dashboard']['singleton'])
@@ -44,8 +46,8 @@ class ModelGuideTests(unittest.TestCase):
                              r'%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd')
             self.assertTrue(guide['agentSetup']['dashboard']['database'].endswith('launch-board.sqlite3'))
             commands = set(guide['commands'])
-            self.assertTrue({'act', 'finish-interactive', 'connect', 'run'} <= commands)
-            self.assertFalse({'polygon', 'owner-text', 'owner-speech', 'asr-bridge'} & commands)
+            self.assertTrue({'act', 'finish-interactive', 'connect', 'run', 'polygon'} <= commands)
+            self.assertFalse({'owner-text', 'owner-speech', 'asr-bridge'} & commands)
 
     def test_se_only_guide_lists_actual_interface(self):
         guide = self.read_guide(roles=('se',))

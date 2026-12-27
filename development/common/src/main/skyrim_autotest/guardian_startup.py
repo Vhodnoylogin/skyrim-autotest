@@ -32,7 +32,11 @@ def start(session, timeout=12):
             raise Blocked(f'Independent guardian exited before readiness (code {exit_code})')
         try:
             receipt = read_json(path)
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError) as error:
+            # Windows may briefly deny a read while the child publishes its receipt.
+            # Keep the same child, nonce and deadline. Verify the first readable reply.
+            if isinstance(error, PermissionError):
+                intent['accessDenials'] = intent.get('accessDenials', 0) + 1
             time.sleep(.05)
             continue
         identity = native.identity(child.pid)
@@ -49,6 +53,8 @@ def start(session, timeout=12):
         session.log('guardian-ready', guardian=identity, runId=session.state['id'])
         return
     intent.update(status='readiness_timeout')
+    if denials := intent.get('accessDenials'):
+        raise Blocked(f'Independent guardian readiness timed out (receipt access denied {denials} times)')
     raise Blocked('Independent guardian did not prove readiness before the deadline')
 
 

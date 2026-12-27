@@ -4,12 +4,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 import copy
 import hashlib
-import os
 from pathlib import Path
 import re
-import tempfile
 
 from .profile_cache import regular_tree
+from .storage import atomic_write
 
 FILES = ('modlist.txt', 'plugins.txt', 'loadorder.txt')
 _IMPLICIT_SE_MASTERS = frozenset({
@@ -217,20 +216,6 @@ def project_additive(source, *, source_sha256, mods, plugins):
     return {name: ''.join(line + '\n' for line in lines).encode('utf-8') for name, lines in output.items()}
 
 
-def _atomic(path, data):
-    # Replace the directory entry: even a hard-linked copy cannot alter its source.
-    descriptor, temporary = tempfile.mkstemp(prefix='.autotest-composition-', dir=path.parent)
-    try:
-        with os.fdopen(descriptor, 'wb') as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-
-
 def apply(session, configuration, *, source_order=None):
     policy = validate(configuration.get('copied_profile_mods'))
     if policy is None:
@@ -275,7 +260,8 @@ def apply(session, configuration, *, source_order=None):
         _plain(target / filename)
         if (target / filename).read_bytes() != originals[filename]:
             raise ValueError('Copied profile changed during composition preparation')
-        _atomic(target / filename, outputs[filename])
+        # Replace only the copy's directory entry, even for linked profiles.
+        atomic_write(target / filename, outputs[filename], replace=True)
     for entry, filename in zip(record['files'], FILES):
         if _plain(source / filename).read_bytes() != source_bytes[filename]:
             raise ValueError('Original source profile changed during copied-profile preparation')

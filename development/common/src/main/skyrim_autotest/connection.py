@@ -2,14 +2,55 @@
 import argparse
 import configparser
 import json
+import os
 from pathlib import Path
 import tempfile
 
-from . import component_selection, config, editions, profile_inputs
+from . import component_selection, config, editions, installation, profile_inputs
 from .command_bus import external_path, initialize
 from .session_guard import Blocked
 from .setup import PROVIDER_DESTINATION, prepared_configuration
 from .storage import json_bytes, read_json, sha
+
+
+def describe(edition, folder, mo2=None, profile=None):
+    """Report offline discovery separately from launch checks."""
+    launcher = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'Skyrim Launch Queue/Dashboard.cmd'
+    report = dict(application=str(folder), modFolder=str(folder.parents[1]), edition=edition,
+                  queueInstaller=str(folder/'queue/Install.cmd'), queueLauncher=str(launcher),
+                  queuePresent=launcher.is_file(), launchChecked=False, status='blocked')
+    try:
+        if component_selection.selected() != (edition,):
+            raise ValueError('Missing or incompatible installed edition marker')
+        mo2 = mo2.resolve() if mo2 else installation.locate(folder)
+        report.update(mo2=str(mo2))
+        value, selected = _layout(mo2, edition, None)
+        game = Path(value['game']) / editions.target(value)['executable']
+        if not game.is_absolute():
+            raise ValueError('MO2 must specify an absolute game path')
+        version = installation.game_version(game)
+        spec = read_json(folder/'dependencies.json')
+        expected = next(i['observedVersion'] for i in spec['required'] if i['id'] == 'skyrim-'+edition)
+        report.update(gameExecutable=str(game), gameVersion=version, testedVersion=expected,
+                      versionMatches=bool(version and version == expected), runtime=value['runtime'],
+                      **installation.profiles(value, selected, folder))
+        if profile is not None:
+            if profile not in report['enabledProfiles']:
+                raise ValueError('The requested profile does not enable this mod')
+            report['profile'] = profile
+        name = installation.choose(report)
+        _bind(value, name, folder)
+        report['requiredMods'] = value['required_mods']
+        report['plugins'] = []
+        for item in value.get('test_extensions', []):
+            record = read_json(Path(item['path']))
+            report['plugins'].append(dict(id=record['id'], version=record['version'], manifest=item['path']))
+        if not report['versionMatches']:
+            raise ValueError('Executable does not match the tested runtime. Verify compatibility before launch.')
+        report['status'] = 'discovered'
+    except (OSError, ValueError, KeyError, StopIteration, TypeError, Blocked, configparser.Error) as error:
+        report['reason'] = str(error) or 'Incomplete installation metadata'
+    return report
 
 
 def _qt(text):
@@ -19,7 +60,6 @@ def _qt(text):
 
 
 def _documents():
-    import os
     if os.name != 'nt':
         return Path.home() / 'Documents'
     import ctypes
@@ -29,8 +69,7 @@ def _documents():
     return Path(folder.value)
 
 
-def discover(mo2, edition, profile, port):
-    """Read one portable instance. Never infer a different game, activate a mod or edit MO2."""
+def _layout(mo2, edition, port):
     ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=('=',))
     ini.read_string((mo2 / 'ModOrganizer.ini').read_text(encoding='utf-8-sig'))
     general = ini['General']
@@ -52,16 +91,26 @@ def discover(mo2, edition, profile, port):
         value[key] = str((base / (raw or key)).resolve())
     value['bridge_port'] = port if port is not None else ini.getint(
         'Plugins', r'MO2%20ApI%20Bridge\port', fallback=8930)
-    name = profile or _qt(general.get('selected_profile', ''))
+    return value, _qt(general.get('selected_profile', ''))
+
+
+def discover(mo2, edition, profile, port, *, folder=None):
+    """Read one portable instance. Never infer a different game, activate a mod or edit MO2."""
+    value, selected = _layout(mo2, edition, port)
+    name = profile or (installation.choose(installation.profiles(value, selected, folder)) if folder else selected)
+    return _bind(value, name, folder)
+
+
+def _bind(value, name, folder):
+    edition = value['game_edition']
+    mo2 = Path(value['mo2'])
     selected = editions.target(value)
-    source = profile_inputs.source_profile(value, name)
     if not (Path(value['bridge_token']).parent / '__init__.py').is_file():
         raise ValueError('Install MO2 API Bridge and enable it before launch')
     mods = Path(value['mods'])
-    active = [line[1:] for line in (source / 'modlist.txt').read_text(encoding='utf-8-sig').splitlines()
-              if line.startswith('+')]
+    active = installation.active_mods(value, name)
     from .installed_plugins import discover
-    value['required_mods'] = discover(value, active, require_devbench=True)
+    value['required_mods'] = discover(value, active, require_devbench=True, application=folder)
     game = Path(value['game'])
     if not game.is_absolute():
         raise ValueError('MO2 must specify an absolute game path')
@@ -96,6 +145,22 @@ def prepare_session(value, directory, options):
         return
     # A finite scenario's native mutation grants do not carry into a live agent session.
     value.pop('native_session', None)
+    if options.mode == 'assist':
+        agent = dict(binding=dict(provider=options.provider or 'local', agentId=options.agent,
+                                  conversationId=options.conversation),
+                     textSourceId='player.text', voiceSourceId='player.voice')
+        hold = dict(channelConfig=str(directory / 'channel.json'), sourceId='operator.actions',
+                    maximumSeconds=options.seconds, allowedTools=['inspect'], agentInput=agent)
+        if options.se_move_hold or options.vr_move_policy:
+            hold['allowedTools'].append('platform')
+            if options.se_move_hold:
+                hold['seMoveHold'] = True
+            else:
+                if 'vr_hardware' in value:
+                    raise ValueError('VR move holds require a virtual VR test driver')
+                hold['vrMoveHold'] = read_json(external_path(options.vr_move_policy, 'VR movement policy'))
+        value['interactive_session'] = hold
+        return
     allowed = ['inspect', 'menu', 'platform', 'input', 'papyrus']
     if value['game_edition'] == 'vr' and 'vr_hardware' not in value:
         allowed.append('driver')
@@ -113,12 +178,23 @@ def main(argv, configuration=None):
     parser.add_argument('--runtime', type=Path, help='External runs and dependency directory for this edition')
     parser.add_argument('--calibration', type=Path, help='Existing calibrated virtual SkyrimPrefs.ini for a new VR test profile')
     parser.add_argument('--edition', choices=component_selection.EDITIONS)
-    parser.add_argument('--mode', choices=(*component_selection.MODES, 'assist'), default='script',
-                        help='Run a script or connect an agent. Player assistance is deferred.')
+    parser.add_argument('--mode', choices=component_selection.MODES, default='script',
+                        help='Run a script, connect an agent or pair a player with an agent')
+    parser.add_argument('--provider', help='Assist agent provider (default: local)')
+    parser.add_argument('--agent', help='Exact agent ID for assist')
+    parser.add_argument('--conversation', help='Exact conversation ID for assist')
+    movement = parser.add_mutually_exclusive_group()
+    movement.add_argument('--se-move-hold', action='store_true', help='Enable preconfigured SE motion for assist')
+    movement.add_argument('--vr-move-policy', type=Path, help='Explicit pinned virtual VR motion policy for assist')
     parser.add_argument('--seconds', type=int, default=900)
     args, rest = parser.parse_known_args(argv)
     if args.mode == 'assist':
-        return component_selection.deferred_assist()
+        from .command_bus import binding_value
+        if not args.agent or not args.conversation:
+            raise ValueError('Player assistance needs --agent and --conversation')
+        binding_value(dict(provider=args.provider or 'local', agentId=args.agent, conversationId=args.conversation))
+    elif any((args.agent, args.provider, args.conversation, args.se_move_hold, args.vr_move_policy)):
+        raise ValueError('Only assist accepts player binding and movement options')
     if rest:
         parser.error('unrecognized arguments: ' + ' '.join(rest))
     try:
@@ -135,10 +211,9 @@ def main(argv, configuration=None):
         else:
             edition = args.edition or component_selection.default_edition()
             component_selection.require(edition)
-            mo2 = args.mo2 or next((d for d in Path(__file__).resolve().parents if (d / 'ModOrganizer.ini').is_file()), None)
-            if not mo2:
-                raise ValueError('Supply --mo2 with the absolute portable MO2 folder')
-            value, profile, prepared = discover(mo2.resolve(), edition, args.profile, args.bridge_port)
+            folder = installation.application()
+            mo2 = args.mo2 or installation.locate(folder)
+            value, profile, prepared = discover(mo2.resolve(), edition, args.profile, args.bridge_port, folder=folder)
         if args.hardware_driver:
             if edition != 'vr' or configuration:
                 raise ValueError('Select --hardware-driver only when discovering a VR installation')

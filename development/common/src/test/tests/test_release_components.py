@@ -59,7 +59,12 @@ class NativeRecipeTests(unittest.TestCase):
         for role in ('se', 'vr'):
             names = runtime(role)
             self.assertNotIn('skyrim_autotest/voice_inbox.py', names)
-            self.assertNotIn('skyrim_autotest/platform_mapping.py', names)
+            self.assertTrue(names.isdisjoint(release_components.runtime_files('developer')))
+            for module in ('platform_mapping', 'save_archive', 'photo_archive', 'adapter_contract',
+                           'tracking_basis', 'fixture_settings'):
+                self.assertNotIn(f'skyrim_autotest/{module}.py', names)
+            for module in ('save_custody', 'devbench_startup', 'dialogue', 'polygon', 'speech_broker'):
+                self.assertIn(f'skyrim_autotest/{module}.py', names)
             self.assertIn('skyrim_autotest/runner.py', names)
             self.assertEqual('skyrim_autotest/vr_controller.py' in names, role == 'vr')
             self.assertEqual('skyrim_autotest/driver_sources.json' in names, role == 'vr')
@@ -192,6 +197,18 @@ editions.validate_scenario(configuration, plan, *editions.input_route(configurat
 provider_plan.validate(configuration, plan, {})
 test_extension.prepare(configuration, plan)
 command_bus_mcp._property('action')
+# The first menu-exit request must work with *only* the selected edition installed.
+# Stop at the descriptor probe, before any game action.
+from unittest.mock import Mock, patch
+from skyrim_autotest import game_shutdown, menu_shutdown, transport
+session = Mock(state={'configuration': dict(configuration, **{edition + '_shutdown': 'main-menu-v1'}),
+                      'game': {'pid': 23, 'birth': 42, 'path': 'Skyrim' + edition.upper() + '.exe'}, 'port': 1})
+with patch.object(game_shutdown, '_alive', return_value=True), patch.object(
+        transport, 'request', side_effect=TimeoutError('descriptor probe')) as probe:
+    assert not menu_shutdown.request_and_wait(session)
+    assert session.state['gracefulGameExit']['error']['message'] == 'descriptor probe'
+    assert probe.call_count == 1 and probe.call_args.args == (1, 'api/tools')
+    session.tool.assert_not_called()
 inactive = ({'operation': 'controller.perform', 'request': {'action': 'release_all'}}
             if edition == 'se' else {'operation': 'world.read', 'request': {'domain': 'se-gameplay', 'observation': 'snapshot'}})
 try:

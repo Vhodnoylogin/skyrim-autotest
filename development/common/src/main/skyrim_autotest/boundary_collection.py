@@ -19,12 +19,8 @@ OBSERVATIONS = {'hand.held_item', 'inventory.quantity',
 
 
 def observations():
-    from .legacy_adapters import optional
-    names = set(OBSERVATIONS)
-    for name in ('body_scene', 'subject_state'):
-        if adapter := optional(name):
-            names.update(adapter.READS)
-    return names
+    from .legacy_adapters import features
+    return OBSERVATIONS.union(*features('BOUNDARY_READS'))
 
 
 def digest(value):

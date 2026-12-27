@@ -6,6 +6,22 @@ READS = {'actor-base-identity', 'actor-base-weight', 'body-morph-storage'}
 ACTIONS = {'set-race', 'set-sex', 'set-weight', 'set-body-morph', 'update-body-model'}
 
 
+def observer_request(step):
+    """Return the anchor read implicit in a platform actor operation, if any."""
+    if step.get('tool') != 'platform':
+        return None
+    args = step.get('args', {})
+    operation, req = args.get('operation'), args.get('request', {})
+    if operation == 'player.read':
+        ref = '0x00000014'
+    elif ((operation == 'world.read' and req.get('quantity') in READS - {'actor-base-identity'})
+          or (operation == 'object.perform' and req.get('action') in ACTIONS)):
+        ref = req['actor']['reference']
+    else:
+        return None
+    return {'kind': 'world_observer', 'refs': [form(ref)]}
+
+
 def form(value):
     if not isinstance(value, str) or not re.fullmatch(r'0x[0-9a-fA-F]{1,8}', value):
         raise ValueError('Actor domain requires explicit hexadecimal form identity')

@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import time
 
+from .session_guard import Blocked
 from .storage import sha as digest
 from . import native
 
@@ -15,6 +16,10 @@ HELPERS = {'steamwebhelper.exe', 'steamerrorreporter.exe', 'steamerrorreporter64
 VR_GAME_NAMES = {'skyrimvr.exe', 'sksevr_loader.exe', 'vrserver.exe', 'vrmonitor.exe',
                  'vrcompositor.exe', 'vrstartup.exe', 'vrdashboard.exe', 'vrwebhelper.exe', 'vrprismhost.exe',
                  'steamvr_room_setup.exe'}
+
+
+class ClientBusy(RuntimeError):
+    """An earlier game may still be leaving the Steam running-app list."""
 
 
 class ClientInventoryUnavailable(RuntimeError):
@@ -69,12 +74,30 @@ def preflight(configuration):
         return None
     exe = Path(configuration['steam_exe']).resolve()
     if exe.name.lower() != 'steam.exe' or not exe.is_file():
-        raise RuntimeError('Configured Steam client executable unavailable')
-    found = clients(exe)
-    if len(found) != 1:
-        raise RuntimeError('Opt-in Steam restoration requires one existing exact client')
-    return {'identity': found[0], 'executableSha256': digest(exe), 'idleInventory': idle_inventory(found[0]),
-            'authority': 'Explicit allow_steam_client_restart configuration; graceful driver restoration only'}
+        raise Blocked('Configured Steam client executable unavailable', admission_code='steam_client')
+    # Steam can keep the previous game's Running bit after the game and MO2
+    # have exited. Only re-observe a positive busy signal, never infer idleness
+    # from failed reads, changed identities or missing descendants.
+    identity = None
+    for attempt in range(21):
+        try:
+            found = clients(exe)
+            if len(found) != 1 or (identity is not None and found[0] != identity):
+                raise Blocked('Opt-in Steam restoration requires one unchanged client', admission_code='steam_client')
+            identity = found[0]
+            inventory = idle_inventory(identity)
+        except ClientBusy as error:
+            if attempt == 20:
+                raise Blocked(str(error), admission_code='steam_active_apps') from error
+            time.sleep(.5)
+            continue
+        except Blocked:
+            raise
+        except (RuntimeError, OSError) as error:
+            raise Blocked('Steam idle inventory could not be verified', admission_code='steam_inventory') from error
+        return {'identity': identity, 'executableSha256': digest(exe), 'idleInventory': inventory,
+                'idleRechecks': attempt,
+                'authority': 'Explicit allow_steam_client_restart configuration; graceful driver restoration only'}
 
 
 def idle_inventory(ident):
@@ -97,7 +120,7 @@ def _require_idle(items):
     if any(row['name'].lower() in VR_GAME_NAMES for row in items):
         raise RuntimeError('Game/VR still running before graceful Steam shutdown')
     if running_apps():
-        raise RuntimeError('Steam reports running applications; shutdown refused')
+        raise ClientBusy('Steam reports running applications; shutdown refused')
 
 
 def _verify_excluded_edges(items, descendants, edges):

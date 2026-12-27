@@ -19,12 +19,8 @@ GETTERS = {
 def getters(script):
     if script in GETTERS:
         return GETTERS[script]
-    from .legacy_adapters import optional
-    for name in ('speech_domain', 'body_scene'):
-        adapter = optional(name)
-        if adapter and script in adapter.GETTERS:
-            return adapter.GETTERS[script]
-    return ()
+    from .legacy_adapters import features
+    return frozenset().union(*(registry.get(script, ()) for registry in features('GETTERS')))
 
 
 def execute(session, calls, deadline):

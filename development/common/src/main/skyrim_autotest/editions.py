@@ -101,26 +101,24 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
                 or cell.casefold() == 'vrplayroom01'):
             raise ValueError('vr_grip_fixture_transition requires the VR file driver and an explicit '
                              'New Game mobility probe with physicalGrab:true and a named gameplay cell without a pinned save')
+    from .platform import check_target
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
+    controller_actions = []
     for step in steps:
         if step.get('tool') != 'platform':
             continue
-        req = step['args'].get('request', {})
+        args = step['args']
+        check_target(args, edition)
+        req = args.get('request', {})
+        if args.get('operation') == 'controller.perform':
+            controller_actions.append(req.get('action'))
         if req.get('domain') == 'actor-fixture-visibility':
             from .native_session import settings
             policies = settings(configuration)
             if not policies.get('nativeBindings') or policies.get('npcPersistence') is not True:
                 raise ValueError('Fixture visibility requires native bindings and NPC persistence')
-        from .legacy_adapters import check_edition
-        check_edition(req, edition)
-        if edition == 'se' and (req.get('action') in ('place_fixture_reference_in_hand', 'tag_held_reference',
-                                                     'observe_vr_hardware_pickup')
-                                or req.get('observation') == 'hand.held_item'):
-            raise ValueError('VR hand and controller requests require the Skyrim VR target')
     if HAS_VR:
         from . import vr_button, vr_hand_motion, vr_melee
-        controller_actions = [step.get('args', {}).get('request', {}).get('action') for step in steps
-                              if step.get('tool') == 'platform']
         if any(action in vr_button.ACTIONS for action in controller_actions):
             vr_button.require_backend(edition, driver_backend, input_backend)
         if any(action in (vr_hand_motion.ACTION, vr_melee.ACTION) for action in controller_actions):
@@ -134,9 +132,7 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
         if ('controller_start_positions_metres' in configuration
                 or scenario.get('allowBackgroundVR') or scenario.get('activationHandStartupFixture')
                 or scenario.get('kind') == 'vr-hand-probe'
-                or any(s.get('tool') == 'driver' or
-                       (s.get('tool') == 'platform' and s.get('args', {}).get('operation') == 'controller.perform')
-                       for s in steps)):
+                or controller_actions or any(s.get('tool') == 'driver' for s in steps)):
             raise ValueError('Synthetic controller fixtures require the legacy virtual VR route')
     from .owned_saves import uses_owned_saves
     if uses_owned_saves(scenario):
@@ -150,12 +146,6 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
             elif settings(configuration).get('npcPersistence') is not True:
                 raise ValueError('VR owned-save operations require a pinned fixture or the native save mapping provider')
     if edition == 'vr':
-        if any(step.get('tool') == 'platform' and step.get('args', {}).get('request', {}).get('domain') == 'se-gameplay'
-               for step in steps):
-            raise ValueError('The se-gameplay domain requires the Skyrim SE target')
-        if any(step.get('tool') == 'platform' and step.get('args', {}).get('request', {}).get('inventoryEquipment') is True
-               for step in steps):
-            raise ValueError('Native Inventory equipment observation requires the Skyrim SE target')
         if scenario.get('kind') == 'vr-mobility-probe' and (driver_backend, input_backend) != ('file', 'driver'):
             raise ValueError('Mobility probe requires the physical file adapter')
         if scenario.get('kind') == 'vr-mobility-probe':
@@ -164,12 +154,10 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
                 vr_pickup_binding.require_fixture(configuration)
             elif vr_pickup_binding.is_staged(configuration):
                 raise ValueError('Staged direct Vive pickup binding requires explicit pickupBindingMode')
-    if any(step.get('tool') == 'native14' for step in steps):
-        if edition != 'vr':
-            raise ValueError('Native14 scenario reads require the VR target')
-        from .legacy_adapters import require
-        native14_policy = require('native14_live').configuration
-        native14_policy(configuration.get('native14_live'))
+    from .legacy_adapters import tool
+    for name in dict.fromkeys(step.get('tool') for step in steps):
+        if plugin := tool(name):
+            plugin.policy(configuration.get(plugin.CONFIG), edition)
     from .photography import validate_edition as validate_photography
     validate_photography(edition, steps, configuration.get('photography', {}),
                          staged_plugins=configuration.get('staged_plugins', ()),
@@ -178,13 +166,10 @@ def validate_scenario(configuration, scenario, driver_backend, input_backend):
         return
     if (scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe') or
             scenario.get('allowBackgroundVR') or scenario.get('activationHandStartupFixture') or
-            any(s.get('tool') == 'driver' for s in scenario.get('steps', []))):
+            any(s.get('tool') == 'driver' for s in steps)):
         raise ValueError('VR controls/probes cannot run against Skyrim SE')
     if driver_backend != 'none' or input_backend != 'devbench':
         raise ValueError('Skyrim SE requires driver backend none and DevBench input')
-    if any(s.get('tool') == 'platform' and s.get('args', {}).get('operation') == 'controller.perform'
-           for s in scenario.get('steps', [])):
-        raise ValueError('Physical VR controller operations cannot run against Skyrim SE')
     if configuration.get('se_new_game_ui'):
         if scenario.get('fixture') is not None:
             raise ValueError('SE UI New Game cannot substitute for a pinned save fixture')

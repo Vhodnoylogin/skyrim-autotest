@@ -1,18 +1,66 @@
 # Skyrim Autotest for Mod Organizer 2
 
-Test your own mods in a disposable Skyrim SE or VR session. An external agent can start the game, check the loaded scene, exercise controls, collect evidence and verify cleanup. You choose the mode.
+Give a local AI agent a way to test a Skyrim mod. It can read the game, send controls, watch the result and collect a report. The tool uses a disposable profile for each managed run and checks that the original saves survived unchanged.
 
-* **Script** runs a prepared JSON scenario in order. No model is needed during execution.
-* **Agent** lets a local agent read the live game, decide what to try, send one bounded command and check its effect.
+## Pick one main file
 
-Player assistance is deferred. The Polygon launcher is a placeholder. Only the two modes above are available.
+* **Skyrim Autotest SE** runs on the Steam Special Edition / Anniversary Edition executable. The target here is SkyrimSE.exe 1.7.104.0 with SKSE64 2.3.1. There is no separate AE download. Older 1.5.97, other 1.6 builds and GOG are outside this tested combination.
+* **Skyrim Autotest VR** targets SkyrimVR.exe 1.4.15.0 with SKSEVR 2.0.12 and SteamVR. Use a calibrated test profile. Virtual controllers need the pinned driver build or the C++ build tools described below.
 
-## Install with an agent
+Both need Windows x64, Steam, an existing portable MO2 test instance, matching SKSE scripts and Address Library, MO2 API Bridge and DevBench 1.43.0. Each main file contains its own Python and can install the shared Launch Queue. No second edition, optional observer or AI model is required. Use an agent with local file and terminal access.
 
-1. Choose **Skyrim-Autotest-SE-0.5.0.zip** for Skyrim Special Edition or **Skyrim-Autotest-VR-0.5.0.zip** for Skyrim VR. Download the matching archive with **Mod Manager Download**. If multiple agents share this PC, configure the queue below before opening MO2. Handle the MO2 installation in one external queue turn.
-2. In MO2, open **Downloads**, double-click the archive, accept the `SKSE` data tree and enable the new mod in a dedicated test profile. Keep the two editions in their respective instances. When upgrading, wait for all tests to finish and replace the previous mod in full.
-3. Right-click the mod and choose **Open in Explorer**. Open `SKSE\SkyrimAutotest`. Give this absolute path and the test profile name to the agent. There is no ESP, MCM entry or background service.
-4. Close MO2, finish the installation ticket and leave Steam signed in. Run the edition's `Autotest.cmd` from that physical folder. The agent prepares the configuration and tests below. Installing the archive starts neither the game nor a microphone listener.
+## Install and connect
+
+1. Choose **Mod Manager Download** for the right main file. In MO2 open **Downloads**, double-click the archive and accept the `SKSE` data tree. Enable the mod in a test profile. For an upgrade replace the whole old mod.
+2. Right-click the enabled mod and choose **Open in Explorer**. Copy this folder path. Close MO2 before a managed test and leave Steam signed in.
+3. Paste the prompt below into your agent. Replace only `<MOD_FOLDER>` with that path. You do not need to find a script or supply the edition, a port or a profile name. Installation adds no ESP, MCM menu or background listener.
+
+```text
+My installed Skyrim Autotest mod folder is "<MOD_FOLDER>". Read SKSE\SkyrimAutotest\START-HERE.md there (or START-HERE.md if already in that folder). Follow its agent setup. Detect the edition, MO2 profile, dependencies, plugins and shared Launch Queue yourself. If I gave you a task, use the matching mode and verify the result and cleanup. Otherwise check readiness offline and tell me what is available. Do not start Skyrim, MO2 or the microphone just to check readiness.
+```
+
+**Script** runs prepared steps in order. **Agent** lets the model observe and decide between actions. **Assist** pairs the player with an agent through Polygon. Voice is optional and requires a separate local Speech Broker setup and explicit device selection.
+
+## Optional files
+
+Each observer is a dependent MO2 mod. Download its SE or VR file, install it separately exactly like the main file and enable both in the same profile. Reconnect the agent after changing the enabled set. Do not merge the files. Changes take effect at the next game start.
+
+* **Geometry 1.1.0** reads meshes, vertices, skin weights and pose data. It can sample Havok in the same game frame. Current-pose estimates are separate from GPU output.
+* **Havok 1.2.0** reads collision shapes, rigid body transforms and pose timing. Use it alone for physics without mesh sampling.
+* **CBPC 1.1.0** records supported collision events. It needs a matching CBPC build with event reporting enabled.
+* **FSMP 1.1.0** reads active bodies, constraints and simulation steps. It needs a matching Faster HDT-SMP build. The stock interface does not expose solver contact points.
+
+Enable only trusted extensions you actually need. The installer does not include third-party physics engines. A missing observation is not proof that a collision did not occur. The matching core checks enabled providers before use.
+
+Agents must clean up their own temporary files after every test, including failures. Finish recovery first and keep only the requested results.
+
+<!-- END NEXUS DESCRIPTION -->
+
+## Agent setup
+
+### Clean up after every attempt
+
+The agent that starts a test owns its cleanup, including a blocked start, timeout or crash.
+
+1. Check free space before staging. Use the owner's work drive for runtime, settings, scratch and results. Set `--runtime` and `--directory` explicitly when needed. Keep work outside Git, MO2 and the game. Never move the workload to a system drive to avoid cleanup. Reuse the existing test instance.
+2. Leave the original profile, saves, mods, game files and settings intact. Do not make copies of the installation or archive entire runs. The runner may temporarily copy files that can change, including MO2 settings, Overwrite and managed VR files. After restoring and checking the originals, it must remove those copies. Verify `backupCleanup.phase=complete` when reported and check that the run has no leftover `backups` directory. Never remove a backup before restoration completes.
+3. Confirm `restored=true`, `restoreErrors=[]`, unchanged original saves and `launchNoticeClosed=true` in the managed result. For an interrupted run keep the original runtime and recovery inputs intact, use `recover`, and resolve the same queue entry before deleting anything. A preflight refusal before a run exists still requires cleanup of your own scratch.
+4. Finish the requested checks. Record the verdict, versions and any reproducible failure in the test or report. Remove your disposable logs, dumps, captures, extracted files, duplicate outputs and run directory once all consumers are done. Keep only requested deliverables and fixtures still needed. Do not remove the shared queue, dependencies or another agent's data.
+5. Remove a profile or staging mod you created in MO2 only under a valid maintenance turn after checking ownership. Never reserve a second turn around a managed run. Report the space released and explain anything left behind.
+
+### Discover the installation
+
+Run all commands from the installed physical `SKSE\SkyrimAutotest` folder, outside the game and MO2. Resolve it from the supplied path. Read this file and `dependencies.json` first. Keep credentials and tokens local. Use the same Windows account as MO2. Run `.\Autotest.cmd guide --json` and inspect `installation` before changing anything. This reads files, including the actual MO2 mod lists. It does not start a game, open MO2, connect to a service or write a profile.
+
+* Check `modFolder`, `mo2`, `edition`, `gameExecutable`, `gameVersion` and `versionMatches`. The folder name may be arbitrary. A disabled core, mismatched edition or two active copies must be corrected before use. For a separate mods location locate the portable MO2 whose `ModOrganizer.ini` points at that exact directory and use `connect --mo2` with its absolute folder. Do not launch a different global instance to guess.
+* `enabledProfiles` lists profiles containing this exact active mod. The default is the currently selected eligible profile, then the standard Skyrim Autotest profile for the edition or a sole match. Choose a dedicated profile matching the task with `--profile` when necessary. Never guess among unrelated profiles, edit personal saves or clone MO2. In a shared setup keep one test instance per edition and put each project in a separate profile. Keep the usual gaming instances responsible for Nexus links.
+* Resolve missing dependencies from the pinned manifest and the instructions below. `status=blocked` contains a reason. Report any missing access or unverified runtime explicitly. `status=discovered` identifies a configuration, and `launchChecked=false` means live VFS and startup are still untested. Without a task, report this inventory, the queue and driver state and the available modes, then stop. Only install or launch what the requested task needs.
+* Choose script for a fixed procedure or agent for a feedback loop. Use assist only for play with the user. [Player dialogue and local voice](player-dialogue.md) are optional. See `skyrim_autotest/AI_AGENTS.md` for tool requests. Use only commands and examples listed by this edition's `guide --json`.
+
+For offline archive analysis, run the matching portable developer kit outside
+MO2. It supplies `verify-load`, `verify-snapshot-series`, `verify-motion`,
+`verify-photo` and the older `review-draft` command. Keep the run intact until these checks finish, then clean it up. Live save protection, observations and recovery run inside
+both installed editions.
 
 ### Optional observer mods (agent setup)
 
@@ -24,7 +72,7 @@ Run the normal profile connection again after changing the enabled set. The conn
 
 ### One shared Skyrim Launch Queue
 
-The installing agent sets this up once per Windows account, outside the games and all MO2 installations. Reuse `%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd`. If missing, obtain the separate **Skyrim-Launch-Queue-0.5.1.zip** and verify its SHA-256 against `launchQueue.sha256` in `dependencies.json`. Extract the complete ZIP to a temporary directory. From that directory, run `.\Install.cmd --quiet` and require exit code zero. Follow `INSTALL.md` for upgrades and external tickets.
+The installing agent runs `.\queue\Install.cmd --quiet` from either installed edition. Require exit code zero. It installs one external copy at `%LOCALAPPDATA%\Skyrim Launch Queue`, reuses the verified 0.5.1 or 0.5.2 installation and refuses unknown contents. No viewer, extra download or second service is required. Read `START-HERE.md` there for upgrades and external tickets.
 
 For an external test or an MO2 installation, read `%LOCALAPPDATA%\Skyrim Launch Queue\START-HERE.md`. Keep one private token for the operation. Request once, poll status and acquire. Only a fresh `acquired` reply with `canLaunch: true` grants the turn. Close the owned processes and restore the stand before `release --restored`. Check for `closed`. Cancel unused requests. A ticket grants access to the stand only for the authorized task.
 
@@ -54,36 +102,27 @@ Start with a dedicated test profile and backups. The executor copies the profile
 
 VR requires SteamVR. For virtual controllers, after connecting run `.\Autotest.cmd --config $cfg build-driver` once with network access, Visual Studio C++ desktop tools and the Windows SDK. The builder obtains pinned inputs and writes to the external runtime. The first ordinary virtual run also fetches a pinned driver resource archive if absent. For an installed headset, pass `--hardware-driver NAME` when connecting with the actual installed driver. This route does not emulate controllers. Advanced scenarios may require World Observer, HIGGS, VRIK or a matching save fixture.
 
-For basic VR checks, leave experimental HIGGS builds disabled in the dedicated profile. The Synergy API test DLL with SHA-256 starting `ef0857f5ab58` produced repeated `0xC0000005` exits on a test stand after the quit request. A profile without it exited normally. This observation does not identify a faulting module.
+For basic VR checks leave HIGGS and PLANCK disabled. HIGGS 1.10.10 and PLANCK 0.8.3 produced shutdown access violations in test sessions. Keep a failing exit as a failure even if gameplay succeeded. This distribution does not replace third-party DLLs.
 
 For virtual VR, use a test profile with completed in-game calibration. When setting up a fresh profile, you can give `connect` a separate, previously calibrated virtual player's `SkyrimPrefs.ini` with `--calibration "C:\TestBench\virtual-player.ini"`. The setup pins the file. Only the disposable profile receives the calibration. Keep the file unchanged. Windows can remain on another application during virtual controller tests. Autotest never requests foreground activation. This applies to the virtual file driver. Desktop keyboard input and real headsets have separate requirements.
-
-For a first VR test, start with a minimal profile. A development build of HIGGS (Synergy API Test, DLL SHA-256 beginning `ef0857f5ab58`) was associated with crashes during game exit on the test machine. The same test exited normally without it. If you see this combination, reproduce on a disposable profile and preserve the failed result. A crash during exit fails the run.
 
 Steam can keep the virtual driver loaded after VR closes. The agent must keep the queue reserved during recovery. With explicit owner permission a test configuration may set `allow_steam_client_restart` to `true` and `steam_exe` to the verified absolute path to `steam.exe`. Autotest will only request a graceful restart if the exact idle client retains the staged driver. Leave this disabled otherwise.
 
 The Windows embeddable CPython 3.14.11 distribution is included unchanged in `python`. No system Python, pip, cloud account or bundled AI model is required to run a script. See `LICENSE` for Skyrim Autotest and `python\LICENSE.txt` for Python, Microsoft redistributables and other component notices. Use the Microsoft runtime files on Windows only and retain their notices.
 
-## Give this to your agent
-
-Replace the placeholders. Use an agent with access to the local files and command line.
-
-```text
-Use Skyrim Autotest at <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md and dependencies.json. Run Autotest.cmd guide --json. Install or reuse the single external Skyrim Launch Queue. Verify the same database from both launchers. Reserve external MO2 work separately. For Autotest use run --requester NAME with no extra ticket. Verify dependencies, connect and check the scenario. Managed runs preflight the profile inside the queue. Test only the requested goal, verify game evidence, exit, restoration and queue release. Report failures. Never replay uncertain actions. Skip speech setup unless explicitly requested. My goal is <describe the test>.
-```
-
 ## First run in PowerShell
 
-From the installed `SKSE\SkyrimAutotest` folder, run this once with a fresh external settings folder. Replace `Test` with the exact profile. Portable MO2 is detected from the installed path. Supply `--mo2 "D:\Your portable MO2"` for a custom mods directory. Keep the printed configuration path. Reuse it for later runs. To create a different setup, pass `--directory` with a new absolute directory. Use `--runtime` to choose an external folder for runs and dependencies.
+After the offline check and queue verification, connect from that same directory. Use an external settings folder for each new configuration. Keep the reported configuration for later runs. To change the default runtime, pass `--runtime` with an absolute path outside game, MO2 and Git.
 
 ```powershell
-$profile = 'Test'
-$setup = .\Autotest.cmd connect --profile $profile | ConvertFrom-Json
-if ($LASTEXITCODE -or !$setup.configuration) { throw 'Connection failed' }
+$table = .\Autotest.cmd guide --json | ConvertFrom-Json
+if ($LASTEXITCODE -or $table.installation.status -ne 'discovered') { throw $table.installation.reason }
+$profile = $table.installation.profile
+$dir = Join-Path $table.installation.runtime ('settings\' + [guid]::NewGuid().ToString('N'))
+$setup = .\Autotest.cmd connect --profile $profile --directory $dir | ConvertFrom-Json
+if ($LASTEXITCODE -or !$setup.configuration -or $table.edition -ne $setup.edition -or $profile -ne $setup.profile) { throw 'Connection failed' }
 $cfg = $setup.configuration
 $cfg
-$table = .\Autotest.cmd guide --json | ConvertFrom-Json
-if ($LASTEXITCODE -or $table.edition -ne $setup.edition) { throw 'Check edition' }
 ```
 
 Prepare the VR driver if needed. Pick a scenario matching the enabled mods. For a VR profile with Realm of Lorkhan, change `startup.json` to `vr-realm-smoke.json` before exporting.
@@ -127,47 +166,4 @@ For mod-specific read-only tools, see `docs/plugin-api.md` in the matching full 
 
 ## Optional speech setup for an agent
 
-**Deferred feature.** Neither available mode needs speech recognition. `Polygon.cmd` and `connect --mode assist` return `deferred`. Preparing files does not enable assistance. Skip this section unless asked to prepare speech dependencies separately. The agent performs the following steps without sending the user to download models.
-
-Read `dependencies.json` beside `Autotest.cmd`. In a checkout use `development/tools/build/dependencies.json`. Under `optional` find `assisted-voice-asr`. This record pins the Windows x64 CPU build of whisper.cpp and two alternative multilingual models. Use `small` by default (488 MB), or `large-v3-turbo` (1.62 GB) for the larger model. Select one. Keep the complete runtime together. Prefer an existing matching installation from SpeechBroker. Never commit or pack weights, recordings, credentials or local settings.
-
-Run the following in PowerShell from the installed folder or the repository root. Substitute known local paths for `$existingRuntimeZip` and `$existingModel` when available. The script uses a fresh external folder and verifies the files before extraction. When the complete verified runtime is already installed, use its absolute CLI path in the settings and skip extraction. Keep the DLLs supplied with that runtime.
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$manifest = if (Test-Path -LiteralPath '.\dependencies.json') { '.\dependencies.json' } else { '.\development\tools\build\dependencies.json' }
-$recipe = (Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json).optional |
-    Where-Object id -eq 'assisted-voice-asr'
-$choice = $recipe.defaultModel
-$model = $recipe.models.$choice
-$existingRuntimeZip = $null
-$existingModel = $null
-$dest = Join-Path $env:LOCALAPPDATA ('SkyrimAutotest\speech\' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $dest | Out-Null
-function Get-VerifiedSpeechFile($spec, $existing, $name) {
-    if ($existing) {
-        $file = (Resolve-Path -LiteralPath $existing).Path
-    } else {
-        $file = Join-Path $dest $name
-        Invoke-WebRequest -UseBasicParsing -Uri $spec.url -OutFile $file
-    }
-    if ((Get-Item -LiteralPath $file).Length -ne $spec.bytes -or
-        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $spec.sha256) {
-        throw "File verification failed for $name"
-    }
-    return $file
-}
-$zip = Get-VerifiedSpeechFile $recipe.runtime $existingRuntimeZip 'whisper-bin-x64.zip'
-$weights = Get-VerifiedSpeechFile $model $existingModel $model.file
-Expand-Archive -LiteralPath $zip -DestinationPath $dest
-$cli = Join-Path $dest $recipe.runtime.cli
-if ((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash -ne $recipe.runtime.cliSha256) {
-    throw 'Unexpected whisper-cli.exe'
-}
-$settings = Join-Path $dest 'asr.json'
-$json = @{cli=$cli; model=$weights; language=$recipe.configuration.language} | ConvertTo-Json
-[IO.File]::WriteAllText($settings, $json, [Text.UTF8Encoding]::new($false))
-Write-Output $settings
-```
-
-Read the new UTF-8 file back, check both absolute paths and report the settings location and model hash. Stop on any mismatch. This preparation never runs a listener, activates a microphone or starts a game.
+Use [the player dialogue guide](player-dialogue.md) to install the optional local Speech Broker worker, test it with a WAV and pair the player with a running agent. The archives contain neither weights nor audio recordings. Text works without any speech software.

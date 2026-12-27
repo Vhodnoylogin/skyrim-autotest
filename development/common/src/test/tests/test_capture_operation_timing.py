@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,12 @@ class CaptureOperationTimingTests(unittest.TestCase):
         self.ledger = Path(directory) / 'steps.jsonl'
         self.enterContext(patch.object(runner.native, 'alive', return_value=True))
         self.request = self.enterContext(patch.object(runner.transport, 'request'))
+        game = Path(directory) / 'game'
+        game.mkdir()
         self.session = runner.Session(directory, {'port': 1, 'game': {'pid': 42}})
+        self.session.state.update(configuration={'game': str(game)}, nativeScreenshotIndex=9)
+        # Start timing with the session guard already acquired. Its own log is not a transport event.
+        self.session._screenshot_locks = self.enterContext(ExitStack())
 
     def rows(self):
         return [json.loads(line) for line in self.ledger.read_text(encoding='utf-8').splitlines()]

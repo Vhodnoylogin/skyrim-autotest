@@ -20,6 +20,31 @@ def retryable(state):
             and stages[-1].get('name') == 'cleanup' and stages[-1].get('status') == 'completed')
 
 
+def await_free_host(edition, requester, build, *, timeout=1800, database=None):
+    """Wait behind existing Windows processes without taking over the user's session."""
+    import json
+    import sys
+    from . import dashboard
+
+    end = time.monotonic() + timeout
+    notice = dashboard.await_turn(edition, requester, build, timeout=timeout, database=database)
+    previous = None
+    try:
+        while busy := dashboard._busy_processes():
+            if busy != previous:
+                print(json.dumps({'waitingForHost': busy}), file=sys.stderr, flush=True)
+                previous = busy
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise ValueError('Dashboard wait expired while the Windows session was busy')
+            time.sleep(min(.5, remaining))
+            dashboard.require_turn(*notice, edition, claiming=True)
+        return notice
+    except BaseException:
+        dashboard.withdraw(notice, edition)
+        raise
+
+
 def validate_limit(limit):
     if type(limit) is not int or not 1 <= limit <= 5:
         raise ValueError('Launch attempts must be an integer from 1 through 5')

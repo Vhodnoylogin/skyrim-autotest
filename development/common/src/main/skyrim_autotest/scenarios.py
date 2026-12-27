@@ -8,7 +8,7 @@ import re
 # The held executor ships as one self-contained script. Reuse its pure
 # predicates here so the same observations always receive the same verdict.
 from .session_guard import ToolError, fence_devbench
-from . import api_contract, subject_reads
+from . import api_contract, subject_reads, legacy_adapters
 from .semantic_companion import (
     OPERATORS as _ASSERTION_OPERATORS, RESULT_TYPES, check, evaluate, field,
     json_equal, result_type, schema_one, validate_assertion as _validate_assertion,
@@ -89,7 +89,7 @@ def validate(scenario, configuration=None):
     kind = scenario.get('kind')
     if scenario.get('runtimeSlots'):
         from .legacy_adapters import require
-        require('body_scene')
+        require('temporary_slots')
     if 'pickupBindingMode' in scenario:
         if kind != 'vr-mobility-probe' or scenario['pickupBindingMode'] != 'direct-vive-primary':
             raise ValueError('Explicit direct Vive activation requires the VR mobility probe')
@@ -128,6 +128,10 @@ def validate(scenario, configuration=None):
         if not isinstance(step.get('args', {}), dict):
             raise ValueError('Step args must be an object')
         validate_refs(step.get('args', {}))
+        if step['tool'] == 'capture':
+            from .capture_artifact import uses_native, validate_native
+            if uses_native(step.get('args', {})):
+                validate_native(step['args'], configuration)
         if step['tool'] == 'papyrus':
             api_contract.validate_papyrus_numbers(step.get('args', {}), step['name'])
         timeout = step.get('timeout', 20)
@@ -160,10 +164,9 @@ def validate(scenario, configuration=None):
         if step['tool'] == 'platform':
             from .platform import validate as validate_platform
             validate_platform(step.get('args', {}))
-        if step['tool'] == 'native14':
-            from .legacy_adapters import require
-            validate_request = require('native14_live').validate_request
-            validate_request(step.get('args', {}))
+        plugin = legacy_adapters.tool(step['tool'])
+        if plugin:
+            plugin.validate_tool(step.get('args', {}), polling=step.get('poll', False))
         if step['tool'] == 'test-extension':
             from .test_extension import validate_step
             validate_step(step)
@@ -176,11 +179,8 @@ def validate(scenario, configuration=None):
             if step['tool'] == 'papyrus':
                 readonly = (_stock_papyrus_reply_type(step) is not None
                             or subject_reads.resolve_read(step, configuration) is not None)
-            if step['tool'] == 'native14':
-                if (set(step.get('args', {})) & {'tag', 'baseline', 'haptics'} or
-                        step.get('args', {}).get('transition', 'same-context') != 'same-context'):
-                    raise ValueError('Polling native14 cannot create tags or consume a named transition/interval')
-                readonly = True
+            if plugin:
+                readonly = True  # validate_tool has explicitly admitted this read for polling.
             if not readonly:
                 raise ValueError('Polling is limited to known read-only inspection/status tools')
     if not assertion_count:

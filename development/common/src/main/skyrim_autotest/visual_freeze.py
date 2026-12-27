@@ -103,12 +103,11 @@ def execute(session, args, deadline, policy):
     policy = frozen_policy(session, policy)
     configuration = session.state.get("configuration", {})
     settings = native_settings(configuration)
-    matrix = settings.get("matrixLifecycle")
-    matrix_enabled = (configuration.get("game_edition") == "se" and type(matrix) is dict and
-                      matrix.get("freezeActors") is True)
+    from .legacy_adapters import native_policy
+    plugin = native_policy(settings)
     from .npc_persistence import generic_roster, _generic_fixtures
     generic = generic_roster(configuration)
-    if settings.get("npcPersistence") is not True or not (settings.get("morphSession") or matrix_enabled or generic):
+    if settings.get("npcPersistence") is not True or not (generic or plugin and plugin.allow_freeze(settings, configuration.get("game_edition"))):
         raise BindingError("Visual freeze requires explicit frozen NPC-persistence and morph, SE matrix-freeze or generic-roster opt-ins")
     bounded_deadline(deadline)
     if generic is not None:

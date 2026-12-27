@@ -11,7 +11,7 @@ import sys
 import time
 import uuid
 
-QUEUE_VERSION = '0.5.1'
+QUEUE_VERSION = '0.5.2'
 SHORT = ('request', 'status', 'acquire', 'release', 'cancel')
 OCCUPANT = 'CREATE TABLE IF NOT EXISTS occupant (slot INTEGER PRIMARY KEY, id TEXT, mode TEXT, owner INTEGER)'
 DEFAULT_DB = Path.home() / '.skyrim-autotest' / 'launch-board.sqlite3'

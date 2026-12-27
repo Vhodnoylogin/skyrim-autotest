@@ -68,12 +68,19 @@ Share it across all editions and agents. Include `--requester NAME` on each run.
    ticket through the shared Launch Queue before the next launch. See
    `docs/launch-dashboard.md`. The managed runner acquires its own ticket.
 
+8. Clean up after every attempt, including failure. Follow the
+   [cleanup checklist](docs/nexus.md#clean-up-after-every-attempt). Use the
+   assigned drive, preserve unresolved recovery inputs, remove your own
+   completed run files and report freed space.
+
 Full command reference, supported boundaries and recovery are in README and docs.
 Source/offline tests do not establish live acceptance of a new game/provider build.
 
 For an autonomous agent, see “Live agent” in `docs/nexus.md` and
 “Read the plugin from a live agent” in `docs/plugin-api.md`.
-Player assistance and voice input are deferred.
+For a player and an agent sharing a session, read docs/player-dialogue.md.
+Use connect --mode assist with an exact agent binding and the Polygon commands.
+Speech Broker is optional. Test offline WAV I/O before selecting audio devices.
 
 For a qualified producer's already collected native14 diagnostics, use the
 private VRIK test runner from vrik/tests/autotest with

@@ -8,10 +8,10 @@ import os
 from pathlib import Path
 import re
 import time
-import uuid
 
 from .command_bus import BusError, binding_value, external_path, load_config, strict_json
 from .command_bus_http import CommandHTTPClient
+from .storage import atomic_write
 
 LIMIT = 32 * 1024 * 1024
 FIELDS = set(('seq event revision text accepted executable utteranceId audioSha256 final audioComplete '
@@ -114,13 +114,7 @@ class ASRBridge:
         if not initial and _sha(self.path.read_bytes()) != self.state_sha:
             raise BridgeError('Own cursor changed externally; refusing overwrite/reset')
         data = _json(self.state)
-        temporary = self.path.with_name(self.path.name + '.' + uuid.uuid4().hex + '.tmp')
-        try:
-            with temporary.open('xb') as stream:
-                stream.write(data); stream.flush(); os.fsync(stream.fileno())
-            if initial: os.link(temporary, self.path)
-            else: os.replace(temporary, self.path)
-        finally: temporary.unlink(missing_ok=True)
+        atomic_write(self.path, data, replace=not initial)
         self.state_sha = _sha(data)
 
     def _load(self):

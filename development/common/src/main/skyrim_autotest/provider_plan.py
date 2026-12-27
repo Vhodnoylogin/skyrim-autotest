@@ -11,6 +11,7 @@ _PLUGIN_ROOT = PureWindowsPath('SKSE/Plugins')
 
 def validate(configuration, scenario, extension_plan):
     """Cross-check the staged DLLs and the providers of the selected steps."""
+    from .inspect_dependencies import needs_world_observer
     from .component_selection import HAS_VR
     from .owned_saves import uses_owned_saves
 
@@ -39,6 +40,13 @@ def validate(configuration, scenario, extension_plan):
 
     inspect_kinds = {args['kind'] for step in steps if step['tool'] == 'inspect'
                      and type((args := step.get('args', {})).get('kind')) is str}
+    if needs_world_observer(steps):
+        inspect_kinds.add('world_observer')
+        if ('world_observer' not in configuration.get('inspect_dependencies', {})
+                and 'skyrimworldobserver.dll' not in images):
+            raise ValueError('Platform actor or handle identity requires world_observer. Stage '
+                             'SKSE/Plugins/SkyrimWorldObserver.dll, pin it in vfs_pins, or declare '
+                             'the provider in inspect_dependencies. Geometry does not supply actor identity.')
     active_inspect = {kind: dependency for kind, dependency in configuration.get('inspect_dependencies', {}).items()
                       if kind in inspect_kinds}
     for kind, dependency in active_inspect.items():
@@ -98,14 +106,13 @@ def validate(configuration, scenario, extension_plan):
             from .vr_save_mapping import staged_pins
 
             add('VR save mapping', staged_pins(configuration['vr_save_mapping']))
-        if any(step['tool'] == 'native14' for step in steps):
-            from .legacy_adapters import require
-            native14_policy = require('native14_live').configuration
-
-            native14 = native14_policy(configuration['native14_live'])
-            add('VR Native14 observation', {PureWindowsPath(item['path']).name: item['sha256']
-                                           for item in native14['modules']})
-            for name in native14['absentModules']:
-                if name in images:
-                    source = images[name][1]
-                    raise ValueError(f'Native14 requires {name} to be absent, but {source} requires it')
+    from .legacy_adapters import tool
+    forbidden = {}
+    for name in dict.fromkeys(step['tool'] for step in steps):
+        if plugin := tool(name):
+            source, needed, excluded = plugin.module_pins(configuration)
+            add(source, needed)
+            forbidden.update((entry.casefold(), reason) for entry, reason in excluded.items())
+    for name, source in forbidden.items():
+        if name in images:
+            raise ValueError(f'{source} requires {name} to be absent, but {images[name][1]} requires it')

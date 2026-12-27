@@ -178,6 +178,12 @@ executor counts a read only after the same-world check and a typed
 `called:true` result. An unavailable reply stops the step. A valid value
 that never matches the assertion reaches the assertion deadline.
 
+For VR, `place_fixture_reference_in_hand` and `hand.held_item` require a measured count by default. When testing physical grip alone, add `"requireQuantity": false` to the request. The executor still checks the exact held reference and native base between two HIGGS samples. An unavailable count yields `hand.quantityStatus = "unavailable"` with no `hand.quantity.items`. Never use that result to assert a stack size or inventory transfer. Add `"requireHandle": true` for a loaded World Observer reference with a session, generation and runtime handle.
+
+Only `pose_and_grip` can move an already occupied hand while `WSActivateRollover` is the only prompt beside the HUD. Both menu observations must agree, with no message box, the same loaded cell, advancing game time and matching HIGGS reads for that hand. Official DevBench exposes blocker names rather than individual flags. The evidence explicitly records whether flags were available. This exception does not open or dismiss menus.
+
+Declare native screenshots as explicit scenario steps. Use `tool: "capture"`, `kind: "native"`, `cleanup: true`, a unique checkpoint and a fresh absolute `outDir` outside the game. The same precautions apply to automatic native fallback. The game first writes a numbered file in its own directory, even with an external output directory. The runner sets an isolated counter in the disposable profile and holds read-only Windows locks on existing images in the game root and its Screenshots directory until shutdown. Keep the default screenshot basename. A capture result is useful for review only after checking that the requested frame, camera and UI were actually captured.
+
 The built-in `vr-hand-probe` has a separate test-cell readiness wait after its
 one-time `coc` command. Only that `inspect kind:scene` wait may repeat HTTP
 500/502/503/504 responses from `api/tool/inspect`, or a structured scene read

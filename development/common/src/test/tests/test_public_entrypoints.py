@@ -37,6 +37,15 @@ class PortableSetup(ExternalFiles):
         self.mo2 = mo2
         self.enterContext(patch.object(connection.profile_inputs, 'launch_files'))
 
+    def test_basic_vr_and_se_templates_require_only_the_common_transport(self):
+        for edition in ('vr', 'se'):
+            with self.subTest(edition=edition):
+                template = config.template(edition)
+                self.assertEqual(template['required_mods'], ['DevBench'])
+                template.pop('required_mods')
+                template.update(runtime=str(self.root / edition))
+                self.assertEqual(config.configure(template, self.root)['required_mods'], ['DevBench'])
+
     def test_script_prepares_a_copy_without_touching_the_profile_or_overwriting_settings(self):
         before = {f: f.read_bytes() for f in self.mo2.rglob('*') if f.is_file()}
         self.assertEqual(connection.main(self.options), 0)
@@ -60,35 +69,33 @@ class PortableSetup(ExternalFiles):
             self.assertEqual(Path(channel[key]).parent, self.settings)
             self.assertTrue(Path(channel[key]).is_file())
 
-    def test_assist_and_polygon_are_inert_even_with_previous_options(self):
-        before = set(self.root.rglob('*'))
-        with (patch.object(connection, 'discover', side_effect=AssertionError('MO2 discovery')),
-              patch.object(cli, 'load', side_effect=AssertionError('read settings'))):
-            for command in (['connect', *self.options, '--mode', 'assist', '--agent', 'model', '--conversation', 'chat'],
-                            ['--config', 'missing.json', 'connect', '--mode=assist'],
-                            ['polygon'], ['polygon', 'chat'], ['polygon', 'submit', '--text', 'ignored'],
-                            ['polygon', 'listen', '--device', 'ignored']):
-                with self.subTest(command=command), redirect_stdout(StringIO()) as output:
-                    self.assertEqual(cli.main(command), 2)
-                    record = json.loads(output.getvalue())
-                    self.assertEqual((record['result'], record['availableModes']), ('deferred', ['script', 'agent']))
-        self.assertEqual(set(self.root.rglob('*')), before)
-
-    def test_edition_only_installs_support_agent_without_accepting_a_player_channel(self):
+    def test_assist_is_explicit_and_bounded_without_any_audio_defaults(self):
         with patch.object(component_selection, 'selected', return_value=('se',)):
-            self.assertEqual(connection.main([*self.options, '--mode', 'agent']), 0)
+            with patch.object(connection, 'discover', side_effect=AssertionError('MO2 discovery')):
+                self.assertEqual(cli.main(['connect', *self.options, '--mode', 'assist']), 2)
+                self.assertEqual(cli.main(['connect', *self.options, '--mode', 'script', '--agent', 'a']), 2)
+                self.assertEqual(cli.main(['polygon']), 0)
+                self.assertFalse(self.settings.exists())
+            args = ['connect', *self.options, '--mode', 'assist', '--agent', 'model', '--conversation', 'chat']
+            self.assertEqual(cli.main(args), 0)
             base = read_json(self.settings / 'config.json')
-            config.configure(base)
-            for key in ('ownerScene', 'agentInput'):
-                hold = dict(base['interactive_session'], **{key: {}})
-                with self.assertRaisesRegex(config.ConfigurationError, 'semi-test'):
-                    config.configure(dict(base, interactive_session=hold))
+            hold = base['interactive_session']
+            self.assertEqual(hold['allowedTools'], ['inspect'])
+            self.assertEqual(hold['agentInput'], dict(binding=dict(agentId='model', conversationId='chat',
+                                                                    provider='local'),
+                                                     textSourceId='player.text', voiceSourceId='player.voice'))
+            self.assertNotIn('native_session', base)
+            self.assertNotIn('manageCommandEndpoint', hold)
+            self.assertTrue(Path(command_bus.load_config(hold['channelConfig'])['database']).is_file())
+            self.assertEqual(config.configure(base)['interactive_session'], hold)
+            with self.assertRaisesRegex(config.ConfigurationError, 'semi-test'):
+                config.configure(dict(base, interactive_session=dict(hold, ownerScene={})))
             with redirect_stdout(StringIO()) as output:
                 self.assertEqual(cli.main(['--help']), 0)
             message = ''.join(output.getvalue().split())
             self.assertIn('finish-interactive', message)
             self.assertNotIn('owner-speech', message)
-            self.assertNotIn('polygon', message)
+            self.assertIn('polygon', message)
 
     def test_no_ambiguous_provider_selection(self):
         (self.mo2 / 'profiles/Test Stand/modlist.txt').write_text('-Provider\n', encoding='utf-8')
