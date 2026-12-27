@@ -1,0 +1,172 @@
+"""All compatibility test data is generated in memory. No installed files or game process."""
+import contextlib
+import io
+from pathlib import Path
+from struct import pack
+import sys
+import unittest
+from unittest.mock import patch
+import zlib
+
+TOOLS = Path(__file__).resolve().parents[4] / 'tools'
+sys.path.insert(0, str(TOOLS))
+from compatibility import archives, check, records, rules
+from skyrim_autotest.pex import declarations
+
+
+def field(name, data):
+    return pack('<4sH', name, len(data)) + data
+
+
+def record(name, form, data, flags=0):
+    return pack('<4sIII8x', name, len(data), flags, form) + data
+
+
+def header(*masters, light=False):
+    info = field(b'HEDR', pack('<fII', 1.7, 1, 0x800))
+    for master in masters:
+        info += field(b'MAST', master + b'\0')
+    return record(b'TES4', 0, info, 0x200 if light else 0)
+
+
+def pex(*, little=False, body=None):
+    head = bytes.fromhex('fa57c0de03020001') + bytes(14)
+    head += pack('>HH4sH', 2, 4, b'Test', 0)
+    head += pack('>BHHH', 0, 0, 1, 0)  # debug, flags, objects, name
+    payload = pack('>H14x', 1) if body is None else body
+    return head + (pack('<I', len(payload)) if little else pack('>I', len(payload) + 4)) + payload
+
+
+def bsa():
+    folder, name = b'Meshes\0', b'test.NIF\0'
+    header = pack('<4s8I', b'BSA\0', 105, 36, 3, 1, 1, len(folder), len(name), 0)
+    directory = pack('<QIIQ', 1, 1, 0, 60 + len(name))
+    return (header + directory + bytes([len(folder)]) + folder
+            + pack('<QII', 1, 2, 84 + len(name)) + name + b'xx')
+
+
+class CompatibilityTests(unittest.TestCase):
+    def setUp(self):
+        self.findings = []
+
+    def emit(self, level, code, subject, **details):
+        self.findings.append(dict(level=level, rule=code, subject=subject, **details))
+
+    def codes(self):
+        return [f['rule'] for f in self.findings]
+
+    def test_inferred_primaries_do_not_need_stars(self):
+        profile = {'profile': 'p', 'complete': True,
+                   'plugins': [dict(plugin=n, state='implicit', loadOrderLine=i)
+                               for i, n in enumerate(sorted(rules.primaries()), 1)]}
+        self.assertEqual(len(rules.order(profile, self.emit)), 5)
+        self.assertEqual(self.codes(), [])
+        rules.order(profile, self.emit, vr=True)
+        self.assertEqual(self.findings[-1]['files'], ['skyrimvr.esm'])
+
+    def test_complete_documents_do_not_prove_a_usable_order(self):
+        profile = {'profile': 'p', 'complete': True, 'plugins': [
+            dict(plugin='b.esp', state='starred', loadOrderLine=2, pluginsLine=1),
+            dict(plugin='a.esp', state='starred', loadOrderLine=1, pluginsLine=2),
+            dict(plugin='c.esl', state='starred', pluginsLine=3),
+            dict(plugin='d.esp', state='unknown')]}
+        rules.order(profile, self.emit)
+        self.assertEqual(set(self.codes()), {'missing_primary_order', 'order_disagreement',
+                                           'unknown_state', 'missing_load_order'})
+
+    def test_masters_are_not_satisfied_by_later_or_disabled_files(self):
+        mod = records.parse(header(b'Late.esm', b'Absent.esm'), 'mod.esp')
+        active = {'mod.esp': {'loadOrderLine': 1}, 'late.esm': {'loadOrderLine': 2}}
+        count = rules.masters(active, {'mod.esp': mod, 'late.esm': records.parse(header(), 'Late.esm')}, self.emit)
+        self.assertEqual(count, 2)
+        self.assertEqual(self.codes(), ['late_master', 'inactive_master'])
+
+    def test_light_checks_only_local_ids_even_when_scanning_an_inactive_copy(self):
+        data = header(b'Master.esm', light=True)
+        for fid in (0xFAFE, 0x1000FFF, 0x1001000):
+            data += record(b'XYZW', fid, b'')
+        self.assertEqual(records.parse(data, 'A.esp', content=False).bad_ids, [0x1001000])
+
+    def test_bad_group_and_compressed_data_remain_uncertain(self):
+        with self.assertRaises(ValueError):
+            records.parse(header() + pack('<4sI16x', b'GRUP', 20), 'bad.esp')
+        data = pack('<I', 20) + zlib.compress(b'short')
+        mod = records.parse(header() + record(b'ACTI', 0x800, data, 0x40000), 'A.esp')
+        self.assertTrue(mod.gaps)
+        self.assertIsNone(mod.entries['a.esp', 0x800].attachments)
+
+    def test_vmads_for_lost_restored_and_deleted_scripts(self):
+        vmad = field(b'VMAD', pack('<HHHH4sBH', 5, 2, 1, 4, b'Test', 0, 0))
+        mod = records.parse(header() + record(b'ACTI', 0x800, vmad), 'A.esp')
+        for flags, replacement, lost in [(0, b'', True), (0x20, b'', False), (0, vmad, False)]:
+            self.findings.clear()
+            override = records.parse(header(b'A.esp') + record(b'ACTI', 0x800, replacement, flags), 'B.esp')
+            rules.content({'a.esp': mod, 'b.esp': override}, {'scripts/test.pex'}, self.emit)
+            self.assertEqual('script_override' in self.codes(), lost)
+
+    def test_inherited_model_gap_is_not_attributed_to_the_last_mod(self):
+        aa = record(b'ARMA', 0x802, field(b'MOD2', b'Armor\\missing.nif\0'))
+        armor = record(b'ARMO', 0x801, field(b'MODL', pack('<I', 0x802)))
+        master = records.parse(header() + aa + armor, 'Skyrim.esm')
+        for replacement, code in ((aa, 'base_model_reference'),
+                                  (aa.replace(b'missing', b'changed'), 'missing_model'),
+                                  (record(b'ARMA', 0x802, b'', 0x20), 'missing_arma')):
+            self.findings.clear()
+            override = records.parse(header(b'Skyrim.esm') + replacement, 'Patch.esp')
+            rules.content({'skyrim.esm': master, 'patch.esp': override}, set(), self.emit)
+            self.assertEqual(self.codes(), [code])
+
+    def test_spid_filters_comments_and_optional_targets(self):
+        data = (b'; Item=0x1~Comment.esp\nItem=0x10~A.esp|0x1~Filter.esp|-0x7~Negative.esp\n'
+                b'Item=0x11~A.ESP;0x9~Comment.esp\nSpell = -0x29~Excluded.esp\n')
+        rows = list(rules.distributions(data))
+        self.assertEqual(rows, [(2, 'a.esp', 16), (3, 'a.esp', 17)])
+        rules.distribution_issues([('test', rows)], {}, {}, self.emit)
+        self.assertEqual(self.codes(), ['distribution_inactive'])
+        self.assertEqual((self.findings[0]['level'], self.findings[0]['count']), ('review', 2))
+
+    def test_dll_filename_is_not_a_required_companion(self):
+        self.assertEqual(rules.diagnostics(b'optional.esp\0PDB'), [])
+        self.assertEqual(rules.diagnostics(b'[CRITICAL] A.esp is not enabled!\0'), ['a.esp'])
+
+    def test_archive_whitelist_is_not_all_of_archives_txt(self):
+        key = 'skyrim_vr - main.bsa'
+        options = dict(vr=True, hints={key, 'disabled.bsa'})
+        self.assertEqual(archives.source(key, set(), {'skyrimvr.esm'}, **options), 'vr_primary_and_archives_txt')
+        self.assertFalse(archives.enabled(key, set(), set(), **options))
+        self.assertFalse(archives.enabled('disabled.bsa', set(), {'skyrimvr.esm'}, **options))
+        self.assertTrue(archives.enabled('test - textures.bsa', set(), {'test.esp'}))
+        self.assertTrue(archives.enabled('base.bsa', {'base.bsa'}, set()))
+
+    def test_archive_resource_bounds(self):
+        self.assertEqual(archives.resources(bsa()), {'meshes/test.nif'})
+        for invalid in (bsa()[:-1], bsa()[:50], bsa().replace(b'test.NIF\0', b'test.NIF!')):
+            with self.assertRaises(ValueError):
+                archives.resources(invalid)
+
+    def test_recheck_covers_edited_deleted_or_previously_absent_ini(self):
+        for before, after in [(None, b'new'), (b'old', None), (b'old', b'new')]:
+            doc = archives.Configuration()
+            with patch.object(doc, '_read', side_effect=(before, after)):
+                doc.lines(Path('example.ini'))
+                with self.assertRaisesRegex(ValueError, 'changed'):
+                    doc.recheck()
+
+    def test_offline_pex_size_anomaly_never_changes_the_game_parser(self):
+        self.assertEqual(records.pex_layout(pex(), 'test'), 'standard')
+        data = pex(little=True)
+        with self.assertRaisesRegex(ValueError, 'object size'):
+            declarations(data, 'test')
+        self.assertEqual(records.pex_layout(data, 'test'), 'little_endian_payload_only')
+        with self.assertRaisesRegex(ValueError, 'object size'):
+            declarations(data, 'test')
+        for malformed in (pex(little=True, body=bytes(3)), data + b'x', data[:-1]):
+            with self.assertRaises(ValueError):
+                records.pex_layout(malformed, 'test')
+
+    def test_no_clean_status_for_incomplete_report(self):
+        report = dict(game='test', profiles=[], recommendations={}, readComplete=False)
+        args = ['check.py', '--instance', '.', '--bridge', '.', '--json']
+        with patch.object(sys, 'argv', args), patch.object(sys, 'path', list(sys.path)), \
+                patch.object(check, 'inspect', return_value=report), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(check.main(), 2)
