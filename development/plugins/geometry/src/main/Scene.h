@@ -70,6 +70,12 @@ inline std::string label(const RE::NiAVObject& node)
 
 // As in CLAW PhysicsRuntime, a skinned BSTriShape may leave both inline
 // counts at zero. Keep the two sources distinct and reject disagreements.
+// A zero-length dismember section keeps its original index but owns no stream.
+inline bool emptySection(const RE::NiSkinPartition::Partition& p)
+{
+    return !p.vertices && !p.triangles && !p.numBones && !p.strips;
+}
+
 struct Extent {
     unsigned vertices,triangles;
     const char* source="BSTriShape";
@@ -80,11 +86,12 @@ struct Extent {
             parts.empty() || parts.size()>maxPartitions) return false;
         unsigned faces=0;
         for (const auto& part:parts) {
+            if (emptySection(part)) continue;
             if (part.strips || !part.triangles || !part.triList || part.triangles>maxTriangles-faces)
                 return false;
             faces+=part.triangles;
         }
-        if (triangles && triangles!=faces) return false;
+        if (!faces || (triangles && triangles!=faces)) return false;
         *this={count,faces,"NiSkinPartition"};
         return true;
     }

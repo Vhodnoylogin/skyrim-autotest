@@ -119,6 +119,42 @@ int main()
     REQUIRE(!e.fromPartitions(6374,{&part,1}));
     part.triList=nullptr;
     REQUIRE(!e.fromPartitions(6374,{&part,1}));
+    {
+        // A leading zero-size section is valid. Every non-empty section is still checked.
+        RE::NiSkinPartition::Partition rows[3]{};
+        rows[1].vertices=1056;
+        rows[1].triangles=704;
+        rows[1].triList=dummy;
+        Extent total{0,0};
+        REQUIRE(total.fromPartitions(1056,rows) && total.triangles==704);
+        REQUIRE(!total.fromPartitions(1056,{rows,1}));
+        rows[0].strips=1;
+        REQUIRE(!total.fromPartitions(1056,rows));
+        rows[0].strips=0;
+        rows[0].numBones=1;
+        REQUIRE(!total.fromPartitions(1056,rows));
+        rows[0].numBones=0;
+        rows[0].vertices=1;
+        REQUIRE(!total.fromPartitions(1056,rows));
+        rows[0].vertices=0;
+        rows[1].triangles=1;
+        rows[1].vertices=3;
+        rows[1].vertexMap=dummy;
+        Selection query{};
+        query.topology=true;
+        Buffers buffers{};
+        buffers.count=3;
+        buffers.readPartitions(query,rows);
+        REQUIRE(buffers.partitions.size()==3 && !buffers.partitions[0].count &&
+                buffers.partitions[1].count==3 && !buffers.partitions[2].faces);
+        REQUIRE(buffers.topology.direct.size()==1 && buffers.faceError.empty());
+        query.indices={2};
+        Buffers sample{};
+        sample.count=3;
+        sample.readPartitions(query,rows);
+        REQUIRE(sample.partitions[0].local[0]==-1 && sample.partitions[1].local[0]==2);
+        REQUIRE(sample.partitions[2].local[0]==-1 && !sample.pointError.empty());
+    }
     c.frame=100;
     c.write(out,101);
     REQUIRE(out["cache"]["matchesSampleFrame"]==false && out["cacheStatus"]=="unavailable");
