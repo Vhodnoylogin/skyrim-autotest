@@ -43,6 +43,8 @@ ADVICE = {
     'resource_read_limit': 'Check the named asset and format. Exclude this unreadable source from absence claims.',
     'archive_list_difference': 'Compare the saved archive hints with edition, INI and active plugin candidates. Verify mounts in a separate live test.',
     'other_model_reference': 'Verify the precise mesh path for this form. A different weight variant is not a substitute.',
+    'invalid_texture_slot': 'Inspect this zero-based NIF texture slot. Use a safe Data-relative path. Other valid slots remain checked.',
+    'invalid_texture_block': 'Check the block index and texture set layout in the NIF. No references were inferred from this damaged block.',
     'missing_texture': 'Check the named texture slot and supplying mesh. Separate referenced meshes from inventory-only candidates.',
     'oar_extension_unresolved': 'Verify the extension ID and condition branches against installed providers before enabling anything.',
     'oar_secondary_dependency': 'Verify that the condition extension has a working equipment display provider.',
