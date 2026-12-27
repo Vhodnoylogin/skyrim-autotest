@@ -172,12 +172,19 @@ def audit(plugins, forms, assets, emit, *, vr=False):
                     status = forms.status(target)
                     if status == 'engine':
                         counts['engineReferences'] += 1
+                    elif (status == 'missing' and alias == -1 and prop.kind == 1 and prop.name == 'playerref'
+                          and target == (source.casefold(), 0x14) and not plugins[target[0]].masters):
+                        # Without any MAST, local zero can equally denote a raw engine PlayerRef.
+                        issue('ambiguous_player_reference', property=prop.name, alias=alias, raw='00000014',
+                              target=form(target), status=status)
                     elif status != 'present':
                         code = 'invalid_vmad_index' if target[0] == '' else 'missing_vmad_target'
                         issue(code, property=prop.name, index=index, alias=alias,
                               target=form(target) if target[0] else f'{target[1]:08X}', status=status)
     for (rule, source, tag, cls, scope), rows in sorted(problems.items()):
-        level = 'review' if source.casefold() in base or rule in ('missing_pex_ancestor', 'fragment_entry_missing') else 'risk'
+        review = source.casefold() in base or rule in (
+            'missing_pex_ancestor', 'fragment_entry_missing', 'ambiguous_player_reference')
+        level = 'review' if review else 'risk'
         emit(level, rule, source, record=tag, scriptClass=cls, scope=scope,
              count=len(rows), examples=rows[:6], properties=sorted({r['property'] for r in rows if 'property' in r}),
              targets=sorted({r['target'] for r in rows if 'target' in r}))

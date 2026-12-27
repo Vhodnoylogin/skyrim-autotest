@@ -49,7 +49,12 @@ def texture_sets(data):
         kind, = unpack_from('<H', indices, i * 2)
         size, = unpack_from('<I', sizes, i * 4)
         if kind >= len(types) or pos + size > len(data):
-            raise ValueError('invalid NIF block range')
+            reason = f'invalid NIF block range at block {i}, offset {pos}, size {size}'
+            first = next((item for item in issues if item['slot'] is None), None)
+            if first:
+                reason += (f". First suspect texture block {first['block']}, "
+                           f"size {first['size']}, {first['reason']}")
+            raise ValueError(reason)
         if types[kind] != b'BSShaderTextureSet':
             pos += size
             continue
