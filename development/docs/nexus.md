@@ -25,7 +25,7 @@ My installed Skyrim Autotest mod folder is "<MOD_FOLDER>". Read SKSE\SkyrimAutot
 
 Each observer is a dependent MO2 mod. Download its SE or VR file, install it separately exactly like the main file and enable both in the same profile. Reconnect the agent after changing the enabled set. Do not merge the files. Changes take effect at the next game start.
 
-* **Geometry 1.1.0** reads meshes, vertices, skin weights and pose data. It can sample Havok in the same game frame. Current-pose estimates are separate from GPU output.
+* **Geometry 1.1.1** reads meshes, vertices, skin weights and pose data. It can sample Havok in the same game frame. Current-pose estimates are separate from GPU output.
 * **Havok 1.2.0** reads collision shapes, rigid body transforms and pose timing. Use it alone for physics without mesh sampling.
 * **CBPC 1.1.0** records supported collision events. It needs a matching CBPC build with event reporting enabled.
 * **FSMP 1.1.0** reads active bodies, constraints and simulation steps. It needs a matching Faster HDT-SMP build. The stock interface does not expose solver contact points.
