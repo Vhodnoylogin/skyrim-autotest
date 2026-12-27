@@ -439,9 +439,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.p.board()[0]["testOutcome"], "not_started")
 
     def test_root_from_checkout_location_is_never_guessed(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True), patch.object(mod.Path, "cwd", return_value=Path(folder)):
+        # TEMP may itself be inside a real host session. Model the missing
+        # configuration explicitly and verify that no checkout path is used.
+        cwd = Path(tempfile.gettempdir()).resolve() / "unconfigured-host"
+        with (patch.dict(os.environ, {}, clear=True), patch.object(mod.Path, "cwd", return_value=cwd),
+              patch.object(mod.Path, "is_file", autospec=True, return_value=False) as probe):
             with self.assertRaisesRegex(ValueError, "--root"):
                 mod.session_root()
+        expected = {root / "local/skyrim-polygon/config.json" for root in (cwd, *cwd.parents)}
+        self.assertTrue(probe.called)
+        self.assertTrue(all(call.args[0] in expected for call in probe.call_args_list))
 
     def test_explicit_root_wins_and_nested_cwd_finds_host(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"SKYRIM_POLYGON_ROOT": folder}, clear=True):
