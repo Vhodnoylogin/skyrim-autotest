@@ -577,6 +577,40 @@ def discover(session, native, clock=time):
             session.lock.release()
 
 
+def _vanished_webhelper(session, native, rows, samples, row, policy, remaining, clock, end):
+    """Discard an obsolete Toolhelp snapshot, never grant custody from a missing PID."""
+    pid, parent = row['pid'], row['parent']
+    members = {item['identity']['pid']: item for item in active_members(session)}
+    anchor = members.get(parent)
+    if (not anchor or anchor['name'] != 'vrwebhelper.exe' or
+            any(x['identity']['pid'] == pid for x in session.state['owned']) or
+            any(x['identity']['pid'] == pid for x in _members(session)) or
+            any(x['parent'] == pid for x in rows)):
+        return None
+    # All other SteamVR rows must independently pass normal admission. A new
+    # sibling, a foreign process or an incomplete ancestry invalidates this retry.
+    others = [x for x in rows if x['pid'] != pid]
+    if plan(others, samples, active_owned(session), active_members(session),
+            session.state['launchIntents']['vr'], policy, original_exit=_original_exit(session)):
+        return None
+    original = inventory(rows).get(parent)
+    ident = anchor['identity']
+    if (not original or samples.get(parent) != ident or
+            anchor['imageSha256'] != policy['images']['vrwebhelper.exe'] or
+            digest(ident['path']) != anchor['imageSha256']):
+        return None
+    for _ in range(2):
+        remaining()
+        fresh = native.processes()
+        by_pid = inventory(fresh)
+        if (pid in by_pid or by_pid.get(parent) != original or any(x['parent'] == pid for x in fresh)
+                or native.identity_sample(pid) != (None, 87) or not native.alive(ident)
+                or clock.monotonic() >= end):
+            return None
+        remaining()
+    return fresh
+
+
 def _discover_locked(session, native, clock, remaining):
     policy = _policy(session)
     remaining()
@@ -586,14 +620,16 @@ def _discover_locked(session, native, clock, remaining):
     discarded_helpers = {}
     while True:
         try:
+            inventory(rows)
             for row in rows:
-                if row['pid'] in discarded_helpers:
+                if row['pid'] in discarded_helpers or row['parent'] in discarded_helpers:
                     raise Refused('commit', 'Discarded helper PID reappeared during custody discovery',
-                                  row, discarded_helpers[row['pid']])
+                                  row, discarded_helpers.get(row['pid'], discarded_helpers.get(row['parent'])))
             needed = {pid for row in rows if row['name'].casefold() in IMAGES
                       for pid in (row['pid'], row['parent']) if pid > 0}
             needed.update(item['identity']['pid'] for item in active_owned(session) if item['role'] == 'vr')
-            samples = {pid: copy.deepcopy(native.identity(pid)) for pid in needed}
+            readings = {pid: native.identity_sample(pid) for pid in needed}
+            samples = {pid: copy.deepcopy(value) for pid, (value, _) in readings.items()}
             remaining()
             if _observe_retirements(session, rows, samples, native, remaining):
                 rows = native.processes()
@@ -638,6 +674,20 @@ def _discover_locked(session, native, clock, remaining):
             row = error.details.get('row') or {}
             known = next((item['identity'] for item in active_members(session)
                           if item['identity']['pid'] == row.get('pid')), None)
+            # ERROR_INVALID_PARAMETER (87) on OpenProcess for a positive PID
+            # can reflect a vanished child. Access denied and failed handle
+            # queries are never absence, nor is this proof of a process exit.
+            if (error.details['stage'] == 'identity' and known is None
+                    and row.get('name','').casefold() == 'vrwebhelper.exe'
+                    and readings.get(row['pid']) == (None, 87) and clock.monotonic() < settle_end):
+                fresh = _vanished_webhelper(session, native, rows, samples, row, policy,
+                                            remaining, clock, settle_end)
+                if fresh is not None:
+                    discarded_helpers[row['pid']] = None
+                    session.log('vr-stale-helper-snapshot', row=row, parent=samples[row['parent']],
+                                absentInventories=2, openError=87, noProcessAction=True)
+                    rows = fresh
+                    continue
             # Only a previously certified owned PID may be a Toolhelp stale row.
             # Never infer absence from lookup(None): require a fresh inventory.
             settle = (error.details['stage'] == 'identity' and known is not None and
@@ -654,7 +704,7 @@ def _discover_locked(session, native, clock, remaining):
                 session.log('vr-retained-parent-resample', identity=root_exit[0],
                             parentExitFiletime=root_exit[1], noProcessAction=True)
             session.log('vr-owned-identity-pending', identity=known, row=row, noProcessAction=True)
-            clock.sleep(min(.05, remaining(), settle_end-clock.monotonic()))
+            clock.sleep(max(0, min(.05, remaining(), settle_end-clock.monotonic())))
             rows = native.processes()
             remaining()
 
