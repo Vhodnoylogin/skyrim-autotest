@@ -87,17 +87,33 @@ def _seven_entries(raw):
             yield items['Path'], int(size), int(crc, 16)
 
 
+def _pin_listing(index, path):
+    """Require Bridge to register the actual input for its final recheck."""
+    limit = 512 << 20
+    if hasattr(index, 'checksums'):
+        rows = list(index.checksums([path], limit=limit))
+        if len(rows) != 1 or rows[0][0] != path or rows[0][3] is not None:
+            raise ValueError('Bridge could not pin the selected archive')
+        digest = rows[0][1]
+    else:
+        digest = index.read_input(path, limit=limit, crc_only=True)[0]
+    if not isinstance(digest, str) or not re.fullmatch('[0-9a-fA-F]{64}', digest):
+        raise ValueError('Missing or unreadable archive')
+    return digest
+
+
 def _seven_matches(index, assets, tool, package, source, emit):
     key = 'archive_list', str(package)
     if key not in assets.cache:
         # No path in the profile can select an executable. One explicitly named archive per listing.
-        index.read_input(str(package), limit=512 << 20, crc_only=True)
+        digest = _pin_listing(index, str(package))
         result = subprocess.run([str(tool), 'l', '-slt', '-ba', '-sccUTF-8', '-p-', '--', str(package)],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 timeout=60, check=True)
-        assets.cache[key] = tuple(_seven_entries(result.stdout.decode('utf-8')))
+        assets.cache[key] = digest, tuple(_seven_entries(result.stdout.decode('utf-8')))
     rows = {}
-    for path, size, crc in assets.cache[key]:
+    digest, entries = assets.cache[key]
+    for path, size, crc in entries:
         if not path.lower().endswith(('.esp', '.esm', '.esl', '.dll', '.pex')):
             continue
         base = path.casefold().replace('\\', '/').split('/')[-1]
@@ -110,7 +126,7 @@ def _seven_matches(index, assets, tool, package, source, emit):
         if installed == crc:
             rows.setdefault(name, []).append(dict(member=path, bytes=size, crc32=f'{crc:08X}',
                                                 provider=providers[0]['name']))
-    emit('review', 'installer_member_evidence', source, package=package.name, matches=rows,
+    emit('review', 'installer_member_evidence', source, package=package.name, sha256=digest, matches=rows,
          basis='file name, size and CRC32 only')
 
 
@@ -132,7 +148,10 @@ def inspect(index, profile, assets, emit, seven=None, packages=()):
             package = folder / archive
             if seven and archive.casefold() in requested:
                 seen.add(archive.casefold())
-                _seven_matches(index, assets, seven, package, source, emit)
+                try:
+                    _seven_matches(index, assets, seven, package, source, emit)
+                except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                    emit('gap', 'installer_read_limit', source, package=archive, reason=str(exc))
             if package.suffix.casefold() != '.zip':
                 continue
             key = 'fomod', str(package)

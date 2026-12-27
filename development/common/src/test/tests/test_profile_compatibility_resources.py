@@ -163,6 +163,29 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(packages._required(archive), {'scripts/a.pex': 'x/core/scripts/a.pex',
                                                           'renamed.esp': 'x/sub/file.esp'})
 
+    def test_7z_requires_one_verified_archive_even_after_bridge_interface_change(self):
+        name = 'example.7z'
+        digest = 'a' * 64
+
+        class Current:
+            def checksums(self, paths, *, limit):
+                yield paths[0], digest, 42, None
+
+            def read_input(self, path, *, limit):
+                raise AssertionError('must use streaming API when present')
+
+        class Previous:
+            def read_input(self, path, *, limit, crc_only):
+                return digest if crc_only else None, 42, None
+
+        self.assertEqual(packages._pin_listing(Current(), name), digest)
+        self.assertEqual(packages._pin_listing(Previous(), name), digest)
+        for rows in ([], [(name, None, None, None)], [('other.7z', digest, 42, None)],
+                     [(name, digest, 0, 'failed')], [(name, digest, 42, None)] * 2):
+            with patch.object(Current, 'checksums', return_value=rows):
+                with self.assertRaises(ValueError):
+                    packages._pin_listing(Current(), name)
+
     def test_7z_listing_requires_size_and_crc(self):
         rows = 'Path = a.esp\r\nSize = 9\r\nCRC = 1234ABCD\r\n\r\nPath = b\r\nSize = 0'
         self.assertEqual(list(packages._seven_entries(rows)), [('a.esp', 9, 0x1234abcd)])
