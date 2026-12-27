@@ -30,18 +30,20 @@ def await_free_host(edition, requester, build, *, timeout=1800, database=None):
     notice = dashboard.await_turn(edition, requester, build, timeout=timeout, database=database)
     previous = None
     try:
-        while busy := dashboard._busy_processes():
+        while True:
+            busy = dashboard._busy_processes()
+            remaining = end - time.monotonic()
+            if remaining <= 0 and (busy or timeout > 0):
+                raise dashboard.QueueWaitExpired(notice[1], 'host', timeout)
+            if not busy:
+                return notice
             if busy != previous:
                 print(json.dumps({'waitingForHost': busy}), file=sys.stderr, flush=True)
                 previous = busy
-            remaining = end - time.monotonic()
-            if remaining <= 0:
-                raise ValueError('Dashboard wait expired while the Windows session was busy')
             time.sleep(min(.5, remaining))
             dashboard.require_turn(*notice, edition, claiming=True)
-        return notice
-    except BaseException:
-        dashboard.withdraw(notice, edition)
+    except BaseException as error:
+        dashboard.withdraw_waiter(notice, edition, error)
         raise
 
 

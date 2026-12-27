@@ -25,6 +25,12 @@ $board
 
 Verify that each installed Autotest.cmd dashboard list --json reports the same database. Stop on mismatch. For managed Autotest runs, use the normal run command with --requester NAME. It queues automatically. Check restored and launchNoticeClosed afterwards. Never wrap it in a second reservation.
 
+### Waiting for a managed run
+
+Check the Autotest runner's `run --help`. Where available, `--queue-timeout 5400` allows up to 90 minutes for an automatic ticket. The default is 1800 seconds. Use a positive integer. This setting covers the queue and the usual idle-host check under one deadline. It does not change the scenario, restore, heartbeat or external reservation timeouts. It cannot be combined with a manually posted ticket.
+
+If the deadline expires before dispatch, the runner exits with code 2 and reports `code=queue_wait_expired`, `launchAttempts=[]` and `queueWait` with the ID, phase (`queue` or `host`), timeout and withdrawal status. A first-place ticket may still be waiting on a busy host. When `queueWait.withdrawn` is false, verify the ticket on the shared board before retrying. Never close an occupied ticket.
+
 ## 2. Request one external test
 
 For standalone MO2 or game tests, replace Player and smoke with your agent and build names. Use vr for VR. Create one private key per test. Record the file path in your private task state before requesting. Never print or share the key.

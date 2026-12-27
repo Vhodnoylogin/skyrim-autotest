@@ -29,6 +29,22 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS notices (
 )"""
 
 
+class QueueWaitExpired(ValueError):
+    """Expiry before dispatch. Never assert withdrawal until the database confirms it."""
+
+    def __init__(self, identity, phase, timeout):
+        super().__init__(f'Launch Queue wait expired after {timeout}s before launch ({phase})')
+        self.identity, self.phase, self.timeout = identity, phase, timeout
+        self.withdrawn = False
+
+    def result(self):
+        status = 'Automatic request withdrawn' if self.withdrawn else 'Check the outstanding request'
+        return dict(result='blocked', reason=f'{self}. {status}. No MO2 or game launch was attempted.',
+                    code='queue_wait_expired', launchNoticeClosed=self.withdrawn, launchAttempts=[],
+                    queueWait=dict(id=self.identity, phase=self.phase, timeoutSeconds=self.timeout,
+                                   withdrawn=self.withdrawn))
+
+
 class LaunchQueued(ValueError):
     def __init__(self, position):
         self.position = position
@@ -259,9 +275,21 @@ def withdraw(notice, edition):
     with closing(_connect(database, create=False)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         if any(row['id'] == identity and row['status'] not in ('ready', 'queued') for row in _snapshot(db)):
-            return
-        db.execute('UPDATE notices SET closed=1 WHERE id=? AND requester=? AND edition=?',
-                   (identity, requester, edition))
+            return False
+        return db.execute('UPDATE notices SET closed=1 WHERE id=? AND requester=? AND edition=? AND closed=0',
+                          (identity, requester, edition)).rowcount == 1
+
+
+def withdraw_waiter(notice, edition, error):
+    """Preserve the ticket ID on expiry even if SQLite cannot confirm withdrawal."""
+    try:
+        closed = withdraw(notice, edition)
+    except (OSError, sqlite3.Error, ValueError):
+        if not isinstance(error, QueueWaitExpired):
+            raise
+        closed = False
+    if isinstance(error, QueueWaitExpired):
+        error.withdrawn = closed
 
 
 def await_turn(edition, requester, build, *, timeout=1800, database=None):
@@ -279,18 +307,19 @@ def await_turn(edition, requester, build, *, timeout=1800, database=None):
             if row['position'] != previous:
                 previous = row['position']
                 print(json.dumps({'dashboard': row}), file=sys.stderr, flush=True)
+            remaining = end - time.monotonic()
+            if timeout > 0 and remaining <= 0:
+                raise QueueWaitExpired(identity, 'queue', timeout)
             if row['status'] == 'ready':
                 return notice
             if timeout == 0:
                 raise LaunchQueued(row['position'])
-            if time.monotonic() >= end:
-                raise ValueError('Dashboard wait expired before launch')
-            time.sleep(.5)
+            time.sleep(min(.5, remaining))
             rows = _list(database)
             row = next((item for item in rows if item['id'] == identity), {'status': 'closed'})
-    except BaseException:
+    except BaseException as error:
         if previous is not None:
-            withdraw(notice, edition)
+            withdraw_waiter(notice, edition, error)
         raise
 
 
