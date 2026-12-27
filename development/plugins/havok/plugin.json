@@ -1,5 +1,5 @@
 {
-  "id": "autotest.havok", "version": "1.1.0", "editions": ["se", "vr"],
+  "id": "autotest.havok", "version": "1.2.0", "requiresCore": true, "editions": ["se", "vr"],
   "name": "AutotestHavok", "provider": "autotest_havok", "author": "Skyrim Autotest",
   "resultTypes": {
     "bodyStatus": "string", "truncated": "boolean", "gameUnitsPerHavokUnit": "number",

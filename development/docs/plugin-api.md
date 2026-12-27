@@ -34,6 +34,27 @@ tests. A low count alone is never a reason to drop functionality.
 | World Observer, interactive hold | 7, 6 | Keep both opt-in. Share the session protocol. |
 | Separate Havok geometry read | 4/20 | Keep geometry and solver-specific code in external plugins. |
 
+A second sample on December 26 counted declared steps in 170 archived
+scenarios from six products, including failed runs and repeated controls.
+It measures demand for an interface, not success or time spent. Each scenario
+contributes at most one count per row.
+
+| Interface | Scenarios | Owner |
+| --- | ---: | --- |
+| Scene read | 170 | Core |
+| Papyrus | 129 | Core |
+| Extension invocation | 128 | Core dispatch, plugin-owned measurements |
+| Input | 79 | Core with edition-specific backends |
+| Platform operations | 73 | Core with explicit test adapters |
+| FSMP, CBPC, Geometry and Havok | 84, 42, 37, 27 | Independently enabled public observers |
+| Lighting pass | 25 | Optional Geometry experiment |
+| VRIF player slots | 17 | VRIF test observer |
+
+The publisher of the observed data owns its interpretation. For example,
+AutotestHiggs records hands and references. A VRIF test selects the moving
+target, checks its private slot assignment and judges the outcome. A missing
+quantity or lost callback never establishes that an item was stored.
+
 For a new feature, first check whether existing tools already express it.
 A change needed to protect all runs belongs in the executor. A change that
 requires knowledge of one mod's nodes, commands, data files or solver ABI
@@ -263,7 +284,7 @@ configuration** before running `config-check`. Keep its generated channel
 path, `sourceId` and bounded duration. For a read-only stand set
 `interactive_session.allowedTools` to `["inspect","test-extension"]`.
 Use the unpaired `operator.actions` channel. This tool is unavailable with
-`agentInput` or the deferred player assistance mode.
+`agentInput` or the paired [player assistance mode](player-dialogue.md).
 
 Keep an initial successful `test-extension` read in the scenario's `steps`
 list. Wait for `interactive-ready` after the planned steps complete. Set

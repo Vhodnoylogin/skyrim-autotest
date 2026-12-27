@@ -45,7 +45,8 @@ RESERVED = frozenset((
 
 def manifest(spec, sha256, modules=None):
     required = {'id', 'version', 'name', 'provider', 'author', 'editions', 'resultTypes'}
-    if (type(spec) is not dict or not required <= spec.keys() or spec.keys() - required - {'scope', 'requires', 'selection'}
+    if (type(spec) is not dict or not required <= spec.keys() or spec.keys() - required - {'scope', 'requires', 'selection', 'requiresCore'}
+            or type(spec.get('requiresCore', False)) is not bool
             or any(type(spec[k]) is not str for k in required - {'editions', 'resultTypes'})
             or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,59}', spec['name'])
             or WINDOWS_DEVICE.fullmatch(spec['name'])
@@ -99,6 +100,8 @@ def header(spec):
 #define AUTOTEST_PLUGIN_VERSION {{{version},0}}
 namespace autotest::plugin::config {{
 inline constexpr char name[] = "{spec['name']}";
+inline constexpr char id[] = "{spec['id']}";
+inline constexpr bool requiresCore = {str(spec.get('requiresCore', False)).lower()};
 inline constexpr char author[] = "{spec['author']}";
 inline constexpr char version[] = "{spec['version']}";
 inline constexpr char provider[] = "{spec['provider']}";

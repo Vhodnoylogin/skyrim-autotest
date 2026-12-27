@@ -127,6 +127,14 @@ If `no_bound_bodies` appears, check the current skeleton, visibility,
 distance, actor state and simulation budget. Do not silently change culling
 in the case under study.
 
+Read each actor at least once every five seconds while collecting a series.
+Leave a margin for scheduling and slow frames. The observer keeps up to eight
+actor bindings. On a first read, a changed binding, slot eviction or a gap
+longer than five seconds for that actor, expect `status: armed`. Wait for a
+complete new PreStep/PostStep pair and read again. Do not count the arming
+read as a zero measurement or join the series across the gap. Reading other
+actors extends the collector lifetime but does not refresh this actor's slot.
+
 Use increasing `fsmp.step` values. A step spans one FSMP pre/post interval.
 Each body has a node, perspective, current `bodyIndex`, shape and two poses.
 `bodyIndex` is local to the sample. A null mass indicates nonpositive inverse

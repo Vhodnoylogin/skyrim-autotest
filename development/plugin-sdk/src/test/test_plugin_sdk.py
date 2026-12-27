@@ -178,7 +178,8 @@ if loaded:
         for _ in range(2):
             self.assertEqual(discover(cfg, ['Probe']), ['Probe'])
             self.assertEqual(len(cfg['test_extensions']), 1)
-            self.assertEqual(len(cfg['vfs_pins']), 1)
+            self.assertEqual({p['path'] for p in cfg['vfs_pins']},
+                             {'SKSE/Plugins/ExampleProbe.dll', f"SKSE/AutotestPlugins/{self.spec['id']}.se.json"})
         self.assertNotIn('staged_plugins', cfg)
         with self.assertRaises(ValueError):
             discover(dict(cfg, game_edition='vr'), ['Probe'])
@@ -259,7 +260,11 @@ if loaded:
         self.assertEqual(checked, config.P.snapshot())
         plan, _ = plugin.test_extension.prepare(config.P.snapshot(), scenario)
         self.assertEqual(plan['steps:0']['manifestSha256'], checked['test_extensions'][0]['sha256'])
-        winner, = launch_vfs.configured_plan(config.P.snapshot())
+        pins = launch_vfs.configured_plan(config.P.snapshot())
+        self.assertEqual(len(pins), 2)
+        metadata, = [p for p in pins if p['path'].endswith('.json')]
+        self.assertEqual(metadata['sha256'], plan['steps:0']['manifestSha256'])
+        winner, = [p for p in pins if p['path'].endswith('.dll')]
         self.assertEqual(winner['sha256'], plugin.digest(self.dll))
         Path(winner['real']).write_bytes(b'wrong')
         with self.assertRaises(config.ConfigurationError):
