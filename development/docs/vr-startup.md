@@ -128,6 +128,48 @@ starts custody discovery again. The journal records the absence separately
 from exit evidence. A reused PID or a process already under custody still
 requires its original identity and exit proof.
 
+## A disappearing SteamVR helper
+
+The Windows process list and the subsequent attempt to open a process are
+separate observations. A short-lived child can disappear between them.
+An earlier VR run reported this symptom for vrwebhelper.exe. Its record
+alone cannot distinguish a vanished child from an inaccessible one.
+
+The narrow retry in `vr_process_custody.py` applies only to a previously
+unowned leaf named vrwebhelper.exe. Its parent must be the certified
+vrwebhelper.exe instance with the pinned image. Opening the child must
+return Windows error 87. Two fresh inventories must omit the PID and its
+children, both probes must still return 87, and the exact parent must stay
+alive. A reused PID, access denied, incomplete inventory, changed parent
+or expired deadline still blocks admission. A `vr-stale-helper-snapshot`
+event discards the obsolete observation. It grants no control over a
+process and cannot certify an exit. Previously owned processes still need
+their own exit evidence.
+
+## Gameplay succeeded but the process crashed at exit
+
+Check `scenarioResult`, `gameTermination`, `heartbeatHealth`, `saveCustody`,
+`restored` and the managed `launchNoticeClosed` separately. A completed
+scenario and a closed ticket can coexist with an access violation.
+Keep the failure even if the quit request reached the main menu.
+
+On Skyrim VR 1.4.15, HIGGS 1.10.10 reproduced an exit access violation
+without VRIK, PLANCK, test observers or a grab. VRIK alone exited normally.
+Matching symbols on nine HIGGS dumps identified two shutdown paths.
+Six reached the static Havok pair array destructor in
+`GetContainedRigidBodies`. Three released a world reference from
+`g_physicsListener`. After isolating those paths, a run with PLANCK 0.8.3
+exposed another static Havok array destructor, `g_scratchHkArray`.
+
+For a diagnostic comparison, the modified builds scoped scratch storage
+to the call and detached the HIGGS world reference only at process
+termination. Two 38-step left-handed tests with the modified pair exited
+with code zero, unchanged saves, restored state and closed tickets.
+The public archives do not patch or redistribute those engines.
+For unrelated tests use a dedicated profile without those dependencies.
+For physics tests identify the exact engine builds and keep a clean
+control. The helper retry cannot fix a native destructor crash.
+
 ## Installed hardware route
 
 An owned hardware test uses the installed SteamVR driver and the existing
