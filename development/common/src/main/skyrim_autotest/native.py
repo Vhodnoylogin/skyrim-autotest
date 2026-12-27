@@ -90,14 +90,19 @@ def _identity_from_handle(h):
     return {'pid': int(pid), 'birth': birth, 'path': path.value}
 
 
-def identity(pid):
+def identity_sample(pid):
+    """Keep OpenProcess failure separate from failure on an existing handle."""
     h = K.OpenProcess(QUERY_LIMITED_INFORMATION, False, int(pid))
     if not h:
-        return None
+        return None, C.get_last_error()
     try:
-        return _identity_from_handle(h)
+        return _identity_from_handle(h), 0
     finally:
         K.CloseHandle(h)
+
+
+def identity(pid):
+    return identity_sample(pid)[0]
 
 
 def alive(ident):

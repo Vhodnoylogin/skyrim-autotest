@@ -47,6 +47,9 @@ class Native:
             return copy.deepcopy(self.stale_once.pop(0))
         return copy.deepcopy(self.rows)
     def identity(self, pid): return copy.deepcopy(self.ids.get(pid))
+    def identity_sample(self, pid):
+        ident = self.identity(pid)
+        return ident, 0 if ident else 87
     def alive(self, ident): return ident is not None and self.identity(ident['pid']) == ident
     def _remove(self, ident):
         self.exited.add((ident['pid'],ident['birth'],ident['path']))
@@ -300,6 +303,63 @@ class CustodyTests(unittest.TestCase):
         with self.assertRaisesRegex(custody.Refused, 'transient or unidentifiable'): self.admit()
         self.assertEqual(self.clock.tick, before)
         self.assertEqual(self.native.actions, [])
+
+    def _stale_helper(self):
+        self.admit()
+        row = {'pid':35284, 'parent':29648, 'name':'vrwebhelper.exe'}
+        self.native.stale_once = [self.native.rows + [row]]
+        return row
+
+    def test_missing_leaf_is_resampled_without_adoption_retirement_or_close(self):
+        row = self._stale_helper()
+        before = copy.deepcopy(self.session.state)
+        with patch.object(self.native, 'processes', wraps=self.native.processes) as snapshots:
+            seen = self.admit()
+        self.assertGreaterEqual(snapshots.call_count, 3)
+        self.assertEqual(seen, self.native.rows)
+        self.assertEqual(self.session.state, before)
+        self.assertEqual(self.native.actions, [])
+        receipts = [v for k,v in self.session.logs if k == 'vr-stale-helper-snapshot']
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(receipts[0]['row'], row)
+        self.assertEqual(receipts[0]['parent'], self.native.ids[row['parent']])
+        self.assertEqual(receipts[0]['absentInventories'], 2)
+        self.assertTrue(receipts[0]['noProcessAction'])
+
+    def test_missing_webhelper_needs_original_parent_leaf_and_confirmed_disappearance(self):
+        for why in ('access', 'query', 'parent', 'foreign', 'producer', 'dependent',
+                    'visible', 'reused', 'second', 'unknown', 'orphan', 'late', 'incomplete'):
+            with self.subTest(why=why):
+                row = self._stale_helper()
+                stale = self.native.stale_once[0]
+                if why == 'parent': row['parent'] = 999
+                if why == 'foreign': row['parent'] = 40432
+                if why == 'producer': row['name'] = 'vrserver.exe'
+                if why == 'dependent': stale.append(dict(pid=999, parent=row['pid'], name='dependent.exe'))
+                if why == 'visible': self.native.stale_once.append(stale)
+                if why == 'second': self.native.stale_once.extend([self.native.rows, stale])
+                if why == 'orphan': self.native.stale_once.append([x for x in self.native.rows if x['pid'] != row['parent']])
+                if why == 'incomplete': self.native.stale_once.append([*self.native.rows, self.native.rows[0]])
+                calls = 0
+                lookup = self.native.identity_sample
+                def probe(pid):
+                    nonlocal calls
+                    if pid != row['pid']: return lookup(pid)
+                    calls += 1
+                    if why == 'access': return None, 5
+                    if why == 'query': return None, 0
+                    if why == 'unknown' and calls > 1: return None, 5
+                    if why == 'reused' and calls > 1:
+                        return dict(self.ids[29648],pid=pid), 0
+                    if why == 'late' and calls > 1: self.clock.tick += 3
+                    return None, 87
+                before = copy.deepcopy(self.session.state)
+                with patch.object(self.native, 'identity_sample', side_effect=probe):
+                    with self.assertRaises(custody.Refused): self.admit()
+                self.assertEqual(self.native.actions, [])
+                self.assertEqual(self.session.state, before)
+                self.assertFalse(any(k=='vr-stale-helper-snapshot' for k,_ in self.session.logs))
+                self.native.stale_once.clear()
 
 
     def test_owned_stale_row_requires_fresh_disappearance_and_settles_readonly(self):
