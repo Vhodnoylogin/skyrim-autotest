@@ -8,6 +8,8 @@ import stat
 from struct import Struct, unpack_from
 import zlib
 
+from . import vmad
+
 
 @contextmanager
 def mapped(file):
@@ -106,54 +108,16 @@ def fields(data):
 
 
 def scripts(data):
-    """Return only direct VMAD bindings. Fragment and alias tables have separate semantics."""
-    at = 0
-
-    def take(n):
-        nonlocal at
-        at += n
-        if at > len(data):
-            raise ValueError('truncated VMAD')
-        return data[at - n:at]
-
-    def number(n=2):
-        return int.from_bytes(take(n), 'little')
-
-    version, fmt, count = number(), number(), number()
-    if version not in (4, 5) or fmt not in (1, 2):
-        raise ValueError('unsupported VMAD version or object format')
-    names = set()
-    for _ in range(count):
-        name = text(take(number()))
-        if name:
-            names.add(name.casefold())
-        take(1)
-        for _ in range(number()):
-            take(number())
-            kind = number(1)
-            take(1)
-            if kind == 0:  # Explicit None has no payload.
-                continue
-            amount = 1
-            if 11 <= kind <= 15:
-                kind -= 10
-                amount = number(4)
-            if kind == 2:
-                if amount > (len(data) - at) // 2:
-                    raise ValueError('invalid VMAD string count')
-                for _ in range(amount):
-                    take(number())
-            elif kind in (1, 3, 4, 5):
-                take(amount * (0, 8, 0, 4, 4, 1)[kind])
-            else:
-                raise ValueError('unsupported VMAD property type')
-    return frozenset(names)
+    items, _ = vmad.parse(data, b'', lambda x: x)
+    return frozenset(item.name for item in items if item.scope == 'direct')
 
 
 _HEADER = Struct('<4sIII')
 _CONTENT = {b'ARMO', b'ARMA', b'ACTI', b'QUST', b'MGEF', b'BOOK', b'WEAP', b'MISC', b'CONT',
             b'FURN', b'SPEL', b'AMMO', b'ALCH', b'INGR', b'FLOR', b'RACE', b'NPC_', b'KEYM',
-            b'DOOR', b'PERK', b'ENCH', b'LIGH', b'SLGM', b'HAZD', b'PROJ', b'SCRL', b'TACT'}
+            b'DOOR', b'PERK', b'ENCH', b'LIGH', b'SLGM', b'HAZD', b'PROJ', b'SCRL', b'TACT',
+            b'PACK', b'SCEN', b'DIAL', b'INFO', b'REFR', b'ACHR', b'CELL', b'WRLD', b'ANIO', b'STAT', b'MSTT'}
+_SPARSE = {b'REFR', b'ACHR', b'CELL', b'WRLD', b'DIAL', b'INFO'}
 _MAX_RECORD = 64 * 1024 * 1024
 
 
@@ -202,6 +166,10 @@ class Entry:
     deleted: bool
     attachments: frozenset | None = frozenset()
     links: tuple = ()
+    bindings: tuple = ()
+    npc: tuple = ()
+    editor: str = ''
+    models: tuple = ()
 
 
 @dataclass(slots=True)
@@ -213,6 +181,9 @@ class Plugin:
     bad_ids: list = field(default_factory=list)
     entries: dict = field(default_factory=dict)
     gaps: dict = field(default_factory=dict)
+    own: dict = field(default_factory=dict)
+    overrides: dict = field(default_factory=dict)
+    partial: dict = field(default_factory=dict)
 
 
 def parse(blob, name, *, content=True):
@@ -242,21 +213,52 @@ def parse(blob, name, *, content=True):
             raise ValueError('unresolved file-local master index')
         return names[fid >> 24], fid & 0xFFFFFF
 
-    for tag, flags, fid, at, end in records(blob, end, len(blob), all_ids=plugin.light):
+    tags = {}
+    for tag, flags, fid, at, end in records(blob, end, len(blob), all_ids=True):
         if plugin.light and fid >> 24 == len(masters) and fid & 0xFFFFFF > 0xFFF:
             plugin.bad_ids.append(fid)
-        if not content or tag not in _CONTENT or not fid:
+        if not content or not fid:
+            continue
+        index, local = fid >> 24, fid & 0xffffff
+        kind = None if flags & 0x20 else tags.setdefault(tag, tag)
+        if index == len(masters):
+            plugin.own[local] = kind
+        elif index < len(masters):
+            plugin.overrides[(names[index], local)] = kind
+        if tag not in _CONTENT:
             continue
         try:
+            raw = b'' if flags & 0x20 else payload(blob, at, end, flags)
+            # Sparse winning overrides without VMAD are significant when removing
+            # an earlier binding. New references with no VMAD only need a form ID.
+            if tag in _SPARSE and b'VMAD' not in raw and index == len(masters):
+                continue
             identity = key(fid)
             if identity in plugin.entries:
                 raise ValueError('duplicate record identity')
             entry = Entry(tag.decode('ascii'), bool(flags & 0x20))
             if not entry.deleted:
-                links = []
-                for field_name, value in fields(payload(blob, at, end, flags)):
+                links, models = [], []
+                npc = {}
+                for field_name, value in fields(raw):
                     if field_name == b'VMAD':
-                        entry.attachments = scripts(value)
+                        entry.bindings, limit = vmad.parse(value, tag, key)
+                        entry.attachments = frozenset(x.name for x in entry.bindings if x.scope == 'direct')
+                        if limit:
+                            plugin.partial.setdefault((entry.kind, limit), []).append(fid)
+                    elif field_name == b'EDID' and tag in (b'NPC_', b'ARMA', b'ARMO', b'QUST'):
+                        entry.editor = value.rstrip(b'\0').decode('utf8', 'replace')
+                    elif ((tag == b'ARMO' and field_name in (b'MOD2', b'MOD4')) or
+                          (tag in (b'ANIO', b'STAT', b'MSTT', b'WEAP', b'MISC', b'FURN', b'DOOR', b'ACTI',
+                                   b'CONT', b'ALCH', b'INGR', b'AMMO', b'KEYM') and field_name == b'MODL')):
+                        path = text(value).strip().replace('\\', '/').casefold().lstrip('/')
+                        if path.endswith('.nif'):
+                            models.append((field_name.decode(), 'meshes/' + path.removeprefix('meshes/')))
+                    elif tag == b'NPC_' and field_name in (b'RNAM', b'VTCK', b'TPLT') and len(value) == 4:
+                        ref, = unpack_from('<I', value)
+                        npc[field_name] = key(ref) if ref else None
+                    elif tag == b'NPC_' and field_name == b'ACBS' and len(value) >= 20:
+                        npc[b'traits'] = bool(unpack_from('<H', value, 18)[0] & 1)
                     elif tag == b'ARMO' and field_name == b'MODL' and len(value) == 4:
                         ref, = unpack_from('<I', value)
                         if ref:
@@ -265,7 +267,11 @@ def parse(blob, name, *, content=True):
                         path = text(value).strip().replace('\\', '/').casefold().lstrip('/')
                         if path:
                             links.append('meshes/' + path.removeprefix('meshes/'))
+                            models.append((field_name.decode(), links[-1]))
                 entry.links = tuple(links)
+                entry.models = tuple(models)
+                if tag == b'NPC_':
+                    entry.npc = tuple(npc.get(field) for field in (b'RNAM', b'VTCK', b'TPLT', b'traits'))
             plugin.entries[identity] = entry
         except ValueError as exc:
             # Never infer a lost script or link from a record we failed to decode.

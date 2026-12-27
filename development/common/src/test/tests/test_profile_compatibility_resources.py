@@ -1,0 +1,169 @@
+"""In-memory regressions for the saved profile reader, independent of any installed mod."""
+from collections import Counter
+from io import BytesIO
+from pathlib import Path
+from struct import pack
+import sys
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+import zlib
+
+TOOLS = Path(__file__).resolve().parents[4] / 'tools'
+sys.path.insert(0, str(TOOLS))
+from compatibility import archives, assets, configuration, declarations, interfaces
+from compatibility import links, members, meshes, packages, records, rules, vmad
+
+
+def small(name):
+    return pack('<H', len(name)) + name
+
+
+def string(data):
+    return pack('<I', len(data)) + data
+
+
+def attach(cls, prop=b'', kind=1, value=b''):
+    return (pack('<HHH', 5, 2, 1) + small(cls) + pack('<BH', 0, bool(prop))
+            + (small(prop) + bytes([kind, 1]) + value if prop else b''))
+
+
+def nif(texture):
+    block = pack('<I', 2) + string(texture) + string(b'')
+    return (b'Gamebryo File Format, Version 20.2.0.7\n' + pack('<IBIII', 0x14020007, 1, 12, 1, 100)
+            + b'\x00' * 3 + pack('<H', 1) + string(b'BSShaderTextureSet')
+            + pack('<HIIII', 0, len(block), 0, 0, 0) + block)
+
+
+class ResourceTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = []
+
+    def emit(self, level, code, subject, **data):
+        self.rows.append(dict(level=level, code=code, subject=subject, **data))
+
+    def test_last_inferred_archive_wins_without_matching_digests(self):
+        archive_names = ['p - textures.bsa', 'b.bsa', 'a.bsa', 'skyrim_vr - main.bsa', 'p.bsa']
+        order = archives.inferred_order(['b.bsa', 'a.bsa'], set(archive_names),
+                                        ['skyrimvr.esm', 'p.esp', 'b.esm'], vr=True, hints=archive_names)
+        self.assertEqual(order, ['b.bsa', 'a.bsa', 'skyrim_vr - main.bsa', 'p.bsa', 'p - textures.bsa'])
+        providers = {a: [dict(path=a, size=4, modifiedNs=0)] for a in order}
+        with assets.Assets(providers, {}) as resource:
+            for i, key in enumerate(order):
+                resource.add(key, {'test.nif': i})
+            with patch.object(resource, '_member', side_effect=lambda a, d: a.encode()):
+                self.assertEqual(resource.archive_lookup('test.nif'), (zlib.crc32(order[-1].encode()), order[-1]))
+                self.assertIsNone(resource.archive_lookup('absent.nif'))
+                diff = dict(path='test.nif', original='changed', expectedOriginal=zlib.crc32(order[0].encode()))
+                report = dict(manifests=[dict(differences=[diff])])
+                resource.enrich(report)
+                self.assertTrue(diff['lowerArchives'][order[0]]['matches'])
+                self.assertEqual(report['archiveStatus'], {'inferred': 1, 'not_found': 1})
+
+    def test_broken_archive_never_falls_back(self):
+        with assets.Assets({k: [dict(path=k, size=1, modifiedNs=0)] for k in 'ab'}, {}) as source:
+            for k in 'ab':
+                source.add(k, {'x.nif': 0})
+            with patch.object(source, '_member', side_effect=ValueError('bad member')):
+                with self.assertRaises(ValueError):
+                    source.archive_lookup('x.nif')
+            self.assertEqual(source.queries['x.nif']['status'], 'unreadable')
+
+    def test_compression_size_and_range(self):
+        payload = b'abcabcabc'
+        old = pack('<I', len(payload)) + zlib.compress(payload)
+        self.assertEqual(members.decode(old, 104, 20), payload)
+        raw = b'\x32abc\x03\x00'
+        frame = pack('<I', 9) + bytes.fromhex('04224d18604000') + pack('<I', len(raw)) + raw + bytes(4)
+        self.assertEqual(members.decode(frame, 105, 20), payload)
+        for data, version, maximum in [(old, 104, 8), (old + b'!', 104, 12),
+                                       (frame[:-1], 105, 12), (frame[:-6] + bytes(6), 105, 12)]:
+            with self.assertRaises(ValueError):
+                members.decode(data, version, maximum)
+
+    def test_nif_reads_blocks_and_bounds(self):
+        data = nif(b'Textures\\abc.dds')
+        self.assertEqual(meshes.texture_sets(data), ((0, 0, 'textures/abc.dds'),))
+        for bad in (data[:-1], data[:50], nif(b'../outside.dds'), nif(b'Z:\\test.dds')):
+            with self.assertRaises(ValueError):
+                meshes.texture_sets(bad)
+        self.assertEqual(meshes.texture_sets(nif(b'abc.txt')), ())
+
+    def test_direct_alias_and_fragment_are_separate(self):
+        obj = pack('<HhI', 0, -1, 0x01000203)
+        direct = attach(b'X', b'Link', 1, obj)
+        frag = b'\x02' + pack('<H', 1) + small(b'') + bytes(9) + small(b'QF_Test') + small(b'F')
+        alias = pack('<HHhI', 1, 0, 17, 0x800) + attach(b'Alias')
+        rows, reason = vmad.parse(direct + frag + alias, b'QUST', lambda v: ('a', v))
+        self.assertIsNone(reason)
+        self.assertEqual([r.scope for r in rows], ['direct', 'fragment', 'alias:17'])
+        self.assertEqual(rows[0].properties[0].values, ((('a', 0x01000203), -1),))
+        rows, reason = vmad.parse(direct + b'\x01', b'QUST', lambda v: ('a', v))
+        self.assertTrue(reason)
+        self.assertEqual([r.name for r in rows], ['x'])
+
+    def test_object_array_resolves_each_value_and_invalid_index(self):
+        def resolve(n):
+            if n > 0xffffff:
+                raise ValueError('no master')
+            return 'a', n
+        values = pack('<I', 3) + b''.join(pack('<HhI', 0, -1, i) for i in (0x901, 0xff000902, 0))
+        rows, _ = vmad.parse(attach(b'X', b'Ids', 11, values), b'INFO', resolve)
+        self.assertEqual(rows[0].properties[0].values, ((('a', 0x901), -1), (('', 0xff000902), -1), (None, -1)))
+        with self.assertRaises(ValueError):
+            vmad.parse(attach(b'X', b'Bad', 11, values[:-1]), b'INFO', resolve)
+
+    def test_engine_reference_is_not_missing_and_deletion_is_respected(self):
+        plugin = records.Plugin('Skyrim.esm', 1.7, (), False, own={123: b'NPC_'})
+        patcher = records.Plugin('patch.esp', 1.7, (), False, overrides={('skyrim.esm', 123): None})
+        forms = links.Forms({'skyrim.esm': plugin, 'patch.esp': patcher})
+        self.assertEqual(forms.status(('skyrim.esm', 0x14)), 'engine')
+        self.assertEqual(forms.status(('patch.esp', 0x14)), 'missing')
+        self.assertEqual(forms.status(('skyrim.esm', 123)), 'deleted')
+        self.assertEqual(forms.status(('unknown.esm', 0x14)), 'unresolved')
+
+    def test_unavailable_vmad_ancestor_does_not_create_unknown_property(self):
+        p = records.Plugin('x', 1, (), False)
+        row = records.Entry('QUST', False)
+        row.bindings = (vmad.Binding('direct', 'child', (vmad.Property('a', 3, (bytes(4),)),)),)
+        p.entries['x', 2] = row
+        with assets.Assets({'scripts/child.pex': []}, {}) as src:
+            info = declarations.Interface('child', 'missing', {}, frozenset(), frozenset(), '3.2', frozenset())
+            with patch.object(src, 'extract', side_effect=lambda key, *_: info if key.endswith('child.pex') else None):
+                links.audit({'x': p}, links.Forms({'x': p}), src, self.emit)
+        self.assertEqual([i['code'] for i in self.rows], ['missing_pex_ancestor'])
+
+    def test_inactive_oar_parent_and_disabled_variants_are_ignored(self):
+        disabled = dict(disabled=True, Conditions=[dict(requiredPlugin='A', condition='Hidden')])
+        enabled = dict(requiredPlugin='A', condition='Test')
+        path = 'meshes/a/config.json'
+        doc = dict(conditions=[disabled, enabled], replacementAnimDatas=[
+            dict(path='Data\\Meshes\\Anim', variants=[dict(filename='x.hkx'),
+                 dict(filename='a.hkx', disabled=True), dict(filename='x.hkx')])])
+        def issue(code, name, key, **data):
+            self.emit('review', code, name, path=key, **data)
+        with assets.Assets({path: [dict(name='example')]}, {}) as index:
+            configuration._oar(doc, path, index, set(), 4, issue, Counter())
+        self.assertEqual([i['code'] for i in self.rows],
+                         ['oar_extension_unresolved', 'oar_variant_missing', 'oar_variant_missing'])
+        self.assertEqual(self.rows[0]['condition'], 'Test')
+        self.assertEqual(self.rows[1]['target'], 'meshes/anim/x.hkx')
+
+    def test_fomod_only_follows_required_paths(self):
+        buf = BytesIO()
+        with ZipFile(buf, 'w') as archive:
+            archive.writestr('x/fomod/ModuleConfig.xml', b'<config><requiredInstallFiles>'
+                             b'<folder source="core" destination=""/>'
+                             b'<file source="sub/file.esp" destination="renamed.esp"/>'
+                             b'</requiredInstallFiles><optionalFileGroups/></config>')
+            archive.writestr('x/core/Scripts/A.pex', b'a')
+            archive.writestr('x/sub/file.esp', b'b')
+            archive.writestr('x/opt/Scripts/other.pex', b'c')
+        with ZipFile(buf) as archive:
+            self.assertEqual(packages._required(archive), {'scripts/a.pex': 'x/core/scripts/a.pex',
+                                                          'renamed.esp': 'x/sub/file.esp'})
+
+    def test_7z_listing_requires_size_and_crc(self):
+        rows = 'Path = a.esp\r\nSize = 9\r\nCRC = 1234ABCD\r\n\r\nPath = b\r\nSize = 0'
+        self.assertEqual(list(packages._seven_entries(rows)), [('a.esp', 9, 0x1234abcd)])
+        self.assertIsNone(interfaces._version(b'not a library'))

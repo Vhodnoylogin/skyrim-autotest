@@ -1,9 +1,10 @@
-"""Inventory names in Skyrim BSAs. Do not extract, decompress or trust member paths."""
+"""Index Skyrim BSA candidates and read bounded members into memory, never onto disk."""
 from pathlib import Path
 import re
 from struct import Struct
 
 from .records import text
+from .members import decode
 
 _HEADER = Struct('<4s8I')
 _DIRECTORY = {104: Struct('<QII'), 105: Struct('<QIIQ')}
@@ -11,6 +12,10 @@ _FILE = Struct('<QII')
 
 
 def resources(blob):
+    return set(index(blob))
+
+
+def index(blob):
     if len(blob) < _HEADER.size:
         raise ValueError('truncated BSA header')
     magic, version, table, flags, folders, count, dirs, names, _ = _HEADER.unpack_from(blob)
@@ -24,7 +29,7 @@ def resources(blob):
     if (table < _HEADER.size or end > len(blob) or count > 2_000_000 or folders > count + 1
             or names > 128 * 1024 * 1024 or count > names):
         raise ValueError('invalid or oversized BSA tables')
-    paths = set()
+    paths = {}
     for idx in range(folders):
         row = rec.unpack_from(blob, table + idx * rec.size)
         num, offset = row[1], row[-1]
@@ -46,13 +51,35 @@ def resources(blob):
                 raise ValueError('missing BSA filename')
             raw = blob[strings:stop]
             strings = stop + 1
-            if raw.lower().endswith((b'.nif', b'.pex', b'.hkx')):
-                paths.add((folder + '/' + text(raw).casefold()).lstrip('/'))
+            if raw.lower().endswith((b'.nif', b'.pex', b'.hkx', b'.dds', b'.tri', b'.xml', b'.swf', b'.wav', b'.xwm')):
+                name = text(raw).casefold()
+                path = (folder + '/' + name).lstrip('/')
+                if ('/' in name or '\\' in name or ':' in path or '..' in path.split('/')
+                        or path in paths):
+                    raise ValueError('ambiguous or unsafe BSA path')
+                compressed = bool(flags & 4) != bool(packed & 0x40000000)
+                paths[path] = (start, packed & 0x3fffffff, version, compressed, bool(flags & 0x100))
             count -= 1
     # Some official archives pad the filename table with zeroes to alignment.
     if count or any(blob[strings:end]) or at != names_start:
         raise ValueError('BSA size or count mismatch')
     return paths
+
+
+def member(blob, descriptor, limit=64 * 1024 * 1024):
+    at, size, version, compressed, embedded = descriptor
+    end = at + size
+    if end > len(blob) or size > limit + limit // 8 + 512 or at < 0:
+        raise ValueError('invalid or oversized BSA member')
+    if embedded:
+        if at == end:
+            raise ValueError('missing embedded BSA name')
+        at += 1 + blob[at]
+    if at > end or (not compressed and end - at > limit):
+        raise ValueError('invalid member bounds')
+    if not compressed:
+        return blob[at:end]
+    return decode(blob[at:end], version, limit)
 
 
 class Configuration:
@@ -87,7 +114,7 @@ class Configuration:
                 raise ValueError(f'archive configuration changed during read: {path}')
 
 
-def configured_archives(game, profile, vr, documents):
+def primary_order(game, profile, vr, documents):
     """Read the usual game and local profile Archive keys with later overrides."""
     layers = [game / ('Skyrim.ini' if vr else 'Skyrim_Default.ini'),
               profile / ('SkyrimVR.ini' if vr else 'Skyrim.ini'), profile / 'SkyrimCustom.ini']
@@ -101,7 +128,25 @@ def configured_archives(game, profile, vr, documents):
             key, sep, val = line.partition('=')
             if section == '[archive]' and sep and re.fullmatch('sresourcearchivelist[0-9]*', key.strip()):
                 entries[key.strip()] = [v.strip() for v in val.split(',') if v.strip()]
-    return set().union(*entries.values())
+    return list(dict.fromkeys(name for items in entries.values() for name in items))
+
+
+def configured_archives(game, profile, vr, documents):
+    return set(primary_order(game, profile, vr, documents))
+
+
+def inferred_order(primary, available, active, *, vr=False, hints=()):
+    """Predict a read order. It is not a sample from the running resource manager."""
+    order = dict.fromkeys(name for name in primary if name in available)
+    extra = 'skyrim_vr - main.bsa'
+    if vr and extra in hints and extra in available and 'skyrimvr.esm' in active:
+        order[extra] = None
+    for plugin in active:
+        stem = Path(plugin).stem
+        for suffix in ('.bsa', ' - textures.bsa'):
+            if stem + suffix in available:
+                order[stem + suffix] = None
+    return list(order)
 
 
 def source(name, listed, plugins, *, vr=False, hints=()):
