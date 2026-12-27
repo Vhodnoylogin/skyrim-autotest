@@ -13,7 +13,7 @@ from .actor_domain import form
 # Retain the load boundary even when reviewing an archive without its test module.
 RESTART_WITH_SETTINGS = 'restart_with_fixture_subject_settings'
 from .native_session import settings as native_settings
-from .readiness_state import gameplay_ready
+from .readiness_state import gameplay_ready, menus_block_gameplay
 
 
 def declares_plain_load(args):
@@ -469,9 +469,16 @@ def perform(backend, req, restart_prepare=None):
         marker = 'Autotest_' + state['id'].replace('-', '_') + '_' + tag.replace('-', '_')
         if any(target.glob(marker + '*')):
             raise ValueError('Attempt-owned save name already exists')
-        cell = _ready_cell(*_scene_and_menus(b))
+        scene, menus = _scene_and_menus(b)
+        cell = _ready_cell(scene, menus)
         if cell is None or state.get('gameplayBootstrap', {}).get('completed') is not True:
-            raise ValueError('Owned save requires a ready named cell with an exact form ID')
+            reason = 'Owned save requires a ready named cell with an exact form ID'
+            if menus_block_gameplay(menus):
+                names = menus.get('openMenus') if isinstance(menus, dict) else None
+                reason += f'. Menu guard blocked saving. Open menus {str(names)[:256]}'
+            elif cell is not None:
+                reason += '. Gameplay startup is incomplete'
+            raise ValueError(reason)
         source = guard_checkpoint(b)
         action = {'operation': 'save', 'tag': tag}
         events = Events(b, source['cursor'], save_action=action)

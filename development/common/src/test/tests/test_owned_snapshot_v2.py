@@ -105,6 +105,17 @@ class OwnedSnapshotV2Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'startup cell'):
             self.admit(capabilities)
 
+    def test_no_event_is_distinct_from_an_event_for_another_cell(self):
+        seed = self.vr_origin('external_probe')
+        capabilities = dict(self.envelope(), actions=['snapshot'], lifecycleEpoch=1, nativeStartupWitness=seed)
+        transition = self.state['initialWorldTransition']
+        transition['events'][0]['data']['cell'] = 'VRPlayroom01'
+        with self.assertRaisesRegex(ValueError, 'no matching scene.cellLoaded'):
+            self.admit(capabilities)
+        transition['events'][0] = {'seq': 11, 'topic': 'menu', 'data': {}}
+        with self.assertRaisesRegex(ValueError, 'missing scene.cellLoaded for RealmLorkhan'):
+            self.admit(capabilities)
+
     def test_vr_initial_capability_and_sample_bind_native_and_executor_independently(self):
         initial = self.vr_origin()
         capabilities = dict(self.envelope(), actions=['snapshot'], lifecycleEpoch=1, initialWorld=initial)

@@ -173,6 +173,13 @@ class OwnedSaveTests(unittest.TestCase):
                     owned_saves.perform(self.b, self.request())
         self.assertFalse(any(tool == 'game' for tool, _ in self.b.calls))
 
+    def test_blocked_save_names_the_rollover_without_loosening_admission(self):
+        self.b.menus.update(menuObservationContract='official-menu-blockedBy',
+                            openMenus=['HUD Menu', 'WSActivateRollover'])
+        with self.assertRaisesRegex(ValueError, 'Menu guard.*WSActivateRollover'):
+            owned_saves.perform(self.b, self.request())
+        self.assertFalse(any(tool == 'game' for tool, _ in self.b.calls))
+
     def test_save_does_not_complete_if_a_cell_transition_occurs_while_settling(self):
         replies = [{'headSeq':1,'events':[event(1,'saveGame')]}, {'headSeq':1,'events':[]},
                    {'headSeq':2,'events':[{'seq':2,'topic':'scene.cellLoaded','data':{'cell':'Other'}}]}]
