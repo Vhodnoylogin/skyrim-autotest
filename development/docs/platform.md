@@ -418,6 +418,12 @@ for an exact decrement of one, retaining the selection and count evidence and
 input receipt separately. A refused, stale, or uncertain activation does not
 retry. The last UI observation and queued input are separate game operations.
 
+For a native `menu.read` on `InventoryMenu`, `inventorySelection` alone can be
+used in either edition with a compatible provider. The `navigation` and
+`inventoryEquipment` fields require SE even when the executor includes both
+editions. VR rejects these fields before dispatch. This restriction concerns
+the PC menu interface. VR controller equipment observations are separate.
+
 The [SkyUI 6.11 SE candidate](devbench-136-inventory-menu.md) can select an
 exact item using one observed keyboard movement at a time. Supply the
 observed category flag, a distinct action ID and a limit of 1 to 32 inputs.

@@ -38,7 +38,8 @@ FIELDS = {
     'restart_game': ({'action', 'saveTag', 'scope'}, set()),
     'form.identity': ({'observation', 'form'}, {'requireFullPluginIdentity'}),
     'form.alchemy': ({'observation', 'form'}, set()),
-    'hand.held_item': ({'observation', 'hand', 'continuityWindowSeconds'}, {'referenceTag','item'}),
+    'hand.held_item': ({'observation', 'hand', 'continuityWindowSeconds'},
+                       {'referenceTag', 'item', 'requireQuantity', 'requireHandle'}),
     'inventory.quantity': ({'observation', 'owner', 'item', 'units'}, set()),
     player_equipment.OBSERVATION: ({'observation'}, set()),
     'inventory.alchemy': ({'observation', 'owner'}, set()),
@@ -51,7 +52,8 @@ FIELDS = {
     'release_all': ({'action'}, {'settleSeconds'}),
     'release_hand': ({'action','hand','settleSeconds'}, set()),
     'create_fixture_reference': ({'action', 'item', 'quantityItems', 'referenceTag', 'placement'}, set()),
-    'place_fixture_reference_in_hand': ({'action', 'hand', 'referenceTag', 'keepGripClosed', 'settleSeconds'}, set()),
+    'place_fixture_reference_in_hand': ({'action', 'hand', 'referenceTag', 'keepGripClosed', 'settleSeconds'},
+                                        {'requireQuantity', 'requireHandle'}),
     'tag_held_reference': ({'action', 'hand', 'referenceTag'}, set()),
     'set_fixture_inventory_quantity': ({'action', 'item', 'owner', 'quantityItems'}, set()),
     'set_fixture_health': ({'action', 'actor', 'baseHealthPoints', 'damageHealthPoints', 'restoreBeforeDamage'}, set()),
@@ -91,12 +93,32 @@ def semantic_domain(operation, request):
                       'actor-visual-freeze': visual_freeze}[request['domain']]
             domain.validate(operation, request)
             return domain
-        adapter = legacy_adapters.optional('morph_session')
-        if adapter and adapter.validate(operation, request):
-            return adapter
+        for domain in legacy_adapters.features('domain'):
+            if domain.validate(operation, request):
+                return domain
 
 
-def validate(args):
+def check_target(args, edition):
+    """Enforce the selected game even when the developer kit contains both editions."""
+    operation, req = args.get('operation'), args.get('request', {})
+    if edition is not None:
+        legacy_adapters.check_edition(req, edition)
+    if not HAS_SE or edition == 'vr':
+        if req.get('domain') == 'se-gameplay':
+            raise ValueError('The se-gameplay domain requires the Skyrim SE target')
+        if operation == 'menu.read' and ('navigation' in req or 'inventoryEquipment' in req):
+            raise ValueError('Inventory navigation and equipment require Skyrim SE')
+    if not HAS_VR or edition == 'se':
+        action = req.get('action')
+        if operation == 'controller.perform':
+            raise ValueError('Controller automation requires Skyrim VR with the virtual OpenVR file adapter')
+        if (action in VR_OBJECTS or action in ('release_reference', 'observe_vr_hardware_pickup')
+                or action == 'create_fixture_reference' and req.get('placement') != DEFAULT_PLACEMENT
+                or req.get('observation') == 'hand.held_item'):
+            raise ValueError('Hand fixtures and controllers require Skyrim VR')
+
+
+def validate(args, *, edition=None):
     if not isinstance(args, dict) or not isinstance(args.get('operation'), str):
         raise ValueError('Platform operation must be a string')
     operation = args['operation']
@@ -109,12 +131,10 @@ def validate(args):
         raise ValueError('Platform selectors must be nonempty strings')
     if 'observation' in req and ('action' in req or operation != 'world.read'):
         raise ValueError('An observation requires an unambiguous world.read request')
+    check_target(args, edition)
     from . import game_wait
     if game_wait.validate(operation, req):
         return
-    if operation == 'controller.perform' or req.get('action') in VR_OBJECTS or req.get('observation') == 'hand.held_item':
-        if not HAS_VR:
-            raise ValueError('This operation requires the Skyrim VR component')
     if HAS_VR:
         from . import vr_controller
         if vr_controller.validate(operation, req):
@@ -132,8 +152,6 @@ def validate(args):
                 if req.get('inventorySelection') is not True:
                     raise ValueError('Exact item count requires the native InventoryMenu read')
                 inventory_item_id(req['itemFormId'])
-            if not HAS_SE and ('navigation' in req or 'inventoryEquipment' in req):
-                raise ValueError('Inventory navigation and equipment require Skyrim SE')
             if 'navigation' in req and (req.get('inventorySelection') is not True or req['navigation'] is not True):
                 raise ValueError('SkyUI navigation requires the native InventoryMenu read and navigation:true')
             if 'inventoryEquipment' in req and (req['inventoryEquipment'] is not True or
@@ -143,8 +161,6 @@ def validate(args):
     from . import frame_progress
     if frame_progress.validate(operation, req): return
     if req.get('domain') == 'se-gameplay':
-        if not HAS_SE:
-            raise ValueError('The se-gameplay domain requires the Skyrim SE component')
         from . import se_gameplay
         if se_gameplay.validate(operation, req):
             return
@@ -170,17 +186,20 @@ def validate(args):
             raise ValueError('Semantic request contains unsupported/missing fields')
     if 'requireFullPluginIdentity' in req and type(req['requireFullPluginIdentity']) is not bool:
         raise ValueError('Full plugin identity requires a boolean opt-in')
+    for field in ('requireQuantity', 'requireHandle'):
+        if field in req and type(req[field]) is not bool:
+            raise ValueError(field + ' requires a boolean')
     if (operation == 'input.perform' or req.get('action') == 'save_game') and req.get('scope') != 'owned-disposable-profile':
         raise ValueError('Save/load requires owned-disposable-profile scope')
     for key in ('saveTag', 'afterSaveTag'):
         if key in req and (not isinstance(req[key], str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', req[key])):
             raise ValueError('Invalid owned save tag')
     if 'owner' in req and req['owner'] != 'player': raise ValueError('Only player inventory supported')
-    if req.get('action') == 'create_fixture_reference' and req.get('placement') != DEFAULT_PLACEMENT and req.get('placement') not in legacy_adapters.require('body_scene').PLACEMENTS:
+    if req.get('action') == 'create_fixture_reference' and req.get('placement') != DEFAULT_PLACEMENT and req.get('placement') not in legacy_adapters.require('PLACEMENTS'):
         raise ValueError('Unsupported fixture placement specification')
     if req.get('action') == 'place_fixture_reference_in_hand' and req.get('keepGripClosed') is not True:
         raise ValueError('Fixture hand seed requires explicit closed grip')
-    if req.get('action') == 'release_reference' and req.get('zone') != DEFAULT_ZONE and req.get('zone') != legacy_adapters.require('body_scene').RELEASE_ZONE:
+    if req.get('action') == 'release_reference' and req.get('zone') != DEFAULT_ZONE and req.get('zone') not in legacy_adapters.require('RELEASE_ZONES'):
         raise ValueError('Unsupported release zone')
     if req.get('action') == 'set_fixture_health' and (req.get('actor') != 'player' or req.get('restoreBeforeDamage') is not True):
         raise ValueError('Unsupported health fixture target/policy')
@@ -325,10 +344,8 @@ class Backend(_Base):
             raise ValueError('Fixture reference limit16 reached')
         placement_slot=len(references)
         placement = req.get('placement')
-        slots = legacy_adapters.require('body_scene') if placement != DEFAULT_PLACEMENT else None
-        if slots and placement != slots.LEGACY_PLACEMENT:
-            slots.plan_placement(self, slots.PLACEMENT)
-            placement_slot=self._generic_placement_index
+        if placement != DEFAULT_PLACEMENT:
+            placement_slot = legacy_adapters.require('placement_index')(self, placement, placement_slot)
         preserve_probe = bool(references) or self.s.state.get('probeObjectLive') is True
         if preserve_probe:
             self.guard_world()
@@ -386,8 +403,8 @@ class Backend(_Base):
                 last = point
             self.pause(.1)
         self.guard_world()
-        if slots and placement != slots.LEGACY_PLACEMENT:
-            slots.verify_settled(self, ref)
+        if placement != DEFAULT_PLACEMENT:
+            legacy_adapters.require('verify_placement')(self, placement, ref)
         return {'reference': {'id': ref, 'settledPositionGameUnits': last}}
 
 
@@ -399,16 +416,11 @@ def initialize_controllers(session, configuration):
 
 
 def execute(session, args, deadline):
-    validate(args)
+    validate(args, edition=session.state.get('configuration', {}).get('game_edition', 'vr'))
     if not session.state.get('gameplayBootstrap', {}).get('completed'):
         raise ValueError('Common gameplay bootstrap must precede semantic actions')
     backend = Backend(session, deadline)
     op, req = args['operation'], args.get('request', {})
-    edition = session.state.get('configuration', {}).get('game_edition', 'vr')
-    legacy_adapters.check_edition(req, edition)
-    if edition != 'vr' and (op == 'controller.perform' or req.get('action') in VR_OBJECTS
-                            or req.get('observation') == 'hand.held_item'):
-        raise ValueError('Hand fixtures and controllers require Skyrim VR')
     from . import game_wait
     if game_wait.validate(op, req):
         return game_wait.observe(backend) if op == 'world.read' else game_wait.perform(backend, req)
@@ -427,13 +439,15 @@ def execute(session, args, deadline):
         from . import npc_persistence
         if req.get('domain') in ('save-state', 'actor-fixture', 'actor-fixture-identity') and npc_persistence.generic_roster(session.state.get('configuration', {})) is not None:
             return npc_persistence.execute_generic(session,args,deadline,policy)
-        if not (settings.get('matrixLifecycle') or settings.get('morphSession')):
+        if handler := legacy_adapters.native_policy(settings):
+            return handler.domain.execute(session, args, deadline, policy)
+        else:
             from .interactive_bindings import child_deadline
             if req['domain'] == 'actor-fixture-visibility':
                 return domain.perform(session, req, child_deadline(deadline), policy)
             if req['domain'] in ('actor-visual-freeze', 'actor-fixture-inspection'):
                 return domain.execute(session, args, child_deadline(deadline), policy)
-        return legacy_adapters.require('morph_session').execute(session,args,deadline,policy)
+        raise ValueError('No private policy was enabled for this fixture domain')
     if op == 'state.read':
         scene = backend.call('inspect', {'kind': 'scene'})
         menus = backend.call('menu', {'action': 'list', 'includeFlags': True})

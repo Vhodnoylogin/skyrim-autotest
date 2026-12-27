@@ -2,8 +2,10 @@
   "schemaVersion": 1,
   "storagePolicy": "Keep external programs, source, archives and SDKs outside Git. The MO2 archives include the unmodified Windows x64 Python runtime.",
   "launchQueue": {
-    "archive": "Skyrim-Launch-Queue-0.5.1.zip",
-    "sha256": "5f6ec0495e3fae70288f592916064eb7627d583004a738d595e9a2070e48bff1",
+    "archive": "Skyrim-Launch-Queue-0.5.2.zip",
+    "sha256": "7f71487768393f6696dbbfee363bf1312f2c461acc0f163e1fae69dda9989a79",
+    "bundledInstaller": "queue/Install.cmd --quiet",
+    "compatibleVersions": ["0.5.1", "0.5.2"],
     "install": "Install.cmd --quiet",
     "launcher": "%LOCALAPPDATA%/Skyrim Launch Queue/Dashboard.cmd",
     "scope": "One external installation per Windows account. Use run --requester NAME for automatic acquisition and cleanup."
@@ -187,8 +189,20 @@
   },
   "optional": [
     {
+      "id": "speech-broker-v1",
+      "status": "optional",
+      "requiredForModes": [],
+      "source": "https://github.com/Vhodnoylogin/speechbroker",
+      "directory": "development/tools/audiolab",
+      "installGuide": "docs/voice-worker.md",
+      "worker": "voice_worker.py",
+      "configuration": "audio.json",
+      "protocol": 1,
+      "verify": "Polygon.cmd self-test --broker ABSOLUTE_AUDIOLAB_FOLDER --wav NEW_ABSOLUTE_WAV"
+    },
+    {
       "id": "assisted-voice-asr",
-      "status": "deferred",
+      "status": "legacy-developer-kit",
       "requiredForModes": [],
       "source": "https://github.com/ggml-org/whisper.cpp/releases/tag/b5130",
       "runtime": {

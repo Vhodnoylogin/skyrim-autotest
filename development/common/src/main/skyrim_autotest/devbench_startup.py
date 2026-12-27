@@ -77,6 +77,54 @@ def _runtime(path, launched, now):
             'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
 
 
+def wait_for_dispatch(session, deadline, *, request, native):
+    """Pace the first read only. A rendering listener cannot attest SKSE task readiness."""
+    from .session_guard import Blocked
+    startup = session.state.get('devbenchStartup', {})
+    samples = startup.get('healthSamples')
+    if not samples or samples[-1].get('lastTaskFrame') != -1:
+        return  # Already executing tasks or an older listener without queue telemetry.
+    initial = samples[-1]
+    game, port = session.state['game'], session.state['port']
+    previous = initial['frame']
+    start = time.monotonic()
+    advancing = None
+    count = 0
+    while (remaining := deadline - time.monotonic()) > 0:
+        if not native.alive(game):
+            raise Blocked('Owned game disappeared while waiting for the first SKSE task')
+        health = request(port, 'api/health', timeout=min(3, remaining))
+        count += 1
+        now = time.monotonic()
+        if now >= deadline:
+            break
+        if (not isinstance(health, dict) or health.get('ok') is not True
+                or health.get('pid') != game['pid'] or health.get('port') != port
+                or health.get('exe') != initial['exe'] or health.get('vr') is not initial['vr']
+                or not native.alive(game)):
+            raise Blocked('DevBench identity changed before the first SKSE task')
+        frame, last, pending = (health.get(k) for k in ('frame', 'lastTaskFrame', 'pendingTasks'))
+        if (type(frame) is not int or not previous <= frame <= 0xffffffffffffffff
+                or type(last) is not int or last < -1 or type(pending) is not int or pending < 0):
+            raise Blocked('DevBench startup frame or task telemetry regressed or is malformed')
+        # Cold SE and VR render for seconds before the main loop pumps SKSE.
+        # lastTaskFrame remains -1 until the first request actually completes.
+        # Give a loaded, advancing listener a settling window within the existing
+        # deadline. Only a successful inspect(state) below can prove readiness.
+        if pending or not health.get('lastLifecycle'):
+            advancing = None
+        elif frame > previous and advancing is None:
+            advancing = now
+        if pending == 0 and (last >= 0 or (advancing is not None and frame > previous
+                                          and now - advancing >= 4)):
+            session.log('task-queue-probe-window', samples=count, frame=frame,
+                        lastTaskFrame=last, elapsedSeconds=round(now - start, 3))
+            return
+        previous = frame
+        time.sleep(min(.25, deadline - now))
+    raise Blocked('DevBench listener did not advance after data loading before the SKSE probe')
+
+
 class Admission:
     """Poll existing discovery files; never attach or mutate session game/port.
 

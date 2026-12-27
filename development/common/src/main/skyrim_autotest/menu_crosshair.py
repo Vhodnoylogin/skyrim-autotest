@@ -23,14 +23,29 @@ MAX_PITCH_PULSE = math.radians(12)
 MAX_PITCH_EXCURSION = math.radians(30)
 
 
-def _engine_camera(value):
+def _engine_camera(value, *, third=False):
+    pov, state = ('third', 9) if third else ('first', 0)
     orbit = value.get('orbit') if isinstance(value, dict) else None
     if (not isinstance(orbit, dict) or orbit.get('on') is not False or orbit.get('applied') is not False
-            or value.get('pov') != 'first' or type(value.get('stateId')) is not int
-            or value['stateId'] != 0
+            or value.get('pov') != pov or type(value.get('stateId')) is not int
+            or value['stateId'] != state
             or value.get('freeCamBackend') != 'engine' or value.get('freeCam') is not False
             or value.get('freeCamOwned') is not False):
-        raise ValueError('Ordinary first-person camera is unavailable for SE menu exit')
+        raise ValueError(f'Ordinary {pov}-person camera is unavailable for SE menu exit')
+
+
+def _passive_view(camera, player):
+    """Use telemetry for stability only. It cannot authorize look input."""
+    point = [camera.get('cam' + axis) for axis in 'XYZ']
+    angles = [camera.get('camPitch'), camera.get('camYaw')]
+    route = [camera['orbit'].get(k) for k in ('session', 'revision')]
+    if (camera.get('camAngles') != 'worldEuler' or not se_look._vector(point)
+            or not se_look._vector(player) or not isinstance(camera.get('thirdPersonState'), dict)
+            or any(type(v) not in (float, int) or not -math.tau <= v <= math.tau for v in angles)
+            or any(type(v) is not int or v < 0 for v in route)):
+        raise ValueError('Incomplete third-person camera telemetry for passive SE menu exit')
+    return dict(pov='third', stateId=9, position=point, playerPosition=player,
+                pitch=angles[0], yaw=angles[1], orbitIdentity=route)
 
 
 def _yaw(before, after):
@@ -70,14 +85,22 @@ class NativeRelease:
             raise ValueError('SE menu exit requires a pinned camera observer')
         self.image = {'basename': 'devbench.dll', 'sha256': pins['devbenchSha256']}
         self.world = owned_world(self.backend)
-        self.cell = self._cell()
+        self.cell, position = self._cell()
         self.context = None
         self.cleared_view = None
-        _engine_camera(self.backend.call('camera', {'action': 'get'}))
-        self.camera = Observer(self.backend, self.world, self.cell, pins['cameraObserverSha256'])
-        receipt.update(route='native-projected-camera-axis', world=self.world, cellId=self.cell,
-                       cameraAdmission=self.camera.admission,
-                       deadlineMonotonic=self.backend.end, pulses=[])
+        host = self.backend.call('camera', {'action': 'get'})
+        self.initially_clear = receipt['before']['returned'] is None
+        third = (self.initially_clear and 'standardAnchor' not in record
+                 and isinstance(host, dict) and host.get('pov') == 'third')
+        _engine_camera(host, third=third)
+        self.passive = _passive_view(host, position) if third else None
+        if third:
+            receipt.update(route='passive-third-person', initialCamera=self.passive,
+                           devbenchModule=_module(self.backend, self.world['game'], self.image))
+        else:
+            self.camera = Observer(self.backend, self.world, self.cell, pins['cameraObserverSha256'])
+            receipt.update(route='native-projected-camera-axis', cameraAdmission=self.camera.admission)
+        receipt.update(world=self.world, cellId=self.cell, deadlineMonotonic=self.backend.end, pulses=[])
         session.save()
 
     def _game(self, backend=None):
@@ -92,13 +115,20 @@ class NativeRelease:
         form_id = scene['cell'].get('formId')
         if not se_look._id(form_id):
             raise ValueError('Exact gameplay cell unavailable during SE crosshair release')
-        return int(form_id, 16)
+        return int(form_id, 16), scene.get('position')
 
     def _scope(self):
         self._game()
-        if self._cell() != self.cell:
+        cell, position = self._cell()
+        if cell != self.cell:
             raise ValueError('Gameplay cell changed during SE crosshair release')
-        _engine_camera(self.backend.call('camera', {'action': 'get'}))
+        host = self.backend.call('camera', {'action': 'get'})
+        _engine_camera(host, third=self.passive is not None)
+        if self.passive is not None:
+            view = _passive_view(host, position)
+            if view['orbitIdentity'] != self.passive['orbitIdentity'] or not _stable(self.passive, view):
+                raise ValueError('Third-person camera changed during passive SE menu exit')
+            return view
 
     def _view(self, backend=None):
         sample = self.camera.read(self.backend if backend is None else backend)
@@ -154,11 +184,13 @@ class NativeRelease:
         raise TimeoutError('Actual SE shutdown camera rotation did not settle')
 
     def _read_cache(self, view):
-        self._scope()
-        before = self._view()
+        before = self._scope() or self._view()
         entry = self.crosshair(self.backend.call)
-        after = self._view()
-        self._scope()
+        if self.passive is None:
+            after = self._view()
+            self._scope()
+        else:
+            after = self._scope()
         if not _stable(view, before) or not _stable(view, after):
             raise ValueError('Camera moved during the SE crosshair-cache observation')
         self.receipt['samples'].append({'value': entry, 'beforeCamera': before, 'afterCamera': after,
@@ -167,7 +199,15 @@ class NativeRelease:
         return entry['returned'] is None
 
     def _clear_pair(self, view):
-        self.backend.pause(.2)
+        if self.passive is None:
+            self.backend.pause(.2)
+        else:
+            from . import frame_progress
+            sample = frame_progress.observe(self.backend, dict(
+                domain=frame_progress.DOMAIN, observationSeconds=.2, minimumAdvance=1))
+            self.receipt['emptyFrameInterval'] = sample['gameFrames']
+            if not sample['gameFrames']['advanced']:
+                raise ValueError('No advancing frame between empty third-person cache observations')
         if not self._read_cache(view):
             raise ValueError('SKSE crosshair reference rebounded before SE menu exit')
         self.cleared_view = view
@@ -206,9 +246,9 @@ class NativeRelease:
         self.receipt['interactiveReturn'] = dict(before=view, after=after, marker=reference)
         return True
 
-    def run(self, initially_clear):
-        self._scope()
-        view = self._view()
+    def run(self):
+        initially_clear = self.initially_clear
+        view = self._scope() or self._view()
         if not initially_clear and self._return_from_hold(view):
             view = self._view()
             initially_clear = self._read_cache(view)

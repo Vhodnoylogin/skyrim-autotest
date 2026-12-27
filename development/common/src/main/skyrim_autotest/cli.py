@@ -8,7 +8,7 @@ from . import __version__
 from . import component_selection
 from .config import P, ConfigurationError, load, template
 
-PUBLIC_COMMANDS = ("connect", "act", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
+PUBLIC_COMMANDS = ("connect", "act", "polygon", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
                    "status", "recover", "build-driver", "queue", "channel", "dashboard", "asr-bridge",
                    "owner-speech", "owner-text", "attach-interactive", "finish-interactive")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
@@ -21,6 +21,7 @@ _SEMI_TEST_COMMANDS = {
 _DIRECT = {
     'asr-bridge': 'asr_bridge',
     'act': 'agent_action',
+    'polygon': 'polygon',
     'review-plan': 'test_plan',
     'qualify-run': 'qualification_run',
     'verify-motion': 'motion_archive',
@@ -48,11 +49,15 @@ def _guide_parser():
     parser.add_argument('--json', action='store_true', help='Print the offline JSON guide')
     parser.add_argument('--edition', choices=component_selection.EDITIONS, help='Choose an installed edition')
     parser.add_argument('--example', help='Export a named bundled scenario as JSON')
+    parser.add_argument('--profile', help='Inspect a specific enabled MO2 profile')
+    parser.add_argument('--mo2', type=Path, help='Portable MO2 directory for a separate mods folder')
     return parser
 
 
 def _guide(argv, configuration):
     options = _guide_parser().parse_args(argv)
+    if (options.profile is not None or options.mo2 is not None) and (not options.json or options.example is not None):
+        raise ConfigurationError('Use --profile and --mo2 with guide --json, without --example')
     if not options.json:
         if options.edition or options.example is not None:
             raise ConfigurationError('guide --edition and --example require --json')
@@ -68,6 +73,12 @@ def _guide(argv, configuration):
         raise ConfigurationError('Missing installed Skyrim Autotest component: ' + edition)
     if options.example is None:
         result = model_guide.catalogue(edition, components, _commands(components, edition))
+        from . import installation
+        if folder := installation.application():
+            from . import connection
+            result['installation'] = connection.describe(edition, folder, options.mo2, options.profile)
+        elif options.profile is not None or options.mo2 is not None:
+            raise ConfigurationError('Inspect profiles from the installed Autotest mod')
     else:
         result = model_guide.example(edition, options.example)
     print(json.dumps(result, indent=2))
@@ -93,10 +104,8 @@ def main(argv=None):
     parser.add_argument("-h", "--help", action="store_true", help="Show command help")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
-    parser.add_argument("command", nargs="?", metavar="COMMAND", choices=PUBLIC_COMMANDS + MAINTENANCE_COMMANDS + ("polygon",))
+    parser.add_argument("command", nargs="?", metavar="COMMAND", choices=PUBLIC_COMMANDS + MAINTENANCE_COMMANDS)
     args, rest = parser.parse_known_args(argv)
-    if args.command == 'polygon':
-        return component_selection.deferred_assist(help_only=args.help)
     if args.command == 'dashboard':
         if args.config is not None:
             parser.error('Dashboard uses --db')
@@ -120,9 +129,9 @@ def main(argv=None):
         if args.command == 'connect':
             from .connection import main as connect
             return connect(['--help'])
-        if args.command == 'act':
+        if args.command in ('act', 'polygon'):
             from importlib import import_module
-            return import_module('.' + _DIRECT[args.command], __package__).main(['--help'])
+            return import_module('.' + _DIRECT[args.command], __package__).main([*rest, '--help'])
         components = component_selection.selected() or component_selection.OPTIONAL
         parser.epilog = "Local commands: " + ", ".join(_commands(components, 'vr' if 'vr' in components else 'se'))
         parser.print_help()
@@ -136,17 +145,23 @@ def main(argv=None):
         if args.command in _SEMI_TEST_COMMANDS:
             component_selection.require('semi-test')
         if args.command == 'validate-native14':
-            from .legacy_adapters import require
-            return require('native14_cli').main(rest)
+            from .legacy_adapters import tool
+            return tool('native14').validate_cli(rest)
         if args.command in _VR_COMMANDS:
             component_selection.require('vr')
         if args.command in ('verify-motion', 'verify-photo'):
             component_selection.require('se')
         if args.command in _DIRECT:
             from importlib import import_module
-            if args.config is not None and args.command in ('act', 'owner-text', 'attach-interactive'):
+            if args.config is not None and args.command in ('act', 'polygon', 'owner-text', 'attach-interactive'):
                 raise ConfigurationError('The attached run supplies its own exact channel configuration')
-            return import_module('.' + _DIRECT[args.command], __package__).main(rest)
+            try:
+                command = import_module('.' + _DIRECT[args.command], __package__)
+            except ModuleNotFoundError as error:
+                if error.name != __package__ + '.' + _DIRECT[args.command]:
+                    raise
+                raise ConfigurationError(f'{args.command} requires the full portable developer kit') from error
+            return command.main(rest)
         if args.command == 'owner-speech':
             from .owner_speech import main as owner_speech
             return owner_speech(rest, channel_config=args.config)
@@ -253,6 +268,9 @@ def main(argv=None):
                 raise ConfigurationError('config-check --qualification requires --scenario PATH')
             result = {"schemaVersion": 1, "configurationValid": True,
                       "runtime": str(P.runtime), "windows": os.name == "nt"}
+            from .editions import input_route
+            if input_route(value)[0] == 'file':
+                result['vrFileDriver'] = runner.file_driver_status(P.runtime)
             from .launch_vfs import configured_plan
             from .bridge_vfs import LEGACY_MAX_PATHS
             vfs_plan = configured_plan(value)
@@ -264,7 +282,7 @@ def main(argv=None):
                 scenario_bytes = options.scenario.read_bytes()
                 scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
                 from .scenarios import validate
-                from .editions import input_route, validate_initial_world, validate_scenario
+                from .editions import validate_initial_world, validate_scenario
                 from .restart_budget import plan
                 from .test_extension import describe_plan, prepare as prepare_extensions
                 validate(scenario, value)

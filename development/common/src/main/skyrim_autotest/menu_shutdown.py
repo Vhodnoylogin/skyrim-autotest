@@ -45,7 +45,7 @@ def release_crosshair(call, mutate, record, session, remaining):
     if 'se_look' in session.state['configuration']:
         from .menu_crosshair import NativeRelease
         native = NativeRelease(session, record, receipt, crosshair, mutate)
-        native.run(before['returned'] is None)
+        native.run()
         receipt.update(released=True, basis='two fresh empty typed SKSE cache observations in the owned camera context')
         session.save()
         session.log('menu-exit-crosshair-released', receipt=copy.deepcopy(receipt))
@@ -175,8 +175,10 @@ def request_and_wait(session, seconds=45):
             return answer
 
         try:
-            from . import se_standard_shutdown
-            standard = se_standard_shutdown.selected(session.state)
+            standard = False
+            if edition == 'se':
+                from . import se_standard_shutdown
+                standard = se_standard_shutdown.selected(session.state)
             if standard:
                 anchor = se_standard_shutdown.require_prepared(session.state)
                 record['standardAnchor'] = anchor['preparationId']

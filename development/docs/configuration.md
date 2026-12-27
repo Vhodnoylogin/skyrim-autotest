@@ -1,5 +1,15 @@
 # Configuration contract (schemaVersion 1)
 
+## Check the host before a managed run
+
+Use one dedicated MO2 profile per project on an existing test instance. A managed run places itself in the shared FIFO. At the head it waits for an open game, loader or MO2 to exit. Close your own sessions normally. No other agent's manager is closed. The explicit idle restart and reuse modes still require an exact configured manager.
+
+For virtual VR, check `vrFileDriver.ready` in `config-check` output. A valid scenario can be checked offline before a driver is built. A managed file-driver run requires the adapter before joining the queue. If it is missing, run `Autotest.cmd --config <path> build-driver` using the same external runtime. The pinned upstream archive is a separate cache. Normal runs can fill it. Offline qualification needs that cache prepared too.
+
+Actor reads that identify a live reference, actor mutations, and VR hand checks that request a runtime handle require `world_observer`. Pin `SKSE/Plugins/SkyrimWorldObserver.dll` in `vfs_pins`, stage the DLL, or declare an inspect dependency with its own schema and module pins. A base-record query alone does not need a live actor.
+
+The stock DevBench 1.43.0 binary does not export `se_look_input`. Its UI mouse pointer cannot release a gameplay crosshair. Request `se_look` only with a verified relative-input build and matching observers, including when the main-menu exit is the only consumer.
+
 ## Product-owned polling declarations
 
 Only the operator's frozen configuration can authorize repeated global Papyrus
@@ -261,7 +271,7 @@ file whose content is read immediately before an authenticated request.
 | openvr_paths | Actual openvrpaths.vrpath file, used to discover runtime/config/logs |
 | skse_logs | External SKSE log directory |
 | fixture_dir | Optional external authorized save-pair directory; if absent/null use selected source profile's saves |
-| required_mods | Nonempty exact MO2 directory names; default DevBench, VRIK Player Avatar and HIGGS - Enhanced VR Interaction |
+| required_mods | Nonempty exact MO2 directory names. Both templates default to DevBench. Add the actual VRIK and HIGGS provider folders for the VR hand probe or a full physical qualification. |
 | extra_files | Explicit paths to regular files that may change; existence/content snapshotted before launch |
 | collected_files | Optional explicit subset of extra_files to capture before restoration; each file is required, at most64MiB, and hash-pinned in evidence; defaults to empty |
 | staged_plugins | External source files staged into MO2 overwrite before launch, with source/destination/sha256 |
@@ -480,14 +490,21 @@ The executor uses the configured shutdown route after it releases owned input.
 For SE the explicit `window-close-v1` policy uses the exact owned game window.
 With `se_shutdown: "main-menu-v1"` and pinned `se_look`, stage
 `AutotestSECameraObserver.dll` under `SKSE/Plugins/` and pin its SHA-256 in
-`se_look.cameraObserverSha256`. This route requires ordinary first-person
-play. SE uses bounded relative mouse input while the SKSE crosshair cache
-retains a reference. A steep view starts by moving toward level, and a level
+`se_look.cameraObserverSha256`. Releasing an occupied reference through
+relative mouse input requires ordinary first-person play. A steep view starts by moving toward level, and a level
 view can turn horizontally. Both axes share the six-input limit and the
 release deadline. The read-only camera observer measures both axes from the
 native projection, independently of the selected reference.
 Returning to the menu requires two fresh empty cache reads and a final
 recheck in the same world. An already empty cache needs no mouse input.
+In ordinary third-person play (`stateId=9`), an empty typed cache can be
+confirmed passively. The runner checks a stable player and camera, inactive
+free camera and orbit, an advancing game frame between empty samples, and
+a fresh empty result before requesting the menu. A new reference or a
+change of world, cell or camera cancels that path. This route cannot send
+look input, force first person, revert transformations or replace the
+standard first-person qualification anchor. A successful cleanup preserves
+the original scenario outcome.
 If the bounded motion ends with an occupied cache naming the exact owned
 combat fixture, the runner can sample the native engine pick on both sides
 of a fresh typed cache read. It records stable agreement, a stable empty or

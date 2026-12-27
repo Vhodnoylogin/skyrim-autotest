@@ -50,9 +50,8 @@ def catalogue(edition, components, commands):
     write_operations = sorted(name for name in ACTIONS if edition == 'vr' or name != 'controller.perform')
     platform = {'readOperations': sorted(READS), 'writeOperations': write_operations}
     if edition == 'vr':
-        from .legacy_adapters import optional
-        slots = optional('body_scene')
-        platform['controllerActions'] = sorted(ACTIONS['controller.perform'] | (slots.ACTIONS if slots else set()))
+        from .legacy_adapters import features
+        platform['controllerActions'] = sorted(set(ACTIONS['controller.perform']).union(*features('CONTROLLER_ACTIONS')))
     else:
         from .se_gameplay import ACTIONS as gameplay_actions
         platform['seGameplayActions'] = sorted(gameplay_actions)
@@ -64,15 +63,20 @@ def catalogue(edition, components, commands):
         'installedComponents': ['common', *components],
         'commands': commands,
         'modes': list(component_selection.MODES),
-        'deferredModes': ['assist'],
+        'deferredModes': [],
+        'assist': {'command': 'polygon', 'binding': ['provider', 'conversation', 'agent'],
+                   'input': ['text', 'wav', 'push-to-talk'], 'defaultActions': ['inspect-scene'],
+                   'speech': 'optional local Speech Broker v1', 'liveAudio': 'explicit device IDs only',
+                   'guide': 'player-dialogue.md'},
         'agentSetup': {'manifest': 'dependencies.json',
                        'dashboard': {'scope': 'single external installation for SE, VR and all profiles',
+                                     'installer': r'queue\Install.cmd --quiet',
                                      'database': str(DEFAULT_DB.resolve()), 'singleton': True,
                                      'launcher': r'%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd',
                                      'verify': 'Dashboard.cmd list --json', 'viewer': 'Dashboard.cmd watch',
                                      'viewerRequired': False,
                                      'run': 'Use --requester NAME. Never request a second ticket or pass --db.'},
-                       'speechRecipe': 'assisted-voice-asr',
+                       'speechRecipe': 'player-dialogue.md',
                        'speechRequired': False, 'speechSetup': 'only upon explicit request'},
         'platform': platform,
         'examples': [{'file': name, 'kind': scenario.get('kind', 'steps'),

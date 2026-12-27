@@ -1,4 +1,9 @@
-"""Bounded, stable reads of files from an owned capture directory."""
+"""Protect existing game screenshots and verify captured files in the owned output directory."""
+from contextlib import ExitStack
+import ctypes
+from ctypes import wintypes
+import hashlib
+import re
 import os
 import struct
 import zlib
@@ -8,6 +13,82 @@ from .devbench_startup import _metadata, _regular
 
 
 MAX_BYTES = 32 * 1024 * 1024
+_IMAGE_TYPES = {'.png', '.bmp', '.jpg', '.jpeg', '.dds'}
+
+
+def uses_native(args):
+    return args.get('kind') == 'native' or (args.get('kind', 'auto') == 'auto' and args.get('allowNative') is True)
+
+
+def prepare_screenshots(session, profile, set_ini):
+    """Use a fresh counter in the disposable MO2 profile, never in the player's files."""
+    scenario = session.state['scenario']
+    if not any(step.get('tool') == 'capture' and uses_native(step.get('args', {}))
+               for section in ('steps', 'postSteps') for step in scenario.get(section, ())):
+        return
+    for ini in profile.glob('*.ini'):
+        if ini.name.lower() not in ('skyrim.ini', 'skyrimprefs.ini', 'skyrimvr.ini', 'skyrimcustom.ini', 'initweaks.ini'):
+            continue
+        text = ini.read_text(encoding='utf-8-sig')
+        for prefix in re.findall(r'(?im)^\s*sScreenShotBaseName\s*=(.*)$', text):
+            if prefix.strip().casefold() != 'screenshot':
+                raise ValueError('Native capture requires the default local screenshot basename')
+    prefs = profile / 'SkyrimPrefs.ini'
+    text = prefs.read_text(encoding='utf-8-sig') if prefs.exists() else ''
+    index = 100000 + int(hashlib.sha256(session.state['id'].encode()).hexdigest()[:6], 16)
+    prefs.write_text(set_ini(text, 'Display', 'iScreenShotIndex', str(index)), encoding='utf-8')
+    session.state['nativeScreenshotIndex'] = index
+    session.log('native-capture-profile', index=index, scope='owned profile only')
+
+
+def protect_sources(root):
+    """Deny writes and deletes even if Skyrim ignores its copied screenshot index."""
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    count = 0
+    with ExitStack() as locks:
+        for folder in (root, root / 'Screenshots'):
+            if not folder.exists():
+                continue
+            _directory(folder)
+            for path in folder.iterdir():
+                if path.suffix.casefold() not in _IMAGE_TYPES:
+                    continue
+                if not _regular(path.lstat()):
+                    raise ValueError('Unsafe native capture source')
+                # OPEN_EXISTING, GENERIC_READ, FILE_SHARE_READ, FILE_FLAG_OPEN_REPARSE_POINT.
+                handle = create(str(path), 0x80000000, 1, None, 3, 0x00200000, None)
+                if handle == wintypes.HANDLE(-1).value:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                locks.callback(kernel.CloseHandle, handle)
+                count += 1
+        return locks.pop_all(), count
+
+
+def validate_native(args, configuration):
+    output = args.get('outDir')
+    game = (configuration or {}).get('game')
+    if 'outDir' in args and (not isinstance(output, str) or not Path(output).is_absolute()
+                             or game and Path(output).resolve().is_relative_to(Path(game).resolve())):
+        raise ValueError('Native capture needs an external absolute outDir')
+    if args.get('cleanup', True) is not True:
+        raise ValueError('Set cleanup:true to remove the disposable game screenshot after external capture')
+
+
+def guard_native(session, args):
+    if 'nativeScreenshotIndex' not in session.state:
+        raise ValueError('Native capture must be declared before the disposable profile is prepared')
+    root = Path(session.state['configuration']['game']).resolve(strict=True)
+    args = {'cleanup': True, 'outDir': str(session.dir.resolve() / 'native-captures'), **args}
+    validate_native(args, session.state['configuration'])
+    if getattr(session, '_screenshot_locks', None) is None:
+        session._screenshot_locks, count = protect_sources(root)
+        session.log('native-capture-guard', protectedFiles=count, until='owned game exit')
+    return args
 
 
 def _owned_path(path, root):

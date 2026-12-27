@@ -23,10 +23,11 @@ _CREATION_FIELDS = ("tag", "base", "creationId", "creationWitness", "game", "run
 
 
 def validate_roster_config(settings, policy):
-    """An exact generic pair, never an implicit relaxation of a morph roster."""
+    """An exact generic pair with no competing test plugin policy."""
+    from .legacy_adapters import native_policy
     value = settings.get("npcPersistenceRoster")
     if (settings.get("npcPersistence") is not True or
-            any(key in settings for key in ("morphSession", "matrixLifecycle")) or
+            native_policy(settings) is not None or
             type(policy) is not dict or type(value) is not dict or
             set(value) != {"mode", "fixtures"} or value.get("mode") != "generic-two-actor-v1" or
             type(value.get("fixtures")) is not dict or len(value["fixtures"]) != 2):
@@ -97,14 +98,9 @@ def _require_roster(session, tags):
                 any(not isinstance(tag, str) for tag in tags) or set(tags) != set(roster["fixtures"])):
             raise BindingError("Generic persistence request differs from its exact frozen roster")
         return 2
-    lifecycle = settings.get("matrixLifecycle")
-    count = 6
-    if lifecycle is not None:
-        if (session.state.get("configuration", {}).get("game_edition") != "se" or
-                type(lifecycle) is not dict or type(lifecycle.get("maximumFixtures")) is not int or
-                lifecycle["maximumFixtures"] != 2):
-            raise BindingError("Two-actor persistence requires the explicit SE matrixLifecycle policy")
-        count = 2
+    from .legacy_adapters import native_policy
+    plugin = native_policy(settings)
+    count = plugin.roster_size(settings, session.state.get("configuration", {}).get("game_edition")) if plugin else 6
     if (not isinstance(tags, (list, dict)) or len(tags) != count or
             any(not isinstance(tag, str) for tag in tags) or len(set(tags)) != count):
         raise BindingError("NPC persistence roster differs from its frozen actor-count policy")

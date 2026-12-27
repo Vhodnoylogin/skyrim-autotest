@@ -75,6 +75,19 @@ class Paths:
 
 PATH_KEYS = {"runtime", "mo2", "mo2_exe", "mo2_ini", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs", "fixture_dir", "steam_exe", "root_builder_data"}
 REQUIRED = {"runtime", "mo2", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs"}
+CONFIG_KEYS = PATH_KEYS | {
+    'allow_background_physical_vr', 'allow_owned_save_load', 'allow_steam_client_restart',
+    'boundary_collection', 'bridge_port', 'collected_files', 'controller_start_positions_metres',
+    'copied_profile_mods', 'crash_capture', 'devbench_runtime_files', 'engine_hit_witness', 'extra_files',
+    'fixture_actor_allowlist', 'fixture_actor_base_allowlist', 'game_edition', 'inspect_dependencies',
+    'interactive_session', 'inventory_movie', 'native_runtime_fixtures', 'native_session',
+    'owned_fixture_confirmation', 'photography', 'physical_grip_geometry', 'plugin_order_pins',
+    'required_mods', 'reuse_test_profile', 'root_builder', 'root_builder_passive', 'schemaVersion',
+    'se_fixture_anchor', 'se_fixture_transition', 'se_look', 'se_motion', 'se_new_game_ui', 'se_shutdown',
+    'staged_plugins', 'subject_reads', 'subject_state_bindings', 'test_extensions', 'vfs_pins',
+    'vr_grip_fixture_transition', 'vr_hardware', 'vr_hardware_pickup', 'vr_process_custody',
+    'vr_save_mapping', 'vr_shutdown', 'vr_virtual_calibration',
+}
 P = Paths()
 
 _POLICY_ERRORS = (ValueError, TypeError, KeyError)
@@ -97,7 +110,7 @@ def configure(value, base=None, *, discover_installed=False):
         selected = target(value)
         required_components = [selected['edition']]
         hold = value.get('interactive_session')
-        if isinstance(hold, dict) and ('agentInput' in hold or 'ownerScene' in hold):
+        if isinstance(hold, dict) and 'ownerScene' in hold:
             required_components.append('semi-test')
         require_component(*required_components)
     except (ValueError, TypeError) as error:
@@ -106,7 +119,7 @@ def configure(value, base=None, *, discover_installed=False):
     missing = sorted(k for k in required if not value.get(k))
     if missing:
         raise ConfigurationError("Missing configuration fields: " + ", ".join(missing))
-    unknown = set(value) - PATH_KEYS - {"schemaVersion", "game_edition", "bridge_port", "required_mods", "extra_files", "collected_files", "staged_plugins", "vfs_pins", "plugin_order_pins", "devbench_runtime_files", "controller_start_positions_metres", "allow_background_physical_vr", "reuse_test_profile", "allow_owned_save_load", "physical_grip_geometry", "native_runtime_fixtures", "subject_state_bindings", "allow_steam_client_restart", "boundary_collection", "fixture_actor_allowlist", "fixture_actor_base_allowlist", "photography", "native14_live", "root_builder", "root_builder_passive", "se_new_game_ui", "se_shutdown", "vr_shutdown", "vr_grip_fixture_transition", "se_fixture_anchor", "se_fixture_transition", "crash_capture", "interactive_session", "native_session", "copied_profile_mods", "owned_fixture_confirmation", "test_extensions", "subject_reads", "engine_hit_witness", "inspect_dependencies", "vr_process_custody", "vr_save_mapping", "se_motion", "se_look", "inventory_movie", "vr_hardware", "vr_hardware_pickup", "vr_virtual_calibration"}
+    unknown = set(value) - CONFIG_KEYS - set(legacy_adapters.features('CONFIG'))
     if unknown:
         raise ConfigurationError("Unknown configuration fields: " + ", ".join(sorted(unknown)))
     plugins = validate_staged_rows(value.get('staged_plugins', []))
@@ -254,11 +267,11 @@ def configure(value, base=None, *, discover_installed=False):
         result['root_builder_passive'] = _validated(passive_configuration, result['root_builder_passive'], label='Invalid passive Root Builder policy: ', errors=_POLICY_ERRORS)
         if selected['edition'] != 'se' or result.get('root_builder') or result.get('root_builder_data') or result.get('reuse_test_profile'):
             raise ConfigurationError('Passive Root Builder requires separate cold-owned SE mode without root deployment')
-    if 'native14_live' in result:
-        if selected['edition'] != 'vr':
-            raise ConfigurationError('Native14 observations require the VR target')
-        configuration = legacy_adapters.require('native14_live').configuration
-        result['native14_live'] = _validated(configuration, result['native14_live'], label='Invalid native14 observation policy: ', errors=_POLICY_ERRORS)
+    for plugin in legacy_adapters.plugins():
+        key = getattr(plugin, 'CONFIG', None)
+        if key and key in result:
+            result[key] = _validated(plugin.policy, result[key], selected['edition'],
+                                     label=f'Invalid {key} policy: ', errors=_POLICY_ERRORS)
     if selected['edition'] == 'se' and (result.get('root_builder_data') or result.get('reuse_test_profile')):
         raise ConfigurationError('SE Root Builder and borrowed/reusable MO2 profiles need separate qualification; keep them disabled')
     if selected['edition'] == 'se' and any(result.get(k) for k in (
@@ -341,7 +354,7 @@ def configure(value, base=None, *, discover_installed=False):
     port = result.setdefault("bridge_port", 8930)
     if type(port) is not int or not 1 <= port <= 65535:
         raise ConfigurationError("bridge_port must be an integer in [1, 65535]")
-    mods = result.setdefault("required_mods", ["DevBench"] if selected['edition'] == 'se' else ["DevBench", "VRIK Player Avatar", "HIGGS - Enhanced VR Interaction"])
+    mods = result.setdefault("required_mods", ["DevBench"])
     if not isinstance(mods, list) or not mods or any(not isinstance(m, str) or not m or m in (".", "..") or "/" in m or "\\" in m for m in mods):
         raise ConfigurationError("required_mods must contain safe mod directory names")
     for key in ("extra_files", "devbench_runtime_files", "collected_files"):
@@ -354,7 +367,7 @@ def configure(value, base=None, *, discover_installed=False):
     if len(result['collected_files']) != len({p.casefold() for p in result['collected_files']}):
         raise ConfigurationError('Duplicate collected_files')
     if result.get('subject_state_bindings', {}) != {}:
-        legacy_adapters.require('subject_state').configure(result, base)
+        legacy_adapters.require('configure_subject')(result, base)
     else:
         result['subject_state_bindings'] = {}
     normalized = []
@@ -418,7 +431,7 @@ def load(path):
 def template(edition='vr'):
     from .editions import target
     selected = target({'game_edition': edition})
-    result = {"schemaVersion": 1, "game_edition": edition, "runtime": str(default_runtime() / edition), "mo2": "REPLACE/MO2", "game": "REPLACE/" + selected['bridgeGame'], "mods": "REPLACE/MO2/mods", "profiles": "REPLACE/MO2/profiles", "overwrite": "REPLACE/MO2/overwrite", "bridge_token": "REPLACE/MO2/plugins/mo2aibridge/mo2aibridge-token.txt", "bridge_port": 8930, "skse_logs": "REPLACE/Documents/My Games/" + ('Skyrim VR' if edition == 'vr' else 'Skyrim Special Edition') + "/SKSE", "fixture_dir": "REPLACE/authorized-fixture", "required_mods": ["DevBench"] + (["VRIK Player Avatar", "HIGGS - Enhanced VR Interaction"] if edition == 'vr' else []), "extra_files": [], "staged_plugins": [], "devbench_runtime_files": []}
+    result = {"schemaVersion": 1, "game_edition": edition, "runtime": str(default_runtime() / edition), "mo2": "REPLACE/MO2", "game": "REPLACE/" + selected['bridgeGame'], "mods": "REPLACE/MO2/mods", "profiles": "REPLACE/MO2/profiles", "overwrite": "REPLACE/MO2/overwrite", "bridge_token": "REPLACE/MO2/plugins/mo2aibridge/mo2aibridge-token.txt", "bridge_port": 8930, "skse_logs": "REPLACE/Documents/My Games/" + ('Skyrim VR' if edition == 'vr' else 'Skyrim Special Edition') + "/SKSE", "fixture_dir": "REPLACE/authorized-fixture", "required_mods": ["DevBench"], "extra_files": [], "staged_plugins": [], "devbench_runtime_files": []}
     if edition == 'vr':
         result['openvr_paths'] = str(Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "openvr/openvrpaths.vrpath")
     else:

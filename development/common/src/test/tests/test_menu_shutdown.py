@@ -563,6 +563,81 @@ class MenuCrosshairShutdownTests(unittest.TestCase):
         self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
         self.assertIn('remains after observed SE fixture relocation', self.record()['error']['message'])
 
+    def third_person(self, *, advance=True, change=None):
+        self.session = MenuExitSession(occupied=False)
+        self.session.empty_reply = dict(EMPTY, returnedType='none')
+        self.native_admission(simulate_scope=False)
+        original = self.session.tool
+        request = self.session.request
+        start = self.session.clock
+
+        def telemetry(name, args, **kw):
+            value = original(name, args, **kw)
+            if name == 'camera':
+                value.update(pov='third', stateId=9, thirdPersonState={'currentZoomOffset': -.2})
+                value['orbit'].update(session=2, revision=1)
+                if change and self.session.clock > start:
+                    change(value)
+            return value
+
+        def tick(port, route, **kw):
+            value = request(port, route, **kw)
+            if advance and route == 'api/health':
+                value['frame'] += round((self.session.clock - start) * 60)
+            return value
+
+        self.session.tool = telemetry
+        self.session.request = tick
+
+    def test_passive_third_person_empty_needs_frame_pair_and_final_typed_guard(self):
+        self.third_person()
+        self.assertTrue(menu_shutdown.request_and_wait(self.session))
+        receipt = self.record()['crosshairRelease']
+        self.assertEqual(receipt['route'], 'passive-third-person')
+        self.assertTrue(receipt['emptyFrameInterval']['advanced'])
+        self.assertEqual(len(receipt['samples']), 3)
+        self.assertEqual(self.session.pulses, [])
+        self.assertEqual(self.session.projection_reads, 0)
+        self.assertEqual(self.papyrus_calls(), ['GetCurrentCrosshairRef'] * 4 + ['QuitToMainMenu'])
+
+    def test_passive_third_person_refuses_stalled_frame(self):
+        self.third_person(advance=False)
+        self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        self.assertIn('No advancing frame', self.record()['error']['message'])
+        self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
+
+    def test_passive_third_person_refuses_reference_rebound_at_final_guard(self):
+        self.third_person()
+        with patch.object(self.session, 'crosshair', side_effect=[EMPTY, EMPTY, EMPTY, OCCUPIED]):
+            self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        self.assertNotIn('mainMenuReturn', self.record())
+        self.assertEqual(self.papyrus_calls(), ['GetCurrentCrosshairRef'] * 4)
+
+    def test_passive_third_person_refuses_world_change_at_menu_cursor(self):
+        self.third_person()
+        self.session.load_at_menu_cursor = True
+        self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        self.assertTrue(self.session.state['initialWorldTransition']['worldInvalidated'])
+        self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
+
+    def test_passive_third_person_cannot_become_an_input_or_camera_fallback(self):
+        self.third_person()
+        self.session.occupied = True
+        self.assertFalse(menu_shutdown.request_and_wait(self.session))
+        self.assertEqual(self.session.pulses, [])
+        self.assertEqual(self.papyrus_calls(), ['GetCurrentCrosshairRef'])
+
+    def test_passive_third_person_rejects_view_changes(self):
+        for change in [lambda x: x.update(freeCam=True), lambda x: x.update(stateId=0),
+                       lambda x: x.update(camX=x['camX'] + 10), lambda x: x.update(camPitch=math.nan),
+                       lambda x: x.update(camAngles='unknown'), lambda x: x.pop('thirdPersonState'),
+                       lambda x: x['orbit'].update(revision=2), lambda x: x['orbit'].update(on=True)]:
+            with self.subTest(change=change):
+                self.third_person(change=change)
+                self.assertFalse(menu_shutdown.request_and_wait(self.session))
+                self.assertNotIn('QuitToMainMenu', self.papyrus_calls())
+                self.assertEqual(self.session.pulses, [])
+
     def test_native_route_requires_its_own_camera_observer_pin(self):
         self.native_admission()
         del self.session.state['configuration']['se_look']['cameraObserverSha256']

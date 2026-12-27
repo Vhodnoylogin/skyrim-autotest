@@ -172,12 +172,27 @@ class VRController(PlatformClient):
         if first:
             value['item'] = self.item(first)
             raw = self.call('inspect', {'kind': 'refs', 'formId': first})
-            count = actor_domain.reference_row(raw, first).get('quantityItems')
-            if type(count) is not int or count < 1:
+            row = actor_domain.reference_row(raw, first)
+            count = row.get('quantityItems')
+            if count is None and req.get('requireQuantity') is False:
+                value.update(quantityStatus='unavailable', quantityBasis='inspect refs did not report quantityItems')
+            elif type(count) is not int or count < 1:
                 raise ValueError('Actual held-reference quantity unavailable')
-            value['quantity'] = {'items': count}
-            value['quantityBasis'] = 'native reference count after held sampling; sequential non-atomic read'
+            else:
+                value['quantity'] = {'items': count}
+                value['quantityBasis'] = 'native reference count after held sampling; sequential non-atomic read'
             value['quantityProviderObservation'] = raw
+            if req.get('requireHandle') or req.get('requireQuantity') is False:
+                base = row.get('base')
+                if (not isinstance(base, dict)
+                        or actor_domain.form(base.get('formId')) != actor_domain.form(value['item'].get('runtimeId'))):
+                    raise ValueError('Held reference base differs from the native item observation')
+                if req.get('requireHandle'):
+                    value['reference']['incarnation'] = self.reference_incarnation(first)
+                last = self.pap('HiggsVR', 'GetGrabbedObject', [req['hand'] == 'left'])
+                if not isinstance(last, dict) or last.get('formId') != first:
+                    raise ValueError('HIGGS held reference changed during identity readback')
+                value['identityBasis'] = 'HIGGS reads bracket native item and reference data; intervals unobserved'
         if 'referenceTag' in req: value['matchesRequestedReference'] = first == self.tagged(req)
         if 'item' in req:
             wanted=self.resolve(req['item'])
@@ -185,7 +200,50 @@ class VRController(PlatformClient):
         if 'probeObject' in self.s.state: self.guard_world()
         return {'hand': value}
 
-    def recover_input_gate(self, menus):
+    @staticmethod
+    def _only_rollover(menus):
+        from .vr_grip_continuation import ROLLOVER
+        from .readiness_state import OFFICIAL_MENU_CONTRACT
+        if menus_block_gameplay(menus, allowed=ROLLOVER, required=True):
+            return False
+        if set(menus['openMenus']) != {'HUD Menu', ROLLOVER}:
+            return False
+        if menus.get('menuObservationContract') == OFFICIAL_MENU_CONTRACT:
+            # This adapter supplies the blocker name but no individual flags.
+            return 'menuStates' not in menus
+        row = next(item for item in menus['menuStates'] if item['name'] == ROLLOVER)
+        return (all(row.get(key) is False for key in ('pausesGame', 'modal', 'freezeFramePause', 'usesMenuContext'))
+                and all(type(row.get(key)) is bool for key in ('alwaysOpen', 'usesCursor')))
+
+    def _held_rollover(self, menus, scene, hand):
+        """Allow movement of an occupied hand only, never dismiss a prompt or start a grab."""
+        if not self._only_rollover(menus):
+            return False
+        self.guard_world()
+        before = self.pap('HiggsVR', 'GetGrabbedObject', [hand == 'left'])
+        if not isinstance(before, dict) or not before.get('formId'):
+            return False
+        ref = actor_domain.form(before['formId'])
+        current = self.call('menu', {'action': 'list', 'includeFlags': True})
+        if not self._only_rollover(current):
+            return False
+        later = self.call('inspect', {'kind': 'scene'})
+        if (not world_loaded(later, scene['cell']['editorId']) or not scene['cell'].get('formId')
+                or scene['cell']['formId'] != later['cell'].get('formId')):
+            return False
+        days = (scene.get('daysPassed'), later.get('daysPassed'))
+        if not all(type(day) in (float, int) and math.isfinite(day) for day in days) or days[1] <= days[0]:
+            return False
+        after = self.pap('HiggsVR', 'GetGrabbedObject', [hand == 'left'])
+        if not isinstance(after, dict) or after.get('formId') != before['formId']:
+            return False
+        self.guard_world()
+        self.s.log('platform-held-rollover', hand=hand, reference=ref, cell=scene['cell']['formId'],
+                   daysPassed=days, flagsAvailable='menuStates' in current,
+                   basis='same sampled HIGGS hand and reference in advancing gameplay, HUD and rollover only')
+        return True
+
+    def recover_input_gate(self, menus, *, moving_hand=None):
         if not menus_block_gameplay(menus): return
         from .bootstrap import wait_gameplay_ready
         from .owned_saves import BoundSession
@@ -193,6 +251,8 @@ class VRController(PlatformClient):
         cell = scene.get('cell', {}).get('editorId')
         if not world_loaded(scene):
             raise AssertionError('Physical action requires the already loaded subject world')
+        if moving_hand in ('left', 'right') and self._held_rollover(menus, scene, moving_hand):
+            return
         self.s.log('platform-input-readiness-recovery', menus=menus, scene=scene,
                    subjectActionReplayed=False)
         wait_gameplay_ready(BoundSession(self), cell, False, deadline=self.end)
@@ -219,7 +279,7 @@ class VRController(PlatformClient):
         ensure_owned_focus(self.s, {}, 'platform-controller-owned-focus', deadline=self.end)
         if action != 'release_reference':
             menus = self.call('menu', {'action':'list','includeFlags':True})
-            self.recover_input_gate(menus)
+            self.recover_input_gate(menus, moving_hand=req['hand'] if action == 'pose_and_grip' else None)
         frame = self.frame()
         hand = req['hand']
         other = 'right' if hand == 'left' else 'left'
@@ -379,7 +439,7 @@ class VRController(PlatformClient):
             self.publish(frame, req.get('settleSeconds', 1.2))
             self.pap('HiggsVR', 'GrabObject', [{'form': ref}, req['hand'] == 'left'])
             self.pause(req.get('settleSeconds', 1.2))
-            return self.held({'hand': req['hand'], 'referenceTag': req['referenceTag']})
+            return self.held(req)
         raise ValueError('Unsupported hand fixture')
 
 

@@ -12,6 +12,7 @@ import sqlite3
 import threading
 import time
 
+from .storage import atomic_write
 from .command_bus import BusError, CommandBus, OPERATIONS, _json, dispatch, external_path, load_config, read_token, strict_json
 
 
@@ -236,14 +237,11 @@ def serve(config_path, ready_file=None):
                 raise BusError("Ready receipt must be separate from configuration, token and database")
             path.parent.mkdir(parents=True, exist_ok=True)
             receipt = {"schemaVersion": 1, "host": config["host"], "port": server.server_port,
-                       "pid": __import__("os").getpid(), "receiving": True}
+                       "pid": os.getpid(), "receiving": True}
             # Receipt means the listening socket exists, not that an AI host is awake.
             # Fresh launch receipts are exclusive. Never replace an existing owner file.
             try:
-                with path.open("x", encoding="utf-8") as stream:
-                    stream.write(json.dumps(receipt) + "\n")
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                atomic_write(path, json.dumps(receipt) + "\n")
             except FileExistsError as exc:
                 raise BusError("Ready receipt already exists; choose a fresh launch receipt path") from exc
         server.serve_forever(poll_interval=0.2)

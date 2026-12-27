@@ -209,6 +209,11 @@ def _recorded_input(row):
                for item in (content, pinned))
 
 
+def _output_digest(session, channel, event, text, command):
+    content = {'sessionId': session, 'channel': channel, 'sourceEventId': event, 'text': text, 'commandId': command}
+    return hashlib.sha256(_json(content, 65536).encode('utf-8')).hexdigest()
+
+
 def _action_reply_receipt(row, result=None):
     value = result if result is not None else json.loads(row['result']) if row['result'] else None
     if (type(value) is dict and set(value) == {'outboxId', 'commandId', 'binding', 'receiptRef'}
@@ -361,13 +366,16 @@ class _Delivery:
                 raise _conflict("Record delivery before completion; reconcile uncertain delivery explicitly")
             result = json.loads(value)
             if self.outbound:
-                if row['source_event_id'].startswith('action-reply.') and _action_reply_receipt(row, result) is None:
+                if row['source_event_id'].startswith(('action-reply.', 'dialogue-reply.')) and _action_reply_receipt(row, result) is None:
                     raise BusError('Linked reply completion needs the exact output provider receipt and original binding')
             elif observed_channel is not None:
                 self.bus._routed_source(con, row, observed_channel)
                 con.execute('UPDATE interactive_links SET observed=1 WHERE action_id=?', (key,))
-            con.execute(f"UPDATE {self.table} SET state='completed',result=? WHERE id=?", (value, key))
-            return self._record(con, session, key, owner, "completed", result=result)
+            return self.finish(con, session, key, owner, result)
+
+    def finish(self, con, session, key, owner, result):
+        con.execute(f"UPDATE {self.table} SET state='completed',result=? WHERE id=?", (_json(result), key))
+        return self._record(con, session, key, owner, "completed", result=result)
 
     def reconcile(self, session, key, disposition, note, *, binding=None, result=None, claim=None, consumer=None):
         _text(note, "note", 4096)
@@ -796,6 +804,43 @@ class CommandBus:
             return self._enqueue_outbox(con, sessionId, channel, 'action-reply.' + link['action_id'], text, commandId,
                                         linked=True)
 
+    def reply_turn(self, session, command, claim, binding, expected_channel, text, *, dialogue_only=False):
+        """Commit all requested media with the input. A clarification has no action or game evidence."""
+        with self._transaction() as con:
+            source = self._inbound.claimed(con, session, command, claim, binding)
+            route = con.execute('SELECT * FROM interactive_routes WHERE input_session=?', (session,)).fetchone()
+            if (self._identity(con) != expected_channel or not route or route['expires'] <= self.clock()
+                    or source['state'] not in ('delivered', 'completed') or not _recorded_input(source)
+                    or source['source_id'] != {'text': route['text_source'], 'asr.final': route['voice_source']}.get(source['kind'])):
+                raise _conflict('An active paired player input and the original claim are required')
+            link = self._linked(con, command)
+            if dialogue_only:
+                if link is not None:
+                    raise _conflict('An input routed to the game cannot become a clarification')
+                action = None
+                event = 'dialogue-reply.' + command
+            else:
+                if (not link or link['session_id'] != route['action_session'] or link['input_claim'] != claim
+                        or link['state'] != 'completed' or not link['observed']):
+                    raise _conflict('Wait for the observed game result or send a clarification before routing')
+                action = link['action_id']
+                event = 'action-reply.' + action
+            spoken = json.loads(source['metadata']).get('speechReply') is True
+            if spoken and (not isinstance(text, str) or not text.isprintable()
+                           or text != text.strip() or len(text) > 500):
+                raise BusError('A spoken reply requires one line of at most 500 printable characters')
+            channels = ('response', 'speech') if spoken else ('response',)
+            ids = {ch: self._enqueue_outbox(con, session, ch, event, text, command, linked=True)['item']['id']
+                   for ch in channels}
+            result = {'actionId': action, 'outbox': ids}
+            duplicate = source['state'] == 'completed'
+            if duplicate:
+                if source['result'] != _json(result):
+                    raise _conflict('Input already completed by a different consumer')
+            else:
+                self._inbound.finish(con, session, command, binding, result)
+            return {'status': 'queued', 'commandId': command, 'duplicate': duplicate, **result}
+
     def next(self, sessionId, binding, *, reviewOf=None):
         # Internal executor review lane. It never reconciles or reclaims an
         # uncertain row. The caller must admit only reads/finish while held.
@@ -847,11 +892,10 @@ class CommandBus:
 
     def _enqueue_outbox(self, con, sessionId, channel, sourceEventId, text, commandId, *, linked=False):
         _identifier(sourceEventId, "sourceEventId")
-        if sourceEventId.startswith('action-reply.') and not linked:
+        if sourceEventId.startswith(('action-reply.', 'dialogue-reply.')) and not linked:
             raise BusError('Use reply-action for reserved linked replies')
         _text(text)
-        digest = hashlib.sha256(_json({"sessionId": sessionId, "channel": channel, "sourceEventId": sourceEventId,
-                                      "text": text, "commandId": commandId}, 65536).encode("utf-8")).hexdigest()
+        digest = _output_digest(sessionId, channel, sourceEventId, text, commandId)
         row = con.execute("SELECT * FROM outbox WHERE session_id=? AND channel=? AND source_event_id=?",
                           (sessionId, channel, sourceEventId)).fetchone()
         if row:
@@ -900,6 +944,9 @@ class CommandBus:
             return self._claim_output(con, row, consumerId)
 
     def _claim_output(self, con, row, consumer):
+        if row['digest'] != _output_digest(row['session_id'], row['channel'], row['source_event_id'],
+                                          row['text'], row['command_id']):
+            raise _conflict('The queued reply changed before delivery')
         claim = uuid.uuid4().hex
         con.execute("UPDATE outbox SET state='claimed',claim_id=?,consumer_id=?,claim_until=? WHERE id=?",
                     (claim, consumer, self.clock() + self.claim_timeout, row["id"]))
@@ -908,8 +955,11 @@ class CommandBus:
         observed = con.execute("SELECT * FROM outbox WHERE id=?", (row["id"],)).fetchone()
         return {"item": self._outgoing(observed, True), "blocked": None}
 
-    def claim_linked_response(self, sessionId, commandId, binding, consumerId, expectedChannel):
-        """Claim just one explicit observed response. Other outbox rows stay untouched."""
+    def claim_linked_response(self, sessionId, commandId, binding, consumerId, expectedChannel,
+                              *, channel='response', dialogue=False):
+        """Claim just the selected reply. Clarifications require explicit dialogue handling."""
+        if channel not in ('response', 'speech'):
+            raise BusError('Unknown player reply channel')
         _identifier(commandId, 'commandId')
         _identifier(consumerId, 'consumerId')
         with self._transaction() as con:
@@ -924,15 +974,25 @@ class CommandBus:
             if source is None or not _recorded_input(source):
                 raise BusError('The exact owner input command could not be found', 'not_found', 404)
             link = self._linked(con, commandId)
-            if link is None or link['state'] != 'completed' or link['observed'] != 1:
+            if link is None and dialogue and source['state'] == 'completed':
+                event = 'dialogue-reply.' + commandId
+            elif link is None or link['state'] != 'completed' or link['observed'] != 1:
                 return {'item': None, 'blocked': None}
-            if link['session_id'] != route['action_session']:
+            elif link['session_id'] != route['action_session']:
                 raise _conflict('Linked response belongs to a different paired action session')
-            row = con.execute('''SELECT * FROM outbox WHERE session_id=? AND channel='response'
+            else:
+                event = 'action-reply.' + link['action_id']
+            row = con.execute('''SELECT * FROM outbox WHERE session_id=? AND channel=?
                                  AND command_id=? AND binding=? AND source_event_id=?''',
-                              (sessionId, commandId, session['binding'], 'action-reply.' + link['action_id'])).fetchone()
+                              (sessionId, channel, commandId, session['binding'], event)).fetchone()
             if row is None:
                 return {'item': None, 'blocked': None}
+            if dialogue:
+                result = json.loads(source['result'] or '{}')
+                if (source['state'] != 'completed' or type(result) is not dict
+                        or result.get('actionId') != (link['action_id'] if link else None)
+                        or type(result.get('outbox')) is not dict or result['outbox'].get(channel) != row['id']):
+                    raise _conflict('Reply does not match the completed dialogue turn')
             if row['state'] == 'completed':
                 receipt = _action_reply_receipt(row)
                 if receipt is not None:

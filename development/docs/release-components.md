@@ -10,17 +10,21 @@ Skyrim Autotest has a common executor and three selectable components.
 | `semi-test` | Owner session setup, terminal text input and replies, external speech, handoff and original capture workflows. | `common` and at least one of `se`, `vr` |
 
 Each installation includes the [same five core capabilities](standalone.md).
-Select one or both game editions. The semi-test pack extends the selected
-edition with human interaction. Each role installs its Python implementation and resources with
+Select one or both game editions. The standard SE and VR archives already include
+[Polygon player dialogue](player-dialogue.md), text input and the optional
+Speech Broker client. Speech models and audio devices are external. The
+semi-test pack adds the separate capture and operator workflows. Each role installs its Python implementation and resources with
 the common executor. A single-edition install omits the other edition’s code.
 [Private mod adapters](source-tree.md#private-test-adapters) live in their own repositories. The complete portable ZIP and wheel offer a single
-download for a standalone installation.
+download for a standalone installation. Shared private-test helpers for fixture
+settings and VR tracking calibration remain available to developers. Neither
+helper is required to run a public observer or included in the Nexus cores.
 
 ## Install
 
 Keep the trusted hash of `components.json` with the release. An SE-only
 installation downloads the manifest, `common` and `se`. For VR, download
-`common` and `vr`. Add the `semi-test` archive for owner interaction.
+`common` and `vr`. Add `semi-test` for operator and capture tools.
 The complete tool set can be assembled in a single directory by selecting
 all three functional roles.
 

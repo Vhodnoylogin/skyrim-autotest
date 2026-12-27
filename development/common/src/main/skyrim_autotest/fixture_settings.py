@@ -46,7 +46,13 @@ def atomic_write(b,target,data,profile=False,program_subject=None,slot_subject=N
         if snapshot(b,temp)['exists'] or temp.exists():raise ValueError('Fixture temporary file is not exclusively available')
         bytes_for(b,target)
     target.parent.mkdir(parents=True,exist_ok=True)
-    temp.write_bytes(data);os.replace(temp,target)
+    # This exact staging path is covered by the pre-run snapshot.
+    # A pre-existing file, even a dangling link, must remain untouched.
+    with temp.open('xb') as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temp,target)
     if sha(target)!=hashlib.sha256(data).hexdigest():raise ValueError('Fixture setting write verification failed')
     record={'path':str(target),'sha256':sha(target),'bytes':len(data),'profileLocal':profile,
             'writtenSha256':sha(target),'writtenBytesHex':data.hex(),

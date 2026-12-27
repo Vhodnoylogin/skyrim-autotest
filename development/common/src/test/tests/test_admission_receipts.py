@@ -197,6 +197,7 @@ class AdmissionTests(unittest.TestCase):
     def test_failed_mutex_before_launch_releases_only_the_automatic_notice(self):
         board = self.root / 'dashboard.sqlite3'
         with (patch.object(dashboard, 'DEFAULT_DB', board),
+              patch.object(dashboard, '_busy_processes', return_value=[]),
               patch.object(runner.native, 'SessionMutex', side_effect=runner.native.Busy('owner active')),
               patch.object(runner, 'run') as start):
             with self.assertRaises(runner.native.Busy):
@@ -459,6 +460,44 @@ class AdmissionTests(unittest.TestCase):
             with self.assertRaisesRegex(runner.Blocked, 'exited before readiness'):
                 guardian_startup.start(session)
         self.assertEqual(session.state['guardianStartup']['exitCode'], 17)
+
+    def test_temporarily_unreadable_guardian_receipt_keeps_the_original_challenge(self):
+        child = Mock(pid=17)
+        child.poll.return_value = None
+        identity = {'pid': 17, 'birth': 38, 'path': 'python.exe'}
+        owner = {'pid': 42, 'birth': 6, 'path': 'python.exe'}
+        for valid in (False, True):
+            session = Mock(dir=runner.RUNS, state={'id': 'handshake', 'runner': owner})
+            def read(path):
+                if reader.call_count == 1:
+                    raise PermissionError(13, 'being published')
+                return dict(schemaVersion=1, runId='handshake', runner=owner, guardian=identity,
+                            nonce=session.state['guardianStartup']['nonce'] if valid else 'stale')
+            with self.subTest(valid=valid), patch.object(runner.native, 'identity', return_value=identity), \
+                 patch.object(guardian_startup.subprocess, 'Popen', return_value=child) as spawn, \
+                 patch.object(guardian_startup, 'read_json', side_effect=read) as reader:
+                if valid:
+                    guardian_startup.start(session)
+                    self.assertEqual(session.state['guardianStartup']['status'], 'ready')
+                else:
+                    with self.assertRaisesRegex(runner.Blocked, 'does not match'):
+                        guardian_startup.start(session)
+                self.assertEqual(reader.call_count, 2)
+                spawn.assert_called_once()
+
+    def test_continued_denial_does_not_extend_guardian_timeout(self):
+        child = Mock(pid=17)
+        child.poll.return_value = None
+        session = Mock(dir=runner.RUNS, state={'id': 'handshake', 'runner': {}})
+        with patch.object(guardian_startup.subprocess, 'Popen', return_value=child) as spawn, \
+             patch.object(guardian_startup, 'read_json', side_effect=PermissionError(13, 'locked')), \
+             patch.object(guardian_startup, 'time') as clock:
+            clock.monotonic.side_effect = [0, 0.01, 0.06, 0.11]
+            with self.assertRaisesRegex(runner.Blocked, 'access denied'):
+                guardian_startup.start(session, timeout=.1)
+        self.assertEqual(session.state['guardianStartup']['status'], 'readiness_timeout')
+        self.assertEqual(session.state['guardianStartup']['accessDenials'], 2)
+        spawn.assert_called_once()
 
     @unittest.skipUnless(os.name == 'nt', 'native guardian process identity is Windows-only')
     def test_real_guardian_acknowledges_only_this_run_without_a_game(self):

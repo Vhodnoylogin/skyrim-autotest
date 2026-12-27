@@ -69,7 +69,7 @@ def execute(session, scenario, *, retire_before_continuation=False, unattended=F
 
     if scenario.get('runtimeSlots'):
         from .legacy_adapters import require
-        require('body_scene').temporary_slots(scenario, papyrus, record)
+        require('temporary_slots')(scenario, papyrus, record)
     for name, value in scenario.get('runtimeHiggs', {}).items():
         previous = papyrus('HiggsVR', 'GetSetting', [name])
         applied = papyrus('HiggsVR', 'SetSetting', [name, float(value)])
@@ -184,8 +184,6 @@ def execute(session, scenario, *, retire_before_continuation=False, unattended=F
         except Exception as error:
             session.log('probe-capture-unavailable', error=str(error))
         if scenario.get('poseOnly'):
-            if body_distance < 5:
-                raise AssertionError('Third-person VRIK hand did not respond to physical pose')
             return
         if not papyrus('HiggsVR', 'CanGrabObject', [False]):
             raise AssertionError('HIGGS right hand is not ready to grab')

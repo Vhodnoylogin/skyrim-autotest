@@ -1,6 +1,6 @@
 # Assisted chat voice delivery
 
-Current Polygon runtime uses [operator-owned setup/direct polling](voice-operator.md).
+Earlier Polygon stands used [operator-owned setup/direct polling](voice-operator.md).
 The cross-chat bridge described below is historical and must not be used for
 this owner's manual sessions. No development-chat relay or per-utterance app message.
 
@@ -146,3 +146,50 @@ mute and microphone slider may require the owner's in-headset inspection. Do not
 reinstall drivers, restart their game/headset, increase gain blindly or mask this
 with a desktop microphone. A speech input path needs a fresh real owner utterance;
 then qualify delivery/response latency independently.
+
+## Legacy whisper.cpp preparation
+
+For a legacy developer installation only. The [current Polygon console](player-dialogue.md) uses Speech Broker v1.
+
+Read `dependencies.json` beside `Autotest.cmd`. In a checkout use `development/tools/build/dependencies.json`. Under `optional` find `assisted-voice-asr`. This record pins the Windows x64 CPU build of whisper.cpp and two alternative multilingual models. Use `small` by default (488 MB), or `large-v3-turbo` (1.62 GB) for the larger model. Select one. Keep the complete runtime together. Prefer an existing matching installation from SpeechBroker. Never commit or pack weights, recordings, credentials or local settings.
+
+Run the following in PowerShell from the installed folder or the repository root. Substitute known local paths for `$existingRuntimeZip` and `$existingModel` when available. The script uses a fresh external folder and verifies the files before extraction. When the complete verified runtime is already installed, use its absolute CLI path in the settings and skip extraction. Keep the DLLs supplied with that runtime.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$manifest = if (Test-Path -LiteralPath '.\dependencies.json') { '.\dependencies.json' } else { '.\development\tools\build\dependencies.json' }
+$recipe = (Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json).optional |
+    Where-Object id -eq 'assisted-voice-asr'
+$choice = $recipe.defaultModel
+$model = $recipe.models.$choice
+$existingRuntimeZip = $null
+$existingModel = $null
+$dest = Join-Path $env:LOCALAPPDATA ('SkyrimAutotest\speech\' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dest | Out-Null
+function Get-VerifiedSpeechFile($spec, $existing, $name) {
+    if ($existing) {
+        $file = (Resolve-Path -LiteralPath $existing).Path
+    } else {
+        $file = Join-Path $dest $name
+        Invoke-WebRequest -UseBasicParsing -Uri $spec.url -OutFile $file
+    }
+    if ((Get-Item -LiteralPath $file).Length -ne $spec.bytes -or
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $spec.sha256) {
+        throw "File verification failed for $name"
+    }
+    return $file
+}
+$zip = Get-VerifiedSpeechFile $recipe.runtime $existingRuntimeZip 'whisper-bin-x64.zip'
+$weights = Get-VerifiedSpeechFile $model $existingModel $model.file
+Expand-Archive -LiteralPath $zip -DestinationPath $dest
+$cli = Join-Path $dest $recipe.runtime.cli
+if ((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash -ne $recipe.runtime.cliSha256) {
+    throw 'Unexpected whisper-cli.exe'
+}
+$settings = Join-Path $dest 'asr.json'
+$json = @{cli=$cli; model=$weights; language=$recipe.configuration.language} | ConvertTo-Json
+[IO.File]::WriteAllText($settings, $json, [Text.UTF8Encoding]::new($false))
+Write-Output $settings
+```
+
+Read the new UTF-8 file back, check both absolute paths and report the settings location and model hash. Stop on any mismatch. This preparation never runs a listener, activates a microphone or starts a game.

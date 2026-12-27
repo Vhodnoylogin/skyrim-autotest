@@ -1,22 +1,24 @@
 # Skyrim Autotest
 
-**0.5.0** · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
+**0.6.0a7** · Development preview · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
 
-Choose the SE or VR archive for your MO2 instance. Enable it in a test profile, open the mod folder and run `SKSE\SkyrimAutotest\Autotest.cmd` outside MO2. The embedded interpreter is private to the mod. The game, SKSE, MO2 API Bridge and DevBench are separate dependencies. Check the guide for SteamVR, virtual driver build requirements, and optional native providers.
+Install **Skyrim Autotest SE** for Steam SE/AE (SkyrimSE.exe 1.7.104.0, SKSE64 2.3.1) or **Skyrim Autotest VR** for SkyrimVR.exe 1.4.15.0 (SKSEVR 2.0.12). Each is a separate MO2 main file with its own Python. Use Mod Manager Download, double-click the file in Downloads, accept the SKSE tree and enable it in a test profile. Right-click the mod, choose **Open in Explorer** and copy the folder path. Close MO2 before testing.
 
-**Connection prompt for your agent**
+**Give this prompt to your local agent. Replace only `<MOD_FOLDER>`.**
 
 ```text
-Use Skyrim Autotest at <absolute mod folder>\SKSE\SkyrimAutotest for <SE or VR>, profile <test profile>, mode <script or agent>. Read START-HERE.md and dependencies.json. Run Autotest.cmd guide --json. Install or reuse the single external Skyrim Launch Queue. Verify the same database from both launchers. Reserve external MO2 work separately. For Autotest use run --requester NAME with no extra ticket. Verify dependencies, connect and check the scenario. Managed runs preflight the profile inside the queue. Test only the requested goal, verify game evidence, exit, restoration and queue release. Report failures. Never replay uncertain actions. Skip speech setup unless explicitly requested. My goal is <describe the test>.
+My installed Skyrim Autotest mod folder is "<MOD_FOLDER>". Read SKSE\SkyrimAutotest\START-HERE.md there (or START-HERE.md if already in that folder). Follow its agent setup. Detect the edition, MO2 profile, dependencies, plugins and shared Launch Queue yourself. If I gave you a task, use the matching mode and verify the result and cleanup. Otherwise check readiness offline and tell me what is available. Do not start Skyrim, MO2 or the microphone just to check readiness.
 ```
 
-In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. Player assistance is deferred. Polygon and `connect --mode assist` are placeholders. [Skyrim Launch Queue](development/docs/launch-queue-install.md) is a separate utility with an optional viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
+[Requirements and Nexus description](development/docs/nexus.md) include DevBench 1.43.0, MO2 API Bridge, matching SKSE scripts, Address Library and VR driver instructions. A single external Launch Queue is installed from either main file. Older Skyrim runtimes and GOG have separate compatibility requirements and are not covered by the SE/AE test.
+
+In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. In [**assist** mode](development/docs/player-dialogue.md) you play and give the paired agent a message or one spoken request. Polygon returns the reply. A separate local Speech Broker worker handles optional speech. [Skyrim Launch Queue](development/docs/launch-queue-install.md) is a separate utility with an optional viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
 
 With [DevBench 1.43](development/docs/configuration.md#devbench-143-inputs), the executor can batch menu reads, query a reference position and heading in one game task, check array signatures using the active SKSE scripts, check required plugins before loading a save and verify the MO2 save mapping with a private nonce. It detects support from the running game. See the [VR mapping options](development/docs/vr-save-mapping.md) before changing a pinned provider.
 
-The [agent setup recipe](development/docs/nexus.md#optional-speech-setup-for-an-agent) uses
-[verified download metadata](development/tools/build/dependencies.json) for optional offline speech preparation.
-Both active modes work without voice models. No weights are included.
+All three modes support operation without voice models. [Agent setup](development/docs/player-dialogue.md)
+covers the external Speech Broker installation, WAV verification and explicit device selection.
+No model weights or private recordings are included.
 
 ## Developer setup
 
@@ -156,8 +158,8 @@ For offline NIF/TRI comparisons see the MorphBench companion in the MorphBench r
 Use the [SE/VR core and separate MO2 plugin instructions](development/docs/nexus.md).
 [Geometry](development/docs/geometry-plugin.md) samples meshes, skinning weights,
 bone transforms and optionally Havok in a single request. Havok, FSMP and CBPC
-are also available independently. Keep mod-specific scenarios and provider
-projects in their owning repositories. Use [private test adapters](development/docs/source-tree.md#private-test-adapters) for CLAW, VRIK, Body Slots and Speech Broker. MorphBench owns the offline NIF/TRI checks and the FSMP frame probe.
+are separate optional downloads. Each requires the matching active core. Keep mod-specific scenarios and provider
+projects in their owning repositories. Use [private test adapters](development/docs/source-tree.md#private-test-adapters) for CLAW, VRIK, Body Pouches, VRIF and Speech Broker. MorphBench owns the offline NIF/TRI checks and the FSMP frame probe.
 
 ## Write a plugin for your mod
 
@@ -173,7 +175,7 @@ contain no observer DLLs.
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.5.0-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.6.0a7-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
@@ -233,6 +235,8 @@ status and recovery limits. It is disabled by default pending live qualification
 
 ## Session ownership and recovery
 
+**Clean up after every attempt, including failures.** Follow the [agent checklist](development/docs/nexus.md#clean-up-after-every-attempt). Use the assigned work drive. Verify restoration and queue closure before removing your temporary data. Report the result and space reclaimed. Do not archive runs by default.
+
 Preflight refuses a running game/VR session. `--restart-idle-mo2` authorizes a
 restart only of the configured MO2 installation when it has no running children;
 the original profile is restored and idle MO2 is reopened afterwards.
@@ -241,9 +245,9 @@ requires executable path, creation time, PID and launch ancestry. No process is
 killed solely by name or PID. PID reuse and later unrelated manual launches are
 excluded from ownership.
 
-File changes have durable backups before mutation, and restore verifies SHA-256.
-Root Builder physical files, backup/build metadata, driver resources, SteamVR
-settings, enabled-mod INI/TOML/JSON and declared extra files are covered. The
+Preserve the original files and verify SHA-256 during restoration. The runner keeps
+temporary copies only for files that may change, including settings, Overwrite
+and managed VR files. It removes the copies after verified restoration. Leave recovery material intact on a failed restore. The
 copied profile uses local saves/settings and disables autosave. Input is leased
 and automatically released after client loss. The independent guardian watches
 runner/game health and phase deadlines, then recovers if the executor dies.
@@ -258,9 +262,9 @@ the original runtime directory:
 python -m skyrim_autotest --config C:/TestBench/config/config.json recover
 ```
 
-Always check `restored:true` and `restoreErrors:[]` in `result.json`; `passed`
-without successful restoration is not successful completion. Runtime logs,
-backups, reports and credentials remain external and must not be committed.
+Check `restored:true`, `restoreErrors:[]` and `launchNoticeClosed:true` in
+`result.json`. Recovery and queue closure are part of completion. Keep runtime
+data and credentials out of Git.
 This is not a universal filesystem sandbox: declare additional files that a mod
 may overwrite before testing it. Do not install/edit mods concurrently with a run.
 

@@ -21,7 +21,7 @@ PYTHON_SHA256 = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec596
 LAUNCHERS = {'Autotest': ('', 'connect'),
              'Polygon': ('polygon ', 'polygon')}
 GUIDES = {'docs/nexus.md': 'START-HERE.md', 'docs/geometry-plugin.md': 'geometry-plugin.md',
-          'docs/physics-plugins.md': 'physics-plugins.md'}
+          'docs/physics-plugins.md': 'physics-plugins.md', 'docs/player-dialogue.md': 'player-dialogue.md'}
 RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, *GUIDES}
 
 
@@ -67,8 +67,7 @@ def package(directory, edition, entries, output):
     return archive
 
 
-def build_dashboard(entries, output):
-    from skyrim_autotest.dashboard import QUEUE_VERSION
+def _queue_payload(entries):
     dev = HERE.parents[1]
     source = dev / 'common/src/main/skyrim_autotest'
     setup = dev / 'dashboard/src/main'
@@ -89,6 +88,22 @@ def build_dashboard(entries, output):
     payload['INSTALL.md'] = files['START-HERE.md']
     payload['manifest.json'] = json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in files.items()},
                                           sort_keys=True).encode()
+    return payload
+
+
+def _bundled_queue(entries):
+    """Reuse the core interpreter and identical files when installing the external queue."""
+    from dashboard.src.main.install import SHARED
+    files = _queue_payload(entries)
+    installer = files['Install.cmd'].replace(b'app\\python', b'..\\python').replace(b' %*', b' --bundled %*')
+    files['Install.cmd'] = installer
+    return {'queue/' + key: raw for key, raw in files.items()
+            if key != 'INSTALL.md' and not key.startswith('app/python/') and key.removeprefix('app/') not in SHARED}
+
+
+def build_dashboard(entries, output):
+    from skyrim_autotest.dashboard import QUEUE_VERSION
+    payload = _queue_payload(entries)
     output.mkdir()
     archive = output / f'Skyrim-Launch-Queue-{QUEUE_VERSION}.zip'
     write_archive(archive, payload)
@@ -102,6 +117,7 @@ def build(distribution, manifest_sha256, embedded, output, *, dashboard=False):
     output = components._fresh(output)
     if dashboard:
         return build_dashboard(entries, output)
+    entries.update(_bundled_queue(entries))
     with tempfile.TemporaryDirectory(prefix='sa-', dir=output.parent) as temporary:
         parts, staged = Path(temporary) / 'parts', Path(temporary) / 'release'
         manifest = components.build(distribution, manifest_sha256, parts)

@@ -28,10 +28,10 @@ _MODULES = {
         api_contract bootstrap boundary_collection bridge_vfs capture_artifact capture_events cli
         collected_fault collection command_bus command_bus_http command_bus_mcp command_endpoint
         component_selection config connection copied_profile crash_capture dashboard devbench_startup
-        draft_readiness editions effect_archive effect_witness executor_sources exit_projection
-        fixture_actors fixture_anchor fixture_files fixture_request fixture_settings fixture_visibility
+        editions effect_archive effect_witness executor_sources exit_projection
+        fixture_actors fixture_anchor fixture_files fixture_request fixture_visibility
         frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity
-        inspect_dependencies inspect_extension inspect_series installed_plugins interactive
+        inspect_dependencies inspect_extension inspect_series installation installed_plugins interactive
         interactive_artifacts interactive_bindings inventory_events launch_attempts launch_lineage
         launch_receipts launch_recovery launch_refusal launch_vfs legacy_adapters managed_profile_archive
         manual_timeout mapped_image_win32 mapped_images menu_shutdown minidump modal_debug model_guide
@@ -40,36 +40,42 @@ _MODULES = {
         player_equipment plugin_forms plugin_order process_exit producer_timing profile_cache profile_inputs
         provider_plan qualification_devbench qualification_example qualification_inputs
         qualification_modules qualification_run qualification_saves qualification_steps qualification_timing
-        queue read_batch readback_archive readiness_reads readiness_state reference_state restart_archive
+        queue read_batch readiness_reads readiness_state reference_state
         restart_budget root_builder run_inputs run_outcomes run_review runner runner_monitor runtime_items
-        save_archive save_custody save_mapping save_protection scenario_evidence scenarios
-        semantic_companion session_guard setup snapshot_archive startup_ui startup_world steam_restore
+        save_custody save_mapping save_protection scenario_evidence scenarios
+        semantic_companion session_guard setup startup_ui startup_world steam_restore
         storage subject_reads subject_shutdown test_extension test_plan transport vfs_compare visual_freeze
-        windows_fault
+        dialogue owner_attach owner_reply_artifact owner_text polygon speech_broker windows_fault
     '''.split(),
     'se': '''
         engine_hit_witness fixture_confirmation inventory_actions inventory_movie load_modal menu_crosshair
-        menu_pick_comparison motion_archive photo_archive photo_selection qualification_inventory
+        menu_pick_comparison qualification_inventory
         qualification_se_look qualification_se_motion root_builder_passive se_camera se_combat_lane
         se_fixture_plan se_fixture_retirement se_gameplay se_look se_motion se_official_profile
         se_photography se_standard_shutdown se_startup skyui_navigation
     '''.split(),
     'vr': '''
         build_driver grip_exchange hardware mobility_probe qualification_vr qualification_vr_continuation
-        raw_openvr reach_posture tracking_basis virtual_calibration vr_button vr_control vr_controller
+        raw_openvr reach_posture virtual_calibration vr_button vr_control vr_controller
         vr_grip_continuation vr_grip_fixture vr_grip_observation vr_hand_motion vr_hand_world
         vr_handler_debug vr_hardware vr_hardware_pickup vr_inventory vr_melee vr_motion vr_pickup
         vr_pickup_binding vr_pin_review vr_probe vr_process_custody vr_save_mapping vr_session vr_startup
         vr_startup_evidence vr_tween vr_weapon
     '''.split(),
     'semi-test': '''
-        asr_bridge assisted_capture microphone_probe owner_attach owner_capture_archive owner_reply_artifact
-        owner_speech owner_text voice_audio voice_inbox voice_listener voice_operator
-    '''.split(),
-    'developer': '''
-        dashboard_reset platform_mapping
+        asr_bridge assisted_capture microphone_probe owner_capture_archive
+        owner_speech voice_audio voice_inbox voice_listener voice_operator
     '''.split(),
 }
+# Standalone reviews and shared adapter utilities belong to the portable kit.
+_DEVELOPER = {
+    'common': 'adapter_contract dashboard_reset draft_readiness fixture_settings platform_mapping readback_archive restart_archive save_archive snapshot_archive',
+    'se': 'motion_archive photo_archive photo_selection',
+    'vr': 'tracking_basis',
+}
+_DEVELOPER_FILES = {f'skyrim_autotest/{name}.py': role
+                    for role, names in _DEVELOPER.items() for name in names.split()}
+_MODULES['developer'] = [name for names in _DEVELOPER.values() for name in names.split()]
 _RUNTIME = {
     f'skyrim_autotest/{name}.py': role for role, modules in _MODULES.items() for name in modules
 }
@@ -102,7 +108,7 @@ _FILES = {
 def _role(name):
     if name in _RUNTIME:
         # Tools for the full developer installation never enter the public allowlist.
-        return COMMON if _RUNTIME[name] == 'developer' else _RUNTIME[name]
+        return _DEVELOPER_FILES.get(name, _RUNTIME[name])
     path = PurePosixPath(name)
     if path.parent == canonical._PACKAGE and path.suffix in canonical._CATALOGUE_SUFFIXES:
         raise ValueError('Unassigned executor input: ' + name)

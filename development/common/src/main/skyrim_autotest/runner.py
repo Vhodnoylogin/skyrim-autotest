@@ -81,6 +81,17 @@ def verified_driver_build(runtime=None):
     return manifest
 
 
+def file_driver_status(runtime):
+    """Offline diagnostics. Never build, download, or reserve a turn for config-check."""
+    try:
+        manifest = verified_driver_build(runtime)
+    except (OSError, ValueError, Blocked) as error:
+        return {'ready': False, 'reason': 'VR file driver unavailable: ' + str(error)
+                + '. Run build-driver with the same --config before requesting a turn.'}
+    return {'ready': True, 'dllSha256': manifest['dllSha256'],
+            'stockArchiveCached': (Path(runtime) / 'dependencies/driver-dedb8ab.zip').is_file()}
+
+
 def stock_driver_archive(runtime=None, *, download=False):
     """Read the exact upstream VR driver resources, with optional cache fill."""
     path = (ROOT if runtime is None else Path(runtime)) / 'dependencies/driver-dedb8ab.zip'
@@ -672,12 +683,13 @@ class Session:
             if self.state.get('configuration', {}).get('game_edition', 'vr') == 'se':
                 raise Blocked('VR driver commands are unavailable in a Skyrim SE attempt')
             return self.driver_tool(args, deadline=deadline)
-        if name in ('platform', 'native14'):
-            if name == 'platform':
-                from .platform import execute
+        from .legacy_adapters import tool
+        plugin = tool(name)
+        if name == 'platform' or plugin:
+            if plugin:
+                execute = plugin.execute
             else:
-                from .legacy_adapters import require
-                execute = require('native14_live').execute
+                from .platform import execute
             started = time.monotonic()
             try:
                 result = execute(self, args, deadline if deadline is not None else started + timeout)
@@ -687,6 +699,10 @@ class Session:
                 raise
             self.log('tool', tool=name, args=args, result=result)
             return result
+        if name == 'capture':
+            from .capture_artifact import guard_native, uses_native
+            if uses_native(args):
+                args = guard_native(self, args)
         return transport.exchange(self, name, args, timeout, deadline)
 
     def bridge_profile(self, desired, restoring=False):
@@ -932,6 +948,8 @@ class Session:
             self.save()
             self.log('activation-hand-copied-profile-fixture', files=fixture_files,
                      sourceProfileUnchanged=True, cleanup='ordinary restore/archive/removal')
+        from .capture_artifact import prepare_screenshots
+        prepare_screenshots(self, test_profile, set_ini)
         # MO2 stores its selected profile in memory, so only write while it is closed.
         if not self.state.get('borrowedMO2'):
             text = P.mo2_ini.read_bytes().decode('utf-8-sig')
@@ -1245,9 +1263,11 @@ class Session:
 
     def wait_task_queue(self):
         from .api_contract import CapabilityError, MINIMUM_DEVBENCH, qualify_readiness, require_devbench_release
+        from .devbench_startup import wait_for_dispatch
 
         self.phase('wait-task-queue', 90)
         ready_end = time.monotonic() + 75
+        wait_for_dispatch(self, ready_end, request=request, native=native)
         while time.monotonic() < ready_end:
             try:
                 state = self.tool('inspect', {'kind': 'state'}, timeout=8)
@@ -1479,6 +1499,9 @@ class Session:
                          noLiveSetupMutations=True, forcedStop=False)
         if busy:
             raise RuntimeError(f'Unexpected session after owned process shutdown: {busy}')
+        if getattr(self, '_screenshot_locks', None) is not None:
+            self._screenshot_locks.close()
+            self._screenshot_locks = None
         if self.state.get('rootBuilder'):
             self.state['rootBuilderMO2Finished'] = {'verified': True, 'game': self.state.get('game'),
                 'ownedMO2': [row['identity'] for row in self.state['owned'] if row['role'] == 'mo2'],
@@ -2294,7 +2317,7 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
     """Route installed CLI runs and queued orders through the same cross-edition board."""
     from . import __version__, component_selection, dashboard
     from .editions import target
-    from .launch_attempts import run_on_board
+    from .launch_attempts import await_free_host, run_on_board
 
     automatic = launch_notice is None
     order = options.get('order')
@@ -2302,10 +2325,17 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
         return run(profile, scenario, **options)
     edition = target(P.value)['edition']
     if automatic:
+        if edition == 'vr' and not order:
+            from .editions import input_route
+            if input_route(P.value, options.get('driver_backend'), options.get('input_backend'))[0] == 'file':
+                status = file_driver_status(P.runtime)
+                if not status['ready']:
+                    raise Blocked(status['reason'])
         # The legacy order queue already owns the session mutex. A queued order must
         # remain pending instead of holding that mutex while waiting for another run.
-        launch_notice = dashboard.await_turn(edition, requester or 'Autotest', __version__,
-                                             timeout=0 if order else 1800)
+        reuse = options.get('restart_idle_mo2') or P.value.get('reuse_test_profile')
+        reserve = dashboard.await_turn if order or reuse else await_free_host
+        launch_notice = reserve(edition, requester or 'Autotest', __version__, timeout=0 if order else 1800)
 
     def once():
         rows = []

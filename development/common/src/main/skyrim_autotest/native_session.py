@@ -1,10 +1,14 @@
 """Frozen native capabilities for finite scenarios, independent of manual holds."""
 
 
+BASE_KEYS = {'nativeBindings', 'npcPersistence', 'npcPersistenceRoster'}
+
+
 def validate(settings):
+    from .legacy_adapters import native_keys
     if (type(settings) is not dict or 'nativeBindings' not in settings or
-            set(settings) - {'nativeBindings', 'npcPersistence', 'morphSession', 'matrixLifecycle', 'npcPersistenceRoster'}):
-        raise ValueError('native_session requires nativeBindings and only documented persistence/morph/matrix policies')
+            set(settings) - native_keys() - BASE_KEYS):
+        raise ValueError('native_session requires nativeBindings and only registered policies')
     return policies(settings, required=True)
 
 
@@ -21,16 +25,9 @@ def policies(settings, *, required=False, error=ValueError):
         if settings['npcPersistence'] and not result.get('nativeBindings'):
             raise error('NPC persistence requires frozen native actor bindings')
         result['npcPersistence'] = settings['npcPersistence']
-    if 'morphSession' in settings:
-        from .legacy_adapters import require
-        validate_config = require("morph_session").validate_config
-        result['morphSession'] = validate_config(settings['morphSession'], result.get('nativeBindings'))
-    if 'matrixLifecycle' in settings:
-        if 'morphSession' in settings or settings.get('npcPersistence') is not True:
-            raise error('matrixLifecycle requires NPC persistence and a separate policy from morphSession')
-        from .legacy_adapters import require
-        validate_config = require("matrix_lifecycle").validate_config
-        result['matrixLifecycle'] = validate_config(settings['matrixLifecycle'], result.get('nativeBindings'))
+    from .legacy_adapters import native_policy
+    if provider := native_policy(settings):
+        result.update(provider.native_policy(settings, result.get('nativeBindings'), error))
     if 'npcPersistenceRoster' in settings:
         from .npc_persistence import validate_roster_config
         result['npcPersistenceRoster'] = validate_roster_config(settings, result.get('nativeBindings'))

@@ -10,7 +10,7 @@ EDITIONS = ('se', 'vr')
 # Developer builds contain both implementations. Public packages ship only the selected one.
 HAS_SE = Path(__file__).with_name('se_gameplay.py').is_file()
 HAS_VR = Path(__file__).with_name('vr_controller.py').is_file()
-MODES = ('script', 'agent')
+MODES = ('script', 'agent', 'assist')
 OPTIONAL = (*EDITIONS, 'semi-test')
 SCHEMA = 'skyrim-autotest-component-selection/1'
 _SHA = re.compile(r'[0-9a-f]{64}\Z')
@@ -56,10 +56,3 @@ def require(*required):
 def default_edition():
     components = selected()
     return 'se' if not HAS_VR or components is not None and 'vr' not in components else 'vr'
-
-
-def deferred_assist(*, help_only=False):
-    """Keep both public entry points inert until player assistance is available."""
-    print(json.dumps({'result': 'deferred', 'mode': 'assist', 'availableModes': MODES,
-                      'reason': 'Polygon chat and voice are deferred. Choose script or agent.'}))
-    return 0 if help_only else 2

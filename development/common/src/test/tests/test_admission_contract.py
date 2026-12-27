@@ -1,10 +1,58 @@
 """Regressions from checking the standalone SE and VR archives."""
+import json
+from types import SimpleNamespace
 import unittest
-from skyrim_autotest import platform, editions, model_guide
+from unittest.mock import patch
+from skyrim_autotest import platform, editions, interactive, model_guide
 from skyrim_autotest.exit_projection import process_identity
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_inventory_menu_targets_match_in_both_edition_kits(self):
+        basic = dict(menu='InventoryMenu', inventorySelection=True)
+        for extra in ({'navigation': True}, {'inventoryEquipment': True, 'itemFormId': '0x0001397E'}):
+            args = dict(operation='menu.read', request={**basic, **extra})
+            step = dict(tool='platform', args=args)
+            platform.validate(args)
+            editions.validate_scenario({'game_edition': 'se'}, {'steps': [step]}, 'none', 'devbench')
+            for section in ('steps', 'postSteps'):
+                with self.subTest(section=section, option=extra), self.assertRaisesRegex(ValueError, 'Skyrim SE'):
+                    editions.validate_scenario({'game_edition': 'vr'}, {section: [step]}, 'file', 'driver')
+            with patch.object(platform, 'HAS_SE', False), self.assertRaisesRegex(ValueError, 'Skyrim SE'):
+                platform.validate(args)
+
+    def test_vr_rejects_pc_navigation_before_reading_the_inventory(self):
+        session = SimpleNamespace(state={'configuration': {'game_edition': 'vr'}, 'gameplayBootstrap': {'completed': True}})
+        request = dict(menu='InventoryMenu', inventorySelection=True)
+        args = dict(operation='menu.read', request=request)
+        message = dict(schemaVersion=1, operation='tool', tool='platform', args=args, timeoutSeconds=3)
+        policy = {'allowedTools': ['platform']}
+        self.assertEqual(interactive._request(json.dumps(message), policy, session), message)
+        request['navigation'] = True
+        with self.assertRaisesRegex(ValueError, 'Skyrim SE'):
+            interactive._request(json.dumps(message), policy, session)
+        with patch.object(platform, 'Backend') as backend:
+            with self.assertRaisesRegex(ValueError, 'Skyrim SE'):
+                platform.execute(session, args, 99)
+            backend.assert_not_called()
+
+    def test_hand_requests_stay_vr_only_in_the_dual_edition_kit(self):
+        for op, req in (
+            ('controller.perform', {'action': 'pose_and_grip'}),
+            ('world.read', {'observation': 'hand.held_item'}),
+            ('object.perform', {'action': 'place_fixture_reference_in_hand'}),
+            ('object.perform', {'action': 'tag_held_reference'}),
+            ('object.perform', {'action': 'create_fixture_reference', 'placement': 'hand'}),
+            ('world.read', {'action': 'observe_vr_hardware_pickup'}),
+        ):
+            args = dict(operation=op, request=req)
+            with self.subTest(request=req):
+                platform.check_target(args, 'vr')
+                with self.assertRaisesRegex(ValueError, 'Skyrim VR'):
+                    platform.check_target(args, 'se')
+        ordinary = dict(action='create_fixture_reference', placement=platform.DEFAULT_PLACEMENT)
+        platform.check_target(dict(operation='object.perform', request=ordinary), 'se')
+
     def test_declared_semantic_selectors_have_one_handler(self):
         from skyrim_autotest import actor_domain, actor_scene, photography
         selectors = set()
