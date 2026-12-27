@@ -38,7 +38,7 @@ the selected manifest.
   "timeout": 20,
   "args": {
     "extension": "autotest.geometry",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "operation": "sample",
     "request": {"targetFormId": 20}
   },
@@ -64,7 +64,7 @@ assertion for a mesh-only test.
   "timeout": 20,
   "args": {
     "extension": "autotest.geometry",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "operation": "sample",
     "request": {
       "targetFormId": 20,
