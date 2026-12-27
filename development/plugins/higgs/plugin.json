@@ -1,0 +1,21 @@
+{
+  "id": "autotest.higgs", "version": "1.1.0", "requiresCore": true, "editions": ["vr"],
+  "name": "AutotestHiggs", "provider": "autotest_higgs", "author": "Skyrim Autotest",
+  "requires": ["higgs_vr.dll"],
+  "selection": {
+    "type": "object", "additionalProperties": false,
+    "properties": {
+      "baseFormId": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+      "refFormId": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+      "afterSeq": {"type": "integer", "minimum": 0, "maximum": 4294967295}
+    }
+  },
+  "resultTypes": {
+    "higgs.status": "string", "higgs.build": "integer", "higgs.coherent": "boolean",
+    "higgs.containerEvents": "boolean", "higgs.lastSeq": "integer", "higgs.overflow": "integer",
+    "higgs.complete": "boolean", "higgs.left.holding": "boolean", "higgs.right.holding": "boolean",
+    "higgs.left.identityKnown": "boolean", "higgs.right.identityKnown": "boolean",
+    "higgs.inventoryStatus": "string", "higgs.count": "integer",
+    "higgs.equippedLeft": "integer", "higgs.equippedRight": "integer"
+  }
+}

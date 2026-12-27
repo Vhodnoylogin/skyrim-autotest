@@ -5,6 +5,7 @@
 #include "SEDirectPump.h"
 #include "VRInitialWorld.h"
 #include "EngineRuntime.h"
+#include "InstalledCore.h"
 
 namespace autotest::plugin {
 using observation::Json;
@@ -132,6 +133,10 @@ struct Host {
     {
         const auto anchors=observation::AnchoredRuntime(load);
         if (!(anchors.se && config::se) && !(anchors.vr && config::vr)) return false;
+        if constexpr (config::requiresCore) {
+            // Successful, inert load avoids blocking SKSE with an installation dialog.
+            if (!EnabledForGame(anchors.vr)) return true;
+        }
         if (!provider.Initialize(load,anchors.se,anchors.vr)) return false;
         const auto* messaging=SKSE::GetMessagingInterface();
         return messaging && messaging->RegisterListener(MessageReceived);

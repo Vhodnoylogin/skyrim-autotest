@@ -1,5 +1,5 @@
 {
-  "id": "autotest.geometry", "version": "1.0.2", "editions": ["se", "vr"],
+  "id": "autotest.geometry", "version": "1.1.0", "requiresCore": true, "editions": ["se", "vr"],
   "name": "AutotestGeometry", "provider": "autotest_geometry", "author": "Skyrim Autotest",
   "selection": {
     "type": "object", "additionalProperties": false,
