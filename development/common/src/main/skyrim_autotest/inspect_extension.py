@@ -461,12 +461,15 @@ def _supports_initial_vr(export):
 
 def require_plugin_startup(state, export, game, generation, epoch, capabilities):
     """Bind a plugin's native startup observation to an independently settled world."""
-    cell = _initial_cell(state, game, generation, allow_desktop=True)
+    cell = _initial_cell(state, game, generation, allow_desktop=True, explain=True)
     witness = capabilities['nativeStartupWitness']
     if (export['responseContract'] != _OWNED_V2 or 'initialWorld' in capabilities
-            or current_transition_key(state) != 'initialWorldTransition' or epoch != 1
-            or cell is None or not json_equal(witness, {'basis': _VR_INITIAL_BASIS, 'cellFormId': cell})):
-        raise ValueError('Plugin startup cell does not match the owned initial world')
+            or current_transition_key(state) != 'initialWorldTransition' or epoch != 1):
+        raise ValueError('Plugin startup cell cannot be admitted outside the owned initial epoch')
+    if cell is None:
+        raise ValueError('Plugin startup cell lacks verified initial world evidence')
+    if not json_equal(witness, {'basis': _VR_INITIAL_BASIS, 'cellFormId': cell}):
+        raise ValueError(f'Plugin startup cell witness does not match the owned initial world (0x{cell:08X})')
     return witness
 
 
@@ -474,7 +477,7 @@ def _initial_vr_cell(state, game, generation):
     return _initial_cell(state, game, generation, allow_desktop=False)
 
 
-def _initial_cell(state, game, generation, *, allow_desktop):
+def _initial_cell(state, game, generation, *, allow_desktop, explain=False):
     from .owned_saves import lifecycle
     from .readiness_state import gameplay_ready
 
@@ -516,6 +519,11 @@ def _initial_cell(state, game, generation, *, allow_desktop):
     if not any(row.get('topic') == 'scene.cellLoaded' and type(row.get('data')) is dict
                and row['data'].get('cell') == scene['editorId'] and json_equal(row['data'].get('formID'), cell)
                for row in events):
+        if explain:
+            reason = ('no matching' if any(row.get('topic') == 'scene.cellLoaded' for row in events)
+                      else 'missing')
+            raise ValueError(f"Plugin startup cell evidence: {reason} scene.cellLoaded for "
+                             f"{scene['editorId']} (0x{cell:08X}) in events ({start}, {head}]")
         return None
     return cell
 
