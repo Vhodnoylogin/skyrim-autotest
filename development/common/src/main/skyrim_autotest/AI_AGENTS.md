@@ -8,7 +8,11 @@ Run the edition-specific Autotest.cmd from its mod folder. Compare the absolute
 database from the external Dashboard.cmd list --json with Autotest.cmd dashboard
 list --json from each installation. Require the same Windows account and queue.
 Never set --db per chat, profile or edition. The optional watch viewer can stay closed.
-Use run --requester NAME for an automatic turn. External tests without Autotest
+Use run --requester NAME for an automatic turn. Managed runs wait 1800 seconds
+by default. When run --help lists --queue-timeout, a longer wait can be set
+before posting, e.g. --queue-timeout 5400. If code is queue_wait_expired, no
+launch was attempted. Verify queueWait.withdrawn before posting again.
+External tests without Autotest
 must persist a private token, request once, poll status and acquire, and launch
 only on a fresh canLaunch:true. After cleanup use release --restored and check
 closed. Cancel unclaimed tickets. Never reserve around Autotest run.

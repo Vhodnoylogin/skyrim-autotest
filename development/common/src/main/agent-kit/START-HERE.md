@@ -15,6 +15,10 @@ complete CLI sequence. In a wheel installation, use
 `python -m skyrim_autotest` in the same commands.
 Set up one external Dashboard for the entire stand using `docs/launch-queue-install.md`.
 Share it across all editions and agents. Include `--requester NAME` on each run.
+If `run --help` lists `--queue-timeout`, set it in positive seconds for a busy
+queue, for example `--queue-timeout 5400`. The default is 1800. A response
+with `code=queue_wait_expired` has no launch attempts. If withdrawal is
+unconfirmed, check the displayed ticket ID on the same board before retrying.
 
 1. Read `PROMPT.txt` and `docs/operation-notes.md`. Establish the actual requested scope.
 2. Choose **SE** (Skyrim Special Edition/AE executable) or **VR** explicitly:

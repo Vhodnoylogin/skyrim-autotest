@@ -2315,7 +2315,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         return 0 if session.state['result'] == 'passed' and session.state['restored'] else 1
 
 
-def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=1, **options):
+def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=1, queue_timeout=None, **options):
     """Route installed CLI runs and queued orders through the same cross-edition board."""
     from . import __version__, component_selection, dashboard
     from .editions import target
@@ -2324,6 +2324,11 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
     check_staging_limits(P.value)
     automatic = launch_notice is None
     order = options.get('order')
+    if queue_timeout is not None:
+        if type(queue_timeout) is not int or queue_timeout <= 0 or queue_timeout > sys.maxsize:
+            raise ValueError('Expected a positive number of seconds for --queue-timeout')
+        if not automatic or order or (requester is None and component_selection.selected() is None):
+            raise ValueError('--queue-timeout requires an automatic Launch Queue request')
     if automatic and requester is None and component_selection.selected() is None:
         return run(profile, scenario, **options)
     edition = target(P.value)['edition']
@@ -2338,7 +2343,12 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
         # remain pending instead of holding that mutex while waiting for another run.
         reuse = options.get('restart_idle_mo2') or P.value.get('reuse_test_profile')
         reserve = dashboard.await_turn if order or reuse else await_free_host
-        launch_notice = reserve(edition, requester or 'Autotest', __version__, timeout=0 if order else 1800)
+        try:
+            launch_notice = reserve(edition, requester or 'Autotest', __version__,
+                                    timeout=0 if order else (queue_timeout or 1800))
+        except dashboard.QueueWaitExpired as error:
+            print(json.dumps(error.result()), flush=True)
+            return 2
 
     def once():
         rows = []
@@ -2375,6 +2385,8 @@ def main(argv=None):
             item.add_argument('--launch-attempts', type=int, choices=range(1, 6),
                               help='Board launch attempts including the first (default 3)')
             item.add_argument('--requester', help='Join the shared Dashboard automatically with this name')
+            item.add_argument('--queue-timeout', type=int, metavar='SECONDS',
+                              help='Wait for automatic queue admission and an idle host (default 1800 seconds)')
             item.add_argument('--board-id', help='Existing launch request ID')
             item.add_argument('--board-requester', help='Requester that posted the launch request')
             item.add_argument('--fault', choices=['after-setup', 'after-ready', 'while-held'])
@@ -2420,7 +2432,7 @@ def main(argv=None):
             return dispatch(args.profile, args.scenario, fault=args.fault, restart_idle_mo2=args.restart_idle_mo2,
                             driver_backend=args.driver_backend, input_backend=args.input_backend,
                             input_pins=input_pins, launch_notice=launch_notice, requester=args.requester,
-                            attempts=args.launch_attempts or 3)
+                            attempts=args.launch_attempts or 3, queue_timeout=args.queue_timeout)
         finally:
             _progress_to_stderr.reset(progress)
     elif args.command == 'guardian':
