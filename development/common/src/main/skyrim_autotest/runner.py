@@ -22,7 +22,7 @@ import urllib.error
 import uuid
 import zipfile
 
-from .config import P, configure as configure_paths
+from .config import P, check_staging_limits, configure as configure_paths
 from . import native, transport
 from .dashboard import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
 from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_reference_world,
@@ -191,6 +191,7 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
 
         vr_startup.require_configuration(configuration)
     source, loader_contract = profile_inputs.launch_files(configuration, profile, selected)
+    check_staging_limits(configuration)
     verify_staged_sources(P.staged_plugins)
     busy = [p for p in native.processes() if p['name'].lower() in VR_ACTIVE_NAMES | GAME_NAMES | {'modorganizer.exe'}]
     idle_mo2 = [p for p in busy if p['name'].lower() == 'modorganizer.exe']
@@ -391,10 +392,9 @@ class Session:
         if path.exists() and not path.is_file():
             raise Blocked(f'Snapshot target is not a regular file: {path}')
         if path.is_file():
-            backup = self.dir / 'backups' / str(len(self.state['snapshots']))
-            backup.parent.mkdir(exist_ok=True)
-            shutil.copy2(path, backup)
-            entry.update(backup=str(backup), sha256=sha(backup))
+            from . import rollback
+            entry.update(rollback.capture(self, path))
+            self.state.pop('pendingBackup')
         self.state['snapshots'].append(entry)
         self.save()  # Write-ahead: no mutation until the durable backup is registered.
 
@@ -1367,8 +1367,11 @@ class Session:
             raise RuntimeError('Unexpected session before owned shutdown; shared runtime preserved: ' + str(foreign))
 
     def cleanup(self):
+        if 'backupCleanup' in self.state:
+            from . import rollback
+            return rollback.finish(self)
         if self.state.get('setupStarted') is False and not any(self.state.get(key) for key in (
-                'game', 'owned', 'snapshots', 'launchIntents', 'testProfile', 'hardwareFrame')):
+                'game', 'owned', 'snapshots', 'pendingBackup', 'launchIntents', 'testProfile', 'hardwareFrame')):
             self.state.update(restored=True, restorationNotRequired=True)
             self.save()
             self.log('restoration-not-required', reason='The runner never started setup')
@@ -1586,9 +1589,8 @@ class Session:
             shutil.move(str(source), str(destination))
             self.state['profileArchive'] = str(destination)
             self.save()
-        self.state['restored'] = True
-        self.save()
-        self.log('restored', files=len(self.state['snapshots']))
+        from . import rollback
+        rollback.finish(self)
 
     def report(self):
         if 'windowsFault' not in self.state:
@@ -1652,7 +1654,7 @@ class Session:
             lines.append(f'Windows Application Error record {fault["recordId"]}: '
                          f'{fault["module"]}+{fault["offsetHex"]} ({fault["exceptionHex"]})')
         (self.dir / 'report.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-        result = {k: self.state.get(k) for k in ('id', 'result', 'reason', 'restored', 'checks', 'restoreErrors', 'preflight', 'collectionComplete', 'collectionErrors','heartbeatHealth','guardianRecovery','interactiveSession','interactiveArtifacts','interactiveActorFixtures','ownerSceneHandoff','ownerSceneCaptures','gameProcessObservations','gameProcessObservationError','crashCapture','crashCaptureStopError','gameTermination','gracefulGameExit','forcedGameStop')}
+        result = {k: self.state.get(k) for k in ('id', 'result', 'reason', 'restored', 'checks', 'restoreErrors', 'backupCleanup', 'preflight', 'collectionComplete', 'collectionErrors','heartbeatHealth','guardianRecovery','interactiveSession','interactiveArtifacts','interactiveActorFixtures','ownerSceneHandoff','ownerSceneCaptures','gameProcessObservations','gameProcessObservationError','crashCapture','crashCaptureStopError','gameTermination','gracefulGameExit','forcedGameStop')}
         result.update((key, self.state[key]) for key in (
             'scenarioResult', 'scenarioReason', 'launchNotice', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
@@ -2319,6 +2321,7 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
     from .editions import target
     from .launch_attempts import await_free_host, run_on_board
 
+    check_staging_limits(P.value)
     automatic = launch_notice is None
     order = options.get('order')
     if automatic and requester is None and component_selection.selected() is None:
