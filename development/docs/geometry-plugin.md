@@ -129,8 +129,10 @@ transient cases. Check these fields even when transport succeeded.
 `geometry.matches[0].countSource` distinguishes inline `BSTriShape` counts
 from the fallback to `NiSkinPartition`. A skinned shape can have both inline
 counts zero. A complete stream has at most 64 partitions, 65535 global vertices
-and 65535 triangles. Dynamic shapes and absent CPU buffers cannot supply this
-read. A request can still return the scene pose when vertex data is unavailable.
+and 65535 triangles. A section with zero vertices, triangles, bones and
+strips retains its partition index. It contributes no faces or vertex data.
+Its selected local rows are all -1. At least one section must have an indexed
+triangle list. Dynamic shapes and absent CPU buffers cannot supply this read. A request can still return the scene pose when vertex data is unavailable.
 
 `vertices[].cpuPosition` comes from the attached, pre-skin CPU buffer.
 Runtime morphs or other edits may already be present. Skinned rows retain

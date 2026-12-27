@@ -75,14 +75,21 @@ struct Buffers {
             if (q.topology) readFaces(stream ? stream->rawIndexData : nullptr,info.triangleCount,count,nullptr);
             return;
         }
+        readPartitions(q,{part->partitions.data(),part->numPartitions});
+        check(skin->skinPartition.get()==part.get(),"partition_changed");
+    }
+
+    void readPartitions(const Selection& q, std::span<const RE::NiSkinPartition::Partition> parts)
+    {
         // Match selected global indices to partition-local rows in a single pass.
         std::vector<int> wanted(count,-1);
         for (unsigned i=0;i<q.indices.size();++i) wanted[q.indices[i]]=int(i);
         const auto* previous=static_cast<const RE::BSGraphics::TriShape*>(nullptr);
-        for (auto& p:std::span(part->partitions.data(),part->numPartitions)) {
-            check(p.vertices<=count && (p.vertices || !p.vertexMap) && p.numBones<=maxBones,"partition_extent");
-            Partition row{p.vertices,p.triangles,p.vertexMap!=nullptr};
+        for (const auto& p:parts) {
+            auto& row=partitions.emplace_back(Partition{p.vertices,p.triangles,p.vertexMap!=nullptr});
             row.local.assign(q.indices.size(),-1);
+            if (emptySection(p)) continue;
+            check(p.vertices<=count && (p.vertices || !p.vertexMap) && p.numBones<=maxBones,"partition_extent");
             if (p.bones && p.numBones) row.bones.assign(p.bones,p.bones+p.numBones);
             for (unsigned i=0;p.vertexMap && i<p.vertices;++i) {
                 const unsigned k=p.vertexMap[i];
@@ -92,7 +99,6 @@ struct Buffers {
                     row.local[slot]=static_cast<int>(i);
                 }
             }
-            partitions.push_back(std::move(row));
             if (!q.indices.empty() && pointError.empty() && (!previous || previous!=p.buffData)) {
                 try { readPoints(q,p.buffData,true); }
                 catch (const std::runtime_error& e) { pointError=e.what(); }
@@ -103,7 +109,6 @@ struct Buffers {
                 catch (const std::runtime_error& e) { faceError=e.what(); }
             }
         }
-        check(skin->skinPartition.get()==part.get(),"partition_changed");
     }
 
     void write(Json& out, const Selection& query, const Pose& pose, const Transform& world, bool skinned)
