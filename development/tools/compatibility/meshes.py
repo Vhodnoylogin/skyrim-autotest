@@ -7,13 +7,13 @@ from .assets import normalized
 
 def texture_sets(data):
     """TES5 classic/SSE blocks with an explicit BSShaderTextureSet count and lengths."""
-    pos = 0
+    pos, limit = 0, len(data)
 
     def get(count):
         nonlocal pos
         start = pos
         pos += count
-        if pos > len(data):
+        if pos > limit:
             raise ValueError('truncated NIF header or block')
         return data[start:pos]
 
@@ -44,7 +44,7 @@ def texture_sets(data):
     for _ in range(num):
         string()
     get(number() * 4)
-    result = []
+    result, issues = [], []
     for i in range(count):
         kind, = unpack_from('<H', indices, i * 2)
         size, = unpack_from('<I', sizes, i * 4)
@@ -53,25 +53,37 @@ def texture_sets(data):
         if types[kind] != b'BSShaderTextureSet':
             pos += size
             continue
-        end = pos + size
-        length = number()
-        if length > 64:
-            raise ValueError('unexpected texture count')
-        for slot in range(length):
-            raw = string().rstrip(b'\0')
+        limit = pos + size
+        try:
+            length = number()
+            if length > 64:
+                raise ValueError('unexpected texture count ' + str(length))
+            # Validate the entire layout before trusting any slot in this block.
+            entries = [string().rstrip(b'\0') for _ in range(length)]
+            if pos != limit:
+                raise ValueError('inconsistent texture set size')
+        except ValueError as exc:
+            issues.append(dict(block=i, size=size, slot=None, reason=str(exc)))
+            continue
+        finally:
+            pos, limit = limit, len(data)
+        for slot, raw in enumerate(entries):
             if not raw.lower().endswith(b'.dds'):
                 continue
             try:
                 name = raw.decode('utf-8')
             except UnicodeError:
                 name = raw.decode('cp1252', 'replace')
-            key = normalized(name.strip())
-            if '\0' in key:
-                raise ValueError('invalid NIF texture name')
+            try:
+                name = name.strip()
+                if name.startswith(('/', '\\')) or '\0' in name:
+                    raise ValueError('invalid NIF texture name')
+                key = normalized(name)
+            except ValueError as exc:
+                issues.append(dict(block=i, slot=slot, reason=str(exc), value=name[:512]))
+                continue
             result.append((i, slot, 'textures/' + key.removeprefix('textures/')))
-        if pos != end:
-            raise ValueError('inconsistent texture set size')
-    return tuple(result)
+    return tuple(result), tuple(issues)
 
 
 def inspect(assets, origins, emit, model_refs):
@@ -95,11 +107,16 @@ def inspect(assets, origins, emit, model_refs):
         counts[source, archive]['candidates'] += 1
         if name in model_refs:
             counts[source, archive]['linked'] += 1
-        slots = assets.extract(name, 'textureSets', texture_sets, limit=64 << 20)
-        if slots is None:
+        decoded = assets.extract(name, 'textureSets', texture_sets, limit=64 << 20)
+        if decoded is None:
             summary['unparsed'] += 1
             continue
-        summary['parsed'] += 1
+        slots, issues = decoded
+        summary['partial' if issues else 'parsed'] += 1
+        for issue in issues:
+            rule = 'invalid_texture_block' if issue['slot'] is None else 'invalid_texture_slot'
+            summary[rule] += 1
+            emit('review', rule, source, mesh=name, archive=archive, record=model_refs.get(name), **issue)
         summary['slots'] += len(slots)
         for block, slot, texture in slots:
             if texture not in assets:

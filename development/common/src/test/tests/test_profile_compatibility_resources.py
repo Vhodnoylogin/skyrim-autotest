@@ -28,11 +28,16 @@ def attach(cls, prop=b'', kind=1, value=b''):
             + (small(prop) + bytes([kind, 1]) + value if prop else b''))
 
 
-def nif(texture):
-    block = pack('<I', 2) + string(texture) + string(b'')
-    return (b'Gamebryo File Format, Version 20.2.0.7\n' + pack('<IBIII', 0x14020007, 1, 12, 1, 100)
+def nif(*blocks):
+    count = len(blocks)
+    return (b'Gamebryo File Format, Version 20.2.0.7\n' + pack('<IBIII', 0x14020007, 1, 12, count, 100)
             + b'\x00' * 3 + pack('<H', 1) + string(b'BSShaderTextureSet')
-            + pack('<HIIII', 0, len(block), 0, 0, 0) + block)
+            + bytes(count * 2) + b''.join(pack('<I', len(block)) for block in blocks)
+            + bytes(12) + b''.join(blocks))
+
+
+def textures(*slots):
+    return pack('<I', len(slots)) + b''.join(map(string, slots))
 
 
 class ResourceTests(unittest.TestCase):
@@ -82,12 +87,33 @@ class ResourceTests(unittest.TestCase):
                 members.decode(data, version, maximum)
 
     def test_nif_reads_blocks_and_bounds(self):
-        data = nif(b'Textures\\abc.dds')
-        self.assertEqual(meshes.texture_sets(data), ((0, 0, 'textures/abc.dds'),))
-        for bad in (data[:-1], data[:50], nif(b'../outside.dds'), nif(b'Z:\\test.dds')):
+        data = nif(textures(b'Textures\\abc.dds', b''))
+        self.assertEqual(meshes.texture_sets(data), (((0, 0, 'textures/abc.dds'),), ()))
+        for bad in (data[:-1], data[:50]):
             with self.assertRaises(ValueError):
                 meshes.texture_sets(bad)
-        self.assertEqual(meshes.texture_sets(nif(b'abc.txt')), ())
+        self.assertEqual(meshes.texture_sets(nif(textures(b'abc.txt'))), ((), ()))
+
+    def test_nif_rejects_one_unsafe_slot_without_skipping_valid_siblings(self):
+        for unsafe in (b'../outside.dds', b'Z:\\test.dds', b'\\\\host\\share.dds', b'/etc/a.dds', b'a\0x.dds'):
+            data = nif(textures(unsafe, b'abc.dds'))
+            slots, issues = meshes.texture_sets(data)
+            self.assertEqual(slots, ((0, 1, 'textures/abc.dds'),))
+            self.assertEqual([(v['block'], v['slot']) for v in issues], [(0, 0)])
+        mesh = 'meshes/a.nif'
+        with assets.Assets({mesh: [dict(name='src')]}, {}) as store:
+            with patch.object(store, 'extract', return_value=(slots, issues)):
+                counts = meshes.inspect(store, {}, self.emit, {mesh: 'ref'})
+        self.assertEqual((counts['partial'], counts['slots']), (1, 1))
+        self.assertEqual(self.rows[0]['code'], 'invalid_texture_slot')
+        self.assertEqual(self.rows[1]['paths'], ['textures/abc.dds'])
+
+    def test_nif_bad_layout_does_not_cross_block_or_guess_offsets(self):
+        for bad in (b'', pack('<I', 0xffffffff), textures(b'a.dds') + b'x',
+                    textures(b'bad.dds', b'foo.dds')[:-1]):
+            slots, issues = meshes.texture_sets(nif(bad, textures(b'ok.dds')))
+            self.assertEqual(slots, ((1, 0, 'textures/ok.dds'),))
+            self.assertEqual([(v['block'], v['slot'], v['size']) for v in issues], [(0, None, len(bad))])
 
     def test_direct_alias_and_fragment_are_separate(self):
         obj = pack('<HhI', 0, -1, 0x01000203)
