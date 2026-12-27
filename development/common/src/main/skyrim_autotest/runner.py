@@ -22,7 +22,7 @@ import urllib.error
 import uuid
 import zipfile
 
-from .config import P, configure as configure_paths
+from .config import P, check_staging_limits, configure as configure_paths
 from . import native, transport
 from .dashboard import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
 from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_reference_world,
@@ -180,6 +180,7 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
 
         vr_startup.require_configuration(configuration)
     source, loader_contract = profile_inputs.launch_files(configuration, profile, selected)
+    check_staging_limits(configuration)
     verify_staged_sources(P.staged_plugins)
     busy = [p for p in native.processes() if p['name'].lower() in VR_ACTIVE_NAMES | GAME_NAMES | {'modorganizer.exe'}]
     idle_mo2 = [p for p in busy if p['name'].lower() == 'modorganizer.exe']
@@ -2296,6 +2297,7 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
     from .editions import target
     from .launch_attempts import run_on_board
 
+    check_staging_limits(P.value)
     automatic = launch_notice is None
     order = options.get('order')
     if automatic and requester is None and component_selection.selected() is None:

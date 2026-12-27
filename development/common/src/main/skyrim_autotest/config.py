@@ -22,6 +22,24 @@ def _field_error(field, code, reason, **details):
     return ConfigurationError(f'{field} {reason}', diagnostic={'field': field, 'code': code, **details})
 
 
+def check_staging_limits(configuration):
+    """Reject a write that would put the target beyond the recovery reader's limit."""
+    if not configuration.get('root_builder_passive'):
+        return
+    from .root_builder import MAX_FILE_BYTES
+    for index, plugin in enumerate(configuration.get('staged_plugins', ())):
+        source = Path(plugin['source'])
+        try:
+            size = source.stat().st_size
+        except FileNotFoundError:
+            continue  # Source existence and content pins are checked before staging.
+        if size > MAX_FILE_BYTES:
+            raise _field_error(f'staged_plugins[{index}].source', 'file-too-large',
+                               f'is {size} bytes, over the passive Root Builder limit of {MAX_FILE_BYTES}. '
+                               'Install large assets as a separate test mod instead.',
+                               sizeBytes=size, limitBytes=MAX_FILE_BYTES)
+
+
 def validate_staged_rows(plugins):
     """Report malformed staging declarations before consulting the environment."""
     if not isinstance(plugins, list):
@@ -406,6 +424,7 @@ def configure(value, base=None, *, discover_installed=False):
     # Bind installed plugins once, before publishing the same inputs to both
     # config-check and the runner. Recovery uses an already frozen configuration.
     if discover_installed:
+        check_staging_limits(result)
         from .installed_plugins import discover
         _validated(discover, result, mods, errors=(ValueError, OSError, RuntimeError))
     P.value = result

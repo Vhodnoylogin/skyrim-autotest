@@ -45,6 +45,28 @@ class StagedConfigurationTests(unittest.TestCase):
         self.assertEqual(detail['code'], code)
         return detail
 
+    def test_passive_recovery_limit_is_checked_before_overwrite_or_queue(self):
+        from skyrim_autotest import root_builder as rb, root_builder_passive as passive
+        policy = dict(mode=passive.MODE, settingsProof=passive.PROOF, mutableGameFiles=[],
+                      pluginTreeSha256=rb.SUPPORTED_PLUGIN_SHA256,
+                      dataTreeSha256='a' * 64, loaderSha256='b' * 64, mo2ExeSha256='c' * 64)
+        model = self.root / 'model.bin'
+        model.write_bytes(b'12345')
+        row = dict(self.valid_row, source=str(model), destination='SKSE/Plugins/model.bin')
+        value = dict(root_builder_passive=policy, staged_plugins=[row])
+        with patch.object(rb, 'MAX_FILE_BYTES', 4), patch('skyrim_autotest.dashboard.await_turn') as reserve:
+            code, report = self.check_config([row], edition='se', root_builder_passive=policy)
+            self.assertEqual(code, 2, report)
+            self.assertEqual(report['configurationError']['code'], 'file-too-large')
+            self.assertEqual(report['configurationError']['limitBytes'], 4)
+            with patch.object(config.P, 'value', value), self.assertRaises(config.ConfigurationError):
+                runner.dispatch('test', {}, requester='test')
+            reserve.assert_not_called()
+            self.assertFalse((self.root / 'overwrite').exists())
+            config.check_staging_limits({'staged_plugins': [row]})
+            model.write_bytes(b'1234')
+            config.check_staging_limits(value)
+
     def test_extra_claw_metadata_identifies_the_row_and_key(self):
         detail = self.assert_refusal({**self.valid_row, 'bytes': 'private-diagnostic-value'}, 'unexpected', 'bytes')
         self.assertEqual(detail['unexpectedFields'], ['bytes'])

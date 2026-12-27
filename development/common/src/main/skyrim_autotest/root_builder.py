@@ -18,6 +18,7 @@ from .copied_profile import _rows
 
 
 SUPPORTED_PLUGIN_SHA256 = 'b1c2ae18837b625016a125d7e8897d6f7b73016bef6d64ddd398c7643b898e9f'
+MAX_FILE_BYTES = 256 * 1024 * 1024
 _EXCLUDED = {'data', 'data files', 'saves', 'morrowind.ini'}
 _BUNDLE = {'sksevr_loader.exe', 'sksevr_1_4_15.dll', 'sksevr_steam_loader.dll'}
 _DISABLED = {'OpenComposite Unleashed for Skyrim VR', 'OpenComposite Unleashed for Skyrim VR - No Grip Ready Weapon'}
@@ -82,7 +83,7 @@ def _hash(path, *, readonly_hardlink=False):
         before = os.fstat(stream.fileno())
         if before.st_nlink != 1 and not readonly_hardlink:
             _fail('Root Builder mutable scope contains an unexpected hard-linked file: ' + str(path))
-        if not stat.S_ISREG(before.st_mode) or before.st_size > 256 * 1024 * 1024:
+        if not stat.S_ISREG(before.st_mode) or before.st_size > MAX_FILE_BYTES:
             _fail('Root Builder file is not a bounded regular file')
         digest = hashlib.sha256()
         for block in iter(lambda: stream.read(1024 * 1024), b''):
