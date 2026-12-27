@@ -434,11 +434,9 @@ def prepare(session, contract):
     record['phase'] = 'intent'
     session.state['rootBuilderPassive'] = record
     session.save()
-    for name in sorted(contract['data']['files']):
-        path = Path(contract['data']['path']) / name
-        session.snapshot(path)
-        record['snapshotPaths'].append(str(path.resolve()))
-        session.save()
+    # Passive Root Builder data is read-only. _unchanged verifies the entire
+    # inventory before launch and restoration. Never duplicate its own backups.
+    # Older recovery records may still list these files in snapshotPaths.
     session.write(ini, stage_text(ini.read_text(encoding='utf-8-sig')))
     _off(ini)
     record.update(phase='prepared', stagedIniSha256=rb._hash(ini)['sha256'])

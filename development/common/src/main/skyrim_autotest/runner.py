@@ -381,10 +381,9 @@ class Session:
         if path.exists() and not path.is_file():
             raise Blocked(f'Snapshot target is not a regular file: {path}')
         if path.is_file():
-            backup = self.dir / 'backups' / str(len(self.state['snapshots']))
-            backup.parent.mkdir(exist_ok=True)
-            shutil.copy2(path, backup)
-            entry.update(backup=str(backup), sha256=sha(backup))
+            from . import rollback
+            entry.update(rollback.capture(self, path))
+            self.state.pop('pendingBackup')
         self.state['snapshots'].append(entry)
         self.save()  # Write-ahead: no mutation until the durable backup is registered.
 
@@ -1348,8 +1347,11 @@ class Session:
             raise RuntimeError('Unexpected session before owned shutdown; shared runtime preserved: ' + str(foreign))
 
     def cleanup(self):
+        if 'backupCleanup' in self.state:
+            from . import rollback
+            return rollback.finish(self)
         if self.state.get('setupStarted') is False and not any(self.state.get(key) for key in (
-                'game', 'owned', 'snapshots', 'launchIntents', 'testProfile', 'hardwareFrame')):
+                'game', 'owned', 'snapshots', 'pendingBackup', 'launchIntents', 'testProfile', 'hardwareFrame')):
             self.state.update(restored=True, restorationNotRequired=True)
             self.save()
             self.log('restoration-not-required', reason='The runner never started setup')
@@ -1564,9 +1566,8 @@ class Session:
             shutil.move(str(source), str(destination))
             self.state['profileArchive'] = str(destination)
             self.save()
-        self.state['restored'] = True
-        self.save()
-        self.log('restored', files=len(self.state['snapshots']))
+        from . import rollback
+        rollback.finish(self)
 
     def report(self):
         if 'windowsFault' not in self.state:
@@ -1630,7 +1631,7 @@ class Session:
             lines.append(f'Windows Application Error record {fault["recordId"]}: '
                          f'{fault["module"]}+{fault["offsetHex"]} ({fault["exceptionHex"]})')
         (self.dir / 'report.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-        result = {k: self.state.get(k) for k in ('id', 'result', 'reason', 'restored', 'checks', 'restoreErrors', 'preflight', 'collectionComplete', 'collectionErrors','heartbeatHealth','guardianRecovery','interactiveSession','interactiveArtifacts','interactiveActorFixtures','ownerSceneHandoff','ownerSceneCaptures','gameProcessObservations','gameProcessObservationError','crashCapture','crashCaptureStopError','gameTermination','gracefulGameExit','forcedGameStop')}
+        result = {k: self.state.get(k) for k in ('id', 'result', 'reason', 'restored', 'checks', 'restoreErrors', 'backupCleanup', 'preflight', 'collectionComplete', 'collectionErrors','heartbeatHealth','guardianRecovery','interactiveSession','interactiveArtifacts','interactiveActorFixtures','ownerSceneHandoff','ownerSceneCaptures','gameProcessObservations','gameProcessObservationError','crashCapture','crashCaptureStopError','gameTermination','gracefulGameExit','forcedGameStop')}
         result.update((key, self.state[key]) for key in (
             'scenarioResult', 'scenarioReason', 'launchNotice', 'devbenchStartup', 'devbenchStartupFailure',
             'vrSkseDispatch', 'seSkseDispatch', 'startupRecoveryUncertainty', 'launchReadbackRecovery',
