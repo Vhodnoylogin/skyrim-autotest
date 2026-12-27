@@ -31,7 +31,19 @@ _RISKS = {'generator_target_missing', 'generator_target_inactive', 'generator_em
           'pg_original_changed', 'pg_patched_mismatch', 'pg_output_overridden'}
 
 
-def collect(index, profile, files, assets, emit):
+def layer_versions(layer, providers):
+    """MO2 package labels only. They do not establish file or API versions."""
+    detail = dict(layer)
+    if layer['kind'] == 'mod':
+        detail['packageVersion'] = providers.get(layer['name'], {}).get('version') or None
+    if layer.get('overriddenBy'):
+        detail['overriddenByVersions'] = {
+            name: providers.get(name, {}).get('version') or None for name in layer['overriddenBy']
+        }
+    return detail
+
+
+def collect(index, profile, files, assets, emit, providers):
     name = profile['profile']
     try:
         import generator_inputs
@@ -66,7 +78,8 @@ def collect(index, profile, files, assets, emit):
                    otherBehaviorFiles=len(evidence['behaviors'].get('otherMeshes', ())),
                    alternativesComplete=evidence.get('alternativesComplete'), alternativeIssues=alternatives,
                    inputDocuments=len(evidence['documents']), settings=evidence['settings'],
-                   layers=evidence['layers'], pluginBindings=evidence['pluginBindings'],
+                   layers=[layer_versions(layer, providers) for layer in evidence['layers']],
+                   pluginBindings=evidence['pluginBindings'],
                    pandora=evidence['pandora'], bodyslide=brief, pg=evidence['pg'],
                    freshness='per-manifest-only')
     return summary, body

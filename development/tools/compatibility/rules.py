@@ -110,6 +110,19 @@ def form(key):
     return f'{key[0]}:{key[1]:06X}'
 
 
+def _model_hints(paths, available):
+    """Literal requests stay unresolved even if another weight or suffix exists."""
+    weights, suffixed = {}, {}
+    for path in paths:
+        if path.endswith(('_0.nif', '_1.nif')):
+            other = path[:-5] + ('1' if path[-5] == '0' else '0') + '.nif'
+            if other in available:
+                weights[path] = other
+        elif not path.endswith('.nif') and path + '.nif' in available:
+            suffixed[path] = path + '.nif'
+    return dict(oppositeWeight=weights, withNifExtension=suffixed)
+
+
 def content(plugins, available, emit, *, vr=False, model_refs=None):
     """Resolve references in the source file's own MAST space before applying overrides."""
     winning = {}
@@ -170,18 +183,17 @@ def content(plugins, available, emit, *, vr=False, model_refs=None):
         if not records:
             continue
         paths = sorted({p for p, _, _ in records})
-        weights = {p: p[:-5] + ('1' if p[-5] == '0' else '0') + '.nif'
-                   for p in paths if p.endswith(('_0.nif', '_1.nif'))}
         emit('review', 'other_model_reference', source, record=kind, count=len(paths),
              references=len(records), paths=paths, examples=[dict(path=p, form=f, field=k)
-             for p, f, k in records[:6]], oppositeWeight={p: w for p, w in weights.items() if w in available})
+             for p, f, k in records[:6]], **_model_hints(paths, available))
     for name, refs in missing.items():
         emit('risk', 'missing_arma', name, count=len(refs), examples=refs[:4])
     for (name, inherited), pairs in meshes.items():
         paths = sorted({path for path, _ in pairs})
         emit('review' if inherited else 'risk', 'base_model_reference' if inherited else 'missing_model',
              name, count=len(paths), paths=paths, references=len(pairs),
-             examples=[{'model': p, 'arma': key} for p, key in sorted(pairs)[:4]])
+             examples=[{'model': p, 'arma': key} for p, key in sorted(pairs)[:4]],
+             **_model_hints(paths, available))
     for (script, source, kind, original), refs in sorted(absent.items()):
         emit('review' if original else 'risk', 'base_script_unresolved' if original else 'missing_script',
              script, plugin=source, record=kind, count=len(refs), examples=refs[:5], forms=refs)

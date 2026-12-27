@@ -12,7 +12,7 @@ import zlib
 TOOLS = Path(__file__).resolve().parents[4] / 'tools'
 sys.path.insert(0, str(TOOLS))
 from compatibility import archives, assets, configuration, declarations, interfaces
-from compatibility import links, members, meshes, packages, records, rules, vmad
+from compatibility import generation, links, members, meshes, packages, records, rules, vmad
 
 
 def small(name):
@@ -86,6 +86,26 @@ class ResourceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 members.decode(data, version, maximum)
 
+    def test_model_hints_do_not_resolve_a_literal_armor_link(self):
+        from types import SimpleNamespace as Obj
+        addon, armor = ('a.esp', 1), ('a.esp', 2)
+        paths = ('meshes/b_1.nif', 'meshes/mask', 'meshes/none')
+        def entry(kind, links):
+            return Obj(kind=kind, links=links, models=[], attachments=set(), deleted=False)
+        mod = Obj(name='A.esp', entries={addon: entry('ARMA', paths), armor: entry('ARMO', [addon])})
+        rules.content({'a.esp': mod}, {'meshes/b_0.nif', 'meshes/mask.nif'}, self.emit)
+        row, = self.rows
+        self.assertEqual((row['code'], row['count'], row['paths']), ('missing_model', 3, list(paths)))
+        self.assertEqual(row['oppositeWeight'], {paths[0]: 'meshes/b_0.nif'})
+        self.assertEqual(row['withNifExtension'], {paths[1]: 'meshes/mask.nif'})
+
+    def test_layer_versions_are_optional_labels_without_mutating_bridge(self):
+        src = dict(kind='mod', name='a', overriddenBy={'b': 2, 'c': 1})
+        row = generation.layer_versions(src, {'a': {'version': '1.5'}, 'b': {'version': '2'}})
+        self.assertEqual(row['packageVersion'], '1.5')
+        self.assertEqual(row['overriddenByVersions'], {'b': '2', 'c': None})
+        self.assertNotIn('packageVersion', src)
+
     def test_nif_reads_blocks_and_bounds(self):
         data = nif(textures(b'Textures\\abc.dds', b''))
         self.assertEqual(meshes.texture_sets(data), (((0, 0, 'textures/abc.dds'),), ()))
@@ -114,6 +134,11 @@ class ResourceTests(unittest.TestCase):
             slots, issues = meshes.texture_sets(nif(bad, textures(b'ok.dds')))
             self.assertEqual(slots, ((1, 0, 'textures/ok.dds'),))
             self.assertEqual([(v['block'], v['slot'], v['size']) for v in issues], [(0, None, len(bad))])
+
+    def test_invalid_block_table_keeps_first_layout_error_without_using_earlier_slots(self):
+        broken = nif(textures(b'first.dds'), pack('<I', 654321), textures(b'last.dds'))[:-2]
+        with self.assertRaisesRegex(ValueError, 'range at block 2.*texture block 1.*654321'):
+            meshes.texture_sets(broken)
 
     def test_direct_alias_and_fragment_are_separate(self):
         obj = pack('<HhI', 0, -1, 0x01000203)
@@ -147,6 +172,29 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(forms.status(('patch.esp', 0x14)), 'missing')
         self.assertEqual(forms.status(('skyrim.esm', 123)), 'deleted')
         self.assertEqual(forms.status(('unknown.esm', 0x14)), 'unresolved')
+
+    def test_no_master_player_reference_is_an_ambiguity_only_under_exact_conditions(self):
+        for name, alias, masters, raw, owned, expected in (
+                ('playerref', -1, (), 0x14, None, 'review'),
+                ('playerref', -1, (), 0x14, b'REFR', None),
+                ('playerref', -1, (), 0x14, False, 'risk'),
+                ('playerref', -1, ('base.esm',), 0x14, None, 'risk'),
+                ('playerref', -1, (), 0x15, None, 'risk'),
+                ('another', -1, (), 0x14, None, 'risk'),
+                ('playerref', 3, (), 0x14, None, 'risk')):
+            self.rows.clear()
+            p = records.Plugin('X.esp', 1, masters, False)
+            if owned is not None:
+                p.own[raw] = owned
+            row = records.Entry('QUST', False)
+            prop = vmad.Property(name, 1, ((('x.esp', raw), alias),))
+            row.bindings = (vmad.Binding('direct', 'child', (prop,)),)
+            p.entries['x.esp', 2] = row
+            with assets.Assets({}, {}) as src:
+                links.audit({'x.esp': p}, links.Forms({'x.esp': p}), src, self.emit)
+            self.assertEqual([i['level'] for i in self.rows], [expected] if expected else [])
+            if expected == 'review':
+                self.assertEqual(self.rows[0]['code'], 'ambiguous_player_reference')
 
     def test_unavailable_vmad_ancestor_does_not_create_unknown_property(self):
         p = records.Plugin('x', 1, (), False)

@@ -27,6 +27,7 @@ ADVICE = {
     'vmad_extension_unknown': 'Inspect the extension in a plugin editor. Only the decoded direct bindings were evaluated.',
     'vmad_value_change': 'Compare the two normalized property values and any later overrides before considering a patch.',
     'invalid_vmad_index': 'Check the raw property FormID against the local master table. Do not reinterpret it in the global load order.',
+    'ambiguous_player_reference': 'Verify PlayerRef in game. The plugin has no masters or local record for raw 00000014, which might denote the engine player.',
     'missing_vmad_target': 'Trace this property to the owning master and check for deletion or a missing form.',
     'undeclared_property': 'Check that the winning compiled script and the attaching plugin were built for the same schema.',
     'property_type_mismatch': 'Compare property types, including scalar versus array, in both VMAD and the winning PEX.',
@@ -237,7 +238,7 @@ def analyze(profile, index, saved, cache, documents, files, root, assets, seven,
     libraries = interfaces.inspect(assets, bsa, classes, providers, read, emit, vr=vr)
     mesh_stats = meshes.inspect(assets, bsa, emit, model_refs)
     configs = configuration.inspect(assets, active, forms, read, emit)
-    generated, body = generation.collect(index, profile, files, assets, emit)
+    generated, body = generation.collect(index, profile, files, assets, emit, providers)
     generation.alternatives(index, name, findings, body)
     coverage = assets.report(emit)
     counts = Counter(item['level'] for item in findings)
