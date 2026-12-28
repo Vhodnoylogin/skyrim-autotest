@@ -68,6 +68,12 @@ MO2. It supplies `verify-load`, `verify-snapshot-series`, `verify-motion`,
 `verify-photo` and the older `review-draft` command. Keep the run intact until these checks finish, then clean it up. Live save protection, observations and recovery run inside
 both installed editions.
 
+### Optional saved-profile checks
+
+When asked to inspect a saved SE or VR profile offline, use the matching installation's Bridge Research add-on. With Bridge 2.6.5, resolve `<MO2>\plugins\mo2aibridge\research` from the discovered MO2 directory. Read its `README.md`. In PowerShell, replace `<MO2>` with that instance's directory and run `& "<MO2>\plugins\mo2aibridge\research\Research.cmd" saved --instance "<MO2>"`. Use `project` or `generators` with the same `--instance` and an exact `--profile` for more detail. Keep results on stdout. These reads need no game launch, API token or queue ticket.
+
+For plugin, script and archive checks, the Autotest repository provides `development/tools/compatibility/check.py` and `development/docs/profile-compatibility.md`. Pass the installed Research directory as `--bridge` and leave `--autotest` unset. The add-on contains only part of the Autotest library. Report incomplete reads, including redirected paths, before interpreting profile findings. These tools are optional for a managed game session.
+
 ### Optional observer mods (agent setup)
 
 The core works without observer mods. Keep the edition prerequisites below, including SKSE, DevBench, MO2 API Bridge and the shared queue. For each extra observation install one matching SE or VR ZIP as a **separate** MO2 mod. Enable it in the test profile before connecting. Do not merge into the core, copy to Overwrite or stage a second DLL. Only enable trusted binaries after checking their archive hashes. SKSE loads enabled DLLs at startup even if the agent never requests a sample.

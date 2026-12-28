@@ -59,6 +59,9 @@ class NativeRecipeTests(unittest.TestCase):
                 native.assert_called_once()
             with ZipFile(bundle) as archive:
                 self.assertEqual(archive.read(PREFIX + 'se-wait.md'), (DEV/'docs/se-wait.md').read_bytes())
+                guide = archive.read(PREFIX + 'START-HERE.md')
+                self.assertIn(rb'plugins\mo2aibridge\research\Research.cmd', guide)
+                self.assertIn(b'--bridge', guide)
                 self.assertNotIn(PREFIX + 'skyrim_autotest/debug.py', archive.namelist())
                 for name in (*GUIDES.values(), 'se-wait.md'):
                     guide = archive.read(PREFIX+name).decode('utf-8')

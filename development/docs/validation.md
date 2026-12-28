@@ -1,5 +1,46 @@
 # Validation and scope
 
+## 2026-12-28 installed Bridge Research 2.6.5
+
+The [offline checker](profile-compatibility.md) loaded Research from each
+instance's own `plugins\mo2aibridge\research` directory. All 65 files listed
+in each of the four installed manifests passed SHA-256 verification. The
+checks used isolated Python 3.14.11 with bytecode writes disabled. The
+standard JSON passes denied writes, child processes, networking and access
+to other repositories. No Bridge checkout, MO2 session or game was required.
+
+| Instance | Saved profiles | Active plugins | MAST links | Read complete | Exit |
+| --- | ---: | ---: | ---: | --- | ---: |
+| SE | 5 | 276 | 792 | Yes | 0 |
+| VR | 5 | 1,156 | 3,615 | Yes | 1 |
+| SE test | 6 | 110 | 278 | Yes | 0 |
+| VR test | 22 | 216 | 324 | No | 2 |
+
+Counts include repeated plugins across profiles. The comparison used
+the same saved inputs for each pair, excluding other sessions' disposable
+profiles. The checker with its own 0.6.0a7 library and with the full installed
+Autotest libraries (0.4.0 on the gaming instances, 0.5.1 on the test instances)
+gave matching normalized JSON within each pair. The Research CLI uses its
+own 15-module 0.5.0 subset. Its `saved`, `project` and `generators` commands
+were also exercised on one profile per instance. Separate 7-Zip listings
+matched 9 Papyrus Extender files on SE and 8 on VR by size and CRC32.
+
+- VR Core retained the light-plugin error for 14 local IDs in
+  `VR poison VFX.esp`. The two gaming reports matched the earlier baseline.
+- In VR test, both `project` and `generators` reported two redirected
+  directories for the Small and Turbo Whisper models, including for a
+  profile where that mod was disabled. Autotest preserved the incomplete
+  read. Eight profiles had unknown primary states. All 44 dependent links
+  remained individually visible as `unknown_master_state` gaps. Two active
+  plugin files were missing from an older QASmoke profile's projection.
+- A pass that overlapped an Overwrite change stopped with
+  `Physical layer changed`. It was discarded. A new read after restoration
+  confirmed the same two redirected paths, with 154 checked profile
+  documents unchanged during that read.
+
+These results cover saved data and the installed Python interfaces.
+They do not establish live VFS, game startup or generator freshness.
+
 ## 2026-12-28 SE wait investigation
 
 The two [log cleanup trials](#2026-12-28-skse-log-cleanup-on-se-and-vr)
