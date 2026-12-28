@@ -696,13 +696,14 @@ def _vanished_webhelper(session, native, rows, samples, row, policy, remaining, 
 
 
 def _draining_helper(session, row, known):
-    """Only an exact retained helper and an acknowledged quit permit more observation."""
+    """Only a retained helper after a successfully posted quit can wait longer."""
     if (session.state.get('phase') != 'stop-and-restore' or not known
             or row.get('name', '').casefold() != 'vrwebhelper.exe'):
         return False
     state = session.state['vrProcessCustody']
     if 'shutdownDeadline' not in state or not any(
             intent['outcome'] == 'response-observed' and intent.get('route') == 'normal-monitor-quit-all'
+            and intent.get('postAccepted') is True
             and any(member['name'] == 'vrmonitor.exe' and member['identity'] == intent['identity']
                     for member in state['members']) for intent in state['shutdownIntents']):
         return False
@@ -893,7 +894,12 @@ def shutdown(session, native, clock):
                 _remaining(session, clock, end)
                 if clock.time() >= cap['wall']:
                     raise Refused('deadline', 'Original shutdown wall deadline expired; no process action')
-                native.close(ident)
+                receipt = native.close(ident)
+                # PostMessage success confirms queueing only. It cannot certify
+                # that the monitor handled the message or that anything exited.
+                prior['postAccepted'] = (isinstance(receipt, dict) and receipt.get('requested') is True
+                                         and any(window.get('accepted') is True
+                                                 for window in receipt.get('windows', [])))
                 prior['outcome'] = 'response-observed';session.save()
                 session.log('vr-owned-child-close', member=member, route=prior['route'])
         # A known close is not repeated. Unknown outcomes and supervised helper remnants

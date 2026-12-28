@@ -599,6 +599,7 @@ class CustodyTests(unittest.TestCase):
                     pending[item['pid']] = self.clock.tick + delay + (item['pid'] == 2724)
                 elif item['pid'] != 40432:
                     self.native._remove(item)
+            return {'requested': True, 'windows': [{'accepted': True}]}
 
         def advance():
             for pid, end in list(pending.items()):
@@ -681,6 +682,10 @@ class CustodyTests(unittest.TestCase):
             return custody._draining_helper(self.session, {**row, **changes}, self.ids[2724])
         self.assertFalse(eligible())
         intent['outcome'] = 'response-observed'
+        self.assertFalse(eligible())
+        intent['postAccepted'] = False
+        self.assertFalse(eligible())
+        intent['postAccepted'] = True
         self.assertTrue(eligible())
         self.assertFalse(eligible(parent=40432))
         self.assertFalse(eligible(name='vrserver.exe'))
