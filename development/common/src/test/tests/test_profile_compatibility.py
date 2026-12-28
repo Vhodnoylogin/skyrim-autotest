@@ -83,6 +83,17 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertEqual(self.codes(), ['late_master', 'inactive_master'])
 
+    def test_unknown_master_keeps_each_dependency_unverified(self):
+        rows = [dict(plugin='Base.esm', state='unknown'), dict(plugin='Off.esm', state='unstarred')]
+        mods = {'a.esp': records.parse(header(b'BASE.esm', b'Off.esm', b'Gone.esm'), 'A.esp'),
+                'b.esp': records.parse(header(b'base.esm'), 'B.esp')}
+        self.assertEqual(rules.masters({'a.esp': {}, 'b.esp': {}}, mods, self.emit, plugin_rows=rows), 4)
+        self.assertEqual([(f['level'], f['rule'], f['master']) for f in self.findings], [
+            ('gap', 'unknown_master_state', 'base.esm'),
+            ('error', 'inactive_master', 'off.esm'),
+            ('error', 'inactive_master', 'gone.esm'),
+            ('gap', 'unknown_master_state', 'base.esm')])
+
     def test_light_checks_only_local_ids_even_when_scanning_an_inactive_copy(self):
         data = header(b'Master.esm', light=True)
         for fid in (0xFAFE, 0x1000FFF, 0x1001000):
@@ -231,7 +242,30 @@ class CompatibilityTests(unittest.TestCase):
         result = json.loads(out.getvalue())
         self.assertFalse(result['readComplete'])
         self.assertIn('mo2aibridge_research', result['error'])
+        self.assertIn('plugins/mo2aibridge/research', result['error'])
         self.assertEqual(sys.path, original)
+
+    def test_help_identifies_the_installed_research_addon(self):
+        with patch.object(sys, 'argv', ['check.py', '--help']), contextlib.redirect_stdout(io.StringIO()) as out:
+            with self.assertRaises(SystemExit) as result:
+                check.main()
+        self.assertEqual(result.exception.code, 0)
+        self.assertIn('plugins/mo2aibridge/research', out.getvalue())
+        self.assertNotIn('Bridge development/src', out.getvalue())
+
+    def test_incomplete_projection_shows_paths_once_and_preserves_json_and_exit(self):
+        issues = [dict(reason='redirected', path=f'mods/model{i}') for i in range(8)]
+        report = dict(game='Skyrim VR', profiles=[], recommendations={}, readComplete=False, projectionIssues=issues)
+        args = ['check.py', '--instance', '.', '--bridge', 'plugins/mo2aibridge/research']
+        with patch.object(check, '_use_package'), patch.object(check, 'inspect', return_value=report):
+            with patch.object(sys, 'argv', args), contextlib.redirect_stdout(io.StringIO()) as short:
+                self.assertEqual(check.main(), 2)
+            with patch.object(sys, 'argv', args + ['--json']), contextlib.redirect_stdout(io.StringIO()) as full:
+                self.assertEqual(check.main(), 2)
+        self.assertEqual(short.getvalue().count('redirected mods/model0'), 1)
+        self.assertNotIn('mods/model7', short.getvalue())
+        self.assertIn('projectionIssues', short.getvalue())
+        self.assertEqual(json.loads(full.getvalue())['projectionIssues'], issues)
 
     def test_imported_package_from_other_checkout_is_rejected(self):
         foreign = SimpleNamespace(__file__='other/mo2aibridge_research/__init__.py')

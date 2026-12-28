@@ -12,6 +12,10 @@ def primaries(vr=False):
     return _IMPLICIT_SE_MASTERS | ({'skyrimvr.esm'} if vr else set())
 
 
+def _unknown_plugins(rows):
+    return [row['plugin'] for row in rows if row['state'] == 'unknown']
+
+
 def order(profile, errors, *, vr=False):
     """Document availability and logical consistency are independent."""
     rows = profile['plugins']
@@ -19,7 +23,7 @@ def order(profile, errors, *, vr=False):
         errors('gap', 'partial_documents', profile['profile'])
     if not rows or not any(row['state'] in ACTIVE for row in rows):
         errors('gap', 'no_active_order', profile['profile'])
-    unknown = [row['plugin'] for row in rows if row['state'] == 'unknown']
+    unknown = _unknown_plugins(rows)
     if unknown:
         errors('gap', 'unknown_state', profile['profile'], files=unknown)
     active = {}
@@ -48,12 +52,15 @@ def order(profile, errors, *, vr=False):
     return {key: active[key] for key in ordered}
 
 
-def masters(active, records, errors):
+def masters(active, records, errors, *, plugin_rows=()):
+    unknown = {name.casefold() for name in _unknown_plugins(plugin_rows)}
     count = 0
     for name, plugin in records.items():
         for master in plugin.masters:
             count += 1
-            if master not in active:
+            if master not in active and master in unknown:
+                errors('gap', 'unknown_master_state', plugin.name, master=master)
+            elif master not in active:
                 errors('error', 'inactive_master', plugin.name, master=master)
             elif master not in records:
                 errors('gap', 'unreadable_master', plugin.name, master=master)

@@ -2,46 +2,89 @@
 
 Use this developer tool for a static review of a portable Skyrim SE or VR instance. It reads the saved lists, the Bridge file projection and candidate files. It does not start MO2, a generator or the game. Nothing is installed or repaired. All output goes to the terminal. Do not redirect the report to disk unless the owner requests it.
 
-## Run from a checkout
+## Run with the installed Bridge Research add-on
 
-Use the Python interpreter supplied with Skyrim Autotest. Point `--bridge` at the **parent** of the `mo2aibridge_research` package in a trusted MO2 API Bridge checkout. The checker imports `saved_profiles`, `profile_layers` and `generator_inputs` from that package. It requires saved/1 and generators/1 with `file_sources`, `readComplete` and `alternativeIssues`. A directory of standalone scripts or the package directory itself will fail with exit code 2.
+Use the checker in the Skyrim Autotest repository and the matching MO2 API Bridge and **Bridge Research 2.6.5** packages installed in the target MO2. Each of the four portable instances in the example has its own add-on. No Bridge source checkout, running MO2, API token or Launch Queue ticket is needed for these disk reads. Research is optional for ordinary game tests.
 
-The following PowerShell example assumes sibling checkouts. Supply the absolute instance path. Omit `--profile` to inspect all profiles. Repeat it to inspect selected names only.
+Point `--instance` at the directory containing `ModOrganizer.ini`. Point `--bridge` at that installation's **`plugins\mo2aibridge\research`** directory. It contains `manifest.json`, `Research.cmd` and the `mo2aibridge_research` package. Select only a trusted installation because the checker imports Python code from it. The directory holding the profiles can be elsewhere, including under `ModOrganizer\Skyrim VR` on VR.
+
+For one instance, run the following in PowerShell. The command checks all saved profiles by default. Leave the instance idle when possible. A full scan may take several minutes.
 
 ```powershell
 $root = 'D:\Skyrim Modding'
 $py = "$root\Tools\Skyrim Autotest\python\python.exe"
 $check = "$root\Repositories\skyrim-autotest\development\tools\compatibility\check.py"
-$bridge = "$root\Repositories\mo2-api-bridge\development\src\main"
-& $py -B -I -X utf8 $check --bridge $bridge --instance "$root\Mo2\mo2 se"
-& $py -B -I -X utf8 $check --bridge $bridge --instance "$root\Mo2\mo2 vr" --profile SkyrimVR-Core --json
+$instance = "$root\Mo2\mo2 se"
+$bridge = Join-Path $instance 'plugins\mo2aibridge\research'
+& $py -B -I -X utf8 $check --instance $instance --bridge $bridge
+$LASTEXITCODE
 ```
 
-The checker uses its own full Autotest sources by default. To select another trusted checkout, pass its `development/common/src/main` directory as `--autotest`. The smaller set of Autotest modules bundled with the standalone Bridge tool lacks the PEX reader required for compatibility analysis. Start a fresh Python process when switching checkouts.
-
-To inspect just the saved inputs with Bridge, run its package directly.
+For all four instances, reuse `$root`, `$py` and `$check` from above. Each invocation starts a separate interpreter and selects the corresponding Research installation. Keep each exit code, even if a later check succeeds.
 
 ```powershell
-$autotest = "$root\Repositories\skyrim-autotest\development\common\src\main"
-& $py -B -I -X utf8 "$bridge\mo2aibridge_research" saved --autotest $autotest --instance "$root\Mo2\mo2 se"
+$results = [ordered]@{}
+foreach ($name in 'mo2 se', 'mo2 vr', 'mo2 se test', 'mo2 vr test') {
+    $target = Join-Path "$root\Mo2" $name
+    $research = Join-Path $target 'plugins\mo2aibridge\research'
+    & $py -B -I -X utf8 $check --instance $target --bridge $research
+    $results[$name] = $LASTEXITCODE
+}
+$results
 ```
 
-Both commands work offline without an access token. The checker leaves Bridge's live observer unloaded. Leave the instance idle for a repeatable result. On a large installation, reading the projected meshes, archives and generator checksums can take several minutes.
+To limit a scan, use the exact saved profile name. Repeat `--profile` for additional profiles. Use `--json` for machine-readable details on stdout.
+
+```powershell
+$instance = "$root\Mo2\mo2 vr"
+$bridge = Join-Path $instance 'plugins\mo2aibridge\research'
+& $py -B -I -X utf8 $check --instance $instance --bridge $bridge --profile 'SkyrimVR-Core' --json
+```
+
+### Which Autotest package to use
+
+Leave `--autotest` unset to use the full library next to the checker in `development/common/src/main`. The optional override takes the parent of a full `skyrim_autotest` package with `pex.py`, such as `<Autotest mod>\SKSE\SkyrimAutotest`. The Research add-on includes 15 support modules from Autotest 0.5.0 for its own CLI. Those modules do not include the PEX reader. Passing the Research directory as `--autotest` fails with code 2. The checker itself is a developer tool in the Autotest repository.
+
+### Isolate an incomplete read
+
+Use the installed add-on directly against the same instance and exact profile. These commands print JSON to stdout. Keep `--output` unset.
+
+```powershell
+$instance = "$root\Mo2\mo2 vr test"
+$bridge = Join-Path $instance 'plugins\mo2aibridge\research'
+$profileName = 'Skyrim Autotest VR'
+& "$bridge\Research.cmd" saved --instance $instance --profile $profileName
+& "$bridge\Research.cmd" project --instance $instance --profile $profileName --path 'Data/Skyrim.esm'
+& "$bridge\Research.cmd" generators --instance $instance --profile $profileName
+```
+
+1. In `saved`, check `complete` and the states in `profiles[].plugins`. Successful document reads can still leave a master's activation `unknown`. Autotest reports `unknown_state` for the profile and `unknown_master_state` for each affected dependency. These gaps keep the read incomplete. An explicitly disabled or absent master still produces `inactive_master`.
+2. In `project` and `generators`, check `complete` and `issues`. The physical projection also inventories inactive providers, so a `redirected` directory in a disabled mod can leave both reads incomplete. Changing the selected profile may reproduce the same issue.
+3. In Autotest, inspect `projectionIssues` and `profiles[].generators.issues`. The compact report prints up to six projection issues once per instance. Keep an incomplete result until a new scan has complete evidence. Never follow or remove a junction just to obtain a passing report.
+4. If the checker returns `Physical layer changed`, discard that pass. Wait for the other session to finish restoring the instance and repeat the read. A disposable profile may appear or disappear between scans.
+
+The checker consumes `saved/1` and `generators/1` through the installed `saved_profiles`, `profile_layers` and `generator_inputs` modules. It checks the physical projection and can inspect BSA contents. The standalone `generators` command uses physical files only. Neither command establishes a running MO2 view.
 
 ### Optional installer evidence
 
 The default scan uses the standard library to inspect linked ZIPs up to 16 MiB. Only unconditional FOMOD `requiredInstallFiles` entries and selected game file extensions are covered. An absent path can indicate a split installation. Optional install choices, nested installers and larger packages require separate review.
 
-To compare names, lengths and CRC32 values with the table of a local 7z package, explicitly supply both a trusted executable and a linked filename from an active mod's `meta.ini`. Repeat `--package` for additional filenames.
+To compare names, lengths and CRC32 values with the table of a local 7z package, explicitly supply both a trusted executable and the exact `installationFile` name from an active mod's `meta.ini`. Adjust both values for your instance. Repeat `--package` for additional filenames.
 
 ```powershell
-& $py -B -I -X utf8 $check --bridge $bridge --instance "$root\Mo2\mo2 vr" `
-    --profile 'Example' --seven-zip 'D:\Tools\7-Zip\7z.exe' --package 'Example.7z' --json
+$instance = "$root\Mo2\mo2 vr"
+$bridge = Join-Path $instance 'plugins\mo2aibridge\research'
+$sevenZip = "$root\Tools\SSE-AT\res\7-zip\7z.exe"
+$archiveName = 'Papyrus Extender 22854 6.4.3 2026-07-20T04-04Z OyYrPubih.7z'
+& $py -B -I -X utf8 $check --bridge $bridge --instance $instance `
+    --profile 'SkyrimVR-Core' --seven-zip $sevenZip --package $archiveName --json
 ```
 
 Only this option runs an additional program. The command is restricted to listing the specified linked archives. It reads no passwords, extracts no files and runs no installers. A CRC match is a candidate match, insufficient to identify a variant when several members share it.
 
-## Interpret the result
+## Interpret the Autotest result
+
+The following exit codes apply to `check.py`. The standalone `Research.cmd` can return 1 when its own read is incomplete.
 
 The compact report shows the largest example of each rule with a recommended check. JSON contains all findings with counts and selected examples per group. Edition-specific diagnostics are derived from the inputs, not from a list of known bad mods.
 
