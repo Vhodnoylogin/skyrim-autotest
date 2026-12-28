@@ -15,6 +15,15 @@ closed. Cancel unclaimed tickets. Never reserve around Autotest run.
 Use a queue ticket for MO2 installation and configuration sessions too.
 Managed runs preflight after acquiring the stand. If a standalone preflight
 reports session_busy, queue the managed run once and let it check the stand.
+When checking first-start reliability, select --launch-attempts 1. Otherwise
+respect the requested limit and inspect every launchAttempts entry, including
+failed attempts before a success. Report a recovered start separately. For
+wait-devbench, record devbenchStartupFailure.boundary, counts, loader thread,
+SKSE markers and threadWaits before cleanup. A plugin load message precedes
+the server. An unmatched SKSE check alone cannot identify the culprit.
+Never edit runtime.json, reuse a stale port, or replay an uncertain action.
+On virtual VR a trusted, explicitly pinned vr_startup_stacks configuration
+can collect non-suspending call sites. Leave it off for ordinary runs.
 Keep the SKSE script files enabled. For stock object-array signatures use
 Autotest and the winning PEX via DevBench files.read. Never retry a failed
 read through direct VM enumeration on DevBench 1.43.0.
