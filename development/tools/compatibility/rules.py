@@ -19,13 +19,23 @@ def _unknown_plugins(rows):
 def order(profile, errors, *, vr=False):
     """Document availability and logical consistency are independent."""
     rows = profile['plugins']
+    required = primaries(vr)
     if not profile['complete']:
         errors('gap', 'partial_documents', profile['profile'])
     if not rows or not any(row['state'] in ACTIVE for row in rows):
         errors('gap', 'no_active_order', profile['profile'])
     unknown = _unknown_plugins(rows)
     if unknown:
-        errors('gap', 'unknown_state', profile['profile'], files=unknown)
+        # An explicit unstarred primary is distinct from an omitted, implicit
+        # one. Preserve the exporter's state and point to both source lines.
+        explicit = [
+            {k: row[k] for k in ('plugin', 'pluginsLine', 'loadOrderLine')}
+            for row in rows
+            if row['state'] == 'unknown' and row['plugin'].casefold() in required
+            and row.get('marker') == '' and row.get('pluginsLine') and row.get('loadOrderLine')
+        ]
+        details = {'unstarredPrimaries': explicit} if explicit else {}
+        errors('gap', 'unknown_state', profile['profile'], files=unknown, **details)
     active = {}
     for row in rows:
         if row['state'] not in ACTIVE:
@@ -38,7 +48,7 @@ def order(profile, errors, *, vr=False):
         if row['state'] == 'starred' and not row.get('pluginsLine'):
             errors('gap', 'missing_star_line', row['plugin'])
         active[key] = row
-    missing = sorted(primaries(vr) - active.keys())
+    missing = sorted(required - active.keys())
     if missing:
         errors('gap', 'missing_primary_order', profile['profile'], files=missing)
     ordered = sorted(active, key=lambda k: active[k].get('loadOrderLine') or float('inf'))

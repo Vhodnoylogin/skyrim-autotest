@@ -63,6 +63,8 @@ ADVICE = {
     'active_file_missing': 'Find the exact plugin in enabled layers and check its winning file before changing load order.',
     'primary_file_missing': 'Verify the game Data folder and the installed base masters for this edition.',
     'missing_primary_order': 'Check both saved lists and implicit base masters. Missing order evidence does not prove file loss.',
+    'unknown_state': 'Compare both saved lists. For unstarred primary masters, verify MO2 core settings, '
+                     'order and file providers before changing the profile.',
     'inactive_master': 'Resolve the named dependency before loading the dependent plugin.',
     'unknown_master_state': 'Compare the saved plugins.txt and loadorder.txt to establish whether this master is active.',
     'late_master': 'Check saved order. The master must load before its dependent.',
@@ -356,6 +358,10 @@ def main():
                 sample = max(group, key=lambda item: item.get('count', 1))
                 detail = next((sample[k] for k in ('master', 'plugin', 'reason', 'count')
                                if k in sample and sample[k] != sample['subject']), '')
+                if rule == 'unknown_state' and sample.get('unstarredPrimaries'):
+                    detail = 'Unstarred primaries (plugins.txt / loadorder.txt lines) ' + ', '.join(
+                        f"{item['plugin']} {item['pluginsLine']}/{item['loadOrderLine']}"
+                        for item in sample['unstarredPrimaries'])
                 if rule in ('script_override', 'base_script_change'):
                     key = ('subject', 'record', 'script')
                     impacted = sum(item['count'] for item in group

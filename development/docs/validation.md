@@ -1,5 +1,61 @@
 # Validation and scope
 
+## 2026-12-28 VR primary masters
+
+Eight VR test profiles listed the six base masters explicitly without
+stars in `plugins.txt`. All six were also present in the correct order
+in `loadorder.txt`. Installed Research 2.6.5 returned `unknown` for the
+48 explicit entries. The [previous pass](#2026-12-28-vr-test-model-directories)
+reproduced 60 gaps on the original 22 profiles.
+
+MO2 2.5.2 had `force_enable_core_files=true`. The installed VR game
+plugin contained the same six names as the control profile. Both Bridge
+projections selected the same physical game Data files. Their TES4 headers
+and nine MAST links agreed with the saved order. Under one Launch Queue
+maintenance ticket, only the six unstarred lines were removed from each
+affected `plugins.txt`. The byte comparison covered all eight changes
+(688 bytes total). All 34 starred entries, profile orders and other
+checked documents were preserved. Temporary originals were removed and
+the ticket closed.
+
+| Affected profile | Active entries after repair | MAST links |
+| --- | ---: | ---: |
+| CLAW VR Legacy Morph Probe | 7 | 10 |
+| CLAW VR Legacy Morph Test | 7 | 10 |
+| Morphbench VR Bounds | 14 | 22 |
+| Morphbench VR Diagnostic0.7.1 | 14 | 22 |
+| Morphbench VR Human Colliders | 14 | 22 |
+| Speech Broker VR | 9 | 9 |
+| Speech Broker VR Local Components | 8 | 9 |
+| VRIK Holsters VR | 9 | 12 |
+
+The eight profiles alone passed with 82 active entries and 116 MAST links.
+On the original 22 profiles the active count rose from 216 to 264 and
+the link count from 324 to 396. All eight `unknown_state`, eight
+`missing_primary_order` and 44 `unknown_master_state` gaps cleared.
+Two new CLAW profiles were present for the full repeat. All 144 primary
+entries across 24 VR test profiles were `implicit`.
+
+| Instance | Saved profiles | Active entries | MAST links | Gaps | Errors | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SE | 5 | 276 | 792 | 0 | 0 | 0 |
+| VR | 5 | 1,156 | 3,615 | 0 | 1 | 1 |
+| SE test | 6 | 110 | 278 | 0 | 0 | 0 |
+| VR test | 24 | 294 | 442 | 0 | 2 | 1 |
+
+The VR light FormID error and the two missing files in the older QASmoke
+profile remain visible. For a negative control, the original eight lists
+were reconstructed in memory, checked against their pre-change SHA-256
+values and passed through the installed Research classifier. The updated
+checker showed all 48 pairs of line numbers and reproduced all 60 gaps.
+An incomplete report still returns exit 2.
+
+The checks used each instance's installed add-on without launching MO2
+or either game. A concurrent change to SE test Overwrite invalidated one
+read. After that session restored the instance, the normalized JSON on
+each of the four instances matched between Autotest 0.6.0a7 and its
+installed library (0.4.0 on gaming instances, 0.5.1 on test instances).
+
 ## 2026-12-28 VR test model directories
 
 The [initial scan](#2026-12-28-installed-bridge-research-265) found two

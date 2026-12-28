@@ -65,6 +65,34 @@ $profileName = 'Skyrim Autotest VR'
 
 The checker consumes `saved/1` and `generators/1` through the installed `saved_profiles`, `profile_layers` and `generator_inputs` modules. It checks the physical projection and can inspect BSA contents. The standalone `generators` command uses physical files only. Neither command establishes a running MO2 view.
 
+### Unknown VR primary masters
+
+With installed Research 2.6.5, an explicit unstarred base master in
+`plugins.txt` can produce `unknown` even when `loadorder.txt` contains it.
+The compact report lists the two line numbers in that order. In JSON,
+the `unstarredPrimaries` field of an `unknown_state` finding pairs each name with
+`pluginsLine` and `loadOrderLine`. A missing line in either document
+prevents that pairing. The state and every dependent MAST link stay
+unverified. A `missing_primary_order` gap means the active order is
+unproven even when the file exists.
+
+For a confirmed MO2 VR setup with forced core files, check the installed
+game plugin and a known working profile. In the verified layout,
+`loadorder.txt` starts with Skyrim, Update, Dawnguard, HearthFires,
+Dragonborn and SkyrimVR (all `.esm`). The six names are absent from
+`plugins.txt`. Research reports them as `implicit` when the documents are
+complete. Preserve that layout when preparing new profiles.
+
+Before a separately authorized repair, check the MO2 setting
+`force_enable_core_files`, provider paths in both projections, actual
+master files, and the order of dependent plugins. Stop on duplicates,
+ambiguous settings or inconsistent inputs. For a matching legacy profile
+under a maintenance slot, remove only the confirmed unstarred primary
+lines from `plugins.txt`. Preserve all stars, other plugins, encoding, line
+endings and `loadorder.txt`. Verify the byte differences, rerun `saved`,
+`project` and the checker, and clean up before releasing the ticket.
+See the [eight-profile verification](validation.md#2026-12-28-vr-primary-masters).
+
 ### Resolving a redirected model directory
 
 Keep the checker read-only. Use the installed descriptors and a trusted
@@ -80,9 +108,7 @@ the ticket after verification.
 Repeat `project --path` for the descriptors, model files and checksum lists.
 Check which mod supplies each file in enabled profiles and that disabled
 providers stay out of the projection. Rerun `generators` and the full checker.
-An explicit unstarred primary in a VR `plugins.txt` can still be `unknown`
-even if it appears in `loadorder.txt`. Retain that gap until independent
-evidence establishes the state. See the [VR test results](validation.md#2026-12-28-vr-test-model-directories).
+See the [VR test results](validation.md#2026-12-28-vr-test-model-directories).
 
 ### Optional installer evidence
 
