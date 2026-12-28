@@ -47,6 +47,22 @@ class ResourceTests(unittest.TestCase):
     def emit(self, level, code, subject, **data):
         self.rows.append(dict(level=level, code=code, subject=subject, **data))
 
+    def test_vmad_examples_follow_source_bindings_even_when_aliases_are_reordered(self):
+        from types import SimpleNamespace
+        def quest(aliases, value):
+            prop = vmad.Property('stage', 3, (pack('<I', value),))
+            bindings = [vmad.Binding(f'alias:{n}', 'script', (prop,)) for n in aliases]
+            return SimpleNamespace(kind='QUST', deleted=False, npc=None, attachments={'script'}, bindings=bindings)
+
+        source = [5, 21, 4, 9, 7, 3, 6, 1, 8, 0, 2]
+        patch_aliases = [n for n in reversed(source) if n != 21] + [42]
+        chain = [('base.esp', quest(source, 1)), ('patch.esp', quest(patch_aliases, 2))]
+        links.differences({('base.esp', 0x800): chain}, self.emit)
+        row, = self.rows
+        self.assertEqual((row['code'], row['count']), ('vmad_value_change', 10))
+        self.assertEqual([item['scope'] for item in row['examples']],
+                         [f'alias:{n}' for n in (5, 4, 9, 7, 3, 6, 1, 8)])
+
     def test_last_inferred_archive_wins_without_matching_digests(self):
         archive_names = ['p - textures.bsa', 'b.bsa', 'a.bsa', 'skyrim_vr - main.bsa', 'p.bsa']
         order = archives.inferred_order(['b.bsa', 'a.bsa'], set(archive_names),

@@ -46,7 +46,7 @@ def layer_versions(layer, providers):
 def collect(index, profile, files, assets, emit, providers):
     name = profile['profile']
     try:
-        import generator_inputs
+        from mo2aibridge_research import generator_inputs
         evidence = generator_inputs.inspect(index, profile, archive_lookup=assets.archive_lookup)
         if evidence['schema'] != 'mo2-bridge/generators/1' or evidence['profile'] != name:
             raise ValueError('Bridge generator evidence for wrong schema or profile')

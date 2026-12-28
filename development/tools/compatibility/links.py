@@ -101,8 +101,10 @@ def differences(chains, emit):
             if not (before.bindings and after.bindings):
                 continue
             prev, next_ = _properties(before), _properties(after)
-            for key in prev.keys() & next_.keys():
-                if prev[key] == next_[key]:
+            # Several aliases can contribute to the same bounded list of examples.
+            # Walk the original bindings in file order so the sample is repeatable.
+            for key in prev:
+                if key not in next_ or prev[key] == next_[key]:
                     continue
                 scope, cls, prop = key
                 changes['vmad_value_change', source, earlier, after.kind, cls, prop, source == final_name].append(

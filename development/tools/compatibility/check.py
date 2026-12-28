@@ -5,6 +5,7 @@ sys.dont_write_bytecode = True
 
 import argparse
 from collections import Counter
+from importlib import import_module
 import json
 from pathlib import Path
 
@@ -255,8 +256,7 @@ def analyze(profile, index, saved, cache, documents, files, root, assets, seven,
 
 
 def inspect(instance, profiles=None, *, seven=None, installers=()):
-    import saved_profiles
-    import profile_layers
+    from mo2aibridge_research import profile_layers, saved_profiles
     if bool(seven) != bool(installers):
         raise ValueError('Use --seven-zip and one or more --package names together')
     if seven and (not seven.is_absolute() or seven.name.lower() not in ('7z.exe', '7zz.exe', '7zz', '7z')
@@ -282,22 +282,45 @@ def inspect(instance, profiles=None, *, seven=None, installers=()):
                 projectionIssues=index.issues, profiles=reports)
 
 
+def _use_package(option, directory, name):
+    root = directory.resolve()
+    init = root / name / '__init__.py'
+    if not init.is_file():
+        hint = 'development/src/main' if option == '--bridge' else 'development/common/src/main'
+        raise ValueError(f'{option} must point to the directory containing {name}/__init__.py (checkout: {hint})')
+    sys.path.insert(0, str(root))
+    # Repeated in-process calls must not silently use another checkout.
+    package = import_module(name)
+    if Path(getattr(package, '__file__', None) or '').resolve() != init.resolve():
+        raise ValueError(f'{name} was already loaded from another directory. '
+                         f'Start a fresh Python process to switch {option}.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--instance', type=Path, required=True)
-    parser.add_argument('--bridge', type=Path, required=True, help='MO2 API Bridge development/tools')
-    parser.add_argument('--autotest', type=Path, default=HERE.parents[1] / 'common/src/main')
+    parser.add_argument('--bridge', type=Path, required=True,
+                        help='Directory containing mo2aibridge_research (MO2 API Bridge development/src/main)')
+    parser.add_argument('--autotest', type=Path, default=HERE.parents[1] / 'common/src/main',
+                        help='Full Autotest sources including the PEX reader (development/common/src/main)')
     parser.add_argument('--profile', action='append')
     parser.add_argument('--seven-zip', type=Path, help='Optional absolute path to a trusted 7-Zip executable')
     parser.add_argument('--package', action='append', default=[], help='Exact linked .7z filename to list, repeatable')
     parser.add_argument('--json', action='store_true', help='Full findings on stdout')
     args = parser.parse_args()
-    sys.path.extend([str(args.autotest.resolve()), str(args.bridge.resolve())])
+    previous_path = sys.path[:]
     try:
+        _use_package('--autotest', args.autotest, 'skyrim_autotest')
+        _use_package('--bridge', args.bridge, 'mo2aibridge_research')
+        # The standalone Bridge distribution needs only a subset of Autotest.
+        if not (args.autotest / 'skyrim_autotest/pex.py').is_file():
+            raise ValueError('--autotest must contain the full skyrim_autotest package including pex.py')
         report = inspect(args.instance, args.profile, seven=args.seven_zip, installers=args.package)
     except (OSError, ValueError, ImportError, RuntimeError) as error:
         print(json.dumps(dict(readComplete=False, error=str(error)), ensure_ascii=False))
         return 2
+    finally:
+        sys.path[:] = previous_path
     if args.json:
         print(json.dumps(report, ensure_ascii=False))
     else:

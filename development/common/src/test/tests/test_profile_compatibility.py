@@ -1,16 +1,18 @@
 """All compatibility test data is generated in memory. No installed files or game process."""
 import contextlib
 import io
+import json
 from pathlib import Path
 from struct import pack
 import sys
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zlib
 
 TOOLS = Path(__file__).resolve().parents[4] / 'tools'
 sys.path.insert(0, str(TOOLS))
-from compatibility import archives, check, records, rules
+from compatibility import archives, check, generation, records, rules
 from skyrim_autotest.pex import declarations
 
 
@@ -167,6 +169,73 @@ class CompatibilityTests(unittest.TestCase):
     def test_no_clean_status_for_incomplete_report(self):
         report = dict(game='test', profiles=[], recommendations={}, readComplete=False)
         args = ['check.py', '--instance', '.', '--bridge', '.', '--json']
-        with patch.object(sys, 'argv', args), patch.object(sys, 'path', list(sys.path)), \
-                patch.object(check, 'inspect', return_value=report), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(sys, 'argv', args), patch.object(check, '_use_package'), \
+                patch.object(check, 'inspect', return_value=report) as inspect, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(check.main(), 2)
+        inspect.assert_called_once()
+        self.assertEqual(json.loads(out.getvalue()), report)
+
+    def test_package_only_saved_projection_and_generator_inputs(self):
+        profile = dict(profile='Example')
+        saved = dict(game='Skyrim VR', profiles=[profile], complete=True)
+        index = Mock(issues=[], complete=True)
+        index.layers.return_value = ()
+        bridge = SimpleNamespace(saved_profiles=Mock(), profile_layers=Mock(), generator_inputs=Mock())
+        bridge.saved_profiles.export.return_value = saved
+        bridge.profile_layers.build.return_value = index
+        bridge.generator_inputs.inspect.return_value = dict(
+            schema='mo2-bridge/generators/1', profile='Example', complete=True, findings=[], issues=[],
+            behaviors=dict(game=[]), bodyslide=dict(projects=[], outputs={}), pg={}, settings={},
+            documents=[], layers=[], pluginBindings=[], pandora={})
+        assets, emit = Mock(), Mock()
+        modules = {'mo2aibridge_research': bridge, 'mo2aibridge_research.observe': None,
+                   'saved_profiles': None, 'profile_layers': None, 'generator_inputs': None}
+        with patch.dict(sys.modules, modules), \
+                patch.object(check, 'review', return_value=dict(counts={}, findings=[])):
+            report = check.inspect(Path('example'), ['Example'])
+            summary, _ = generation.collect(index, profile, {}, assets, emit, {})
+        bridge.saved_profiles.export.assert_called_once_with(Path('example'), profiles=['Example'])
+        bridge.profile_layers.build.assert_called_once_with(saved)
+        index.recheck.assert_called_once_with()
+        bridge.generator_inputs.inspect.assert_called_once_with(index, profile, archive_lookup=assets.archive_lookup)
+        emit.assert_not_called()
+        self.assertEqual(summary['schema'], 'mo2-bridge/generators/1')
+        self.assertTrue(report['readComplete'])
+        self.assertFalse(report['liveVerified'])
+
+    def test_incomplete_bridge_cannot_use_unrelated_generator_module(self):
+        index, emit, unrelated = Mock(), Mock(), Mock()
+        index.layers.return_value = ()
+        with patch.dict(sys.modules, mo2aibridge_research=SimpleNamespace(), generator_inputs=unrelated):
+            summary, _ = generation.collect(index, dict(profile='Example'), {}, Mock(), emit, {})
+        unrelated.inspect.assert_not_called()
+        self.assertEqual(emit.call_args.args, ('gap', 'generator_read', 'Example'))
+        self.assertEqual(summary['freshness'], 'unverified')
+
+    def test_standalone_subset_is_not_the_full_compatibility_reader(self):
+        args = ['check.py', '--instance', '.', '--bridge', '.', '--autotest', 'subset', '--json']
+        with patch.object(sys, 'argv', args), patch.object(check, '_use_package'), \
+                patch.object(check, 'inspect') as inspect, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(check.main(), 2)
+        inspect.assert_not_called()
+        self.assertIn('pex.py', json.loads(out.getvalue())['error'])
+
+    def test_wrong_bridge_directory_cannot_fall_back_to_cached_package(self):
+        args = ['check.py', '--instance', '.', '--bridge', str(TOOLS), '--json']
+        original = sys.path[:]
+        with patch.dict(sys.modules, mo2aibridge_research=Mock()), patch.object(sys, 'argv', args), \
+                patch.object(check, 'inspect') as inspect, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(check.main(), 2)
+        inspect.assert_not_called()
+        result = json.loads(out.getvalue())
+        self.assertFalse(result['readComplete'])
+        self.assertIn('mo2aibridge_research', result['error'])
+        self.assertEqual(sys.path, original)
+
+    def test_imported_package_from_other_checkout_is_rejected(self):
+        foreign = SimpleNamespace(__file__='other/mo2aibridge_research/__init__.py')
+        with patch.dict(sys.modules, mo2aibridge_research=foreign), patch.object(sys, 'path', sys.path[:]), \
+                patch.object(Path, 'is_file', return_value=True):
+            with self.assertRaisesRegex(ValueError, 'another directory'):
+                check._use_package('--bridge', Path('selected'), 'mo2aibridge_research')
