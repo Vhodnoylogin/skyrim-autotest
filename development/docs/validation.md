@@ -132,6 +132,24 @@ unrelated directory and a separate run of the portable tests (2,567
 passes, six skips including three checkout-only packaging tests). The
 portable run overlaps the checkout tests.
 
+### Primary checkout after the SE wait merge
+
+The primary checkout at `edc63fb` had LF in `npc_persistence.py` and the
+fresh worktree had CRLF per its Git attributes. That accounted for the
+entire executor fingerprint difference. All 524 lines and all 224 compiled
+Python modules matched. The local DLL path also changed the configuration
+digest. The original file stayed untouched. Reusing either old pin failed.
+
+After 111 local regression tests, a sixth Launch Queue ticket used the
+primary checkout's own four pins and the exact original five-step scenario.
+Run `141919-165526` passed all 14 assertions. The 1 h and 24 h requests took
+0.393 s and 1.870 s. All 227 archived inputs matched the primary executor
+byte for byte. Both wait events matched the owner thread for each operation.
+The game exited normally with code 0. Restoration, unchanged saves, removal
+of the two log fixtures and ticket closure were verified. Together the six
+processes verified 22 full days and 16 single hours without a timeout or
+reissued command.
+
 ## 2026-12-28 SKSE log cleanup on SE and VR
 
 The [cleanup rules](run-review.md#skse-log-cleanup) were exercised through
