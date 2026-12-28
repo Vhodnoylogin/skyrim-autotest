@@ -1,5 +1,53 @@
 # Validation and scope
 
+## 2026-12-28 VR test model directories
+
+The [initial scan](#2026-12-28-installed-bridge-research-265) found two
+directory junctions under the Whisper RU model's `weights` directory.
+Research 2.6.5 reported both as `redirected` in all 22 saved VR test
+profiles. Only Speech Broker VR enabled the mod.
+
+During a shared Launch Queue maintenance slot both directories were
+replaced with ordinary folders containing the original Small and Turbo
+files and their respective `SHA256SUMS`. The four installed files total
+2,112,157,415 bytes. They have independent file identities and match the
+source hashes. The shared files, 21 other mod files and 211 configuration
+and profile documents stayed unchanged. The parked junctions and staging
+directory were removed and the ticket closed.
+
+The installed Research projection found both binaries and checksum lists
+in the enabled model mod. Polygon Fixture still supplied both descriptors
+with the same relative weight paths and required checksum verification.
+The other 21 profiles kept the model mod disabled. All 22 generator
+reports had complete reads, complete alternative inventories and no
+`generator_read` gaps. The two Skyrim Autotest VR profiles passed together
+with exit 0.
+
+Each instance used its own installed Research 2.6.5. All 65 manifest
+entries per installation matched. Both `project --view physical` and
+`project --view vfs` completed without issues for the same 38 saved
+profiles. The second view predicts the loose-file projection. There was
+no live MO2 or game check. For each instance, the normalized Autotest JSON
+matched using the 0.6.0a7 library and the installed Autotest library
+(0.4.0 on gaming instances, 0.5.1 on test instances). The comparison
+excluded a concurrent disposable profile from the second VR test scan.
+
+| Instance | Saved profiles | Active plugins | MAST links | Autotest gaps | Errors | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SE | 5 | 276 | 792 | 0 | 0 | 0 |
+| VR | 5 | 1,156 | 3,615 | 0 | 1 | 1 |
+| SE test | 6 | 110 | 278 | 0 | 0 | 0 |
+| VR test | 22 | 216 | 324 | 60 | 2 | 2 |
+
+The VR error still covers 14 out-of-range local IDs in `VR poison VFX.esp`.
+In VR test, eight profiles listed all six primary masters without stars
+in `plugins.txt`. Research returned `unknown` for those entries. The 60
+remaining gaps comprise eight `unknown_state`, eight `missing_primary_order`
+and 44 `unknown_master_state` findings. The older
+`Autotest-5bc86c6-QASmoke-AB` profile still lacked projected files for
+`CLAW.esp` and `test_CLAW - VR CBPC Contact Fixture.esp`. No saved lists
+or checker rules were changed.
+
 ## 2026-12-28 installed Bridge Research 2.6.5
 
 The [offline checker](profile-compatibility.md) loaded Research from each
