@@ -148,7 +148,7 @@ their own exit evidence.
 
 ### An already owned helper takes time to disappear
 
-After the certified monitor acknowledges its one quit request, an owned
+After Windows accepts a quit message for the certified monitor, an owned
 `vrwebhelper.exe` may still appear in the Windows process list while its
 path is no longer queryable. The short discovery window can end before that
 row disappears. During stop-and-restore only, the executor may yield its
