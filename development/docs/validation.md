@@ -1,5 +1,57 @@
 # Validation and scope
 
+## 2026-12-28 SKSE log cleanup on SE and VR
+
+The [cleanup rules](run-review.md#skse-log-cleanup) were exercised through
+the shared Launch Queue on Skyrim SE 1.7.104 in QASmoke and Skyrim VR 1.4.15
+in Realm of Lorkhan with virtual devices and DevBench 1.43.0.
+A temporary test-only SKSE plugin
+used exclusive creation inside the game to write one ordinary log and one
+clearly labelled synthetic CrashLogger report. Both included the actual PID.
+The report used an exception address without a module. No exception was
+injected. The plugin is outside both distributions.
+
+Two development pairs (`094809-921be0` / `094857-a335ad` and
+`100114-926c34` / `100200-4b1cab`) passed. In each of the following five
+attempts, all 223 archived executor Python sources matched `cf4229b`.
+
+| Run on 2026-12-28 | Edition | Scenario and game exit | New logs removed | Existing files retained |
+| --- | --- | --- | ---: | ---: |
+| `100821-6058a6` | SE | 24-hour wait returned HTTP 504, menu unavailable, forced stop 125 | 2 | 45 |
+| `101427-000d49` | VR | New game, HMD and two hands, normal exit 0 | 2 | 233 |
+| `101540-ea0ff5` | SE | Same wait failure and forced stop 125 | 2 | 45 |
+| `102138-940ced` | SE | Both waits verified, normal exit 0 | 2 | 45 |
+| `102224-3169a3` | VR | Second new game and tracked devices, normal exit 0 | 2 | 233 |
+
+The first two SE attempts on this revision hit the existing five-second
+DevBench main-thread deadline. In each case only one frame elapsed during
+the request. The last SE scenario retained all five steps and added a
+two-second read of the game frame counter between the one-hour and 24-hour
+waits. It observed 124 frames in the same world. The calendar advanced by
+1.002 and 24.010 hours within the original tolerance. No command was retried
+within a failed attempt. The underlying cause of the timeouts is unknown.
+The final pair used the persistent work-drive temp directory so a Steam
+client reopened during restoration would not inherit the test folder.
+
+All nine queue tickets closed after one launch each. Both failed SE verdicts
+were retained. All 18 test logs were removed.
+Each source disappeared only after its complete evidence was collected.
+The evidence size, SHA-256, file identity and process times were checked.
+All 19 existing VR crash reports kept their SHA-256. The test profiles and
+rollback copies were removed and saves matched. When Steam held the staged
+VR driver, the existing idle-only recovery path reopened the client.
+Temporary run data was discarded after review.
+
+Separately, a Windows child process wrote and closed a synthetic report,
+then exited with code 1. Its retained process handle and report were sufficient
+without a live writer observation. Read-only parsing recognized 19 historical
+VR reports and rejected all 57 wrong PID, edition and time-window controls.
+These checks do not establish a real in-game crash on either edition.
+
+The six offline suites discovered 2,991 tests, with 2,988 passing. Windows
+denied symbolic link creation (1314) for three save tests. The SKSE-specific
+hard link, directory junction, locked source and file replacement tests ran.
+
 ## 2026-10-25 independent0.3.4 candidate — not qualified
 
 The Root Builder candidate passed source/portable tests and installed read-only

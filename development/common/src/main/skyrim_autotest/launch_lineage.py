@@ -431,8 +431,48 @@ def _candidate(record, reply):
             'parentPid': loader['pid'], 'key': record['key'], 'boot': reply['serverBootId']}
 
 
+def _closed_child(record, row):
+    config = record['configuration']
+    loader = _process(row['process'])
+    children = row['gameChildren']
+    _require(_matches_operation(record, row) and row.get('what') == 'SKSE' and
+             _same(loader, record['loader']) and row['process'].get('role') == 'loader' and
+             row['process'].get('evidence') == 'startApplicationHandle' and
+             len(children) == 1, 'Closed correlated loader and its sole game child are unavailable')
+    child = children[0]
+    game = _process(child)
+    _require(child.get('role') == 'game' and child.get('evidence') == 'parentChain' and
+             child.get('parentPid') == loader['pid'] and game['pid'] != loader['pid'] and
+             loader['birth'] <= game['birth'] <= row['process']['exitTime'] and
+             _path(game['path']) == _path(str(PureWindowsPath(config['game']) /
+                  TARGETS[config['edition']]['executable'])), 'Closed Skyrim child lineage differs')
+    return game
+
+
+def closed_log_lifetime(state, scope):
+    """Check a crash before live admission using the retained Bridge handles only."""
+    record = scope['launchLineage']
+    edition = state['configuration']['game_edition']
+    dispatch = scope[edition + 'SkseDispatch' if scope is state else 'skseDispatch']
+    proof = record['closedProcessProof']
+    row = proof['entry']
+    _require(record['runId'] == state['id'] and record['status'] == 'recorded'
+             and record['configuration']['edition'] == edition and record['key'] == row['key']
+             and _path(record['configuration']['game']) == _path(state['configuration']['game'])
+             and _path(record['loader']['path']) == _path(str(PureWindowsPath(
+                 state['configuration']['game']) / TARGETS[edition]['loader']))
+             and dispatch['at'] == record['intent']['at'] and matches_dispatch_operation(dispatch, record)
+             and proof['boot'] == record['context']['serverBootId']
+             and any(item['role'] == 'loader' and item['identity'] == record['loader']
+                     for item in state['owned']), 'Unbound closed launch')
+    _closed(row, proof['boot'])
+    game = _closed_child(record, row)
+    child = row['gameChildren'][0]
+    return game, child['exitTime'], child['exit']
+
+
 def record_closed_processes(session, reply, *, restart=False):
-    """Record a correlated loader and its already exited child for shutdown only."""
+    """Record a correlated loader and its already exited child for cleanup only."""
     with session.lock:
         scope = _scope(session.state, restart, cleanup=True)
         record = scope.get('launchLineage') or {}
@@ -445,19 +485,7 @@ def record_closed_processes(session, reply, *, restart=False):
         rows, row = _registry(reply, boot, record['key'])
         for item in rows:
             _closed(item, boot)
-        loader = _process(row['process'])
-        children = row['gameChildren']
-        _require(_matches_operation(record, row) and row.get('what') == 'SKSE' and
-                 _same(loader, record['loader']) and row['process'].get('role') == 'loader' and
-                 row['process'].get('evidence') == 'startApplicationHandle' and
-                 len(children) == 1, 'Closed correlated loader and its sole game child are unavailable')
-        child = children[0]
-        game = _process(child)
-        _require(child.get('role') == 'game' and child.get('evidence') == 'parentChain' and
-                 child.get('parentPid') == loader['pid'] and game['pid'] != loader['pid'] and
-                 loader['birth'] <= game['birth'] <= row['process']['exitTime'] and
-                 _path(game['path']) == _path(str(PureWindowsPath(config['game']) /
-                      TARGETS[config['edition']]['executable'])), 'Closed Skyrim child lineage differs')
+        game = _closed_child(record, row)
         record['closedProcessProof'] = {'boot': boot, 'entry': copy.deepcopy(row)}
         if restart:
             from .restart_budget import update

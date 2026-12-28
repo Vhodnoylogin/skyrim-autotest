@@ -234,6 +234,22 @@ class LaunchRecoveryTests(unittest.TestCase):
         self.assertFalse(self.recover())
         self.assertEqual(len(self.routes), route_count)
 
+    def test_only_the_closed_game_of_the_matching_dispatch_can_supply_log_times(self):
+        self.closed = True
+        self.assertTrue(self.recover())
+        state = self.session.state
+        entry = state['launchLineage']['closedProcessProof']['entry']
+        child = entry['gameChildren'][0]
+        child['exit'] = 1
+        self.assertEqual(launch_lineage.closed_log_lifetime(state, state), (self.game, child['exitTime'], 1))
+        for row, key, value in ((entry, 'operationId', 'other'), (child, 'alive', True),
+                                (child, 'parentPid', 100), (child, 'path', self.loader['path']),
+                                (child, 'exitTime', None), (state, 'owned', [])):
+            with self.subTest(key=key), patch.dict(row, {key: value}):
+                with self.assertRaises(launch_lineage.Refused):
+                    launch_lineage.closed_log_lifetime(state, state)
+        self.assertNotIn('game', state)
+
     def test_no_retained_child_keeps_empty_native_inventory_behind_the_fence(self):
         self.closed, self.child_retained = True, False
         self.assertFalse(self.recover())

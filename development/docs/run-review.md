@@ -411,6 +411,42 @@ log. CrashLogger and Windows Application Error are independent sources. The
 summary can preserve diagnostic evidence even when the process exit code is 1
 and Windows reports no matching Event 1000.
 
+### SKSE log cleanup
+
+Each SE or VR attempt inventories the top level of its configured SKSE log
+directory before setup. Existing names are protected even if the game
+truncates or replaces their contents. Log collection can include these files.
+The modification-time filter for collection never authorizes deletion.
+
+After process shutdown, collection and file restoration, the runner checks
+new logs against the original directory, file ID, link count, creation and
+write times, complete evidence bytes, frozen manifest and SHA-256. It requires
+the lifetime of an individually verified game process. Ordinary logs also
+require Windows to show only that game using the file alongside the reader
+and an open handle with write access. Other readers can prevent attribution.
+For a closed CrashLogger report after an abnormal exit, the runner requires
+the report name and crash time to agree within that lifetime, the matching
+edition, an exception header and a single PID in `PROCESS INFO`. The retained
+Bridge record can establish an early child exit before DevBench starts.
+A fault address outside all modules
+can still meet these checks even when there is no module offset to summarize.
+Windows deletes through the same exclusive handle used to verify the source.
+The copy in `evidence` remains available for review.
+
+When a scenario restarts Skyrim, a previously observed log can contain
+additional bytes written after its first collection. The final collector
+reads it again and labels older entries `earlierGame` with `fresh=false`
+so they cannot qualify as diagnostics of the next game.
+
+`result.json` records `skseLogCleanup` separately from test and restoration
+results. `existing` counts collected names already present before setup.
+`removed` lists the names, digests, game PIDs and whether a writer was seen
+(`writerObserved`). `partial` reports preserved
+candidates with reasons, including unknown writers, changed files and locks.
+`skipped` means the runner could not establish the cleanup boundary. Older
+runs without an inventory receive no retroactive cleanup. Keep ambiguous
+files in place. Never clear the entire folder.
+
 The optional VR `console-qqq-grace-v1` shutdown records one owned console
 quit intent and observes the original ten-second exit window. Window close is
 eligible only after that grace if the owned game remains alive. A console

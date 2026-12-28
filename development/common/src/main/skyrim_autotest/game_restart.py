@@ -194,6 +194,8 @@ def start(backend,before_launch=None):
             game = accepted['game']
             state.update(game=game, port=accepted['port'])
             update(state, stage='loading', afterGame=game, devbenchStartup=accepted['evidence'])
+            from . import skse_logs
+            skse_logs.observe(s)
             s.save()
             s.log('devbench-startup-admitted', restartOrdinal=ordinal, game=game, port=accepted['port'],
                   evidence=accepted['evidence'], gameplayReady=False)

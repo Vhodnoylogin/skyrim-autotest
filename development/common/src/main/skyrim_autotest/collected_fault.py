@@ -17,6 +17,37 @@ _ENTRY_LIMIT = 2 * 1024 * 1024
 _FILETIME_UNIX_SECONDS = 11644473600
 
 
+def crash_owner(raw, name, edition, pid, birth_ns, exit_ns):
+    """Correlate a report even when its instruction address is outside all modules."""
+    if not _NAME.fullmatch(name) or edition not in ('se', 'vr'):
+        return False
+    # CrashLogger names are local wall time at one-second precision. A newly
+    # copied report from an earlier process reusing the same PID is not ours.
+    try:
+        stamp = datetime.strptime(name, 'crash-%Y-%m-%d-%H-%M-%S.log')
+        seconds = int(stamp.timestamp())
+    except (ValueError, OverflowError, OSError):
+        return False
+    if not (birth_ns // 10**9 <= seconds <= exit_ns // 10**9):
+        return False
+    header = raw[:1024].decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+    builds = re.findall(r'^Skyrim (VR|SSE|SE|AE|Special Edition) v[0-9]+(?:\.[0-9]+)+\b', header, re.M)
+    if len(builds) != 1 or (builds[0] == 'VR') != (edition == 'vr'):
+        return False
+    times = re.findall(r'^CRASH TIME:.*$', header, re.M)
+    if times != [stamp.strftime('CRASH TIME: %Y-%m-%d %H:%M:%S')]:
+        return False
+    if len(_LOGGER.findall(header)) != 1 or not re.search(
+            r'^Unhandled exception "EXCEPTION_[A-Z0-9_]+" at 0x[0-9a-fA-F]+\b', header, re.M):
+        return False
+    # Never accept a PID from a stack dump or a second contradictory field.
+    # Match ASCII metadata in the original bytes without decoding a large dump.
+    if raw.count(b'PROCESS INFO:') != 1 or raw.count(b'Process ID:') != 1:
+        return False
+    info = re.search(rb'^PROCESS INFO:\r?\n[ \t]*Process ID: ([0-9]+)[ \t]*\r?$', raw, re.M)
+    return info is not None and info[1] == str(pid).encode('ascii')
+
+
 def _verified_bytes(path, size_max, expected):
     with path.open('rb') as stream:
         raw = stream.read(size_max + 1)
