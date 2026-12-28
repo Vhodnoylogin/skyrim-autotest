@@ -3,6 +3,53 @@ from pathlib import Path
 import time
 
 
+def _cleared_vr_boot(state, stages):
+    """Only a fresh process after a fully restored, never-connected virtual boot.
+
+    This consumes the in-memory state of the attempt that just ended. Never
+    accept a cause inferred from a log line, sampled stack or wait chain.
+    """
+    from .exit_projection import first_exit_observation
+    from .game_shutdown import vr_exit
+
+    if ([row.get('name') for row in stages] != ['initialization', 'setup', 'launch', 'cleanup']
+            or stages[-2].get('lastPhase') != 'wait-devbench' or stages[-2].get('status') != 'blocked'
+            or state.get('driverBackend') != 'file' or state.get('guardianRecovery')
+            or state.get('forcedGameStop') is not True or state.get('gameProcessObservationError')
+            or 'port' in state or 'devbenchStartup' in state or state.get('gracefulGameExit')
+            or state.get('collectionComplete') is not True or state.get('collectionErrors')
+            or state.get('heartbeatHealth', {}).get('healthy') is not True
+            or state.get('heartbeatHealth', {}).get('stopped') is not True
+            or state.get('scenario', {}).get('requireSaveCustody') is not True
+            or state.get('saveCustody', {}).get('status') != 'unchanged'
+            or state.get('backupCleanup', {}).get('phase') != 'complete'
+            or state.get('windowsFault', {}).get('status') != 'no-match'):
+        return False
+    failure = state.get('devbenchStartupFailure') or {}
+    counts = failure.get('counts', {})
+    keys = ('candidateReads', 'predatesLaunch', 'missing', 'futureTimestamp',
+            'coherentFiles', 'healthRequests', 'boundSamples')
+    if (any(type(counts.get(k)) is not int or counts[k] < 0 for k in keys)
+            or not 0 < counts['candidateReads'] == counts['predatesLaunch'] + counts['missing']
+            or any(counts[k] for k in keys[3:])):
+        return False
+    game, launch = state.get('game'), state.get('launchLineage') or {}
+    cert = launch.get('certificate', {})
+    if (not game or not state.get('id') or launch.get('status') != 'admitted'
+            or launch.get('runId') != state['id'] or cert.get('noRestartOrReplay') is not True
+            or cert.get('finalNative', {}).get('game') != game
+            or [row.get('identity') for row in state.get('owned', []) if row.get('role') == 'game'] != [game]):
+        return False
+    observations = state.get('gameProcessObservations') or []
+    first = first_exit_observation(observations, game)
+    # native.terminate uses 125. A crash racing our shutdown is still terminal.
+    return bool(first and first.get('stage') == 'owned-processes-ended' and first['exitCode'] == 125
+                and any(row.get('stage') == 'before-cleanup' and row.get('status') == 'running'
+                        and row.get('handleRetained') is True and row.get('identityVerified') is True
+                        and row.get('expectedIdentity') == row.get('identity') == game for row in observations)
+                and state.get('gameTermination') and vr_exit(state) == state['gameTermination'])
+
+
 def retryable(state):
     if (state.get('done') is not True or state.get('restored') is not True
             or state.get('restoreErrors') or state.get('result') not in ('blocked', 'failed')
@@ -10,10 +57,13 @@ def retryable(state):
             or state.get('ownedGameRestartCount', 0) != 0 or state.get('fault')):
         return False
     stages = state.get('executionStages')
-    if not isinstance(stages, list) or len(stages) < 2:
+    if not isinstance(stages, list) or len(stages) < 2 or not all(isinstance(row, dict) for row in stages):
         return False
-    return (all(isinstance(row, dict) for row in stages)
-            and all(row.get('name') in ('initialization', 'setup', 'launch')
+    if (state.get('configuration', {}).get('game_edition') == 'vr' and state.get('game')
+            and (state.get('forcedGameStop') or (state.get('gameTermination') or {}).get('kind') != 'normal_close')
+            and not _cleared_vr_boot(state, stages)):
+        return False
+    return (all(row.get('name') in ('initialization', 'setup', 'launch')
                     and row.get('status') == 'completed' for row in stages[:-2])
             and stages[-2].get('name') in ('launch', 'readiness')
             and stages[-2].get('status') in ('blocked', 'failed')
