@@ -197,6 +197,11 @@ def collect(session, segment=None):
                         projected['sourceSnapshot']=entry['snapshot']
             except (OSError, ValueError, KeyError, TypeError) as exception: error(folder, exception)
     atomic_json(dest/'manifest.json', manifest)
+    failure = session.state.get('devbenchStartupFailure')
+    startup = failure or session.state.get('devbenchStartup') or {}
+    if segment is None and launched and (failure or startup.get('threadWaits')):
+        from .startup_diagnostics import log_markers
+        startup['logs'] = log_markers(dest, manifest, session.state)
     session.state.setdefault('collectionErrors', []).extend(errors)
     session.state['collectionComplete'] = not session.state['collectionErrors']
     session.save()

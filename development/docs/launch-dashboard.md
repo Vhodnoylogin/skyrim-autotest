@@ -131,6 +131,37 @@ attempt, and only after complete cleanup and restoration. Each attempt starts
 from the original scenario and creates its own run directory. A failed assertion,
 manual interruption or incomplete cleanup ends the series immediately.
 
+### Waiting for DevBench
+
+When the Bridge has certified the exact Skyrim process but the 150-second
+admission window expires, read each entry's `devbenchStartupFailure` in
+`launchAttempts`. The compact summary survives a later successful attempt.
+The local result also has up to eight final path errors. Counts cover the
+entire attempt. Each poll can read multiple candidate paths. Hard links can
+share a single health request.
+
+| Boundary | Interpretation and next check |
+| --- | --- |
+| `only-prelaunch-files` | All initial candidate reads predate this launch. No request was sent. Inspect SKSE startup and the winning DevBench plugin. |
+| `no-coherent-runtime` | No candidate passed file checks. Check missing, changing, malformed or future-dated files. |
+| `no-health-request` | A file passed but no request could be made. Check the live owner and remaining time. |
+| `no-bound-health` | A request went out. Check the listener, edition, PID, port and file generation. |
+| `no-advancing-pair` | At least one sample matched. Inspect stationary pairs, counter regression and generation changes. |
+
+DevBench 1.43.0 logs its plugin load before it starts its server in SKSE
+PostLoad. An unmatched plugin check in the collected SKSE log narrows the
+interval to loading or querying that plugin, running its load callback or
+logging the result. It cannot assign fault. Log markers come only from
+bounded, verified copies in the current time window. Logs do not prove PID
+ownership and omitted markers can mean unavailable evidence.
+
+During a prolonged wait Windows can report the oldest visible thread's CPU
+time and wait chain around 25 and 75 seconds. These are optional background
+observations with the retained game and thread identities. A missing cycle
+does not exclude a deadlock. Never force a process, reuse a stale port, label
+a retry clean or skip startup checks on this evidence. Keep the compact findings
+and clear run artifacts only after verified restoration and queue closure.
+
 A caller that acquired its turn closes its own notice on completion, even
 when no game started. The final JSON includes `launchAttempts` and
 `launchNoticeClosed`. A waiting request stays queued. Closing a notice does

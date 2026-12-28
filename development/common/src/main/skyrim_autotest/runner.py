@@ -1181,7 +1181,10 @@ class Session:
         if self.state.get('rootBuilder'):
             root_builder.record_launch(self, launch, bridge_identity)
         self.phase('wait-devbench', 180)
-        end = time.monotonic() + 150
+        from .startup_wait import Sampler
+        waits = Sampler()
+        started = time.monotonic()
+        end = started + 150
         admission = devbench_startup.Admission(self, runtime_candidates(P.snapshot()), selected,
                                               request=request, native=native, deadline=end)
         while time.monotonic() < end:
@@ -1195,6 +1198,8 @@ class Session:
                     self.observe_game_exit('bridge-certified-game-before-devbench')
             accepted = admission.poll()
             if accepted is not None:
+                if samples := waits.results():
+                    accepted['evidence']['threadWaits'] = samples
                 self.state.update(game=accepted['game'], port=accepted['port'], devbenchStartup=accepted['evidence'])
                 self.save()
                 self.log('devbench-startup-admitted', evidence=accepted['evidence'], gameplayReady=False)
@@ -1216,13 +1221,16 @@ class Session:
                     self.phase('startup-crash-capture', 30)
                     start_crash_capture(self)
                 return
+            waits.observe(self.state, time.monotonic() - started)
             time.sleep(min(1, max(0, end - time.monotonic())))
         if not self.state.get('game'):
             raise Blocked('Registered SKSE responded, but MO2 did not certify an exact live Skyrim child')
-        self.state['devbenchStartupFailure'] = {'polls': admission.polls, 'lastErrors': admission.last_errors[:8]}
+        self.state['devbenchStartupFailure'] = admission.failure()
+        self.state['devbenchStartupFailure']['threadWaits'] = waits.results()
         self.save()
         self.log('devbench-startup-unavailable', **self.state['devbenchStartupFailure'])
-        raise Blocked('Fresh matching DevBench with advancing game frames not found')
+        raise Blocked('Fresh matching DevBench with advancing game frames not found (' +
+                      self.state['devbenchStartupFailure']['boundary'] + ')')
 
     def complete_startup_admission(self, selected):
         fixture_boot = False
@@ -1597,6 +1605,10 @@ class Session:
                 lines.append(f'Original saves: **{outcomes["originalSaves"]}**')
             if outcomes['game']['faultEvidence']:
                 lines.append('Game fault evidence: ' + ', '.join(outcomes['game']['faultEvidence']))
+        failure = self.state.get('devbenchStartupFailure')
+        if failure and 'boundary' in failure:
+            from .startup_diagnostics import describe
+            lines.extend(describe(failure))
         if profile_startup is not None:
             lines += ['', '## MO2 profile startup', '',
                       f'Profile verification **{profile_startup["verification"]}**',
@@ -2283,6 +2295,11 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             session.reopen_mo2()
         terminal = {'run': str(directory), 'admissionId': state['admissionId'], 'result': session.state['result'],
                     'restored': session.state['restored'], 'reason': session.state.get('reason', '')}
+        if session.state.get('devbenchStartupFailure'):
+            # Keep even an earlier failed attempt visible after a successful retry.
+            terminal['devbenchStartupFailure'] = {
+                k: v for k, v in session.state['devbenchStartupFailure'].items()
+                if k in ('polls', 'boundary', 'counts', 'logs', 'threadWaits')}
         if terminal_sink is None:
             print(json.dumps(terminal), flush=True)
         else:

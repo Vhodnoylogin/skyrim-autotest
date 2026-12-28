@@ -879,6 +879,10 @@ def process_startup_summary(state, vfs_refusals=None):
             'devbenchFailedPolls': failed.get('polls'),
             'restorationDeferred': deferred.get('restorationDeferred') is True,
             'gameplayReady': state.get('gameplayBootstrap', {}).get('completed') is True}
+    if failed.get('boundary'):
+        summary['devbenchFailureBoundary'] = failed['boundary']
+        if 'logs' in failed:
+            summary['startupLogs'] = failed['logs']
     if se:
         summary['skseDispatch'] = dispatch.get('outcome')
         summary.update(_predispatch_fields(state, dispatch, vfs_refusals))

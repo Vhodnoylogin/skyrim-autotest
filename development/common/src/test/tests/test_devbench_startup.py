@@ -75,6 +75,46 @@ class AdmissionTests(unittest.TestCase):
         admission = self.admission([self.path, other])
         for _ in range(3):
             self.assertIsNone(admission.poll())
+        failure = admission.failure()
+        self.assertEqual(failure['boundary'], 'no-advancing-pair')
+        self.assertEqual(failure['counts']['stationaryPairs'], 4)
+        self.assertEqual(failure['counts']['boundSamples'], 6)
+        self.assertFalse(failure['lastErrors'])
+
+    def test_vr_prelaunch_files_never_contact_old_endpoint(self):
+        other = self.write('old.json', {'port': 8922})
+        for path in (self.path, other):
+            os.utime(path, (self.wall - 300, self.wall - 300))
+        admission = self.admission([self.path, other])
+        for _ in range(140):
+            self.assertIsNone(admission.poll())
+        failure = admission.failure()
+        self.assertEqual(failure['polls'], 140)
+        self.assertEqual(failure['boundary'], 'only-prelaunch-files')
+        self.assertEqual(failure['counts']['predatesLaunch'], 280)
+        self.assertEqual(failure['counts']['healthRequests'], 0)
+        self.request.assert_not_called()
+        os.utime(other, (self.wall + 300, self.wall + 300))
+        self.assertIsNone(admission.poll())
+        self.assertEqual(admission.failure()['boundary'], 'no-coherent-runtime')
+        self.assertEqual(admission.failure()['counts']['futureTimestamp'], 1)
+        self.assertEqual(failure['counts']['futureTimestamp'], 0)
+        self.request.assert_not_called()
+
+    def test_boundaries_survive_mixed_failure_without_attaching(self):
+        before = copy.deepcopy(self.session.state)
+        admission = self.admission()
+        self.native.alive.return_value = False
+        self.assertIsNone(admission.poll())
+        self.assertEqual(admission.failure()['boundary'], 'no-health-request')
+        self.native.alive.return_value = True
+        self.health['pid'] += 1
+        self.assertIsNone(admission.poll())
+        self.path.unlink()
+        self.assertIsNone(admission.poll())
+        self.assertEqual(admission.failure()['boundary'], 'no-bound-health')
+        self.assertEqual(admission.failure()['counts']['healthRequests'], 1)
+        self.assertEqual(self.session.state, before)
 
     def test_reused_pid_with_changed_birth_needs_its_own_two_observations(self):
         admission = self.admission()
@@ -115,6 +155,7 @@ class AdmissionTests(unittest.TestCase):
             self.health['frame'] = frame
             self.assertIsNone(admission.poll())
         self.assertIn('regressed', admission.last_errors[0]['error'])
+        self.assertEqual(admission.failure()['counts']['frameRegressions'], 1)
 
     def test_every_health_identity_field_and_frame_are_strictly_typed(self):
         malformed = [('ok', 1), ('ok', False), ('pid', True), ('pid', 9), ('port', True), ('port', 8922),
