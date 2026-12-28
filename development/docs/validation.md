@@ -1,5 +1,137 @@
 # Validation and scope
 
+## 2026-12-28 SE wait investigation
+
+The two [log cleanup trials](#2026-12-28-skse-log-cleanup-on-se-and-vr)
+failed on their second wait. No thread samples were taken in those runs.
+The test profile was Skyrim Autotest SE, QASmoke, Skyrim SE 1.7.104.0,
+SKSE 2.3.1, DevBench 1.43.0 and Autotest 0.6.0a7. All live trials used the
+shared Launch Queue with one launch per ticket.
+
+On `cb22c81` the one-hour and 24-hour pair passed in `121753-32cbe7`,
+`121951-f088ac` and `122314-b1531e`. Five pairs passed in `122054-110798`.
+Two further runs captured the failure.
+
+| Run | Request | Frames at the 5 s deadline | Main thread |
+| --- | --- | --- | --- |
+| `122521-0c3767` | 24 h after a verified hour, with the log fixture | 1116 → 1117 | waiting for the hourly actor jobs |
+| `123701-96b9fe` | first operation of 24 h, without the fixture | 1094 → 1095 | same wait |
+
+Three noninvasive samples per owned PID at about 3, 6 and 11 seconds
+showed the same stack, unchanged main-thread CPU time and all 16 job
+workers idle. On that executable the return sites in SkyrimSE were
+`+EBC142`, `+77BD7D`, `+7496A5`, `+745F40` and `+659F53`.
+Address Library IDs 41301 and 40485 identify the non-high actor update
+and `Actor::AdvanceSleepWaitTick`. The latter called the former at 3600
+game seconds accumulated in 900-second ticks.
+
+The normal frame launches the TES animation job before updating the
+player. Both TES animation and the hourly actor update submit to, wait on
+and reset job list 7. In the observed stall the list had no remaining
+active work while the player update still waited for completion. This
+supports a race over that list. The precise interleaving is unobserved.
+DevBench first dispatches `StartWaiting` and later queues separate polls
+for completion. A 504 saying the queued task never entered can describe
+one of those polls even after the native wait started. An uncertain wait
+must never be replayed.
+
+A diagnostic limit of one worker in the profile copy did not help
+(`124427-5499d7`) and was discarded. With the normal worker count,
+`125704-009ded` observed two native wait starts on different worker
+threads and the first wait stop on the main thread. A listener that only
+accepted a start on the main thread did nothing. The second wait stalled
+at the same call sites. In `130226-bda0ef` the ownership check rejected
+the trial callback. At the stall, 69,300 of the requested 86,400 seconds
+remained, direct evidence that the wait was already in progress. The
+input callback in `130404-08d396` was also insufficient. Three samples
+still showed 11,700 seconds left. These six failed trials required a
+forced stop, retained their failure verdicts and restored the original
+files and saves.
+
+The [SE wait scope](se-wait.md) uses the game window thread to exclude
+normal animation scheduling for just the native wait. There is no sleep
+between actions to avoid the race, no changed time limit and no retry.
+The probe in `131005-144a23` completed six full days. The first integrated
+build in `132230-e90dba` correctly stopped before the first request because
+the mapping name disappeared after the last handle closed. Keeping the
+handle alongside the view fixed that channel. The run closed normally.
+
+| Development build | Run | Result |
+| --- | --- | --- |
+| Integrated scope | `132734-d693c9` | Exact original 1 h and 24 h pair, 5 steps |
+| Built from CommonLib sources | `133332-cb6ee3` | Eight adjacent pairs, 25 steps and 114 assertions |
+| Sequence verification | `133934-6c39a1` | Six 24 h waits, no leading hour or log fixture |
+| Explicit interruption check | `134143-86174b` | Original pair, 24 h in 1.881 s |
+| Extracted SE package | `134733-f99d46` | Original pair, 24 h in 1.90 s, 167 executor files matched the archive |
+
+Each successful row verified a single receipt per requested duration,
+matching native event thread IDs, return of the flag, the same process,
+world and cell, elapsed days and wrapped hour. Each exited normally with
+the original saves unchanged. The original five-step scenario SHA-256
+was `3bf4ee2de09b0539c180b44a217e7468061e3cb9056ebb151dee3064d30ad67a`.
+The action timeout was 60 s and the game-hour tolerance was 0.1.
+
+### Repeating the SE check
+
+Use the [SE wait procedure](se-wait.md) with a disposable QASmoke scenario
+and save custody enabled. Read `inspect` with `kind=scene` first. Require
+`playerLoaded=true` and `cell.editorId=QASmoke`. Run one native hour, read
+the scene again, run 24 hours and repeat the scene check. Give each action
+a new ID. Require both completion flags and elapsed hours in the original
+range (0.9–1.1 or 23.9–24.1). Do not insert a delay. For the adjacent
+case keep both waits together, assert cell ID `0x00032AE7` before and
+after each wait and read the scene after every pair. For the full-day
+control start with 24 hours and omit the test log writer entirely.
+
+The following trials used the executor in `d4b8506` and the same SE DLL, SHA-256
+`324bcbed43085aba82ffb993a51ec0621ac8f5781b840bb82b07fcd325d34461`.
+Four separate local builds reproduced it, including one from the portable
+archive and one from the six tracked inputs read directly from Git with
+the same compiler and external SDK.
+Times below include the wait, scope acknowledgements and clock verification
+from the saved intent to the outcome.
+
+| Run | Executor | Actions | Steps / assertions | Time per 24 h |
+| --- | --- | --- | ---: | ---: |
+| `135358-a69579` | Checkout | Original pair | 5 / 14 | 1.884 s |
+| `135953-0001d6` | Extracted SE | Eight adjacent pairs | 25 / 114 | 1.857–1.914 s |
+| `140135-6e55c2` | Checkout | Six full days, no test log writer | 13 / 38 | 1.821–1.955 s |
+| `140741-9f8503` | Extracted SE | Original pair | 5 / 14 | 1.864 s |
+| `141323-6a1a73` | Checkout | Five pairs with the original scene checks | 21 / 62 | 1.880–1.911 s |
+
+These five independent processes completed 69 steps and 242 assertions.
+There were 36 single requests, 15 of one hour and 21 of 24 hours.
+The median time for a day was 1.887 s. Across all 36 requests the maximum
+deviation from the requested duration was 11.07 game seconds. The two
+clock measurements differed by less than 0.032 game seconds. Every request
+had a unique intent, matching completion receipt, both wait events on the
+game window thread, an uninterrupted end and confirmed release. Ordinary
+calendar time also advanced between the waits in the adjacent trial.
+
+For each run the four input pins matched and all archived executor inputs
+matched the selected source (224 Python files from the checkout or 167
+files in the extracted SE runtime). The two package runs used the embedded
+interpreter. All five processes exited with code 0, healthy heartbeats,
+complete collection, verified restoration, unchanged saves and closed
+queue tickets. The staged DLL, temporary profiles, backups and eight
+log fixtures were removed. Only the summary is retained here. These
+results cover the tested SE executable and QASmoke profile. They do not
+establish the precise order of the original two stalls or the behavior of
+third-party effects during the wait.
+
+In the extracted SE package, the QASmoke scene check alone retained all
+eight entries in the original VFS plan. The wait scenario added only
+`SKSE/Plugins/AutotestSEWait.dll`. An explicit absence requirement or a
+different SHA-256 blocked the plan in `config-check`. The VR archive did
+not contain the helper or its Python module.
+
+All six checkout suites completed with 3,002 passes and three skips.
+Windows refused creation of file and directory symlinks (error 1314).
+All 44 distribution checks passed, including the build recipe from an
+unrelated directory and a separate run of the portable tests (2,567
+passes, six skips including three checkout-only packaging tests). The
+portable run overlaps the checkout tests.
+
 ## 2026-12-28 SKSE log cleanup on SE and VR
 
 The [cleanup rules](run-review.md#skse-log-cleanup) were exercised through
@@ -29,7 +161,8 @@ the request. The last SE scenario retained all five steps and added a
 two-second read of the game frame counter between the one-hour and 24-hour
 waits. It observed 124 frames in the same world. The calendar advanced by
 1.002 and 24.010 hours within the original tolerance. No command was retried
-within a failed attempt. The underlying cause of the timeouts is unknown.
+within a failed attempt. The [SE wait investigation](#2026-12-28-se-wait-investigation)
+above covers the later reproductions.
 The final pair used the persistent work-drive temp directory so a Steam
 client reopened during restoration would not inherit the test folder.
 
