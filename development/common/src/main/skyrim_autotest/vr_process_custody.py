@@ -36,6 +36,10 @@ class _UncommittedHelperMissing(Refused):
     pass
 
 
+class _AwaitHelper(Refused):
+    """Yield the discovery lock during an already requested monitor shutdown."""
+
+
 def normalized(path):
     return str(Path(path).resolve()).replace('\\', '/').casefold()
 
@@ -611,6 +615,34 @@ def _vanished_webhelper(session, native, rows, samples, row, policy, remaining, 
     return fresh
 
 
+def _draining_helper(session, row, known):
+    """Only an exact retained helper and an acknowledged quit permit more observation."""
+    if (session.state.get('phase') != 'stop-and-restore' or not known
+            or row.get('name', '').casefold() != 'vrwebhelper.exe'):
+        return False
+    state = session.state['vrProcessCustody']
+    if 'shutdownDeadline' not in state or not any(
+            intent['outcome'] == 'response-observed' and intent.get('route') == 'normal-monitor-quit-all'
+            and any(member['name'] == 'vrmonitor.exe' and member['identity'] == intent['identity']
+                    for member in state['members']) for intent in state['shutdownIntents']):
+        return False
+    if not any(member['identity'] == known and member['name'] == 'vrwebhelper.exe'
+               and member['parent']['pid'] == row['parent'] for member in active_members(session)):
+        return False
+    capture = getattr(session, '_vr_exit_captures', {}).get(_key(known))
+    proof = capture.snapshot() if capture else {}
+    return (proof.get('handleRetained') is True and proof.get('identityVerified') is True
+            and proof.get('identity') == known and proof.get('status') in ('running', 'exited'))
+
+
+def _quit_remaining(session, clock):
+    cap = session.state['vrProcessCustody']['shutdownDeadline']
+    left = min(_remaining(session, clock, cap['monotonic']), cap['wall'] - clock.time())
+    if not math.isfinite(left) or left <= 0:
+        raise Refused('deadline', 'Original shutdown wall deadline expired; no process action')
+    return left
+
+
 def _discover_locked(session, native, clock, remaining):
     policy = _policy(session)
     remaining()
@@ -674,6 +706,18 @@ def _discover_locked(session, native, clock, remaining):
             row = error.details.get('row') or {}
             known = next((item['identity'] for item in active_members(session)
                           if item['identity']['pid'] == row.get('pid')), None)
+            # A web child can lose its queryable path for several seconds while
+            # the monitor is draining it. Do not let the two-second discovery
+            # loop destroy our only retained handle. No inventory, retirement,
+            # adoption or close is authorized by a pending observation.
+            if (error.details['stage'] == 'identity' and error.details['identity'] is None
+                    and not discarded_helpers and _draining_helper(session, row, known)):
+                remaining()
+                _quit_remaining(session, clock)
+                session.log('vr-quit-helper-pending', row=row, identity=known, noProcessAction=True)
+                if getattr(session, 'heartbeat_thread_id', None) == threading.get_ident():
+                    return []  # heartbeat skips ancestry work, never declares quiescence
+                raise _AwaitHelper('identity', 'Awaiting owned helper after monitor close', row, known) from error
             # ERROR_INVALID_PARAMETER (87) on OpenProcess for a positive PID
             # can reflect a vanished child. Access denied and failed handle
             # queries are never absence, nor is this proof of a process exit.
@@ -725,7 +769,13 @@ def shutdown(session, native, clock):
     end = None
     while True:
         session.guard_shutdown()
-        rows = discover(session, native, clock)
+        try:
+            rows = discover(session, native, clock)
+        except _AwaitHelper:
+            # Release session.lock so that the heartbeat can keep running.
+            # Repeat the foreign-game guard and the full two-inventory checks.
+            clock.sleep(min(.1, _quit_remaining(session, clock)))
+            continue
         live = [row for row in rows if row['name'].casefold() in IMAGES]
         if not live:
             release_original_root(session)

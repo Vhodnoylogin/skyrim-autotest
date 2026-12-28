@@ -481,6 +481,120 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(len(self.session.state['vrProcessCustody']['members']),7)
         self.assertEqual(len(self.session.state['vrProcessCustody']['retired']),7)
 
+    def pending_helpers(self, delay):
+        # Some Chromium children stop exposing their image before they disappear
+        # from Toolhelp. The retained, verified handles remain open throughout.
+        self.admit()
+        self.session.state['phase'] = 'stop-and-restore'
+        close, sample = self.native.close, self.native.identity_sample
+        pending = {}
+
+        def closing(ident):
+            if ident['pid'] != 47832:
+                return close(ident)
+            self.native.actions.append(('close', ident['pid']))
+            for item in list(self.native.ids.values()):
+                if item['pid'] in (2724, 29648):
+                    pending[item['pid']] = self.clock.tick + delay + (item['pid'] == 2724)
+                elif item['pid'] != 40432:
+                    self.native._remove(item)
+
+        def advance():
+            for pid, end in list(pending.items()):
+                if self.clock.tick >= end:
+                    self.native._remove(self.ids[pid])
+                    del pending[pid]
+
+        self.native.close = closing
+        self.native.identity_sample = lambda pid: (None, 0) if pid in pending else sample(pid)
+        self.clock.on_sleep = advance
+
+    def test_previously_owned_helpers_settle_under_original_quit_deadline(self):
+        self.pending_helpers(5)
+        custody.shutdown(self.session, self.native, self.clock)
+        self.assertEqual(self.native.actions, [('close', 40336), ('close', 47832)])
+        self.assertTrue(106 <= self.clock.tick < 107)
+        records = self.session.state['vrProcessCustody']['retired']
+        self.assertEqual(len(records), 7)
+        for record in records:
+            self.assertEqual(record['reason'], 'exact-exit')
+            for key in ('initialExitObservation', 'confirmationExitObservation'):
+                self.assertEqual(record[key]['identity'], record['identity'])
+                self.assertEqual(record[key]['status'], 'exited')
+
+    def test_quitting_helper_cannot_extend_the_shutdown_deadline(self):
+        self.pending_helpers(80)
+        self.session.state['vrProcessCustody']['shutdownDeadline'] = {
+            'monotonic': self.clock.tick + 4, 'wall': self.clock.wall + 4}
+        with self.assertRaisesRegex(custody.Refused, 'deadline'):
+            custody.shutdown(self.session, self.native, self.clock)
+        self.assertLessEqual(self.clock.tick, 104.001)
+        self.assertEqual(self.native.actions, [('close', 40336), ('close', 47832)])
+        self.assertEqual({m['identity']['pid'] for m in custody.active_members(self.session)
+                          if m['name'] == 'vrwebhelper.exe'}, {2724, 29648})
+
+    def test_heartbeat_during_pending_quit_cannot_adopt_or_retire_a_helper(self):
+        self.pending_helpers(3)
+        advance = self.clock.on_sleep
+        checked = []
+
+        def during_wait():
+            advance()
+            if len(self.native.actions) != 2 or checked:
+                return
+            prior = copy.deepcopy(self.session.state)
+            self.session.heartbeat_thread_id = threading.get_ident()
+            try:
+                self.assertEqual(self.session.discover(), [])
+            finally:
+                self.session.heartbeat_thread_id = None
+            self.assertEqual(self.session.state, prior)
+            checked.append(True)
+
+        self.clock.on_sleep = during_wait
+        custody.shutdown(self.session, self.native, self.clock)
+        self.assertEqual(checked, [True])
+        self.assertEqual(custody.active_members(self.session), [])
+
+    def test_pending_quit_checks_foreign_game_again_before_every_poll(self):
+        self.pending_helpers(10)
+        def foreign():
+            if len(self.native.actions) == 2:
+                self.native.rows.append({'name': 'SkyrimVR.exe', 'pid': 906, 'parent': 7})
+        self.clock.on_sleep = foreign
+        with self.assertRaisesRegex(RuntimeError, 'foreign game guard'):
+            custody.shutdown(self.session, self.native, self.clock)
+        self.assertLess(self.clock.tick, 101)
+        self.assertEqual(self.native.actions, [('close', 40336), ('close', 47832)])
+
+    def test_only_a_certified_helper_after_acknowledged_quit_can_wait(self):
+        self.admit()
+        state = self.session.state
+        state['phase'] = 'stop-and-restore'
+        ledger = state['vrProcessCustody']
+        ledger['shutdownDeadline'] = {'monotonic': 110, 'wall': self.clock.wall + 10}
+        intent = {'identity': self.ids[47832], 'route': 'normal-monitor-quit-all', 'outcome': 'unknown'}
+        ledger['shutdownIntents'].append(intent)
+        row = next(row for row in self.rows if row['pid'] == 2724)
+        def eligible(**changes):
+            return custody._draining_helper(self.session, {**row, **changes}, self.ids[2724])
+        self.assertFalse(eligible())
+        intent['outcome'] = 'response-observed'
+        self.assertTrue(eligible())
+        self.assertFalse(eligible(parent=40432))
+        self.assertFalse(eligible(name='vrserver.exe'))
+        state['phase'] = 'gameplay'
+        self.assertFalse(eligible())
+        state['phase'] = 'stop-and-restore'
+        intent['identity'] = dict(self.ids[47832], birth=1)
+        self.assertFalse(eligible())
+        intent['identity'] = self.ids[47832]
+        handle = self.session._vr_exit_captures.pop(custody._key(self.ids[2724]))
+        self.assertFalse(eligible())
+        handle.close()
+        self.session._vr_exit_captures[custody._key(self.ids[2724])] = handle
+        self.assertFalse(eligible())
+
 
     def test_foreign_scene_appearing_during_cleanup_stops_before_producer_action(self):
         self.admit()
