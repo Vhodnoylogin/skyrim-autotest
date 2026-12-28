@@ -68,6 +68,44 @@ files for restoration. The stock `devkit` backend seeds poses through the
 legacy Devkit `Actions` folder. The `configured` event records the selected
 backend, installed driver hash and initial pose source.
 
+## Optional startup call sites
+
+For a virtual VR stall before the DevBench handshake, the wait chain may
+show only one thread. To record call sites with trusted local x64 CDB, add
+`vr_startup_stacks` to a private VR configuration. It is off by default.
+Use it separately from `crash_capture`. Supply verified local paths and
+lowercase SHA-256 values for the debugger and adjacent support files.
+
+```json
+{
+  "vr_startup_stacks": {
+    "provider": "cdb",
+    "executable": "D:/Debuggers/x64/cdb.exe",
+    "sha256": "<cdb.exe sha256>",
+    "supportFiles": [
+      {"path": "D:/Debuggers/x64/dbgeng.dll", "sha256": "<dbgeng.dll sha256>"},
+      {"path": "D:/Debuggers/x64/dbghelp.dll", "sha256": "<dbghelp.dll sha256>"}
+    ],
+    "maximumAttachSeconds": 10
+  }
+}
+```
+
+Include `dbgcore.dll` and `symsrv.dll` if present. Configuration and each
+observation recheck the pins. CDB runs in
+[`-pvr` mode](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/cdb-command-line-options)
+without suspending the game. Network symbols and shell commands are disabled.
+The executor checks process and thread identities before and after the sample
+and checks the selected PID and thread in the response. It keeps up to 32
+call sites without raw addresses or a transcript. No dump is requested.
+
+Compare `devbenchStartupFailure.threadWaits[].threadId` with
+`devbenchStartupFailure.logs.loaderThreadId` before attributing a stack to SKSE.
+The oldest thread can differ from the loader. Unsuspended reads may miss frames
+and the nearest symbol can be far from the actual function. The call sites
+cannot establish readiness or authorize another attempt. Follow the
+[Launch Queue procedure](launch-dashboard.md#waiting-for-devbench).
+
 ## Interpret the evidence
 
 The startup checks use the original phase deadline and fresh complete log

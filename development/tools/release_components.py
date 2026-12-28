@@ -61,7 +61,7 @@ _MODULES = {
         vr_grip_continuation vr_grip_fixture vr_grip_observation vr_hand_motion vr_hand_world
         vr_handler_debug vr_hardware vr_hardware_pickup vr_inventory vr_melee vr_motion vr_pickup
         vr_pickup_binding vr_pin_review vr_probe vr_process_custody vr_save_mapping vr_session vr_startup
-        vr_startup_evidence vr_tween vr_weapon
+        vr_startup_evidence vr_startup_stacks vr_tween vr_weapon
     '''.split(),
     'semi-test': '''
         asr_bridge assisted_capture microphone_probe owner_capture_archive

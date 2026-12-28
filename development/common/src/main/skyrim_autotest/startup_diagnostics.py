@@ -119,4 +119,8 @@ def describe(failure):
             lines.append(f"At {sample['elapsedSeconds']} s the oldest observed thread used "
                          f"{sample['cpu100ns'] / 10_000:.2f} ms of CPU since creation. "
                          f"Windows wait chain {chain}. Cycle reported {sample['cycleReported']}.")
+        stack = sample.get('stack', {})
+        if stack.get('status') == 'observed':
+            frames = ' → '.join(stack['callSites'][:12])
+            lines.append(f"Thread {sample['threadId']} sampled call sites (nearest symbols) {frames}.")
     return lines

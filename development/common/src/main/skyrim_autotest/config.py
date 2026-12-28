@@ -104,7 +104,7 @@ CONFIG_KEYS = PATH_KEYS | {
     'se_fixture_anchor', 'se_fixture_transition', 'se_look', 'se_motion', 'se_new_game_ui', 'se_shutdown',
     'staged_plugins', 'subject_reads', 'subject_state_bindings', 'test_extensions', 'vfs_pins',
     'vr_grip_fixture_transition', 'vr_hardware', 'vr_hardware_pickup', 'vr_process_custody',
-    'vr_save_mapping', 'vr_shutdown', 'vr_virtual_calibration',
+    'vr_save_mapping', 'vr_shutdown', 'vr_startup_stacks', 'vr_virtual_calibration',
 }
 P = Paths()
 
@@ -205,6 +205,12 @@ def configure(value, base=None, *, discover_installed=False):
         if selected['edition'] != 'se' or result.get('reuse_test_profile'):
             raise ConfigurationError('Explicit copied-profile mod composition requires a cold-owned SE profile')
         result['copied_profile_mods'] = _validated(validate_copied_profile, result['copied_profile_mods'], label='Invalid copied-profile mod composition: ', errors=_POLICY_ERRORS)
+    if 'vr_startup_stacks' in result:
+        if value.get('game_edition') != 'vr' or 'vr_hardware' in result or 'crash_capture' in result:
+            raise ConfigurationError('Startup stacks require virtual VR without a concurrent crash debugger')
+        from .vr_startup_stacks import policy
+        result['vr_startup_stacks'] = _validated(policy, result['vr_startup_stacks'],
+                label='Invalid VR startup stack policy: ', errors=_POLICY_ERRORS + (RuntimeError, OSError))
     if 'crash_capture' in result:
         if 'game_edition' not in value:
             raise ConfigurationError('Crash capture requires an explicit game edition')
