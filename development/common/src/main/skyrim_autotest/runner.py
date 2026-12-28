@@ -2062,13 +2062,17 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         run_inputs.require(expected, {'scenarioBytesSha256': scenario_hash})
     admission.stage = 'scenario_decode'
     scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
+    from . import game_wait
+    admission.stage = 'game_wait_inputs'
+    initial_configuration = P.snapshot()
+    requested_configuration = game_wait.prepare(initial_configuration, scenario)
     admission.stage = 'executor_sources'
     source_snapshot = executor_sources.read(package)
     source_catalogue = executor_sources.catalogue(source_snapshot)
     executor_sources.require_compiled(package, source_catalogue)
     if expected:
         admission.stage = 'dispatch_inputs'
-        observed = run_inputs.fingerprints(P.snapshot(), scenario, scenario_hash, source_catalogue)
+        observed = run_inputs.fingerprints(requested_configuration, scenario, scenario_hash, source_catalogue)
         run_inputs.require(expected, observed)
 
     def require_current_sources(reason):
@@ -2079,7 +2083,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
 
     admission.stage = 'scenario_validate'
     from .scenarios import validate
-    validate(scenario, P.value)
+    validate(scenario, requested_configuration)
     admission.stage = 'boundary_plan'
     from . import boundary_collection
     if 'boundary_collection' in P.value:
@@ -2104,7 +2108,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         require_turn(*launch_notice, selected['edition'])
         admission.stage = 'edition_and_backend'
     driver_backend, input_backend = input_route(P.snapshot(), driver_backend, input_backend)
-    validate_scenario(P.snapshot(), scenario, driver_backend, input_backend)
+    validate_scenario(requested_configuration, scenario, driver_backend, input_backend)
     validate_initial_world(scenario)
     photography_config = P.value.get('photography', {})
     se_photography_policy = photography_config.get('seReadback')
@@ -2121,10 +2125,10 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         raise Blocked('Physical frame control requires the file adapter driver')
     admission.stage = 'extension_inputs'
     from . import test_extension
-    extension_plan, extension_sources = test_extension.prepare(P.snapshot(), scenario)
+    extension_plan, extension_sources = test_extension.prepare(requested_configuration, scenario)
     admission.stage = 'provider_plan'
     from .provider_plan import validate as validate_provider_plan
-    validate_provider_plan(P.snapshot(), scenario, extension_plan)
+    validate_provider_plan(requested_configuration, scenario, extension_plan)
     from .qualification_run import canonical_scenario
     qualifying = canonical_scenario(selected['edition'], scenario)
     expected_profile = run_inputs.PROFILE_FIELD in expected
@@ -2138,7 +2142,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     if qualifying:
         from .qualification_inputs import plan as qualification_plan
         admission.stage = 'qualification_inputs'
-        qualification_plan(P.snapshot(), scenario, extension_plan)
+        qualification_plan(requested_configuration, scenario, extension_plan)
         if selected['edition'] == 'vr':
             verified_driver_build()
             stock_driver_archive()
@@ -2146,7 +2150,6 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     if selected['edition'] == 'vr':
         from .vr_startup import require_configuration
         require_configuration(P.snapshot())
-    requested_configuration = P.snapshot()
     admission.stage = 'prior_recovery'
     recover()
     configure(requested_configuration)
@@ -2154,6 +2157,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     from contextlib import ExitStack
     admission.stage = 'session_lock'
     with ExitStack() as stack:
+        if requested_configuration is not initial_configuration:
+            stack.callback(configure, initial_configuration)
         stack.enter_context(native.SessionMutex())
         if launch_notice is not None:
             admission.stage = 'launch_board'
@@ -2256,7 +2261,6 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             run_outcomes.start(session, 'qualification')
             from .api_contract import qualify_declared_capabilities, qualify_inventory_equipment
             qualify_declared_capabilities(session)
-            from . import game_wait
             if selected['edition'] == 'se':
                 from . import engine_hit_witness, se_motion, se_look
                 qualify_inventory_equipment(session, scenario)

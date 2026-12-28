@@ -31,8 +31,8 @@ Run from the checkout root in PowerShell. Choose new external output directories
 
     python -I -B development/tools/build/run.py --help
     python -I -B development/tools/run_tests.py
-    python -B development/tools/build_distribution.py --output C:/TestBench/dist
-    python -I -B development/tools/check_distribution.py --distribution C:/TestBench/dist --work C:/TestBench/check
+    python -B development/tools/build_distribution.py --output D:/TestBench/dist
+    python -I -B development/tools/check_distribution.py --distribution D:/TestBench/dist --work D:/TestBench/check
 
 In a portable extraction use run.py at the root and tools/ for the scripts.
 The wheel supplies the executor. Build scripts and native inputs belong to
@@ -47,11 +47,15 @@ and the original [CPython 3.14.11 Windows embeddable package (64-bit)](https://w
 The builder checks the Python release digest before opening it, verifies the
 portable distribution against the supplied manifest digest, assembles each
 edition without the legacy audio capture pack and reads back every compressed file.
+Build the [SE wait component](se-wait.md) first. Supply its output directory
+with the exact DLL and CommonLib notices. The builder verifies all three
+files and includes them only in SE. The separate dashboard build needs none
+of these files.
 
 ```powershell
-$dist = 'C:\TestBench\dist'
+$dist = 'D:\TestBench\dist'
 $pin = (Get-FileHash "$dist\manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
-python -I -B development/tools/build/build_nexus.py --distribution $dist --manifest-sha256 $pin --python-zip C:\TestBench\python-3.14.11-embed-amd64.zip --output C:\TestBench\nexus
+python -I -B development/tools/build/build_nexus.py --distribution $dist --manifest-sha256 $pin --python-zip D:\TestBench\python-3.14.11-embed-amd64.zip --se-wait-dir D:\TestBench\se-wait --output D:\TestBench\nexus
 ```
 
 For a distribution received from another builder use the digest from that

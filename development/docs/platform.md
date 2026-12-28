@@ -489,6 +489,14 @@ autosave on this route. A typed completion reply is a transport receipt.
 Autotest reads the calendar separately afterward in the same owned world
 and cell.
 
+Skyrim SE 1.7.104.0 also needs the [native SE wait scope](se-wait.md).
+The SE mod includes it. The executor stages it only for a planned wait,
+checks its VFS and loaded image identity, and requires native start and
+stop on the game window thread. The temporary freeze of the ordinary
+animation update ends before the final calendar sample. A missing or
+conflicting scope blocks the operation. All handshakes use the existing
+action deadline. Other runtimes keep their existing routes.
+
 `wait.elapsedGameHours` is the change in fractional `daysPassed` multiplied
 by 24. `wait.clockDisagreementGameHours` checks how that change agrees with
 the wrapped `gameHour` reading. A sample needs both measurements, and

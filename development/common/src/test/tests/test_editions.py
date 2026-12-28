@@ -71,6 +71,68 @@ class EditionTests(unittest.TestCase):
         for scenario in ({'kind': 'vr-hand-probe'}, {'steps': [{'tool': 'driver'}]}, {'startMode': 'new-game'}):
             with self.assertRaises(ValueError): editions.validate_scenario(self.value, scenario, 'none', 'devbench')
 
+    def test_se_wait_file_is_bound_to_exact_inputs_and_to_wait_scenarios_only(self):
+        import hashlib
+        from skyrim_autotest import game_wait, se_wait, run_inputs
+
+        action = {'action': game_wait.ACTION, 'actionId': 'one-day', 'hours': 24, 'toleranceGameHours': .1}
+        scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [
+            {'name': 'one day', 'tool': 'platform', 'args': {'operation': 'input.perform', 'request': action},
+             'timeout': 60, 'assert': [{'path': 'wait.completed', 'equals': True}]}]}
+        scenario_path = self.root / 'wait.json'
+        scenario_path.write_text(json.dumps(scenario), encoding='utf-8')
+        config_path = self.root / 'params.json'
+        config_path.write_text(json.dumps(self.value), encoding='utf-8')
+        file = self.root / se_wait.DLL
+        check = ['--config', str(config_path), 'config-check', '--scenario', str(scenario_path)]
+        original = config.P.snapshot()
+        vr = {'game_edition': 'vr'}
+        with patch('skyrim_autotest.installation.game_version') as version, \
+                patch.object(se_wait, '__file__', str(self.root / 'se_wait.py')), \
+                patch.object(se_wait, 'SHA256', hashlib.sha256(b'fixture').hexdigest()):
+            self.assertIs(game_wait.prepare(vr, scenario), vr)
+            self.assertIs(game_wait.prepare(original, {'steps': []}), original)
+            version.assert_not_called()
+            version.return_value = '1.6.1170.0'
+            self.assertIs(game_wait.prepare(original, scenario), original)
+            version.return_value = None
+            with self.assertRaisesRegex(ValueError, 'identify'):
+                game_wait.prepare(original, scenario)
+            version.return_value = se_wait.RUNTIME
+            with self.assertRaisesRegex(ValueError, 'Missing or changed'):
+                game_wait.prepare(original, scenario)
+            file.write_bytes(b'fixture')
+            prepared = game_wait.prepare(original, scenario)
+            self.assertIs(game_wait.prepare(prepared, scenario), prepared)
+            self.assertFalse(original['staged_plugins'])
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                code = cli.main(check)
+            self.assertEqual(code, 0, output.getvalue())
+            reply = json.loads(output.getvalue())
+            self.assertEqual(reply['vfsPlan']['files'][0]['path'], se_wait.DESTINATION)
+            pins = reply['runInputPins']
+            self.assertEqual(pins['configurationSha256'], run_inputs.digest(prepared))
+            self.assertFalse(config.P.staged_plugins)
+            with patch.object(runner, 'recover', side_effect=RuntimeError('stop before recovery')):
+                with self.assertRaisesRegex(RuntimeError, 'stop before recovery'):
+                    runner.run('Source', scenario_path, input_pins=pins)
+            def stop_before_lock():
+                self.assertEqual(config.P.staged_plugins, prepared['staged_plugins'])
+                raise RuntimeError('stop before lock')
+            with patch.object(runner, 'recover'), patch.object(runner.native, 'SessionMutex', side_effect=stop_before_lock):
+                with self.assertRaisesRegex(RuntimeError, 'stop before lock'):
+                    runner.run('Source', scenario_path, input_pins=pins)
+                self.assertFalse(config.P.staged_plugins)
+            with patch.object(runner, 'recover') as recover:
+                with self.assertRaises(run_inputs.InputMismatch):
+                    runner.run('Source', scenario_path, input_pins=dict(pins, configurationSha256='0'*64))
+                file.write_bytes(b'changed')
+                with self.assertRaisesRegex(ValueError, 'Missing or changed') as refused:
+                    runner.run('Source', scenario_path, input_pins=pins)
+                self.assertEqual(refused.exception.admission['stage'], 'game_wait_inputs')
+                recover.assert_not_called()
+            self.assertFalse((config.P.overwrite / se_wait.DESTINATION).exists())
+
     def test_config_check_and_run_reject_orders_without_executable_readiness_and_steps(self):
         config_path, scenario_path = self.root / 'operator.json', self.root / 'scenario.json'
         config_path.write_text(json.dumps(self.value), encoding='utf-8')

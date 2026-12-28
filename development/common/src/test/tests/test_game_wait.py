@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from skyrim_autotest import game_wait, platform, runner, scenarios
+from skyrim_autotest.session_guard import HTTPResponseError
 
 
 GAME = {'pid': 1234, 'birth': 5678, 'exe': r'C:\Fixture\SkyrimSE.exe'}
@@ -54,7 +55,7 @@ class FixtureSession:
         self.dir = Path(directory)
         self.heartbeat_failed = threading.Event()
         self.state = {'id': 'offline-wait-run', 'game': copy.deepcopy(GAME),
-                      'configuration': {'game_edition': 'se'}, 'port': 31337,
+                      'configuration': {'game_edition': 'se', 'game': r'C:\Fixture'}, 'port': 31337,
                       'testProfile': 'Fixture', 'ownedWorldGeneration': 7,
                       'gameplayBootstrap': {'completed': True}, 'checks': [],
                       'initialWorldTransition': {'completed': True,
@@ -121,6 +122,7 @@ class GameWaitTests(unittest.TestCase):
         self.clock = Clock()
         self.fresh()
         for target, replacement in (
+                ('skyrim_autotest.installation.game_version', lambda _: '1.6.1170.0'),
                 ('skyrim_autotest.game_wait.time.monotonic', self.clock.monotonic),
                 ('skyrim_autotest.runner.native.alive', lambda game: self.transport.alive),
                 ('skyrim_autotest.transport.request', lambda *args, **kw: self.transport.request(*args, **kw))):
@@ -170,6 +172,182 @@ class GameWaitTests(unittest.TestCase):
         self.assertNotIn('activeSemanticCommandId', self.session.state)
         self.assertEqual(sum(route == 'api/tools' for _, route, _, _ in self.transport.calls), 1)
         self.assertEqual(len(list(self.session.dir.glob('step-*.json'))), 5)
+
+    def use_se_scope(self, *, mode='normal'):
+        from skyrim_autotest import se_wait
+
+        class Channel(bytearray):
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+
+        channel = Channel(48)
+        import struct
+        struct.pack_into('<IIQ7I4x', channel, 0, 1, GAME['pid'], GAME['birth'], 83, 0, 0, 7, 1, 0, 0)
+        page = memoryview(channel).cast('I')
+        self.addCleanup(page.release)
+        self.session.state['configuration']['vfs_pins'] = [{
+            'path': se_wait.DESTINATION, 'sha256': se_wait.SHA256, 'real': r'C:\Test\AutotestSEWait.dll'}]
+
+        def tick(seconds):
+            self.clock.now += seconds
+            self.assertGreater(page[6], 0)
+            cmd, phase = page[5], page[8]
+            if cmd == 1 and phase == 1 and mode != 'stalled-arm':
+                page[7] += 1
+                page[8] = 6 if mode == 'rejected' else 2
+                page[9] = page[10] = 0
+            elif cmd == 2 and phase == 2:
+                page[8] = 5
+            elif cmd == 0 and phase in (4, 5) and mode != 'stalled-release':
+                page[8] = 1
+
+        def events():
+            self.assertEqual((page[5], page[8]), (1, 2))
+            if mode == 'no-stop':
+                page[8] = 3
+            elif mode != 'refusal':
+                page[8] = 8 if mode == 'interrupted' else 4
+                page[9], page[10] = 83, 84 if mode == 'worker' else 83
+                if mode == 'wrong-sequence': page[7] += 1
+                if mode == 'wrong-process': page[1] += 1
+                if mode == 'changed-owner': page[4] += 1
+
+        self.transport.after_wait = events
+        mocks = (patch('skyrim_autotest.installation.game_version', return_value=se_wait.RUNTIME),
+                 patch('skyrim_autotest.mapped_images.collect', return_value={se_wait.DLL.lower(): {}}),
+                 patch.object(se_wait, '_mapping', return_value=channel),
+                 patch.object(se_wait.time, 'sleep', side_effect=tick))
+        for mock in mocks:
+            mock.start()
+            self.addCleanup(mock.stop)
+        return page
+
+    def test_se_wait_requires_one_verified_round_trip_per_native_request(self):
+        page = self.use_se_scope()
+        self.transport.after_scenes = [scene(100.25 + 1/24, 7), scene(101.25 + 1/24, 7)]
+        self.perform(action('hour', 1), 'command-hour')
+        self.perform()
+        self.assertEqual([q for q, _, _ in self.transport.waits], [{'hours': 1}, {'hours': 24}])
+        attempts = self.session.state['gameWaitAttempts']
+        for sequence, key in enumerate(('hour', 'first-day'), 8):
+            self.assertEqual(attempts[key]['seWait'], {'ownerThread': 83, 'sequence': sequence,
+                'startThread': 83, 'stopThread': 83, 'interrupted': False, 'restored': True})
+            self.assertEqual(attempts[key]['status'], 'verified')
+        self.assertEqual((page[5], page[8]), (0, 1))
+
+    def test_se_scope_refuses_busy_foreign_or_missing_channel_before_sending(self):
+        page = self.use_se_scope()
+        for index in (0, 1, 2, 4, 5, 8):
+            with self.subTest(index=index):
+                initial = page[index]
+                page[index] = 1 if not initial else 0
+                with self.assertRaisesRegex(ValueError, 'SE wait channel'):
+                    self.perform()
+                self.assertFalse(self.session.state.get('gameWaitAttempts'))
+                self.assertFalse(self.transport.waits)
+                page[index] = initial
+
+    def test_se_scope_rejects_preexisting_freeze_or_stalled_pump_before_wait(self):
+        for mode in ('rejected', 'stalled-arm'):
+            with self.subTest(mode=mode):
+                self.fresh()
+                page = self.use_se_scope(mode=mode)
+                with self.assertRaises((ValueError, TimeoutError)):
+                    self.perform()
+                self.assertFalse(self.transport.waits)
+                self.assertEqual(page[5], 0)
+                self.assertEqual(self.session.state['gameWaitAttempts']['first-day']['reasonCode'], 'wait-scope-refused')
+
+    def test_se_scope_rejects_an_intervening_request_between_checks(self):
+        page = self.use_se_scope()
+        game_wait.qualify_scenario(self.session, {'steps': [wait_step()]})
+        page[7] += 1
+        with self.assertRaisesRegex(ValueError, 'advanced outside'):
+            self.perform()
+        self.assertFalse(self.transport.waits)
+        self.assertEqual(page[5], 0)
+
+    def test_se_scope_pin_or_loaded_image_failure_blocks_the_wait(self):
+        self.use_se_scope()
+        pin = self.session.state['configuration']['vfs_pins'][0]
+        with patch('skyrim_autotest.mapped_images.collect', side_effect=ValueError('wrong loaded image')):
+            with self.assertRaisesRegex(ValueError, 'wrong loaded image'):
+                self.perform()
+            pin['sha256'] = 'a' * 64
+            with self.assertRaisesRegex(ValueError, 'Conflicting'):
+                self.perform()
+            self.session.state['configuration']['vfs_pins'] = [{'path': pin['path'], 'absent': True}]
+            with self.assertRaisesRegex(ValueError, 'Conflicting'):
+                self.perform()
+            self.assertFalse(self.transport.waits)
+
+    def test_se_scope_requires_same_main_thread_and_release_even_given_correct_calendar(self):
+        for mode in ('worker', 'no-stop', 'wrong-sequence', 'changed-owner', 'wrong-process', 'stalled-release'):
+            with self.subTest(mode=mode):
+                self.fresh()
+                page = self.use_se_scope(mode=mode)
+                with self.assertRaises((ValueError, TimeoutError)):
+                    self.perform()
+                self.assertEqual(len(self.transport.waits), 1)
+                self.assertEqual(page[5], 0)
+                entry = self.session.state['gameWaitAttempts']['first-day']
+                self.assertEqual(entry['reasonCode'], 'wait-scope-unverified')
+                self.assertEqual(entry['receipt'], {'completed': True, 'hours': 24})
+                self.assert_no_replay(unresolved=True)
+
+    def test_se_engine_refusal_cancels_only_an_unstarted_scope(self):
+        page = self.use_se_scope(mode='refusal')
+        self.transport.wait_reply = {'completed': False, 'reason': BLOCKED}
+        with self.assertRaisesRegex(ValueError, 'Native game wait refused'):
+            self.perform()
+        self.assertEqual((page[5], page[8]), (0, 1))
+        entry = self.session.state['gameWaitAttempts']['first-day']
+        self.assertEqual(entry['status'], 'refused')
+        self.assertTrue(entry['seWait']['restored'])
+
+    def test_interruption_overrides_a_matching_receipt_and_exact_calendar(self):
+        page = self.use_se_scope(mode='interrupted')
+        with self.assertRaisesRegex(ValueError, 'interrupted wait'):
+            self.perform()
+        self.assertEqual(page[5], 0)
+        entry = self.session.state['gameWaitAttempts']['first-day']
+        self.assertTrue(entry['seWait']['interrupted'])
+        self.assertEqual(entry['status'], 'uncertain')
+        self.assert_no_replay(unresolved=True)
+
+    def test_se_scope_timeout_releases_client_request_but_keeps_uncertainty(self):
+        page = self.use_se_scope(mode='no-stop')
+        self.transport.wait_error = HTTPResponseError(504, 'api/tool/wait', 'queued task abandoned before entry')
+        with self.assertRaises(HTTPResponseError):
+            self.perform()
+        self.assertEqual((page[5], page[8]), (0, 3))
+        self.assertEqual(self.session.state['gameWaitAttempts']['first-day']['reasonCode'], 'wait-call-failed')
+        self.assert_no_replay(unresolved=True)
+
+    def test_one_then_twenty_four_hours_keep_native_receipts_and_independent_clocks(self):
+        self.transport.after_scenes = [scene(100.25 + 1/24, 7), scene(101.25 + 1/24, 7)]
+        scenario = {'schemaVersion': 1, 'cell': 'QASmoke', 'steps': [
+            wait_step('first-hour', 1), read_step('between'), wait_step('next-day')]}
+        game_wait.qualify_scenario(self.session, scenario)
+        scenarios.execute(self.session, scenario)
+        self.assertEqual([req for req, _, _ in self.transport.waits], [{'hours': 1}, {'hours': 24}])
+        for name, hours in [('first-hour', 1), ('next-day', 24)]:
+            attempt = self.session.state['gameWaitAttempts'][name]
+            self.assertEqual(attempt['status'], 'verified')
+            self.assertEqual(attempt['receipt'], {'completed': True, 'hours': hours})
+            self.assertAlmostEqual(attempt['observation']['elapsedGameHours'], hours)
+            self.assertAlmostEqual(attempt['observation']['clockDisagreementGameHours'], 0)
+
+    def test_wait_poll_504_never_authorizes_replaying_the_hour_request(self):
+        self.transport.after_scenes = [scene(100.25 + 1/24, 7), scene(101.25 + 1/24, 7)]
+        self.perform(action('first-hour', 1), 'hour')
+        self.transport.wait_error = HTTPResponseError(504, 'api/tool/wait',
+            'main-thread task did not start within 5000ms; queued task abandoned before entry')
+        with self.assertRaises(HTTPResponseError):
+            self.perform()
+        self.assertEqual(self.session.state['gameWaitAttempts']['first-day']['status'], 'uncertain')
+        self.assert_no_replay(unresolved=True)
+        self.assertEqual([req for req, _, _ in self.transport.waits], [{'hours': 1}, {'hours': 24}])
 
     def test_wait_receives_absolute_step_remainder_beyond_twelve_seconds(self):
         self.transport.wait_seconds = 20

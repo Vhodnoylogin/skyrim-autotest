@@ -9,6 +9,11 @@ Give a local AI agent a way to test a Skyrim mod. It can read the game, send con
 
 Both need Windows x64, Steam, an existing portable MO2 test instance, matching SKSE scripts and Address Library, MO2 API Bridge and DevBench 1.43.0. Each main file contains its own Python and can install the shared Launch Queue. No second edition, optional observer or AI model is required. Use an agent with local file and terminal access.
 
+For game-time waits on SE 1.7.104.0 the SE core temporarily stages its own
+`AutotestSEWait.dll`. Keep it inside the executor directory. The runner
+verifies it through MO2 and restores Overwrite on exit. See `se-wait.md`
+in the SE archive for details.
+
 ## Install and connect
 
 1. Choose **Mod Manager Download** for the right main file. In MO2 open **Downloads**, double-click the archive and accept the `SKSE` data tree. Enable the mod in a test profile. For an upgrade replace the whole old mod.

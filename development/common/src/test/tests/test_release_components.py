@@ -7,6 +7,7 @@ from pathlib import Path
 from tools.source_layout import DEV, MAIN, portable_doc, source as member
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import test_release_bundle as canonical
@@ -28,27 +29,62 @@ def _sha(raw):
 
 
 class NativeRecipeTests(unittest.TestCase):
+    def test_native_wait_recipe_matches_the_runtime_and_is_se_only(self):
+        from skyrim_autotest import se_wait
+        wait = json.loads(member('dependencies.json').read_bytes())['seGameWait']
+        self.assertEqual((wait['runtime'], wait['file'], wait['sha256']),
+                         (se_wait.RUNTIME, se_wait.DLL, se_wait.SHA256))
+        for name in (wait['source'], wait['recipe'], 'native/wait/WaitScope.h',
+                     'tests/native/se_wait_scope.cpp', 'docs/se-wait.md'):
+            with self.subTest(name=name):
+                self.assertTrue(member(name).is_file())
+                self.assertEqual(release_components._role(name), 'se')
+
     @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
     def test_nexus_installed_guides_are_navigable_offline(self):
         from tools.build.build_nexus import GUIDES, PREFIX, RUNTIME, package, runtime
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for name in RUNTIME:
+            for name in RUNTIME | {'docs/se-wait.md'}:
                 path = root/name
                 path.parent.mkdir(exist_ok=True)
-                path.write_bytes((DEV/name).read_bytes() if name in GUIDES else b'')
+                path.write_bytes((DEV/name).read_bytes() if name in GUIDES or name == 'docs/se-wait.md' else b'')
             for name in runtime('se') | {'skyrim_autotest/AI_AGENTS.md'}:
                 path = root / name
                 path.parent.mkdir(exist_ok=True)
                 path.write_bytes((MAIN / name).read_bytes())
             (root / 'skyrim_autotest/debug.py').write_bytes(b'private test')
-            with ZipFile(package(root, 'se', {}, root)) as archive:
+            with patch('tools.build.build_nexus._se_wait_files', return_value={}) as native:
+                bundle = package(root, 'se', {}, root)
+                native.assert_called_once()
+            with ZipFile(bundle) as archive:
+                self.assertEqual(archive.read(PREFIX + 'se-wait.md'), (DEV/'docs/se-wait.md').read_bytes())
                 self.assertNotIn(PREFIX + 'skyrim_autotest/debug.py', archive.namelist())
-                for name in GUIDES.values():
+                for name in (*GUIDES.values(), 'se-wait.md'):
                     guide = archive.read(PREFIX+name).decode('utf-8')
                     for target in re.findall(r'\]\(([^)]+)\)', guide):
                         if '://' not in target and not target.startswith('#'):
                             self.assertIn(PREFIX+target.split('#')[0], archive.namelist(), name)
+
+    @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
+    def test_wait_helper_requires_its_release_pin(self):
+        from tools.build.build_nexus import _se_wait_files
+        from skyrim_autotest import se_wait
+        with self.assertRaisesRegex(ValueError, 'se-wait-dir'):
+            _se_wait_files(None)
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            with self.assertRaisesRegex(ValueError, 'Missing'):
+                _se_wait_files(output)
+            (output / se_wait.DLL).write_bytes(b'other build')
+            with self.assertRaisesRegex(ValueError, 'Unexpected'):
+                _se_wait_files(output)
+            with patch.object(se_wait, 'SHA256', _sha(b'other build')):
+                with self.assertRaisesRegex(ValueError, 'COPYING.txt'):
+                    _se_wait_files(output)
+                (output / 'COPYING.txt').write_text('incomplete')
+                with self.assertRaisesRegex(ValueError, 'Unexpected'):
+                    _se_wait_files(output)
 
     @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
     def test_nexus_roles_are_exhaustive_disjoint_and_exclude_unassigned_code(self):
@@ -69,6 +105,7 @@ class NativeRecipeTests(unittest.TestCase):
             self.assertEqual('skyrim_autotest/vr_controller.py' in names, role == 'vr')
             self.assertEqual('skyrim_autotest/driver_sources.json' in names, role == 'vr')
             self.assertEqual('skyrim_autotest/se_gameplay.py' in names, role == 'se')
+            self.assertEqual('skyrim_autotest/se_wait.py' in names, role == 'se')
         self.assertEqual(runtime('se') & runtime('vr'), release_components.runtime_files('common'))
         with self.assertRaisesRegex(ValueError, 'Unassigned'):
             release_components._role('skyrim_autotest/unreviewed.py')

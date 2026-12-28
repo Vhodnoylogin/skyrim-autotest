@@ -16,10 +16,15 @@ from tools.release_bundle import verify_bundle
 
 
 def call(args, cwd, env=None, expected=0, *, timeout=60):
-    result = subprocess.run(args,cwd=cwd,env=env,capture_output=True,text=True,timeout=timeout)
+    # -I ignores PYTHONUTF8. Decode in this thread so a broken guide or
+    # diagnostic cannot be lost to a background pipe reader on Windows.
+    if args[0] == sys.executable:
+        args = [sys.executable, '-B', '-X', 'utf8', *args[1:]]
+    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, timeout=timeout)
+    stdout, stderr = result.stdout.decode('utf8'), result.stderr.decode('utf8')
     if result.returncode != expected:
-        raise RuntimeError(str(args) + '\n' + result.stdout + result.stderr)
-    return result.stdout
+        raise RuntimeError(str(args) + '\n' + stdout + stderr)
+    return stdout
 
 
 def check_snapshot_example(portable, work, cwd, env, configurations):
@@ -161,6 +166,8 @@ def main():
         raise RuntimeError('Portable voice host adapter missing or changed')
     checks.append('portable-buffered-voice-host-adapter')
     verify('portable-native-recipe-unrelated-cwd',[sys.executable,str(portable/'tools/apply_devbench_fixture_provider.py'),'--help'])
+    verify('portable-se-wait-recipe-unrelated-cwd',
+           [sys.executable, '-I', str(portable/'tools/native/build_se_wait.py'), '--help'])
     verify('portable-hit-witness-recipe-unrelated-cwd',
            [sys.executable, str(portable/'tools/apply_devbench_136_hit_witness.py'), '--help'])
     verify('portable-combined-se-recipe-unrelated-cwd',
@@ -182,6 +189,8 @@ def main():
                    'native/observation/SECameraObserver.cpp', 'native/observation/SECameraBasis.h',
                    'native/observation/SEObserver.h',
                    'tests/native/se_camera_observer.cpp',
+                   'native/wait/SEWait.cpp', 'native/wait/WaitScope.h',
+                   'tests/native/se_wait_scope.cpp', 'tools/native/build_se_wait.py',
                    'native/observation/VRSaveMappingObserver.cpp', 'tests/native/owned_snapshot_example.cpp',
                    'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock'):
         if hashlib.sha256((portable/source).read_bytes()).hexdigest() != manifest['sourceFiles'][source]:
@@ -293,7 +302,7 @@ print(json.dumps(executor_sources.catalogue(executor_sources.read(root / 'skyrim
     verify('wheel-isolated-run-review', [sys.executable, '-I', '-c', review, str(installed)])
     # Execute tests from the freshly extracted source, never the checkout.
     test='import sys,unittest;sys.path.insert(0,sys.argv[1]);suite=unittest.defaultTestLoader.discover(sys.argv[1]+"/tests");r=unittest.TextTestRunner(verbosity=1).run(suite);raise SystemExit(not r.wasSuccessful())'
-    regression_suite([sys.executable,'-I','-c',test,str(portable)], work, empty, env, args.suite_timeout)
+    regression_suite([sys.executable,'-I','-B','-X','utf8','-c',test,str(portable)], work, empty, env, args.suite_timeout)
     checks.append('fresh-portable-regression-suite')
     result={'schemaVersion':1,'result':'passed','checks':checks,'artifacts':manifest['artifacts'],'work':str(work)}
     (work/'checks.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
