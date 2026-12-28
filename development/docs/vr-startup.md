@@ -146,6 +146,27 @@ event discards the obsolete observation. It grants no control over a
 process and cannot certify an exit. Previously owned processes still need
 their own exit evidence.
 
+### An already owned helper takes time to disappear
+
+After the certified monitor acknowledges its one quit request, an owned
+`vrwebhelper.exe` may still appear in the Windows process list while its
+path is no longer queryable. The short discovery window can end before that
+row disappears. During stop-and-restore only, the executor may yield its
+lock and recheck the whole list within the **original** shutdown deadline.
+It requires the same parent PID, the original certificate and the retained,
+identity-verified handle. Each pass repeats the foreign game guard. The
+heartbeat skips adoption on a pending sample. No helper receives a close or
+terminate request. A missing path by itself never establishes an exit.
+
+The independent guardian retains read/synchronize handles to live members
+already certified by the active runner, except the launch parent. If recovery
+is necessary, it checks the run, runner, launch intent, image policy and each
+certificate again under the session mutex. A handle can support the usual
+two exit observations and process inventories. It confers no new ownership.
+An exit that predates all verified captures remains unknown. For an older
+session, changing executors cannot recreate a lost handle. Keep the recovery
+ticket and original files until restoration is proven.
+
 ## Gameplay succeeded but the process crashed at exit
 
 Check `scenarioResult`, `gameTermination`, `heartbeatHealth`, `saveCustody`,

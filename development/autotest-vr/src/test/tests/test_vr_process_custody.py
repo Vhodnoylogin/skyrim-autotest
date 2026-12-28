@@ -5,6 +5,7 @@ fixture PIDs/name/tree shapes are synthetic anchors, never live lookup targets.
 Archived log/file dependencies and private startup-wrapper imports are absent.
 """
 import copy
+from contextlib import nullcontext
 import tempfile
 import threading
 from pathlib import Path
@@ -140,6 +141,106 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(sum(item['name'] == 'vrwebhelper.exe' for item in members), 2)
         self.assertTrue(all(row['role'] == 'vr' for row in self.session.state['owned']))
         self.assertEqual(self.native.actions, [])
+
+    def watch_members(self):
+        self.session.state['id'] = 'same-run'
+        self.admit()
+        watch = custody.GuardianCaptures()
+        self.addCleanup(watch.close)
+        watch.observe(self.session.state)
+        return watch
+
+    def test_guardian_holds_its_own_handles_and_requires_the_same_two_exit_observations(self):
+        self.use_current_images()
+        watch = self.watch_members()
+        self.native._remove(self.ids[1340])
+        self.admit()
+        held = self.session._vr_exit_captures
+        for handle in held.values():
+            handle.close()
+        self.session._vr_exit_captures = {}
+        for pid, ident in list(self.native.ids.items()):
+            if pid != 40432:
+                self.native._remove(ident)
+        with self.assertRaisesRegex(custody.Refused, 'UNKNOWN'):
+            self.admit()
+        self.assertEqual(watch.attach(self.session), 6)
+        self.assertTrue(all(handle not in held.values() for handle in self.session._vr_exit_captures.values()))
+        self.admit()
+        self.assertEqual(custody.active_members(self.session), [])
+        for record in self.session.state['vrProcessCustody']['retired']:
+            for key in ('initialExitObservation', 'confirmationExitObservation'):
+                self.assertEqual(record[key]['status'], 'exited')
+                self.assertEqual(record[key]['identity'], record['identity'])
+        self.assertEqual(self.native.actions, [])
+
+    def test_guardian_never_transfers_a_launch_parent_or_overwrites_an_existing_observer(self):
+        watch = self.watch_members()
+        saved = self.session._vr_exit_captures
+        self.assertEqual(watch.attach(self.session), 0)
+        self.session._vr_exit_captures = {}
+        self.assertEqual(watch.attach(self.session), 6)
+        self.assertNotIn(custody._key(self.ids[1340]), self.session._vr_exit_captures)
+        self.assertFalse(any(handle.closed for handle in saved.values()))
+        watch.close()
+        self.assertTrue(all(handle.closed for handle in self.session._vr_exit_captures.values()))
+
+    def test_guardian_refuses_changed_binding_reused_pid_and_changed_certificate(self):
+        watch = self.watch_members()
+        self.session._vr_exit_captures = {}
+        original = self.session.state
+        for key, value in (('id', 'different'), ('runner', dict(self.ids[40432], birth=3)),
+                           ('launchIntents', {'vr': {'at': 17}}), ('owned', [])):
+            with self.subTest(key=key):
+                self.session.state = dict(original, **{key: value})
+                self.assertEqual(watch.attach(self.session), 0)
+        self.session.state = copy.deepcopy(original)
+        cert = next(c for c in self.session.state['vrProcessCustody']['members'] if c['identity']['pid'] == 2724)
+        cert['parent'] = self.ids[40432]
+        self.native.ids[15012]['birth'] += 1
+        self.assertEqual(watch.attach(self.session), 4)
+        for pid in (2724, 15012):
+            self.assertNotIn(custody._key(self.ids[pid]), self.session._vr_exit_captures)
+        self.assertEqual(self.native.actions, [])
+
+    def test_guardian_cannot_create_a_past_exit_by_reopening_an_already_missing_image(self):
+        self.session.state['id'] = 'original'
+        self.admit()
+        self.native._remove(self.ids[15012])
+        watch = custody.GuardianCaptures()
+        self.addCleanup(watch.close)
+        watch.observe(self.session.state)
+        self.session._vr_exit_captures = {}
+        self.assertEqual(watch.attach(self.session), 5)
+        with self.assertRaisesRegex(custody.Refused, 'UNKNOWN'):
+            self.admit()
+
+    def test_guardian_loop_only_supplies_observers_on_recovery_and_closes_them(self):
+        from skyrim_autotest import guardian_startup, runner_monitor
+        self.admit()
+        state = self.session.state
+        state.update(id='vr-observer', done=False, phase='stop-and-restore', guardianStartup={'status': 'ready'})
+        alive = True
+        def lost(_):
+            nonlocal alive
+            alive = False
+        self.session._vr_exit_captures = {}
+        self.session.cleanup = Mock(side_effect=lambda: state.update(restored=True))
+        self.session.report = self.session.reopen_mo2 = Mock()
+        with patch.object(runner, 'read_json', return_value=state), \
+             patch.object(guardian_startup, 'startup_intent', return_value=None), \
+             patch.object(runner_monitor, 'guardian_deadlines', return_value={'reasons': [], 'pulse': None}), \
+             patch.object(runner.native, 'alive', side_effect=lambda _: alive), \
+             patch.object(runner.native, 'SessionMutex', return_value=nullcontext()), \
+             patch.object(runner.native, 'terminate') as terminate, \
+             patch.object(runner.time, 'sleep', side_effect=lost), \
+             patch.object(runner, 'Session', return_value=self.session):
+            runner.guardian(self.runtime)
+        terminate.assert_not_called()
+        self.session.cleanup.assert_called_once()
+        self.assertEqual(state['guardianRecovery']['retainedVrHandles'], 6)
+        self.assertTrue(all(h.closed for h in self.session._vr_exit_captures.values()))
+        self.assertEqual(state['result'], 'failed')
 
 
     def test_pid_zero_candidate_malformed_or_duplicate_sentinel_still_refused(self):

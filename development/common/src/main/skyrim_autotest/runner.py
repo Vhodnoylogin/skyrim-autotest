@@ -1744,7 +1744,14 @@ def _guardian_recheck(directory, previous, last_health, health_changed, connecti
 
 
 def guardian(directory, nonce=None):
+    from contextlib import ExitStack
+    with ExitStack() as resources:
+        return _guardian_loop(directory, nonce, resources)
+
+
+def _guardian_loop(directory, nonce, resources):
     # Observe only; claim the same OS mutex after the owner dies or exits its scope.
+    vr_handles = None
     log = Path(directory) / 'guardian.log'
     last_health = None
     health_changed = time.monotonic()
@@ -1821,6 +1828,13 @@ def guardian(directory, nonce=None):
                 guardian_startup.acknowledge(directory, state, intent)
             awaiting_readiness = False
         if owner_alive and not expired:
+            if (state.get('vrProcessCustody') and state.get('configuration', {}).get('vr_process_custody')
+                    and state.get('guardianStartup', {}).get('status') == 'ready'):
+                if vr_handles is None:
+                    from .vr_process_custody import GuardianCaptures
+                    vr_handles = GuardianCaptures()
+                    resources.callback(vr_handles.close)
+                vr_handles.observe(state)
             time.sleep(2)
             continue
         if not owner_alive and not expired:
@@ -1887,6 +1901,8 @@ def guardian(directory, nonce=None):
                 run_outcomes.interrupt(session, reason)
                 run_outcomes.start(session, 'recovery')
                 try:
+                    if vr_handles is not None:
+                        session.state['guardianRecovery']['retainedVrHandles'] = vr_handles.attach(session)
                     session.cleanup()
                 except Exception as error:
                     log.write_text(traceback.format_exc(), encoding='utf-8')
