@@ -111,7 +111,7 @@ def _oldest(k, pid):
         k.CloseHandle(snap)
 
 
-def _sample(game):
+def _sample(game, stack=None):
     pid = game['pid']
     with process_exit.capture(game) as retained:
         if retained.snapshot()['status'] != 'running':
@@ -133,13 +133,22 @@ def _sample(game):
                 a.CloseThreadWaitChainSession(handle)
             if k.WaitForSingleObject(h, 0) != 258 or retained.snapshot()['status'] != 'running':
                 return {'status': 'identity-changed'}
-            return dict(observation, threadBirth=birth, threadId=tid, cpu100ns=cpu)
+            result = dict(observation, threadBirth=birth, threadId=tid, cpu100ns=cpu)
+            if stack is not None:
+                def current():
+                    return k.WaitForSingleObject(h, 0) == 258 and retained.snapshot()['status'] == 'running'
+                try:
+                    result['stack'] = stack(tid, current)
+                except Exception as error:
+                    result['stack'] = {'status': 'unavailable', 'winerror': getattr(error, 'winerror', None)}
+            return result
 
 
 class Sampler:
     """Two optional non-blocking samples, without holding a session or a queue lock."""
-    def __init__(self):
+    def __init__(self, directory=None):
         self._jobs = []
+        self._directory = directory
 
     def observe(self, state, elapsed):
         count = len(self._jobs)
@@ -154,10 +163,16 @@ class Sampler:
             return
         identity = dict(game)
         row = {'elapsedSeconds': round(elapsed, 3), 'pid': game['pid'], 'birth': game['birth']}
+        run = state.get('id')
+        stack = None
+        if self._directory and elapsed <= 125 and state.get('configuration', {}).get('vr_startup_stacks'):
+            def stack(tid, current):
+                from . import vr_startup_stacks
+                return vr_startup_stacks.observe(state, identity, run, tid, self._directory, current)
 
         def sample():
             try:
-                row.update(_sample(identity))
+                row.update(_sample(identity, stack))
             except Exception as error:
                 row.update(status='unavailable', winerror=getattr(error, 'winerror', None))
 

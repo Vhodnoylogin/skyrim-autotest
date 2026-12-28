@@ -176,6 +176,10 @@ does not exclude a deadlock. Never force a process, reuse a stale port, label
 a retry clean or skip startup checks on this evidence. Keep the compact findings
 and clear run artifacts only after verified restoration and queue closure.
 
+For an intermittent virtual VR stall, the optional
+[`vr_startup_stacks` observation](vr-startup.md#optional-startup-call-sites)
+can add the sampled thread's call sites to these two observations.
+
 A caller that acquired its turn closes its own notice on completion, even
 when no game started. The final JSON includes `launchAttempts` and
 `launchNoticeClosed`. A waiting request stays queued. Closing a notice does

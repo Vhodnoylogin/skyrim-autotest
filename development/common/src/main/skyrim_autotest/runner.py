@@ -1182,7 +1182,7 @@ class Session:
             root_builder.record_launch(self, launch, bridge_identity)
         self.phase('wait-devbench', 180)
         from .startup_wait import Sampler
-        waits = Sampler()
+        waits = Sampler(self.dir)
         started = time.monotonic()
         end = started + 150
         admission = devbench_startup.Admission(self, runtime_candidates(P.snapshot()), selected,
