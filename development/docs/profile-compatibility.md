@@ -59,11 +59,30 @@ $profileName = 'Skyrim Autotest VR'
 ```
 
 1. In `saved`, check `complete` and the states in `profiles[].plugins`. Successful document reads can still leave a master's activation `unknown`. Autotest reports `unknown_state` for the profile and `unknown_master_state` for each affected dependency. These gaps keep the read incomplete. An explicitly disabled or absent master still produces `inactive_master`.
-2. In `project` and `generators`, check `complete` and `issues`. The physical projection also inventories inactive providers, so a `redirected` directory in a disabled mod can leave both reads incomplete. Changing the selected profile may reproduce the same issue.
+2. In `project` and `generators`, check `complete` and `issues`. Research 2.6.5 inventories inactive providers, so a `redirected` directory in a disabled mod can leave both reads incomplete. Also inspect `readComplete`, `alternativesComplete` and `alternativeIssues` in the generator result.
 3. In Autotest, inspect `projectionIssues` and `profiles[].generators.issues`. The compact report prints up to six projection issues once per instance. Keep an incomplete result until a new scan has complete evidence. Never follow or remove a junction just to obtain a passing report.
 4. If the checker returns `Physical layer changed`, discard that pass. Wait for the other session to finish restoring the instance and repeat the read. A disposable profile may appear or disappear between scans.
 
 The checker consumes `saved/1` and `generators/1` through the installed `saved_profiles`, `profile_layers` and `generator_inputs` modules. It checks the physical projection and can inspect BSA contents. The standalone `generators` command uses physical files only. Neither command establishes a running MO2 view.
+
+### Resolving a redirected model directory
+
+Keep the checker read-only. Use the installed descriptors and a trusted
+package manifest to identify the required files and their relative paths.
+For an authorized repair, reserve the shared Launch Queue for maintenance
+and check that MO2 and the game are closed. Install the required files in
+ordinary directories inside the mod. Keep shared originals intact. Hard
+links share writes with the originals and are unsuitable for independent
+updates. Verify the inventory, file identities and hashes against the trusted
+package before retiring the old links. Remove temporary material and release
+the ticket after verification.
+
+Repeat `project --path` for the descriptors, model files and checksum lists.
+Check which mod supplies each file in enabled profiles and that disabled
+providers stay out of the projection. Rerun `generators` and the full checker.
+An explicit unstarred primary in a VR `plugins.txt` can still be `unknown`
+even if it appears in `loadorder.txt`. Retain that gap until independent
+evidence establishes the state. See the [VR test results](validation.md#2026-12-28-vr-test-model-directories).
 
 ### Optional installer evidence
 
