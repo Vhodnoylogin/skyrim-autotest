@@ -5,7 +5,7 @@ from pathlib import Path
 from struct import pack
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 import zlib
 
@@ -275,6 +275,37 @@ class ResourceTests(unittest.TestCase):
             with patch.object(Current, 'checksums', return_value=rows):
                 with self.assertRaises(ValueError):
                     packages._pin_listing(Current(), name)
+
+    def test_library_listings_require_a_basename_and_digest(self):
+        pair = ('a' * 64, 'Path = sample.esp')
+        self.assertEqual(packages.checked_listings(None), {})
+        for bad in ('7z.exe', ['A.7z'], {'X.zip': pair}, {'../X.7z': pair}, {'C:\\X.7z': pair},
+                    {'X.7z': ('wrong', 'Path = A.esp')}, {'X.7z': (pair[0], '')},
+                    {'X.7z': pair, 'x.7Z': pair}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                packages.checked_listings(bad)
+
+    def test_precomputed_listing_cannot_match_a_different_installer(self):
+        listing = 'Path = opt/A.esp\nSize = 3\nCRC = 352441C2'
+        selections = packages.checked_listings({'A.7z': ('a' * 64, listing)})
+        for matches in (True, False):
+            index, assets, emit = Mock(), Mock(), Mock()
+            index.saved = {'paths': {'downloads': 'packages'}}
+            index.layers.return_value = [dict(kind='mod', name='sample', path='mods/sample')]
+            index.read_input.return_value = None, None, b'[General]\ninstallationFile=A.7z\n'
+            index.checksums.return_value = [
+                (str(Path('packages') / 'A.7z'), ('a' if matches else 'b') * 64, 0, None)]
+            assets.cache = {}
+            assets.files = {'a.esp': [dict(size=3, name='sample')]}
+            assets.extract.return_value = zlib.crc32(b'abc')
+            packages.inspect(index, 'test', assets, emit, selections)
+            emit.assert_called_once()
+            if matches:
+                self.assertEqual(emit.call_args.args, ('review', 'installer_member_evidence', 'sample'))
+                self.assertEqual(emit.call_args.kwargs['matches']['a.esp'][0]['member'], 'opt/A.esp')
+            else:
+                self.assertEqual(emit.call_args.args, ('gap', 'installer_read_limit', 'sample'))
+                assets.extract.assert_not_called()
 
     def test_7z_listing_requires_size_and_crc(self):
         rows = 'Path = a.esp\r\nSize = 9\r\nCRC = 1234ABCD\r\n\r\nPath = b\r\nSize = 0'

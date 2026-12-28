@@ -3,7 +3,6 @@ from collections import Counter
 from io import BytesIO
 from pathlib import Path
 import re
-import subprocess
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 from zlib import crc32
@@ -102,15 +101,31 @@ def _pin_listing(index, path):
     return digest
 
 
-def _seven_matches(index, assets, tool, package, source, emit):
+def checked_listings(listings):
+    """Host-provided 7z -slt metadata keyed by archive basename. No executable or file paths."""
+    if listings is None:
+        return {}
+    if not isinstance(listings, dict):
+        raise ValueError('Expected a mapping of trusted 7z listings')
+    selected = {}
+    for name, entry in listings.items():
+        if (not isinstance(name, str) or any(c in name for c in ('/', '\\', ':', '\0'))
+                or not name.casefold().endswith('.7z') or name.casefold() in selected
+                or not isinstance(entry, tuple) or len(entry) != 2
+                or not isinstance(entry[0], str) or not re.fullmatch('[0-9a-fA-F]{64}', entry[0])
+                or not isinstance(entry[1], str) or not entry[1].strip()):
+            raise ValueError('Expected a unique .7z basename, SHA-256 and listing text')
+        selected[name.casefold()] = (entry[0].lower(), entry[1])
+    return selected
+
+
+def _seven_matches(index, assets, listing, package, source, emit):
     key = 'archive_list', str(package)
     if key not in assets.cache:
-        # No path in the profile can select an executable. One explicitly named archive per listing.
         digest = _pin_listing(index, str(package))
-        result = subprocess.run([str(tool), 'l', '-slt', '-ba', '-sccUTF-8', '-p-', '--', str(package)],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                timeout=60, check=True)
-        assets.cache[key] = digest, tuple(_seven_entries(result.stdout.decode('utf-8')))
+        if digest.lower() != listing[0]:
+            raise ValueError('Archive digest differs from the supplied listing')
+        assets.cache[key] = digest, tuple(_seven_entries(listing[1]))
     rows = {}
     digest, entries = assets.cache[key]
     for path, size, crc in entries:
@@ -130,10 +145,9 @@ def _seven_matches(index, assets, tool, package, source, emit):
          basis='file name, size and CRC32 only')
 
 
-def inspect(index, profile, assets, emit, seven=None, packages=()):
+def inspect(index, profile, assets, emit, listings):
     folder = Path(index.saved['paths']['downloads'])
     providers, counts = {}, Counter()
-    requested = {name.casefold() for name in packages}
     seen = set()
     for layer in index.layers(profile):
         if layer['kind'] != 'mod':
@@ -146,11 +160,11 @@ def inspect(index, profile, assets, emit, seven=None, packages=()):
             if not archive or any(x in archive for x in ('/', '\\', ':', '\0')) or archive in ('.', '..'):
                 continue
             package = folder / archive
-            if seven and archive.casefold() in requested:
+            if archive.casefold() in listings:
                 seen.add(archive.casefold())
                 try:
-                    _seven_matches(index, assets, seven, package, source, emit)
-                except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                    _seven_matches(index, assets, listings[archive.casefold()], package, source, emit)
+                except (ValueError, OSError) as exc:
                     emit('gap', 'installer_read_limit', source, package=archive, reason=str(exc))
             if package.suffix.casefold() != '.zip':
                 continue
@@ -174,9 +188,8 @@ def inspect(index, profile, assets, emit, seven=None, packages=()):
                 emit('risk', 'required_install_file_unresolved', source,
                      archive=archive, count=len(absent), paths=absent,
                      members=[expected[n] for n in absent])
-        except (BadZipFile, OSError, ValueError, RuntimeError, ET.ParseError, LookupError,
-                subprocess.SubprocessError) as exc:
+        except (BadZipFile, OSError, ValueError, RuntimeError, ET.ParseError, LookupError) as exc:
             emit('review', 'installer_read_limit', source, reason=str(exc))
-    for missing in sorted(requested - seen):
+    for missing in sorted(listings.keys() - seen):
         emit('review', 'installer_not_linked', missing)
     return providers, dict(counts)

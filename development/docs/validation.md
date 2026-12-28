@@ -1,5 +1,36 @@
 # Validation and scope
 
+## 2026-12-28 Research compatibility engine
+
+The [Research API guide](profile-compatibility.md) describes the client
+contract. This check covered the library the Bridge worker imports.
+It used the 15 `compatibility` and 18 `skyrim_autotest` modules from
+`7cccc54983cf582606ad8cac39aa199636ea8969`. All 33 files matched Git.
+The isolated runs used each instance's installed Research 2.6.5 reader
+and embedded Python. They had no access to repository imports, writes,
+child processes or sockets. No MO2 or game launch was needed.
+
+For each instance, the full normalized JSON from `inspect_saved(saved)`
+matched the SHA-256 of the previous analyzer at `9649b9d` on the same
+inputs. Counts include repeated plugins across profiles. The selection
+excluded disposable profiles from concurrent sessions.
+
+| Instance | Profiles | Active | MAST | Gaps | Errors | Compact JSON bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SE | 5 | 276 | 792 | 0 | 0 | 2,281,610 |
+| VR | 5 | 1,156 | 3,615 | 0 | 1 | 6,803,889 |
+| SE test | 3 | 47 | 126 | 0 | 0 | 374,088 |
+| VR test | 18 | 206 | 310 | 0 | 0 | 1,790,135 |
+
+All four accepted reads returned `readComplete=true`. For each instance
+the checker rejected five stale inputs before building the file index.
+These tests varied only in-memory copies of the profile list, MO2 INI
+digest and the three order document digests. Separate VR test passes
+rejected changes in Overwrite during the scan. VR Core still had
+14 local FormIDs outside the light range in `VR poison VFX.esp`. Risks
+and review items remain in the reports. This comparison did not exercise
+HTTP transport, deployment, live VFS or gameplay.
+
 ## 2026-12-28 VR QASmoke A/B
 
 The saved `Autotest-5bc86c6-QASmoke-AB` profile kept two starred
@@ -155,7 +186,7 @@ or checker rules were changed.
 
 ## 2026-12-28 installed Bridge Research 2.6.5
 
-The [offline checker](profile-compatibility.md) loaded Research from each
+The earlier offline checker loaded Research from each
 instance's own `plugins\mo2aibridge\research` directory. All 65 files listed
 in each of the four installed manifests passed SHA-256 verification. The
 checks used isolated Python 3.14.11 with bytecode writes disabled. The
@@ -173,7 +204,7 @@ Counts include repeated plugins across profiles. The comparison used
 the same saved inputs for each pair, excluding other sessions' disposable
 profiles. The checker with its own 0.6.0a7 library and with the full installed
 Autotest libraries (0.4.0 on the gaming instances, 0.5.1 on the test instances)
-gave matching normalized JSON within each pair. The Research CLI uses its
+gave matching normalized JSON within each pair. The earlier Research CLI used its
 own 15-module 0.5.0 subset. Its `saved`, `project` and `generators` commands
 were also exercised on one profile per instance. Separate 7-Zip listings
 matched 9 Papyrus Extender files on SE and 8 on VR by size and CRC32.

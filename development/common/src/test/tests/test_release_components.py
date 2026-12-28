@@ -42,6 +42,11 @@ class NativeRecipeTests(unittest.TestCase):
 
     @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
     def test_nexus_installed_guides_are_navigable_offline(self):
+        for edition in ('se', 'vr'):
+            with self.subTest(edition=edition):
+                self.check_installed_guides(edition)
+
+    def check_installed_guides(self, edition):
         from tools.build.build_nexus import GUIDES, PREFIX, RUNTIME, package, runtime
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -49,21 +54,31 @@ class NativeRecipeTests(unittest.TestCase):
                 path = root/name
                 path.parent.mkdir(exist_ok=True)
                 path.write_bytes((DEV/name).read_bytes() if name in GUIDES or name == 'docs/se-wait.md' else b'')
-            for name in runtime('se') | {'skyrim_autotest/AI_AGENTS.md'}:
+            for name in runtime(edition) | {'skyrim_autotest/AI_AGENTS.md'}:
                 path = root / name
                 path.parent.mkdir(exist_ok=True)
                 path.write_bytes((MAIN / name).read_bytes())
             (root / 'skyrim_autotest/debug.py').write_bytes(b'private test')
             with patch('tools.build.build_nexus._se_wait_files', return_value={}) as native:
-                bundle = package(root, 'se', {}, root)
-                native.assert_called_once()
+                bundle = package(root, edition, {}, root)
+                self.assertEqual(native.call_count, int(edition == 'se'))
             with ZipFile(bundle) as archive:
-                self.assertEqual(archive.read(PREFIX + 'se-wait.md'), (DEV/'docs/se-wait.md').read_bytes())
+                guides = list(GUIDES.values())
+                if edition == 'se':
+                    self.assertEqual(archive.read(PREFIX + 'se-wait.md'), (DEV/'docs/se-wait.md').read_bytes())
+                    guides.append('se-wait.md')
+                else:
+                    self.assertNotIn(PREFIX + 'se-wait.md', archive.namelist())
                 guide = archive.read(PREFIX + 'START-HERE.md')
-                self.assertIn(rb'plugins\mo2aibridge\research\Research.cmd', guide)
-                self.assertIn(b'--bridge', guide)
+                for marker in (b'GET /session', b'capabilities.research.modes', b'X-Token',
+                               b'POST /research/start', b'{"mode":"compatibility"}',
+                               b'GET /research/status', b'select=summary', b'summary.readComplete',
+                               b'/profiles/0/findings', b'POST /research/cancel'):
+                    self.assertIn(marker, guide)
+                self.assertNotIn(b'research.cmd', guide.lower())
+                self.assertNotIn(b'compatibility/check.py', guide)
                 self.assertNotIn(PREFIX + 'skyrim_autotest/debug.py', archive.namelist())
-                for name in (*GUIDES.values(), 'se-wait.md'):
+                for name in guides:
                     guide = archive.read(PREFIX+name).decode('utf-8')
                     for target in re.findall(r'\]\(([^)]+)\)', guide):
                         if '://' not in target and not target.startswith('#'):
