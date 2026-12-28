@@ -23,7 +23,7 @@ import uuid
 import zipfile
 
 from .config import P, check_staging_limits, configure as configure_paths
-from . import native, transport
+from . import native, skse_logs, transport
 from .dashboard import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
 from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_reference_world,
                             devbench_endpoint, fence_devbench)
@@ -333,10 +333,17 @@ class Session:
         game = self.state.get('game')
         if not game:
             return
+
+        def snapshot(observer):
+            value = observer.snapshot()
+            if value.get('status') == 'exited' and hasattr(observer, 'exact_exit_filetime'):
+                value['exactExitFiletime'] = observer.exact_exit_filetime()
+            return value
+
         try:
             tracker = getattr(self, '_game_exit_tracker', None)
             if tracker is not None and getattr(self, '_game_exit_identity', None) != game:
-                previous = tracker.snapshot()
+                previous = snapshot(tracker)
                 previous.update(stage='before-game-rebind', phase=self.state.get('phase'))
                 self.state.setdefault('gameProcessObservations', []).append(previous)
                 self.log('game-process-observation', **previous)
@@ -348,7 +355,7 @@ class Session:
                 tracker = capture(game)
                 self._game_exit_tracker = tracker
                 self._game_exit_identity = copy.deepcopy(game)
-            value = tracker.snapshot()
+            value = snapshot(tracker)
             value.update(stage=stage, phase=self.state.get('phase'))
             self.state.setdefault('gameProcessObservations', []).append(value)
             self.log('game-process-observation', **value)
@@ -1301,6 +1308,8 @@ class Session:
 
     def collect(self, segment=None):
         from .collection import collect
+        if segment is not None:
+            skse_logs.observe(self)
         return collect(self, segment)
 
     def restore_file(self, snapshot):
@@ -1443,6 +1452,7 @@ class Session:
         self.discover()
         self.guard_shutdown()
         from .game_shutdown import stop_owned_processes
+        skse_logs.observe(self)
         stop_owned_processes(self)
         Session.observe_game_exit(self, 'owned-processes-ended')
         if self.state.get('crashCapture'):
@@ -1600,6 +1610,7 @@ class Session:
             shutil.move(str(source), str(destination))
             self.state['profileArchive'] = str(destination)
             self.save()
+        skse_logs.finish(self)
         from . import rollback
         rollback.finish(self)
 
@@ -1678,7 +1689,7 @@ class Session:
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
             'seInventoryActions', 'vrDriverQualification', 'vrMotionAttempts', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
             'admissionId', 'dispatchInputs', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody',
-            'preparedInputsAtDispatch', 'profileOrderInputs', 'qualificationProfileInputs')
+            'preparedInputsAtDispatch', 'profileOrderInputs', 'qualificationProfileInputs', 'skseLogCleanup')
             if key in self.state)
         if outcomes is not None:
             result['outcomes'] = outcomes
@@ -2219,6 +2230,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             heartbeat.start()
             require_current_sources('Executor source changed before setup')
             run_outcomes.start(session, 'setup')
+            skse_logs.start(session)
             state['setupStarted'] = True
             session.save()
             session.setup()
@@ -2229,6 +2241,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
                 session.log('command-endpoint-ready', phase='before-launch', **session.state['commandEndpoint'])
             run_outcomes.start(session, 'launch')
             session.launch()
+            skse_logs.observe(session)
             if session.state.get('rootBuilder'):
                 from . import root_builder
                 root_builder.verify_started(session)
@@ -2339,6 +2352,10 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
             session.reopen_mo2()
         terminal = {'run': str(directory), 'admissionId': state['admissionId'], 'result': session.state['result'],
                     'restored': session.state['restored'], 'reason': session.state.get('reason', '')}
+        if 'skseLogCleanup' in session.state:
+            cleanup = session.state['skseLogCleanup']
+            terminal['skseLogCleanup'] = dict(status=cleanup['status'], removed=len(cleanup.get('removed', ())),
+                                               preserved=len(cleanup.get('preserved', ())))
         if session.state.get('devbenchStartupFailure'):
             # Keep even an earlier failed attempt visible after a successful retry.
             terminal['gameTermination'] = session.state.get('gameTermination')

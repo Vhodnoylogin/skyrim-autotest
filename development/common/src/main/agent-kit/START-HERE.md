@@ -74,8 +74,9 @@ unconfirmed, check the displayed ticket ID on the same board before retrying.
 
 8. Clean up after every attempt, including failure. Follow the
    [cleanup checklist](docs/nexus.md#clean-up-after-every-attempt). Use the
-   assigned drive, preserve unresolved recovery inputs, remove your own
-   completed run files and report freed space.
+   assigned drive, preserve unresolved recovery inputs and check
+   `skseLogCleanup` in `result.json` for preserved logs. Never sweep the
+   SKSE directory. Remove your own completed run files and report freed space.
 
 Full command reference, supported boundaries and recovery are in README and docs.
 Source/offline tests do not establish live acceptance of a new game/provider build.

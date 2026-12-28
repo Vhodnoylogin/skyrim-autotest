@@ -12,6 +12,7 @@ def snapshot_log(path, target):
     are unobserved. Rewrite, truncation or path replacement still fail.
     """
     import os,hashlib
+    parent=path.parent.lstat()
     selected=path.lstat()
     with path.open('rb',buffering=0) as source:
         before=os.fstat(source.fileno())
@@ -41,6 +42,10 @@ def snapshot_log(path, target):
                 'sourceSizeAtPathRecheck':current.st_size,'prefixSha256':copied,
                 'tailOutsideSnapshot':max(after.st_size,current.st_size)>length,
                 'fileIdentity':{'device':before.st_dev,'inode':before.st_ino},
+                'directoryIdentity':[parent.st_dev,parent.st_ino],
+                'modifiedNs':current.st_mtime_ns,
+                'createdNs':getattr(current, 'st_birthtime_ns', current.st_ctime_ns if os.name == 'nt' else None),
+                'singleLink':all(s.st_nlink == 1 for s in (selected, before, after, current)),
                 'atomicSnapshot':False,'completeRecordBoundaryProven':False,
                 'basis':'same open file prefix read twice identically; later tail and intervening writes unobserved'}
 
@@ -98,10 +103,19 @@ def collect(session, segment=None):
             error(path, exception)
 
     launched = session.state.get('launchIntents', {}).get('game', {}).get('at')
+    prior = (session.state.get('skseLogWriters', {}) if segment is None
+             and session.state.get('gameRestartHistory') else {})
     for path in P.skse_logs.glob('*.log'):
         try:
             if launched and path.stat().st_mtime >= launched-1:
                 copy(path, path.name, 'skse-log')
+            elif launched and path.name in prior:
+                # The pre-restart copy was taken while the first game could
+                # still append. Seal the final bytes without claiming freshness
+                # for the next game's diagnostics.
+                row = copy(path, path.name, 'skse-log')
+                if row is not None:
+                    row.update(fresh=False, earlierGame=True)
         except OSError as exception: error(path, exception)
     if session.state.get('configuration', P.value).get('game_edition', 'vr') == 'vr':
         try:

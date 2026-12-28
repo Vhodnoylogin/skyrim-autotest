@@ -237,6 +237,8 @@ status and recovery limits. It is disabled by default pending live qualification
 
 **Clean up after every attempt, including failures.** Follow the [agent checklist](development/docs/nexus.md#clean-up-after-every-attempt). Use the assigned work drive. Verify restoration and queue closure before removing your temporary data. Report the result and space reclaimed. Do not archive runs by default.
 
+The runner [checks new SKSE logs](development/docs/run-review.md#skse-log-cleanup) before removing the originals, including CrashLogger reports. Read `skseLogCleanup` in each attempt's `result.json`. Leave older and unverified files in place.
+
 Preflight refuses a running game/VR session. `--restart-idle-mo2` authorizes a
 restart only of the configured MO2 installation when it has no running children;
 the original profile is restored and idle MO2 is reopened afterwards.
