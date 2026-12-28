@@ -66,6 +66,48 @@ class CompatibilityTests(unittest.TestCase):
         rules.order(profile, self.emit, vr=True)
         self.assertEqual(self.findings[-1]['files'], ['skyrimvr.esm'])
 
+    def test_vr_explicit_unstarred_primaries_stay_unknown_until_the_lists_are_corrected(self):
+        names = ['Skyrim.esm', 'Update.esm', 'Dawnguard.esm', 'HearthFires.esm',
+                 'Dragonborn.esm', 'SkyrimVR.esm']
+        rows = [dict(plugin=n, state='unknown', marker='', loadOrderLine=i, pluginsLine=i + 1)
+                for i, n in enumerate(names, 2)]
+        mod = dict(plugin='Test.esp', state='starred', marker='*', loadOrderLine=8, pluginsLine=9)
+        profile = dict(profile='test', complete=True, plugins=rows + [mod])
+        active = rules.order(profile, self.emit, vr=True)
+        self.assertEqual(list(active), ['test.esp'])
+        parsed = {'test.esp': records.parse(header(b'SkyrimVR.esm'), 'Test.esp')}
+        rules.masters(active, parsed, self.emit, plugin_rows=profile['plugins'])
+        self.assertEqual(self.codes(), ['unknown_state', 'missing_primary_order', 'unknown_master_state'])
+        self.assertTrue(all(item['level'] == 'gap' for item in self.findings))
+        self.assertEqual(self.findings[0]['files'], names)
+        self.assertEqual(self.findings[0]['unstarredPrimaries'], [
+            dict(plugin=n, loadOrderLine=i, pluginsLine=i + 1) for i, n in enumerate(names, 2)])
+
+        self.findings.clear()
+        profile['plugins'] = [dict(plugin=n, state='implicit', marker=None,
+                                   loadOrderLine=i, pluginsLine=None)
+                              for i, n in enumerate(names, 2)] + [dict(mod, pluginsLine=3)]
+        active = rules.order(profile, self.emit, vr=True)
+        self.assertEqual(list(active), [n.casefold() for n in names] + ['test.esp'])
+        parsed.update({n.casefold(): records.parse(header(), n) for n in names})
+        self.assertEqual(rules.masters(active, parsed, self.emit, plugin_rows=profile['plugins']), 1)
+        self.assertEqual(self.findings, [])
+
+    def test_primary_line_evidence_requires_both_lists_and_the_matching_edition(self):
+        rows = [dict(plugin='SkyrimVR.esm', state='unknown', marker='', pluginsLine=4, loadOrderLine=7),
+                dict(plugin='ThirdParty.esm', state='unknown', marker='', pluginsLine=5, loadOrderLine=8),
+                dict(plugin='Skyrim.esm', state='unknown', marker='', pluginsLine=1),
+                dict(plugin='Update.esm', state='unknown', loadOrderLine=2),
+                dict(plugin='Dragonborn.esm', state='unknown', marker='*', pluginsLine=3, loadOrderLine=5)]
+        for vr in (True, False):
+            self.findings.clear()
+            self.assertEqual(rules.order(dict(profile='test', complete=True, plugins=rows),
+                                         self.emit, vr=vr), {})
+            issue = next(item for item in self.findings if item['rule'] == 'unknown_state')
+            self.assertEqual(len(issue['files']), len(rows))
+            self.assertEqual(issue.get('unstarredPrimaries', []),
+                             [dict(plugin='SkyrimVR.esm', pluginsLine=4, loadOrderLine=7)] if vr else [])
+
     def test_complete_documents_do_not_prove_a_usable_order(self):
         profile = {'profile': 'p', 'complete': True, 'plugins': [
             dict(plugin='b.esp', state='starred', loadOrderLine=2, pluginsLine=1),
@@ -186,6 +228,21 @@ class CompatibilityTests(unittest.TestCase):
             self.assertEqual(check.main(), 2)
         inspect.assert_called_once()
         self.assertEqual(json.loads(out.getvalue()), report)
+
+    def test_compact_report_locates_unstarred_master_in_both_documents_without_clearing_gap(self):
+        finding = dict(level='gap', rule='unknown_state', subject='test', files=['SkyrimVR.esm'],
+                       unstarredPrimaries=[dict(plugin='SkyrimVR.esm', pluginsLine=4, loadOrderLine=7)])
+        profile = dict(profile='test', observed=dict(active=1, masters=0, vmad={}), counts={'gap': 1},
+                       generators=dict(behaviorFiles=0), findings=[finding])
+        report = dict(game='Skyrim VR', profiles=[profile], readComplete=False, projectionIssues=[],
+                      recommendations={'unknown_state': check.advice('unknown_state')})
+        args = ['check.py', '--instance', '.', '--bridge', '.']
+        with patch.object(sys, 'argv', args), patch.object(check, '_use_package'), \
+                patch.object(check, 'inspect', return_value=report), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(check.main(), 2)
+        self.assertIn('plugins.txt / loadorder.txt lines) SkyrimVR.esm 4/7', output.getvalue())
+        self.assertIn('MO2 core settings', output.getvalue())
 
     def test_package_only_saved_projection_and_generator_inputs(self):
         profile = dict(profile='Example')
