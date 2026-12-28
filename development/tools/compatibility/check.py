@@ -1,21 +1,9 @@
 """Read-only saved-profile compatibility analysis for MO2 SE and VR."""
-import sys
-
-sys.dont_write_bytecode = True
-
-import argparse
 from collections import Counter
-from importlib import import_module
-import json
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-from compatibility import archives, configuration, generation, interfaces, links, meshes, packages, records, rules
-from compatibility.assets import Assets
-
-
-RESEARCH_DIR = 'plugins/mo2aibridge/research'
+from . import archives, configuration, generation, interfaces, links, meshes, packages, records, rules
+from .assets import Assets
 
 
 ADVICE = {
@@ -170,13 +158,13 @@ def resources(profile, saved, active, files, read, emit, documents, assets):
     return loaded
 
 
-def review(profile, index, saved, cache, documents, seven=None, installers=()):
+def review(profile, index, saved, cache, documents, listings):
     files, root = projection(index, profile['profile'])
     with Assets(files, cache) as assets:
-        return analyze(profile, index, saved, cache, documents, files, root, assets, seven, installers)
+        return analyze(profile, index, saved, cache, documents, files, root, assets, listings)
 
 
-def analyze(profile, index, saved, cache, documents, files, root, assets, seven, installers):
+def analyze(profile, index, saved, cache, documents, files, root, assets, listings):
     findings = []
 
     def emit(level, rule, subject, **details):
@@ -241,7 +229,7 @@ def analyze(profile, index, saved, cache, documents, files, root, assets, seven,
             assignments = read('distribution', entry, lambda b: list(rules.distributions(b))) or ()
             distributions.append((path, assignments))
     rules.distribution_issues(distributions, active, plugins, emit, forms)
-    providers, installer_stats = packages.inspect(index, name, assets, emit, seven, installers)
+    providers, installer_stats = packages.inspect(index, name, assets, emit, listings)
     libraries = interfaces.inspect(assets, bsa, classes, providers, read, emit, vr=vr)
     mesh_stats = meshes.inspect(assets, bsa, emit, model_refs)
     configs = configuration.inspect(assets, active, forms, read, emit)
@@ -261,22 +249,29 @@ def analyze(profile, index, saved, cache, documents, files, root, assets, seven,
                 counts=dict(counts), findings=findings, generators=generated)
 
 
-def inspect(instance, profiles=None, *, seven=None, installers=()):
-    from mo2aibridge_research import profile_layers, saved_profiles
-    if bool(seven) != bool(installers):
-        raise ValueError('Use --seven-zip and one or more --package names together')
-    if seven and (not seven.is_absolute() or seven.name.lower() not in ('7z.exe', '7zz.exe', '7zz', '7z')
-                  or str(seven).startswith('\\\\') or not seven.is_file() or seven.resolve() != seven):
-        raise ValueError('Supply the absolute local path to your trusted 7-Zip executable')
-    if any(Path(p).name != p or not p.lower().endswith('.7z') or ':' in p for p in installers):
-        raise ValueError('Expected a linked .7z package filename without folders')
-    saved = saved_profiles.export(instance, profiles=profiles)
-    if saved['game'] not in ('Skyrim Special Edition', 'Skyrim VR'):
+def inspect_saved(saved, *, archive_listings=None):
+    """Analyze a trusted, worker-owned Bridge saved/1 export without launching anything.
+
+    Use the instance and profile selection already bound by the worker. Never
+    pass a client-supplied document. Changed inputs raise instead of returning
+    an unverified report. Optional precomputed listings are library data only.
+    """
+    if (not isinstance(saved, dict) or saved.get('schema') != 'mo2-bridge/saved/1'
+            or saved.get('source') != 'saved' or type(saved.get('complete')) is not bool
+            or not isinstance(saved.get('profiles'), list)):
+        raise ValueError('Expected a Bridge saved/1 export')
+    if saved.get('game') not in ('Skyrim Special Edition', 'Skyrim VR'):
         raise ValueError('Only Skyrim SE and Skyrim VR profiles are supported')
+    from mo2aibridge_research import profile_layers, saved_profiles
+
+    listings = packages.checked_listings(archive_listings)
+    # A savedId can outlive its original inputs. Reject stale evidence before
+    # opening provider files, then let the index check all inputs again.
+    saved_profiles.recheck(saved)
     index = profile_layers.build(saved)
     cache = {}
     documents = archives.Configuration()
-    reports = [review(profile, index, saved, cache, documents, seven, installers) for profile in saved['profiles']]
+    reports = [review(profile, index, saved, cache, documents, listings) for profile in saved['profiles']]
     index.recheck()
     documents.recheck()
     complete = (bool(reports) and saved['complete'] and index.complete
@@ -286,97 +281,3 @@ def inspect(instance, profiles=None, *, seven=None, installers=()):
                 recommendations={code: advice(code) for code in sorted(codes)},
                 source='saved', liveVerified=False, readComplete=complete,
                 projectionIssues=index.issues, profiles=reports)
-
-
-def _use_package(option, directory, name):
-    root = directory.resolve()
-    init = root / name / '__init__.py'
-    if not init.is_file():
-        hint = f'<MO2>/{RESEARCH_DIR}' if option == '--bridge' else 'development/common/src/main'
-        raise ValueError(f'{option} must point to the directory containing {name}/__init__.py. Try {hint}.')
-    sys.path.insert(0, str(root))
-    # Repeated in-process calls must not silently use another checkout.
-    package = import_module(name)
-    if Path(getattr(package, '__file__', None) or '').resolve() != init.resolve():
-        raise ValueError(f'{name} was already loaded from another directory. '
-                         f'Start a fresh Python process to switch {option}.')
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--instance', type=Path, required=True, help='MO2 directory containing ModOrganizer.ini')
-    parser.add_argument('--bridge', type=Path, required=True,
-                        help=f'Trusted installed Bridge Research directory <MO2>/{RESEARCH_DIR} '
-                             '(parent of mo2aibridge_research)')
-    parser.add_argument('--autotest', type=Path, default=HERE.parents[1] / 'common/src/main',
-                        help='Optional full Autotest package parent with the PEX reader. '
-                             'Defaults to development/common/src/main in the Autotest checkout.')
-    parser.add_argument('--profile', action='append', help='Exact saved profile name, repeatable. Default is all.')
-    parser.add_argument('--seven-zip', type=Path, help='Optional absolute path to a trusted 7-Zip executable')
-    parser.add_argument('--package', action='append', default=[], help='Exact linked .7z filename to list, repeatable')
-    parser.add_argument('--json', action='store_true', help='Full findings on stdout')
-    args = parser.parse_args()
-    previous_path = sys.path[:]
-    try:
-        _use_package('--autotest', args.autotest, 'skyrim_autotest')
-        _use_package('--bridge', args.bridge, 'mo2aibridge_research')
-        # The standalone Bridge distribution needs only a subset of Autotest.
-        if not (args.autotest / 'skyrim_autotest/pex.py').is_file():
-            raise ValueError('--autotest must contain the full skyrim_autotest package including pex.py')
-        report = inspect(args.instance, args.profile, seven=args.seven_zip, installers=args.package)
-    except (OSError, ValueError, ImportError, RuntimeError) as error:
-        print(json.dumps(dict(readComplete=False, error=str(error)), ensure_ascii=False))
-        return 2
-    finally:
-        sys.path[:] = previous_path
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False))
-    else:
-        print(report['game'], '· saved profile projection · live state unverified')
-        issues = report['projectionIssues']
-        if issues:
-            print('Bridge projection issues', len(issues))
-            for issue in issues[:6]:
-                print(' ', issue.get('reason', 'unreadable'), issue.get('path', ''))
-            if len(issues) > 6:
-                print('  See projectionIssues in --json for the full list.')
-        for row in report['profiles']:
-            print(row['profile'], row['observed']['active'], 'active,',
-                  row['observed']['masters'], 'master links,', row['counts'])
-            info, generators = row['observed'], row['generators']
-            print('  Direct VMAD links without a PEX:', info['vmad'].get('missingDirect', 0),
-                  'mod,', info['vmad'].get('missingDirectBase', 0), 'base.')
-            print('  Behavior HKX:', generators['behaviorFiles'], 'actor,',
-                  generators.get('otherBehaviorFiles', 0), 'other meshes,',
-                  sum(generators.get('behaviors', {}).get('templates', {}).values()), 'tool templates.')
-            for pg in generators.get('pg', {}).get('manifests', ()):
-                print('  PG', pg['source'], 'inputs', pg['original'], 'outputs', pg['patched'])
-            groups = {}
-            for finding in row['findings']:
-                groups.setdefault((finding['level'], finding['rule']), []).append(finding)
-            for (level, rule), group in groups.items():
-                sample = max(group, key=lambda item: item.get('count', 1))
-                detail = next((sample[k] for k in ('master', 'plugin', 'reason', 'count')
-                               if k in sample and sample[k] != sample['subject']), '')
-                if rule == 'unknown_state' and sample.get('unstarredPrimaries'):
-                    detail = 'Unstarred primaries (plugins.txt / loadorder.txt lines) ' + ', '.join(
-                        f"{item['plugin']} {item['pluginsLine']}/{item['loadOrderLine']}"
-                        for item in sample['unstarredPrimaries'])
-                if rule in ('script_override', 'base_script_change'):
-                    key = ('subject', 'record', 'script')
-                    impacted = sum(item['count'] for item in group
-                                   if all(item[k] == sample[k] for k in key))
-                    detail = f"{sample['script']} · {impacted} {sample['record']}"
-                print(f"  {level} {rule} ({len(group)})", sample['subject'], detail)
-                print('   ', report['recommendations'][rule])
-            if groups:
-                print('  See --json for individual findings and their evidence.')
-        if not report['readComplete']:
-            print('Incomplete read. Inspect the listed gaps and projection issues.')
-    if not report['readComplete']:
-        return 2
-    return int(any(p['counts'].get('error') for p in report['profiles']))
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

@@ -247,38 +247,104 @@ class CompatibilityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 records.pex_layout(malformed, 'test')
 
-    def test_no_clean_status_for_incomplete_report(self):
-        report = dict(game='test', profiles=[], recommendations={}, readComplete=False)
-        args = ['check.py', '--instance', '.', '--bridge', '.', '--json']
-        with patch.object(sys, 'argv', args), patch.object(check, '_use_package'), \
-                patch.object(check, 'inspect', return_value=report) as inspect, \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(check.main(), 2)
-        inspect.assert_called_once()
-        self.assertEqual(json.loads(out.getvalue()), report)
+    def snapshot(self, *names):
+        return dict(schema='mo2-bridge/saved/1', source='saved', game='Skyrim VR', complete=True,
+                    profiles=[dict(profile=name) for name in names])
 
-    def test_compact_report_locates_unstarred_master_in_both_documents_without_clearing_gap(self):
-        finding = dict(level='gap', rule='unknown_state', subject='test', files=['SkyrimVR.esm'],
-                       unstarredPrimaries=[dict(plugin='SkyrimVR.esm', pluginsLine=4, loadOrderLine=7)])
-        profile = dict(profile='test', observed=dict(active=1, masters=0, vmad={}), counts={'gap': 1},
-                       generators=dict(behaviorFiles=0), findings=[finding])
-        report = dict(game='Skyrim VR', profiles=[profile], readComplete=False, projectionIssues=[],
-                      recommendations={'unknown_state': check.advice('unknown_state')})
-        args = ['check.py', '--instance', '.', '--bridge', '.']
-        with patch.object(sys, 'argv', args), patch.object(check, '_use_package'), \
-                patch.object(check, 'inspect', return_value=report), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(check.main(), 2)
-        self.assertIn('plugins.txt / loadorder.txt lines) SkyrimVR.esm 4/7', output.getvalue())
-        self.assertIn('MO2 core settings', output.getvalue())
+    def test_saved_api_rejects_a_wrong_source_or_edition_before_indexing(self):
+        bridge = Mock()
+        with patch.dict(sys.modules, mo2aibridge_research=bridge):
+            for changes in (dict(schema='mo2-bridge/saved/2'), dict(source='live'),
+                            dict(game='Other'), dict(complete=1), dict(profiles={})):
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    check.inspect_saved({**self.snapshot('test'), **changes})
+            with self.assertRaises(TypeError):
+                check.inspect_saved(self.snapshot('test'), seven='7z.exe')
+        bridge.profile_layers.build.assert_not_called()
+
+    def test_worker_reuses_saved_profiles_and_rechecks_before_returning(self):
+        saved = self.snapshot('second', 'first')
+        bridge, documents = Mock(), Mock()
+        index = bridge.profile_layers.build.return_value
+        index.complete, index.issues = True, []
+        observations = []
+        bridge.saved_profiles.recheck.side_effect = lambda arg: observations.append('validate')
+        index.recheck.side_effect = lambda: observations.append('files')
+        documents.recheck.side_effect = lambda: observations.append('ini')
+
+        def review(record, projection, data, cache, settings, listings):
+            self.assertIs(projection, index)
+            self.assertIs(data, saved)
+            self.assertIs(settings, documents)
+            self.assertEqual(listings, {})
+            self.assertEqual(len(cache), len(observations) - 1)
+            cache[record['profile']] = True
+            observations.append(record['profile'])
+            return dict(profile=record['profile'], counts={'error': 1},
+                        findings=[dict(level='error', rule='active_file_missing', subject='test.esp')])
+
+        original = (sys.path[:], sys.argv[:], sys.dont_write_bytecode)
+        with patch.dict(sys.modules, mo2aibridge_research=bridge), \
+                patch.object(archives, 'Configuration', return_value=documents), \
+                patch.object(check, 'review', side_effect=review), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            report = check.inspect_saved(saved)
+        self.assertEqual(out.getvalue(), '')
+        self.assertEqual((sys.path, sys.argv, sys.dont_write_bytecode), original)
+        self.assertEqual(observations, ['validate', 'second', 'first', 'files', 'ini'])
+        bridge.saved_profiles.export.assert_not_called()
+        bridge.saved_profiles.recheck.assert_called_once_with(saved)
+        bridge.profile_layers.build.assert_called_once_with(saved)
+        self.assertTrue(report['readComplete'])
+        self.assertEqual(report['schema'], 'skyrim-autotest/compatibility/1')
+        self.assertEqual(report['source'], 'saved')
+        self.assertFalse(report['liveVerified'])
+        self.assertEqual(report['recommendations'], {'active_file_missing': check.advice('active_file_missing')})
+        self.assertEqual(json.loads(json.dumps(report, allow_nan=False)), report)
+
+    def test_changed_saved_projection_or_ini_aborts_the_report(self):
+        for phase in ('saved', 'projection', 'ini'):
+            with self.subTest(phase=phase):
+                bridge, documents = Mock(), Mock()
+                index = bridge.profile_layers.build.return_value
+                probe = {'saved': bridge.saved_profiles, 'projection': index, 'ini': documents}[phase]
+                probe.recheck.side_effect = ValueError('input changed')
+                with patch.dict(sys.modules, mo2aibridge_research=bridge), \
+                        patch.object(archives, 'Configuration', return_value=documents), \
+                        patch.object(check, 'review') as review:
+                    with self.assertRaisesRegex(ValueError, 'input changed'):
+                        check.inspect_saved(self.snapshot('test'))
+                if phase == 'saved':
+                    bridge.profile_layers.build.assert_not_called()
+                    review.assert_not_called()
+
+    def test_incomplete_reads_preserve_diagnostics_in_json(self):
+        for reason in ('empty', 'document', 'projection', 'gap'):
+            with self.subTest(reason=reason):
+                saved = self.snapshot() if reason == 'empty' else self.snapshot('test')
+                saved['complete'] = reason != 'document'
+                issues = [dict(reason='redirected', path=f'mods/path{i}') for i in range(8)]
+                index = Mock(complete=reason != 'projection', issues=issues if reason == 'projection' else [])
+                bridge = Mock()
+                bridge.profile_layers.build.return_value = index
+                finding = dict(level='gap', rule='unknown_state', subject='test',
+                               unstarredPrimaries=[dict(plugin='SkyrimVR.esm', pluginsLine=4, loadOrderLine=7)])
+                row = dict(counts={'gap': 1}, findings=[finding]) if reason == 'gap' else dict(counts={}, findings=[])
+                with patch.dict(sys.modules, mo2aibridge_research=bridge), \
+                        patch.object(check, 'review', return_value=row):
+                    report = check.inspect_saved(saved)
+                self.assertFalse(report['readComplete'])
+                self.assertEqual(report['projectionIssues'], index.issues)
+                if reason == 'gap':
+                    self.assertEqual(report['profiles'][0]['findings'], [finding])
+                    self.assertIn('MO2 core settings', report['recommendations']['unknown_state'])
 
     def test_package_only_saved_projection_and_generator_inputs(self):
-        profile = dict(profile='Example')
-        saved = dict(game='Skyrim VR', profiles=[profile], complete=True)
+        saved = self.snapshot('Example')
+        profile = saved['profiles'][0]
         index = Mock(issues=[], complete=True)
         index.layers.return_value = ()
         bridge = SimpleNamespace(saved_profiles=Mock(), profile_layers=Mock(), generator_inputs=Mock())
-        bridge.saved_profiles.export.return_value = saved
         bridge.profile_layers.build.return_value = index
         bridge.generator_inputs.inspect.return_value = dict(
             schema='mo2-bridge/generators/1', profile='Example', complete=True, findings=[], issues=[],
@@ -289,9 +355,10 @@ class CompatibilityTests(unittest.TestCase):
                    'saved_profiles': None, 'profile_layers': None, 'generator_inputs': None}
         with patch.dict(sys.modules, modules), \
                 patch.object(check, 'review', return_value=dict(counts={}, findings=[])):
-            report = check.inspect(Path('example'), ['Example'])
+            report = check.inspect_saved(saved)
             summary, _ = generation.collect(index, profile, {}, assets, emit, {})
-        bridge.saved_profiles.export.assert_called_once_with(Path('example'), profiles=['Example'])
+        bridge.saved_profiles.export.assert_not_called()
+        bridge.saved_profiles.recheck.assert_called_once_with(saved)
         bridge.profile_layers.build.assert_called_once_with(saved)
         index.recheck.assert_called_once_with()
         bridge.generator_inputs.inspect.assert_called_once_with(index, profile, archive_lookup=assets.archive_lookup)
@@ -308,53 +375,3 @@ class CompatibilityTests(unittest.TestCase):
         unrelated.inspect.assert_not_called()
         self.assertEqual(emit.call_args.args, ('gap', 'generator_read', 'Example'))
         self.assertEqual(summary['freshness'], 'unverified')
-
-    def test_standalone_subset_is_not_the_full_compatibility_reader(self):
-        args = ['check.py', '--instance', '.', '--bridge', '.', '--autotest', 'subset', '--json']
-        with patch.object(sys, 'argv', args), patch.object(check, '_use_package'), \
-                patch.object(check, 'inspect') as inspect, contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(check.main(), 2)
-        inspect.assert_not_called()
-        self.assertIn('pex.py', json.loads(out.getvalue())['error'])
-
-    def test_wrong_bridge_directory_cannot_fall_back_to_cached_package(self):
-        args = ['check.py', '--instance', '.', '--bridge', str(TOOLS), '--json']
-        original = sys.path[:]
-        with patch.dict(sys.modules, mo2aibridge_research=Mock()), patch.object(sys, 'argv', args), \
-                patch.object(check, 'inspect') as inspect, contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(check.main(), 2)
-        inspect.assert_not_called()
-        result = json.loads(out.getvalue())
-        self.assertFalse(result['readComplete'])
-        self.assertIn('mo2aibridge_research', result['error'])
-        self.assertIn('plugins/mo2aibridge/research', result['error'])
-        self.assertEqual(sys.path, original)
-
-    def test_help_identifies_the_installed_research_addon(self):
-        with patch.object(sys, 'argv', ['check.py', '--help']), contextlib.redirect_stdout(io.StringIO()) as out:
-            with self.assertRaises(SystemExit) as result:
-                check.main()
-        self.assertEqual(result.exception.code, 0)
-        self.assertIn('plugins/mo2aibridge/research', out.getvalue())
-        self.assertNotIn('Bridge development/src', out.getvalue())
-
-    def test_incomplete_projection_shows_paths_once_and_preserves_json_and_exit(self):
-        issues = [dict(reason='redirected', path=f'mods/model{i}') for i in range(8)]
-        report = dict(game='Skyrim VR', profiles=[], recommendations={}, readComplete=False, projectionIssues=issues)
-        args = ['check.py', '--instance', '.', '--bridge', 'plugins/mo2aibridge/research']
-        with patch.object(check, '_use_package'), patch.object(check, 'inspect', return_value=report):
-            with patch.object(sys, 'argv', args), contextlib.redirect_stdout(io.StringIO()) as short:
-                self.assertEqual(check.main(), 2)
-            with patch.object(sys, 'argv', args + ['--json']), contextlib.redirect_stdout(io.StringIO()) as full:
-                self.assertEqual(check.main(), 2)
-        self.assertEqual(short.getvalue().count('redirected mods/model0'), 1)
-        self.assertNotIn('mods/model7', short.getvalue())
-        self.assertIn('projectionIssues', short.getvalue())
-        self.assertEqual(json.loads(full.getvalue())['projectionIssues'], issues)
-
-    def test_imported_package_from_other_checkout_is_rejected(self):
-        foreign = SimpleNamespace(__file__='other/mo2aibridge_research/__init__.py')
-        with patch.dict(sys.modules, mo2aibridge_research=foreign), patch.object(sys, 'path', sys.path[:]), \
-                patch.object(Path, 'is_file', return_value=True):
-            with self.assertRaisesRegex(ValueError, 'another directory'):
-                check._use_package('--bridge', Path('selected'), 'mo2aibridge_research')
