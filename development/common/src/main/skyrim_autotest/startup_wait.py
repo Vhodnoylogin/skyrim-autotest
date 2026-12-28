@@ -111,6 +111,19 @@ def _oldest(k, pid):
         k.CloseHandle(snap)
 
 
+def _wait_chain(a, pid, tid):
+    handle = a.OpenThreadWaitChainSession(0, None)
+    if not handle:
+        return {'status': 'unavailable', 'winerror': C.get_last_error()}
+    try:
+        n, cycle, data = W.DWORD(16), W.BOOL(), (_Node * 16)()
+        if not a.GetThreadWaitChain(handle, 0, 0, tid, C.byref(n), data, C.byref(cycle)):
+            return {'status': 'unavailable', 'winerror': C.get_last_error()}
+        return _chain(data[:n.value], pid, tid, cycle.value)
+    finally:
+        a.CloseThreadWaitChainSession(handle)
+
+
 def _sample(game, stack=None):
     pid = game['pid']
     with process_exit.capture(game) as retained:
@@ -121,16 +134,9 @@ def _sample(game, stack=None):
             if not thread or k.WaitForSingleObject(h, 0) != 258 or retained.snapshot()['status'] != 'running':
                 return {'status': 'thread-unavailable'}
             birth, tid, cpu = thread
-            handle = a.OpenThreadWaitChainSession(0, None)
-            if not handle:
-                raise C.WinError(C.get_last_error())
-            try:
-                n, cycle, data = W.DWORD(16), W.BOOL(), (_Node * 16)()
-                if not a.GetThreadWaitChain(handle, 0, 0, tid, C.byref(n), data, C.byref(cycle)):
-                    raise C.WinError(C.get_last_error())
-                observation = _chain(data[:n.value], pid, tid, cycle.value)
-            finally:
-                a.CloseThreadWaitChainSession(handle)
+            # Wait Chain Traversal may not support the wait. It supplies no
+            # identity evidence for the independent optional call-site read.
+            observation = _wait_chain(a, pid, tid)
             if k.WaitForSingleObject(h, 0) != 258 or retained.snapshot()['status'] != 'running':
                 return {'status': 'identity-changed'}
             result = dict(observation, threadBirth=birth, threadId=tid, cpu100ns=cpu)

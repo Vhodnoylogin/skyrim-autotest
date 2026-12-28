@@ -1,7 +1,8 @@
 import os
+from contextlib import nullcontext
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from skyrim_autotest import startup_wait as wait
 
@@ -33,6 +34,27 @@ class WaitTests(unittest.TestCase):
         return dict(id='run', phase='wait-devbench', game=game, owned=[dict(role='game', identity=game)],
                     launchLineage=dict(runId='run', status='admitted',
                                        certificate=dict(finalNative=dict(game=game))))
+
+    def test_failed_wait_query_keeps_verified_thread_for_separate_call_sites(self):
+        k, api, retained = Mock(), Mock(), Mock()
+        retained.snapshot.return_value = {'status': 'running'}
+        api.GetThreadWaitChain.return_value = False
+        k.WaitForSingleObject.return_value = 258
+        stack = Mock(return_value={'status': 'observed'})
+        with patch.object(wait, '_api', return_value=(k, api)), \
+                patch.object(wait, '_oldest', return_value=nullcontext(((10, 99, 71), 12))), \
+                patch.object(wait.process_exit, 'capture', return_value=nullcontext(retained)), \
+                patch.object(wait.C, 'get_last_error', return_value=5, create=True):
+            for handle in (0, 19):
+                api.OpenThreadWaitChainSession.return_value = handle
+                obs = wait._sample(self.state()['game'], stack)
+                self.assertEqual((obs['status'], obs['winerror']), ('unavailable', 5))
+                self.assertEqual(obs['stack'], {'status': 'observed'})
+                self.assertEqual(stack.call_args.args[0], 99)
+            api.CloseThreadWaitChainSession.assert_called_once_with(19)
+            k.WaitForSingleObject.side_effect = [258, 0]
+            self.assertEqual(wait._sample(self.state()['game'], stack), {'status': 'identity-changed'})
+            self.assertEqual(stack.call_count, 2)
 
     def test_requires_certified_only_current_owned_game_and_stall(self):
         with patch.object(wait, 'os', SimpleNamespace(name='nt')), patch.object(wait, '_sample') as get:
