@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import threading
 import time
+from types import SimpleNamespace
 
 from .storage import sha as digest
 from . import process_exit
@@ -34,6 +35,10 @@ class Refused(RuntimeError):
 
 class _UncommittedHelperMissing(Refused):
     pass
+
+
+class _AwaitHelper(Refused):
+    """Yield the discovery lock during an already requested monitor shutdown."""
 
 
 def normalized(path):
@@ -132,6 +137,85 @@ def _track(session, ident):
     if key not in captures:
         captures[key] = process_exit.capture(ident)
     return captures[key]
+
+
+class GuardianCaptures:
+    """Retain independent read-only witnesses before the runner can disappear.
+
+    A later lookup of an absent PID cannot reconstruct an exit. The guardian
+    can instead keep its own previously verified live handles. These never
+    establish new membership or replace the two inventory/exit checks.
+    """
+    def __init__(self):
+        self._binding = None
+        self._handles = {}
+
+    def _members(self, state):
+        session = SimpleNamespace(state=state)
+        policy = configuration(_policy(session))
+        binding = (state['id'], identity(state['runner']), state['launchIntents']['vr'], policy)
+        if self._binding is None:
+            self._binding = copy.deepcopy(binding)
+        if self._binding != binding:
+            return {}
+        expected = catalogue(policy)
+        owned = {row['identity']['pid']: row['identity'] for row in active_owned(session)
+                 if row['role'] == 'vr'}
+        result = {}
+        for member in active_members(session):
+            name, ident = member['name'], identity(member['identity'])
+            # Do not transfer a launcher's retained-parent admission capability.
+            if name == 'vrstartup.exe':
+                continue
+            if (name not in expected or owned.get(ident['pid']) != ident
+                    or normalized(ident['path']) != expected[name]
+                    or member['imageSha256'] != policy['images'][name]):
+                return {}
+            result[_key(ident)] = member
+        return result
+
+    def observe(self, state):
+        try:
+            members = self._members(state)
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+            members = {}  # Unavailable evidence cannot stop guardian supervision.
+        for key, (original, handle) in list(self._handles.items()):
+            if members.get(key) != original:
+                handle.close()
+                del self._handles[key]
+        for key, member in members.items():
+            if key in self._handles:
+                continue
+            handle = process_exit.capture(member['identity'])
+            proof = handle.snapshot()
+            if (proof.get('status') == 'running' and proof.get('identityVerified') is True
+                    and proof.get('handleRetained') is True and proof.get('identity') == member['identity']):
+                self._handles[key] = (copy.deepcopy(member), handle)
+            else:
+                handle.close()
+
+    def attach(self, session):
+        """Only inside the recovery mutex, after re-reading and binding the run."""
+        if not self._handles:
+            return 0
+        members = self._members(session.state)
+        captures = getattr(session, '_vr_exit_captures', {})
+        added = 0
+        for key, (member, handle) in self._handles.items():
+            if members.get(key) != member or key in captures:
+                continue
+            proof = handle.snapshot()
+            if (proof.get('handleRetained') is True and proof.get('identityVerified') is True
+                    and proof.get('status') in ('running', 'exited') and proof.get('identity') == member['identity']):
+                captures[key] = handle
+                added += 1
+        session._vr_exit_captures = captures
+        return added
+
+    def close(self):
+        for _, handle in self._handles.values():
+            handle.close()
+        self._handles.clear()
 
 
 def retirement_plan(rows, samples, owned, exit_observations):
@@ -611,6 +695,34 @@ def _vanished_webhelper(session, native, rows, samples, row, policy, remaining, 
     return fresh
 
 
+def _draining_helper(session, row, known):
+    """Only an exact retained helper and an acknowledged quit permit more observation."""
+    if (session.state.get('phase') != 'stop-and-restore' or not known
+            or row.get('name', '').casefold() != 'vrwebhelper.exe'):
+        return False
+    state = session.state['vrProcessCustody']
+    if 'shutdownDeadline' not in state or not any(
+            intent['outcome'] == 'response-observed' and intent.get('route') == 'normal-monitor-quit-all'
+            and any(member['name'] == 'vrmonitor.exe' and member['identity'] == intent['identity']
+                    for member in state['members']) for intent in state['shutdownIntents']):
+        return False
+    if not any(member['identity'] == known and member['name'] == 'vrwebhelper.exe'
+               and member['parent']['pid'] == row['parent'] for member in active_members(session)):
+        return False
+    capture = getattr(session, '_vr_exit_captures', {}).get(_key(known))
+    proof = capture.snapshot() if capture else {}
+    return (proof.get('handleRetained') is True and proof.get('identityVerified') is True
+            and proof.get('identity') == known and proof.get('status') in ('running', 'exited'))
+
+
+def _quit_remaining(session, clock):
+    cap = session.state['vrProcessCustody']['shutdownDeadline']
+    left = min(_remaining(session, clock, cap['monotonic']), cap['wall'] - clock.time())
+    if not math.isfinite(left) or left <= 0:
+        raise Refused('deadline', 'Original shutdown wall deadline expired; no process action')
+    return left
+
+
 def _discover_locked(session, native, clock, remaining):
     policy = _policy(session)
     remaining()
@@ -674,6 +786,18 @@ def _discover_locked(session, native, clock, remaining):
             row = error.details.get('row') or {}
             known = next((item['identity'] for item in active_members(session)
                           if item['identity']['pid'] == row.get('pid')), None)
+            # A web child can lose its queryable path for several seconds while
+            # the monitor is draining it. Do not let the two-second discovery
+            # loop destroy our only retained handle. No inventory, retirement,
+            # adoption or close is authorized by a pending observation.
+            if (error.details['stage'] == 'identity' and error.details['identity'] is None
+                    and not discarded_helpers and _draining_helper(session, row, known)):
+                remaining()
+                _quit_remaining(session, clock)
+                session.log('vr-quit-helper-pending', row=row, identity=known, noProcessAction=True)
+                if getattr(session, 'heartbeat_thread_id', None) == threading.get_ident():
+                    return []  # heartbeat skips ancestry work, never declares quiescence
+                raise _AwaitHelper('identity', 'Awaiting owned helper after monitor close', row, known) from error
             # ERROR_INVALID_PARAMETER (87) on OpenProcess for a positive PID
             # can reflect a vanished child. Access denied and failed handle
             # queries are never absence, nor is this proof of a process exit.
@@ -725,7 +849,13 @@ def shutdown(session, native, clock):
     end = None
     while True:
         session.guard_shutdown()
-        rows = discover(session, native, clock)
+        try:
+            rows = discover(session, native, clock)
+        except _AwaitHelper:
+            # Release session.lock so that the heartbeat can keep running.
+            # Repeat the foreign-game guard and the full two-inventory checks.
+            clock.sleep(min(.1, _quit_remaining(session, clock)))
+            continue
         live = [row for row in rows if row['name'].casefold() in IMAGES]
         if not live:
             release_original_root(session)
