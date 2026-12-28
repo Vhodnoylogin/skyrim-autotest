@@ -98,6 +98,8 @@ without suspending the game. Network symbols and shell commands are disabled.
 The executor checks process and thread identities before and after the sample
 and checks the selected PID and thread in the response. It keeps up to 32
 call sites without raw addresses or a transcript. No dump is requested.
+If Windows cannot describe the wait chain, the call-site observation can
+still proceed after rechecking the same running process and thread.
 
 Compare `devbenchStartupFailure.threadWaits[].threadId` with
 `devbenchStartupFailure.logs.loaderThreadId` before attributing a stack to SKSE.
