@@ -48,6 +48,13 @@ def _regular(info):
     return stat.S_ISREG(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400
 
 
+class _OutsideLaunch(ValueError):
+    def __init__(self, earlier):
+        self.earlier = earlier
+        detail = 'predates launch' if earlier else 'timestamp is in the future'
+        super().__init__('Runtime discovery is outside this launch boundary: ' + detail)
+
+
 def _runtime(path, launched, now):
     selected = path.lstat()
     if not _regular(selected):
@@ -57,7 +64,7 @@ def _runtime(path, launched, now):
         if not _regular(before) or _metadata(before) != _metadata(selected) or before.st_size > LIMIT:
             raise ValueError('Runtime discovery changed or exceeds its bound')
         if before.st_mtime < launched or before.st_mtime > now:
-            raise ValueError('Runtime discovery is outside this launch boundary')
+            raise _OutsideLaunch(before.st_mtime < launched)
         raw = stream.read(LIMIT + 1)
         stream.seek(0)
         if len(raw) > LIMIT or stream.read(LIMIT + 1) != raw:
@@ -156,6 +163,25 @@ class Admission:
                 raise ValueError('Too many DevBench discovery candidates')
         self._previous, self._regressed = {}, set()
         self.last_errors, self.polls = [], 0
+        self._counts = dict(candidateReads=0, predatesLaunch=0, futureTimestamp=0,
+                            coherentFiles=0, healthRequests=0, boundSamples=0,
+                            stationaryPairs=0, frameRegressions=0)
+
+    def failure(self):
+        """Summarize the furthest observed boundary, never infer a hang from age."""
+        c = self._counts
+        if c['boundSamples']:
+            point = 'no-advancing-pair'
+        elif c['healthRequests']:
+            point = 'no-bound-health'
+        elif c['coherentFiles']:
+            point = 'no-health-request'
+        elif c['candidateReads'] and c['predatesLaunch'] == c['candidateReads']:
+            point = 'only-prelaunch-files'
+        else:
+            point = 'no-coherent-runtime'
+        return {'polls': self.polls, 'lastErrors': self.last_errors[:8],
+                'boundary': point, 'counts': dict(c)}
 
     def _current(self):
         return (self.session.state.get('id') == self.run and
@@ -186,7 +212,13 @@ class Admission:
             try:
                 if time.monotonic() >= self.deadline:
                     break
-                discovery = _runtime(path, self.launch['at'], time.time())
+                self._counts['candidateReads'] += 1
+                try:
+                    discovery = _runtime(path, self.launch['at'], time.time())
+                except _OutsideLaunch as error:
+                    self._counts['predatesLaunch' if error.earlier else 'futureTimestamp'] += 1
+                    raise
+                self._counts['coherentFiles'] += 1
                 file_id = tuple(discovery['fileIdentity'].values())
                 if file_id in physical:
                     continue
@@ -197,6 +229,7 @@ class Admission:
                 remaining = self.deadline - time.monotonic()
                 if remaining <= 0:
                     break
+                self._counts['healthRequests'] += 1
                 health = self.request(discovery['port'], 'api/health', timeout=min(3, remaining))
                 if (not isinstance(health, dict) or health.get('ok') is not True or
                         type(health.get('pid')) is not int or type(health.get('port')) is not int or
@@ -217,13 +250,17 @@ class Admission:
                        discovery['mtimeNs'], discovery['creationNs'], discovery['bytes'], discovery['sha256'])
                 if key in self._regressed:
                     raise ValueError('DevBench startup frame regressed for this binding')
+                self._counts['boundSamples'] += 1
                 sample = {'game': game, 'runtimeFile': discovery, 'health': copy.deepcopy(health),
                           'observedAt': time.time(), 'poll': self.polls, 'binding': key}
                 previous = self._previous.get(source)
                 if previous and previous['binding'] == key:
                     if health['frame'] < previous['health']['frame']:
                         self._regressed.add(key)
+                        self._counts['frameRegressions'] += 1
                         raise ValueError('DevBench startup frame regressed for this binding')
+                    if health['frame'] == previous['health']['frame']:
+                        self._counts['stationaryPairs'] += 1
                     if health['frame'] > previous['health']['frame']:
                         return {'game': copy.deepcopy(game), 'port': discovery['port'],
                                 'evidence': {'launch': copy.deepcopy(self.launch),

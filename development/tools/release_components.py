@@ -28,6 +28,7 @@ _MODULES = {
         api_contract bootstrap boundary_collection bridge_vfs capture_artifact capture_events cli
         collected_fault collection command_bus command_bus_http command_bus_mcp command_endpoint
         component_selection config connection copied_profile crash_capture dashboard devbench_startup
+        startup_diagnostics startup_wait
         editions effect_archive effect_witness executor_sources exit_projection
         fixture_actors fixture_anchor fixture_files fixture_request fixture_visibility
         frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity
