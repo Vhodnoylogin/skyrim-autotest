@@ -4,18 +4,29 @@ Use this developer tool for a static review of a portable Skyrim SE or VR instan
 
 ## Run from a checkout
 
-Use the Python interpreter supplied with Skyrim Autotest and the MO2 API Bridge source checkout containing `saved_profiles.py`, `profile_layers.py` and `generator_inputs.py` (saved/1 and generators/1, including `file_sources`, `readComplete` and `alternativeIssues`). The following PowerShell example assumes sibling checkouts. Supply the absolute instance path. Omit `--profile` to inspect all profiles. Repeat it to inspect selected names only.
+Use the Python interpreter supplied with Skyrim Autotest. Point `--bridge` at the **parent** of the `mo2aibridge_research` package in a trusted MO2 API Bridge checkout. The checker imports `saved_profiles`, `profile_layers` and `generator_inputs` from that package. It requires saved/1 and generators/1 with `file_sources`, `readComplete` and `alternativeIssues`. A directory of standalone scripts or the package directory itself will fail with exit code 2.
+
+The following PowerShell example assumes sibling checkouts. Supply the absolute instance path. Omit `--profile` to inspect all profiles. Repeat it to inspect selected names only.
 
 ```powershell
 $root = 'D:\Skyrim Modding'
 $py = "$root\Tools\Skyrim Autotest\python\python.exe"
 $check = "$root\Repositories\skyrim-autotest\development\tools\compatibility\check.py"
-$bridge = "$root\Repositories\mo2-api-bridge\development\tools"
+$bridge = "$root\Repositories\mo2-api-bridge\development\src\main"
 & $py -B -I -X utf8 $check --bridge $bridge --instance "$root\Mo2\mo2 se"
 & $py -B -I -X utf8 $check --bridge $bridge --instance "$root\Mo2\mo2 vr" --profile SkyrimVR-Core --json
 ```
 
-An optional `--autotest` selects a separate Autotest `development/common/src/main` directory. The program imports code from these trusted checkouts. No network API or access token is required. Leave the instance idle for a repeatable result. On a large installation, reading the projected meshes, archives and generator checksums can take several minutes.
+The checker uses its own full Autotest sources by default. To select another trusted checkout, pass its `development/common/src/main` directory as `--autotest`. The smaller set of Autotest modules bundled with the standalone Bridge tool lacks the PEX reader required for compatibility analysis. Start a fresh Python process when switching checkouts.
+
+To inspect just the saved inputs with Bridge, run its package directly.
+
+```powershell
+$autotest = "$root\Repositories\skyrim-autotest\development\common\src\main"
+& $py -B -I -X utf8 "$bridge\mo2aibridge_research" saved --autotest $autotest --instance "$root\Mo2\mo2 se"
+```
+
+Both commands work offline without an access token. The checker leaves Bridge's live observer unloaded. Leave the instance idle for a repeatable result. On a large installation, reading the projected meshes, archives and generator checksums can take several minutes.
 
 ### Optional installer evidence
 
