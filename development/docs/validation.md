@@ -1,5 +1,54 @@
 # Validation and scope
 
+## 2026-12-28 VR QASmoke A/B
+
+The saved `Autotest-5bc86c6-QASmoke-AB` profile kept two starred
+plugins that the December 13 exit test staged in Overwrite for one
+session. The original A/B recipe pinned both files and the load order.
+Its fixture script resolves NPC `0x800` in both arms. Restoring Overwrite
+left no active provider for either file. Only 13 of 15 active plugins
+could be parsed, with 20 MAST links.
+
+During one Launch Queue maintenance slot, a dedicated VR test mod
+(`test_Autotest - QASmoke AB 5bc86c6`) supplied the exact files below.
+Both have only `Skyrim.esm` as master. The four ARMA meshes resolved
+to Elegant Werewolf and `Skyrim - Meshes0.bsa`. The race, class, voice,
+combat style and audio template references resolved in the base master.
+
+| File | SHA-256 |
+| --- | --- |
+| `CLAW.esp` | `cac9d75760dfda81315c760dd6769958eb125958c93e69806855b3073b768739` |
+| `test_CLAW - VR CBPC Contact Fixture.esp` | `2eef81e8f56022d2adba1991b80f038d06e5f9689fb666edf53b00d8ad314305` |
+
+Only QASmoke gained one enabled line in `modlist.txt`. The 226 other
+checked documents, plugin order and other projected plugin providers
+matched before and after across 24 VR test profiles. Both physical and
+VFS projections selected the new mod in QASmoke only. Overwrite stayed
+clear of both files. The temporary original was removed and the ticket
+closed. No CLAW DLLs were enabled.
+
+QASmoke now has 15 parsed plugins and 22 MAST links. Both
+`active_file_missing` errors and both `plugin_missing_active_source`
+risks cleared. Two independent Realm of Lorkhan VMAD risks remain.
+Withholding either provider or both in memory reproduced exactly the
+corresponding missing-file errors. The checker was unchanged.
+
+| Instance | Saved profiles | Active entries | MAST links | Gaps | Errors | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SE | 5 | 276 | 792 | 0 | 0 | 0 |
+| VR | 5 | 1,156 | 3,615 | 0 | 1 | 1 |
+| SE test | 3 | 47 | 126 | 0 | 0 | 0 |
+| VR test | 24 | 294 | 444 | 0 | 0 | 0 |
+
+Each instance used its own installed Bridge Research 2.6.5. All 65
+manifest files matched per instance. The normalized JSON for the same
+37 saved profiles matched with the development library (0.6.0a7) and
+the installed libraries (0.4.0 gaming, 0.5.1 test). The gaming VR error
+still reports 14 out-of-range local FormIDs in `VR poison VFX.esp`.
+Complete reads do not establish generator coverage or runtime behavior.
+No MO2 or game launch was needed. Replaying the historical test would
+also require its scenario-specific inputs, including the fixture PEX.
+
 ## 2026-12-28 VR primary masters
 
 Eight VR test profiles listed the six base masters explicitly without

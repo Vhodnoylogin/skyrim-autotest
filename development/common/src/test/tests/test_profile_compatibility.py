@@ -108,6 +108,34 @@ class CompatibilityTests(unittest.TestCase):
             self.assertEqual(issue.get('unstarredPrimaries', []),
                              [dict(plugin='SkyrimVR.esm', pluginsLine=4, loadOrderLine=7)] if vr else [])
 
+    def test_starred_plugins_require_winners_in_the_selected_profile(self):
+        active = {name.casefold(): dict(plugin=name, state='starred')
+                  for name in ('Base.esp', 'Fixture.esp')}
+        inactive = [dict(plugin='Base.esp', name=layer, enabled=enabled, priority=None,
+                         path=f'{layer}/Base.esp')
+                    for layer, enabled in [('disabled', False), ('unlisted', None)]]
+        index = Mock()
+        index.plugin_sources.return_value = inactive
+
+        def read(kind, entry, parse):
+            self.assertEqual(kind, 'plugin' if entry['enabled'] else 'inventory')
+            return parse(header(b'Skyrim.esm'))
+
+        plugins, *_ = check.plugins_for_profile(active, index, 'test', {}, read, self.emit)
+        self.assertEqual(plugins, {})
+        self.assertEqual(self.findings, [
+            dict(level='error', rule='active_file_missing', subject=row['plugin'])
+            for row in active.values()])
+
+        self.findings.clear()
+        files = {key: [dict(plugin=row['plugin'], name='fixture', enabled=True, priority=1,
+                            path=f'fixture/{key}')] for key, row in active.items()}
+        index.plugin_sources.return_value = inactive + [chain[0] for chain in files.values()]
+        plugins, *_ = check.plugins_for_profile(active, index, 'test', files, read, self.emit)
+        self.assertEqual({k: p.masters for k, p in plugins.items()},
+                         {k: ('skyrim.esm',) for k in active})
+        self.assertEqual(self.findings, [])
+
     def test_complete_documents_do_not_prove_a_usable_order(self):
         profile = {'profile': 'p', 'complete': True, 'plugins': [
             dict(plugin='b.esp', state='starred', loadOrderLine=2, pluginsLine=1),
