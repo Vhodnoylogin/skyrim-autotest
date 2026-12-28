@@ -15,6 +15,57 @@ def thread(pid, tid):
 
 
 class WaitTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'Windows wait chain traversal')
+    def test_windows_reports_the_two_waiters_in_a_bounded_mutex_cycle(self):
+        """Exercise the native WCT structure layout with two private test threads."""
+        import ctypes
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import ExitStack
+        import threading
+        import time
+
+        k, api = wait._api()
+        k.CreateMutexW.argtypes = [ctypes.c_void_p, wait.W.BOOL, wait.W.LPCWSTR]
+        k.CreateMutexW.restype = wait.W.HANDLE
+        k.ReleaseMutex.argtypes = [wait.W.HANDLE]
+        barrier = threading.Barrier(3, timeout=5)
+        ids = [None, None]
+        mutexes = []
+
+        def own(index):
+            held, other = mutexes[index], mutexes[1 - index]
+            self.assertEqual(k.WaitForSingleObject(held, 0), 0)
+            try:
+                ids[index] = threading.get_native_id()
+                barrier.wait()
+                outcome = k.WaitForSingleObject(other, 2000)
+                if outcome == 0:
+                    self.assertTrue(k.ReleaseMutex(other))
+                self.assertIn(outcome, (0, 258))
+            finally:
+                self.assertTrue(k.ReleaseMutex(held))
+
+        with ExitStack() as cleanup:
+            for _ in range(2):
+                handle = k.CreateMutexW(None, False, None)
+                self.assertTrue(handle)
+                cleanup.callback(k.CloseHandle, handle)
+                mutexes.append(handle)
+            with ThreadPoolExecutor(2) as pool:
+                workers = [pool.submit(own, i) for i in (0, 1)]
+                barrier.wait()
+                end = time.monotonic() + 1.5
+                while True:
+                    result = wait._wait_chain(api, os.getpid(), ids[0])
+                    if result.get('cycleReported') or time.monotonic() >= end:
+                        break
+                    time.sleep(.01)
+                for worker in workers:
+                    worker.result()
+        self.assertTrue(result.get('cycleReported'), result)
+        self.assertEqual([r.get('threadId', r.get('wait')) for r in result['chain']],
+                         [ids[0], 'mutex', ids[1], 'mutex', ids[0]])
+
     def test_chain_scope_and_cycle(self):
         local = thread(41, 99)
         other = thread(41, 100)

@@ -108,6 +108,37 @@ and the nearest symbol can be far from the actual function. The call sites
 cannot establish readiness or authorize another attempt. Follow the
 [Launch Queue procedure](launch-dashboard.md#waiting-for-devbench).
 
+### Interpreting a stall before PostLoad
+
+In a one-attempt Skyrim VR 1.4.15 run on 2026-12-28, SKSE reported that
+[DevBench 1.43.0](https://github.com/alandtse/devbench/blob/v1.43.0/src/platform/skyrim/main.cpp#L101-L160)
+loaded. The last plugin check named Skyrim VR Tools.
+There was no matching completion line, PostLoad dispatch or server marker.
+The final poll (140) rejected both discovery paths. That executor reported
+the same error for old and future timestamps and retained no thread stacks.
+The exact native wait remains unknown. A repeat with identical active inputs
+completed 241 steps. Keep the plugin check as a location in the startup
+sequence, never as grounds to remove a mod or accept an older endpoint.
+
+Two separate Launch Queue controls exercised the same loading interval
+using temporary test plugins in a disposable profile.
+
+* A bounded 36.5-second delay in SKSEPlugin_Load finished inside the existing
+  window. The original process passed with frames 0 and 23.
+* A test-only plugin consumed a single signaled auto-reset event on load.
+  Only that process requested a 175-second sleep. Two non-suspending samples of
+  the SKSE loader showed SleepEx inside the test plugin. Windows reported
+  no wait cycle. At 150 seconds all 268 path reads were prelaunch, with zero
+  health requests and zero subject checks. The executor preserved the failure
+  and forced stop (125), restored 102 paths and removed the rollback files.
+  Under the same ticket and attempt limit of two, the next process passed
+  using frames 0 and 32, completed five scenario steps and exited normally.
+  Both attempts left the original saves unchanged. Neither delay plugin
+  ships in the mod.
+
+These controls validate detection and recovery. To diagnose a new native
+incident, retain the actual failing thread evidence before clearing that run.
+
 ## Interpret the evidence
 
 The startup checks use the original phase deadline and fresh complete log
