@@ -124,6 +124,17 @@
       "note": "Use the Skyrim archive. Both editions check the live registry. Advanced scenarios may require additional pinned providers."
     }
   ],
+  "seGameWait": {
+    "runtime": "1.7.104.0",
+    "file": "AutotestSEWait.dll",
+    "sha256": "324bcbed43085aba82ffb993a51ec0621ac8f5781b840bb82b07fcd325d34461",
+    "source": "native/wait/SEWait.cpp",
+    "recipe": "tools/native/build_se_wait.py",
+    "commonlibCommit": "a898f469851c464d05137bb74b069dd234897643",
+    "spdlog": "1.17.0",
+    "fmt": "12.2.0",
+    "scope": "The SE mod includes the helper privately. Stage for native game waits only. See docs/se-wait.md."
+  },
   "devbenchModernSECandidate": {
     "targetRuntime": "SkyrimSE 1.7.104.0; live qualification pending",
     "upstreamVersion": "1.32.0",

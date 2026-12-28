@@ -50,13 +50,36 @@ def support(embedded):
     return entries
 
 
-def package(directory, edition, entries, output):
+def _se_wait_files(directory):
+    from skyrim_autotest import se_wait
+    if directory is None:
+        raise ValueError('Use --se-wait-dir with the output of tools/native/build_se_wait.py')
+    files = {}
+    for name, pin in (
+            (se_wait.DLL, se_wait.SHA256),
+            ('COPYING.txt', 'f817886ee6bb65ed3098a7987b1e9781653d15c71f85589ce0d2af663c66d373'),
+            ('EXCEPTIONS.md', '649272d176502ce31cd1314810f4b27035bf08417b4f09c6a2971d13ea4a7aba')):
+        path = directory / name
+        if not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError('Missing or oversized native wait build input: ' + name)
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != pin:
+            raise ValueError('Unexpected native wait build input: ' + name)
+        prefix = 'skyrim_autotest/' if name == se_wait.DLL else 'licenses/CommonLibSSE-NG/'
+        files[prefix + name] = data
+    return files
+
+
+def package(directory, edition, entries, output, *, se_wait_dir=None):
     prefix = PREFIX
     files = {path.relative_to(directory).as_posix(): path for path in directory.rglob('*') if path.is_file()}
     payload = _payload(files, edition)
     for source, target in GUIDES.items():
         payload[target] = payload.pop(source).replace(b'(nexus.md)', b'(START-HERE.md)')
     payload.update(entries)
+    if edition == 'se':
+        payload.update(_se_wait_files(se_wait_dir))
+        payload['se-wait.md'] = files['docs/se-wait.md'].read_bytes()
     archive = output / f'Skyrim-Autotest-{edition.upper()}-{VERSION}.zip'
     write_archive(archive, {prefix + name: raw for name, raw in payload.items()})
     with ZipFile(archive) as bundle:
@@ -112,7 +135,7 @@ def build_dashboard(entries, output):
     return {'archives': {archive.name: digest}}
 
 
-def build(distribution, manifest_sha256, embedded, output, *, dashboard=False):
+def build(distribution, manifest_sha256, embedded, output, *, dashboard=False, se_wait_dir=None):
     entries = support(embedded)
     output = components._fresh(output)
     if dashboard:
@@ -127,7 +150,7 @@ def build(distribution, manifest_sha256, embedded, output, *, dashboard=False):
         for edition in EDITIONS:
             directory = Path(temporary) / edition
             components.install(parts, pin, directory, [edition])
-            archive = package(directory, edition, entries, staged)
+            archive = package(directory, edition, entries, staged, se_wait_dir=se_wait_dir)
             hashes[archive.name] = sha(archive)
         (staged / 'SHA256SUMS.txt').write_bytes(''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode())
         staged.rename(output)
@@ -145,10 +168,11 @@ if __name__ == '__main__':
     parser.add_argument('--distribution', type=Path)
     parser.add_argument('--manifest-sha256')
     parser.add_argument('--python-zip', required=True, type=Path, help=PYTHON)
+    parser.add_argument('--se-wait-dir', type=Path, help='Verified build_se_wait.py output for the SE core')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--dashboard', action='store_true', help='Build the standalone queue installer without executors')
     args = parser.parse_args()
-    if not args.dashboard and not (args.distribution and args.manifest_sha256):
-        parser.error("Nexus builds require --distribution and --manifest-sha256")
+    if not args.dashboard and not (args.distribution and args.manifest_sha256 and args.se_wait_dir):
+        parser.error("Nexus builds require --distribution, --manifest-sha256 and --se-wait-dir")
     print(json.dumps(build(args.distribution, args.manifest_sha256, args.python_zip, args.output,
-                           dashboard=args.dashboard), indent=2))
+                           dashboard=args.dashboard, se_wait_dir=args.se_wait_dir), indent=2))

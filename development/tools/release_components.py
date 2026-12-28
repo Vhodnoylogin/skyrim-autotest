@@ -52,7 +52,7 @@ _MODULES = {
         engine_hit_witness fixture_confirmation inventory_actions inventory_movie load_modal menu_crosshair
         menu_pick_comparison qualification_inventory
         qualification_se_look qualification_se_motion root_builder_passive se_camera se_combat_lane
-        se_fixture_plan se_fixture_retirement se_gameplay se_look se_motion se_official_profile
+        se_fixture_plan se_fixture_retirement se_gameplay se_look se_motion se_official_profile se_wait
         se_photography se_standard_shutdown se_startup skyui_navigation
     '''.split(),
     'vr': '''
@@ -93,7 +93,8 @@ def runtime_files(*roles):
 _FILES = {
     'se': ('skyrim_autotest/examples/se-', 'docs/se-', 'docs/devbench-136-engine-hit.md',
            'docs/devbench-136-inventory-menu.md', 'docs/devbench-136-se-combined.md',
-           'docs/devbench-modern-se.md', 'docs/photography-se.md', 'native/devbench/SEGameplayLook.h',
+           'docs/devbench-modern-se.md', 'docs/photography-se.md', 'native/devbench/SEGameplayLook.h', 'native/wait/',
+           'tests/native/se_wait_scope.cpp', 'tools/native/build_se_wait.py',
            'tools/apply_devbench_136_se_combined.py', 'tools/devbench_136_se_look.py'),
     'vr': ('skyrim_autotest/examples/vr-', 'skyrim_autotest/examples/startup.json', 'docs/vr-', 'docs/driver-protocol.md', 'docs/root-builder.md',
            'native/devbench/VRDeviceProvenance.inl',

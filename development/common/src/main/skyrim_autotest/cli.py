@@ -273,14 +273,17 @@ def main(argv=None):
                 result['vrFileDriver'] = runner.file_driver_status(P.runtime)
             from .launch_vfs import configured_plan
             from .bridge_vfs import LEGACY_MAX_PATHS
+            if options.scenario:
+                from . import game_wait
+                scenario_bytes = options.scenario.read_bytes()
+                scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
+                value = game_wait.prepare(value, scenario)
             vfs_plan = configured_plan(value)
             if vfs_plan:
                 result['vfsPlan'] = {'state': 'planned', 'files': vfs_plan}
                 if len(vfs_plan) > LEGACY_MAX_PATHS:
                     result['vfsPlan']['minimumBridgePathLimit'] = len(vfs_plan)
             if options.scenario:
-                scenario_bytes = options.scenario.read_bytes()
-                scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
                 from .scenarios import validate
                 from .editions import validate_initial_world, validate_scenario
                 from .restart_budget import plan

@@ -1,5 +1,6 @@
 """Witness an ordinary engine wait using independent game calendar samples."""
 import copy
+from contextlib import nullcontext
 import re
 import time
 
@@ -20,8 +21,9 @@ _BEFORE_START_REFUSALS = {'no PlayerCharacter', 'blocked (see the in-game HUD me
 OUTCOMES = {
     'verified': frozenset({'elapsed-time-observed'}),
     'calendar-mismatch': frozenset({'cell-changed', 'elapsed-calendar-mismatch', 'hour-clock-disagreed'}),
-    'refused': frozenset({'engine-refused', 'owned-world-unverified-before-dispatch'}),
-    'uncertain': frozenset({'wait-call-failed', 'invalid-wait-receipt', 'post-wait-world-unverified'}),
+    'refused': frozenset({'engine-refused', 'owned-world-unverified-before-dispatch', 'wait-scope-refused'}),
+    'uncertain': frozenset({'wait-call-failed', 'invalid-wait-receipt', 'post-wait-world-unverified',
+                            'wait-scope-unverified'}),
 }
 
 
@@ -88,7 +90,13 @@ def _qualify(backend, world, hours):
     bounds = _hours_schema(registry)
     if any(not bounds['minimum'] <= value <= bounds['maximum'] for value in hours):
         raise ValueError('Requested game-time hours exceed the registered DevBench bounds')
-    state['gameWaitCapability'] = {'world': world, 'hours': bounds}
+    capability = {'world': world, 'hours': bounds}
+    if state['configuration']['game_edition'] == 'se':
+        from . import se_wait
+        if scope := se_wait.qualify(backend, world['game']):
+            capability['seWait'] = scope
+            _same_world(backend, world)
+    state['gameWaitCapability'] = capability
     backend.s.save()
     backend.s.log('game-wait-capability', **state['gameWaitCapability'])
 
@@ -112,6 +120,21 @@ def planned_hours(scenario):
                 action_ids.add(request['actionId'])
                 hours.append(request['hours'])
     return hours
+
+
+def prepare(configuration, scenario):
+    """Select the native SE scope only for scenarios that request a game wait."""
+    if (configuration.get('game_edition') != 'se' or not isinstance(scenario, dict)
+            or not isinstance(scenario.get('steps'), list)):
+        return configuration
+    for step in scenario['steps']:
+        if isinstance(step, dict) and step.get('tool') == 'platform':
+            args = step.get('args')
+            request = args.get('request') if isinstance(args, dict) else None
+            if isinstance(request, dict) and request.get('action') == ACTION:
+                from . import se_wait
+                return se_wait.prepare(configuration)
+    return configuration
 
 
 def qualify_scenario(session, scenario):
@@ -180,30 +203,43 @@ def perform(backend, request):
         except Exception as evidence_error:
             error.add_note('Wait evidence persistence failed: ' + str(evidence_error))
 
+    scope = nullcontext()
+    if guard := state['gameWaitCapability'].get('seWait'):
+        from . import se_wait
+        scope = se_wait.guarded(backend, entry, guard)
+    sent = False
+    code = 'wait-scope-refused'
     try:
-        _same_world(backend, world)
+        with scope as armed:
+            code = 'owned-world-unverified-before-dispatch'
+            _same_world(backend, world)
+            if armed:
+                code = 'wait-scope-refused'
+                armed()
+            # A gateway timeout can leave a running native wait. Never replay it.
+            code = 'wait-call-failed'
+            sent = True
+            receipt = session.tool('wait', {'hours': hours}, timeout=backend.remaining(), deadline=backend.end)
+            entry.update(status='native-returned', receipt=receipt)
+            session.save()
+            code = 'invalid-wait-receipt'
+            refused = (type(receipt) is dict and receipt.get('completed') is False and
+                       type(receipt.get('reason')) is str and receipt['reason'] in _BEFORE_START_REFUSALS)
+            if not refused and (type(receipt) is not dict or receipt.get('completed') is not True
+                                or type(receipt.get('hours')) is not int or receipt['hours'] != hours):
+                raise ValueError('Native wait returned no matching completion receipt; never replay')
+            code = 'wait-scope-unverified'
     except Exception as error:
-        entry['reason'] = str(error)
-        outcome('refused', 'owned-world-unverified-before-dispatch')
+        if sent:
+            uncertain(error, code)
+        else:
+            entry['reason'] = str(error)
+            outcome('refused', code)
         raise
-
-    try:
-        # The REST wait handler can stay active after a gateway timeout. Do not retry it.
-        receipt = session.tool('wait', {'hours': hours}, timeout=backend.remaining(), deadline=backend.end)
-    except Exception as error:
-        uncertain(error, 'wait-call-failed')
-        raise
-    entry.update(status='native-returned', receipt=receipt)
-    session.save()
-    if (type(receipt) is dict and receipt.get('completed') is False and type(receipt.get('reason')) is str
-            and receipt['reason'] in _BEFORE_START_REFUSALS):
+    if refused:
         entry['reason'] = receipt['reason']
         outcome('refused', 'engine-refused')
         raise ValueError('Native game wait refused: ' + receipt['reason'])
-    if (type(receipt) is not dict or receipt.get('completed') is not True
-            or type(receipt.get('hours')) is not int or receipt['hours'] != hours):
-        outcome('uncertain', 'invalid-wait-receipt')
-        raise ValueError('Native wait returned no matching completion receipt; never replay')
     try:
         after = _sample(backend, world)
     except Exception as error:

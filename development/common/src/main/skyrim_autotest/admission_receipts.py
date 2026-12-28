@@ -16,6 +16,7 @@ STAGES = {
     'dispatch_inputs': 'The approved run inputs do not match executor intake',
     'executor_sources': 'The executor source catalogue could not be read',
     'scenario_decode': 'The scenario must be UTF-8 JSON',
+    'game_wait_inputs': 'Check the Skyrim SE runtime and the pinned AutotestSEWait.dll for the wait scenario',
     'scenario_validate': 'The scenario fields or step route are invalid',
     'boundary_plan': 'Boundary collection does not match the selected scenario',
     'restart_plan': 'A stable restart plan could not be derived',
