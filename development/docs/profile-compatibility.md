@@ -93,6 +93,22 @@ endings and `loadorder.txt`. Verify the byte differences, rerun `saved`,
 `project` and the checker, and clean up before releasing the ticket.
 See the [eight-profile verification](validation.md#2026-12-28-vr-primary-masters).
 
+### Starred plugin missing from a test profile
+
+For `active_file_missing`, compare the exact starred name and saved order
+with `Research.cmd project --path 'Data/Example.esp'` in both
+`--view physical` and `--view vfs`. Inspect `pluginBindings` in the
+`Research.cmd generators` result for the winning source. A disabled or
+unlisted mod can contain an identical file without supplying it.
+
+Older test recipes sometimes staged ESPs in Overwrite for a single run.
+Restoring Overwrite then left a saved profile with no active provider.
+Check the original scenario, file hashes, master order and required forms
+before deciding whether a plugin is still needed. If the profile needs
+the plugin between runs, a dedicated test mod can supply the verified
+files just to that profile. Keep shared Overwrite clean and retain the
+checks on the selected files. See the [QASmoke A/B verification](validation.md#2026-12-28-vr-qasmoke-ab).
+
 ### Resolving a redirected model directory
 
 Keep the checker read-only. Use the installed descriptors and a trusted
