@@ -15,6 +15,9 @@ from compatibility import archives, configuration, generation, interfaces, links
 from compatibility.assets import Assets
 
 
+RESEARCH_DIR = 'plugins/mo2aibridge/research'
+
+
 ADVICE = {
     **generation.ADVICE,
     'sound_patch_master_order': 'Compare the shared sound records against the patch master sequence. A different order can be intentional.',
@@ -61,6 +64,7 @@ ADVICE = {
     'primary_file_missing': 'Verify the game Data folder and the installed base masters for this edition.',
     'missing_primary_order': 'Check both saved lists and implicit base masters. Missing order evidence does not prove file loss.',
     'inactive_master': 'Resolve the named dependency before loading the dependent plugin.',
+    'unknown_master_state': 'Compare the saved plugins.txt and loadorder.txt to establish whether this master is active.',
     'late_master': 'Check saved order. The master must load before its dependent.',
     'order_disagreement': 'Compare starred entries with loadorder.txt and settle which profile export is current.',
     'light_formid_overflow': 'Check local FormIDs in xEdit. Use a corrected plugin matching its dependents and saves.',
@@ -198,7 +202,7 @@ def analyze(profile, index, saved, cache, documents, files, root, assets, seven,
         if required not in active:
             emit('error', 'primary_file_missing', required)
     plugins, selected, disabled, shadowed = plugins_for_profile(active, index, name, files, read, emit)
-    edges = rules.masters(active, plugins, emit)
+    edges = rules.masters(active, plugins, emit, plugin_rows=profile['plugins'])
     bsa = resources(name, saved, active, files, read, emit, documents, assets)
     model_refs = {}
     scripts, kinds = rules.content(plugins, assets, emit, vr=vr, model_refs=model_refs)
@@ -286,8 +290,8 @@ def _use_package(option, directory, name):
     root = directory.resolve()
     init = root / name / '__init__.py'
     if not init.is_file():
-        hint = 'development/src/main' if option == '--bridge' else 'development/common/src/main'
-        raise ValueError(f'{option} must point to the directory containing {name}/__init__.py (checkout: {hint})')
+        hint = f'<MO2>/{RESEARCH_DIR}' if option == '--bridge' else 'development/common/src/main'
+        raise ValueError(f'{option} must point to the directory containing {name}/__init__.py. Try {hint}.')
     sys.path.insert(0, str(root))
     # Repeated in-process calls must not silently use another checkout.
     package = import_module(name)
@@ -298,12 +302,14 @@ def _use_package(option, directory, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--instance', type=Path, required=True)
+    parser.add_argument('--instance', type=Path, required=True, help='MO2 directory containing ModOrganizer.ini')
     parser.add_argument('--bridge', type=Path, required=True,
-                        help='Directory containing mo2aibridge_research (MO2 API Bridge development/src/main)')
+                        help=f'Trusted installed Bridge Research directory <MO2>/{RESEARCH_DIR} '
+                             '(parent of mo2aibridge_research)')
     parser.add_argument('--autotest', type=Path, default=HERE.parents[1] / 'common/src/main',
-                        help='Full Autotest sources including the PEX reader (development/common/src/main)')
-    parser.add_argument('--profile', action='append')
+                        help='Optional full Autotest package parent with the PEX reader. '
+                             'Defaults to development/common/src/main in the Autotest checkout.')
+    parser.add_argument('--profile', action='append', help='Exact saved profile name, repeatable. Default is all.')
     parser.add_argument('--seven-zip', type=Path, help='Optional absolute path to a trusted 7-Zip executable')
     parser.add_argument('--package', action='append', default=[], help='Exact linked .7z filename to list, repeatable')
     parser.add_argument('--json', action='store_true', help='Full findings on stdout')
@@ -325,6 +331,13 @@ def main():
         print(json.dumps(report, ensure_ascii=False))
     else:
         print(report['game'], '· saved profile projection · live state unverified')
+        issues = report['projectionIssues']
+        if issues:
+            print('Bridge projection issues', len(issues))
+            for issue in issues[:6]:
+                print(' ', issue.get('reason', 'unreadable'), issue.get('path', ''))
+            if len(issues) > 6:
+                print('  See projectionIssues in --json for the full list.')
         for row in report['profiles']:
             print(row['profile'], row['observed']['active'], 'active,',
                   row['observed']['masters'], 'master links,', row['counts'])
