@@ -70,9 +70,11 @@ both installed editions.
 
 ### Optional saved-profile checks
 
-When asked to inspect a saved SE or VR profile offline, use the matching installation's Bridge Research add-on. With Bridge 2.6.5, resolve `<MO2>\plugins\mo2aibridge\research` from the discovered MO2 directory. Read its `README.md`. In PowerShell, replace `<MO2>` with that instance's directory and run `& "<MO2>\plugins\mo2aibridge\research\Research.cmd" saved --instance "<MO2>"`. Use `project` or `generators` with the same `--instance` and an exact `--profile` for more detail. Keep results on stdout. These reads need no game launch, API token or queue ticket.
+For a static compatibility review, use the target instance's running MO2 API Bridge and matching Research add-on. Keep Skyrim closed. Do not launch MO2 as a side effect of checking readiness. Use the authorized local Bridge port and the matching `X-Token` header. Keep the token private. Confirm `GET /session` identifies the intended `profilesPath`, `capabilities.research.available` is true and `capabilities.research.modes` includes `compatibility`. If unavailable, report what is missing. The version string alone cannot confirm support.
 
-For plugin, script and archive checks, the Autotest repository provides `development/tools/compatibility/check.py` and `development/docs/profile-compatibility.md`. Pass the installed Research directory as `--bridge` and leave `--autotest` unset. The add-on contains only part of the Autotest library. Report incomplete reads, including redirected paths, before interpreting profile findings. These tools are optional for a managed game session.
+Send `POST /research/start` with `{"mode":"compatibility"}` for all saved profiles. Add `"profile":"<exact name>"` for one. Keep the returned `id` and poll `GET /research/status?id=<id>&select=summary` until `terminal` is true. On `state=done`, inspect `summary.readComplete` and each `summary.profiles` entry. Report issues and gaps even when a job finishes. Errors and risks can remain after a complete read.
+
+Read findings with `GET /research/status?id=<id>&select=/profiles/0/findings&offset=0&limit=50`. Use the profile index from the summary. Advance by the length of `result` until `total` is reached. Read `select=/projectionIssues` and `select=/recommendations` on the same job for context. For cancellation send `POST /research/cancel` with the job's `id`. If a read fails, times out or is cancelled, report that outcome. A saved-profile check cannot prove game behavior. Keep results in memory and leave profiles and mods unchanged.
 
 ### Optional observer mods (agent setup)
 

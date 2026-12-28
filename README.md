@@ -12,7 +12,7 @@ My installed Skyrim Autotest mod folder is "<MOD_FOLDER>". Read SKSE\SkyrimAutot
 
 [Requirements and Nexus description](development/docs/nexus.md) include DevBench 1.43.0, MO2 API Bridge, matching SKSE scripts, Address Library and VR driver instructions. A single external Launch Queue is installed from either main file. Older Skyrim runtimes and GOG have separate compatibility requirements and are not covered by the SE/AE test.
 
-For an [offline compatibility check of saved SE and VR profiles](development/docs/profile-compatibility.md), use the checker in this repository with **Bridge Research 2.6.5** installed under the target MO2's `plugins\mo2aibridge\research`. This optional check needs no Bridge checkout, API token or running game.
+For [static compatibility checks of saved SE and VR profiles](development/docs/profile-compatibility.md), use the target MO2 instance’s **Bridge Research API**. Check `GET /session` for the `compatibility` mode. A running Bridge with the matching Research add-on supplies the analyzer. Skyrim stays closed. This optional check needs no source checkout.
 
 In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. In [**assist** mode](development/docs/player-dialogue.md) you play and give the paired agent a message or one spoken request. Polygon returns the reply. A separate local Speech Broker worker handles optional speech. [Skyrim Launch Queue](development/docs/launch-queue-install.md) is a separate utility with an optional viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
 
