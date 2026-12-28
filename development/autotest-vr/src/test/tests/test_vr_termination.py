@@ -182,7 +182,7 @@ class VrTerminationTests(unittest.TestCase):
         self.session.state = state = self.state(
             result='blocked', checks=[], forcedGameStop=True, driverBackend='file',
             reason='No fresh runtime', scenario={'requireSaveCustody': True},
-            saveCustody={'status': 'unchanged'}, backupCleanup={'phase': 'complete'},
+            saveCustody={'status': 'unchanged'},
             heartbeatHealth={'healthy': True, 'stopped': True}, windowsFault={'status': 'no-match'},
             launchLineage={'status': 'admitted', 'runId': 'vr-termination-fixture',
                            'certificate': {'finalNative': {'game': self.identity}, 'noRestartOrReplay': True}},
@@ -196,6 +196,8 @@ class VrTerminationTests(unittest.TestCase):
         before = dict(FIXTURE['gameProcessObservations'][0], stage='before-cleanup')
         after = dict(self.zero, exitCode=code, exitCodeHex=f'0x{code:08X}', stage='owned-processes-ended')
         self.cleanup([before, after, dict(after, stage='cleanup-finally')])
+        # Production records backup disposal after the cleanup transaction.
+        state['backupCleanup'] = {'phase': 'complete'}
         state['executionStages'][-1]['status'] = 'completed'
         state['done'] = True
         return state
