@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import game_shutdown, qualification_run, runner
+from skyrim_autotest import game_shutdown, launch_attempts, qualification_run, runner
 from skyrim_autotest.run_review import summarize
 
 
@@ -177,6 +177,61 @@ class VrTerminationTests(unittest.TestCase):
         self.assertEqual(self.session.state['scenarioResult'], 'passed')
         self.assertEqual(self.session.state['gameTermination']['kind'], 'forced_stop')
         self.assertEqual(self.session.state['reason'].count('0xC0000005'), 1)
+
+    def timed_out(self, code=125):
+        self.session.state = state = self.state(
+            result='blocked', checks=[], forcedGameStop=True, driverBackend='file',
+            reason='No fresh runtime', scenario={'requireSaveCustody': True},
+            saveCustody={'status': 'unchanged'}, backupCleanup={'phase': 'complete'},
+            heartbeatHealth={'healthy': True, 'stopped': True}, windowsFault={'status': 'no-match'},
+            launchLineage={'status': 'admitted', 'runId': 'vr-termination-fixture',
+                           'certificate': {'finalNative': {'game': self.identity}, 'noRestartOrReplay': True}},
+            devbenchStartupFailure={'boundary': 'only-prelaunch-files', 'polls': 140,
+                'counts': {'candidateReads': 280, 'predatesLaunch': 280, 'missing': 0, 'futureTimestamp': 0,
+                           'coherentFiles': 0, 'healthRequests': 0, 'boundSamples': 0}},
+            executionStages=[{'name': 'initialization', 'status': 'completed'},
+                             {'name': 'setup', 'status': 'completed'},
+                             {'name': 'launch', 'status': 'blocked', 'lastPhase': 'wait-devbench'},
+                             {'name': 'cleanup', 'status': 'running'}])
+        before = dict(FIXTURE['gameProcessObservations'][0], stage='before-cleanup')
+        after = dict(self.zero, exitCode=code, exitCodeHex=f'0x{code:08X}', stage='owned-processes-ended')
+        self.cleanup([before, after, dict(after, stage='cleanup-finally')])
+        state['executionStages'][-1]['status'] = 'completed'
+        state['done'] = True
+        return state
+
+    def test_forced_boot_timeout_is_a_failed_attempt_without_a_subject_result(self):
+        state = self.timed_out()
+        self.assertEqual(state['result'], 'failed')
+        self.assertNotIn('scenarioResult', state)
+        self.assertNotIn('scenarioReason', state)
+        self.assertEqual(state['gameTermination']['kind'], 'forced_stop')
+        self.assertEqual(state['gameTermination']['exitCode'], 125)
+        self.assertTrue(launch_attempts.retryable(state))
+        state['devbenchStartupFailure']['counts'].update(predatesLaunch=70, missing=210)
+        state['devbenchStartupFailure']['boundary'] = 'no-coherent-runtime'
+        self.assertTrue(launch_attempts.retryable(state))
+
+    def test_no_retry_on_untrusted_exit_or_after_any_subject_or_api_activity(self):
+        state = self.timed_out()
+        for change in (
+            {'driverBackend': 'hardware'}, {'port': 123}, {'devbenchStartup': {}},
+            {'scenarioResult': 'blocked'}, {'activeScenarioStep': 1}, {'checks': self.checks},
+            {'guardianRecovery': {'trigger': 'expired'}}, {'windowsFault': {'status': 'matched'}},
+            {'heartbeatHealth': {'healthy': False}}, {'backupCleanup': {'phase': 'verified'}},
+            {'saveCustody': {'status': 'changed'}}, {'collectionComplete': False}, {'restored': False},
+            {'forcedGameStop': False}, {'gameProcessObservations': []}, {'launchLineage': {}},
+            {'gameTermination': {}}, {'devbenchStartupFailure': {}},
+        ):
+            with self.subTest(key=next(iter(change))):
+                self.assertFalse(launch_attempts.retryable({**state, **change}))
+        for key, number in [('predatesLaunch', 279), ('futureTimestamp', 1), ('coherentFiles', 1),
+                            ('healthRequests', 1), ('boundSamples', 1)]:
+            changed = deepcopy(state)
+            changed['devbenchStartupFailure']['counts'][key] = number
+            self.assertFalse(launch_attempts.retryable(changed), key)
+        for code in (1, ABNORMAL):
+            self.assertFalse(launch_attempts.retryable(self.timed_out(code)))
 
     def test_opted_in_cleanup_uses_shared_grace_before_any_window_close(self):
         self.session.state['configuration']['vr_shutdown'] = 'console-qqq-grace-v1'

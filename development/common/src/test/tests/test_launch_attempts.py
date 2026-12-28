@@ -46,6 +46,27 @@ class BoardSeries(unittest.TestCase):
         self.assertEqual(len(result['launchAttempts']), 2)
         self.verify_next()
 
+    def test_one_attempt_is_final_even_if_another_boot_would_be_allowed(self):
+        once = Mock(return_value=outcome(1))
+        result = self.series(once, limit=1)
+        once.assert_called_once()
+        self.assertEqual(result['result'], 'blocked')
+        self.assertEqual(result['launchAttempts'], [once.return_value[0]])
+        self.assertTrue(result['launchNoticeClosed'])
+        self.verify_next()
+
+    def test_retry_keeps_the_failed_boot_evidence_and_never_executes_a_third_time(self):
+        first, state = outcome(1, 'failed', 'launch')
+        first.update(devbenchStartupFailure={'boundary': 'only-prelaunch-files'},
+                     gameTermination={'kind': 'forced_stop', 'exitCode': 125})
+        once = Mock(side_effect=[(first, state), outcome(2, 'passed', 'scenario', True)])
+        result = self.series(once)
+        self.assertEqual(once.call_count, 2)
+        self.assertEqual(result['result'], 'passed')
+        self.assertEqual(result['launchAttempts'][0], first)
+        self.assertNotIn('devbenchStartupFailure', result)
+        self.verify_next()
+
     def test_no_replay_after_subject_or_incomplete_cleanup(self):
         for row in [outcome(1, 'failed', 'scenario'), outcome(1, restored=False)]:
             self.assertFalse(launch_attempts.retryable(row[1]))

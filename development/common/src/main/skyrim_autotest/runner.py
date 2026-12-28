@@ -1406,8 +1406,11 @@ class Session:
                     self.save()
             if termination is not None:
                 if termination['kind'] != 'normal_close' and (not se or self.state.get('result') == 'passed'):
-                    self.state.setdefault('scenarioResult', scenario['result'])
-                    self.state.setdefault('scenarioReason', scenario['reason'])
+                    # The run loop already records the actual subject result. A failed
+                    # boot must not invent one. Preserve the pre-stage legacy fallback.
+                    if not self.state.get('executionStages'):
+                        self.state.setdefault('scenarioResult', scenario['result'])
+                        self.state.setdefault('scenarioReason', scenario['reason'])
                     self.state['result'] = 'failed'
                     if se:
                         code = termination['exitCodeHex'] or 'unavailable'
@@ -2322,6 +2325,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
                     'restored': session.state['restored'], 'reason': session.state.get('reason', '')}
         if session.state.get('devbenchStartupFailure'):
             # Keep even an earlier failed attempt visible after a successful retry.
+            terminal['gameTermination'] = session.state.get('gameTermination')
             terminal['devbenchStartupFailure'] = {
                 k: v for k, v in session.state['devbenchStartupFailure'].items()
                 if k in ('polls', 'boundary', 'counts', 'logs', 'threadWaits')}

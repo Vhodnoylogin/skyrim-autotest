@@ -407,6 +407,38 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.assertEqual(dispatch['reason'], expired)
         self.assertIsNone(launch_lineage.recovery_uncertainty(persisted))
 
+    def test_no_deferred_endpoint_or_health_from_stale_files_across_entire_deadline(self):
+        session = self.session()
+        rb.prepare(session, session.state['preflight']['rootBuilder'])
+        calls, patches = self.launch_transport(session)
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        old = [self.root / name for name in ('data-runtime.json', 'documents-runtime.json')]
+        for path in old:
+            path.write_text('{"port":17777}', encoding='utf-8')
+            os.utime(path, (1000000000, 1000000000))
+        clock = [10.]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        with (mock.patch('skyrim_autotest.editions.runtime_candidates', return_value=old),
+              mock.patch.object(runner.time, 'monotonic', side_effect=lambda: clock[0]),
+              mock.patch.object(runner.time, 'sleep', side_effect=advance),
+              self.assertRaisesRegex(runner.Blocked, 'only-prelaunch-files')):
+            session.launch()
+        self.assertEqual(sum(route == 'run' for _, route, _ in calls), 1)
+        self.assertNotIn('api/health', [route for _, route, _ in calls])
+        self.assertFalse(session.state.get('port'))
+        session.wait_task_queue.assert_not_called()
+        persisted = json.loads((session.dir / 'state.json').read_text(encoding='utf-8'))
+        failure = persisted['devbenchStartupFailure']
+        self.assertEqual(failure['polls'], 150)
+        self.assertEqual(failure['counts']['predatesLaunch'], 300)
+        self.assertEqual(failure['counts']['healthRequests'], 0)
+        self.assertNotIn('devbenchStartup', persisted)
+
     def test_launch_uses_session_identity_and_expected_guards_with_handle_backed_exited_loader(self):
         session = self.session()
         rb.prepare(session, session.state['preflight']['rootBuilder'])

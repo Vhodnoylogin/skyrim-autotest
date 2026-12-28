@@ -131,6 +131,20 @@ attempt, and only after complete cleanup and restoration. Each attempt starts
 from the original scenario and creates its own run directory. A failed assertion,
 manual interruption or incomplete cleanup ends the series immediately.
 
+An exit during startup belongs to that attempt. It cannot create a subject
+verdict. A forced stop of virtual Skyrim VR permits another boot within the
+requested limit only after the pre-connection deadline. Every candidate must
+have been absent at lookup or older than the launch. The executor requires
+the certified child to have been running before cleanup, a verified end
+with its own forced-stop code 125, no matching Windows fault, complete
+collection, a healthy heartbeat, unchanged original saves and verified
+restoration including removal of rollback copies. No controller, log marker
+or sampled wait grants permission to retry. A crash, an unknown exit or
+evidence of an API connection rules out this path. The previous failed
+attempt and its termination remain in `launchAttempts` even if the next
+process later passes. Use `--launch-attempts 1` when measuring first-start
+reliability.
+
 ### Waiting for DevBench
 
 When the Bridge has certified the exact Skyrim process but the 150-second

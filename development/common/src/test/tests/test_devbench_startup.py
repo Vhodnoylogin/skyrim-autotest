@@ -81,6 +81,16 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(failure['counts']['boundSamples'], 6)
         self.assertFalse(failure['lastErrors'])
 
+    def test_missing_at_lookup_differs_from_a_file_disappearing_during_validation(self):
+        admission = self.admission([self.root / 'absent.json', self.path])
+        with patch.object(Path, 'open', side_effect=FileNotFoundError('file disappeared')):
+            self.assertIsNone(admission.poll())
+        counts = admission.failure()['counts']
+        self.assertEqual(counts['candidateReads'], 2)
+        self.assertEqual(counts['missing'], 1)
+        self.assertEqual(counts['coherentFiles'], 0)
+        self.request.assert_not_called()
+
     def test_vr_prelaunch_files_never_contact_old_endpoint(self):
         other = self.write('old.json', {'port': 8922})
         for path in (self.path, other):

@@ -48,6 +48,10 @@ def _regular(info):
     return stat.S_ISREG(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400
 
 
+class _Missing(FileNotFoundError):
+    """No file at the first lookup, distinct from a race during verification."""
+
+
 class _OutsideLaunch(ValueError):
     def __init__(self, earlier):
         self.earlier = earlier
@@ -56,7 +60,10 @@ class _OutsideLaunch(ValueError):
 
 
 def _runtime(path, launched, now):
-    selected = path.lstat()
+    try:
+        selected = path.lstat()
+    except FileNotFoundError as error:
+        raise _Missing(*error.args) from error
     if not _regular(selected):
         raise ValueError('Runtime discovery is not an unlinked regular file')
     with path.open('rb', buffering=0) as stream:
@@ -163,7 +170,7 @@ class Admission:
                 raise ValueError('Too many DevBench discovery candidates')
         self._previous, self._regressed = {}, set()
         self.last_errors, self.polls = [], 0
-        self._counts = dict(candidateReads=0, predatesLaunch=0, futureTimestamp=0,
+        self._counts = dict(candidateReads=0, missing=0, predatesLaunch=0, futureTimestamp=0,
                             coherentFiles=0, healthRequests=0, boundSamples=0,
                             stationaryPairs=0, frameRegressions=0)
 
@@ -215,6 +222,9 @@ class Admission:
                 self._counts['candidateReads'] += 1
                 try:
                     discovery = _runtime(path, self.launch['at'], time.time())
+                except _Missing:
+                    self._counts['missing'] += 1
+                    raise
                 except _OutsideLaunch as error:
                     self._counts['predatesLaunch' if error.earlier else 'futureTimestamp'] += 1
                     raise

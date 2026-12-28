@@ -105,6 +105,7 @@ def describe(failure):
     counts = failure.get('counts', {})
     if counts:
         lines.append(f"Runtime candidates read {counts['candidateReads']}, "
+                     f"missing at lookup {counts.get('missing', 0)}, "
                      f"older than launch {counts['predatesLaunch']}, "
                      f"health requests {counts['healthRequests']}, "
                      f"bound samples {counts['boundSamples']}.")
