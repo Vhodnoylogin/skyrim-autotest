@@ -1,6 +1,6 @@
 # Skyrim Autotest 0.6.3 | Agent setup
 
-Give your coding agent a regression to test, an MO2 test profile and the expected result. It can run a scenario you supply or prepare one from your instructions. Skyrim Autotest lets the agent start the game, operate the controls, read live state and collect evidence for each step. Your agent decides how to interpret the evidence.
+Skyrim Autotest gives a coding agent a local API for launching Skyrim through a test profile, operating controls, reading the world and collecting evidence. Start by connecting the agent to the installed tools. Later, describe the behavior you want to check in your own words or provide a scenario.
 
 ## Install once
 
@@ -30,7 +30,16 @@ Register a local MCP stdio server in your coding agent. Replace the interpreter,
 
 The host starts one local process and exchanges JSON over standard input and output. No network listener or batch file is used for this API. The agent does not choose shell commands, the interpreter, MO2 paths or the profile through tool arguments. Give access only to a trusted agent. A scenario can control the game and the runner can change the test environment temporarily.
 
-* Call `autotest_guide` with `{}`. Confirm the edition, enabled test profile and prerequisites. Inspect `installation.launchQueue`. Discovering Dashboard only checks its installation files.
+### First connection
+
+Ask the agent to learn the installed interface and prepare a workspace. It can do this before you have a mod or test in mind.
+
+1. Read this guide and `dependencies.json`. Use MCP `tools/list` to discover the tools and their input schemas. Call `autotest_guide` with `{}` and inspect `installation`, `platform` and `agent`. Confirm the edition, test profile, available actions and world queries. `installation.launchQueue` reports local detection only.
+2. Reuse the private `--work` folder for this project and edition. Create missing directories for `tmp`, `logs`, `dumps` and `screenshots`. For results, use `runs` under the configured runtime, which defaults to the `runtime` subdirectory of the work folder. Keep existing files. Creating folders alone does not redirect game logs or enable capture.
+3. Report what is connected, where results go and what remains unverified. Wait for the developer’s next message. Setup needs no scenario, code changes, reservation or game launch.
+
+### When you request a test
+
 * Read a sample with `autotest_example`, for example `{"name":"se-world-smoke.json"}` for SE. Choose a scenario compatible with the actual profile and define assertions for your mod.
 * Call `autotest_check` with `{"scenario": <scenario object>}`. The call prepares settings and validates the scenario, returning a `checkId` and input hashes. It does not start the game or ask for a turn. To restrict the agent to a file you prepared, add `--scenario` and its absolute path to the server arguments and call `autotest_check` with `{}`.
 * For an authorized run call `autotest_start` with `{"checkId":"<returned ID>"}`. Keep this connection and poll `autotest_status` with the same ID until `terminal` is true. Repeating start for that ID returns the current status. A new successful check supersedes an unstarted one. A check is tied to this process.
@@ -105,7 +114,9 @@ Install the matching SKSE **Scripts** folder as well as the loader. Keep the com
 
 Start with a dedicated test profile and backups. The executor copies the profile and stages its DevBench configuration separately. Use different Bridge ports for SE and VR. This setup was tested with MO2 2.5.2 and Bridge 2.3.8. See `dependencies.json` for the build identities. An installed Bridge must expose the required guarded launch and VFS routes.
 
-For virtual VR controllers, after connecting run `python -I -B -X utf8 .\run.py --config $cfg build-driver` once with network access, Visual Studio C++ desktop tools and the Windows SDK. The builder obtains pinned inputs and writes to the external runtime. The first ordinary virtual run also fetches a pinned driver resource archive if absent. For an installed headset, pass `--hardware-driver NAME` when connecting with the actual installed driver. This route does not emulate controllers. Advanced scenarios may require HIGGS, VRIK or a matching save fixture.
+The VR ZIP contains a build script and checksums for the virtual headset and controller driver. It does **not** contain a compiled driver DLL. For virtual input, install Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Follow the connection steps below, then run `python -I -B -X utf8 .\run.py --config $cfg build-driver` with network access once per runtime. The builder checks its inputs and writes `dependencies/driver-build/driver_null.dll` under that runtime. Reuse it for subsequent runs. If `config-check` reports a stale driver, rebuild it. The first virtual run also fetches a pinned driver resource archive if absent.
+
+For an installed headset, pass `--hardware-driver NAME` when connecting with the actual installed driver. This route does not emulate controllers. It requires no local driver build. The supplied SKSE plugins are already compiled. Advanced scenarios may require HIGGS, VRIK or a matching save fixture.
 
 For basic VR checks leave HIGGS and PLANCK disabled. HIGGS 1.10.10 and PLANCK 0.8.3 produced shutdown access violations in test sessions. Keep a failing exit as a failure even if gameplay succeeded. This distribution does not replace third-party DLLs.
 
@@ -120,11 +131,13 @@ On restart both Steam commands receive the Windows user’s TEMP and TMP directo
 Use PowerShell in the installed `SKSE\SkyrimAutotest` folder when preparing a driver or diagnosing a setup outside MCP. Use the same runtime as the API.
 
 ```powershell
-$table = python -I -B -X utf8 .\run.py guide --json | ConvertFrom-Json
+$profile = 'My mod tests'  # Same profile as the MCP server
+$runtime = 'D:\Tests\MyMod\runtime'  # Same runtime as the MCP server
+$table = python -I -B -X utf8 .\run.py guide --json --profile $profile | ConvertFrom-Json
 if ($LASTEXITCODE -or $table.installation.status -ne 'discovered') { throw $table.installation.reason }
-$profile = $table.installation.profile
-$dir = Join-Path $table.installation.runtime ('settings\' + [guid]::NewGuid().ToString('N'))
-$setup = python -I -B -X utf8 .\run.py connect --profile $profile --directory $dir | ConvertFrom-Json
+if ($profile -ne $table.installation.profile) { throw 'Unexpected test profile' }
+$dir = Join-Path $runtime ('settings\' + [guid]::NewGuid().ToString('N'))
+$setup = python -I -B -X utf8 .\run.py connect --profile $profile --directory $dir --runtime $runtime | ConvertFrom-Json
 if ($LASTEXITCODE -or !$setup.configuration -or $table.edition -ne $setup.edition -or $profile -ne $setup.profile) { throw 'Connection failed' }
 $cfg = $setup.configuration
 $cfg
