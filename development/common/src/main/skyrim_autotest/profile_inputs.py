@@ -1,13 +1,11 @@
 """MO2 source-profile checks and verified order-document copies."""
 
-from hashlib import sha256
 from pathlib import Path, PureWindowsPath
-import os
 import shutil
-import stat
 
-from .session_guard import Blocked
 from .editions import validate_mo2_loader
+from .mo2_profile import FILES, order_documents, pinned_order_documents
+from .session_guard import Blocked
 
 
 def source_profile(configuration, profile):
@@ -118,55 +116,8 @@ def root_builder_files(configuration, source, edition, *, require_idle=True):
     return root_contract, passive_contract, original, data
 
 
-def order_documents(source, *, require_all=False):
-    """Read raw MO2 order bytes within the confirmed physical profile."""
-    from .copied_profile import FILES
-    from .devbench_startup import _metadata
-
-    limit = 4 * 1024 * 1024
-    result = {}
-
-    for name in FILES:
-        path = source / name
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            if name == 'modlist.txt' or require_all:
-                raise ValueError('Source profile is missing ' + name) from None
-            continue
-        if (not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
-                or info.st_size > limit):
-            raise ValueError('MO2 order document is not a bounded regular file: ' + name)
-        with path.open('rb') as stream:
-            raw = stream.read(limit + 1)
-            if (len(raw) != info.st_size or _metadata(os.fstat(stream.fileno())) != _metadata(info)
-                    or _metadata(path.lstat()) != _metadata(info)):
-                raise ValueError('MO2 order document changed while reading: ' + name)
-        result[name] = raw
-    return result
-
-
-def pinned_order_documents(profile, expected):
-    """Return exactly the verified order bytes, including absence of optional order files."""
-    info = profile.lstat()
-    if (not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
-            or profile.resolve() != profile.parent.resolve() / profile.name):
-        raise ValueError('MO2 profile directory is linked or redirected')
-    if type(expected) is not dict or 'modlist.txt' not in expected:
-        raise ValueError('Preflight source profile order pins are missing')
-    documents = order_documents(profile)
-    observed = {name: sha256(raw).hexdigest() for name, raw in documents.items()}
-    changed = (expected.keys() ^ observed.keys()) | {
-        name for name in expected.keys() & observed.keys() if expected[name] != observed[name]}
-    if changed:
-        raise ValueError('MO2 profile order differs from preflight: ' + ', '.join(sorted(changed)))
-    return documents
-
-
 def copy_profile_files(source, target, *, order_snapshot=None):
     """Copy top-level settings, using captured bytes when order documents are pinned."""
-    from .copied_profile import FILES
-
     pinned_names = set(FILES) if order_snapshot is not None else set()
     for path in source.iterdir():
         if path.name.casefold() not in pinned_names and path.is_file():

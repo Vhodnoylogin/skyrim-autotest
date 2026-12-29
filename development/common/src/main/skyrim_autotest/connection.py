@@ -8,6 +8,7 @@ import tempfile
 
 from . import component_selection, config, editions, installation, profile_inputs
 from .command_bus import external_path, initialize
+from .mo2_profile import _qt
 from .session_guard import Blocked
 from .setup import PROVIDER_DESTINATION, prepared_configuration
 from .storage import json_bytes, read_json, sha
@@ -51,12 +52,6 @@ def describe(edition, folder, mo2=None, profile=None):
     except (OSError, ValueError, KeyError, StopIteration, TypeError, Blocked, configparser.Error) as error:
         report['reason'] = str(error) or 'Incomplete installation metadata'
     return report
-
-
-def _qt(text):
-    if text.startswith('@ByteArray(') and text.endswith(')'):
-        text = text[11:-1]
-    return text.replace('\\\\', '\\')
 
 
 def _documents():

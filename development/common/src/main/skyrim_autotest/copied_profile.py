@@ -5,25 +5,10 @@ from collections.abc import Mapping
 import copy
 import hashlib
 from pathlib import Path
-import re
 
+from .mo2_profile import FILES, _IMPLICIT_SE_MASTERS, _name, _rows
 from .profile_cache import regular_tree
 from .storage import atomic_write
-
-FILES = ('modlist.txt', 'plugins.txt', 'loadorder.txt')
-_IMPLICIT_SE_MASTERS = frozenset({
-    'skyrim.esm', 'update.esm', 'dawnguard.esm', 'hearthfires.esm', 'dragonborn.esm',
-})
-
-
-def _name(value, *, plugin=False):
-    if (not isinstance(value, str) or not 1 <= len(value) <= 256 or value != value.strip()
-            or value in ('.', '..') or value[0] in '+-*#;'
-            or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in value)
-            or value.casefold().endswith('_separator')
-            or plugin and re.search(r'\.(esm|esp|esl)$', value, re.I) is None):
-        raise ValueError('Copied-profile policy requires exact names without paths, separators or control characters')
-    return value
 
 
 def validate(value):
@@ -61,42 +46,6 @@ def _plain(path, *, directory=False):
 
 def _hash(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def _rows(data, *, mods):
-    text = data.decode('utf-8-sig')
-    rows = []
-    seen = set()
-    for line in text.splitlines(keepends=True):
-        body = line.rstrip('\r\n')
-        if not body.strip() or body.lstrip().startswith(('#', ';')):
-            rows.append((line, None, None))
-            continue
-        if mods:
-            if body[:1] not in ('+', '-', '*'):
-                raise ValueError('Malformed copied/source modlist row')
-            marker, name = body[0], body[1:]
-            if marker == '*':
-                # MO2's unmanaged game content is informational and cannot be
-                # disabled through managed +/- mod rows. Keep it explicit.
-                prefixes = ('DLC: ', 'Creation Club: ', 'Unmanaged: ')
-                prefix = next((p for p in prefixes if name.startswith(p)), None)
-                if prefix is None:
-                    raise ValueError('Unknown unmanaged MO2 modlist row')
-                _name(name[len(prefix):])
-            elif name.casefold().endswith('_separator'):
-                if not name or name != name.strip() or any(ord(c) < 32 or c in '/\\:' for c in name):
-                    raise ValueError('Malformed mod separator')
-            else:
-                _name(name)
-        else:
-            marker, name = ('*', body[1:]) if body.startswith('*') else ('', body)
-            _name(name, plugin=True)
-        if name.casefold() in seen:
-            raise ValueError('Duplicate copied/source profile row ignoring case')
-        seen.add(name.casefold())
-        rows.append((line, marker, name))
-    return rows
 
 
 def _encode(rows, original, desired, *, mods):

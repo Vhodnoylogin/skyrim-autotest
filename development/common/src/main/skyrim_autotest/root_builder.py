@@ -14,7 +14,7 @@ import re
 import stat
 import time
 
-from .copied_profile import _rows
+from .mo2_profile import RootBuilderError, _canonical, _fail, _installed_mod_dirs, _rows, _safe
 
 
 SUPPORTED_PLUGIN_SHA256 = 'b1c2ae18837b625016a125d7e8897d6f7b73016bef6d64ddd398c7643b898e9f'
@@ -24,34 +24,8 @@ _BUNDLE = {'sksevr_loader.exe', 'sksevr_1_4_15.dll', 'sksevr_steam_loader.dll'}
 _DISABLED = {'OpenComposite Unleashed for Skyrim VR', 'OpenComposite Unleashed for Skyrim VR - No Grip Ready Weapon'}
 
 
-class RootBuilderError(ValueError):
-    pass
-
-
 class RootBuilderUncertainty(RootBuilderError):
     """A shared immutable file changed; its aliases cannot be repaired safely."""
-
-
-def _fail(message):
-    raise RootBuilderError(message)
-
-
-def _canonical(path):
-    return os.path.normcase(os.path.abspath(os.path.normpath(str(path))))
-
-
-def _safe(path):
-    path = Path(path)
-    if not path.is_absolute():
-        _fail('Root Builder paths must be explicit and absolute')
-    for part in (path, *path.parents):
-        if part.exists() or part.is_symlink():
-            info = part.lstat()
-            if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
-                _fail('Root Builder scope contains a link/reparse point: ' + str(part))
-    if _canonical(path.resolve()) != _canonical(path):
-        _fail('Root Builder path resolves outside its explicit identity')
-    return path
 
 
 def _relative(value):
@@ -93,30 +67,6 @@ def _hash(path, *, readonly_hardlink=False):
     if stamp(before) != stamp(after) or stamp(before) != stamp(path.stat()):
         _fail('Root Builder input changed while hashing')
     return {'sha256': digest.hexdigest(), 'size': before.st_size}
-
-
-def _installed_mod_dirs(root):
-    """Identify ordinary direct mod directories without reading their contents."""
-    anchor = _safe(root)
-    before = anchor.stat()
-    if not stat.S_ISDIR(before.st_mode) or not before.st_ino:
-        _fail('Copied profile requires an ordinary physical mods directory')
-    dirs, folded = {}, set()
-    for index, path in enumerate(anchor.iterdir()):
-        if index >= 20000:
-            _fail('Installed mod inventory exceeds its bound')
-        info = path.lstat()
-        if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
-            continue
-        key = path.name.casefold()
-        if key in folded or not info.st_ino:
-            _fail('Ambiguous installed mod directory')
-        folded.add(key)
-        dirs[path.name] = [info.st_dev, info.st_ino]
-    after = _safe(anchor).stat()
-    if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
-        _fail('Installed mods directory changed during inspection')
-    return {'path': str(anchor), 'identity': [before.st_dev, before.st_ino], 'directories': dirs}
 
 
 def _registered_disabled_mods(before, after, installed, *, official=()):
