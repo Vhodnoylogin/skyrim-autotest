@@ -198,7 +198,7 @@ class Agent:
         failures = [str(c.get('name', ''))[:200] for c in checks if c.get('result') != 'passed']
         return dict(runId=run.name, scenario=verified.get('scenarioResult'), checks=len(checks),
                     counts=dict(counts), firstUnsuccessful=failures[:10],
-                    gameExit=(verified.get('gameTermination') or {}).get('status'),
+                    gameExit=verified.get('outcomes', {}).get('game', {}).get('status'),
                     originalSaves=(verified.get('saveCustody') or {}).get('status'),
                     collectionComplete=verified.get('collectionComplete'),
                     restoreErrors=len(verified['restoreErrors']) if type(verified.get('restoreErrors')) is list else None)
