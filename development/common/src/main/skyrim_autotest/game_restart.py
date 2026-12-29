@@ -21,7 +21,7 @@ def expected_restart(state, now):
 def settle_owned_loaders(backend):
     """Wait for the old launch chain, closing only already owned SKSE identities."""
     from . import native
-    from .dashboard import GAME_NAMES
+    from .process_names import GAME_NAMES
     b, s = backend, backend.s
     from .editions import target
     loader = target(s.state.get('configuration', {}))['loader'].lower()
@@ -69,7 +69,7 @@ def settle_owned_loaders(backend):
 def start(backend,before_launch=None):
     from . import bridge_vfs, devbench_startup, launch_lineage, launch_receipts, launch_vfs, native
     from .editions import target
-    from .dashboard import GAME_NAMES
+    from .process_names import GAME_NAMES
     from .transport import request
     b,s,state=backend,backend.s,backend.s.state
     from .restart_budget import next_slot, update

@@ -51,6 +51,7 @@ REASONS = {
     'missing_steamvr_custody': 'VR requires vr_process_custody. Run prepare-vr and add its output to the VR configuration',
     'steamvr': 'The configured SteamVR runtime or input profile could not be verified',
     'steam_client': 'Opt-in Steam restoration requires one unchanged configured Steam client',
+    'steam_client_temp': 'Steam requires persistent TEMP and TMP directories outside the runtime, game and MO2',
     'steam_active_apps': 'Steam still reports running applications after waiting for the previous game to exit',
     'steam_inventory': 'Steam client identity, helper ancestry or running-app data could not be verified',
     'runner_alive': 'A prior runner is still alive and keeps ownership',
@@ -71,11 +72,11 @@ BRIDGE_ROUTES = {'procs', 'ping', 'session', 'profiles/capabilities'}
 
 def failure(stage, error):
     from . import native
-    from .dashboard import LaunchQueued
+    from .queue_client import queued
     from .run_inputs import InputMismatch
 
     result = {'code': stage, 'reason': STAGES[stage], 'exceptionType': type(error).__name__}
-    if isinstance(error, LaunchQueued):
+    if queued(error):
         result.update(code='launch_queued', reason=str(error), position=error.position)
     elif isinstance(error, InputMismatch):
         result.update(inputField=error.field, expectedSha256=error.expected, observedSha256=error.observed)

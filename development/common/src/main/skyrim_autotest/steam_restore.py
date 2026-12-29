@@ -4,6 +4,7 @@ Steam can retain a loaded driver after the owned VR processes have stopped.
 Only its exact preflight client may receive one ordinary shutdown request.
 """
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -95,8 +96,12 @@ def preflight(configuration):
             raise
         except (RuntimeError, OSError) as error:
             raise Blocked('Steam idle inventory could not be verified', admission_code='steam_inventory') from error
+        try:
+            temp = client_temp(configuration)
+        except (ValueError, RuntimeError, OSError) as error:
+            raise Blocked('Steam temporary directories could not be verified', admission_code='steam_client_temp') from error
         return {'identity': identity, 'executableSha256': digest(exe), 'idleInventory': inventory,
-                'idleRechecks': attempt,
+                'idleRechecks': attempt, 'clientTemp': temp,
                 'authority': 'Explicit allow_steam_client_restart configuration; graceful driver restoration only'}
 
 
@@ -207,10 +212,71 @@ def _idle_snapshot(ident, previous_rows):
     return inventory, {}
 
 
-def launch(command):
+def _windows_user_temp():
+    """Expand the two variables against the Windows profile, not the runner environment."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    open_token = c.WinDLL('advapi32', use_last_error=True).OpenProcessToken
+    open_token.argtypes = (w.HANDLE, w.DWORD, c.POINTER(w.HANDLE))
+    open_token.restype = w.BOOL
+    expand = c.WinDLL('userenv', use_last_error=True).ExpandEnvironmentStringsForUserW
+    expand.argtypes = (w.HANDLE, w.LPCWSTR, w.LPWSTR, w.DWORD)
+    expand.restype = w.BOOL
+    kernel.GetCurrentProcess.restype = w.HANDLE
+    kernel.CloseHandle.argtypes = (w.HANDLE,)
+    token = w.HANDLE()
+    # TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, required by the userenv API.
+    if not open_token(kernel.GetCurrentProcess(), 0x0008 | 0x0002 | 0x0004, c.byref(token)):
+        raise c.WinError(c.get_last_error())
+    try:
+        values = {}
+        buf = c.create_unicode_buffer(32768)
+        for key in ('TEMP', 'TMP'):
+            if not expand(token, '%' + key + '%', buf, len(buf)):
+                raise c.WinError(c.get_last_error())
+            values[key] = buf.value
+        return values
+    finally:
+        kernel.CloseHandle(token)
+
+
+def client_temp(configuration):
+    """Keep only two directory paths as evidence. Never persist the environment."""
+    fixed = configuration.get('steam_client_temp')
+    values = _windows_user_temp() if fixed is None else {'TEMP': fixed, 'TMP': fixed}
+    excluded = [Path(configuration[key]).resolve() for key in
+                ('runtime', 'game', 'mods', 'profiles', 'overwrite', 'mo2') if configuration.get(key)]
+    paths = {}
+    for key in ('TEMP', 'TMP'):
+        path = Path(values[key])
+        if not path.is_absolute():
+            raise ValueError('Steam needs absolute temporary paths')
+        path = path.resolve(strict=True)
+        if not path.is_dir() or any(path.is_relative_to(folder) for folder in excluded):
+            raise ValueError('Steam needs a persistent directory outside the runtime, game and MO2')
+        paths[key] = str(path)
+    return paths
+
+
+def _checked_temp(session):
+    # Also supports older interrupted sessions, which did not record the user paths.
+    grant = session.state['preflight']['steamClientRestart']
+    paths = client_temp(session.state.get('configuration', {}))
+    if grant.get('clientTemp', paths) != paths:
+        raise RuntimeError('Steam temporary directory changed since preflight')
+    return paths
+
+
+def launch(command, *, temp):
     # A preexisting client never enters owned[] and is never force-terminated.
-    return subprocess.Popen(command, cwd=str(Path(command[0]).parent),
-                            creationflags=subprocess.CREATE_NO_WINDOW,
+    # Both the short shutdown client and the reopened client may start helpers.
+    # Never change os.environ in the runner or its guardian.
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ('TEMP', 'TMP', 'TMPDIR', 'TEMPDIR')}
+    env.update(TEMP=temp['TEMP'], TMP=temp['TMP'])
+    return subprocess.Popen(command, cwd=str(Path(command[0]).parent), env=env,
+                            creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -286,16 +352,17 @@ def prepare(session):
     session.log('steam-driver-module-observation', **module)
     if not module['observed']:
         return # No observed owned-driver module: do not gratuitously restart Steam.
+    temp = _checked_temp(session)
     inventory = idle_inventory(ident)
     if clients(ident['path']) != [ident] or not native.alive(ident) or digest(target) != staged:
         raise RuntimeError('Steam identity changed before graceful shutdown')
     lifecycle = {'before': ident, 'target': str(target), 'driverSha256': digest(target),
                  'inventory': inventory, 'moduleObservation': module, 'shutdownRequested': True, 'shutdownObserved': False,
-                 'shutdownCommand': [ident['path'], '-shutdown'], 'forced': False}
+                 'shutdownCommand': [ident['path'], '-shutdown'], 'forced': False, 'clientTemp': temp}
     session.state['steamClientRestore'] = lifecycle
     session.save() # Record intent before mutation; interruption cannot replay it.
     session.log('steam-driver-graceful-shutdown-requested', **lifecycle)
-    launch(lifecycle['shutdownCommand'])
+    launch(lifecycle['shutdownCommand'], temp=temp)
     end = time.monotonic() + 45
     observed = False
     while time.monotonic() < end:
@@ -350,10 +417,14 @@ def reopen(session):
     if not lifecycle.get('reopenRequested'):
         if found:
             raise RuntimeError('Foreign Steam client appeared before reopening')
+        temp = _checked_temp(session)
+        if lifecycle.get('clientTemp', temp) != temp:
+            raise RuntimeError('Steam temporary directory changed during restoration')
         lifecycle['reopenRequested'] = True
+        lifecycle['clientTemp'] = temp
         session.save()
         session.log('steam-driver-client-reopen-requested', executable=before['path'])
-        launch([before['path'], '-silent'])
+        launch([before['path'], '-silent'], temp=temp)
     end = time.monotonic() + 25
     while not found and time.monotonic() < end:
         time.sleep(.25)

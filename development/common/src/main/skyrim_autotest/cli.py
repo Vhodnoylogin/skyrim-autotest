@@ -8,7 +8,7 @@ from . import __version__
 from . import component_selection
 from .config import P, ConfigurationError, load, template
 
-PUBLIC_COMMANDS = ("connect", "act", "polygon", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
+PUBLIC_COMMANDS = ("api", "connect", "act", "polygon", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
                    "status", "recover", "build-driver", "queue", "channel", "dashboard", "asr-bridge",
                    "owner-speech", "owner-text", "attach-interactive", "finish-interactive")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
@@ -40,6 +40,7 @@ _VR_COMMANDS = {'prepare-vr', 'build-driver'}
 def _commands(components, edition):
     return [name for name in PUBLIC_COMMANDS
             if ('semi-test' in components or name not in _SEMI_TEST_COMMANDS)
+            and (name != 'dashboard' or Path(__file__).with_name('dashboard.py').is_file())
             and (edition == 'vr' or name not in _VR_COMMANDS)]
 
 
@@ -109,6 +110,8 @@ def main(argv=None):
     if args.command == 'dashboard':
         if args.config is not None:
             parser.error('Dashboard uses --db')
+        if not Path(__file__).with_name('dashboard.py').is_file():
+            parser.error('Use the separate Launch Queue download for the viewer and external reservations')
         from .dashboard import main as dashboard_main
         return dashboard_main([*rest, "--help"] if args.help else rest)
     if args.command == 'review-shutdown':
@@ -117,6 +120,10 @@ def main(argv=None):
         from .subject_shutdown import main as review_shutdown
         return review_shutdown([*rest, "--help"] if args.help else rest)
     if args.help:
+        if args.command == 'api':
+            from .agent_api import parser as api_parser
+            api_parser().print_help()
+            return 0
         if args.command in ("run", "preflight"):
             from .runner import main as runner_main
             return runner_main([args.command, "--help"])
@@ -139,6 +146,9 @@ def main(argv=None):
     if args.command is None:
         parser.error("a command is required")
     try:
+        if args.command == 'api':
+            from .agent_api import main as serve_api
+            return serve_api(rest, args.config)
         if args.command == 'connect':
             from .connection import main as connect
             return connect(rest, args.config)
@@ -268,16 +278,18 @@ def main(argv=None):
                 raise ConfigurationError('config-check --qualification requires --scenario PATH')
             result = {"schemaVersion": 1, "configurationValid": True,
                       "runtime": str(P.runtime), "windows": os.name == "nt"}
+            from . import queue_client
+            result['launchQueue'] = queue_client.describe(value.get('mo2'))
             from .editions import input_route
             if input_route(value)[0] == 'file':
                 result['vrFileDriver'] = runner.file_driver_status(P.runtime)
             from .launch_vfs import configured_plan
             from .bridge_vfs import LEGACY_MAX_PATHS
             if options.scenario:
-                from . import game_wait
+                from . import provider_plan
                 scenario_bytes = options.scenario.read_bytes()
                 scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
-                value = game_wait.prepare(value, scenario)
+                value = provider_plan.prepare(value, scenario)
             vfs_plan = configured_plan(value)
             if vfs_plan:
                 result['vfsPlan'] = {'state': 'planned', 'files': vfs_plan}
@@ -299,8 +311,7 @@ def main(argv=None):
                 if se_fixture_budget is not None:
                     result['seFixtureBudget'] = se_fixture_budget
                 extensions, _ = prepare_extensions(value, scenario)
-                from .provider_plan import validate as validate_provider_plan
-                validate_provider_plan(value, scenario, extensions)
+                provider_plan.validate(value, scenario, extensions)
                 from . import executor_sources, run_inputs
                 package = Path(runner.__file__).parent
                 sources = executor_sources.catalogue(executor_sources.read(package))
@@ -329,6 +340,13 @@ def main(argv=None):
                 raise ConfigurationError('Skyrim SE does not use the VR driver')
             if rest:
                 raise ConfigurationError("Unexpected arguments to build-driver")
+            from . import vr_driver
+            if vr_driver.bundled():
+                status = runner.file_driver_status(P.runtime)
+                if not status['ready']:
+                    raise ConfigurationError(status['reason'])
+                print(json.dumps(dict(status, buildPerformed=False)))
+                return 0
             from .build_driver import main as build
             build()
             return 0

@@ -66,7 +66,7 @@ establish the exact order of the hit relative to processing the input edge.
 Use [the full VR scenario](../common/src/main/skyrim_autotest/examples/vr-full-cycle.scenario.json)
 with the [room-first startup and process custody configuration](vr-startup.md),
 the [file adapter](driver-protocol.md), Skyrim VR 1.4.15, a Realm of Lorkhan
-profile, a pinned World Observer with native player and crosshair observations,
+profile, the core's verified native player and crosshair observations,
 and the approved VRIK and HIGGS files needed by the virtual controller fixture. Configure
 `vr_shutdown: "console-qqq-grace-v1"` and [read-only save mapping](vr-save-mapping.md).
 The common executor selects New Game, confirms playable Realm of Lorkhan, and
@@ -97,7 +97,7 @@ Pickup acceptance links the last pre-press selection, one driver pulse,
 the observed neutral release and the final paired inventory and reference reads.
 An intervening command that can account for the effect independently invalidates
 the pickup evidence. Ordinary readback polling is supported.
-The full probe also admits the pinned World Observer reference and node
+The full probe also admits the core's pinned reference and node
 schema before scenario actions. It logs one main-thread sample of the
 player, first-person right hand, and exact loaded object before grip, during
 the verified hold, and after release. The archive matches the three raw

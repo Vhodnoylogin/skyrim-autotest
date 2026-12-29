@@ -14,6 +14,8 @@ from skyrim_autotest import dashboard, launch_attempts, runner
 
 class QueueWaitTests(unittest.TestCase):
     def setUp(self):
+        # Use the test's private Dashboard even if the host has another installation.
+        self.enterContext(patch('skyrim_autotest.queue_client.current', return_value=dashboard))
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.db = Path(tmp.name) / 'private.db'

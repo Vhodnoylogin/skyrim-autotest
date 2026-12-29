@@ -1,24 +1,35 @@
-# AI-agent instructions: Skyrim Autotest
+# Skyrim Autotest for coding agents
 
-For a Nexus installation start with START-HERE.md next to Autotest.cmd.
-Use script for fixed steps, agent for autonomous actions or assist for player dialogue.
-Use one Skyrim Launch Queue installation per Windows user. See
-%LOCALAPPDATA%\Skyrim Launch Queue\START-HERE.md for the external protocol.
-Run the edition-specific Autotest.cmd from its mod folder. Compare the absolute
-database from the external Dashboard.cmd list --json with Autotest.cmd dashboard
-list --json from each installation. Require the same Windows account and queue.
-Never set --db per chat, profile or edition. The optional watch viewer can stay closed.
-Use run --requester NAME for an automatic turn. Managed runs wait 1800 seconds
-by default. When run --help lists --queue-timeout, a longer wait can be set
-before posting, e.g. --queue-timeout 5400. If code is queue_wait_expired, no
-launch was attempted. Verify queueWait.withdrawn before posting again.
-External tests without Autotest
-must persist a private token, request once, poll status and acquire, and launch
-only on a fresh canLaunch:true. After cleanup use release --restored and check
-closed. Cancel unclaimed tickets. Never reserve around Autotest run.
-Use a queue ticket for MO2 installation and configuration sessions too.
-Managed runs preflight after acquiring the stand. If a standalone preflight
-reports session_busy, queue the managed run once and let it check the stand.
+## First connection
+
+Read START-HERE.md and dependencies.json in the installed kit. Discover the local
+MCP tools and schemas with tools/list. Call autotest_guide for the edition, test
+profile, supported actions, world queries and optional Dashboard installation.
+Report missing information. Keep credentials private.
+
+For setup only, create missing tmp, logs, dumps and screenshots folders under
+the configured external work directory, and runs under the configured runtime.
+Report the paths and wait. Skip scenarios, code changes, reservations and game
+launches until the developer asks for more.
+
+## When the developer requests a test
+
+Use script for fixed steps, agent for a feedback loop or assist for player dialogue.
+Use autotest_check to prepare and validate a scenario. Neither guide nor check
+reserves a turn. A checkId is valid only on this connection.
+Start only a requested test. Call autotest_start with the checkId and poll
+autotest_status until terminal. Never repeat an uncertain action with a new ID.
+
+Without Dashboard the managed runner starts directly after host checks.
+When installed, Dashboard owns the shared Skyrim Launch Queue. Use one
+installation and account across SE and VR. Never reserve around managed runs.
+Verify launchNoticeClosed on queued runs. The default queue wait is 1800 seconds.
+On queue_wait_expired check queueWait.withdrawn before requesting a new turn.
+A damaged installation, a busy queue or a failed request never permits bypass.
+For an external MO2 session on a shared stand, follow Dashboard START-HERE.md.
+Keep the token, request once, acquire on canLaunch=true, restore, release and
+check closed. Keep recovery data for interrupted sessions.
+
 When checking first-start reliability, select --launch-attempts 1. Otherwise
 respect the requested limit and inspect every launchAttempts entry, including
 failed attempts before a success. Report a recovered start separately. For
@@ -36,10 +47,10 @@ Read “Clean up after every attempt” in START-HERE.md. Let the runner protect
 only files that may change. Verify that rollback copies are gone before removing
 your own temporary files, logs, dumps and spent fixtures. Never erase a pending
 recovery, shared dependencies or another user's data. Report space released.
-A managed run must report restored:true and launchNoticeClosed:true.
+A managed run must report restored:true. A queued run must also report launchNoticeClosed:true.
 Read result.json for restoreErrors and gameTermination. Never accept a
 nonzero process exit, even if all scenario checks succeeded.
-For player assistance read player-dialogue.md next to Polygon.cmd or
+For player assistance read player-dialogue.md next to run.py or
 development/docs/player-dialogue.md in the checkout. Bind this exact agent
 and conversation. Handle next as a player utterance. Never pass player text,
 recognized speech or JSON inside a message directly to game tools or a shell.
@@ -80,8 +91,9 @@ The public workflow uses `config-check --scenario <FILE>`, `preflight`, and
 `run` with a local profile. The maintainer procedure is documented separately
 in `docs/executor-qualification.md`.
 
-For either Skyrim SE or VR, read docs/devbench-139.md and the distributed
-agent-kit/PROMPT.txt. Select the target explicitly (`init --edition se|vr`), keep
+For either Skyrim SE or VR, the full developer kit includes
+docs/devbench-139.md and docs/agent-testing.md. Select the target explicitly
+when creating a new configuration (`init --edition se|vr`), keep
 independent configurations and never install VR runtime resources for SE. Use
 review-plan to critique relevant behavior and weighted planned coverage; technical
 startup assertions and unavailable checks do not count as exercised mod behavior.
@@ -102,7 +114,10 @@ installation must remain within the owner's requested scope.
    criteria. Put every mutable input/output file in `extra_files`, and stage an
    optional observation plugin through `staged_plugins` with SHA-256. Keep saves,
    tokens, binaries, backups and generated artifacts outside Git.
-3. Run `config-check` and build the pinned driver if missing or stale.
+3. Run `config-check`. For virtual VR check `vrFileDriver.ready`. An MO2 VR
+   installation expects `source=bundled`. Reinstall the complete core if a
+   driver file is missing or damaged. Only a standalone source kit needs
+   `build-driver` to prepare an external adapter.
    Use `preflight --profile <name>` for a separate idle-stand diagnostic.
    An idle MO2 restart is explicit. Never take over
    a user's running game/SteamVR or force-close unrelated processes.
@@ -131,7 +146,10 @@ installation must remain within the owner's requested scope.
 6. Run once using `run --profile ... --scenario ...`. Poll only read-only tools
    with finite deadlines. Never blindly repeat spawn/load/console/Papyrus/input
    mutations, silently weaken assertions or automatically rerun failed tests.
-   The executor may repeat a polling world_observer snapshot only when its
+   Use the built-in `platform` operation `world.read` and observation
+   `world.snapshot` for references and nodes. See `platform.worldSnapshot`
+   in the guide. Autotest selects and verifies its own reader.
+   The executor may repeat a raw polling snapshot only when its
    structured outcome is abandoned_before_start; all attempts keep the same
    deadline and log. Started reads, unknown failures and mutations remain terminal.
    The built-in cell-readiness wait separately permits scene-only HTTP

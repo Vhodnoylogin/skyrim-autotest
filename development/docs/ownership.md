@@ -2,7 +2,9 @@
 
 Our code: standalone executor, independent guardian, scenario/order handling,
 physical file-frame client/protocol and driver transformation/build recipe.
-MO2 API Bridge and Skyrim World Observer are separate projects by this owner.
+World-state observation is maintained in this repository under
+`development/plugins/world-observer`, including its MIT license, build recipes
+and original history. MO2 API Bridge is a separate project by this owner.
 MO2, Root Builder, Skyrim VR, SKSEVR, SteamVR/OpenVR, DevBench, VRIK and HIGGS
 are independently maintained third-party dependencies/test subjects.
 
@@ -31,9 +33,8 @@ Credits and provenance:
 - [Valve](https://github.com/ValveSoftware/openvr): OpenVR SDK/sample ancestry and SteamVR runtime interfaces.
 - [alandtse and DevBench contributors](https://github.com/alandtse/devbench): in-game automation transport and tools.
 
-This distribution contains our own code and acquisition metadata, not external
-driver binaries/source/SDK headers. Build-time external content remains in the
-configured runtime directory. Fork-author permission does not independently
-license original ar-zadeh/Valve or other third-party material; preserve their
-licenses/notices and check applicable terms before publishing a derived binary.
-No Nexus release or separately published full driver fork is included here.
+The MO2 VR core ships the compiled x64 adapter, its driver manifest and the
+settings for the virtual headset. The archive preserves the Valve OpenVR
+license in `licenses/virtual-vr/Valve-OpenVR.txt` and the credits in
+`dependencies.json`. Keep the notices with the binary. The standalone source
+kit keeps external build inputs in the configured runtime directory.

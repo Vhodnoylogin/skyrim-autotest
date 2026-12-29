@@ -164,6 +164,9 @@ def validate(scenario, configuration=None):
         if step['tool'] == 'platform':
             from .platform import validate as validate_platform
             validate_platform(step.get('args', {}))
+            from . import world_state
+            if world_state.uses_snapshot(step):
+                world_state.snapshot_args(step['args']['request'], (configuration or {}).get('game_edition', 'vr'), timeout)
         plugin = legacy_adapters.tool(step['tool'])
         if plugin:
             plugin.validate_tool(step.get('args', {}), polling=step.get('poll', False))

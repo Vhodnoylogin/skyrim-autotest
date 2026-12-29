@@ -97,7 +97,7 @@ def _operation(original, reservation):
 
 
 def _inventory(rows):
-    from .dashboard import VR_ACTIVE_NAMES
+    from .process_names import VR_ACTIVE_NAMES
 
     launch_lineage._require(type(rows) is list and rows, 'Complete native refusal process inventory unavailable')
     launch_lineage._require(all(

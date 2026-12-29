@@ -4,18 +4,22 @@
 
 ## Общая очередь для чатов и операторов
 
-Все участники
-работают под одной учётной записью Windows и используют стандартную базу
+Dashboard устанавливается отдельно. Автотест определяет наличие Dashboard по файлам
+без обращения к очереди. Заявка появляется только при запуске. Если Dashboard
+не установлен, игра стартует напрямую после обычных проверок. При занятой
+очереди уже поданная заявка ждёт своей очереди.
+
+На общем стенде все участники работают под одной учётной записью Windows и используют стандартную базу
 `%USERPROFILE%\.skyrim-autotest\launch-board.sqlite3`. Флаг `--db` для общей
 очереди не нужен. Открывать просмотрщик для работы очереди необязательно.
 
 ```powershell
-.\Dashboard.cmd list
-.\Dashboard.cmd list --json
-.\Dashboard.cmd watch
+python -I -B -X utf8 .\run.py list
+python -I -B -X utf8 .\run.py list --json
+python -I -B -X utf8 .\run.py watch
 ```
 
-Двойной щелчок по Dashboard.cmd тоже открывает просмотр. Выход из просмотра
+Выход из просмотра
 не освобождает стенд. Разрешение владельца на испытание требуется независимо
 от состояния очереди. Используйте один из двух способов ниже.
 
@@ -25,11 +29,11 @@
 и имя чата. Запускайте из каталога Autotest нужной редакции (см. его START-HERE.md).
 
 ```powershell
-.\Autotest.cmd --config $config config-check --scenario $scenario
-.\Autotest.cmd --config $config run --profile $profile --scenario $scenario --requester 'CLAW' --launch-attempts 1 --json
+python -I -B -X utf8 .\run.py --config $config config-check --scenario $scenario
+python -I -B -X utf8 .\run.py --config $config run --profile $profile --scenario $scenario --requester 'CLAW' --launch-attempts 1 --json
 ```
 
-Команда run сама ставит заявку в FIFO на срок ожидания до 30 минут,
+При установленном Dashboard команда run сама ставит заявку в FIFO на срок ожидания до 30 минут,
 берёт системную блокировку и удерживает очередь до восстановления. Отдельная
 заявка через post или hold приведёт к ожиданию собственной очереди.
 Проверьте `result`, `restored` и `launchNoticeClosed` в итоговом JSON.
@@ -51,7 +55,7 @@
 задайте `tty=true` и сохраните идентификатор сеанса для `write_stdin`.
 
 ```powershell
-.\Dashboard.cmd hold --requester 'MO2 API Bridge' --edition se --build 'bridge-smoke'
+python -I -B -X utf8 .\run.py hold --requester 'MO2 API Bridge' --edition se --build 'bridge-smoke'
 ```
 
 Дождитесь JSON со статусом **held** в поле `request.status` и оставьте
@@ -72,18 +76,18 @@
 | recovery | Восстановить прерванный сеанс. Новые запуски ждут. |
 
 Если оборвалась связь с держателем, найдите свою запись в `list --json`.
-Для Autotest проверьте журнал и выполните `Autotest.cmd --config $config recover`
+Для Autotest проверьте журнал и выполните `python -I -B -X utf8 .\run.py --config $config recover`
 с исходной конфигурацией при наличии разрешения на восстановление. Внешний
 тест восстанавливает свой стенд самостоятельно. После проверки закройте
-только свою запись командой `Dashboard.cmd close --id $id --requester $name --restored`.
+только свою запись командой `python -I -B -X utf8 run.py close --id $id --requester $name --restored`.
 Пустой список означает отсутствие заявок, а состояние реальных процессов
 дополнительно проверяется перед работой. Локальная база не заменяет системную
 блокировку и проверку принадлежности процессов.
 
 ## Installed editions and portable operator commands
 
-Open `Dashboard.cmd` for the separate Windows queue viewer. Each installed
-`Autotest.cmd run` posts a ticket automatically. Use `--requester NAME` to label
+From the optional Dashboard folder, use `python -I -B -X utf8 run.py watch` for the viewer.
+With Dashboard installed, each managed run posts a ticket automatically. Use `--requester NAME` to label
 it. Requests wait in arrival order across SE and VR for up to 30 minutes. Only
 one run can own Skyrim at once. A ticket advances after restoration. An
 interrupted run can keep the slot until recovery. Closing the viewer leaves

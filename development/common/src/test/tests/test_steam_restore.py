@@ -1,5 +1,8 @@
-"""Exact-client shutdown/reopen and interrupted recovery; no programs launched."""
+"""Steam shutdown and recovery tests with a harmless child process for TEMP/TMP."""
 import contextlib
+import json
+import os
+import sys
 import hashlib
 import zipfile
 from pathlib import Path
@@ -26,9 +29,12 @@ class SteamRestoreTests(unittest.TestCase):
                 'identity': self.before, 'executableSha256': steam.digest(self.exe)}},
             'snapshots': [{'path':str(self.driver),'exists':True,'backup':str(self.backup),'sha256':steam.digest(self.backup)}],
             'driverBackend':'file','driverManifest':{'dllSha256':steam.digest(self.driver)}}, save=Mock(), log=Mock())
+        self.client_temp = self.root / 'Steam Temp'
+        self.client_temp.mkdir()
+        self.session.state['configuration'] = {'steam_client_temp': str(self.client_temp)}
         self.current = [self.before]
         self.commands = []
-        def launch(cmd):
+        def launch(cmd, *, temp):
             self.commands.append(cmd)
             self.current[:] = [] if '-shutdown' in cmd else [self.after]
         self.launcher = Mock(side_effect=launch)
@@ -62,6 +68,67 @@ class SteamRestoreTests(unittest.TestCase):
         steam.reopen(self.session); steam.prepare(self.session); steam.reopen(self.session)
         self.assertEqual(self.commands, [[str(self.exe),'-shutdown'],[str(self.exe),'-silent']])
         self.assertEqual(state['after'],self.after)
+
+    def test_both_commands_use_only_the_preflight_temp_paths(self):
+        expected = {'TEMP': str(self.client_temp.resolve()), 'TMP': str(self.client_temp.resolve())}
+        grant = self.session.state['preflight']['steamClientRestart']
+        grant['clientTemp'] = dict(expected)
+        with patch.object(steam, '_windows_user_temp', side_effect=AssertionError('explicit path')):
+            steam.prepare(self.session)
+            self.driver.write_bytes(b'original')
+            steam.reopen(self.session)
+        self.assertEqual(self.session.state['steamClientRestore']['clientTemp'], expected)
+        self.assertEqual([c.kwargs for c in self.launcher.call_args_list], [{'temp': expected}] * 2)
+
+    def test_changed_temp_refuses_before_shutdown_intent(self):
+        grant = self.session.state['preflight']['steamClientRestart']
+        grant['clientTemp'] = {'TEMP': str(self.root), 'TMP': str(self.root)}
+        with self.assertRaisesRegex(RuntimeError, 'changed since preflight'):
+            steam.prepare(self.session)
+        self.assertNotIn('steamClientRestore', self.session.state)
+        self.launcher.assert_not_called()
+
+    def test_lost_temp_blocks_reopen_without_issuing_intent(self):
+        steam.prepare(self.session)
+        self.driver.write_bytes(b'original')
+        self.client_temp.rmdir()
+        with self.assertRaises(FileNotFoundError):
+            steam.reopen(self.session)
+        self.assertNotIn('reopenRequested', self.session.state['steamClientRestore'])
+        self.assertEqual(len(self.commands), 1)
+        self.client_temp.mkdir()
+        steam.reopen(self.session)
+        self.assertEqual(self.commands[-1][1], '-silent')
+
+    def test_missing_or_disposable_paths_cannot_be_selected(self):
+        for key in ('runtime', 'mo2', 'game', 'profiles', 'mods', 'overwrite'):
+            cfg = {key: str(self.root), 'steam_client_temp': str(self.client_temp)}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                steam.client_temp(cfg)
+        for path in ('%TEMP%', 'relative', str(self.exe), str(self.root / 'absent')):
+            with self.subTest(path=path), self.assertRaises((ValueError, OSError)):
+                steam.client_temp({'steam_client_temp': path})
+
+    def test_profile_can_use_distinct_directories_and_no_current_environment_fallback(self):
+        values = dict(TEMP=str(self.client_temp.resolve()), TMP=str(self.root.resolve()))
+        with patch.object(steam, '_windows_user_temp', return_value=values):
+            self.assertEqual(steam.client_temp({}), values)
+        with patch.object(steam, '_windows_user_temp', side_effect=OSError('unavailable')):
+            with self.assertRaises(OSError):
+                steam.client_temp({})
+            self.assertEqual(steam.client_temp({'steam_client_temp': values['TEMP']})['TMP'], values['TEMP'])
+
+    def test_temp_setting_needs_explicit_restart_authority(self):
+        base = dict(config.template(), runtime=str(self.root / 'runtime'),
+                    steam_exe=str(self.exe), steam_client_temp=str(self.client_temp))
+        with patch.object(config.P, 'value', {}):
+            with self.assertRaisesRegex(config.ConfigurationError, 'steam_client_temp'):
+                config.configure(base)
+            base['allow_steam_client_restart'] = True
+            self.assertEqual(config.configure(base)['steam_client_temp'], str(self.client_temp.resolve()))
+            for bad in ('relative', None, 1, str(self.root / 'missing')):
+                with self.subTest(bad=bad), self.assertRaises(config.ConfigurationError):
+                    config.configure(dict(base, steam_client_temp=bad))
 
     def test_same_driver_bytes_need_no_client_restart(self):
         self.driver.write_bytes(b'original')
@@ -348,6 +415,39 @@ class IdleClientTests(unittest.TestCase):
              patch.object(steam.time,'monotonic',side_effect=[0,9,9]),patch.object(steam.time,'sleep') as sleep:
             value=steam.observe_module(self.parent,Path('C:/Steam/driver_null.dll'))
         self.assertFalse(value['observed']);sleep.assert_not_called()
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows Steam environment')
+class SteamEnvironmentTests(unittest.TestCase):
+    def test_windows_user_paths_ignore_even_existing_runner_folders(self):
+        original = steam.client_temp({})
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+            with patch.dict(os.environ, TEMP=one, TMP=two):
+                self.assertEqual(steam.client_temp({}), original)
+                self.assertTrue({one, two}.isdisjoint(original.values()))
+
+    def test_spawned_process_and_descendant_do_not_inherit_disposable_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            out = home / 'child.json'
+            stable = home / 'Steam Temp'
+            stable.mkdir()
+            private = home / 'run'
+            private.mkdir()
+            temp = steam.client_temp({'steam_client_temp': str(stable), 'runtime': str(private)})
+            read = ("import json,os;print(json.dumps([os.environ.get(k) "
+                    "for k in ('TEMP','TMP','TMPDIR','TEMPDIR','TEST_KEEP')]))")
+            code = ("import json,os,pathlib,sys,subprocess;"
+                    "grandchild=subprocess.check_output([sys.executable,'-I','-B','-c',sys.argv[2]]);"
+                    "pathlib.Path(sys.argv[1]).write_text(json.dumps([[os.environ.get(k) "
+                    "for k in ('TEMP','TMP','TMPDIR','TEMPDIR','TEST_KEEP')],json.loads(grandchild)]))")
+            with patch.dict(os.environ, TEMP=str(private), TMP=str(private),
+                            TMPDIR=str(private), TEMPDIR=str(private), TEST_KEEP='yes'):
+                proc = steam.launch([sys.executable, '-I', '-B', '-c', code, str(out), read], temp=temp)
+                self.assertEqual(proc.wait(timeout=15), 0)
+                self.assertEqual(os.environ['TEMP'], str(private))
+                self.assertEqual(os.environ['TMP'], str(private))
+            self.assertEqual(json.loads(out.read_text()), [[str(stable.resolve())] * 2 + [None, None, 'yes']] * 2)
 
 
 if __name__=='__main__':unittest.main()

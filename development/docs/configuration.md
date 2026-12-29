@@ -2,11 +2,15 @@
 
 ## Check the host before a managed run
 
-Use one dedicated MO2 profile per project on an existing test instance. A managed run places itself in the shared FIFO. At the head it waits for an open game, loader or MO2 to exit. Close your own sessions normally. No other agent's manager is closed. The explicit idle restart and reuse modes still require an exact configured manager.
+Use one dedicated MO2 profile per project on an existing test instance. If the separate Dashboard is installed, a managed run joins its shared FIFO. Otherwise the runner launches directly after the usual host checks. At the head it waits for an open game, loader or MO2 to exit. Close your own sessions normally. No other agent's manager is closed. The explicit idle restart and reuse modes still require an exact configured manager.
 
-For virtual VR, check `vrFileDriver.ready` in `config-check` output. A valid scenario can be checked offline before a driver is built. A managed file-driver run requires the adapter before joining the queue. If it is missing, run `Autotest.cmd --config <path> build-driver` using the same external runtime. The pinned upstream archive is a separate cache. Normal runs can fill it. Offline qualification needs that cache prepared too.
+For virtual VR, check `vrFileDriver.ready` in `config-check` or `autotest_check` before launch. The VR core for MO2 supplies a compiled x64 adapter plus both settings files. Expect `source=bundled` and `stockArchiveRequired=false`. An incomplete installation blocks automatic queue admission. Reinstall the complete VR core if a digest check fails.
 
-Actor reads that identify a live reference, actor mutations, and VR hand checks that request a runtime handle require `world_observer`. Pin `SKSE/Plugins/SkyrimWorldObserver.dll` in `vfs_pins`, stage the DLL, or declare an inspect dependency with its own schema and module pins. A base-record query alone does not need a live actor.
+The standalone source kit has a separate build workflow. Use `build-driver` with the same configuration and runtime, then prepare the pinned upstream archive for offline qualification. See [VR startup](vr-startup.md).
+
+The SE/AE and VR downloads include their own world reader. Select a [world snapshot](platform.md#world-state-through-autotest) in the scenario or use an interactive session. Autotest prepares the required files, verifies DevBench and checks the native input schema. Reconnect after replacing a core. A base-record query alone does not need a live actor.
+
+Source builds and older hand-authored fixtures can retain explicit native inputs. Do not combine an older pinned module with a different edition's reader. If the input hashes disagree, check the selected profile and core version before running.
 
 The stock DevBench 1.43.0 binary does not export `se_look_input`. Its UI mouse pointer cannot release a gameplay crosshair. Request `se_look` only with a verified relative-input build and matching observers, including when the main-menu exit is the only consumer.
 
@@ -223,7 +227,19 @@ planner still owns verification of the installed source files, VFS winners,
 Root Builder effects and the disposable profile's lifecycle.
 
 Optional `allow_steam_client_restart: true` requires an explicit `steam_exe` path.
-It authorizes one graceful `steam.exe -shutdown` only if the exact preflight
+With permission enabled, Autotest reads TEMP and TMP from the Windows user profile
+independently of the runner. Both the shutdown request and the reopened client
+receive these directories. The runner keeps its own temporary paths.
+
+To use a dedicated directory for the client, set `steam_client_temp` to an
+existing absolute directory outside the game, MO2 and the test runtime. Use a
+permanent directory, for example `D:/TestStand/Steam/Temp`. Steam WebHelper may
+keep writing to it after the ticket closes. Autotest checks the selected paths
+at preflight and immediately before each command. The restart evidence records
+only the two chosen directory paths under `clientTemp`. Missing or changed paths
+block the command. Fix the directory before recovery.
+
+The restart permission is independent of this optional directory. It authorizes one graceful `steam.exe -shutdown` only if the exact preflight
 client is still alive, holds our staged null-driver module, its executable and
 driver/backup hashes match, and current process ancestry plus Steam running-app
 registry hints show no game/VR or non-helper descendant. The client is never

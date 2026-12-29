@@ -83,13 +83,14 @@ def needs_world_observer(steps):
 
 
 def planned(scenario, configuration):
+    from . import world_state
     dependencies = configuration.get('inspect_dependencies', {})
     steps = [*scenario.get('steps', []), *scenario.get('postSteps', [])]
     kinds = {args.get('kind') for step in steps
              if step.get('tool') == 'inspect' and isinstance(args := step.get('args'), dict)
              and type(args.get('kind')) is str}
     kinds.update(controller_dependencies(steps, configuration))
-    if needs_world_observer(steps):
+    if world_state.uses_world(steps) or configuration.get('interactive_session'):
         kinds.add('world_observer')
     if not dependencies:
         return
@@ -156,6 +157,7 @@ def probe_request(kind, declaration):
 
 
 def _check_scenario_requests(state, providers):
+    from . import world_state
     if HAS_VR:
         from . import vr_hand_motion, vr_hand_world, vr_inventory, vr_melee
     from .inspect_extension import _matches
@@ -170,6 +172,9 @@ def _check_scenario_requests(state, providers):
                 requests = (vr_hand_world.QUERY,)
             elif step.get('tool') == 'inspect':
                 requests = (step.get('args', {}),)
+            elif world_state.uses_snapshot(step):
+                requests = (world_state.snapshot_args(step['args']['request'],
+                            state['configuration']['game_edition'], step.get('timeout', 20)),)
             elif anchor := observer_request(step):
                 requests = (anchor,)
             else:
@@ -236,6 +241,8 @@ def _ensure(session, deadline, dependencies):
     for kind, declaration in dependencies.items():
         observed = backend.call('inspect', probe_request(kind, declaration))
         require_probe(kind, declaration, observed)
+        if kind == 'world_observer' and isinstance(observed, dict) and isinstance(observed.get('sessionId'), str):
+            providers[kind]['session'] = observed['sessionId']
 
     if _images(backend, game, modules) != pinned_images:
         raise ValueError('Inspect dependency module binding changed during its probe')

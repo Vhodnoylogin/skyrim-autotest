@@ -25,10 +25,21 @@ inline bool InstalledCore(const std::filesystem::path& skse, bool vr) noexcept
         // A developer may stage one DLL with an external manifest. An installed
         // archive for the other edition is never a substitute for this one.
         const auto opposite = std::string(config::id) + (vr ? ".se.json" : ".vr.json");
+        const auto package = root / "skyrim_autotest";
+        // Both API modules arrived together in 0.6.1. Only the older layout
+        // used a command wrapper. Do not accept a partial upgrade as legacy.
+        const auto api = package / "agent_api.py";
+        const auto queue = package / "queue_client.py";
+        const bool entryPoint = fs::exists(api) || fs::exists(queue)
+            ? fs::is_regular_file(api) && fs::is_regular_file(queue)
+            : fs::is_regular_file(root / "Autotest.cmd");
         return !fs::exists(skse / "AutotestPlugins" / opposite)
-            && fs::is_regular_file(root / "Autotest.cmd")
+            && entryPoint
             && fs::is_regular_file(root / "run.py")
-            && fs::is_regular_file(root / "skyrim_autotest" / (vr ? "vr_controller.py" : "se_gameplay.py"));
+            && fs::is_regular_file(package / "component_selection.py")
+            && fs::is_regular_file(package / "command_bus_mcp.py")
+            && fs::is_regular_file(package / "runner.py")
+            && fs::is_regular_file(package / (vr ? "vr_controller.py" : "se_gameplay.py"));
     } catch (...) {
         return false;
     }

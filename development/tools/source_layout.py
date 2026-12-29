@@ -18,7 +18,7 @@ POLYGON_TEST = DEV / 'polygon/src/test' if CHECKOUT else POLYGON
 def source(name):
     if name.startswith('tools/polygon/'):
         return POLYGON / name.removeprefix('tools/polygon/')
-    if name in ('dependencies.json', 'pyproject.toml', 'run.py', 'skyrim-autotest.cmd'):
+    if name in ('dependencies.json', 'pyproject.toml', 'run.py'):
         return BUILD / name
     folder = name.split('/', 1)[0]
     if folder in ('native', 'tests'):

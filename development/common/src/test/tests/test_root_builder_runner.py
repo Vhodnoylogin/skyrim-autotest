@@ -182,6 +182,54 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.assertEqual(event['initialPoseSource'], 'owned-neutral-frame')
         self.assertEqual(event['installedDriverSha256'], manifest['dllSha256'])
 
+    def test_bundled_driver_stages_and_restores_only_the_selected_files(self):
+        from skyrim_autotest import vr_driver
+        session = self.session()
+        session.state.update(driverBackend='file', inputBackend='driver')
+        frame = self.root / 'program-data/frame.txt'
+        driver = self.root / 'steamvr/drivers/null'
+        signature = vr_driver.DLL + '.sig'
+        other = 'bin/win32/driver_null.dll'
+        settings = next(iter(vr_driver.RESOURCES))
+        initial = {vr_driver.DLL: b'original dll', signature: b'original signature',
+                   settings: b'original manifest', other: b'unrelated x86 driver'}
+        for name, data in initial.items():
+            path = driver / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        payload = {key: key.encode() for key in [vr_driver.DLL, *vr_driver.RESOURCES]}
+        with (mock.patch.object(hardware, 'PATH', frame),
+              mock.patch.object(vr_driver, 'bundled', return_value=True),
+              mock.patch.object(vr_driver, 'payload', side_effect=payload.copy),
+              mock.patch.dict(vr_driver.BUILD, dllSha256=hashlib.sha256(payload[vr_driver.DLL]).hexdigest()),
+              mock.patch.dict(vr_driver.RESOURCES, {name: hashlib.sha256(payload[name]).hexdigest()
+                                                    for name in vr_driver.RESOURCES}),
+              mock.patch.object(runner, 'stock_driver_archive', side_effect=AssertionError('archive accessed'))):
+            session.setup()
+            self.assertEqual(session.state['driverManifest'], vr_driver.manifest())
+            self.assertEqual({k: (driver / k).read_bytes() for k in payload}, payload)
+            self.assertFalse((driver / signature).exists())
+            self.assertEqual((driver / other).read_bytes(), initial[other])
+            event = json.loads((session.dir / 'steps.jsonl').read_text().splitlines()[-1])
+            self.assertEqual(event['bundledDriverSha256'], vr_driver.bundle_sha256())
+            self.assertNotIn('stockDriverArchiveSha256', event)
+            session.verify_prepared_inputs()
+            self.assertEqual(session.state['preparedInputsAtDispatch']['bundledDriverSha256'],
+                             vr_driver.bundle_sha256())
+            for name in [*payload, signature]:
+                (driver / name).write_bytes(b'changed just before SKSE')
+                with self.assertRaises(runner.Blocked):
+                    session.verify_prepared_inputs()
+                if name != signature:
+                    (driver / name).write_bytes(payload[name])
+        snapshots = [row for row in session.state['snapshots'] if Path(row['path']).is_relative_to(driver)]
+        self.assertEqual({Path(row['path']).relative_to(driver).as_posix() for row in snapshots},
+                         {*payload, signature})
+        for row in reversed(snapshots):
+            session.restore_file(row)
+        self.assertEqual({p.relative_to(driver).as_posix(): p.read_bytes()
+                          for p in driver.rglob('*') if p.is_file()}, initial)
+
     def test_stock_backend_preserves_legacy_pose_seed_and_its_snapshot(self):
         session = self.session()
         actions = self.root / 'program-data/SkyrimVR Devkit/Actions'

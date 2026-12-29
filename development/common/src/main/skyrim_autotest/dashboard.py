@@ -11,14 +11,12 @@ import sys
 import time
 import uuid
 
-QUEUE_VERSION = '0.5.3'
+from .process_names import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
+
+QUEUE_VERSION = '0.5.4'
 SHORT = ('request', 'status', 'acquire', 'release', 'cancel')
 OCCUPANT = 'CREATE TABLE IF NOT EXISTS occupant (slot INTEGER PRIMARY KEY, id TEXT, mode TEXT, owner INTEGER)'
 DEFAULT_DB = Path.home() / '.skyrim-autotest' / 'launch-board.sqlite3'
-VR_NAMES = {'vrserver.exe', 'vrmonitor.exe', 'vrcompositor.exe', 'vrstartup.exe',
-            'vrdashboard.exe', 'vrwebhelper.exe', 'vrprismhost.exe'}
-VR_ACTIVE_NAMES = VR_NAMES | {'steamvr_room_setup.exe'}
-GAME_NAMES = {'skyrimvr.exe', 'sksevr_loader.exe', 'skyrimse.exe', 'skse64_loader.exe'}
 APPLICATION_ID = 0x53415442
 SCHEMA_VERSION = 1
 SCHEMA = """CREATE TABLE IF NOT EXISTS notices (

@@ -1,0 +1,81 @@
+Give your coding agent a bug report and the result you expect. It can use your existing test scenario or write one from the steps to reproduce the bug. Run the same checks in Skyrim on the affected build and again after your fix.
+
+[center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
+
+[size=4][color=#D0B17A][b]Skyrim Autotest[/b][/color][/size]
+
+[b]Skyrim Autotest[/b] gives your agent a local MCP API to control Skyrim. It launches the game through [b]Mod Organizer 2[/b] with a temporary copy of your test profile. The agent can operate menus, send input and read game state through [b]DevBench[/b].
+
+[b]Scripted tests[/b] — Repeat a sequence of actions and check the results. For example, set an MCM value to 75, save, reload and read the value through your mod’s Papyrus getter. If it returns 50, the test catches the reset even when the menu still shows 75. Use disposable saves for this test.
+
+[b]Interactive tests[/b] — Use [b]--mode agent[/b] to let the agent inspect the scene and choose its next action. Once it can reproduce the bug, keep those steps as a regression test.
+
+[b]Results[/b] — Review the failed step and observed values in [b]report.md[/b] and [b]result.json[/b]. Autotest reports the scenario, game exit and restoration separately.
+
+[center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
+
+[size=4][color=#D0B17A][b]Skyrim Launch Queue (Dashboard)[/b][/color][/size]
+
+[b]Skyrim Launch Queue[/b] is a separate tool for agents sharing one Windows account. It coordinates SE and VR launches. While one agent tests an SE quest, another can prepare a VR test. Dashboard shows the active run, waiting requests and sessions that need recovery.
+
+Autotest detects Dashboard locally. Validating a scenario never reserves a turn. With Dashboard installed, Autotest requests one ticket when you start a run and holds it through cleanup. Without Dashboard, Autotest launches directly after its usual checks.
+
+[center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
+
+[size=4][color=#D0B17A][b]Which files do I need?[/b][/color][/size]
+
+Choose one Autotest core for each MO2 instance. Both editions use [url=https://www.nexusmods.com/skyrimspecialedition/mods/194799]MO2 API Bridge[/url] to prepare the test profile and [url=https://www.nexusmods.com/skyrimspecialedition/mods/181326]DevBench[/url] to send commands and read game state. Install Bridge in MO2’s plugins folder and enable DevBench in your test profile.
+
+[list]
+[*][b]SE / AE[/b] — Use [url=https://www.nexusmods.com/skyrimspecialedition/mods/30379]SKSE64[/url] with its scripts and the [url=https://www.nexusmods.com/skyrimspecialedition/mods/32444]Address Library[/url] matching your executable. Tested on Steam 1.7.104.0 with SKSE64 2.3.1.
+[*][b]VR[/b] — Use [url=https://www.nexusmods.com/skyrimspecialedition/mods/30457]SKSEVR[/url] with its scripts and the [url=https://www.nexusmods.com/skyrimspecialedition/mods/58101]VR Address Library[/url]. Tested on 1.4.15.0 with SKSEVR 2.0.12.
+[/list]
+[b]Physics[/b] adds mesh, collision and simulation checks to either core. Install it only for scenarios that need them. [b]Launch Queue[/b] is optional and runs outside the game.
+
+[center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
+
+[size=4][color=#D0B17A][b]External tools and optional downloads[/b][/color][/size]
+
+[list]
+[*][url=https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2]Mod Organizer 2[/url] — Use a portable instance on Windows x64 and a dedicated test profile. If you already use MO2, point Autotest at that instance.
+[*][url=https://www.python.org/downloads/windows/]64-bit Python 3.11 or newer[/url] — Runs the local MCP server and Dashboard. One installation serves both editions and all profiles.
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/31720]Root Builder[/url] — Use it if MO2 supplies the loader and other game-root files through your profile. Skip it if SKSE already runs directly from the game folder.
+[*][url=https://github.com/Vhodnoylogin/speechbroker]Speech Broker AudioLab[/url] — For voice-assisted tests, configure the voice worker with [url=https://github.com/ggml-org/whisper.cpp/releases/tag/b5130]whisper.cpp[/url] and a [url=https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1]GGML model[/url]. Reuse existing weights where possible. Skip these downloads for text and scripted tests.
+[/list]
+
+[center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
+
+[size=4][color=#D0B17A][b]Installation[/b][/color][/size]
+
+[list=1]
+[*]Back up your saves. In MO2, register the matching loader as [b]SKSE[/b]. Enable DevBench and your mod in the test profile.
+[*]Download [b]Skyrim Autotest - SE AE[/b] or [b]Skyrim Autotest - VR[/b] for this MO2 instance. Install and enable only that core. Replace the old combined package completely when upgrading.
+[*]For physics tests, install [b]Skyrim Autotest Physics[/b] separately in MO2. Choose the Geometry, Havok, CBPC or FSMP observers you need. Disable earlier copies. CBPC and FSMP require compatible engines.
+[*]For shared testing, extract [b]Skyrim Launch Queue (Dashboard)[/b] outside MO2 and the game. Follow [b]INSTALL.md[/b] and run [b]install.py[/b] once as the MO2 user.
+[*]Right-click the installed core in MO2 and choose [b]Open in Explorer[/b]. In [b]SKSE\SkyrimAutotest\START-HERE.md[/b], copy the local MCP configuration for your agent. Set the Python and run.py paths, test profile and a private work folder outside MO2, the game and Git. Close MO2.
+[*]The [b]VR core[/b] includes the virtual headset and controller driver. Use the default virtual input mode with a calibrated test profile. Ask your agent to check [b]installation.vrFileDriver[/b] in [b]autotest_guide[/b]. It should report [b]ready=true[/b] and [b]source=bundled[/b]. No compiler or separate driver download is needed.
+[/list]
+[b]First connection for your coding agent[/b]
+
+Paste this once. You can describe your next task in your own words.
+
+[quote]I’ve installed Skyrim Autotest. Learn how to use it so I can ask for help in my own words later. This session is for setup only.
+
+Read START-HERE.md and dependencies.json in the installed core. Connect to its local MCP API using the setup example if needed. List the available tools, read their input schemas and call autotest_guide. Identify the edition, MO2 test profile, available controls, world queries and Launch Queue installation. For VR, report the virtual driver status if available. Tell me about anything you couldn’t verify.
+
+Use the configured work folder outside the game, MO2 and Git. Keep each project and edition separate. Create only missing directories for temporary files, run results, logs, dumps and screenshots. Reuse the configured runtime for runs. Leave existing files and settings intact.
+
+Briefly tell me what’s connected, where the files will go and what’s missing. Then wait for my next message. Don’t change code, write a scenario, reserve a turn or launch the game.[/quote]
+
+[center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
+
+[size=4][color=#D0B17A][b]Credits & source[/b][/color][/size]
+
+Extend your tests with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.6.0/development/docs/plugin-api.md]plugin SDK[/url] or check saved MO2 profiles with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.6.0/development/docs/profile-compatibility.md]Bridge Research API[/url].
+
+Thanks to the DevBench, MO2, SKSE, Root Builder and CommonLibSSE-NG teams, DubiousDuo, ar-zadeh, Valve and the mod authors who provided the interfaces used here.
+
+[url=https://github.com/Vhodnoylogin/skyrim-autotest]Skyrim Autotest on GitHub[/url]  •  [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.6.0/development/docs/ownership.md]Credits and licenses[/url]
+Skyrim Autotest is released under the MIT license. Third-party components retain their own licenses.
+
+[center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]

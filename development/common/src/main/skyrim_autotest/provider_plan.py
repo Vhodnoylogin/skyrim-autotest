@@ -9,9 +9,15 @@ from .semantic_companion import canonical_hash as digest
 _PLUGIN_ROOT = PureWindowsPath('SKSE/Plugins')
 
 
+def prepare(configuration, scenario):
+    """Derive native inputs before both scenario validation and run fingerprinting."""
+    from . import game_wait, world_state
+    return world_state.prepare(game_wait.prepare(configuration, scenario), scenario)
+
+
 def validate(configuration, scenario, extension_plan):
     """Cross-check the staged DLLs and the providers of the selected steps."""
-    from .inspect_dependencies import needs_world_observer
+    from . import world_state
     from .component_selection import HAS_VR
     from .owned_saves import uses_owned_saves
 
@@ -40,13 +46,12 @@ def validate(configuration, scenario, extension_plan):
 
     inspect_kinds = {args['kind'] for step in steps if step['tool'] == 'inspect'
                      and type((args := step.get('args', {})).get('kind')) is str}
-    if needs_world_observer(steps):
+    if world_state.uses_world(steps) or configuration.get('interactive_session'):
         inspect_kinds.add('world_observer')
-        if ('world_observer' not in configuration.get('inspect_dependencies', {})
+        if (world_state.needs_binding(steps) and 'world_observer' not in configuration.get('inspect_dependencies', {})
                 and 'skyrimworldobserver.dll' not in images):
-            raise ValueError('Platform actor or handle identity requires world_observer. Stage '
-                             'SKSE/Plugins/SkyrimWorldObserver.dll, pin it in vfs_pins, or declare '
-                             'the provider in inspect_dependencies. Geometry does not supply actor identity.')
+            raise ValueError('Actor or handle identity requires the Autotest world reader. '
+                             'Reconnect the matching core. Geometry does not supply actor identity.')
     active_inspect = {kind: dependency for kind, dependency in configuration.get('inspect_dependencies', {}).items()
                       if kind in inspect_kinds}
     for kind, dependency in active_inspect.items():

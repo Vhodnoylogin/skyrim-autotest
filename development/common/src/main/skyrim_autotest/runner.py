@@ -24,7 +24,7 @@ import zipfile
 
 from .config import P, check_staging_limits, configure as configure_paths
 from . import native, skse_logs, transport
-from .dashboard import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
+from .process_names import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
 from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_reference_world,
                             devbench_endpoint, fence_devbench)
 from .storage import atomic_json, read_json, sha
@@ -66,11 +66,15 @@ def trace_interactive_action(session, action_id):
 
 
 def verified_driver_build(runtime=None):
-    """Validate the external adapter before any setup mutation can occur."""
+    """Validate the installed driver or the standalone kit's explicit build."""
+    from . import vr_driver
+    if vr_driver.bundled():
+        vr_driver.payload()
+        return vr_driver.manifest()
     build = (ROOT if runtime is None else Path(runtime)) / 'dependencies/driver-build'
     manifest = read_json(build / 'manifest.json')
     here = Path(__file__).resolve().parent
-    if (not isinstance(manifest, dict) or
+    if (not isinstance(manifest, dict) or 'distribution' in manifest or
             sha(build / 'driver_null.dll') != manifest.get('dllSha256') or
             sha(here / 'autotest_protocol.h') != manifest.get('ownProtocolSha256') or
             sha(here / 'build_driver.py') != manifest.get('buildScriptSha256') or
@@ -83,13 +87,33 @@ def verified_driver_build(runtime=None):
 
 def file_driver_status(runtime):
     """Offline diagnostics. Never build, download, or reserve a turn for config-check."""
+    from . import vr_driver
     try:
         manifest = verified_driver_build(runtime)
     except (OSError, ValueError, Blocked) as error:
+        if vr_driver.bundled():
+            return dict(ready=False, source='bundled', reason=f'{error}. Reinstall the complete VR core.')
         return {'ready': False, 'reason': 'VR file driver unavailable: ' + str(error)
                 + '. Run build-driver with the same --config before requesting a turn.'}
+    if manifest.get('distribution') == 'bundled':
+        return dict(ready=True, source='bundled', dllSha256=manifest['dllSha256'],
+                    protocolVersion=manifest['protocolVersion'], bundleSha256=vr_driver.bundle_sha256(),
+                    stockArchiveRequired=False)
     return {'ready': True, 'dllSha256': manifest['dllSha256'],
             'stockArchiveCached': (Path(runtime) / 'dependencies/driver-dedb8ab.zip').is_file()}
+
+
+def qualification_driver_inputs(runtime):
+    """Bind the actual offline input set, with no archive claim for bundled runs."""
+    manifest = verified_driver_build(runtime)
+    receipt = dict(fileAdapterSha256=manifest['dllSha256'])
+    if manifest.get('distribution') == 'bundled':
+        from . import vr_driver
+        receipt['bundledDriverSha256'] = vr_driver.bundle_sha256()
+    else:
+        stock_driver_archive(runtime)
+        receipt['stockDriverArchiveSha256'] = DRIVER_ZIP_HASH
+    return receipt
 
 
 def stock_driver_archive(runtime=None, *, download=False):
@@ -116,6 +140,52 @@ def stock_driver_archive(runtime=None, *, download=False):
         finally:
             temporary.unlink(missing_ok=True)
     return raw
+
+
+def _stage_driver(session, driver, manifest, driver_archive):
+    """Stage the requested route only, retaining the original DLL, settings and signature."""
+    from . import vr_driver
+    binary = driver / vr_driver.DLL
+    if manifest is not None and manifest.get('distribution') == 'bundled':
+        if driver_archive is not None or not vr_driver.bundled() or manifest != vr_driver.manifest():
+            raise Blocked('VR driver selection changed during setup')
+        files = vr_driver.payload()
+        adapter = files.pop(vr_driver.DLL)
+        for name, raw in files.items():
+            session.write(driver / name, raw)
+        evidence = dict(bundledDriverSha256=vr_driver.bundle_sha256())
+    else:
+        with zipfile.ZipFile(io.BytesIO(driver_archive)) as archive:
+            if hashlib.sha256(archive.read('null/' + vr_driver.DLL)).hexdigest() != DRIVER_DLL_HASH:
+                raise Blocked('Pinned driver DLL hash mismatch')
+            for name in archive.namelist():
+                relative = Path(name)
+                if name.endswith('/'):
+                    continue
+                if relative.parts[0] != 'null' or '..' in relative.parts:
+                    raise Blocked('Unsafe pinned driver archive member')
+                session.write(driver / Path(*relative.parts[1:]), archive.read(name))
+        evidence = dict(driverHash=DRIVER_DLL_HASH, stockDriverArchiveSha256=DRIVER_ZIP_HASH)
+        if manifest is None:
+            return evidence
+        if verified_driver_build() != manifest:
+            raise Blocked('External driver adapter changed during setup')
+        adapter = checked_payload(ROOT / 'dependencies/driver-build/driver_null.dll',
+                                  manifest['dllSha256'], 'VR driver adapter hash mismatch')
+    # A client may load the temporary DLL as soon as it is written. Preserve
+    # the exact expected identity in the recovery journal before that write.
+    session.state['driverManifest'] = manifest
+    session.save()
+    session.write(binary, adapter)
+    signature = binary.with_suffix('.dll.sig')
+    if signature.exists():
+        session.snapshot(signature)
+        signature.unlink()
+    if manifest.get('distribution') == 'bundled':
+        vr_driver.verify_staged(driver)
+    elif sha(binary) != manifest['dllSha256']:
+        raise Blocked('Staged virtual VR driver differs from the verified source')
+    return evidence
 
 
 def request(*args, **kwargs):
@@ -770,8 +840,12 @@ class Session:
             from .vr_hardware import recheck_route
             recheck_route(self.state, before_setup=True)
         manifest = verified_driver_build() if vr and self.state['driverBackend'] == 'file' else None
+        bundled = manifest is not None and manifest.get('distribution') == 'bundled'
+        if 'qualificationBundledDriverSha256' in self.state or 'qualificationDriverArchiveSha256' in self.state:
+            from . import vr_driver
+            vr_driver.qualification_proof(dict(self.state, driverManifest=manifest), DRIVER_ZIP_HASH)
         driver_archive = (stock_driver_archive(download='qualificationDriverArchiveSha256' not in self.state)
-                          if vr and not hardware else None)
+                          if vr and not hardware and not bundled else None)
         self.phase('snapshot', 180)
         info = self.state['preflight']
         source_profile = P.profiles / info['profile']
@@ -974,27 +1048,8 @@ class Session:
         # Disable autobuild's redirect case: registered SKSE is already game-root based.
         self.write(P.game / 'openvr_api.dll',
                    checked_payload(info['stockOpenVR'], info['stockOpenVRHash'], 'Stock OpenVR hash mismatch'))
-        with zipfile.ZipFile(io.BytesIO(driver_archive)) as archive:
-            binary = archive.read('null/bin/win64/driver_null.dll')
-            if hashlib.sha256(binary).hexdigest() != DRIVER_DLL_HASH:
-                raise Blocked('Pinned driver DLL hash mismatch')
-            for name in archive.namelist():
-                relative = Path(name)
-                if name.endswith('/'):
-                    continue
-                if relative.parts[0] != 'null' or '..' in relative.parts:
-                    raise Blocked('Unsafe pinned driver archive member')
-                self.write(driver / Path(*relative.parts[1:]), archive.read(name))
+        driver_evidence = _stage_driver(self, driver, manifest, driver_archive)
         if manifest is not None:
-            build = ROOT / 'dependencies/driver-build'
-            if verified_driver_build() != manifest:
-                raise Blocked('External driver adapter changed during setup')
-            self.write(driver / 'bin/win64/driver_null.dll',
-                       checked_payload(build / 'driver_null.dll', manifest['dllSha256'], 'VR driver adapter hash mismatch'))
-            signature = driver / 'bin/win64/driver_null.dll.sig'
-            if signature.exists():
-                signature.unlink()
-            self.state['driverManifest'] = manifest
             from . import hardware
             with self.lock:
                 self.snapshot(hardware.PATH)
@@ -1017,7 +1072,7 @@ class Session:
             for name, xyz in [('headset', '0 1.65 0'), ('controller1', '-0.3 1.2 -0.35'), ('controller2', '0.3 1.2 -0.35')]:
                 self.write(actions / f'{name}_position_changes.txt', xyz)
                 self.write(actions / f'{name}_rotation_changes.txt', '0 0 0')
-        self.log('configured', driverHash=DRIVER_DLL_HASH, stockDriverArchiveSha256=DRIVER_ZIP_HASH,
+        self.log('configured', **driver_evidence,
                  driverBackend=self.state['driverBackend'],
                  installedDriverSha256=manifest['dllSha256'] if manifest is not None else DRIVER_DLL_HASH,
                  initialPoseSource='owned-neutral-frame' if manifest is not None else 'stock-devkit-actions',
@@ -1028,6 +1083,10 @@ class Session:
         plugins = configuration.get('staged_plugins', [])
         expected = []
         proof = {}
+        if self.state.get('driverManifest', {}).get('distribution') == 'bundled':
+            from . import vr_driver
+            vr_driver.verify_staged(Path(self.state['preflight']['runtime']) / 'drivers/null')
+            proof['bundledDriverSha256'] = vr_driver.bundle_sha256()
         if plugins:
             overwrite = Path(configuration['overwrite'])
             expected = [{'destination': str(staged_destination(overwrite, plugin['destination'])),
@@ -2062,10 +2121,10 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         run_inputs.require(expected, {'scenarioBytesSha256': scenario_hash})
     admission.stage = 'scenario_decode'
     scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
-    from . import game_wait
+    from . import game_wait, provider_plan
     admission.stage = 'game_wait_inputs'
     initial_configuration = P.snapshot()
-    requested_configuration = game_wait.prepare(initial_configuration, scenario)
+    requested_configuration = provider_plan.prepare(initial_configuration, scenario)
     admission.stage = 'executor_sources'
     source_snapshot = executor_sources.read(package)
     source_catalogue = executor_sources.catalogue(source_snapshot)
@@ -2103,7 +2162,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     from .editions import input_route, target, validate_initial_world, validate_scenario
     selected = target(P.snapshot())
     if launch_notice is not None:
-        from .dashboard import require_turn
+        from .queue_client import require
+        require_turn = require().require_turn
         admission.stage = 'launch_board'
         require_turn(*launch_notice, selected['edition'])
         admission.stage = 'edition_and_backend'
@@ -2127,8 +2187,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     from . import test_extension
     extension_plan, extension_sources = test_extension.prepare(requested_configuration, scenario)
     admission.stage = 'provider_plan'
-    from .provider_plan import validate as validate_provider_plan
-    validate_provider_plan(requested_configuration, scenario, extension_plan)
+    provider_plan.validate(requested_configuration, scenario, extension_plan)
     from .qualification_run import canonical_scenario
     qualifying = canonical_scenario(selected['edition'], scenario)
     expected_profile = run_inputs.PROFILE_FIELD in expected
@@ -2144,8 +2203,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         admission.stage = 'qualification_inputs'
         qualification_plan(requested_configuration, scenario, extension_plan)
         if selected['edition'] == 'vr':
-            verified_driver_build()
-            stock_driver_archive()
+            driver_inputs = qualification_driver_inputs(P.runtime)
     admission.stage = 'startup_policy'
     if selected['edition'] == 'vr':
         from .vr_startup import require_configuration
@@ -2201,7 +2259,10 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         if expected_profile:
             state['qualificationProfileInputs'] = approved_profile
         if qualifying and selected['edition'] == 'vr':
-            state['qualificationDriverArchiveSha256'] = DRIVER_ZIP_HASH
+            if 'bundledDriverSha256' in driver_inputs:
+                state['qualificationBundledDriverSha256'] = driver_inputs['bundledDriverSha256']
+            else:
+                state['qualificationDriverArchiveSha256'] = driver_inputs['stockDriverArchiveSha256']
         state['driverBackend'] = driver_backend
         state['inputBackend'] = input_backend
         if launch_notice is not None:
@@ -2374,21 +2435,26 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
 
 
 def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=1, queue_timeout=None, **options):
-    """Route installed CLI runs and queued orders through the same cross-edition board."""
-    from . import __version__, component_selection, dashboard
-    from .editions import target
-    from .launch_attempts import await_free_host, run_on_board
+    """Choose the launch route once. A failed reservation must never fall back to direct."""
+    from . import queue_client
 
     check_staging_limits(P.value)
-    automatic = launch_notice is None
-    order = options.get('order')
     if queue_timeout is not None:
         if type(queue_timeout) is not int or queue_timeout <= 0 or queue_timeout > sys.maxsize:
             raise ValueError('Expected a positive number of seconds for --queue-timeout')
-        if not automatic or order or (requester is None and component_selection.selected() is None):
+        if launch_notice is not None or options.get('order'):
             raise ValueError('--queue-timeout requires an automatic Launch Queue request')
-    if automatic and requester is None and component_selection.selected() is None:
-        return run(profile, scenario, **options)
+    with queue_client.connection() as dashboard:
+        return _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, queue_timeout, options)
+
+
+def _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, queue_timeout, options):
+    from . import __version__
+    from .editions import target
+    from .launch_attempts import await_free_host, repeat, run_on_board
+
+    automatic = launch_notice is None
+    order = options.get('order')
     edition = target(P.value)['edition']
     if automatic:
         if edition == 'vr' and not order:
@@ -2397,6 +2463,21 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
                 status = file_driver_status(P.runtime)
                 if not status['ready']:
                     raise Blocked(status['reason'])
+    def once():
+        rows = []
+        run(profile, scenario, launch_notice=launch_notice, **options,
+            terminal_sink=lambda result, state: rows.append((result, state)))
+        return rows[0]
+
+    if dashboard is None:
+        if not automatic:
+            raise ValueError('A supplied ticket requires its Launch Queue installation')
+        with native.SessionMutex():
+            history = repeat(scenario, once, attempts)
+        result = dict(history[-1], launchAttempts=history, launchMode='direct')
+        print(json.dumps(result), flush=True)
+        return 0 if result['result'] == 'passed' and result['restored'] else 1
+    if automatic:
         # The legacy order queue already owns the session mutex. A queued order must
         # remain pending instead of holding that mutex while waiting for another run.
         reuse = options.get('restart_idle_mo2') or P.value.get('reuse_test_profile')
@@ -2404,15 +2485,9 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
         try:
             launch_notice = reserve(edition, requester or 'Autotest', __version__,
                                     timeout=0 if order else (queue_timeout or 1800))
-        except dashboard.QueueWaitExpired as error:
+        except getattr(dashboard, 'QueueWaitExpired', ()) as error:
             print(json.dumps(error.result()), flush=True)
             return 2
-
-    def once():
-        rows = []
-        run(profile, scenario, launch_notice=launch_notice, **options,
-            terminal_sink=lambda result, state: rows.append((result, state)))
-        return rows[0]
 
     try:
         result = run_on_board(launch_notice, edition, scenario, once, attempts)
@@ -2438,11 +2513,13 @@ def main(argv=None):
         if name == 'run':
             item.add_argument('--scenario', type=Path, required=True)
             item.add_argument('--json', action='store_true', help='Write the terminal JSON to stdout and progress to stderr')
-            item.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
+            pins = item.add_mutually_exclusive_group()
+            pins.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
+            pins.add_argument('--expected-inputs-json', help='Inline input hashes supplied by the local agent API')
             item.add_argument('--board-db', type=Path, help='Require an eligible request on this standalone launch board')
             item.add_argument('--launch-attempts', type=int, choices=range(1, 6),
-                              help='Board launch attempts including the first (default 3)')
-            item.add_argument('--requester', help='Join the shared Dashboard automatically with this name')
+                              help='Maximum startup attempts including the first (default 3)')
+            item.add_argument('--requester', help='Label the request when Dashboard is installed')
             item.add_argument('--queue-timeout', type=int, metavar='SECONDS',
                               help='Wait for automatic queue admission and an idle host (default 1800 seconds)')
             item.add_argument('--board-id', help='Existing launch request ID')
@@ -2474,17 +2551,17 @@ def main(argv=None):
             if any(value is not None for value in launch_notice):
                 parser.error('--board-db, --board-id and --board-requester must be supplied together')
             launch_notice = None
-        from . import component_selection, dashboard
+        from . import component_selection, queue_client
         installed = component_selection.selected() is not None
         if launch_notice and args.requester is not None:
             parser.error('Use --requester or an existing Dashboard request')
-        if installed and launch_notice and args.board_db.resolve() != dashboard.DEFAULT_DB.resolve():
+        if installed and launch_notice and args.board_db.resolve() != queue_client.require().DEFAULT_DB.resolve():
             parser.error('Installed components share the default Dashboard')
-        automatic = not launch_notice and (installed or args.requester is not None)
-        if args.launch_attempts is not None and not (launch_notice or automatic):
-            parser.error('--launch-attempts requires a board request')
         from .run_inputs import validate
         input_pins = validate(read_json(args.expected_inputs)) if args.expected_inputs is not None else None
+        if args.expected_inputs_json is not None:
+            from .command_bus import strict_json
+            input_pins = validate(strict_json(args.expected_inputs_json))
         progress = _progress_to_stderr.set(args.json)
         try:
             return dispatch(args.profile, args.scenario, fault=args.fault, restart_idle_mo2=args.restart_idle_mo2,

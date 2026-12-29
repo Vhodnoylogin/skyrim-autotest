@@ -1,22 +1,20 @@
 {
   "schemaVersion": 1,
-  "storagePolicy": "Keep external programs, source, archives and SDKs outside Git. The MO2 archives include the unmodified Windows x64 Python runtime.",
+  "storagePolicy": "The Windows x64 interpreter is external. Keep private configuration and runtime outside MO2.",
   "launchQueue": {
-    "archive": "Skyrim-Launch-Queue-0.5.3.zip",
-    "sha256": "c67a851f7fdadd37062a2c6f059932452b61f32dc170fb7824066f5c2b826a83",
-    "bundledInstaller": "queue/Install.cmd --quiet",
-    "compatibleVersions": ["0.5.1", "0.5.2", "0.5.3"],
-    "install": "Install.cmd --quiet",
-    "launcher": "%LOCALAPPDATA%/Skyrim Launch Queue/Dashboard.cmd",
-    "scope": "One external installation per Windows account. Use run --requester NAME for automatic acquisition and cleanup."
+    "archive": "Skyrim-Launch-Queue-0.5.4.zip",
+    "sha256": "68ffdd535ce966f172b6ccb7267b630d1ea39c563cce34f0022b4b84e2cd95b7",
+    "compatibleVersions": ["0.5.1", "0.5.2", "0.5.3", "0.5.4"],
+    "optional": true,
+    "location": "%LOCALAPPDATA%/Skyrim Launch Queue",
+    "override": "SKYRIM_LAUNCH_QUEUE",
+    "scope": "Dashboard owns the shared launch queue. Runs reserve automatically when installed and launch directly when absent."
   },
   "required": [
     {
       "id": "python",
       "versionMinimum": "3.11",
-      "requiredFor": "Developer checkout or portable build. Both MO2 archives include the interpreter.",
-      "embedded": "python-3.14.11-embed-amd64.zip",
-      "embeddedSha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
+      "requiredFor": "One external CPython x64 installation for all editions, agents and the optional Dashboard.",
       "source": "https://www.python.org/downloads/windows/"
     },
     {
@@ -57,7 +55,7 @@
       "id": "sksevr",
       "editions": ["vr"],
       "observedVersion": "2.0.12",
-      "source": "https://skse.silverlock.org/"
+      "source": "https://www.nexusmods.com/skyrimspecialedition/mods/30457?file_id=499284&tab=files"
     },
     {
       "id": "mo2",
@@ -80,7 +78,7 @@
       "id": "mo2-api-bridge",
       "testedInstalledVersion": "2.3.8",
       "observedBuildSha256": "750268060c9531ba5328749589d46379d9abc00583d9e069b4b35ce72273e170",
-      "source": "https://github.com/Vhodnoylogin/MO2-ApI-Bridge/releases",
+      "source": "https://www.nexusmods.com/skyrimspecialedition/mods/194799",
       "historical237": {
         "testedInstalledVersion": "2.3.7",
         "source": "https://github.com/Vhodnoylogin/MO2-ApI-Bridge/releases/tag/v2.3.7",
@@ -179,7 +177,7 @@
     "sdkHeader": "https://raw.githubusercontent.com/ValveSoftware/openvr/v1.26.7/headers/openvr_driver.h",
     "sdkHeaderSha256": "2d0f91ea9bfe0ef1a60d0010f7a8fb8b4ce8bed759803c135ce4f185bdf4a9ab",
     "rebuildCommand": "python -m skyrim_autotest --config <external JSON> build-driver",
-    "redistribution": "Not included in distributions; preserve external archive licenses and verify permissions before redistributing derived binaries.",
+    "redistribution": "The Nexus VR core ships the verified x64 adapter and two settings files with the Valve OpenVR license. The standalone developer kit builds the adapter externally.",
     "sourceFiles": "skyrim_autotest/driver_sources.json; raw exact-commit files are fetched individually and SHA-256 checked",
     "credits": [
       "DubiousDuo / DubiousDodo",
@@ -209,7 +207,7 @@
       "worker": "voice_worker.py",
       "configuration": "audio.json",
       "protocol": 1,
-      "verify": "Polygon.cmd self-test --broker ABSOLUTE_AUDIOLAB_FOLDER --wav NEW_ABSOLUTE_WAV"
+      "verify": "python -I -B run.py polygon self-test --broker ABSOLUTE_AUDIOLAB_FOLDER --wav NEW_ABSOLUTE_WAV"
     },
     {
       "id": "assisted-voice-asr",
@@ -254,8 +252,8 @@
     },
     {
       "id": "world-observer",
-      "source": "https://github.com/Vhodnoylogin/skyrim-world-observer",
-      "rebuild": "Follow its tools/build.py and hash-pinned dependencies.json, output externally, stage own DLL via staged_plugins."
+      "source": "development/plugins/world-observer",
+      "rebuild": "Internal build input. Use tools/build_se.py for SE or tools/build.py for VR in this source directory. Keep outputs outside Git."
     },
     {
       "id": "devkit",

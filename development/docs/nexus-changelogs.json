@@ -1,0 +1,29 @@
+{
+  "0.6.4": [
+    "The VR core now includes the x64 driver for a virtual headset and both controllers. Start with a fresh runtime without a separate driver download or Visual Studio Build Tools.",
+    "Check vrFileDriver in autotest_check for the driver version and readiness. Replace the complete VR core in MO2 if any file is missing or damaged."
+  ],
+  "0.6.3": [
+    "Split the core into separate SE/AE and VR downloads with file requirements for each edition. Replace the previous combined core in MO2.",
+    "Added world.snapshot to the Autotest API. The matching in-game reader is included and selected automatically.",
+    "Fixed an MCP parsing error when sending a valid nested scenario directly to autotest_check.",
+    "Updated Physics to recognize API-based installations without a batch launcher. Reinstall Physics if you use Geometry, Havok, CBPC or FSMP."
+  ],
+  "0.6.2": [
+    "Fixed a VR cleanup issue that left Steam and its web helpers using a test run's temporary folders after an authorized client restart.",
+    "Autotest now restores the Windows user's TEMP and TMP for Steam. Set steam_client_temp to use an existing permanent folder on your test drive instead."
+  ],
+  "0.6.1": [
+    "Added a local MCP API so coding agents can validate a scenario, start a test, inspect failed steps and check restoration.",
+    "Combined SE/AE and VR in one MO2 installer. Choose the edition that matches your test instance.",
+    "Removed the bundled interpreter and CMD launchers. The agent now uses your 64-bit Python 3.11 or newer.",
+    "Made Dashboard optional. Setup checks for it locally. Starting a test requests a turn only when Dashboard is installed. Otherwise the test starts directly.",
+    "Bundled Geometry, Havok, CBPC and FSMP in one optional Physics installer for SE/AE and VR. Choose only the observers your test needs.",
+    "Kept the tested binaries from Geometry 1.1.1, Havok 1.2.0, CBPC 1.1.0 and FSMP 1.1.0. Disable the older individual packages before enabling Physics."
+  ],
+  "0.5.4": [
+    "Packaged the launch queue and Dashboard together as a separate download for shared test machines.",
+    "Kept the existing queue database and support for verified installations of versions 0.5.1 through 0.5.3.",
+    "Removed the bundled Python runtime and batch launchers. Extract outside MO2 and run install.py with 64-bit Python 3.11 or newer."
+  ]
+}

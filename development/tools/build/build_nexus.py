@@ -1,4 +1,4 @@
-"""Produce two self-contained Windows x64 MO2 data archives from a verified portable build."""
+"""Create separate SE/AE and VR cores, the Physics installer and Launch Queue."""
 import argparse
 import hashlib
 import io
@@ -11,15 +11,15 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 from tools import release_components as components
+from tools.build import nexus_fomod as fomod
 from tools.build_distribution import VERSION, write_archive
 from skyrim_autotest.component_selection import EDITIONS, FILENAME
+from skyrim_autotest import vr_driver
 from skyrim_autotest.storage import sha
 
 PREFIX = 'SKSE/SkyrimAutotest/'
-PYTHON = 'python-3.14.11-embed-amd64.zip'
-PYTHON_SHA256 = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
-LAUNCHERS = {'Autotest': ('', 'connect'),
-             'Polygon': ('polygon ', 'polygon')}
+# This download has its own version. Core patches must not change observer bytes.
+PHYSICS_VERSION = '0.6.3'
 GUIDES = {'docs/nexus.md': 'START-HERE.md', 'docs/geometry-plugin.md': 'geometry-plugin.md',
           'docs/physics-plugins.md': 'physics-plugins.md', 'docs/player-dialogue.md': 'player-dialogue.md'}
 RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, *GUIDES}
@@ -36,18 +36,6 @@ def _payload(files, edition):
     examples = {name for name in files if name.startswith('skyrim_autotest/examples/')
                 and name.endswith('.json') and components._role(name) in (components.COMMON, edition)}
     return {name: files[name].read_bytes() for name in required | examples}
-
-
-def support(embedded):
-    raw = embedded.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != PYTHON_SHA256:
-        raise ValueError('Expected the unmodified python.org Windows x64 embeddable package ' + PYTHON)
-    with ZipFile(io.BytesIO(raw)) as python:
-        entries = {'python/' + name: python.read(name) for name in python.namelist()}
-    launcher = (HERE / 'launch.cmd').read_text(encoding='ascii').replace('\n', '\r\n')
-    for program, (command, default) in LAUNCHERS.items():
-        entries[program + '.cmd'] = launcher.replace('@command@', command).replace('@default@', default).encode('ascii')
-    return entries
 
 
 def _se_wait_files(directory):
@@ -70,54 +58,114 @@ def _se_wait_files(directory):
     return files
 
 
-def package(directory, edition, entries, output, *, se_wait_dir=None):
+def _world_files(directory, edition):
+    from skyrim_autotest.world_state import BUILDS, DLL
+    path = directory / edition / DLL
+    if not path.is_file() or not 0 < path.stat().st_size <= 4 * 1024 * 1024:
+        raise ValueError('Missing or oversized world reader for ' + edition)
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != BUILDS[edition][0]:
+        raise ValueError('Unexpected world reader for ' + edition)
+    source = HERE.parents[1] / 'plugins/world-observer'
+    return {'skyrim_autotest/' + DLL: data,
+            'licenses/world/LICENSE': (source / 'LICENSE').read_bytes(),
+            'licenses/world/common.txt': (source / 'notices/common.txt').read_bytes(),
+            'licenses/world/' + edition + '.txt': (source / 'notices' / (edition + '.txt')).read_bytes()}
+
+
+def _vr_driver_files(runtime_dir):
+    """Package only the approved x64 adapter and its two exact configuration files."""
+    from skyrim_autotest import runner
+    if runtime_dir is None:
+        raise ValueError('Use --vr-runtime with the approved external native build')
+    manifest = runner.verified_driver_build(runtime_dir)
+    if (manifest.get('distribution') or any(manifest.get(key) != value for key, value in vr_driver.BUILD.items())
+            or manifest.get('sourceFileHashes') != runner.read_json(vr_driver.PACKAGE / 'driver_sources.json')['files']):
+        raise ValueError('Unexpected VR adapter build or source catalogue')
+    dll = vr_driver.read_pinned(runtime_dir, 'dependencies/driver-build/driver_null.dll', vr_driver.BUILD['dllSha256'])
+    files = {vr_driver.DLL: dll}
+    with ZipFile(io.BytesIO(runner.stock_driver_archive(runtime_dir))) as archive:
+        for name, pin in vr_driver.RESOURCES.items():
+            data = archive.read('null/' + name)
+            if hashlib.sha256(data).hexdigest() != pin:
+                raise ValueError('Unexpected virtual driver resource: ' + name)
+            files[name] = data
+        license_text = archive.read('null/VALVE-OPENVR-LICENSE.txt')
+    prefix = 'skyrim_autotest/' + vr_driver.DIRECTORY + '/'
+    output = {prefix + name: data for name, data in files.items()}
+    output['licenses/virtual-vr/Valve-OpenVR.txt'] = license_text
+    return output
+
+
+def _edition_spec(raw, edition):
+    """Keep acquisition instructions scoped to the installed runtime."""
+    spec = json.loads(raw)
+    if spec['launchQueue'] != _queue_pin():
+        raise ValueError('Portable Launch Queue dependency differs from this build')
+    entries = {item['id']: item for item in spec['required'] if edition in item.get('editions', EDITIONS)}
+    runtime_version = entries.pop('skyrim-' + edition)['observedVersion']
+    entries.pop('steamvr', None)
+    optional = [entries.pop('root-builder')]
+    entries.pop('msvc')
+    for item in entries.values():
+        if item['id'] == 'devbench':
+            item['source'] = 'https://www.nexusmods.com/skyrimspecialedition/mods/181326?file_id=865024&tab=files'
+        for key in list(item):
+            if key.startswith('historical'):
+                del item[key]
+    optional.extend(item for item in spec['optional'] if item['id'] in ('speech-broker-v1', 'assisted-voice-asr'))
+    data = {key: spec[key] for key in ('schemaVersion', 'storagePolicy', 'launchQueue',
+                                       'driver' if edition == 'vr' else 'seGameWait')}
+    if edition == 'vr':
+        upstream = spec['driver']
+        data['driver'] = dict(vr_driver.manifest(), bundleSha256=vr_driver.bundle_sha256(),
+                              path='skyrim_autotest/' + vr_driver.DIRECTORY + '/' + vr_driver.DLL,
+                              stockArchiveRequired=False, license='licenses/virtual-vr/Valve-OpenVR.txt',
+                              credits=upstream['credits'], source=upstream['source'],
+                              use='Autotest stages the virtual headset and controllers for the session and restores the original files.')
+    data.update(edition=edition, observedGameVersion=runtime_version, required=list(entries.values()), optional=optional)
+    return (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+
+
+def core_files(directory, edition, *, world_dir, se_wait_dir=None, vr_runtime=None):
+    if edition not in EDITIONS:
+        raise ValueError('Unexpected game edition')
     prefix = PREFIX
     files = {path.relative_to(directory).as_posix(): path for path in directory.rglob('*') if path.is_file()}
     payload = _payload(files, edition)
     for source, target in GUIDES.items():
         payload[target] = payload.pop(source).replace(b'(nexus.md)', b'(START-HERE.md)')
-    payload.update(entries)
-    if 'queue/manifest.json' in entries:
-        if json.loads(payload['dependencies.json'])['launchQueue'] != _queue_pin():
-            raise ValueError('Portable Launch Queue dependency differs from this build')
-        for name, pin in json.loads(entries['queue/manifest.json']).items():
-            data = payload.get('queue/app/' + name, payload.get(name))
-            if data is None or hashlib.sha256(data).hexdigest() != pin:
-                raise ValueError('Bundled Launch Queue member differs: ' + name)
+    if 'skyrim_autotest/dashboard.py' in payload or 'skyrim_autotest/launch_board.py' in payload:
+        raise ValueError('The Dashboard is a separate download')
+    payload['dependencies.json'] = _edition_spec(payload['dependencies.json'], edition)
+    payload.update(_world_files(world_dir, edition))
     if edition == 'se':
         payload.update(_se_wait_files(se_wait_dir))
         payload['se-wait.md'] = files['docs/se-wait.md'].read_bytes()
-    archive = output / f'Skyrim-Autotest-{edition.upper()}-{VERSION}.zip'
-    write_archive(archive, {prefix + name: raw for name, raw in payload.items()})
-    with ZipFile(archive) as bundle:
-        if (len(bundle.namelist()) != len(payload)
-                or len({name.casefold() for name in bundle.namelist()}) != len(payload)
-                or any(bundle.read(prefix + name) != raw for name, raw in payload.items())):
-            raise ValueError('Invalid Nexus payload: ' + edition)
-    return archive
+    else:
+        payload.update(_vr_driver_files(vr_runtime))
+    return {prefix + name: raw for name, raw in payload.items()}
 
 
-def _queue_payload(entries):
+def _queue_payload():
+    from skyrim_autotest import dashboard, queue_client
     dev = HERE.parents[1]
     source = dev / 'common/src/main/skyrim_autotest'
     setup = dev / 'dashboard/src/main'
-    files = {name: raw for name, raw in entries.items() if name.startswith('python/')}
-    for name in ('dashboard.py', 'native.py'):
-        files['skyrim_autotest/' + name] = (source / name).read_bytes()
+    files = {f'skyrim_autotest/{n}': (source / n).read_bytes()
+             for n in ('dashboard.py', 'native.py', 'process_names.py')}
+    if sha(source / 'dashboard.py') != queue_client.SOURCES[dashboard.QUEUE_VERSION]:
+        raise ValueError('Dashboard API differs from its pinned client input')
     files['skyrim_autotest/__init__.py'] = b''
     files['LICENSE'] = (dev.parent / 'LICENSE').read_bytes()
-    guide = dev / 'docs/launch-queue-install.md'
-    files['START-HERE.md'] = guide.read_text(encoding='utf8').replace('\n', '\r\n').encode()
-    files['Dashboard.cmd'] = (HERE / 'launch.cmd').read_bytes().replace(
-        b'@command@', b'').replace(b'@default@', b'watch').replace(
-        b'Skyrim Autotest archive', b'Skyrim Launch Queue archive')
+    files['START-HERE.md'] = (dev / 'docs/launch-queue-install.md').read_bytes()
     files['run.py'] = (setup / 'run.py').read_bytes()
     payload = {'app/' + name: raw for name, raw in files.items()}
-    for name in ('Install.cmd', 'install.py'):
-        payload[name] = (setup / name).read_bytes()
+    payload['install.py'] = (setup / 'install.py').read_bytes()
     payload['INSTALL.md'] = files['START-HERE.md']
     payload['manifest.json'] = json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in files.items()},
                                           sort_keys=True).encode()
+    fomod.validate(payload)
     return payload
 
 
@@ -137,35 +185,20 @@ def _queue_archive(files, pin):
     return name, raw, digest
 
 
-def _bundled_queue(files):
-    """Reuse the core interpreter and identical files when installing the external queue."""
-    from dashboard.src.main.install import SHARED
-    files = files.copy()
-    installer = files['Install.cmd'].replace(b'app\\python', b'..\\python').replace(b' %*', b' --bundled %*')
-    files['Install.cmd'] = installer
-    return {'queue/' + key: raw for key, raw in files.items()
-            if key != 'INSTALL.md' and not key.startswith('app/python/') and key.removeprefix('app/') not in SHARED}
-
-
-def build_dashboard(checked, output):
-    name, raw, digest = checked
-    output.mkdir()
+def _write(output, name, files):
+    fomod.validate(files)
     archive = output / name
-    archive.write_bytes(raw)
-    if sha(archive) != digest:
-        raise ValueError('Standalone Launch Queue failed readback')
-    (output / 'SHA256SUMS.txt').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
-    return {'archives': {archive.name: digest}}
+    write_archive(archive, files, exclusive=True)
+    with ZipFile(archive) as bundle:
+        if (len(bundle.namelist()) != len(files)
+                or any(bundle.read(member) != raw for member, raw in files.items())):
+            raise ValueError('Nexus readback failed: ' + name)
+    return sha(archive)
 
 
-def build(distribution, manifest_sha256, embedded, output, *, dashboard=False, se_wait_dir=None):
-    entries = support(embedded)
+def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, world_dir, vr_runtime):
     output = components._fresh(output)
-    queue = _queue_payload(entries)
-    checked = _queue_archive(queue, _queue_pin())
-    if dashboard:
-        return build_dashboard(checked, output)
-    entries.update(_bundled_queue(queue))
+    queue_name, queue, queue_digest = _queue_archive(_queue_payload(), _queue_pin())
     with tempfile.TemporaryDirectory(prefix='sa-', dir=output.parent) as temporary:
         parts, staged = Path(temporary) / 'parts', Path(temporary) / 'release'
         manifest = components.build(distribution, manifest_sha256, parts)
@@ -175,29 +208,34 @@ def build(distribution, manifest_sha256, embedded, output, *, dashboard=False, s
         for edition in EDITIONS:
             directory = Path(temporary) / edition
             components.install(parts, pin, directory, [edition])
-            archive = package(directory, edition, entries, staged, se_wait_dir=se_wait_dir)
-            hashes[archive.name] = sha(archive)
+            payload = core_files(directory, edition, se_wait_dir=se_wait_dir, world_dir=world_dir,
+                                 vr_runtime=vr_runtime)
+            suffix = 'SE-AE' if edition == 'se' else 'VR'
+            name = f'Skyrim-Autotest-{suffix}-{VERSION}.zip'
+            hashes[name] = _write(staged, name, payload)
+        physics = f'Skyrim-Autotest-Physics-{PHYSICS_VERSION}.zip'
+        hashes[physics] = _write(staged, physics, fomod.physics(observers, PHYSICS_VERSION))
+        (staged / queue_name).write_bytes(queue)
+        if sha(staged / queue_name) != queue_digest:
+            raise ValueError('Standalone Launch Queue failed readback')
+        hashes[queue_name] = queue_digest
         (staged / 'SHA256SUMS.txt').write_bytes(''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode())
         staged.rename(output)
-    sources = {name: digest for role in manifest['components'].values() for name, digest in role['files'].items()}
-    pins = {edition: components.digest(components._catalogue({n: sources[n] for n in runtime(edition)}))
-            for edition in EDITIONS}
-    return {'version': VERSION, 'python': PYTHON, 'pythonSha256': PYTHON_SHA256,
-            'runtimeSourceSha256': pins,
-            'executorSourceSha256': manifest['executorSourceSha256'], 'componentManifestSha256': pin,
-            'manifestSha256': manifest_sha256, 'archives': hashes}
+    return dict(version=VERSION, python='external CPython x64 3.11+', archives=hashes,
+                executorSourceSha256=manifest['executorSourceSha256'], componentManifestSha256=pin,
+                manifestSha256=manifest_sha256)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--distribution', type=Path)
-    parser.add_argument('--manifest-sha256')
-    parser.add_argument('--python-zip', required=True, type=Path, help=PYTHON)
-    parser.add_argument('--se-wait-dir', type=Path, help='Verified build_se_wait.py output for the SE core')
-    parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--dashboard', action='store_true', help='Build the standalone queue installer without executors')
+    parser.add_argument('--distribution', type=Path, required=True)
+    parser.add_argument('--manifest-sha256', required=True)
+    parser.add_argument('--se-wait-dir', type=Path, required=True, help='Verified build_se_wait.py output')
+    parser.add_argument('--observers', type=Path, required=True, help='Directory with the eight verified observer builds')
+    parser.add_argument('--world-dir', type=Path, required=True, help='Pinned native inputs in se/ and vr/')
+    parser.add_argument('--vr-runtime', type=Path, required=True, help='External build-driver runtime and pinned resources')
+    parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    if not args.dashboard and not (args.distribution and args.manifest_sha256 and args.se_wait_dir):
-        parser.error("Nexus builds require --distribution, --manifest-sha256 and --se-wait-dir")
-    print(json.dumps(build(args.distribution, args.manifest_sha256, args.python_zip, args.output,
-                           dashboard=args.dashboard, se_wait_dir=args.se_wait_dir), indent=2))
+    print(json.dumps(build(args.distribution, args.manifest_sha256, args.output,
+                           se_wait_dir=args.se_wait_dir, observers=args.observers, world_dir=args.world_dir,
+                           vr_runtime=args.vr_runtime), indent=2))

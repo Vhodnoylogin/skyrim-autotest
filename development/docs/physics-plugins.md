@@ -3,8 +3,9 @@
 Use the smallest observer that answers the question. For custom builds see
 `docs/plugin-api.md` in the full developer kit. Each project in `plugins` builds independently and
 uses `test-extension`, ABI 1, operation `sample` and a runtime actor FormID.
-Do not add the DLLs to permanent player profiles. Run one managed test through
-the shared Launch Queue and verify restoration before interpreting evidence.
+Choose the matching edition in the optional **Skyrim Autotest Physics** archive.
+Install the selected observers in one separate mod on the test profile. Use a managed
+run and check restoration. Dashboard coordinates the launch when installed.
 
 | Project | What a valid read establishes | What remains unknown |
 | --- | --- | --- |

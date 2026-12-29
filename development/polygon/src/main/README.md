@@ -456,7 +456,7 @@ host config's dashboardRepository, preserving the existing runtime directory.
   Configure host executor to the directory containing skyrim_autotest/.
 - DevBench: https://github.com/alandtse/devbench . Install a compatible VR build;
   configure the actual runtime metadata paths, never a guessed HTTP port.
-- Optional World Observer: https://github.com/Vhodnoylogin/skyrim-world-observer .
+- World-state observation is part of Skyrim Autotest.
   Polygon acquires/builds/installs and qualifies/pins its provider in the separate
   attempt platform manifest; a mod origin declares observations through the interface.
 - Optional headset speech: use the Skyrim VR project's independent asr-listen.py

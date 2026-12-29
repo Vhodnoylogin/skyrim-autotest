@@ -671,13 +671,22 @@ def _snapshot_wire(backend, export, request):
 
 def snapshot(backend, export, request, game, world_generation, admission, witnesses=None):
     state = backend.s.state
-    provider = export['provider']
     if _module(backend, game, export['providerModule']) != admission['module']:
         raise ValueError('Inspect provider module changed after admission')
     wire = _snapshot_wire(backend, export, request)
     raw = backend.call('inspect', wire)
     cursor = snapshot_cursor(export, request, raw, game, world_generation, admission, wire.get('requestNonce'), witnesses)
-    previous = state.get('testExtensionReadCursors', {}).get(provider)
+    check_snapshot_order(state, export, cursor)
+    if _module(backend, game, export['providerModule']) != admission['module']:
+        raise ValueError('Inspect provider module changed during observation')
+    backend.remaining()
+    return raw, cursor
+
+
+def check_snapshot_order(state, export, cursor):
+    """Share replay protection across platform and SDK reads."""
+    game, world_generation = cursor['game'], cursor['worldGeneration']
+    previous = state.get('testExtensionReadCursors', {}).get(export['provider'])
     cell_transition = False
     if export['responseContract'] == 'world-observer-v1':
         key, transition = _observer_transition(state, game, world_generation)
@@ -688,7 +697,3 @@ def snapshot(backend, export, request, game, world_generation, admission, witnes
                 raise ValueError('World Observer retained sample belongs to a different process')
             cell_transition = previous is not None and previous['worldGeneration'] == origin['worldGeneration']
     require_fresh_snapshot(previous, cursor, cell_transition=cell_transition)
-    if _module(backend, game, export['providerModule']) != admission['module']:
-        raise ValueError('Inspect provider module changed during observation')
-    backend.remaining()
-    return raw, cursor

@@ -1,26 +1,44 @@
 # Skyrim test kit for any AI agent
 
-Give the agent this extracted archive, `PROMPT.txt`, a description of the mod,
-and an external configuration appropriate to the actual game. The agent needs
-Windows file, process and command access. Any AI vendor can use the kit.
-Install Python 3.11+ separately. You supply the game, MO2, SKSE, DevBench,
-drivers and any required private test assets.
+## First connection
+
+Give your coding agent access to the extracted kit and paste `PROMPT.txt`.
+You can describe a task later in your own words. Use Windows and an external
+Python 3.11+ installation.
 
 Resolve all paths from the directory containing `run.py` and `docs`.
 If reading this file in the `agent-kit` subfolder, go up one level first.
 For a wheel, resolve the guides from the installed `skyrim_autotest` package.
 
+1. Read the MCP setup in `docs/nexus.md`. For an existing host configuration,
+   put `--config` and its path before `api`. Use the configured test profile
+   and work folder. Never paste a Bridge or DevBench token into chat.
+2. Discover the input schemas with `tools/list` and call `autotest_guide`.
+   A standalone kit may only describe the selected edition and agent profile.
+   Leave missing installation details unverified.
+3. Create missing `tmp`, `logs`, `dumps` and `screenshots` folders in the private
+   work directory and `runs` in the runtime. With the default runtime the results
+   go under `runtime/runs` in the work directory. Keep the folders outside MO2,
+   the game and Git. Report the paths, then stop. This takes no game launch,
+   queue reservation, scenario or code change.
+
+## When the developer asks for a test
+
+Read `docs/agent-testing.md` for planning, observations, recovery and reporting.
+For a live run you supply the game, MO2, SKSE, DevBench, the appropriate drivers
+and any private test assets.
+
 Read `docs/standalone.md` in the distribution for the configuration and the
 complete CLI sequence. In a wheel installation, use
 `python -m skyrim_autotest` in the same commands.
-Set up one external Dashboard for the entire stand using `docs/launch-queue-install.md`.
+On shared stands set up one external Dashboard using `docs/launch-queue-install.md`.
 Share it across all editions and agents. Include `--requester NAME` on each run.
 If `run --help` lists `--queue-timeout`, set it in positive seconds for a busy
 queue, for example `--queue-timeout 5400`. The default is 1800. A response
 with `code=queue_wait_expired` has no launch attempts. If withdrawal is
 unconfirmed, check the displayed ticket ID on the same board before retrying.
 
-1. Read `PROMPT.txt` and `docs/operation-notes.md`. Establish the actual requested scope.
+1. Read `docs/operation-notes.md`. Establish the actual requested scope.
 2. Choose **SE** (Skyrim Special Edition/AE executable) or **VR** explicitly:
 
    ```powershell
@@ -68,7 +86,7 @@ unconfirmed, check the displayed ticket ID on the same board before retrying.
    in the standalone guide. Parse the result from stdout and read the returned
    run directory for game observations and restoration status. Choose the VR
    route and its providers for the requested test.
-7. Confirm `restored` and `launchNoticeClosed` are both true. Resolve an open
+7. Confirm `restored` is true. For a queued run also check `launchNoticeClosed`. Resolve an open
    ticket through the shared Launch Queue before the next launch. See
    `docs/launch-dashboard.md`. The managed runner acquires its own ticket.
 

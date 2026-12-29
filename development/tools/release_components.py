@@ -25,13 +25,13 @@ PARTS = (COMMON, *component_selection.OPTIONAL)
 _MODULES = {
     'common': '''
         __init__ __main__ actor_domain actor_inspection actor_scene admission_receipts agent_action
-        api_contract bootstrap boundary_collection bridge_vfs capture_artifact capture_events cli
+        agent_api api_contract bootstrap boundary_collection bridge_vfs capture_artifact capture_events cli
         collected_fault collection command_bus command_bus_http command_bus_mcp command_endpoint
-        component_selection config connection copied_profile crash_capture dashboard devbench_startup
+        component_selection config connection copied_profile crash_capture process_names queue_client devbench_startup
         startup_diagnostics startup_wait
         editions effect_archive effect_witness executor_sources exit_projection
         fixture_actors fixture_anchor fixture_files fixture_request fixture_visibility
-        frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity
+        frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity world_state
         inspect_dependencies inspect_extension inspect_series installation installed_plugins interactive
         interactive_artifacts interactive_bindings inventory_events launch_attempts launch_lineage
         launch_receipts launch_recovery launch_refusal launch_vfs legacy_adapters managed_profile_archive
@@ -57,7 +57,7 @@ _MODULES = {
     '''.split(),
     'vr': '''
         build_driver grip_exchange hardware mobility_probe qualification_vr qualification_vr_continuation
-        raw_openvr reach_posture virtual_calibration vr_button vr_control vr_controller
+        raw_openvr reach_posture virtual_calibration vr_button vr_control vr_controller vr_driver
         vr_grip_continuation vr_grip_fixture vr_grip_observation vr_hand_motion vr_hand_world
         vr_handler_debug vr_hardware vr_hardware_pickup vr_inventory vr_melee vr_motion vr_pickup
         vr_pickup_binding vr_pin_review vr_probe vr_process_custody vr_save_mapping vr_session vr_startup
@@ -70,7 +70,7 @@ _MODULES = {
 }
 # Standalone reviews and shared adapter utilities belong to the portable kit.
 _DEVELOPER = {
-    'common': 'adapter_contract dashboard_reset draft_readiness fixture_settings platform_mapping readback_archive restart_archive save_archive snapshot_archive',
+    'common': 'adapter_contract dashboard dashboard_reset draft_readiness fixture_settings platform_mapping readback_archive restart_archive save_archive snapshot_archive',
     'se': 'motion_archive photo_archive photo_selection',
     'vr': 'tracking_basis',
 }

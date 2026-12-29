@@ -53,7 +53,12 @@ observed during review. Save it beside the old configuration, then copy its
 proposed custody field to the exact replay configuration. Exact replay
 preflight checks those hashes again and refuses subsequent executable changes.
 
-For full-cycle qualification, put the pinned upstream null-driver ZIP in
+The VR core for MO2 uses its own x64 adapter and two pinned settings files for
+virtual input. Confirm `vrFileDriver.ready` and `source=bundled` in `config-check`.
+Use a clean runtime if desired. Qualification records `bundledDriverSha256` and
+`fileAdapterSha256` and checks the files again before SKSE dispatch.
+
+For standalone full-cycle qualification, put the pinned upstream null-driver ZIP in
 `<autotest-runtime>/dependencies/driver-dedb8ab.zip` alongside the
 `driver-build` directory. The ZIP supplies SteamVR's stock driver
 resources. Use the `driver.archive` URL and `driver.archiveSha256` from
@@ -293,7 +298,7 @@ atomic checkpoint. It keeps the original ledger, known exits and failure.
 ```
 
 Only after `recorded`, run the unchanged installed
-`Autotest.cmd --config <original-config> recover`. A checkpoint alone
+`python -I -B -X utf8 .\run.py --config <original-config> recover`. A checkpoint alone
 leaves `restored=false`. A changed input, an ambiguous write or any refusal
 requires inspecting the current state before another action. Do not edit
 the ledger or apply another checkpoint to an already recorded run.
