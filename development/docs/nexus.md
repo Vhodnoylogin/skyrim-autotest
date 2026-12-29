@@ -16,7 +16,7 @@ in the SE archive for details.
 
 ## Install and connect
 
-1. Choose **Mod Manager Download** for the right main file. In MO2 open **Downloads**, double-click the archive and accept the `SKSE` data tree. Enable the mod in a test profile. For an upgrade replace the whole old mod.
+1. Choose **Mod Manager Download** and double-click the archive in MO2's **Downloads** tab, or use **Install a new mod from an archive** for a ZIP downloaded from GitHub. Accept the `SKSE` data tree. Enable the mod in a test profile. For an upgrade replace the whole old mod.
 2. Right-click the enabled mod and choose **Open in Explorer**. Copy this folder path. Close MO2 before a managed test and leave Steam signed in.
 3. Paste the prompt below into your agent. Replace only `<MOD_FOLDER>` with that path. You do not need to find a script or supply the edition, a port or a profile name. Installation adds no ESP, MCM menu or background listener.
 

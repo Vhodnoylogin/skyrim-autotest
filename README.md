@@ -1,8 +1,15 @@
 # Skyrim Autotest
 
-**0.6.0a7** · Development preview · Windows x64 · [Install from Nexus with MO2 and connect your agent](development/docs/nexus.md)
+**0.6.0** · Windows x64 · [Download the release](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0) · [Install with MO2 and connect your agent](development/docs/nexus.md)
 
-Install **Skyrim Autotest SE** for Steam SE/AE (SkyrimSE.exe 1.7.104.0, SKSE64 2.3.1) or **Skyrim Autotest VR** for SkyrimVR.exe 1.4.15.0 (SKSEVR 2.0.12). Each is a separate MO2 main file with its own Python. Use Mod Manager Download, double-click the file in Downloads, accept the SKSE tree and enable it in a test profile. Right-click the mod, choose **Open in Explorer** and copy the folder path. Close MO2 before testing.
+Skyrim Autotest runs repeatable mod tests in an isolated copy of a Mod Organizer 2 profile. Run a script, let a local agent choose actions, or play alongside an agent. Each managed run records what happened and checks restoration.
+
+| Game | Download | Tested runtime |
+| --- | --- | --- |
+| Steam Special Edition / Anniversary Edition | [Skyrim Autotest SE](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.0/Skyrim-Autotest-SE-0.6.0.zip) | SkyrimSE.exe 1.7.104.0 with SKSE64 2.3.1 |
+| Steam VR | [Skyrim Autotest VR](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.0/Skyrim-Autotest-VR-0.6.0.zip) | SkyrimVR.exe 1.4.15.0 with SKSEVR 2.0.12 |
+
+Each core includes Python and the shared Launch Queue installer. In MO2 choose **Install a new mod from an archive**, select the ZIP, accept the SKSE tree and enable the mod in a dedicated test profile. Right-click the mod, choose **Open in Explorer** and copy the folder path. Close MO2 before testing. Install optional Geometry, Havok, CBPC and FSMP observers as separate mods only when a test needs them.
 
 **Give this prompt to your local agent. Replace only `<MOD_FOLDER>`.**
 
@@ -177,7 +184,7 @@ contain no observer DLLs.
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.6.0a7-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.6.0-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
