@@ -1,0 +1,117 @@
+# Skyrim World Observer
+
+The **0.3.1-se104 source candidate** adds direct read-only SKEE aggregates,
+zero-preserving morph presence/key observations, bounded OBody native callback
+receipts and assignment reads, plus sampled NPC sex/race/weight and 3D-root
+identity. These new domains are **not game-qualified**. See
+[SE observations](docs/se-observations.md), [SKEE](docs/skee-observation.md),
+[OBody](docs/obody-observation.md) and [CBPC limitations](docs/cbpc-observation.md).
+It is not a replacement for the earlier exact build's retained qualification.
+
+The separate **0.3.0-se104** variant supports Skyrim SE1.7.104.0 reference and
+node observations using the modern SDK. See [SE build and contract](docs/se104.md).
+It excludes VR picking, actor inventory state, physics and rendered images.
+The original VR0.2.6 target and its dependencies remain separate.
+The exact SE104 build completed a real14-check reference/node and actor-consumer
+qualification; the verified scope and limits are recorded in that document.
+
+The 0.2.6 source candidate adds optional `actorState:true` to reference snapshots:
+actual actor life/restraint/knock state, worn inventory forms and left/right
+equipped forms. Reference scale percent is read from the typed native runtime
+field (asserted relative offset8; VR reference offset0x90), independently of
+GetScale/effective actor height. Both raw reference percent and effective scale
+are retained; a reference1 may have effective scale1.03 without a failed mutation.
+It uses noInit inventory reads, bounds returned entries to256 and
+reports unavailable for nonactors/oversize inventory. Map construction still
+depends on the engine inventory size. Fixed-duration passive physics captures
+are described in [physics](docs/physics.md). These additions require separate
+live qualification before replacing any verified installed build.
+
+A read-only Skyrim observer with separate VR and exact SE104 targets. One DevBench request copies
+selected reference and skeleton-node state in one SKSE main-thread task. The
+result identifies the session, world-load generation, sample, producing frame,
+phase and units. Missing objects/nodes are explicit unavailable results.
+
+This is an optional automation plugin, not a controller driver or game launcher.
+Mods under test receive ordinary input and require no changes.
+
+## VR requirements
+
+- Skyrim VR 1.4.15 and SKSEVR 2.0.12; this plugin refuses other game runtimes.
+- DevBench >=1.5.0 for extension registration; tested host baseline is 1.22.0.
+- VR Address Library required by CommonLibSSE-NG; use the existing installed
+  VR address database for this game version.
+- Microsoft Visual Studio Desktop C++ tools, CMake >=3.24, Git and Python3.11+.
+
+External dependencies are downloaded into the **external build directory**, never
+vendored into this repository. Pins and build instructions are in
+[dependencies.json](dependencies.json). Game saves, credentials, logs, traces,
+downloaded sources and DLL/build outputs belong outside Git.
+
+## VR build
+
+```powershell
+python tools/build.py --build-dir D:/Builds/skyrim-world-observer
+```
+
+The build tool discovers Visual Studio's bundled CMake if needed. For a verified
+existing CommonLibSSE-NG3.7.0 build, pass `--dependency-cache <external _deps>`;
+its source commit is checked. Default clean builds fetch hash-checked archives
+of the exact dependency commits, without copying them into this repository.
+Use an empty build directory for changing the dependency mode. Build outputs are
+in `<build-dir>/Release` and the installable DLL is `SkyrimWorldObserver.dll`.
+
+Install the DLL as a **separate MO2 mod**, in `SKSE/Plugins/`. Enable it only in
+the intended test profile. Do not overwrite other mods. It creates no persistent
+game settings, saves or world objects. The optional console client writes only
+to the explicitly requested external trace file.
+
+## Query
+
+Find the running host from DevBench runtime.json. No token or fixed port is
+stored in this repository.
+
+```json
+{"kind":"world_observer","refs":["0x14"],"nodes":[
+  {"ref":"0x14","name":"NPC R Hand [RHnd]","firstPerson":true},
+  {"ref":"0x14","name":"NPC R Hand [RHnd]","firstPerson":false}
+]}
+```
+
+POST this to `/api/tool/inspect`; use `action:"capabilities"` for discovery.
+Alternatively `python tools/observe.py --runtime <runtime.json> --query examples/player.json`
+prints one snapshot. Add `--output <outside-repo.jsonl> --duration 5 --interval .2`
+for a bounded trace. Recording never overwrites a file, reports missed scheduling
+intervals and refuses mixed game sessions. It is sampled telemetry, not proof of
+unobserved transitions between samples.
+
+## Contract and limits
+
+[docs/contract.md](docs/contract.md) describes bounds and quality. Reads are
+consistent within one main-thread task; **physics and renderer are not frozen or
+synchronized**. Raw addresses are not exported. Scene transforms are engine units
+and must not be confused with OpenVR metres. Version0.2.0 adds optional
+read-locked rigid-body velocities/status and passive Havok contact callbacks;
+see [docs/physics.md](docs/physics.md). Contacts identify their callback phase
+and do not prove final solver acceptance or absence of collisions. Render pixels
+remain unavailable. No synthetic interaction or arbitrary script/memory access exists.
+
+Queued requests are abandoned after their deadline. An already-started read may
+finish after the client times out; its outcome is not reported as success. Loading
+interrupts generation continuity. World-load messages are emitted through the
+existing DevBench event bus, whose retention is managed by the host.
+
+Our source is MIT licensed. Dependencies keep their respective upstream licenses.
+This repository publishes source, not a redistributed third-party package.
+Before distributing a compiled DLL, include notices for pinned CommonLibSSE-NG,
+fmt, spdlog, nlohmann/json, rapidcsv and the MIT DevBench integration glue. Rapidcsv
+uses BSD-3-Clause; the other listed pins use MIT/MIT-style notices.
+
+## Verification
+
+`ctest --test-dir <build-dir> -C Release --output-on-failure` checks request bounds,
+invalid identifiers, timeout cancellation, stale generations, transform data,
+physics subscription leases/epochs, contact-ring gaps and native lock validation.
+`python -m unittest discover -s tests -p "test_*.py"` checks trace safety and loss
+accounting. Compilation does not replace the separate live qualification reported
+in the project journal; see [docs/validation.md](docs/validation.md).
