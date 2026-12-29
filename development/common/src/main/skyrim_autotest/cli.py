@@ -283,7 +283,9 @@ def main(argv=None):
                 raise ConfigurationError('config-check --profile requires --qualification')
             if options.qualification and options.scenario is None:
                 raise ConfigurationError('config-check --qualification requires --scenario PATH')
+            from .api_contract import devbench_requirement
             result = {"schemaVersion": 1, "configurationValid": True,
+                      "devbenchRequirement": devbench_requirement(),
                       "runtime": str(P.runtime), "windows": os.name == "nt"}
             from . import queue_client
             result['launchQueue'] = queue_client.describe(value.get('mo2'))

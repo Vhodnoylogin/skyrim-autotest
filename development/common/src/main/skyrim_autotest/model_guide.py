@@ -4,6 +4,7 @@ from importlib.resources import files
 import json
 
 from . import __version__, component_selection
+from .api_contract import devbench_requirement
 from .scenarios import validate
 
 
@@ -73,6 +74,7 @@ def catalogue(edition, components, commands):
                    'speech': 'optional local Speech Broker v1', 'liveAudio': 'explicit device IDs only',
                    'guide': 'player-dialogue.md'},
         'agentSetup': {'manifest': 'dependencies.json',
+                       'devbench': devbench_requirement(),
                        'api': {'transport': 'MCP stdio', 'entry': 'run.py api', 'localOnly': True},
                        'dashboard': {'optional': True, 'scope': 'one Launch Queue per Windows account',
                                      'singleton': True, 'viewerRequired': False,

@@ -5,7 +5,7 @@ import re
 import time
 import uuid
 
-from .api_contract import qualify_action
+from .api_contract import MINIMUM_DEVBENCH, STOCK_DEVBENCH_SHA256, qualify_action
 from . import inspect_extension
 from .platform_client import PlatformClient, owned_world
 from .semantic_companion import json_equal, result_type
@@ -14,7 +14,7 @@ from .semantic_companion import json_equal, result_type
 ACTION = 'look-at-fixture'
 DOMAIN = 'se-gameplay'
 TOOL = 'se_look_input'
-# This exact public build exposes UI pointer movement, not relative camera input.
+# Public builds expose UI pointer movement. Camera input needs a separate tool.
 _STOCK_143 = 'c0cf1d78a43b8cf511d16de69bc1abd6e1c931b1925235d38f6987b84fc4a2ba'
 DRIVER_CONTRACT = 'devbench-se-look-input/1'
 MODULE = 'AutotestSELookObserver.dll'
@@ -36,8 +36,9 @@ def policy(value):
     if (type(value) is not dict or not required <= set(value) <= required | {'cameraObserverSha256'}
             or any(type(pin) is not str or not _SHA256.fullmatch(pin) for pin in value.values())):
         raise ValueError('se_look requires exact DevBench and SE look DLL SHA-256 pins and accepts a camera DLL pin')
-    if value['devbenchSha256'] == _STOCK_143:
-        raise ValueError('Stock DevBench 1.43.0 lacks se_look_input. Use a qualified relative-look build '
+    version = {_STOCK_143: '1.43.0', STOCK_DEVBENCH_SHA256: MINIMUM_DEVBENCH}.get(value['devbenchSha256'])
+    if version:
+        raise ValueError(f'Stock DevBench {version} lacks se_look_input. Use a qualified relative-look build '
                          'for se_look, including crosshair release on menu exit.')
     return value
 

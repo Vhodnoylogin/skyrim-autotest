@@ -168,6 +168,11 @@ class LookTests(unittest.TestCase):
 
 
 class AimPlanningTests(unittest.TestCase):
+    def test_stock_ui_pointer_movement_cannot_substitute_for_camera_input(self):
+        from skyrim_autotest import api_contract
+        with self.assertRaisesRegex(ValueError, '1.44.0 lacks se_look_input'):
+            se_look.policy({**PINS, 'devbenchSha256': api_contract.STOCK_DEVBENCH_SHA256})
+
     def test_platform_aim_requires_pinned_observer_and_same_target_edition(self):
         scenario = {'steps': [{'tool': 'platform', 'args': {'operation': 'input.perform', 'request': REQUEST}}]}
         se_gameplay.validate('input.perform', REQUEST)

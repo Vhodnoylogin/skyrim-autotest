@@ -39,6 +39,9 @@ class ModelGuideTests(unittest.TestCase):
             self.assertEqual(guide['assist']['defaultActions'], ['inspect-scene'])
             self.assertEqual(guide['assist']['command'], 'polygon')
             self.assertEqual(guide['agentSetup']['manifest'], 'dependencies.json')
+            requirement = guide['agentSetup']['devbench']
+            self.assertEqual(requirement['minimumVersion'], '1.44.0')
+            self.assertIs(requirement['loadSuccess']['loaded'], True)
             self.assertFalse(guide['agentSetup']['speechRequired'])
             self.assertTrue(guide['agentSetup']['dashboard']['singleton'])
             self.assertFalse(guide['agentSetup']['dashboard']['viewerRequired'])

@@ -56,6 +56,11 @@ class Packages(unittest.TestCase):
                 required = {row['id']: row['source'] for row in data['required']}
                 self.assertEqual(set(required), common | extra)
                 self.assertTrue(required['mo2-api-bridge'].endswith('/mods/194799'))
+                provider = next(row for row in data['required'] if row['id'] == 'devbench')
+                self.assertEqual(provider['versionMinimum'], '1.44.0')
+                self.assertEqual(provider['nexusFileId'], 867999)
+                self.assertIn('/mods/181326?file_id=867999&', provider['source'])
+                self.assertFalse(any(key.startswith('historical') for key in provider))
                 bridge = next(row for row in data['required'] if row['id'] == 'mo2-api-bridge')
                 self.assertRegex(bridge['observedBuildSha256'], r'^[0-9a-f]{64}$')
                 self.assertEqual(bridge['ownedCloseCapabilities'], {

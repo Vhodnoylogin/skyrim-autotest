@@ -22,8 +22,7 @@ def routed_script(state, args):
             if set(args) != {'action', 'script'}:
                 raise Blocked('PEX description requires only action and script')
             return script
-        if str(state.get('devbenchVersion')).split('+')[0] == '1.43.0':
-            raise Blocked('Unsafe VM array metadata on DevBench 1.43.0 requires files.read data/base64')
+        raise Blocked('Unsafe VM array metadata requires DevBench files.read data/base64')
 
 
 def describe(script, fetch):
