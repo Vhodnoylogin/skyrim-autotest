@@ -128,7 +128,7 @@ Invoke-AutotestPython $tool --config "$out/example-config.json" config-check --s
 Expect `configurationValid` and `scenarioValid` to be true. This checks the
 declaration only. The new file still contains placeholder paths. For live
 use complete the [VR setup](vr-startup.md), including the driver, Realm of
-Lorkhan, VRIK, HIGGS and World Observer described in the
+Lorkhan, VRIK, HIGGS and the native inputs described in the
 [VR scenario prerequisites](executor-qualification.md#skyrim-vr). Preserve
 other providers when merging settings. Check the actual MO2 Bridge port and
 use preflight before running. No timing extension is required by this example.

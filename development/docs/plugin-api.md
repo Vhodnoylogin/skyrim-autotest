@@ -31,7 +31,7 @@ tests. A low count alone is never a reason to drop functionality.
 | MO2, SKSE, guardian, DevBench readiness, scene/state, Papyrus, menu, game exit and restoration | 20/20 each | Share lifecycle and general tools. |
 | Original save comparison | 15/20 | Keep the safeguard in the executor. |
 | Input, VR driver, semantic platform operations | 13, 10, 9 | Share common actions. Activate edition-specific input only where applicable. |
-| World Observer, interactive hold | 7, 6 | Keep both opt-in. Share the session protocol. |
+| Native world reads, interactive hold | 7, 6 | Keep both opt-in. Share the session protocol. |
 | Separate Havok geometry read | 4/20 | Keep geometry and solver-specific code in external plugins. |
 
 A second sample on December 26 counted declared steps in 170 archived

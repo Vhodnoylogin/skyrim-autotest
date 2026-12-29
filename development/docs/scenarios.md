@@ -306,10 +306,10 @@ the action. An installed PSC source is insufficient.
 The built-in physical mobility and hand probes also qualify a neutral frame
 against the owned VR server before scenario actions. Driver acknowledgements
 and neutral release receipts are retained separately from control effects.
-Physical forward and jump evidence uses atomic World Observer samples of the
-same loaded player, cell and native lifetime. Mobility therefore needs the
-World Observer registration even when the optional standalone observer check
-is omitted. Forward evidence measures net horizontal displacement. Jump
+Physical forward and jump evidence uses atomic samples of the same loaded
+player, cell and native lifetime. Mobility therefore checks registration of
+the core's native reader even when no separate snapshot step is requested.
+Forward evidence measures net horizontal displacement. Jump
 evidence measures the sampled height change under the declared candidate and
 does not determine gait, heading or an animation's exact cause.
 

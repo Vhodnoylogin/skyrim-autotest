@@ -6,7 +6,9 @@ Use one dedicated MO2 profile per project on an existing test instance. If the s
 
 For virtual VR, check `vrFileDriver.ready` in `config-check` output. A valid scenario can be checked offline before a driver is built. A managed file-driver run requires the adapter before launch or queue admission. If it is missing, run `python -I -B -X utf8 .\run.py --config <path> build-driver` using the same external runtime. The pinned upstream archive is a separate cache. Normal runs can fill it. Offline qualification needs that cache prepared too.
 
-Actor reads that identify a live reference, actor mutations, and VR hand checks that request a runtime handle require `world_observer`. Pin `SKSE/Plugins/SkyrimWorldObserver.dll` in `vfs_pins`, stage the DLL, or declare an inspect dependency with its own schema and module pins. A base-record query alone does not need a live actor.
+The SE/AE and VR downloads include their own world reader. Select a [world snapshot](platform.md#world-state-through-autotest) in the scenario or use an interactive session. Autotest prepares the required files, verifies DevBench and checks the native input schema. Reconnect after replacing a core. A base-record query alone does not need a live actor.
+
+Source builds and older hand-authored fixtures can retain explicit native inputs. Do not combine an older pinned module with a different edition's reader. If the input hashes disagree, check the selected profile and core version before running.
 
 The stock DevBench 1.43.0 binary does not export `se_look_input`. Its UI mouse pointer cannot release a gameplay crosshair. Request `se_look` only with a verified relative-input build and matching observers, including when the main-menu exit is the only consumer.
 

@@ -242,7 +242,7 @@ route require separate qualification.
 
 Configure `interactive_session.vrMoveHold` with `role` (the left or right
 wand that controls direct movement in this test profile), `devbenchSha256`,
-and `observerSha256` (the loaded `SkyrimWorldObserver.dll`). Add `platform`
+and `observerSha256` (the VR core's native reader hash from the verified VFS plan). Add `platform`
 to `allowedTools`. Use this scope only with the owned virtual OpenVR file
 adapter and the exact direct-wand profile. The executor reads the current
 game settings for direct movement and quick teleport. It does not set either
@@ -277,7 +277,7 @@ the original HMD and controller poses in place. The sampling interval is
 must cover the selected interval plus 16 seconds and is capped at 32 seconds.
 The last five seconds of the capped operation are reserved from active input
 for cleanup and final observations. The adapter requires the original
-driver and game-context OpenVR readings, increasing World Observer samples
+driver and game-context OpenVR readings, increasing native world samples
 for the same player and cell while input is active, and a confirmed neutral
 release and settled player afterward. It refuses a failed or uncertain
 observation without replaying the pulse.

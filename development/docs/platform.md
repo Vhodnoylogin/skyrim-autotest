@@ -1,5 +1,31 @@
 # Semantic platform backend
 
+## World state through Autotest
+
+Use the matching SE/AE or VR core. The agent can request a snapshot through
+`world.read` in a scripted scenario or as an allowed live action. The MCP guide
+exposes a ready-made step in `platform.worldSnapshot`.
+
+```json
+{
+  "tool": "platform",
+  "name": "Check the player model",
+  "args": {
+    "operation": "world.read",
+    "request": {"observation": "world.snapshot", "refs": ["0x14"]}
+  },
+  "assert": [{"path": "refs.0.loaded3D", "equals": true}]
+}
+```
+
+For a named node, add `"nodes":[{"ref":"0x14","name":"NPC Root [Root]"}]`
+inside `request`. Request up to 16 nonzero reference IDs and 64 named nodes.
+The optional `timeoutMs` is 100–3000 ms and must fit the step deadline. A
+sample describes a single main-thread observation in world coordinates.
+It cannot establish that a mesh was rendered or that a collision took place.
+Autotest checks module identity, the current load generation, the reference
+handles and sample order. An unavailable row fails the read.
+
 The optional [VR Inventory selection observer](vr-inventory-selection.md)
 provides a native FormID read for the currently selected Skyrim VR row and
 supports one guarded virtual trackpad touch with an observed row change.
@@ -135,9 +161,8 @@ Use the world read tools or a mod-specific extension to check them.
 This action is available to CLI scenarios and to local supervised model
 sessions on the virtual route.
 
-Add `"observeWorld":true` to sample game geometry. This option needs a
-configured `inspect_dependencies.world_observer` with the exact
-read-only schema and DLL pins for DevBench and Skyrim World Observer.
+Add `"observeWorld":true` to sample game geometry. The VR core supplies
+the read-only schema and verifies the native modules before the action.
 The executor holds the endpoint for 1500 ms and collects one native
 main-thread snapshot inside that interval, plus snapshots before and
 after playback. It uses the same loaded player, cell and native
@@ -164,7 +189,7 @@ weapon in the logical `right` slot. In left-handed play, use
 ```
 
 The swing needs the virtual OpenVR route, the Ready Weapon observer
-and control-map pins, and the pinned World Observer. It samples the
+and control-map pins. Autotest checks the world reader and samples the
 target together with the player during the held hand endpoint. It
 checks stable health before dispatch and reads the same target after
 one motion, with the equipped weapon still drawn. Each fixture allows
