@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from skyrim_autotest import config, hardware, managed_profile_archive as managed, native, root_builder as rb, runner
-from skyrim_autotest import launch_lineage, vr_startup
+from skyrim_autotest import launch_lineage, mo2_shutdown, vr_startup
 if __package__:
     from . import test_root_builder as fixtures
 else:
@@ -125,9 +125,10 @@ class RootBuilderRunnerTests(unittest.TestCase):
         session = self.session(info)
         events = []
         actual = rb.prepare
-        def close(identity, **kwargs):
+        def close(owner, identity, **kwargs):
+            self.assertIs(owner, session)
             self.assertEqual(identity, idle)
-            self.assertTrue(kwargs['system_command'])
+            self.assertTrue(kwargs['restart'])
             events.append('close')
             self.fixture.identities.pop(identity['pid'])
         def prepare(owned, contract):
@@ -136,7 +137,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
             events.append('prepare')
             actual(owned, contract)
             (self.fixture.data / 'BuildData.json').write_text('synthetic later build metadata')
-        with mock.patch.object(native, 'close', side_effect=close), mock.patch.object(rb, 'prepare', side_effect=prepare):
+        with mock.patch.object(mo2_shutdown, 'close', side_effect=close), mock.patch.object(rb, 'prepare', side_effect=prepare):
             session.setup()
         self.assertEqual(events, ['close', 'prepare'])
         self.assertEqual(staged.read_bytes(), b'explicit staged Root input')
@@ -279,7 +280,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.fixture.identities[11] = idle
         session.state['preflight']['idleMO2'] = idle
         (self.fixture.profile / 'plugins.txt').write_text('*unverified.esm\n')
-        with (mock.patch.object(native, 'close') as close,
+        with (mock.patch.object(mo2_shutdown, 'close') as close,
               mock.patch.object(rb, 'prepare') as prepare,
               self.assertRaisesRegex(ValueError, 'differs from preflight: plugins.txt')):
             session.setup()
@@ -316,10 +317,10 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.fixture.identities[11] = idle
         session.state['preflight']['idleMO2'] = idle
         original = self.fixture.ini.read_bytes()
-        def close(identity, **kwargs):
+        def close(owner, identity, **kwargs):
             self.fixture.identities.pop(identity['pid'])
             self.fixture.ini.write_text(self.fixture.ini.read_text().replace('autobuild=true', 'autobuild=false'))
-        with mock.patch.object(native, 'close', side_effect=close), mock.patch.object(rb, 'prepare') as prepare:
+        with mock.patch.object(mo2_shutdown, 'close', side_effect=close), mock.patch.object(rb, 'prepare') as prepare:
             with self.assertRaisesRegex(ValueError, 'autobuild'):
                 session.setup()
         prepare.assert_not_called()

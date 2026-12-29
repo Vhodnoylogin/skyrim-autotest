@@ -355,8 +355,9 @@ identified archive member blocks dispatch and keeps the competing mod and the
 available backing identity. These observations are scoped to MO2's own reported
 mappings. They do not inventory every BSA or prove continuously absent files.
 
-Use a Bridge that advertises `vfsBatchVerification`, such as the 2.3.7
-candidate. The executor checks the exact test profile in one batch before
+Use a Bridge that advertises `vfsBatchVerification` and supports the
+[shutdown checks](#closing-an-owned-mo2) for owned sessions.
+The executor checks the exact test profile in one batch before
 each cold launch or game restart and retains the response with the reserved
 operation. The Bridge must advertise a consistent effective limit across its
 initial and predispatch readings. The executor refuses an oversized plan
@@ -426,6 +427,33 @@ configuration leaves the DLL to be provided by an installed mod.
 profile, busy processes, SteamVR input profile, Root Builder stock DLL and
 selected mod configurations. Each run stores its resolved config for recovery.
 Do not move runtime or installed code before recovery finishes.
+
+## Closing an owned MO2
+
+For a cold start or an explicitly authorized idle restart, install a Bridge
+whose `GET /session` advertises both `capabilities.guardedMO2Close=true`
+and `capabilities.downloadActivity="mo2-download-state/1"`. Check the
+capabilities on the intended installation. Some earlier 2.6.5 builds share
+the version number but lack these capabilities. Research is optional.
+
+The executor waits up to ten minutes for active transfers, pending requests
+and finalization, then checks the exact process, instance, profile and boot
+before requesting a graceful close. A new download returns the executor
+to the same wait budget. After sending a request this requires a positive
+receipt that Bridge skipped the close for that exact operation. A lost reply
+never permits resubmission. The process has up to 30 seconds to exit. Paused, failed, unknown or expired observations
+block automatic close. A borrowed manager stays open. An unconfirmed exit
+leaves recovery pending. Preserve the work directory and the reservation.
+Inspect the indicated manager and resolve outstanding transfers before
+recovering the same session. Do not dismiss a download interruption prompt.
+
+For an existing shared installation, upgrade Bridge first, then every
+Autotest client, then the optional [Launch Queue](launch-queue-install.md).
+The download-aware executor works with Queue 0.5.1 through 0.5.5, or
+without a Dashboard. Queue 0.5.5 adds download reporting to its own commands.
+Clients pinned only through 0.5.4 reject 0.5.5. Verify client support
+before changing a shared Dashboard. An idle download state never grants
+permission to launch or take over another manager.
 
 ## Candidate reusable profile lifecycle
 

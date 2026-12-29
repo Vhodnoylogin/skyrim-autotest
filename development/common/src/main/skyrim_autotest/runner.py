@@ -280,7 +280,7 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
             raise Blocked('MO2 is busy; an idle restart is not allowed', admission_code='mo2_busy')
     bridge_session = None
     bridge_profile = None
-    if reuse:
+    if idle_mo2:
         ping = request(P.bridge_port, 'ping', token=token)
         bridge_session = request(P.bridge_port, 'session', token=token)
         bridge_profile = ping.get('profile')
@@ -289,7 +289,10 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
                 or Path(bridge_session.get('profilesPath', '')).resolve() != P.profiles.resolve()
                 or not bridge_session.get('serverBootId') or not bridge_session.get('instanceId')
                 or not bridge_profile or not (P.profiles / bridge_profile).is_dir()):
-            raise Blocked('Reusable profile Bridge instance identity mismatch')
+            raise Blocked('Idle MO2 Bridge instance identity mismatch')
+        if not reuse and bridge_session.get('capabilities', {}).get('guardedMO2Close') is not True:
+            raise Blocked('Idle MO2 restart requires a Bridge with download-aware close')
+    if reuse:
         caps = request(P.bridge_port, 'profiles/capabilities', token=token)
         if caps.get('profileSelect') != 'nativeQt':
             raise Blocked('Reusable profiles require native Bridge profile selection')
@@ -344,7 +347,7 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
             'vrProcessCustody': vr_custody, 'vrStartup': vr_startup_info,
             **({'vrHardware': hw_route} if hw_route is not None else {}),
             'viveInputProfile': str(vive_profile) if vive_profile else None, 'viveInputProfileHash': sha(vive_profile) if vive_profile else None,
-            'idleMO2': native.identity(idle_mo2[0]['pid']) if idle_mo2 else None,
+            'idleMO2': ident if idle_mo2 else None,
             'vrpaths': str(vrpaths) if vrpaths else None, 'stockOpenVR': str(original) if original else None, 'stockOpenVRHash': sha(original) if original else None,
             'rootBuilderData': str(rbdata) if rbdata else None, 'dlls': dlls,
             'configHashes': configs,
@@ -857,17 +860,9 @@ class Session:
         self.log('profile-order-source-verified', **order_evidence)
         reuse_profile = P.value.get('reuse_test_profile', False)
         if not reuse_profile and info.get('idleMO2'):
-            self.state['reopenMO2'] = True
-            self.save()
-            self.log('idle-mo2-graceful-close', identity=info['idleMO2'],
-                     request=native.close(info['idleMO2'], system_command=True))
-            end = time.monotonic() + 30
-            while native.alive(info['idleMO2']) and time.monotonic() < end:
-                time.sleep(.5)
-            if native.alive(info['idleMO2']):
-                self.state['reopenMO2'] = False
-                self.save()
-                raise Blocked('Idle MO2 did not close gracefully; refusing to force it')
+            from . import mo2_shutdown
+            mo2_shutdown.close(self, info['idleMO2'], restart=True)
+            self.phase('snapshot', 180)
             profile_inputs.pinned_order_documents(source_profile, order_pins)
         if self.state.get('scenario', {}).get('requireSaveCustody') is True:
             from .save_protection import begin as capture_original_saves
@@ -1178,6 +1173,9 @@ class Session:
                 Path(bridge_identity.get('profilesPath', '')).resolve() != P.profiles.resolve()):
             raise Blocked('SKSE startup requires the exact live owned MO2 Bridge boot and profile directory')
         manager = owned_mo2[0]
+        if not self.state.get('borrowedMO2'):
+            self.state['mo2DownloadSession'] = {k: bridge_identity[k] for k in ('serverBootId', 'instanceId')}
+            self.save()
         bridge = {'session': bridge_identity, 'ping': ping}
         try:
             launch_lineage.verify_context(self.state, bridge, manager, native=native)

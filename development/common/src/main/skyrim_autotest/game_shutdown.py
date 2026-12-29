@@ -295,6 +295,12 @@ def stop_owned_processes(session):
             vr_process_custody.shutdown(session, process_api, time)
             continue
         owned = [p['identity'] for p in session.state['owned'] if p['role'] == role and native.alive(p['identity'])]
+        if role == 'mo2':
+            from . import mo2_shutdown
+            for ident in owned:
+                mo2_shutdown.close(session, ident)
+            # A manager never reaches the generic window or termination fallback.
+            continue
         for ident in owned:
             session.guard_shutdown()
             prior_exit = session.state.get('gracefulGameExit', {})
@@ -312,8 +318,6 @@ def stop_owned_processes(session):
         for ident in owned:
             if native.alive(ident):
                 session.guard_shutdown()
-                if role == 'mo2' and session.state.get('seSkseDispatch', {}).get('outcome') == 'bridge-refused-before-start':
-                    raise RuntimeError('Owned MO2 did not accept graceful close after the Bridge refusal')
                 session.log('forced-stop', role=role, pid=ident['pid'])
                 if role == 'game':
                     session.state['forcedGameStop'] = True

@@ -35,7 +35,7 @@ _MODULES = {
         inspect_dependencies inspect_extension inspect_series installation installed_plugins interactive
         interactive_artifacts interactive_bindings inventory_events launch_attempts launch_lineage
         launch_receipts launch_recovery launch_refusal launch_vfs legacy_adapters managed_profile_archive
-        manual_timeout mapped_image_win32 mapped_images menu_shutdown minidump modal_debug model_guide
+        manual_timeout mapped_image_win32 mapped_images menu_shutdown minidump mo2_downloads mo2_shutdown modal_debug model_guide
         native native_session npc_persistence observer_query owned_saves owner_return owner_scene pex
         photo_index photography photography_pose photography_region platform platform_client platform_math
         player_equipment plugin_forms plugin_order process_exit producer_timing profile_cache profile_inputs

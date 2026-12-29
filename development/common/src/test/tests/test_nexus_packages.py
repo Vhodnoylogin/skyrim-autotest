@@ -149,6 +149,7 @@ class Packages(unittest.TestCase):
         from tools.build import build_nexus as nexus
         files = nexus._queue_payload()
         self.assertIn('app/skyrim_autotest/dashboard.py', files)
+        self.assertIn('app/skyrim_autotest/mo2_downloads.py', files)
         self.assertIn('install.py', files)
         _, raw, digest = nexus._queue_archive(files, nexus._queue_pin())
         self.assertEqual(hashlib.sha256(raw).hexdigest(), digest)
