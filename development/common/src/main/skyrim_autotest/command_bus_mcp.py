@@ -16,6 +16,8 @@ from .command_bus import BusError, CommandBus, OPERATIONS, dispatch, load_config
 
 PROTOCOL_VERSION = "2024-11-05"
 MAX_LINE_BYTES = 131072
+_COMMANDS = {"command_" + op.replace("-", "_"): (op, required, optional)
+             for op, (_, required, optional) in OPERATIONS.items()}
 
 
 def _property(name):
@@ -102,11 +104,11 @@ def tools_list():
         "outbox-next": "Exclusively claim one response/speech item for an external adapter; never auto-replays uncertain output.",
         "events": "Read durable session events from an external persisted cursor. Reading an event is not action authorization.",
     }
-    return [{"name": "command_" + operation.replace("-", "_"),
+    return [{"name": name,
              "description": descriptions.get(operation, "Command channel " + operation + "; never executes game actions."),
-             "inputSchema": {"type": "object", "properties": {name: _property(name) for name in required + optional},
+             "inputSchema": {"type": "object", "properties": {field: _property(field) for field in required + optional},
                              "required": list(required), "additionalProperties": False}}
-            for operation, (_, required, optional) in OPERATIONS.items()]
+            for name, (operation, required, optional) in _COMMANDS.items()]
 
 
 class StdioBridge:
@@ -120,9 +122,11 @@ class StdioBridge:
     def tools(self):
         return tools_list()
 
+    def accepts(self, name):
+        return name in _COMMANDS
+
     def call(self, name, arguments):
-        names = {"command_" + op.replace("-", "_"): op for op in OPERATIONS}
-        return dispatch(self.bus, names[name], arguments)
+        return dispatch(self.bus, _COMMANDS[name][0], arguments)
 
     @staticmethod
     def _error(request_id, code, message):
@@ -162,7 +166,7 @@ class StdioBridge:
         elif method == "tools/call":
             if set(params) - {"name", "arguments"} or not isinstance(params.get("name"), str):
                 return self._error(request_id, -32602, "tools/call requires name and arguments")
-            if params["name"] not in {tool["name"] for tool in self.tools()}:
+            if not self.accepts(params["name"]):
                 return self._error(request_id, -32602, "Unknown tool")
             try:
                 value = self.call(params["name"], params.get("arguments", {}))

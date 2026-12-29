@@ -8,6 +8,7 @@ from .scenarios import validate
 
 
 CONTRACT = 'skyrim-autotest-guide/1'
+SECTIONS = ('all', 'setup', 'platform', 'examples')
 
 
 def resources_for(edition):
@@ -43,7 +44,7 @@ def example(edition, name):
     return scenario
 
 
-def catalogue(edition, components, commands):
+def _platform(edition):
     from .platform import ACTIONS, READS
 
     write_operations = sorted(name for name in ACTIONS if edition == 'vr' or name != 'controller.perform')
@@ -59,12 +60,11 @@ def catalogue(edition, components, commands):
     else:
         from .se_gameplay import ACTIONS as gameplay_actions
         platform['seGameplayActions'] = sorted(gameplay_actions)
+    return platform
+
+
+def _setup(commands):
     return {
-        'contract': CONTRACT,
-        'version': __version__,
-        'scope': 'installed-interface',
-        'edition': edition,
-        'installedComponents': ['common', *components],
         'commands': commands,
         'modes': list(component_selection.MODES),
         'deferredModes': [],
@@ -80,8 +80,22 @@ def catalogue(edition, components, commands):
                                      'run': 'Automatic reservation if installed. Direct launch if absent. No double booking.'},
                        'speechRecipe': 'player-dialogue.md',
                        'speechRequired': False, 'speechSetup': 'only upon explicit request'},
-        'platform': platform,
-        'examples': [{'file': name, 'kind': scenario.get('kind', 'steps'),
-                      'stepCount': len(scenario.get('steps', ())) + len(scenario.get('postSteps', ()))}
-                     for name, scenario in _examples(edition).items()],
     }
+
+
+def catalogue(edition, components, commands, *, section='all'):
+    """Build only the requested sections. The default preserves the full guide."""
+    if section not in SECTIONS:
+        raise ValueError('Unknown guide section')
+    result = {'contract': CONTRACT, 'version': __version__, 'scope': 'installed-interface',
+              'edition': edition, 'installedComponents': ['common', *components]}
+    if section in ('all', 'setup'):
+        result.update(_setup(commands))
+    if section in ('all', 'platform'):
+        result['platform'] = _platform(edition)
+    if section in ('all', 'examples'):
+        result['examples'] = [
+            {'file': name, 'kind': scenario.get('kind', 'steps'),
+             'stepCount': len(scenario.get('steps', ())) + len(scenario.get('postSteps', ()))}
+            for name, scenario in _examples(edition).items()]
+    return result

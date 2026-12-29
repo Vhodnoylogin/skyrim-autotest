@@ -50,6 +50,22 @@ class ModelGuideTests(unittest.TestCase):
             self.assertTrue({'act', 'finish-interactive', 'connect', 'run', 'polygon'} <= commands)
             self.assertFalse({'owner-text', 'owner-speech', 'asr-bridge'} & commands)
 
+    def test_partial_guides_preserve_full_values_and_skip_unrequested_work(self):
+        for edition in ('se', 'vr'):
+            full = self.read_guide(roles=(edition,))
+            for section in ('setup', 'platform', 'examples'):
+                with self.subTest(edition=edition, section=section):
+                    subset = self.read_guide('--section', section, roles=(edition,))
+                    self.assertEqual(subset, {k: full[k] for k in subset})
+                    self.assertIn('agentSetup' if section == 'setup' else section, subset)
+                    for other in {'setup', 'platform', 'examples'} - {section}:
+                        self.assertNotIn('agentSetup' if other == 'setup' else other, subset)
+        with (patch('skyrim_autotest.model_guide._examples', side_effect=AssertionError('examples')),
+              patch('skyrim_autotest.model_guide._platform', side_effect=AssertionError('platform'))):
+            self.read_guide('--section', 'setup', roles=('se',))
+        with patch('skyrim_autotest.installation.application', side_effect=AssertionError('discovery')):
+            self.read_guide('--section', 'platform', roles=('vr',))
+
     def test_se_only_guide_lists_actual_interface(self):
         guide = self.read_guide(roles=('se',))
         self.assertEqual(guide['contract'], 'skyrim-autotest-guide/1')

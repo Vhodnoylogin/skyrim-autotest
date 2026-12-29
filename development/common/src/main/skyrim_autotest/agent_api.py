@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -14,9 +15,10 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from uuid import uuid4
 
-from . import __version__, component_selection, installation, model_guide, run_inputs
+from . import __version__, agent_tools, component_selection, installation, model_guide, run_inputs
 from .command_bus import BusError, external_path
 from .command_bus_mcp import StdioBridge, serve_local
 from .storage import atomic_write, json_checks, read_json
@@ -90,11 +92,15 @@ class Agent:
         self.job = None
         self.process = None
         self.terminal = None
-        self._lock = threading.RLock()
+        self._lock = threading.Condition()
 
-    def guide(self):
+    def guide(self, *, section='all'):
+        if section not in model_guide.SECTIONS:
+            raise ValueError('Unknown guide section')
         args = ['guide', '--json', '--edition', self.edition]
-        if installation.application() and not self.configuration:
+        if section != 'all':
+            args.extend(['--section', section])
+        if section in ('all', 'setup') and installation.application() and not self.configuration:
             args.append('--profile=' + self.profile)
             if self.mo2:
                 args.extend(['--mo2', str(self.mo2)])
@@ -166,7 +172,8 @@ class Agent:
                            '--expected-inputs-json', json.dumps(self.pins, separators=(',', ':')),
                            '--launch-attempts', '1', '--requester=' + self.requester,
                            '--queue-timeout', str(self.timeout)]
-                self.before = set(self.run_root.iterdir()) if self.run_root.is_dir() else set()
+                self.before = (set(map(os.path.normcase, os.listdir(self.run_root)))
+                               if self.run_root.is_dir() else set())
                 self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                                 stderr=subprocess.PIPE)
                 # Drain both pipes, including after an MCP disconnect. The runner
@@ -180,7 +187,7 @@ class Agent:
     def _evidence(self, reply):
         """Return only check labels and outcomes. Never pass private game observations or configuration."""
         run = Path(reply['run'])
-        if (run.parent != self.run_root or not RUN_ID.fullmatch(run.name) or run in self.before
+        if (run.parent != self.run_root or not RUN_ID.fullmatch(run.name) or os.path.normcase(run.name) in self.before
                 or not reply.get('admissionId')):
             raise ValueError('Unexpected run path')
         path = external_path(run / 'result.json', 'owned result')
@@ -192,12 +199,18 @@ class Agent:
                 or verified.get('restored') is not reply['restored'] or verified.get('result') != reply['result']):
             raise ValueError('Unrelated result')
         checks = verified['checks']
-        if type(checks) is not list or any(type(c) is not dict for c in checks):
+        if type(checks) is not list:
             raise ValueError('Missing check results')
-        counts = Counter(str(c.get('result', 'unknown')) for c in checks)
-        failures = [str(c.get('name', ''))[:200] for c in checks if c.get('result') != 'passed']
+        counts, failures = Counter(), []
+        for check in checks:
+            if type(check) is not dict:
+                raise ValueError('Missing check results')
+            outcome = check.get('result', 'unknown')
+            counts[str(outcome)] += 1
+            if outcome != 'passed' and len(failures) < 10:
+                failures.append(str(check.get('name', ''))[:200])
         return dict(runId=run.name, scenario=verified.get('scenarioResult'), checks=len(checks),
-                    counts=dict(counts), firstUnsuccessful=failures[:10],
+                    counts=dict(counts), firstUnsuccessful=failures,
                     gameExit=verified.get('outcomes', {}).get('game', {}).get('status'),
                     originalSaves=(verified.get('saveCustody') or {}).get('status'),
                     collectionComplete=verified.get('collectionComplete'),
@@ -221,6 +234,7 @@ class Agent:
             done['error'] = 'No valid terminal receipt. Check the original runtime before a new launch.'
         with self._lock:
             self.terminal = done
+            self._lock.notify_all()
 
     def _live(self):
         if (not self.identity or self.process.poll() is not None or not self.run_root.is_dir()):
@@ -228,7 +242,8 @@ class Agent:
         if self.directory:
             candidates = (self.directory,)
         else:
-            candidates = (set(self.run_root.iterdir()) - self.before)
+            candidates = (self.run_root / name for name in os.listdir(self.run_root)
+                          if os.path.normcase(name) not in self.before)
         for entry in candidates:
             if not RUN_ID.fullmatch(entry.name):
                 continue
@@ -244,18 +259,28 @@ class Agent:
                 return state
         return None
 
-    def status(self, checkId):
+    def status(self, checkId, *, waitMs=0):
+        """Read once by default. Waiting neither issues commands nor extends a run."""
+        deadline = time.monotonic() + agent_tools.wait_seconds(waitMs)
         with self._lock:
-            self._check_id(checkId)
-            if self.terminal:
-                return self.terminal.copy()
-            data = dict(checkId=checkId, terminal=False, started=bool(self.process), interactive=False)
-            if self.process and (state := self._live()):
-                data.update(runId=state['id'], phase=state.get('phase'),
-                            interactive=type(state.get('interactiveSession')) is dict
-                            and state['interactiveSession'].get('ready') is True
-                            and str(state.get('phase')).startswith('interactive-'))
-            return data
+            while True:
+                self._check_id(checkId)
+                if self.terminal:
+                    return deepcopy(self.terminal)
+                data = dict(checkId=checkId, terminal=False, started=bool(self.process), interactive=False)
+                if not self.process:
+                    return data
+                if self.mode == 'agent' and (state := self._live()):
+                    data.update(runId=state['id'], phase=state.get('phase'),
+                                interactive=type(state.get('interactiveSession')) is dict
+                                and state['interactiveSession'].get('ready') is True
+                                and str(state.get('phase')).startswith('interactive-'))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or data['interactive']:
+                    return data
+                # The collector wakes script callers directly. Only an agent
+                # hold also needs to check the runner's live file for readiness.
+                self._lock.wait(min(remaining, .25) if self.mode == 'agent' else remaining)
 
     def _hold(self, checkId):
         if self.mode != 'agent' or not self.status(checkId).get('interactive'):
@@ -275,23 +300,12 @@ class Agent:
             return request_owner_finish(self._hold(checkId))
 
 
-_TEXT = {'type': 'string', 'minLength': 1}
-_OBJECT = {'type': 'object'}
-_METHODS = {
-    'guide': ('Discover the installed edition and available scenarios without launching.', {}),
-    'example': ('Read a bundled scenario by its exact filename.', {'name': _TEXT}),
-    'check': ('Prepare settings and validate one scenario. No game or reservation.', {'scenario': _OBJECT}),
-    'start': ('Run the checked scenario once. Only call on an authorized test instance.', {'checkId': _TEXT}),
-    'status': ('Check this job for interactive readiness or its terminal outcome.', {'checkId': _TEXT}),
-    'action': ('Submit one live tool request. Reuse an event ID only for the identical request.',
-               {'checkId': _TEXT, 'event': _TEXT, 'action': _OBJECT}),
-    'finish': ('Request normal completion of the live agent hold. Poll status through restoration.',
-               {'checkId': _TEXT}),
-}
-
-
 class AgentBridge(StdioBridge):
     server_info = {'name': 'skyrim-autotest', 'version': __version__}
+
+    def __init__(self, bus):
+        super().__init__(bus)
+        self._tools = agent_tools.registry(mode=bus.mode, fixed_scenario=bool(bus.scenario_file))
 
     @staticmethod
     def document_root(value):
@@ -309,28 +323,18 @@ class AgentBridge(StdioBridge):
                     return params['arguments'].get('action')
 
     def tools(self):
-        result = []
-        for method, (description, fields) in _METHODS.items():
-            if self.bus.mode != 'agent' and method in ('action', 'finish'):
-                continue
-            if self.bus.scenario_file and method == 'check':
-                fields = {}
-            schema = dict(type='object', properties=fields, required=list(fields), additionalProperties=False)
-            result.append(dict(name='autotest_' + method, description=description, inputSchema=schema))
-        return result
+        return [tool.describe() for tool in self._tools.values()]
+
+    def accepts(self, name):
+        return name in self._tools
 
     def call(self, name, arguments):
-        tool = next((t for t in self.tools() if t['name'] == name), None)
-        if (not tool or type(arguments) is not dict
-                or set(arguments) != set(tool['inputSchema']['properties'])):
-            raise BusError('Expected exactly the declared tool arguments')
-        for key, field in tool['inputSchema']['properties'].items():
-            value = arguments[key]
-            if ((field['type'] == 'object' and type(value) is not dict)
-                    or (field['type'] == 'string' and (type(value) is not str or not value.strip()))):
-                raise BusError('Invalid value for ' + key)
+        tool = self._tools.get(name)
+        if tool is None:
+            raise BusError('Unknown tool')
+        tool.validate(arguments)
         try:
-            return getattr(self.bus, name.removeprefix('autotest_'))(**arguments)
+            return getattr(self.bus, tool.method)(**arguments)
         except BusError:
             raise
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
