@@ -18,15 +18,8 @@ inline SERequest ParseSE(const json& args) {
             key != "actors" && key != "skee" && key != "obody" && key != "cbpc")
             throw std::invalid_argument("unsupported SE observation field: " + key);
     }
-    if (args.contains("kind") && args.at("kind") != "world_observer")
-        throw std::invalid_argument("wrong observer kind");
-    const auto action = args.value("action", std::string("snapshot"));
-    if (action != "snapshot" && action != "capabilities")
-        throw std::invalid_argument("unsupported SE observation action");
-    auto base = args;
-    for (auto key : {"actors", "skee", "obody", "cbpc"}) base.erase(key);
     SERequest r;
-    static_cast<Request&>(r) = Parse(base);
+    ParseCommon(args, r);
     if (args.contains("actors")) {
         if (!args["actors"].is_boolean()) throw std::invalid_argument("actors must be boolean");
         r.actors = args["actors"].get<bool>();
@@ -73,15 +66,5 @@ inline SERequest ParseSE(const json& args) {
         r.cbpc = args["cbpc"].get<bool>();
     }
     return r;
-}
-inline std::string SerializeSE(json result) {
-    try { return result.dump(); }
-    catch (const json::type_error&) {
-        // Native file/node labels can contain invalid engine text. Preserve
-        // numeric identity, disclose replacement and never throw across WriteFn.
-        result["textEncodingLossy"] = true;
-        result["quality"] = "partial";
-        return result.dump(-1, ' ', false, json::error_handler_t::replace);
-    }
 }
 }

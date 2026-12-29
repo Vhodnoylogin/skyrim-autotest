@@ -6,6 +6,14 @@ history were integrated from commit `22d20970531389662f9083a04336ab1e8e16fa78`.
 Run the build and contract tests below from this directory. Test clients use
 Autotest to launch the game, select the edition and inspect the world.
 
+Both targets use the same bounded SKSE task queue, schema generator and
+lifecycle checks. Edition adapters own the VR layouts and the SE provider
+hooks. The reader checks DevBench build 14400 before registration and
+publishes no observation if the world changes while a task is running.
+The native test executable accepts `--schemas`. Each build records the
+canonical input schema digest for comparison with `world_state.BUILDS`
+before packaging. A successful contract test does not verify a game build.
+
 The **0.3.1-se104 source candidate** adds direct read-only SKEE aggregates,
 zero-preserving morph presence/key observations, bounded OBody native callback
 receipts and assignment reads, plus sampled NPC sex/race/weight and 3D-root

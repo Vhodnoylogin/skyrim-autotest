@@ -1,4 +1,4 @@
-#include "Contract.h"
+#include "WorldSchema.h"
 #include "PhysicsCache.h"
 #include "NativeLockValidation.h"
 #include <iostream>
@@ -6,8 +6,25 @@
 using observer::json;
 void Require(bool v) { if(!v) throw std::runtime_error("Contract check failed"); }
 template<class F> void Reject(F fn) { bool rejected=false; try { fn(); } catch(const std::exception&) { rejected=true; } Require(rejected); }
-int main() {
+int main(int argc, char** argv) {
+    const auto se = observer::InputSchema(observer::Edition::se);
+    const auto vr = observer::InputSchema(observer::Edition::vr);
+    if (argc == 2 && std::string(argv[1]) == "--schemas") {
+        std::cout << json{{"se",se},{"vr",vr}}.dump() << '\n';
+        return 0;
+    }
+    for (const auto& key : {"actors","skee","obody","cbpc"})
+        Require(se.at("properties").contains(key) && !vr.at("properties").contains(key));
+    for (const auto& key : {"actorState","physics"})
+        Require(vr.at("properties").contains(key) && !se.at("properties").contains(key));
+    for (const auto& key : {"kind","action","refs","nodes","timeoutMs"})
+        Require(se.at("properties").at(key) == vr.at("properties").at(key));
     Require(observer::Form("0x14")==20);
+    Reject([] { observer::Parse(json{{"action","capture"}}); });
+    Reject([] { observer::Parse(json{{"kind","other"}}); });
+    Reject([] { observer::Parse(json{{"action","capabilities"},{"actors",true}}); });
+    const auto lossy = json::parse(observer::Serialize(json{{"name",std::string(1,char(0xff))},{"id",20}}));
+    Require(lossy.at("quality") == "partial" && lossy.at("textEncodingLossy") && lossy.at("id")==20);
     Reject([]{observer::Form(-1);}); Reject([]{observer::Form(0);}); Reject([]{observer::Form("0x14garbage");});
     Reject([]{observer::Form(1.5);}); Reject([]{observer::Form(std::uint64_t(UINT32_MAX)+1);});
     auto r=observer::Parse(json{{"refs",{"0x14"}},{"nodes",{{{"ref","0x14"},{"name","Hand"},{"firstPerson",true}}}}});
@@ -73,11 +90,22 @@ int main() {
     Require(!observer::InitialWorldReadable(0,true,true,true,true,false,false));
     Require(!observer::InitialWorldReadable(0,true,true,true,false,true,false));
     Require(!observer::InitialWorldReadable(0,true,true,true,false,false,true));
+    observer::Gate initial(100,0);
+    Require(initial.Begin(50,0,false));
+    Require(!initial.Current(0,false) && initial.Current(1,false) && !initial.Current(2,false));
     observer::Gate expired(100,2); Require(!expired.Begin(100,2,false));
     observer::Gate stale(100,2); Require(!stale.Begin(50,3,false));
     observer::Gate loading(100,2); Require(!loading.Begin(50,2,true));
     observer::Gate canceled(100,2); Require(canceled.Cancel()); Require(!canceled.Begin(50,2,false));
-    observer::Gate running(100,2); Require(running.Begin(50,2,false)); Require(!running.Cancel()); running.Finish(); Require(running.Get()==observer::State::finished);
+    observer::Gate running(100,2);
+    Require(!running.Current(2,false));
+    Require(running.Begin(50,2,false));
+    Require(!running.Cancel());
+    Require(running.Current(2,false));
+    Require(!running.Current(3,false));
+    Require(!running.Current(2,true));
+    running.Finish();
+    Require(running.Get()==observer::State::finished && !running.Current(2,false));
     Require(!observer::Finite(json{{"position",{std::numeric_limits<double>::infinity()}}}));
     std::cout << "Observer request bounds, identity, stale-load and deadline checks passed\n";
 }

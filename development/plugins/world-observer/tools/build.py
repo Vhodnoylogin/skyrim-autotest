@@ -26,6 +26,16 @@ def cmake_path():
         raise RuntimeError('Install CMake or Visual Studio CMake component')
     return str(found)
 
+def input_schema_hashes(executable):
+    """Read precisely the descriptors used by both editions from the native contract test."""
+    schemas = json.loads(subprocess.check_output([str(executable), '--schemas'], timeout=15))
+    if type(schemas) is not dict or set(schemas) != {'se', 'vr'}:
+        raise ValueError('Missing native world reader schemas')
+    return {key: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
+                                          allow_nan=False).encode('utf-8')).hexdigest()
+            for key, value in schemas.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-dir', type=outside_build, required=True)
@@ -69,6 +79,7 @@ def main():
     subprocess.run([cmake_path(), '--build',str(build),'--config','Release','--parallel','4'], check=True)
     subprocess.run([str(Path(cmake_path()).with_name('ctest.exe')),'--test-dir',str(build),'-C','Release','--output-on-failure'],check=True)
     manifest = {'schemaVersion':1, 'devbenchApi':downloaded, 'cacheCommits':cache_pins,
+                'inputSchemaSha256':input_schema_hashes(build/'Release/observer_contract_tests.exe')['vr'],
                 'sourceFiles':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT/'src').glob('*'))}}
     dll=build/'Release/SkyrimWorldObserver.dll'
     if dll.exists():

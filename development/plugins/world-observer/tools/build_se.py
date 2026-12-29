@@ -150,6 +150,7 @@ def main():
         artifacts.append({'path': str(path), 'sha256': digest(path), 'bytes': path.stat().st_size})
     receipt = {'schemaVersion': 1, 'edition': 'se', 'runtime': pins['runtime'],
                'nativeQualified': False, 'installed': False, 'gameStarted': False,
+               'inputSchemaSha256': legacy.input_schema_hashes(build/'Release/observer_contract_tests.exe')['se'],
                'sdkManifest': {'path': str(manifest_path), 'sha256': sdk_sha},
                'sourceFiles': source_files, 'sdkHeaders': headers, 'sdkLibrary': sdk['library'],
                'linkLibraries': sdk['linkLibraries'], 'devbenchApi': api_pins, 'providerAPIs': provider_pins,
