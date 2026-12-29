@@ -23,13 +23,13 @@ Use an external Windows x64 CPython 3.11 or newer. Follow the [MCP setup guide](
 
 For virtual VR input the [MO2 core](development/docs/nexus.md#virtual-headset-and-controllers) works in a fresh runtime with no driver download or Visual Studio Build Tools. Check `installation.vrFileDriver` in `autotest_guide` for `ready=true` and `source=bundled`. Autotest stages the verified files for a managed session and restores the original driver afterwards.
 
-[Requirements and setup](development/docs/nexus.md) cover DevBench 1.43.0, MO2 API Bridge, matching SKSE scripts and Address Library. Older Skyrim runtimes and GOG have separate compatibility requirements and are outside the SE/AE test.
+[Requirements and setup](development/docs/nexus.md) cover DevBench 1.44.0 or later, MO2 API Bridge, matching SKSE scripts and Address Library. Older Skyrim runtimes and GOG have separate compatibility requirements and are outside the SE/AE test.
 
 To [check saved SE and VR profiles](development/docs/profile-compatibility.md) on a running MO2 instance, use `python -I -B -X utf8 run.py --config <config.json> compatibility` or call the **Bridge Research API** directly. Research owns the analyzer. Autotest verifies the target and reads the report. Skyrim stays closed. This optional check needs no source checkout.
 
 In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. In [**assist** mode](development/docs/player-dialogue.md) you play and give the paired agent a message or one spoken request. Polygon returns the reply. A separate local Speech Broker worker handles optional speech. [Skyrim Launch Queue](development/docs/launch-queue-install.md) is a separate utility with an optional viewer. When Dashboard is installed, both editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
 
-With [DevBench 1.43](development/docs/configuration.md#devbench-143-inputs), the executor can batch menu reads, query a reference position and heading in one game task, check array signatures using the active SKSE scripts, check required plugins before loading a save and verify the MO2 save mapping with a private nonce. It detects support from the running game. See the [VR mapping options](development/docs/vr-save-mapping.md) before changing a pinned provider.
+With [DevBench 1.44.0 or later](development/docs/configuration.md#devbench-inputs), the executor can batch menu reads, query a reference position and heading in one game task, check array signatures using the active SKSE scripts, check required plugins before loading a save and verify the MO2 save mapping with a private nonce. It detects support from the running game. See the [VR mapping options](development/docs/vr-save-mapping.md) before changing a pinned provider.
 
 All three modes support operation without voice models. [Agent setup](development/docs/player-dialogue.md)
 covers the external Speech Broker installation, WAV verification and explicit device selection.
@@ -58,11 +58,11 @@ runtime with this repository, preserving the agent guide, examples and existing
 source tests. Read [compatibility and qualification limits](development/docs/runtime-source-reconciliation.md)
 before selecting its provider/startup contracts. It is not a newly qualified VR
 platform. Earlier version entries below describe their historical scoped builds.
-The [combined DevBench SE recipe](development/docs/devbench-136-se-combined.md) prepares the
-common native provider for inventory, persistent NPC fixtures and hit evidence.
-New SE and VR sessions require DevBench 1.39.0 or later. Use the
-[DevBench 1.39 candidate recipe](development/docs/devbench-139.md) to prepare the matching
-provider. Pin the actual DLL and verify the capabilities in your scenario.
+New sessions require [DevBench 1.44.0 or later for Skyrim](https://www.nexusmods.com/skyrimspecialedition/mods/181326).
+The live listener must confirm a successful load before Autotest admits a saved world.
+The [provider contract](development/docs/configuration.md#devbench-inputs)
+explains the required evidence and optional features. Earlier patched builds are
+historical recipes. Pin any custom provider and check its capabilities separately.
 The [cold VR startup recipe](development/docs/vr-startup.md) describes the owned SteamVR
 Room Setup admission, per-run image checks and recovery.
 The [per-run review](development/docs/run-review.md) records executor behavior and highlights

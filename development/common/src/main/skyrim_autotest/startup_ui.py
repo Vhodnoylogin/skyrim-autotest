@@ -2,6 +2,7 @@
 import math
 import time
 from . import api_contract
+from .world_events import EventCursor, WORLD_CHANGES, lifecycle
 
 CONTRACT = 'devbench-gfx-main-menu/1'
 MOVIE = '_root.MenuHolder.Menu_mc'
@@ -39,23 +40,19 @@ def listener_baseline(session, cursor, deadline=None):
     if (health.get('ok') is not True or health.get('pid') != game.get('pid') or
             type(health.get('frame')) is not int or health['frame'] < 0):
         raise ValueError('Owned startup listener health identity/frame changed')
+    stream = EventCursor(cursor)
     for _ in range(3):
         remaining = end - time.monotonic()
         if remaining <= 0: break
         envelope = request(session.state['port'], 'api/events?since=' + str(cursor), timeout=min(3, remaining))
-        events, head = envelope.get('events'), envelope.get('headSeq')
-        if not isinstance(events, list) or type(head) is not int or head < cursor:
-            raise ValueError('Startup listener stream reset or malformed')
-        for event in events:
-            if (not isinstance(event, dict) or type(event.get('seq')) is not int or
-                    event['seq'] != cursor + 1 or event['seq'] > head or not isinstance(event.get('data'), dict)):
-                raise ValueError('Startup listener event gap or malformed event')
-            cursor = event['seq']; data = event['data']
-            if event.get('topic') == 'lifecycle' and data.get('event') in ('newGame', 'preLoadGame', 'postLoadGame'):
+        for event in stream.advance(envelope, require_data=True):
+            data = event['data']
+            if lifecycle(event) in WORLD_CHANGES:
                 raise ValueError('Unexpected world transition before native NEW confirmation; no replay')
             if event.get('topic') == 'menu' and data.get('name') == 'Main Menu' and data.get('opening') is not True:
                 raise ValueError('Native Main Menu admission closed or changed before confirmation')
-        if cursor == head and time.monotonic() <= end:
+        cursor = stream.position
+        if stream.caught_up and time.monotonic() <= end:
             session.log('startup-ui-listener-baseline', health=health, cursor=cursor,
                         basis='owned listener identity and contiguous admitted Main Menu; not gameplay readiness')
             return health, cursor

@@ -16,15 +16,15 @@ def sample(edition):
     startup = {'launch': {'at': 1}, 'observedAt': [2, 3], 'healthSamples': [{'frame': 11}, {'frame': 12}]}
     scenario = {'name': 'scenario', 'status': 'running', 'startedAt': 7}
     state = {'id': '20261130-022500-abcdef', 'game': game, 'port': 8765, 'devbenchStartup': startup,
-             'devbenchVersion': '1.39.0', 'executionStages': [{**scenario, 'status': 'completed', 'finishedAt': 9}]}
-    native = {'plugin': 'devbench', 'version': '1.39.0', 'pid': 531, 'port': 8765,
+             'devbenchVersion': '1.44.0', 'executionStages': [{**scenario, 'status': 'completed', 'finishedAt': 9}]}
+    native = {'plugin': 'devbench', 'version': '1.44.0', 'pid': 531, 'port': 8765,
               'exe': game['path'].split('\\')[-1], 'vr': edition == 'vr'}
     rows = [
         {'kind': 'devbench-startup-admitted', 'evidence': startup},
         {'kind': 'phase', 'name': 'wait-task-queue'},
         {'kind': 'tool-error', 'tool': 'inspect', 'args': {'kind': 'state'}},
         {'kind': 'tool', 'tool': 'inspect', 'args': {'kind': 'state'}, 'result': native, 'port': 8765},
-        {'kind': 'devbench-release-admitted', 'version': '1.39.0', 'minimumVersion': MINIMUM_DEVBENCH},
+        {'kind': 'devbench-release-admitted', 'version': '1.44.0', 'minimumVersion': MINIMUM_DEVBENCH},
         {'kind': 'task-queue-ready', 'state': native},
         {'kind': 'phase', 'name': 'gameplay-world-ready'},
         {'kind': 'tool', 'tool': 'inspect', 'args': {'kind': 'state'}, 'result': {'other': 'probe'}},
@@ -50,7 +50,7 @@ class QualificationDevBenchTests(unittest.TestCase):
             with self.subTest(edition=edition):
                 state, rows = sample(edition)
                 proof = self.verify(state, rows, edition)
-                self.assertEqual(proof['version'], '1.39.0')
+                self.assertEqual(proof['version'], '1.44.0')
                 self.assertEqual(proof['sourceLines']['inspect-state'], 4)
                 self.assertEqual(proof['sourceLines']['scenario-start'], 9)
 
@@ -70,7 +70,7 @@ class QualificationDevBenchTests(unittest.TestCase):
 
     def test_archive_does_not_accept_substituted_provider_or_release(self):
         for field, replacement, diagnostic in (
-            ('version', '1.38.99', 'or later'),
+            ('version', '1.43.99', 'or later'),
             ('port', 8766, 'owned game endpoint'),
             ('pid', 532, 'owned game endpoint'),
             ('vr', False, 'owned game endpoint'),

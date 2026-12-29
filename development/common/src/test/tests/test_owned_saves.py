@@ -47,7 +47,11 @@ class Backend:
         return {'queued':True}
 
 
-def event(seq, name):return {'seq':seq,'topic':'lifecycle','data':{'event':name}}
+def event(seq, name):
+    data = {'event': name}
+    if name == 'postLoadGame':
+        data['loaded'] = True
+    return {'seq': seq, 'topic': 'lifecycle', 'data': data}
 
 
 class OwnedSaveTests(unittest.TestCase):
@@ -224,6 +228,18 @@ class OwnedSaveTests(unittest.TestCase):
             owned_saves.perform(self.b, self.request('load_game'))
         self.assertFalse(self.b.s.state['ownedLoadTransition']['completed'])
         self.assertFalse(self.b.s.state['gameplayBootstrap']['completed'])
+        self.assertEqual(sum(tool == 'game' and args['action'] == 'load' for tool, args in self.b.calls), 1)
+
+    def test_failed_skse_result_is_terminal_before_settle_or_redispatch(self):
+        self.complete()
+        native = [event(1, 'preLoadGame'), event(2, 'postLoadGame')]
+        native[-1]['data'].update(loaded=False, success=True)
+        with (patch('skyrim_autotest.transport.request', return_value={'headSeq': 2, 'events': native}),
+              patch('skyrim_autotest.bootstrap.wait_gameplay_ready') as settle,
+              self.assertRaisesRegex(ValueError, 'postLoadGame.loaded')):
+            owned_saves.perform(self.b, self.request('load_game'))
+        settle.assert_not_called()
+        self.assertFalse(self.b.s.state['ownedLoadTransition']['completed'])
         self.assertEqual(sum(tool == 'game' and args['action'] == 'load' for tool, args in self.b.calls), 1)
 
     def test_native_explicit_failed_load_cannot_commit(self):

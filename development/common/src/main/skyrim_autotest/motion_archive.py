@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from . import inventory_events, qualification_modules, qualification_se_motion as witness, qualification_steps, se_motion
-from .owned_saves import lifecycle
+from .world_events import WORLD_CHANGES, lifecycle, load_complete, world_changes
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
 from .readiness_state import gameplay_ready
 from .semantic_companion import json_equal
@@ -16,7 +16,6 @@ from .scenarios import validate
 
 _INITIAL = 'initial-world-completed'
 _INITIAL_KEY = 'initialWorldTransition'
-_CHANGES = {'newGame', 'preLoadGame', 'postLoadGame'}
 
 
 def _images(state, initial):
@@ -50,7 +49,13 @@ def _initial_world(state, scenario, rows):
     new_game = state['configuration'].get('se_new_game_ui') is True or scenario.get('startMode') == 'new-game'
     expected_mode = 'new-game' if new_game else 'fixture' if fixture else 'cell'
     cell = original['scene']['cell']['formId']
-    expected_lifecycle = {'fixture': ['preLoadGame', 'postLoadGame'], 'new-game': ['newGame'], 'cell': []}
+
+    def expected_lifecycle():
+        changes = list(world_changes(events))
+        if mode == 'fixture':
+            return load_complete(changes)
+        return [lifecycle(e) for e in changes] == (['newGame'] if mode == 'new-game' else [])
+
     _require('scenarioStep' not in event and qualification_modules._valid_game(game)
              and ntpath.basename(game['path']).casefold() == 'skyrimse.exe'
              and json_equal(game, state['game']) and json_equal(game, original['beforeGame'])
@@ -59,7 +64,7 @@ def _initial_world(state, scenario, rows):
              and type(events) is list and len(events) == cursor - start
              and all(type(e.get('seq')) is int and e['seq'] == start + i for i, e in enumerate(events, 1))
              and not (new_game and fixture) and mode == expected_mode
-             and [lifecycle(e) for e in events if lifecycle(e) in _CHANGES] == expected_lifecycle[mode]
+             and expected_lifecycle()
              and (mode != 'cell' or any(e.get('topic') == 'scene.cellLoaded'
                                        and e.get('data', {}).get('cell') == original['scene']['cell']['editorId'] for e in events))
              and type(cell) is str and re.fullmatch(r'0x[0-9A-F]{8}', cell) and cell != '0x00000000'
@@ -95,7 +100,7 @@ def _lifecycle_window(rows, initial_line, initial, slots, run_id):
                  for _, row in window), 'SE motion world guards refer to a different run or transition')
     begin = initial_line, {'game': game, 'generation': generation, 'cursor': initial['cursor']}
     start, end, events = inventory_events._window(window, begin, window[-1])
-    _require(not any(lifecycle(event) in _CHANGES or event['topic'] == 'scene.cellLoaded' for event in events),
+    _require(not any(lifecycle(event) in WORLD_CHANGES or event['topic'] == 'scene.cellLoaded' for event in events),
              'SE motion crossed a load or cell transition after the initial world')
     return {'cursorBefore': start, 'cursorAfter': end, 'lastGuardLine': last_guard}
 

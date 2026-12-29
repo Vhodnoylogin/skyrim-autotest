@@ -106,12 +106,12 @@ def _require_equip_source(raw, request):
 
 
 def _require_same_menu(backend, anchor):
-    from .owned_saves import Events, lifecycle
+    from .world_events import Events, WORLD_CHANGES, lifecycle
 
     events = Events(backend, anchor['cursor'], transition_key=anchor['transitionKey'])
     for event in events.read():
         topic = event['topic']
-        if topic == 'scene.cellLoaded' or lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'):
+        if topic == 'scene.cellLoaded' or lifecycle(event) in WORLD_CHANGES:
             raise ValueError('World changed inside the VR Inventory action bracket')
         if topic == 'menu':
             data = event.get('data')

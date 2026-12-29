@@ -9,6 +9,7 @@ import time
 
 from . import owned_saves, save_custody, save_protection
 from .readiness_state import gameplay_ready
+from .world_events import load_complete
 from .semantic_companion import json_equal
 
 
@@ -191,10 +192,9 @@ def _load_events(transition, saved_cursor):
         raise ValueError('Checkpoint load lacks bounded native lifecycle evidence')
     before, first, end = cursors
     pre, post = events
-    if (not before <= first < pre['seq'] < post['seq'] <= end
-            or owned_saves.lifecycle(pre) != 'preLoadGame' or owned_saves.lifecycle(post) != 'postLoadGame'
-            or post['data'].get('success', True) is not True):
+    if not before <= first < pre['seq'] < post['seq'] <= end:
         raise ValueError('Checkpoint load lifecycle is out of order or failed')
+    load_complete(events)
     return {'preLoadGame': pre['seq'], 'postLoadGame': post['seq']}
 
 

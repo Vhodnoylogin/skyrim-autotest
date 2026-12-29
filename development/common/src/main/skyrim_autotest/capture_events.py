@@ -64,14 +64,14 @@ def finish(backend, intent):
 
 
 def event_window(intent, end, batch):
-    from .owned_saves import lifecycle
+    from .world_events import WORLD_CHANGES, lifecycle
 
     baseline = intent['cursor']
     if (type(batch) is not list or end != baseline + len(batch)
             or any(type(row) is not dict or type(row.get('seq')) is not int or row['seq'] != baseline + index
                    for index, row in enumerate(batch, 1))):
         raise ValueError('Capture event interval is incomplete')
-    if any(row.get('topic') == 'scene.cellLoaded' or lifecycle(row) in ('newGame', 'preLoadGame', 'postLoadGame')
+    if any(row.get('topic') == 'scene.cellLoaded' or lifecycle(row) in WORLD_CHANGES
            for row in batch):
         raise ValueError('Capture event interval includes a cell or world transition')
     rows = [row for row in batch if row.get('topic') in _TOPICS and type(row.get('data')) is dict

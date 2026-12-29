@@ -10,7 +10,7 @@ import re
 from . import actor_domain, effect_witness, inspect_extension, inspect_series, interactive_bindings
 from . import inventory_events, producer_timing, qualification_modules, test_extension
 from .native_session import settings
-from .owned_saves import lifecycle
+from .world_events import WORLD_CHANGES, lifecycle
 from .qualification_run import _archived_source_proof, _entries, _PROOF_ERRORS, _require, _RUN_ID
 from .qualification_steps import journal_rows, _read_json, read_step_receipt
 from .semantic_companion import canonical_hash as digest
@@ -503,7 +503,7 @@ def _lifecycle(rows, before_line, after_line, returned, world, slots, probe_hist
     _, finish, events = inventory_events._window(window, origin, end)
     names = [lifecycle(event) for event in events if event['topic'] == 'lifecycle']
     _require(all(type(name) is str and name for name in names), 'Malformed lifecycle event inside the effect interval')
-    _require(not set(names).intersection(('newGame', 'preLoadGame', 'postLoadGame')),
+    _require(not set(names).intersection(WORLD_CHANGES),
              'A New Game or load crossed the original effect interval')
     if binding is not None:
         _require(not any(event['topic'] == 'scene.cellLoaded' for event in events),

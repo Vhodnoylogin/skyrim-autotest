@@ -446,13 +446,13 @@ def _vr_marker_transfer(directory, state, grip, scenario):
 
 def _world(state, scenario, edition, *, directory=None):
     from .bootstrap import verified_start
-    from .owned_saves import lifecycle
+    from .world_events import WORLD_CHANGES, lifecycle
     from .readiness_state import gameplay_ready
     transition = state['initialWorldTransition']
     events = transition['events']
     new = state['newGameStarted']
     fresh = new['events']
-    names = [lifecycle(e) for e in events if lifecycle(e) in ('newGame', 'preLoadGame', 'postLoadGame')]
+    names = [lifecycle(e) for e in events if lifecycle(e) in WORLD_CHANGES]
     _require(transition['completed'] is True and transition['mode'] == 'new-game'
              and transition['beforeGame'] == transition['afterGame'] == state['game']
              and transition['worldGeneration'] == 1 and (names == ['newGame'] or edition == 'vr' and not names)
@@ -471,7 +471,7 @@ def _world(state, scenario, edition, *, directory=None):
                  and grip['scene']['cell']['formId'] == '0x00032AE7'
                  and any(e.get('topic') == 'scene.cellLoaded' and e.get('data', {}).get('cell') == 'QASmoke'
                          for e in grip['events'])
-                 and not any(lifecycle(e) in ('newGame', 'preLoadGame', 'postLoadGame') for e in grip['events']),
+                 and not any(lifecycle(e) in WORLD_CHANGES for e in grip['events']),
                  'The separate playable VR grip fixture is unverified')
         if state.get('configuration', {}).get('vr_grip_fixture_transition') is not None or 'nativeMarker' in grip:
             _require(directory is not None, 'VR marker transfer requires the original run archive')

@@ -6,8 +6,9 @@ import time
 from .session_guard import Blocked, HTTPResponseError, ToolError
 
 
-MINIMUM_DEVBENCH = '1.39.0'
-_MINIMUM_DEVBENCH_PARTS = (1, 39, 0)
+MINIMUM_DEVBENCH = '1.44.0'
+_MINIMUM_DEVBENCH_PARTS = tuple(map(int, MINIMUM_DEVBENCH.split('.')))
+STOCK_DEVBENCH_SHA256 = '519f1ca476134ab179708095c401da4e1be6498c46b8b327ee1955ac329e0014'
 _RELEASE_VERSION = re.compile(r'(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(?:\+[A-Za-z0-9.-]{1,80})?')
 
 NPC_IDENTITY_FIELDS = {'action': 'string', 'reference': 'string', 'base': 'string', 'timeoutMs': 'integer'}
@@ -19,6 +20,12 @@ NPC_IDENTITY_OUTCOMES = frozenset({
 
 class CapabilityError(ValueError):
     pass
+
+
+def devbench_requirement():
+    """Static requirements only. Admission also needs an owned live endpoint."""
+    return {'minimumVersion': MINIMUM_DEVBENCH, 'verifiedAt': 'wait-task-queue',
+            'loadSuccess': {'topic': 'lifecycle', 'event': 'postLoadGame', 'loaded': True}}
 
 
 def require_devbench_release(observation, *, pid, port, edition):

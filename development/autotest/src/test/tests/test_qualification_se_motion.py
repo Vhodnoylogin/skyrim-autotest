@@ -527,8 +527,8 @@ class MovementQualificationTests(unittest.TestCase):
         session.scene['cell'] = {'editorId': 'SyntheticWater', 'formId': '0x00012345'}
         initial = session.state['initialWorldTransition']
         initial.update(completed=True, beforeGame=GAME, mode='fixture', cursorBefore=0, cursor=2,
-                       events=[{'seq': seq, 'topic': 'lifecycle', 'data': {'event': event}}
-                               for seq, event in enumerate(('preLoadGame', 'postLoadGame'), 1)],
+                       events=[{'seq': 1, 'topic': 'lifecycle', 'data': {'event': 'preLoadGame'}},
+                               {'seq': 2, 'topic': 'lifecycle', 'data': {'event': 'postLoadGame', 'loaded': True}}],
                        menus={'messageBoxOpen': False, 'openMenus': [], 'menuStates': []})
         session.log('initial-world-completed', transition=initial)
         steps = []

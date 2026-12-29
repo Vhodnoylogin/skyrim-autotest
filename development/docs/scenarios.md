@@ -299,7 +299,7 @@ configuration. This common path still
 needs live qualification; API responsiveness alone cannot establish readiness.
 Before mobility mutations the executor verifies the required member and global
 signatures including `ObjectReference.SetPosition(float,float,float)`.
-For stock classes with object arrays the [DevBench files route](configuration.md#devbench-143-inputs)
+For stock classes with object arrays the [DevBench files route](configuration.md#devbench-inputs)
 reads PEX declarations through the owned game's Data view. Other providers
 can supply VM descriptions. Missing or inconsistent required signatures stop
 the action. An installed PSC source is insufficient.

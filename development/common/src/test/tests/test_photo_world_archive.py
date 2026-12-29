@@ -61,7 +61,7 @@ class LoadPhotoModel(Model):
             self.event('lifecycle', {'event': 'preLoadGame'})
             self.epoch += 1
             self.handle += 1
-            self.event('lifecycle', {'event': 'postLoadGame', 'success': True})
+            self.event('lifecycle', {'event': 'postLoadGame', 'loaded': True})
             self.event('world_observer.lifecycle', {
                 'schemaVersion': 1, 'sessionId': SESSION, 'loading': False, 'loadSucceeded': True,
                 'loadGeneration': self.epoch, 'producerMonotonicNs': 1050,

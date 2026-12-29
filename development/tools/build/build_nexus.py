@@ -14,7 +14,7 @@ from tools import release_components as components
 from tools.build import nexus_fomod as fomod
 from tools.build_distribution import VERSION, write_archive
 from skyrim_autotest.component_selection import EDITIONS, FILENAME
-from skyrim_autotest import vr_driver
+from skyrim_autotest import api_contract, vr_driver
 from skyrim_autotest.storage import sha
 
 PREFIX = 'SKSE/SkyrimAutotest/'
@@ -109,7 +109,11 @@ def _edition_spec(raw, edition):
     entries.pop('msvc')
     for item in entries.values():
         if item['id'] == 'devbench':
-            item['source'] = 'https://www.nexusmods.com/skyrimspecialedition/mods/181326?file_id=865024&tab=files'
+            if (item['versionMinimum'] != api_contract.MINIMUM_DEVBENCH
+                    or item['observedDllSha256'] != api_contract.STOCK_DEVBENCH_SHA256):
+                raise ValueError('DevBench requirements differ from the runtime contract')
+            item['source'] = ('https://www.nexusmods.com/skyrimspecialedition/mods/181326'
+                              f"?file_id={item['nexusFileId']}&tab=files")
         for key in list(item):
             if key.startswith('historical'):
                 del item[key]

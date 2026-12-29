@@ -9,7 +9,7 @@ import uuid
 from . import actor_domain, native
 from .fixture_actors import PLAYER, pose_methods, require_methods
 from .interactive_bindings import BindingError, _native_call, bounded_deadline
-from .owned_saves import Events, lifecycle
+from .world_events import Events, WORLD_CHANGES, lifecycle
 from .platform import Backend
 from .readiness_state import gameplay_ready
 
@@ -186,7 +186,7 @@ def prepare_anchor(session, deadline):
         events = Events(backend, transition["cursor"], transition_key="initialWorldTransition")
         try:
             batch = events.read()
-            if any(lifecycle(event) in ("preLoadGame", "postLoadGame", "newGame") for event in batch):
+            if any(lifecycle(event) in WORLD_CHANGES for event in batch):
                 raise BindingError("World transition invalidated QA anchor preparation")
         except Exception:
             transition["worldInvalidated"] = True

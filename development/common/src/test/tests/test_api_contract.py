@@ -81,13 +81,15 @@ class ApiContractTests(unittest.TestCase):
         for edition, exe in (('se', 'SkyrimSE.exe'), ('vr', 'SkyrimVR.exe')):
             base = {'plugin': 'devbench', 'pid': 123, 'port': 8765, 'exe': exe, 'vr': edition == 'vr'}
             for change, error in (
-                ({'version': '1.39.0'}, None),
-                ({'version': '1.40.1+local'}, None),
-                ({'version': '1.38.99'}, '1.39.0 or later'),
-                ({'version': '1.39.0-rc1'}, '1.39.0 or later'),
-                ({'version': None}, '1.39.0 or later'),
-                ({'version': '1.39.0', 'port': 8766}, 'owned game endpoint'),
-                ({'version': '1.39.0', 'vr': not base['vr']}, 'owned game endpoint'),
+                ({'version': '1.44.0'}, None),
+                ({'version': '1.44.0+local'}, None),
+                ({'version': '1.100.1'}, None),
+                ({'version': '1.39.0'}, '1.44.0 or later'),
+                ({'version': '1.43.99'}, '1.44.0 or later'),
+                ({'version': '1.44.0-rc1'}, '1.44.0 or later'),
+                ({'version': None}, '1.44.0 or later'),
+                ({'version': '1.44.0', 'port': 8766}, 'owned game endpoint'),
+                ({'version': '1.44.0', 'vr': not base['vr']}, 'owned game endpoint'),
             ):
                 with self.subTest(edition=edition, change=change), patch.object(api_contract, 'qualify_readiness') as ready:
                     session = Mock()
@@ -230,7 +232,7 @@ class ScriptMetadataTests(unittest.TestCase):
         from skyrim_autotest import runner
         from hashlib import sha256
         game = {'pid': 7}
-        state = dict(game=game, port=41, devbenchVersion='1.43.0',
+        state = dict(game=game, port=41, devbenchVersion='1.44.0',
                      devbenchFeatures=dict(game=game, port=41, scriptFiles=True))
         session = SimpleNamespace(state=state, heartbeat_failed=SimpleNamespace(is_set=lambda: False), log=Mock())
         data = self.script()
@@ -271,14 +273,16 @@ class ScriptMetadataTests(unittest.TestCase):
     def test_never_fall_back_to_unsafe_description_after_missing_or_stale_capability(self):
         from skyrim_autotest import pex
         args = dict(action='describe', script='Utility')
-        state = dict(devbenchVersion='1.43.0')
+        state = dict(devbenchVersion='1.44.0')
         with self.assertRaises(api_contract.Blocked):
             pex.routed_script(state, args)
         with self.assertRaises(api_contract.Blocked):
             pex.routed_script(state, dict(args, script='ObjectReference\0extra'))
         self.assertIsNone(pex.routed_script(state, dict(args, script='UI')))
         self.assertIsNone(pex.routed_script(state, dict(args, action='call')))
-        self.assertIsNone(pex.routed_script(dict(devbenchVersion='1.39.0'), args))
+        for version in ('1.39.0', '1.43.0', '1.44.0+local', '1.45.1', None):
+            with self.subTest(version=version), self.assertRaises(api_contract.Blocked):
+                pex.routed_script(dict(devbenchVersion=version), args)
         state['devbenchFeatures'] = dict(game={'pid':1}, scriptFiles=True)
         with self.assertRaises(api_contract.Blocked):
             pex.routed_script(state, args)

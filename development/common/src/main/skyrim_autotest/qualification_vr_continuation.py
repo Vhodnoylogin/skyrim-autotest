@@ -2,7 +2,7 @@
 
 from . import hardware, inventory_events, vr_pickup
 from .fixture_anchor import CELL, TRANSITION_RECIPE
-from .owned_saves import lifecycle
+from .world_events import WORLD_CHANGES, lifecycle
 from .readiness_state import gameplay_ready
 from .semantic_companion import json_equal
 from .vr_grip_continuation import PARK_RECIPE, is_park_frame, observed_frame, pick_status, readiness, reference_stage
@@ -199,7 +199,7 @@ def _lifecycle(state, rows, start, complete):
     generation = baseline['worldGeneration']
     init = {'cursor': baseline['cursor'], 'game': state['game'], 'generation': generation}
     _, _, events = inventory_events._window(guarded, (start_line, init), (end_line, finish))
-    _need(not any(row['topic'] == 'scene.cellLoaded' or lifecycle(row) in ('newGame', 'preLoadGame', 'postLoadGame')
+    _need(not any(row['topic'] == 'scene.cellLoaded' or lifecycle(row) in WORLD_CHANGES
                   or (row['topic'] == 'lifecycle' and not isinstance(lifecycle(row), str)) for row in events),
           'cell or lifecycle changed inside the original continuation bracket')
     return guarded[-1][0]

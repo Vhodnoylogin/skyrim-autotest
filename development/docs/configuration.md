@@ -12,7 +12,7 @@ The SE/AE and VR downloads include their own world reader. Select a [world snaps
 
 Source builds and older hand-authored fixtures can retain explicit native inputs. Do not combine an older pinned module with a different edition's reader. If the input hashes disagree, check the selected profile and core version before running.
 
-The stock DevBench 1.43.0 binary does not export `se_look_input`. Its UI mouse pointer cannot release a gameplay crosshair. Request `se_look` only with a verified relative-input build and matching observers, including when the main-menu exit is the only consumer.
+The stock DevBench 1.44.0 binary does not export `se_look_input`. Its UI mouse pointer cannot release a gameplay crosshair. Request `se_look` only with a verified relative-input build and matching observers, including when the main-menu exit is the only consumer.
 
 ## Product-owned polling declarations
 
@@ -68,7 +68,26 @@ alias without an initial ESS. Enable `allow_owned_save_load: true` and select
 either the existing two-DLL verification or the explicit DevBench files route.
 See [save mapping and compatibility](vr-save-mapping.md) for the exact pins.
 
-### DevBench 1.43 inputs
+### DevBench inputs
+
+Install [DevBench for Skyrim](https://www.nexusmods.com/skyrimspecialedition/mods/181326?tab=files&file_id=867999)
+**1.44.0 or later** in the active test profile. The guide exposes the required
+version in `agentSetup.devbench.minimumVersion`. The scenario check reports
+`devbenchRequirement` before launch. Both describe requirements only.
+After startup, Autotest binds the listener's `inspect kind=state` result to
+the owned game PID, port, edition and executable before any scenario step.
+
+For an initial fixture, a reload or a restart, follow the native event stream
+from the recorded cursor. One `preLoadGame` must precede one `postLoadGame`
+with boolean `data.loaded=true`. An absent result, a false result, another
+transition or a gap invalidates the load even if a player is still visible.
+Then confirm the expected scene and menus. Check old journals with the
+matching older executor if they predate the explicit load result.
+
+The [1.44.0 changes](https://github.com/alandtse/devbench/releases/tag/v1.44.0)
+also let `coc`, `cow` and `coe` use a paused Console. Let DevBench manage that
+menu and verify the destination separately. Mouse motion for Scaleform and
+optional plugin overlays does not establish relative camera control.
 
 The running listener advertises its contracts in `/api/tools`. With `gfx.batch`
 Autotest reads a group of fields from one movie on one UI task. Menu state,
@@ -94,7 +113,7 @@ differ from runtime display names. Match by function, scope and parameter types.
 The read proves the file declaration. Native dispatch and typed callback
 checks still apply, followed by a separate observation of the effect.
 
-On 1.43.0, missing files support blocks these requests. A failed read or
+Missing files support blocks these requests. A failed read or
 decode never falls back to the affected VM walk. Keep the complete loose
 SKSE scripts installed. See [the SE crash analysis](devbench-compatibility.md)
 for the trigger, diagnostics and limits of the workaround.

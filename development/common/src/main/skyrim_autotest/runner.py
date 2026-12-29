@@ -700,7 +700,7 @@ class Session:
 
     def validate_probe_reference(self, timeout=3):
         from .initial_world import completed_transition
-        from .owned_saves import Events, lifecycle
+        from .world_events import Events, WORLD_CHANGES, lifecycle
         from .platform_client import PlatformClient
 
         state = self.state
@@ -726,7 +726,7 @@ class Session:
                     name = lifecycle(event)
                     if type(name) is not str or not name:
                         raise Blocked('Probe reference invalidated by a malformed lifecycle event')
-                    if name in ('preLoadGame', 'postLoadGame', 'newGame'):
+                    if name in WORLD_CHANGES:
                         raise Blocked('Probe reference invalidated by a world lifecycle transition')
             if (completed_transition(state) != (key, world) or state.get('game') != game or not native.alive(game)
                     or state.get('probeReferenceBinding') != binding or state.get('probeObjectLive') is not True

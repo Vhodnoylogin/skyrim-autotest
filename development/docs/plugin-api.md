@@ -161,7 +161,8 @@ For more complex observation and timing contracts see
 
 ## Build and prepare
 
-The tested game host is DevBench **1.43.0**. The client used here is its
+Current sessions require **DevBench 1.44.0 or later**. Historical in-game tests used 1.43.0.
+The client used here is its
 compatible public interface 001 from DevBench SDK **1.36.0**, revision
 `cb0c0a9898f656e6df9697570026e7ef2705c44f`. Follow the
 [standalone build recipe](owned-snapshot-example.md#acquire-the-sdk-and-build)

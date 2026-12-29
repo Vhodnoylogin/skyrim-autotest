@@ -30,7 +30,7 @@ Returning control by a real player and audible replies remain unconfirmed.
 
 Install Windows Python 3.11+, your edition of Skyrim and SKSE, Mod Organizer 2,
 MO2 API Bridge, the edition-specific Address Library and a matching
-DevBench 1.39.0+ build. MO2 API Bridge must support
+DevBench 1.44.0+ build. MO2 API Bridge must support
 guarded launch and operation readback. VR also needs SteamVR and the configured
 input backend. Install additional observers or mods only when the scenario needs
 them. See the distribution's `dependencies.json`, [the DevBench guide](devbench-139.md),
