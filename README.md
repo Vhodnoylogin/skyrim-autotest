@@ -1,6 +1,6 @@
 # Skyrim Autotest
 
-**Development 0.6.4** · Windows x64 · [Published GitHub release 0.6.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0)
+**Skyrim Autotest 0.6.4 and Launch Queue 0.5.5** · Windows x64 · [Release notes](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.4) · [SHA-256 checksums](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/SHA256SUMS.txt)
 
 Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, AE or VR. Supply a test scenario or let the agent prepare one from your expected behavior. The runner starts the game through a temporary MO2 profile, executes the test and reports both the observations and restoration status.
 
@@ -8,10 +8,12 @@ Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, A
 
 | Archive | Install |
 | --- | --- |
-| Skyrim Autotest - SE AE | Install only in a flat SE/AE test instance. |
-| Skyrim Autotest - VR | Includes the x64 virtual headset and controller driver. Install in a VR test instance. |
-| Skyrim Autotest Physics | Optional. Choose the same edition and any combination of Geometry, Havok, CBPC and FSMP observers. |
-| Skyrim Launch Queue (Dashboard) | Optional. Install once outside MO2 if multiple agents share a machine. |
+| [Skyrim Autotest SE / AE 0.6.4](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/Skyrim-Autotest-SE-AE-0.6.4.zip) | Install in the SE or AE test instance. |
+| [Skyrim Autotest VR 0.6.4](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/Skyrim-Autotest-VR-0.6.4.zip) | Install in the VR test instance. Includes the virtual headset and controller driver. |
+| [Skyrim Autotest Physics 0.6.3](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/Skyrim-Autotest-Physics-0.6.3.zip) | Optional. Choose the same edition and any combination of Geometry, Havok, CBPC and FSMP observers. |
+| [Skyrim Launch Queue 0.5.5 (Dashboard)](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/Skyrim-Launch-Queue-0.5.5.zip) | Optional. Install once outside MO2 if multiple agents share a Windows account. |
+
+**Upgrading a shared test PC** — Finish outstanding runs and recovery. Install [MO2 API Bridge 2.6.5](https://github.com/Vhodnoylogin/MO2-ApI-Bridge/releases/tag/v2.6.5) first, replace each Autotest core, then [upgrade Launch Queue](development/docs/launch-queue-install.md). Autotest 0.6.3 cannot use Launch Queue 0.5.5.
 
 Use an external Windows x64 CPython 3.11 or newer. Follow the [MCP setup guide](development/docs/nexus.md#connect-an-agent-by-api) to register `run.py api` in your agent client.
 
