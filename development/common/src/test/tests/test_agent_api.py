@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from skyrim_autotest import agent_api as api, run_inputs
+from skyrim_autotest import agent_api as api, run_inputs, run_outcomes
 from skyrim_autotest.command_bus import BusError
 from skyrim_autotest.command_bus_mcp import serve_bridge
 
@@ -61,7 +61,7 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(response(line)['error']['code'], -32700)
         self.assertEqual(self.read.call_count, 2)
 
-    def terminal(self, *, changed=False, queued=False, closed=True, errors=None):
+    def terminal(self, *, changed=False, queued=False, closed=True, errors=None, exit_observed=True):
         run = self.base/'runs/20261229-115733-02cafe'
         run.mkdir(parents=True)
         raw = dict(run=str(run), admissionId='a', restored=True, result='passed',
@@ -70,8 +70,11 @@ class AgentTests(unittest.TestCase):
             raw['launchNoticeClosed'] = closed
         value = dict(raw, id=run.name, dispatchInputs=run_inputs.recorded(self.pins, self.pins),
                      checks=[dict(name='read', result='passed', observation='private')], scenarioResult='passed',
-                     restoreErrors=errors or [], gameTermination=dict(status='normal_close'),
+                     restoreErrors=errors or [], game=dict(pid=12, birth=1234),
                      saveCustody=dict(status='unchanged'), collectionComplete=True)
+        value['gameTermination'] = dict(game=value['game'], kind='normal_close', identityVerified=True, exitCode=0)
+        terminal = dict(identity=value['game'], exitCode=0, exitCodeHex='0x00000000') if exit_observed else None
+        value['outcomes'] = run_outcomes.project(value, terminal, None, [])
         if changed:
             value['dispatchInputs']['scenarioPlanSha256'] = 'c'*64
         (run/'result.json').write_text(json.dumps(value))
@@ -118,6 +121,10 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result['evidence']['counts'], {'passed': 1})
         self.assertNotIn('private', json.dumps(result))
         self.assertNotIn('launchNoticeClosed', result['result'])
+
+    def test_exit_summary_requires_an_observed_exit_even_after_a_successful_request(self):
+        result = self.process(exit_observed=False)
+        self.assertEqual(result['evidence']['gameExit'], 'exit_unverified')
 
     def test_disagreeing_archive_cannot_certify_terminal_state(self):
         result = self.process(changed=True)
