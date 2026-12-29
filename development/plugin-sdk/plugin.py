@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 SDK = Path(__file__).resolve().parent
 COMMON = SDK.parent / 'common/src/main' if (SDK.parent / 'common/src/main').is_dir() else SDK.parent
@@ -142,6 +143,12 @@ def build(project, output, toolchain, tests=False):
     common = ['cl.exe','/nologo','/std:c++23preview','/MD','/EHsc','/utf-8','/O2','/permissive-',
               '/Zc:preprocessor','/bigobj', *('/D'+d for d in DEFINES.split()+settings.get('defines',[])),
               *('/I'+str(p.resolve(strict=True)) for p in includes)]
+    if tests and spec.get('requiresCore'):
+        executable = output / 'InstalledCoreTest.exe'
+        subprocess.run(common + [str(SDK/'src/test/installed_core.cpp'), '/link', '/Brepro',
+                                 '/OUT:' + executable.name], cwd=output, check=True)
+        with tempfile.TemporaryDirectory(dir=output) as fixture:
+            subprocess.run([str(executable.resolve())], cwd=fixture, check=True, timeout=30)
     for test in ([True,False] if tests else [False]):
         source = project/('src/test/test.cpp' if test else 'src/main/Plugin.cpp')
         target = spec['name']+('Test.exe' if test else '.dll')
