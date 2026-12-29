@@ -51,6 +51,7 @@ REASONS = {
     'missing_steamvr_custody': 'VR requires vr_process_custody. Run prepare-vr and add its output to the VR configuration',
     'steamvr': 'The configured SteamVR runtime or input profile could not be verified',
     'steam_client': 'Opt-in Steam restoration requires one unchanged configured Steam client',
+    'steam_client_temp': 'Steam requires persistent TEMP and TMP directories outside the runtime, game and MO2',
     'steam_active_apps': 'Steam still reports running applications after waiting for the previous game to exit',
     'steam_inventory': 'Steam client identity, helper ancestry or running-app data could not be verified',
     'runner_alive': 'A prior runner is still alive and keeps ownership',

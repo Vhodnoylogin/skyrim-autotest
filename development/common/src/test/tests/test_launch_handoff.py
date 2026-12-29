@@ -47,6 +47,7 @@ class HandoffTests(unittest.TestCase):
               patch.object(steam.time, 'sleep'), patch.object(steam.subprocess, 'Popen') as start):
             result = steam.preflight(self.cfg)
             self.assertEqual(result['idleRechecks'], 1)
+            self.assertEqual(set(result['clientTemp']), {'TEMP', 'TMP'})
             self.assertEqual(result['idleInventory'], {'helpers': []})
             self.assertEqual(clients.call_count, 2)
             start.assert_not_called()

@@ -1,6 +1,6 @@
 # Skyrim Autotest
 
-**Development 0.6.1** · Windows x64 · [Published GitHub release 0.6.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0)
+**Development 0.6.2** · Windows x64 · [Published GitHub release 0.6.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0)
 
 Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, AE or VR. Supply a test scenario or let the agent prepare one from your expected behavior. The runner starts the game through a temporary MO2 profile, executes the test and reports both the observations and restoration status.
 
@@ -186,7 +186,7 @@ contain no observer DLLs.
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.6.1-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.6.2-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 

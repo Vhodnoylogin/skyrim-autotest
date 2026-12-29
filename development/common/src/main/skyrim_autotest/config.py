@@ -91,7 +91,7 @@ class Paths:
             result['subject_reads'] = deepcopy(result['subject_reads'])
         return result
 
-PATH_KEYS = {"runtime", "mo2", "mo2_exe", "mo2_ini", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs", "fixture_dir", "steam_exe", "root_builder_data"}
+PATH_KEYS = {"runtime", "mo2", "mo2_exe", "mo2_ini", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs", "fixture_dir", "steam_exe", "steam_client_temp", "root_builder_data"}
 REQUIRED = {"runtime", "mo2", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs"}
 CONFIG_KEYS = PATH_KEYS | {
     'allow_background_physical_vr', 'allow_owned_save_load', 'allow_steam_client_restart',
@@ -333,6 +333,10 @@ def configure(value, base=None, *, discover_installed=False):
         raise ConfigurationError('allow_steam_client_restart must be boolean')
     if result.get('allow_steam_client_restart') and (not isinstance(result.get('steam_exe'), str) or not result['steam_exe'] or Path(result['steam_exe']).name.lower() != 'steam.exe'):
         raise ConfigurationError('Graceful Steam restart requires explicit steam_exe path')
+    if 'steam_client_temp' in result:
+        temp = result['steam_client_temp']
+        if not result.get('allow_steam_client_restart') or type(temp) is not str or not Path(temp).is_absolute():
+            raise ConfigurationError('steam_client_temp requires an authorized Steam restart and an absolute path')
     if 'native_runtime_fixtures' in result and type(result['native_runtime_fixtures']) is not bool:
         raise ConfigurationError('native_runtime_fixtures must be boolean')
     if 'physical_grip_geometry' in result:
@@ -432,6 +436,9 @@ def configure(value, base=None, *, discover_installed=False):
             launch_vfs.configured_plan(result)
     except ValueError as error:
         raise ConfigurationError(str(error)) from error
+    if 'steam_client_temp' in result:
+        from .steam_restore import client_temp
+        _validated(client_temp, result, label='Invalid steam_client_temp: ', errors=(ValueError, OSError, RuntimeError))
     runtime = Path(result["runtime"])
     package = Path(__file__).resolve().parent
     if runtime.is_relative_to(package.parent):

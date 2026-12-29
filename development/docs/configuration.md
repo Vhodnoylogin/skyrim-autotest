@@ -223,7 +223,19 @@ planner still owns verification of the installed source files, VFS winners,
 Root Builder effects and the disposable profile's lifecycle.
 
 Optional `allow_steam_client_restart: true` requires an explicit `steam_exe` path.
-It authorizes one graceful `steam.exe -shutdown` only if the exact preflight
+With permission enabled, Autotest reads TEMP and TMP from the Windows user profile
+independently of the runner. Both the shutdown request and the reopened client
+receive these directories. The runner keeps its own temporary paths.
+
+To use a dedicated directory for the client, set `steam_client_temp` to an
+existing absolute directory outside the game, MO2 and the test runtime. Use a
+permanent directory, for example `D:/TestStand/Steam/Temp`. Steam WebHelper may
+keep writing to it after the ticket closes. Autotest checks the selected paths
+at preflight and immediately before each command. The restart evidence records
+only the two chosen directory paths under `clientTemp`. Missing or changed paths
+block the command. Fix the directory before recovery.
+
+The restart permission is independent of this optional directory. It authorizes one graceful `steam.exe -shutdown` only if the exact preflight
 client is still alive, holds our staged null-driver module, its executable and
 driver/backup hashes match, and current process ancestry plus Steam running-app
 registry hints show no game/VR or non-helper descendant. The client is never

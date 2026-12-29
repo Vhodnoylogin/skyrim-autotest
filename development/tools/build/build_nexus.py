@@ -17,6 +17,8 @@ from skyrim_autotest.component_selection import EDITIONS, FILENAME
 from skyrim_autotest.storage import sha
 
 PREFIX = 'SKSE/SkyrimAutotest/'
+# This download has its own version. Core patches must not change observer bytes.
+PHYSICS_VERSION = '0.6.1'
 GUIDES = {'docs/nexus.md': 'START-HERE.md', 'docs/geometry-plugin.md': 'geometry-plugin.md',
           'docs/physics-plugins.md': 'physics-plugins.md', 'docs/player-dialogue.md': 'player-dialogue.md'}
 RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, *GUIDES}
@@ -135,7 +137,7 @@ def build(distribution, manifest_sha256, output, *, se_wait_dir, observers):
             cores[edition] = core_files(directory, edition, se_wait_dir=se_wait_dir)
         hashes = {}
         for name, payload in ((f'Skyrim-Autotest-{VERSION}.zip', fomod.core(cores, VERSION)),
-                              (f'Skyrim-Autotest-Physics-{VERSION}.zip', fomod.physics(observers, VERSION))):
+                              (f'Skyrim-Autotest-Physics-{PHYSICS_VERSION}.zip', fomod.physics(observers, PHYSICS_VERSION))):
             hashes[name] = _write(staged, name, payload)
         (staged / queue_name).write_bytes(queue)
         if sha(staged / queue_name) != queue_digest:

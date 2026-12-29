@@ -1,4 +1,4 @@
-# Skyrim Autotest 0.6.1 | Agent setup
+# Skyrim Autotest 0.6.2 | Agent setup
 
 Give your coding agent a regression to test, an MO2 test profile and the expected result. It can run a scenario you supply or prepare one from your instructions. Skyrim Autotest lets the agent start the game, operate the controls, read live state and collect evidence for each step. Your agent decides how to interpret the evidence.
 
@@ -108,6 +108,8 @@ For basic VR checks leave HIGGS and PLANCK disabled. HIGGS 1.10.10 and PLANCK 0.
 For virtual VR, use a test profile with completed in-game calibration. When setting up a fresh profile, you can give `connect` a separate, previously calibrated virtual player's `SkyrimPrefs.ini` with `--calibration "C:\TestBench\virtual-player.ini"`. The setup pins the file. Only the disposable profile receives the calibration. Keep the file unchanged. Windows can remain on another application during virtual controller tests. Autotest never requests foreground activation. This applies to the virtual file driver. Desktop keyboard input and real headsets have separate requirements.
 
 Steam can keep the virtual driver loaded after VR closes. The agent must keep an existing ticket open during recovery. With explicit owner permission a test configuration may set `allow_steam_client_restart` to `true` and `steam_exe` to the verified absolute path to `steam.exe`. Autotest will only request a graceful restart if the exact idle client retains the staged driver. Leave this disabled otherwise.
+
+On restart both Steam commands receive the Windows user’s TEMP and TMP directories, independent of the runner. To use a permanent folder on a test drive, set `steam_client_temp` to its existing absolute path outside the test runtime, game and MO2. Keep this directory after the run. Steam and its helpers may still use it.
 
 ## Optional manual setup and diagnostics
 
