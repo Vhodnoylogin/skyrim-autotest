@@ -5,11 +5,13 @@ import re
 import time
 import uuid
 
-from . import launch_lineage, mo2_downloads, native, process_exit, transport
+from . import bridge_status, launch_lineage, mo2_downloads, native, process_exit, transport
 from .session_guard import Blocked
 
 DOWNLOAD_WAIT = 600
 EXIT_WAIT = 30
+DEFERRAL = 'mo2-close-deferral/1'
+_LEGACY = object()
 
 
 def _require(condition, reason):
@@ -28,15 +30,35 @@ def _receipt_id(operation, body, requested):
             and operation.get('route') == '/window' and operation.get('terminal') is True
             and operation.get('operationId') == body['operationId'] and operation.get('httpStatus') == 200
             and operation.get('state') == ('succeeded' if requested else 'refused')
-            and result.get('target') == 'mo2' and result.get('pid') == body['expectedPid']
-            and result.get('downloadSeq') == body['expectedDownloadSeq']
+            and result.get('target') == 'mo2' and type(result.get('pid')) is int
+            and result['pid'] == body['expectedPid'] and type(result.get('downloadSeq')) is int
+            and result['downloadSeq'] == body['expectedDownloadSeq']
             and result.get('requested') is requested and result.get('shutdownObserved') is False):
         return identifier
     return None
 
 
-def _deferred(port, token, body, identifier):
-    """Only a matching receipt can be probed again. None ends reconciliation."""
+def _resume_seq(operation, body, schema, phase):
+    """Minimum sequence to reobserve after Bridge proves that it skipped this exact close."""
+    expected = body['expectedDownloadSeq']
+    if schema is _LEGACY and 'mo2Close' not in operation:
+        # 2.6.5 has only the checked refusal or the exact asynchronous stage.
+        return expected + 1
+    evidence = operation.get('mo2Close')
+    if (schema == DEFERRAL and type(evidence) is dict and evidence.get('schema') == schema
+            and evidence.get('operationId') == body['operationId']
+            and type(evidence.get('pid')) is int and evidence['pid'] == body['expectedPid']
+            and evidence.get('state') == 'deferred' and evidence.get('reason') == 'downloadsChanged'
+            and evidence.get('phase') == phase and evidence.get('closeAttempted') is False
+            and type(evidence.get('expectedDownloadSeq')) is int and evidence['expectedDownloadSeq'] == expected
+            and type(evidence.get('observedDownloadSeq')) is int and evidence['observedDownloadSeq'] > expected
+            and evidence.get('downloadState') in ('busy', 'settling', 'idle', 'unknown')):
+        return evidence['observedDownloadSeq']
+    return None
+
+
+def _deferred(port, token, body, identifier, schema):
+    """Return a new sequence, False while pending, or None to stop reconciliation."""
     try:
         status = transport.request(port, 'operations?id=' + identifier, token=token, timeout=1)
     except (OSError, ValueError, RuntimeError):
@@ -45,12 +67,14 @@ def _deferred(port, token, body, identifier):
             or status.get('serverBootId') != body['expectedServerBootId']
             or not isinstance(status.get('stages'), list)):
         return None
-    return any(isinstance(s, dict) and s.get('stage') == 'mo2CloseDeferredForDownloads'
-               for s in status['stages'])
+    if any(isinstance(s, dict) and s.get('stage') == 'mo2CloseDeferredForDownloads'
+           for s in status['stages']):
+        return _resume_seq(status, body, schema, 'beforeQtClose')
+    return None if 'mo2Close' in status else False
 
 
-def _attempt(session, ident, port, token, body, restart):
-    """Return False only for an acknowledged withdrawal before Qt touched the window."""
+def _attempt(session, ident, port, token, body, restart, *, schema=_LEGACY):
+    """Return None on exit, or a sequence only on confirmed pre-close withdrawal."""
     state = session.state
     with process_exit.capture(ident) as retained:
         _require(retained.snapshot()['status'] == 'running', 'cannot retain process identity')
@@ -66,7 +90,9 @@ def _attempt(session, ident, port, token, body, restart):
                 op = reply.get('operation')
                 if (_receipt_id(op, body, False) and reply.get('requested') is False
                         and op['result'].get('applied') is False and op['result'].get('reason') == 'downloadsChanged'):
-                    return False
+                    minimum = _resume_seq(op, body, schema, 'beforeSchedule')
+                    if minimum is not None:
+                        return minimum
                 if reply.get('requested') is True:
                     identifier = _receipt_id(op, body, True)
             session.log('mo2-graceful-close', pid=ident['pid'],
@@ -81,9 +107,9 @@ def _attempt(session, ident, port, token, body, restart):
                 continue
             if mo2_downloads.snapshot(ident).get('seq', 0) <= body['expectedDownloadSeq']:
                 continue
-            deferred = _deferred(port, token, body, identifier)
+            deferred = _deferred(port, token, body, identifier, schema)
             if deferred:
-                return False
+                return deferred
             if deferred is None:
                 identifier = None
             # The HTTP operation can finish before the final Qt check. Read
@@ -94,7 +120,7 @@ def _attempt(session, ident, port, token, body, restart):
                 state['reopenMO2'] = False
                 session.save()
             raise Blocked('MO2 graceful exit not confirmed. No forced exit or retry.')
-    return True
+    return None
 
 
 def close(session, ident, *, restart=False):
@@ -140,13 +166,13 @@ def close(session, ident, *, restart=False):
         port = config['bridge_port']
         token = Path(config['bridge_token']).read_text().strip()
         _require(token and type(port) is int and 0 < port <= 65535, 'missing control endpoint')
-        live = transport.request(port, 'session', token=token, timeout=3)
-        ping = transport.request(port, 'ping', token=token, timeout=3)
-        _require(live.get('mo2Pid') == ident['pid'] and
+        live = transport.request(port, bridge_status.SESSION, token=token, timeout=3)
+        _require(type(live) is dict, 'invalid Bridge session')
+        ping = bridge_status.ping(live, lambda: transport.request(port, 'ping', token=token, timeout=3))
+        _require(bridge_status.idle(ping) and type(live.get('mo2Pid')) is int and live['mo2Pid'] == ident['pid'] and
                  all(live.get(k) == row[k] for k in ('instanceId', 'serverBootId')) and
                  live.get('capabilities', {}).get('guardedMO2Close') is True and
                  Path(live.get('profilesPath', '')).resolve() == Path(config['profiles']).resolve() and
-                 ping.get('ok') is True and ping.get('busyKnown') is True and ping.get('busy') is None and
                  profile and ping.get('profile') == profile, 'Bridge target, capability or idle check failed')
         if not restart:
             launch_lineage.verify_context(state, {'session': live, 'ping': ping}, ident, native=native)
@@ -164,13 +190,15 @@ def close(session, ident, *, restart=False):
                     expectedServerBootId=row['serverBootId'], expectedDownloadSeq=row['seq'],
                     expectedTickMs=check['updatedTickMs'], operationId='close-' + uuid.uuid4().hex,
                     iUnderstandTheRisk='yes-I-read-the-docs-and-accept-irreversible-changes')
-        if _attempt(session, ident, port, token, body, restart):
+        schema = live['capabilities'].get('mo2CloseDeferral', _LEGACY)
+        minimum = _attempt(session, ident, port, token, body, restart, schema=schema)
+        if minimum is None:
             break
         if restart:
             state['reopenMO2'] = False
             session.save()
         session.log('mo2-close-deferred', pid=ident['pid'], seq=row['seq'])
-        bound = dict(row, seq=row['seq'] + 1)
+        bound = dict(row, seq=minimum)
     session.log('mo2-graceful-exit', pid=ident['pid'])
     if waiting and not restart:
         # The remaining VR shutdown and file restoration keep the regular

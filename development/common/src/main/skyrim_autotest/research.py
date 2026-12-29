@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import time
 
-from . import editions, storage
+from . import bridge_status, editions, storage
 
 SCHEMA = 'skyrim-autotest/compatibility/1'
 _GAMES = {'se': 'Skyrim Special Edition', 'vr': 'Skyrim VR'}
@@ -113,7 +113,7 @@ class Client:
         return value
 
     def _session(self):
-        session = self._request('/session')
+        session = self._request('/' + bridge_status.SESSION)
         caps = session.get('capabilities')
         research = caps.get('research') if type(caps) is dict else None
         _require(type(research) is dict and research.get('available') is True
@@ -124,9 +124,8 @@ class Client:
                  and type(research.get('manifestSha256')) is str
                  and re.fullmatch('[a-f0-9]{64}', research['manifestSha256']),
                  'Wrong MO2 profiles path or missing Bridge identity')
-        ping = self._request('/ping')
-        _require(ping.get('ok') is True and ping.get('busyKnown') is True and 'busy' in ping
-                 and ping['busy'] is None and ping.get('game') == editions.TARGETS[self._edition]['bridgeGame']
+        ping = bridge_status.ping(session, lambda: self._request('/ping'))
+        _require(bridge_status.idle(ping) and ping.get('game') == editions.TARGETS[self._edition]['bridgeGame']
                  and _name(ping.get('profile')), 'Bridge busy, unavailable or wrong game')
         return dict(instanceId=session['instanceId'], serverBootId=session['serverBootId'],
                     activeProfile=ping['profile'], manifestSha256=research['manifestSha256'])
