@@ -15,7 +15,7 @@ def check(folder, db):
     from skyrim_autotest import dashboard
 
     def call(action, token, *args, fail=False):
-        cmd = [folder / 'Dashboard.cmd', '--db', db, action, '--token', token, *args]
+        cmd = [sys.executable, '-I', '-B', '-X', 'utf8', folder / 'run.py', '--db', db, action, '--token', token, *args]
         proc = subprocess.run(cmd, capture_output=True, timeout=15)
         assert proc.returncode == (2 if fail else 0), (proc.stdout, proc.stderr)
         reply = json.loads(proc.stdout)

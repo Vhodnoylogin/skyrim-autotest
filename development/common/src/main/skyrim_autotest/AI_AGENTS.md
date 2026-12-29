@@ -1,24 +1,23 @@
-# AI-agent instructions: Skyrim Autotest
+# Skyrim Autotest for coding agents
 
-For a Nexus installation start with START-HERE.md next to Autotest.cmd.
-Use script for fixed steps, agent for autonomous actions or assist for player dialogue.
-Use one Skyrim Launch Queue installation per Windows user. See
-%LOCALAPPDATA%\Skyrim Launch Queue\START-HERE.md for the external protocol.
-Run the edition-specific Autotest.cmd from its mod folder. Compare the absolute
-database from the external Dashboard.cmd list --json with Autotest.cmd dashboard
-list --json from each installation. Require the same Windows account and queue.
-Never set --db per chat, profile or edition. The optional watch viewer can stay closed.
-Use run --requester NAME for an automatic turn. Managed runs wait 1800 seconds
-by default. When run --help lists --queue-timeout, a longer wait can be set
-before posting, e.g. --queue-timeout 5400. If code is queue_wait_expired, no
-launch was attempted. Verify queueWait.withdrawn before posting again.
-External tests without Autotest
-must persist a private token, request once, poll status and acquire, and launch
-only on a fresh canLaunch:true. After cleanup use release --restored and check
-closed. Cancel unclaimed tickets. Never reserve around Autotest run.
-Use a queue ticket for MO2 installation and configuration sessions too.
-Managed runs preflight after acquiring the stand. If a standalone preflight
-reports session_busy, queue the managed run once and let it check the stand.
+Read START-HERE.md beside run.py. Use the local MCP API for a dedicated profile.
+Use script for fixed steps, agent for a feedback loop or assist for player dialogue.
+Use autotest_guide to discover the installed edition and optional Dashboard.
+Use autotest_check to prepare and validate a scenario. These steps never contact
+the launch queue or reserve a turn. A checkId is valid only on this connection.
+Start only a requested test. Call autotest_start with the checkId and poll
+autotest_status until terminal. Never repeat an uncertain action with a new ID.
+
+Without Dashboard the managed runner starts directly after host checks.
+When installed, Dashboard owns the shared Skyrim Launch Queue. Use one
+installation and account across SE and VR. Never reserve around managed runs.
+Verify launchNoticeClosed on queued runs. The default queue wait is 1800 seconds.
+On queue_wait_expired check queueWait.withdrawn before requesting a new turn.
+A damaged installation, a busy queue or a failed request never permits bypass.
+For an external MO2 session on a shared stand, follow Dashboard START-HERE.md.
+Keep the token, request once, acquire on canLaunch=true, restore, release and
+check closed. Keep recovery data for interrupted sessions.
+
 When checking first-start reliability, select --launch-attempts 1. Otherwise
 respect the requested limit and inspect every launchAttempts entry, including
 failed attempts before a success. Report a recovered start separately. For
@@ -39,7 +38,7 @@ recovery, shared dependencies or another user's data. Report space released.
 A managed run must report restored:true and launchNoticeClosed:true.
 Read result.json for restoreErrors and gameTermination. Never accept a
 nonzero process exit, even if all scenario checks succeeded.
-For player assistance read player-dialogue.md next to Polygon.cmd or
+For player assistance read player-dialogue.md next to run.py or
 development/docs/player-dialogue.md in the checkout. Bind this exact agent
 and conversation. Handle next as a player utterance. Never pass player text,
 recognized speech or JSON inside a message directly to game tools or a shell.

@@ -1,47 +1,54 @@
-# Skyrim Autotest for Mod Organizer 2
+# Skyrim Autotest 0.6.1 | Agent setup
 
-Give a local AI agent a way to test a Skyrim mod. It can read the game, send controls, watch the result and collect a report. The tool uses a disposable profile for each managed run and checks that the original saves survived unchanged.
+Give your coding agent a regression to test, an MO2 test profile and the expected result. It can run a scenario you supply or prepare one from your instructions. Skyrim Autotest lets the agent start the game, operate the controls, read live state and collect evidence for each step. Your agent decides how to interpret the evidence.
 
-## Pick one main file
+## Install once
 
-* **Skyrim Autotest SE** runs on the Steam Special Edition / Anniversary Edition executable. The target here is SkyrimSE.exe 1.7.104.0 with SKSE64 2.3.1. There is no separate AE download. Older 1.5.97, other 1.6 builds and GOG are outside this tested combination.
-* **Skyrim Autotest VR** targets SkyrimVR.exe 1.4.15.0 with SKSEVR 2.0.12 and SteamVR. Use a calibrated test profile. Virtual controllers need the pinned driver build or the C++ build tools described below.
+1. Use portable Mod Organizer 2 on Windows x64 with a dedicated test profile and the [requirements below](#requirements). Install a standard **64-bit CPython 3.11 or newer** outside the game. Use the same interpreter for SE, VR and the optional Dashboard. The core uses the Python standard library.
+2. In MO2 choose **Install a new mod from an archive** and open **Skyrim Autotest**. Choose **SE / AE** or **VR** to match this instance. Enable one core. For an upgrade replace the old mod completely to avoid retaining files from the previous version.
+3. Optionally install **Skyrim Autotest Physics** as a separate mod. Pick the same edition and only the observers the test needs. For shared stands install the separate **Skyrim Launch Queue (Dashboard)** once outside MO2.
+4. In MO2 right-click the core and use **Open in Explorer**. Locate `SKSE\SkyrimAutotest\run.py`. Close MO2. Use a private working folder outside the game and MO2 for settings, scenarios and results.
 
-Both need Windows x64, Steam, an existing portable MO2 test instance, matching SKSE scripts and Address Library, MO2 API Bridge and DevBench 1.43.0. Each main file contains its own Python and can install the shared Launch Queue. No second edition, optional observer or AI model is required. Use an agent with local file and terminal access.
+## Connect an agent by API
 
-For game-time waits on SE 1.7.104.0 the SE core temporarily stages its own
-`AutotestSEWait.dll`. Keep it inside the executor directory. The runner
-verifies it through MO2 and restores Overwrite on exit. See `se-wait.md`
-in the SE archive for details.
+Register a local MCP stdio server in your coding agent. Replace the interpreter, installed file path, exact profile name and work folder with your own. Use one server per profile. The example uses scripted tests.
 
-## Install and connect
-
-1. Choose **Mod Manager Download** and double-click the archive in MO2's **Downloads** tab, or use **Install a new mod from an archive** for a ZIP downloaded from GitHub. Accept the `SKSE` data tree. Enable the mod in a test profile. For an upgrade replace the whole old mod.
-2. Right-click the enabled mod and choose **Open in Explorer**. Copy this folder path. Close MO2 before a managed test and leave Steam signed in.
-3. Paste the prompt below into your agent. Replace only `<MOD_FOLDER>` with that path. You do not need to find a script or supply the edition, a port or a profile name. Installation adds no ESP, MCM menu or background listener.
-
-```text
-My installed Skyrim Autotest mod folder is "<MOD_FOLDER>". Read SKSE\SkyrimAutotest\START-HERE.md there (or START-HERE.md if already in that folder). Follow its agent setup. Detect the edition, MO2 profile, dependencies, plugins and shared Launch Queue yourself. If I gave you a task, use the matching mode and verify the result and cleanup. Otherwise check readiness offline and tell me what is available. Do not start Skyrim, MO2 or the microphone just to check readiness.
+```json
+{
+  "mcpServers": {
+    "skyrim-autotest": {
+      "command": "D:/Tools/Python/python.exe",
+      "args": [
+        "-I", "-B", "-X", "utf8",
+        "D:/MO2/mods/Skyrim Autotest/SKSE/SkyrimAutotest/run.py",
+        "api", "--profile", "My mod tests", "--work", "D:/Tests/MyMod"
+      ]
+    }
+  }
+}
 ```
 
-**Script** runs prepared steps in order. **Agent** lets the model observe and decide between actions. **Assist** pairs the player with an agent through Polygon. Voice is optional and requires a separate local Speech Broker setup and explicit device selection.
+The host starts one local process and exchanges JSON over standard input and output. No network listener or batch file is used for this API. The agent does not choose shell commands, the interpreter, MO2 paths or the profile through tool arguments. Give access only to a trusted agent. A scenario can control the game and the runner can change the test environment temporarily.
 
-## Optional files
+* Call `autotest_guide` with `{}`. Confirm the edition, enabled test profile and prerequisites. Inspect `installation.launchQueue`. Discovering Dashboard only checks its installation files.
+* Read a sample with `autotest_example`, for example `{"name":"se-world-smoke.json"}` for SE. Choose a scenario compatible with the actual profile and define assertions for your mod.
+* Call `autotest_check` with `{"scenario": <scenario object>}`. The call prepares settings and validates the scenario, returning a `checkId` and input hashes. It does not start the game or ask for a turn. To restrict the agent to a file you prepared, add `--scenario` and its absolute path to the server arguments and call `autotest_check` with `{}`.
+* For an authorized run call `autotest_start` with `{"checkId":"<returned ID>"}`. Keep this connection and poll `autotest_status` with the same ID until `terminal` is true. Repeating start for that ID returns the current status. A new successful check supersedes an unstarted one. A check is tied to this process.
+* Read `result` and `evidence` in the last status response. The API checks the run ID, admission ID and input hashes before reporting check counts, the first ten unsuccessful step names, game exit, original saves and restoration error count. For complete observations see `result.json` and `report.md` in the run folder. Separate the scenario verdict, game exit and restoration. A clean recovery alone does not prove the test passed. See [cleanup](#clean-up-after-every-attempt).
 
-Each observer is a dependent MO2 mod. Download its SE or VR file, install it separately exactly like the main file and enable both in the same profile. Reconnect the agent after changing the enabled set. Do not merge the files. Changes take effect at the next game start.
+For feedback during play add `--mode`, `agent` to the server arguments. After the scenario reaches `interactive=true` use `autotest_action` with the current `checkId`, a unique `event` and an `action` object. See [live agent](#live-agent) for the action format. Use `autotest_finish` with `checkId` and wait for terminal status. Never repeat an uncertain action under a new event ID.
 
-* **Geometry 1.1.1** reads meshes, vertices, skin weights and pose data. It can sample Havok in the same game frame. Current-pose estimates are separate from GPU output.
-* **Havok 1.2.0** reads collision shapes, rigid body transforms and pose timing. Use it alone for physics without mesh sampling.
-* **CBPC 1.1.0** records supported collision events. It needs a matching CBPC build with event reporting enabled.
-* **FSMP 1.1.0** reads active bodies, constraints and simulation steps. It needs a matching Faster HDT-SMP build. The stock interface does not expose solver contact points.
+Use `--mo2` for a separate mods location. For a host-prepared configuration put `--config` and the file path **before** `api`, omitting `--mo2`. By default a discovered installation uses `runtime` under the work folder. Use `--runtime` to select an existing driver cache and session root. For VR, prepare the virtual driver with the same runtime first or use an appropriate hardware configuration.
 
-Enable only trusted extensions you actually need. The installer does not include third-party physics engines. A missing observation is not proof that a collision did not occur. The matching core checks enabled providers before use.
+### Dashboard is optional
 
-Agents must clean up their own temporary files after every test, including failures. Finish recovery first and keep only the requested results.
+Dashboard and Skyrim Launch Queue are one product. Both editions look for it in the configured `SKYRIM_LAUNCH_QUEUE` directory, the standard Windows user installation or the shared tools directory beside MO2. Discovery verifies the Dashboard module without importing it, opening its database, polling a service or joining the queue.
 
-<!-- END NEXUS DESCRIPTION -->
+* **Absent** (`direct`) — Autotest runs the normal host, game and restoration checks and launches directly. No ticket is created.
+* **Installed** (`queue`) — only starting a run requests a shared turn. The runner holds that turn through cleanup. Do not reserve a second one. Adjust `--queue-timeout` in seconds if necessary. The default is 1800.
+* An incomplete or changed installation, an occupied queue and an unsuccessful request are different from an absent installation. Resolve a damaged installation. Let a pending request wait for its turn. On `queue_wait_expired` check `queueWait.withdrawn` before requesting another.
 
-## Agent setup
+Use the Dashboard guide for manual reservations and recovery on a shared stand. Dashboard needs no open viewer.
 
 ### Clean up after every attempt
 
@@ -49,14 +56,14 @@ The agent that starts a test owns its cleanup, including a blocked start, timeou
 
 1. Check free space before staging. Use the owner's work drive for runtime, settings, scratch and results. Set `--runtime` and `--directory` explicitly when needed. Keep work outside Git, MO2 and the game. Never move the workload to a system drive to avoid cleanup. Reuse the existing test instance.
 2. Leave the original profile, saves, mods, game files and settings intact. Do not make copies of the installation or archive entire runs. The runner may temporarily copy files that can change, including MO2 settings, Overwrite and managed VR files. After restoring and checking the originals, it must remove those copies. Verify `backupCleanup.phase=complete` when reported and check that the run has no leftover `backups` directory. Never remove a backup before restoration completes.
-3. Confirm `restored=true`, `restoreErrors=[]`, unchanged original saves and `launchNoticeClosed=true` in the managed result. For an interrupted run keep the original runtime and recovery inputs intact, use `recover`, and resolve the same queue entry before deleting anything. A preflight refusal before a run exists still requires cleanup of your own scratch.
+3. Confirm `restored=true`, `restoreErrors=[]`, unchanged original saves and, for queued runs, `launchNoticeClosed=true` in the managed result. For an interrupted run keep the original runtime and recovery inputs intact, use `recover`, and resolve any corresponding queue entry before deleting anything. A preflight refusal before a run exists still requires cleanup of your own scratch.
 4. Check `skseLogCleanup` in each attempt's `result.json`. The runner automatically removes verified new SKSE logs, including CrashLogger reports, after collecting the evidence. Report preserved candidates and their reasons. Never clear the SKSE folder or delete by filename pattern or modification time. An older log can change during play.
 5. Finish the requested checks. Record the verdict, versions and any reproducible failure in the test or report. Remove your disposable logs, dumps, captures, extracted files, duplicate outputs and run directory once all consumers are done. Keep only requested deliverables and fixtures still needed. Do not remove the shared queue, dependencies or another agent's data.
-6. Remove a profile or staging mod you created in MO2 only under a valid maintenance turn after checking ownership. Never reserve a second turn around a managed run. Report the space released and explain anything left behind.
+6. Remove a profile or staging mod you created in MO2 after checking ownership and obtaining a maintenance turn if Dashboard is installed. Never reserve a second turn around a managed run. Report the space released and explain anything left behind.
 
 ### Discover the installation
 
-Run all commands from the installed physical `SKSE\SkyrimAutotest` folder, outside the game and MO2. Resolve it from the supplied path. Read this file and `dependencies.json` first. Keep credentials and tokens local. Use the same Windows account as MO2. Run `.\Autotest.cmd guide --json` and inspect `installation` before changing anything. This reads files, including the actual MO2 mod lists. It does not start a game, open MO2, connect to a service or write a profile.
+Run all commands from the installed physical `SKSE\SkyrimAutotest` folder, outside the game and MO2. Resolve it from the supplied path. Read this file and `dependencies.json` first. Keep credentials and tokens local. Use the same Windows account as MO2. Run `python -I -B -X utf8 .\run.py guide --json` and inspect `installation` before changing anything. This reads files, including the actual MO2 mod lists. It does not start a game, open MO2, connect to a service or write a profile.
 
 * Check `modFolder`, `mo2`, `edition`, `gameExecutable`, `gameVersion` and `versionMatches`. The folder name may be arbitrary. A disabled core, mismatched edition or two active copies must be corrected before use. For a separate mods location locate the portable MO2 whose `ModOrganizer.ini` points at that exact directory and use `connect --mo2` with its absolute folder. Do not launch a different global instance to guess.
 * `enabledProfiles` lists profiles containing this exact active mod. The default is the currently selected eligible profile, then the standard Skyrim Autotest profile for the edition or a sole match. Choose a dedicated profile matching the task with `--profile` when necessary. Never guess among unrelated profiles, edit personal saves or clone MO2. In a shared setup keep one test instance per edition and put each project in a separate profile. Keep the usual gaming instances responsible for Nexus links.
@@ -78,35 +85,15 @@ Read findings with `GET /research/status?id=<id>&select=/profiles/0/findings&off
 
 ### Optional observer mods (agent setup)
 
-The core works without observer mods. Keep the edition prerequisites below, including SKSE, DevBench, MO2 API Bridge and the shared queue. For each extra observation install one matching SE or VR ZIP as a **separate** MO2 mod. Enable it in the test profile before connecting. Do not merge into the core, copy to Overwrite or stage a second DLL. Only enable trusted binaries after checking their archive hashes. SKSE loads enabled DLLs at startup even if the agent never requests a sample.
+The core works without observer mods. Keep the edition prerequisites below, including SKSE, DevBench, MO2 API Bridge and Address Library. Select the required observers in the **Physics** installer as one **separate** MO2 mod. Enable it in the test profile before connecting. Do not merge into the core, copy to Overwrite or stage a second DLL. Only enable trusted binaries after checking their archive hashes. SKSE loads enabled DLLs at startup even if the agent never requests a sample.
 
 Run the normal profile connection again after changing the enabled set. The connector reads active mods, records their manifests and pins the physical DLL winners. For a hand-written config, include the exact enabled folder names in `required_mods`. Remove obsolete pins when changing versions. A missing required mod, wrong edition, duplicate provider or mismatched winner blocks the run. Select a provider with its supplied `test-extension` step. Disabling a mod and reconnecting removes it from new sessions. Close the game before switching.
 
 [Geometry](geometry-plugin.md) reads actor meshes, selected vertices, weights and bones. It can include Havok in the same sample without installing a second observer. Havok alone observes rigid bodies and pose boundaries. CBPC requires matching CBPC and reports events. FSMP requires matching hdtsmp64 and reports bodies and constraints. Stock FSMP does not supply solver contact points. Use the matching plugin scenario and module hashes. Mod-specific Python tests are maintained by their own projects. See the repository guide `development/docs/source-tree.md` for the separate developer setup.
 
-### One shared Skyrim Launch Queue
-
-The installing agent runs `.\queue\Install.cmd --quiet` from either installed edition. Require exit code zero. It installs one external copy at `%LOCALAPPDATA%\Skyrim Launch Queue`, reuses a verified 0.5.1, 0.5.2 or 0.5.3 installation and refuses unknown contents. No viewer, extra download or second service is required. Read `START-HERE.md` there for upgrades and external tickets.
-
-For an external test or an MO2 installation, read `%LOCALAPPDATA%\Skyrim Launch Queue\START-HERE.md`. Keep one private token for the operation. Request once, poll status and acquire. Only a fresh `acquired` reply with `canLaunch: true` grants the turn. Close the owned processes and restore the stand before `release --restored`. Check for `closed`. Cancel unused requests. A ticket grants access to the stand only for the authorized task.
-
-For an Autotest run, use `run --requester NAME`. It requests, acquires and releases the turn automatically. Never wrap it in a second ticket. No viewer is needed. Run this check from **each** installed `SKSE\SkyrimAutotest` folder under the same Windows account. Stop if the paths differ.
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$q = Join-Path $env:LOCALAPPDATA 'Skyrim Launch Queue\Dashboard.cmd'
-$queue = & $q list --json | ConvertFrom-Json
-if ($LASTEXITCODE -or !$queue.database) { throw 'Queue unavailable' }
-$local = .\Autotest.cmd dashboard list --json | ConvertFrom-Json
-$expected = Join-Path $env:USERPROFILE '.skyrim-autotest\launch-board.sqlite3'
-if ($LASTEXITCODE -or $local.database -ne $expected -or $queue.database -ne $expected) {
-    throw 'Check the user account and queue installation'
-}
-```
-
 ### Requirements
 
-Use Windows x64, Steam, a matching SKSE or SKSEVR registered as **SKSE** in portable MO2, the matching Address Library, MO2 API Bridge and one active DevBench provider. The two archives include Autotest and its private Python runtime. Install the game and other prerequisites separately.
+Use Windows x64, Steam, a matching SKSE or SKSEVR registered as **SKSE** in portable MO2, the matching Address Library, MO2 API Bridge and one active DevBench provider. Install prerequisites separately. See `dependencies.json` for the supported versions and sources.
 
 Use [DevBench 1.43.0 for Skyrim](https://github.com/alandtse/devbench/releases/tag/v1.43.0) (`devbench-v1.43.0.7z`). Verify the archive and DLL against `dependencies.json`. The minimum version is 1.39.0. Autotest discovers support for batched menu reads, reference poses, save plugin checks and the optional `devbench-files` mapping at runtime. If `pluginCheck` reports missing or unknown plugins, review the profile and save before launching again. Keep pinned providers for advanced scenarios that require them.
 
@@ -114,26 +101,24 @@ Install the matching SKSE **Scripts** folder as well as the loader. Keep the com
 
 Start with a dedicated test profile and backups. The executor copies the profile and stages its DevBench configuration separately. Use different Bridge ports for SE and VR. This setup was tested with MO2 2.5.2 and Bridge 2.3.8. See `dependencies.json` for the build identities. An installed Bridge must expose the required guarded launch and VFS routes.
 
-VR requires SteamVR. For virtual controllers, after connecting run `.\Autotest.cmd --config $cfg build-driver` once with network access, Visual Studio C++ desktop tools and the Windows SDK. The builder obtains pinned inputs and writes to the external runtime. The first ordinary virtual run also fetches a pinned driver resource archive if absent. For an installed headset, pass `--hardware-driver NAME` when connecting with the actual installed driver. This route does not emulate controllers. Advanced scenarios may require World Observer, HIGGS, VRIK or a matching save fixture.
+VR requires SteamVR. For virtual controllers, after connecting run `python -I -B -X utf8 .\run.py --config $cfg build-driver` once with network access, Visual Studio C++ desktop tools and the Windows SDK. The builder obtains pinned inputs and writes to the external runtime. The first ordinary virtual run also fetches a pinned driver resource archive if absent. For an installed headset, pass `--hardware-driver NAME` when connecting with the actual installed driver. This route does not emulate controllers. Advanced scenarios may require World Observer, HIGGS, VRIK or a matching save fixture.
 
 For basic VR checks leave HIGGS and PLANCK disabled. HIGGS 1.10.10 and PLANCK 0.8.3 produced shutdown access violations in test sessions. Keep a failing exit as a failure even if gameplay succeeded. This distribution does not replace third-party DLLs.
 
 For virtual VR, use a test profile with completed in-game calibration. When setting up a fresh profile, you can give `connect` a separate, previously calibrated virtual player's `SkyrimPrefs.ini` with `--calibration "C:\TestBench\virtual-player.ini"`. The setup pins the file. Only the disposable profile receives the calibration. Keep the file unchanged. Windows can remain on another application during virtual controller tests. Autotest never requests foreground activation. This applies to the virtual file driver. Desktop keyboard input and real headsets have separate requirements.
 
-Steam can keep the virtual driver loaded after VR closes. The agent must keep the queue reserved during recovery. With explicit owner permission a test configuration may set `allow_steam_client_restart` to `true` and `steam_exe` to the verified absolute path to `steam.exe`. Autotest will only request a graceful restart if the exact idle client retains the staged driver. Leave this disabled otherwise.
+Steam can keep the virtual driver loaded after VR closes. The agent must keep an existing ticket open during recovery. With explicit owner permission a test configuration may set `allow_steam_client_restart` to `true` and `steam_exe` to the verified absolute path to `steam.exe`. Autotest will only request a graceful restart if the exact idle client retains the staged driver. Leave this disabled otherwise.
 
-The Windows embeddable CPython 3.14.11 distribution is included unchanged in `python`. No system Python, pip, cloud account or bundled AI model is required to run a script. See `LICENSE` for Skyrim Autotest and `python\LICENSE.txt` for Python, Microsoft redistributables and other component notices. Use the Microsoft runtime files on Windows only and retain their notices.
+## Optional manual setup and diagnostics
 
-## First run in PowerShell
-
-After the offline check and queue verification, connect from that same directory. Use an external settings folder for each new configuration. Keep the reported configuration for later runs. To change the default runtime, pass `--runtime` with an absolute path outside game, MO2 and Git.
+Use PowerShell in the installed `SKSE\SkyrimAutotest` folder when preparing a driver or diagnosing a setup outside MCP. Use the same runtime as the API.
 
 ```powershell
-$table = .\Autotest.cmd guide --json | ConvertFrom-Json
+$table = python -I -B -X utf8 .\run.py guide --json | ConvertFrom-Json
 if ($LASTEXITCODE -or $table.installation.status -ne 'discovered') { throw $table.installation.reason }
 $profile = $table.installation.profile
 $dir = Join-Path $table.installation.runtime ('settings\' + [guid]::NewGuid().ToString('N'))
-$setup = .\Autotest.cmd connect --profile $profile --directory $dir | ConvertFrom-Json
+$setup = python -I -B -X utf8 .\run.py connect --profile $profile --directory $dir | ConvertFrom-Json
 if ($LASTEXITCODE -or !$setup.configuration -or $table.edition -ne $setup.edition -or $profile -ne $setup.profile) { throw 'Connection failed' }
 $cfg = $setup.configuration
 $cfg
@@ -145,33 +130,33 @@ Prepare the VR driver if needed. Pick a scenario matching the enabled mods. For 
 $scenario = Join-Path (Split-Path $cfg) 'smoke.json'
 $name = if ($table.edition -eq 'se') { 'se-world-smoke.json' } else { 'startup.json' }
 if (Test-Path -LiteralPath $scenario) { throw 'Choose a fresh scenario filename' }
-$example = .\Autotest.cmd guide --json --example $name
+$example = python -I -B -X utf8 .\run.py guide --json --example $name
 if ($LASTEXITCODE) { throw 'Scenario unavailable' }
 $example | Set-Content -LiteralPath $scenario -Encoding utf8
-.\Autotest.cmd --config $cfg config-check --scenario $scenario
+python -I -B -X utf8 .\run.py --config $cfg config-check --scenario $scenario
 if ($LASTEXITCODE) { throw 'Invalid configuration or scenario' }
 ```
 
-The managed `run` command obtains its turn and runs preflight before opening MO2. For a separate diagnostic on an idle stand use `.\Autotest.cmd --config $cfg preflight --profile $profile`. A `session_busy` response means another test or recovery holds the stand. Use the managed command below to join the queue once. Resolve any other preflight errors before proceeding.
+The managed `run` command obtains a turn if Dashboard is installed and runs preflight before opening MO2. For a separate diagnostic on an idle stand use `python -I -B -X utf8 .\run.py --config $cfg preflight --profile $profile`. A `session_busy` response means another test or recovery holds the stand. If Dashboard is installed, the managed command joins the queue once. Resolve any other preflight errors before proceeding.
 
 The VR startup example expects virtual controllers and QASmoke. The Realm example starts a new game in RealmLorkhan and checks both tracked hands and the headset. Direct QASmoke startup crashed during rendering on one modded VR test profile. Use a scenario matching your initial cell and devices. Never use a personal save as a fixture.
 
 ```powershell
-.\Autotest.cmd --config $cfg run --json --requester "My test" --profile $profile --scenario $scenario
+python -I -B -X utf8 .\run.py --config $cfg run --json --requester "My test" --profile $profile --scenario $scenario
 ```
 
-Wait for exit. Require code zero, `result: passed`, `restored: true` and `launchNoticeClosed: true`. In the returned `run` directory check `report.md` and `result.json`, including the game exit and an empty `restoreErrors` list. Keep failed evidence. Never replay an uncertain action.
+Wait for exit. Require code zero, `result: passed`, `restored: true` and, for queued runs, `launchNoticeClosed: true`. In the returned `run` directory check `report.md` and `result.json`, including the game exit and an empty `restoreErrors` list. Keep failed evidence. Never replay an uncertain action.
 
-If recovery is required, keep the ticket open. Use `.\Autotest.cmd --config $cfg status` and `.\Autotest.cmd --config $cfg recover` with the original runtime. Verify restoration before closing an interrupted managed notice. Only if the original notice remains in `recovery`, use `& $q close --id $notice.id --requester $notice.requester --restored` with `$notice` taken from that run's `result.json` field `launchNotice`. Verify the queue again. The recovery of a failed run does not turn it into a pass.
+If recovery is required, keep any ticket open. Use `python -I -B -X utf8 .\run.py --config $cfg status` and `python -I -B -X utf8 .\run.py --config $cfg recover` with the original runtime. Verify restoration before closing an interrupted managed notice. Only if the original notice remains in `recovery`, use `python -I -B -X utf8 $q close --id $notice.id --requester $notice.requester --restored` with `$q` pointing to Dashboard’s `run.py` and `$notice` taken from that run's `result.json` field `launchNotice`. Verify the queue again. The recovery of a failed run does not turn it into a pass.
 
 ## Live agent
 
-Use `connect --mode agent` with the same MO2 and profile, or use `.\Autotest.cmd --config $cfg connect --mode agent --profile $profile` with a prepared script configuration. Set `$cfg` to the new configuration path. Run the selected scenario with this configuration. Once its steps finish, the game waits in `interactive-session`. Use another terminal for the agent. Set `$run` to the live directory for that exact run under the reported runtime's `runs` folder. The hold lasts 900 seconds by default. Use `--seconds` when connecting to set another bound.
+Use `connect --mode agent` with the same MO2 and profile, or use `python -I -B -X utf8 .\run.py --config $cfg connect --mode agent --profile $profile` with a prepared script configuration. Set `$cfg` to the new configuration path. Run the selected scenario with this configuration. Once its steps finish, the game waits in `interactive-session`. Use another terminal for the agent. Set `$run` to the live directory for that exact run under the reported runtime's `runs` folder. The hold lasts 900 seconds by default. Use `--seconds` when connecting to set another bound.
 
 ```powershell
-.\Autotest.cmd act --run-directory $run --id view-1 --inspect scene
-.\Autotest.cmd act --run-directory $run --id player-1 --inspect player
-.\Autotest.cmd finish-interactive --run-directory $run
+python -I -B -X utf8 .\run.py act --run-directory $run --id view-1 --inspect scene
+python -I -B -X utf8 .\run.py act --run-directory $run --id player-1 --inspect player
+python -I -B -X utf8 .\run.py finish-interactive --run-directory $run
 ```
 
 Read each result before choosing the next request. To issue a tool command, replace `--inspect scene` with `--request FILE` and supply a UTF-8 JSON object such as `{"schemaVersion":1,"operation":"tool","tool":"inspect","args":{"kind":"scene"},"timeoutSeconds":5}`. Use a fresh ID per action. Retrying the same ID and payload queries the existing command. Never resubmit an uncertain action with a new ID. Check the observed effect, end the session, then wait for the original process to finish restoration.

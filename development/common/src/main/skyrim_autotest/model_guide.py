@@ -44,7 +44,6 @@ def example(edition, name):
 
 
 def catalogue(edition, components, commands):
-    from .dashboard import DEFAULT_DB
     from .platform import ACTIONS, READS
 
     write_operations = sorted(name for name in ACTIONS if edition == 'vr' or name != 'controller.perform')
@@ -69,13 +68,11 @@ def catalogue(edition, components, commands):
                    'speech': 'optional local Speech Broker v1', 'liveAudio': 'explicit device IDs only',
                    'guide': 'player-dialogue.md'},
         'agentSetup': {'manifest': 'dependencies.json',
-                       'dashboard': {'scope': 'single external installation for SE, VR and all profiles',
-                                     'installer': r'queue\Install.cmd --quiet',
-                                     'database': str(DEFAULT_DB.resolve()), 'singleton': True,
-                                     'launcher': r'%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd',
-                                     'verify': 'Dashboard.cmd list --json', 'viewer': 'Dashboard.cmd watch',
-                                     'viewerRequired': False,
-                                     'run': 'Use --requester NAME. Never request a second ticket or pass --db.'},
+                       'api': {'transport': 'MCP stdio', 'entry': 'run.py api', 'localOnly': True},
+                       'dashboard': {'optional': True, 'scope': 'one Launch Queue per Windows account',
+                                     'singleton': True, 'viewerRequired': False,
+                                     'detect': 'Read installation.launchQueue without contacting the queue.',
+                                     'run': 'Automatic reservation if installed. Direct launch if absent. No double booking.'},
                        'speechRecipe': 'player-dialogue.md',
                        'speechRequired': False, 'speechSetup': 'only upon explicit request'},
         'platform': platform,

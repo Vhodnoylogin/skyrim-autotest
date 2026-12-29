@@ -1,27 +1,30 @@
 # Skyrim Autotest
 
-**0.6.0** · Windows x64 · [Download the release](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0) · [Install with MO2 and connect your agent](development/docs/nexus.md)
+**Development 0.6.1** · Windows x64 · [Published GitHub release 0.6.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0)
 
-Skyrim Autotest runs repeatable mod tests in an isolated copy of a Mod Organizer 2 profile. Run a script, let a local agent choose actions, or play alongside an agent. Each managed run records what happened and checks restoration.
+Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, AE or VR. Supply a test scenario or let the agent prepare one from your expected behavior. The runner starts the game through a temporary MO2 profile, executes the test and reports both the observations and restoration status.
 
-| Game | Download | Tested runtime |
-| --- | --- | --- |
-| Steam Special Edition / Anniversary Edition | [Skyrim Autotest SE](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.0/Skyrim-Autotest-SE-0.6.0.zip) | SkyrimSE.exe 1.7.104.0 with SKSE64 2.3.1 |
-| Steam VR | [Skyrim Autotest VR](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.0/Skyrim-Autotest-VR-0.6.0.zip) | SkyrimVR.exe 1.4.15.0 with SKSEVR 2.0.12 |
+## Developer downloads
 
-Each core includes Python and the shared Launch Queue installer. In MO2 choose **Install a new mod from an archive**, select the ZIP, accept the SKSE tree and enable the mod in a dedicated test profile. Right-click the mod, choose **Open in Explorer** and copy the folder path. Close MO2 before testing. Install optional Geometry, Havok, CBPC and FSMP observers as separate mods only when a test needs them.
+| Archive | Install |
+| --- | --- |
+| Skyrim Autotest | Required. In MO2 choose SE / AE or VR and enable the core in a dedicated test profile. |
+| Skyrim Autotest Physics | Optional. Choose the same edition and any combination of Geometry, Havok, CBPC and FSMP observers. |
+| Skyrim Launch Queue (Dashboard) | Optional. Install once outside MO2 if multiple agents share a machine. |
+
+Use an external Windows x64 CPython 3.11 or newer. Follow the [MCP setup guide](development/docs/nexus.md#connect-an-agent-by-api) to register `run.py api` in your agent client. Use `autotest_guide`, `autotest_example` and `autotest_check` to prepare a test. Only `autotest_start` starts the managed session. Call `autotest_status` to verify completion.
 
 **Give this prompt to your local agent. Replace only `<MOD_FOLDER>`.**
 
 ```text
-My installed Skyrim Autotest mod folder is "<MOD_FOLDER>". Read SKSE\SkyrimAutotest\START-HERE.md there (or START-HERE.md if already in that folder). Follow its agent setup. Detect the edition, MO2 profile, dependencies, plugins and shared Launch Queue yourself. If I gave you a task, use the matching mode and verify the result and cleanup. Otherwise check readiness offline and tell me what is available. Do not start Skyrim, MO2 or the microphone just to check readiness.
+My installed Skyrim Autotest mod folder is "<MOD_FOLDER>". Read SKSE\SkyrimAutotest\START-HERE.md there (or START-HERE.md if already in that folder). Follow its agent setup. Detect the edition, MO2 profile, dependencies, plugins and the optional Dashboard yourself. If I gave you a task, use the matching mode and verify the result and cleanup. Otherwise check readiness offline and tell me what is available. Do not start Skyrim, MO2 or the microphone just to check readiness.
 ```
 
-[Requirements and Nexus description](development/docs/nexus.md) include DevBench 1.43.0, MO2 API Bridge, matching SKSE scripts, Address Library and VR driver instructions. A single external Launch Queue is installed from either main file. Older Skyrim runtimes and GOG have separate compatibility requirements and are not covered by the SE/AE test.
+[Requirements and setup](development/docs/nexus.md) include DevBench 1.43.0, MO2 API Bridge, matching SKSE scripts, Address Library and VR driver instructions. Older Skyrim runtimes and GOG have separate compatibility requirements and are not covered by the SE/AE test.
 
 For [static compatibility checks of saved SE and VR profiles](development/docs/profile-compatibility.md), use the target MO2 instance’s **Bridge Research API**. Check `GET /session` for the `compatibility` mode. A running Bridge with the matching Research add-on supplies the analyzer. Skyrim stays closed. This optional check needs no source checkout.
 
-In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. In [**assist** mode](development/docs/player-dialogue.md) you play and give the paired agent a message or one spoken request. Polygon returns the reply. A separate local Speech Broker worker handles optional speech. [Skyrim Launch Queue](development/docs/launch-queue-install.md) is a separate utility with an optional viewer. Both installed editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
+In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. In [**assist** mode](development/docs/player-dialogue.md) you play and give the paired agent a message or one spoken request. Polygon returns the reply. A separate local Speech Broker worker handles optional speech. [Skyrim Launch Queue](development/docs/launch-queue-install.md) is a separate utility with an optional viewer. When Dashboard is installed, both editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
 
 With [DevBench 1.43](development/docs/configuration.md#devbench-143-inputs), the executor can batch menu reads, query a reference position and heading in one game task, check array signatures using the active SKSE scripts, check required plugins before loading a save and verify the MO2 save mapping with a private nonce. It detects support from the running game. See the [VR mapping options](development/docs/vr-save-mapping.md) before changing a pinned provider.
 
@@ -31,17 +34,16 @@ No model weights or private recordings are included.
 
 ## Developer setup
 
-From a checkout use `python development/tools/build/run.py --help` or `development/tools/build/skyrim-autotest.cmd --help`.
+From a checkout use `python development/tools/build/run.py --help`.
 The module commands below assume an installed package or a portable extraction.
 For a checkout use `python development/tools/build/run.py` in place of `python -m skyrim_autotest`.
 See [source paths and offline checks](development/docs/source-tree.md) and [how to build both MO2 archives](development/docs/source-tree.md#windows-x64-nexus-packages).
 
 The [legacy Polygon operator](development/docs/operator-series.md) remains in developer builds for existing qualification stands. Use its existing queue and root on those stands.
 
-Each archive contains the shared executor and its own edition implementation.
+The core installer combines the shared executor with the selected edition.
 The [developer components](development/docs/release-components.md)
-include a legacy semi-test pack for earlier stands. The Nexus archives ship
-the game edition and common runtime only.
+include a legacy semi-test pack for earlier stands. The core includes the game edition and common runtime. Dashboard and the physics observers have separate downloads.
 
 [Run Skyrim Autotest on your own PC](development/docs/standalone.md) for the local setup
 and commands for operators and models. Both game editions include player input,
@@ -164,10 +166,10 @@ For offline NIF/TRI comparisons see the MorphBench companion in the MorphBench r
 
 ## Install optional observers
 
-Use the [SE/VR core and separate MO2 plugin instructions](development/docs/nexus.md).
+Use the [SE/VR core and Physics installation guide](development/docs/nexus.md).
 [Geometry](development/docs/geometry-plugin.md) samples meshes, skinning weights,
 bone transforms and optionally Havok in a single request. Havok, FSMP and CBPC
-are separate optional downloads. Each requires the matching active core. Keep mod-specific scenarios and provider
+are selectable observers in the optional Physics download. Each requires the matching active core. Keep mod-specific scenarios and provider
 projects in their owning repositories. Use [private test adapters](development/docs/source-tree.md#private-test-adapters) for CLAW, VRIK, Body Pouches, VRIF and Speech Broker. MorphBench owns the offline NIF/TRI checks and the FSMP frame probe.
 
 ## Write a plugin for your mod
@@ -184,7 +186,7 @@ contain no observer DLLs.
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.6.0-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.6.1-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
@@ -244,7 +246,7 @@ status and recovery limits. It is disabled by default pending live qualification
 
 ## Session ownership and recovery
 
-**Clean up after every attempt, including failures.** Follow the [agent checklist](development/docs/nexus.md#clean-up-after-every-attempt). Use the assigned work drive. Verify restoration and queue closure before removing your temporary data. Report the result and space reclaimed. Do not archive runs by default.
+**Clean up after every attempt, including failures.** Follow the [agent checklist](development/docs/nexus.md#clean-up-after-every-attempt). Use the assigned work drive. Verify restoration and, on queued runs, queue closure before removing your temporary data. Report the result and space reclaimed. Do not archive runs by default.
 
 The runner [checks new SKSE logs](development/docs/run-review.md#skse-log-cleanup) before removing the originals, including CrashLogger reports. Read `skseLogCleanup` in each attempt's `result.json`. Leave older and unverified files in place.
 
@@ -274,7 +276,7 @@ python -m skyrim_autotest --config C:/TestBench/config/config.json recover
 ```
 
 Check `restored:true`, `restoreErrors:[]` and `launchNoticeClosed:true` in
-`result.json`. Recovery and queue closure are part of completion. Keep runtime
+`result.json`. Recovery and any applicable queue closure are part of completion. Keep runtime
 data and credentials out of Git.
 This is not a universal filesystem sandbox: declare additional files that a mod
 may overwrite before testing it. Do not install/edit mods concurrently with a run.
@@ -353,17 +355,10 @@ separate (`queue accept <id> --note <decision>`). Submission pins the scenario
 hash, and changed scenarios require a new order. No journal or dashboard service
 is required.
 
+
 ## Skyrim Launch Queue (Dashboard)
 
-[Installation for users and agents](development/docs/launch-queue-install.md).
-
-[Use the local SE and VR launch board](development/docs/launch-dashboard.md).
-Install Skyrim-Launch-Queue once outside MO2 using Install.cmd from the standalone ZIP, or reuse the existing shared installation. Never copy the mod as a dashboard.
-Verify that `Dashboard.cmd list --json`
-and both editions' `Autotest.cmd dashboard list --json` report the same
-`database`. The `watch` viewer is optional. Never split the queue by edition or chat.
-Use `Autotest.cmd --config ... run --requester ...` for automated scenarios or
-[short Dashboard calls](development/docs/launch-queue-install.md) for external tests.
+[Install Dashboard](development/docs/launch-queue-install.md) once for the shared Windows user if you need to coordinate launches. The installed core detects it from files only. With Dashboard present, a run obtains one turn and holds it through restoration. A queue error never switches to a direct start. Without Dashboard, a managed run launches directly after normal host checks. Reserve manually only for external sessions.
 
 ## Build and checks
 
@@ -401,13 +396,12 @@ or bone position alone does not prove a contact or a solver result.
 
 Developed with assistance from [Codex (OpenAI)](https://github.com/codex).
 
-### Build the Windows Dashboard installer independently
+### Build all three Nexus archives
+
+Use a newly built developer distribution, the trusted manifest hash, the pinned SE Wait build with its license files, and the eight verified SE/VR observer inputs. The installer shares byte-identical payloads and keeps edition-specific metadata separate.
 
 ```powershell
-python development/tools/build/build_nexus.py --dashboard --python-zip $embeddedPythonZip --output $freshDirectory
+python -I -B -X utf8 development/tools/build/build_nexus.py --distribution $distribution --manifest-sha256 $manifestHash --se-wait-dir $seWait --observers $observerArchives --output $freshDirectory
 Expand-Archive "$freshDirectory\Skyrim-Launch-Queue-*.zip" $setup
-python development/dashboard/src/test/check_install.py $setup
+python -I -B -X utf8 development/dashboard/src/test/check_install.py $setup
 ```
-
-Use the pinned Python 3.14.11 Windows x64 embeddable ZIP. The installer
-needs no Autotest distribution. Close the shared viewer before the installation check.

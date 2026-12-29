@@ -71,11 +71,11 @@ BRIDGE_ROUTES = {'procs', 'ping', 'session', 'profiles/capabilities'}
 
 def failure(stage, error):
     from . import native
-    from .dashboard import LaunchQueued
+    from .queue_client import queued
     from .run_inputs import InputMismatch
 
     result = {'code': stage, 'reason': STAGES[stage], 'exceptionType': type(error).__name__}
-    if isinstance(error, LaunchQueued):
+    if queued(error):
         result.update(code='launch_queued', reason=str(error), position=error.position)
     elif isinstance(error, InputMismatch):
         result.update(inputField=error.field, expectedSha256=error.expected, observedSha256=error.observed)

@@ -258,21 +258,20 @@ staging a temporary build. Never combine both paths for one DLL.
    RealmLorkhan new game for VR. Set the appropriate actor and expected
    identity for each read. Add an assertion that can actually fail for the
    behavior under test. A passing transport example proves only a read.
-3. Verify the same database with `Dashboard.cmd list --json` and
-   `Autotest.cmd dashboard list --json`. Use the [common queue](launch-queue-install.md).
-   Run `config-check` before launch. The managed command obtains its own
-   ticket. Never reserve a second ticket for that command.
-4. Inspect `result`, `restored` and `launchNoticeClosed` in the managed result.
+3. Validate with `autotest_check` or `config-check`. With [Dashboard](launch-queue-install.md)
+   installed, starting the run requests a turn. Without it, the runner launches
+   directly. Never reserve a second ticket for a managed run.
+4. Inspect `result`, `restored` and, on queued runs, `launchNoticeClosed`.
    Review the archived `step-*.json`, `test-extensions`, module identities and
    game logs. A failed or uncertain action needs diagnosis before any retry.
 
 ```powershell
-$at = 'D:\MyStand\mods\Skyrim Autotest SE\SKSE\SkyrimAutotest\Autotest.cmd'
+$at = 'D:\MyStand\mods\Skyrim Autotest SE\SKSE\SkyrimAutotest\run.py'
 $cfg = "$work\private-config.json"
 $plan = "$work\private-scenario.json"
-& $at --config $cfg config-check --scenario $plan
+python -I -B -X utf8 $at --config $cfg config-check --scenario $plan
 if ($LASTEXITCODE) { throw 'Invalid inputs' }
-& $at --config $cfg run --json --requester 'MyMod' --profile 'My private test profile' --scenario $plan --launch-attempts 1
+python -I -B -X utf8 $at --config $cfg run --json --requester 'MyMod' --profile 'My private test profile' --scenario $plan --launch-attempts 1
 ```
 
 ## Read the plugin from a live agent

@@ -1,0 +1,1 @@
+Give your coding agent a local API to test your Skyrim mod in SE, AE or VR. Run a scenario you wrote or let the agent build one from your instructions. Get step-by-step results from the game and a separate report on cleanup.

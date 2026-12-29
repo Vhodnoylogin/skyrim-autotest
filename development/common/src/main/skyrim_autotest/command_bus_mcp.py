@@ -2,7 +2,8 @@
 
 Only protocol 2024-11-05, initialize/ping and tools/list/tools/call are supported.
 Starting this process gives it the local user's database-file authority. The HTTP
-bearer token is not sent over stdio. No tool executes a game or opens audio.
+bearer token is not sent over stdio. The command channel has no game launcher.
+The separate agent_api server uses this transport with its own tool allowlist.
 """
 from __future__ import annotations
 
@@ -109,9 +110,18 @@ def tools_list():
 
 
 class StdioBridge:
+    server_info = {"name": "skyrim-autotest-command-channel", "version": "1.0.0"}
+
     def __init__(self, bus):
         self.bus = bus
         self.initialized = False
+
+    def tools(self):
+        return tools_list()
+
+    def call(self, name, arguments):
+        names = {"command_" + op.replace("-", "_"): op for op in OPERATIONS}
+        return dispatch(self.bus, names[name], arguments)
 
     @staticmethod
     def _error(request_id, code, message):
@@ -121,7 +131,7 @@ class StdioBridge:
         if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
             return self._error(None, -32600, "Invalid JSON-RPC request")
         request_id = request.get("id")
-        if request_id is not None and (isinstance(request_id, bool) or not isinstance(request_id, (str, int))):
+        if "id" in request and type(request_id) not in (str, int):
             return self._error(None, -32600, "Request id must be a string or integer")
         # Notifications never mutate the bus, even if named tools/call.
         if "id" not in request:
@@ -130,12 +140,16 @@ class StdioBridge:
         params = request.get("params", {})
         if not isinstance(params, dict):
             return self._error(request_id, -32602, "params must be an object")
+        if "_meta" in params:
+            if not isinstance(params["_meta"], dict):
+                return self._error(request_id, -32602, "_meta must be an object")
+            params = {key: value for key, value in params.items() if key != "_meta"}
         if method == "initialize":
             if not isinstance(params.get("protocolVersion"), str) or not isinstance(params.get("capabilities"), dict) or not isinstance(params.get("clientInfo"), dict):
                 return self._error(request_id, -32602, "initialize requires protocolVersion, capabilities and clientInfo")
             self.initialized = True
             result = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
-                      "serverInfo": {"name": "skyrim-autotest-command-channel", "version": "1.0.0"}}
+                      "serverInfo": self.server_info}
         elif method == "ping":
             result = {}
         elif not self.initialized:
@@ -143,15 +157,14 @@ class StdioBridge:
         elif method == "tools/list":
             if params:
                 return self._error(request_id, -32602, "Pagination is not supported")
-            result = {"tools": tools_list()}
+            result = {"tools": self.tools()}
         elif method == "tools/call":
             if set(params) - {"name", "arguments"} or not isinstance(params.get("name"), str):
                 return self._error(request_id, -32602, "tools/call requires name and arguments")
-            names = {"command_" + op.replace("-", "_"): op for op in OPERATIONS}
-            if params["name"] not in names:
+            if params["name"] not in {tool["name"] for tool in self.tools()}:
                 return self._error(request_id, -32602, "Unknown tool")
             try:
-                value = dispatch(self.bus, names[params["name"]], params.get("arguments", {}))
+                value = self.call(params["name"], params.get("arguments", {}))
                 result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, allow_nan=False)}]}
             except BusError as exc:
                 result = {"isError": True, "content": [{"type": "text", "text": json.dumps({"error": str(exc), "code": exc.code})}]}
@@ -163,7 +176,10 @@ class StdioBridge:
 
 
 def serve_streams(bus, incoming, outgoing):
-    bridge = StdioBridge(bus)
+    serve_bridge(StdioBridge(bus), incoming, outgoing)
+
+
+def serve_bridge(bridge, incoming, outgoing):
     while True:
         line = incoming.readline(MAX_LINE_BYTES + 1)
         if not line:
@@ -185,12 +201,16 @@ def serve_streams(bus, incoming, outgoing):
 
 def serve_stdio(config_path):
     config = load_config(config_path)
+    serve_local(StdioBridge(CommandBus(config["database"], config["claimTimeoutSeconds"])))
+
+
+def serve_local(bridge):
     # JSON-RPC messages are UTF-8 regardless of the Windows console code page.
     if hasattr(sys.stdin, "reconfigure"):
         sys.stdin.reconfigure(encoding="utf-8", errors="strict")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="strict")
-    serve_streams(CommandBus(config["database"], config["claimTimeoutSeconds"]), sys.stdin, sys.stdout)
+    serve_bridge(bridge, sys.stdin, sys.stdout)
 
 
 if __name__ == "__main__":

@@ -15,16 +15,16 @@ ROOT = Path(__file__).resolve().parent
 COMPATIBLE = {
     '0.5.1': '63c68bf9b3d5146f849782c5e25d0979b9eada040ffbdf905b17d0bcd4c3e212',
     '0.5.2': '4a94088e07bdec2553bffe0086b8a8776755822a1cfc70c9fd889d4c8c763dad',
+    '0.5.3': 'db0f69aa2123043b19b11077f86f39e208bed831a5cc27c39f90a23558bb887e',
 }
-SHARED = {'skyrim_autotest/dashboard.py', 'skyrim_autotest/native.py', 'LICENSE'}
 
 
 def verify(folder, expected, *, compatible=False):
-    if folder.is_symlink() or folder.is_junction():
+    if getattr(folder.lstat(), 'st_file_attributes', 0) & 0x400 or folder.is_symlink():
         raise ValueError(f'Unexpected link: {folder}')
     actual = {}
     for path in folder.rglob('*'):
-        if path.is_symlink() or path.is_junction():
+        if getattr(path.lstat(), 'st_file_attributes', 0) & 0x400 or path.is_symlink():
             raise ValueError(f'Unexpected link: {path}')
         if path.is_file():
             actual[path.relative_to(folder).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -35,7 +35,7 @@ def verify(folder, expected, *, compatible=False):
 
 
 def probe(folder):
-    output = subprocess.check_output([folder / 'python/python.exe', '-I', '-B', folder / 'run.py',
+    output = subprocess.check_output([sys.executable, '-I', '-B', '-X', 'utf8', folder / 'run.py',
                                       'list', '--json'], timeout=30)
     database = Path(json.loads(output)['database'])
     if database != Path.home() / '.skyrim-autotest/launch-board.sqlite3':
@@ -43,17 +43,10 @@ def probe(folder):
     print('Queue:', database)
 
 
-def install(target, *, bundled=False):
+def install(target):
     expected = json.loads((ROOT / 'manifest.json').read_bytes())
-    shared = {k for k in expected if k in SHARED or k.startswith('python/')} if bundled else set()
-    verify(ROOT / 'app', {k: v for k, v in expected.items() if k not in shared})
-    if bundled:
-        verify(ROOT.parent / 'python', {k[7:]: v for k, v in expected.items() if k.startswith('python/')})
-        for path in SHARED:
-            source = ROOT.parent / path
-            if source.resolve() != source or hashlib.sha256(source.read_bytes()).hexdigest() != expected[path]:
-                raise ValueError(f'Unexpected bundled file: {source}')
-    if target.is_relative_to(ROOT.parent if bundled else ROOT):
+    verify(ROOT / 'app', expected)
+    if target.is_relative_to(ROOT):
         raise ValueError('Choose a permanent directory outside the installer')
     if target.exists():
         verify(target, expected, compatible=True)
@@ -63,28 +56,20 @@ def install(target, *, bundled=False):
         with tempfile.TemporaryDirectory(dir=target.parent) as staging:
             folder = Path(staging) / 'app'
             shutil.copytree(ROOT / 'app', folder)
-            if bundled:
-                shutil.copytree(ROOT.parent / 'python', folder / 'python')
-                for path in SHARED:
-                    shutil.copyfile(ROOT.parent / path, folder / path)
             verify(folder, expected)
             probe(folder)
             folder.rename(target)
-    print('Dashboard:', target / 'Dashboard.cmd')
+    print('Dashboard:', target / 'run.py')
 
 
 if __name__ == '__main__':
-    bundled = sys.argv[1:2] == ['--bundled']
-    if bundled:
-        sys.argv.pop(1)
-    if sys.argv[1:] == ['--quiet']:
-        sys.argv.pop()
     if len(sys.argv) > 2:
-        sys.exit('Install.cmd [directory]')
+        sys.exit('python -I -B install.py [directory]')
     destination = Path(sys.argv[1]) if len(sys.argv) == 2 else Path(os.environ['LOCALAPPDATA']) / 'Skyrim Launch Queue'
     try:
-        if destination.is_symlink() or destination.is_junction():
+        if any(p.is_symlink() or p.exists() and getattr(p.lstat(), 'st_file_attributes', 0) & 0x400
+               for p in (destination, *destination.parents)):
             raise ValueError('Refusing redirected queue installation')
-        install(destination.resolve(), bundled=bundled)
+        install(destination.resolve())
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

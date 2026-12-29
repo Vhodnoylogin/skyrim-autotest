@@ -25,9 +25,9 @@ PARTS = (COMMON, *component_selection.OPTIONAL)
 _MODULES = {
     'common': '''
         __init__ __main__ actor_domain actor_inspection actor_scene admission_receipts agent_action
-        api_contract bootstrap boundary_collection bridge_vfs capture_artifact capture_events cli
+        agent_api api_contract bootstrap boundary_collection bridge_vfs capture_artifact capture_events cli
         collected_fault collection command_bus command_bus_http command_bus_mcp command_endpoint
-        component_selection config connection copied_profile crash_capture dashboard devbench_startup
+        component_selection config connection copied_profile crash_capture process_names queue_client devbench_startup
         startup_diagnostics startup_wait
         editions effect_archive effect_witness executor_sources exit_projection
         fixture_actors fixture_anchor fixture_files fixture_request fixture_visibility
@@ -70,7 +70,7 @@ _MODULES = {
 }
 # Standalone reviews and shared adapter utilities belong to the portable kit.
 _DEVELOPER = {
-    'common': 'adapter_contract dashboard_reset draft_readiness fixture_settings platform_mapping readback_archive restart_archive save_archive snapshot_archive',
+    'common': 'adapter_contract dashboard dashboard_reset draft_readiness fixture_settings platform_mapping readback_archive restart_archive save_archive snapshot_archive',
     'se': 'motion_archive photo_archive photo_selection',
     'vr': 'tracking_basis',
 }

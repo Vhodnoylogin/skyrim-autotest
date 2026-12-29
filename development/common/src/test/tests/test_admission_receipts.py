@@ -17,9 +17,12 @@ from skyrim_autotest import (cli, config, dashboard, guardian_startup, qualifica
 
 class AdmissionTests(unittest.TestCase):
     def setUp(self):
+        # Use the test's private Dashboard even if the host has another installation.
+        self.queue = self.enterContext(patch('skyrim_autotest.queue_client.current', return_value=dashboard))
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+        self.enterContext(patch.object(dashboard, 'DEFAULT_DB', self.root / 'test-dashboard.sqlite3'))
         self.runtime = self.root / 'runtime'
         self.scenario = self.root / 'scenario.json'
         self.scenario.write_text(json.dumps({'schemaVersion':1, 'cell':'QASmoke', 'steps':[
@@ -206,6 +209,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(dashboard.operate(board, 'list')['notices'], [])
 
     def test_http_error_does_not_persist_peer_content_in_receipt_or_queue(self):
+        self.queue.return_value = None
         token = 'synthetic-reflected-credential'
         error = runner.HTTPResponseError(401, 'procs', token, {'exceptionWhat':token})
         item = {'id':'order-1', 'status':'ordered', 'owner':'chat', 'profile':'Source',
@@ -233,6 +237,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertNotIn('receipt', raised.exception.admission)
 
     def test_guardian_spawn_failure_finishes_registered_run_without_native_cleanup(self):
+        self.queue.return_value = None
         identity = {'pid':17, 'birth':6, 'path':'python.exe'}
         pins = self.checked_input_pins()
         with patch.object(runner.native, 'SessionMutex', return_value=nullcontext()), \
@@ -267,6 +272,7 @@ class AdmissionTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'nt', 'public run CLI requires Windows')
     def test_machine_run_reports_progress_separately_from_terminal_result(self):
+        self.queue.return_value = None
         from skyrim_autotest.vr_hardware_pickup import _cue
 
         identity = {'pid': 17, 'birth': 6, 'path': 'python.exe'}
@@ -336,6 +342,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertFalse(runner.RUNS.exists())
 
     def test_queue_binds_the_scenario_even_if_it_changes_after_its_hash_check(self):
+        self.queue.return_value = None
         item = {'id': 'changed-order', 'status': 'ordered', 'owner': 'chat', 'profile': 'Source',
                 'scenario': str(self.scenario), 'scenarioHash': runner.sha(self.scenario)}
         runner.atomic_json(queue.queue_file(), [item])

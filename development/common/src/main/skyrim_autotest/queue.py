@@ -15,7 +15,7 @@ import re
 import sys
 import time
 
-from . import dashboard, native, runner
+from . import queue_client, native, runner
 
 def queue_file():
     return runner.ROOT / 'queue.json'
@@ -105,7 +105,7 @@ def main(argv=None):
                     item.update(status='reported', result='blocked', reason=reason, admission=admission)
                     runner.atomic_json(queue_file(), items)
                     board(item, 'reported', 'Executor admission refused: ' + reason)
-                elif isinstance(e, dashboard.LaunchQueued):
+                elif queue_client.queued(e):
                     item['status'] = 'ordered'
                     runner.atomic_json(queue_file(), items)
                 else:

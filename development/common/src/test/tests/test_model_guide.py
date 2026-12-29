@@ -42,9 +42,10 @@ class ModelGuideTests(unittest.TestCase):
             self.assertFalse(guide['agentSetup']['speechRequired'])
             self.assertTrue(guide['agentSetup']['dashboard']['singleton'])
             self.assertFalse(guide['agentSetup']['dashboard']['viewerRequired'])
-            self.assertEqual(guide['agentSetup']['dashboard']['launcher'],
-                             r'%LOCALAPPDATA%\Skyrim Launch Queue\Dashboard.cmd')
-            self.assertTrue(guide['agentSetup']['dashboard']['database'].endswith('launch-board.sqlite3'))
+            self.assertTrue(guide['agentSetup']['dashboard']['optional'])
+            self.assertEqual(guide['agentSetup']['api']['transport'], 'MCP stdio')
+            self.assertIn('api', guide['commands'])
+            self.assertNotIn('installer', guide['agentSetup']['dashboard'])
             commands = set(guide['commands'])
             self.assertTrue({'act', 'finish-interactive', 'connect', 'run', 'polygon'} <= commands)
             self.assertFalse({'owner-text', 'owner-speech', 'asr-bridge'} & commands)

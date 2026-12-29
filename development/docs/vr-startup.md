@@ -293,7 +293,7 @@ atomic checkpoint. It keeps the original ledger, known exits and failure.
 ```
 
 Only after `recorded`, run the unchanged installed
-`Autotest.cmd --config <original-config> recover`. A checkpoint alone
+`python -I -B -X utf8 .\run.py --config <original-config> recover`. A checkpoint alone
 leaves `restored=false`. A changed input, an ambiguous write or any refusal
 requires inspecting the current state before another action. Do not edit
 the ledger or apply another checkpoint to an already recorded run.

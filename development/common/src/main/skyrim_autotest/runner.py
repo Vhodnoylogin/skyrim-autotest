@@ -24,7 +24,7 @@ import zipfile
 
 from .config import P, check_staging_limits, configure as configure_paths
 from . import native, skse_logs, transport
-from .dashboard import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
+from .process_names import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
 from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_reference_world,
                             devbench_endpoint, fence_devbench)
 from .storage import atomic_json, read_json, sha
@@ -2103,7 +2103,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     from .editions import input_route, target, validate_initial_world, validate_scenario
     selected = target(P.snapshot())
     if launch_notice is not None:
-        from .dashboard import require_turn
+        from .queue_client import require
+        require_turn = require().require_turn
         admission.stage = 'launch_board'
         require_turn(*launch_notice, selected['edition'])
         admission.stage = 'edition_and_backend'
@@ -2374,21 +2375,26 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
 
 
 def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=1, queue_timeout=None, **options):
-    """Route installed CLI runs and queued orders through the same cross-edition board."""
-    from . import __version__, component_selection, dashboard
-    from .editions import target
-    from .launch_attempts import await_free_host, run_on_board
+    """Choose the launch route once. A failed reservation must never fall back to direct."""
+    from . import queue_client
 
     check_staging_limits(P.value)
-    automatic = launch_notice is None
-    order = options.get('order')
     if queue_timeout is not None:
         if type(queue_timeout) is not int or queue_timeout <= 0 or queue_timeout > sys.maxsize:
             raise ValueError('Expected a positive number of seconds for --queue-timeout')
-        if not automatic or order or (requester is None and component_selection.selected() is None):
+        if launch_notice is not None or options.get('order'):
             raise ValueError('--queue-timeout requires an automatic Launch Queue request')
-    if automatic and requester is None and component_selection.selected() is None:
-        return run(profile, scenario, **options)
+    with queue_client.connection() as dashboard:
+        return _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, queue_timeout, options)
+
+
+def _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, queue_timeout, options):
+    from . import __version__
+    from .editions import target
+    from .launch_attempts import await_free_host, repeat, run_on_board
+
+    automatic = launch_notice is None
+    order = options.get('order')
     edition = target(P.value)['edition']
     if automatic:
         if edition == 'vr' and not order:
@@ -2397,6 +2403,21 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
                 status = file_driver_status(P.runtime)
                 if not status['ready']:
                     raise Blocked(status['reason'])
+    def once():
+        rows = []
+        run(profile, scenario, launch_notice=launch_notice, **options,
+            terminal_sink=lambda result, state: rows.append((result, state)))
+        return rows[0]
+
+    if dashboard is None:
+        if not automatic:
+            raise ValueError('A supplied ticket requires its Launch Queue installation')
+        with native.SessionMutex():
+            history = repeat(scenario, once, attempts)
+        result = dict(history[-1], launchAttempts=history, launchMode='direct')
+        print(json.dumps(result), flush=True)
+        return 0 if result['result'] == 'passed' and result['restored'] else 1
+    if automatic:
         # The legacy order queue already owns the session mutex. A queued order must
         # remain pending instead of holding that mutex while waiting for another run.
         reuse = options.get('restart_idle_mo2') or P.value.get('reuse_test_profile')
@@ -2404,15 +2425,9 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
         try:
             launch_notice = reserve(edition, requester or 'Autotest', __version__,
                                     timeout=0 if order else (queue_timeout or 1800))
-        except dashboard.QueueWaitExpired as error:
+        except getattr(dashboard, 'QueueWaitExpired', ()) as error:
             print(json.dumps(error.result()), flush=True)
             return 2
-
-    def once():
-        rows = []
-        run(profile, scenario, launch_notice=launch_notice, **options,
-            terminal_sink=lambda result, state: rows.append((result, state)))
-        return rows[0]
 
     try:
         result = run_on_board(launch_notice, edition, scenario, once, attempts)
@@ -2438,11 +2453,13 @@ def main(argv=None):
         if name == 'run':
             item.add_argument('--scenario', type=Path, required=True)
             item.add_argument('--json', action='store_true', help='Write the terminal JSON to stdout and progress to stderr')
-            item.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
+            pins = item.add_mutually_exclusive_group()
+            pins.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
+            pins.add_argument('--expected-inputs-json', help='Inline input hashes supplied by the local agent API')
             item.add_argument('--board-db', type=Path, help='Require an eligible request on this standalone launch board')
             item.add_argument('--launch-attempts', type=int, choices=range(1, 6),
-                              help='Board launch attempts including the first (default 3)')
-            item.add_argument('--requester', help='Join the shared Dashboard automatically with this name')
+                              help='Maximum startup attempts including the first (default 3)')
+            item.add_argument('--requester', help='Label the request when Dashboard is installed')
             item.add_argument('--queue-timeout', type=int, metavar='SECONDS',
                               help='Wait for automatic queue admission and an idle host (default 1800 seconds)')
             item.add_argument('--board-id', help='Existing launch request ID')
@@ -2474,17 +2491,17 @@ def main(argv=None):
             if any(value is not None for value in launch_notice):
                 parser.error('--board-db, --board-id and --board-requester must be supplied together')
             launch_notice = None
-        from . import component_selection, dashboard
+        from . import component_selection, queue_client
         installed = component_selection.selected() is not None
         if launch_notice and args.requester is not None:
             parser.error('Use --requester or an existing Dashboard request')
-        if installed and launch_notice and args.board_db.resolve() != dashboard.DEFAULT_DB.resolve():
+        if installed and launch_notice and args.board_db.resolve() != queue_client.require().DEFAULT_DB.resolve():
             parser.error('Installed components share the default Dashboard')
-        automatic = not launch_notice and (installed or args.requester is not None)
-        if args.launch_attempts is not None and not (launch_notice or automatic):
-            parser.error('--launch-attempts requires a board request')
         from .run_inputs import validate
         input_pins = validate(read_json(args.expected_inputs)) if args.expected_inputs is not None else None
+        if args.expected_inputs_json is not None:
+            from .command_bus import strict_json
+            input_pins = validate(strict_json(args.expected_inputs_json))
         progress = _progress_to_stderr.set(args.json)
         try:
             return dispatch(args.profile, args.scenario, fault=args.fault, restart_idle_mo2=args.restart_idle_mo2,

@@ -6,10 +6,11 @@ access. Do not assume this prompt itself provides access to a computer or a game
 Task supplied by the owner: <MOD, BUILD/LOCATION, BEHAVIOR TO CHECK, SE OR VR,
 ALLOWED EXECUTION SCOPE, TIME/ATTEMPT BUDGET, EXTERNAL CONFIGURATION>.
 
-Install or reuse a SINGLE external Dashboard for every edition and agent on
-the stand. Follow docs/launch-dashboard.md. Check that the real database
-reported by Dashboard.cmd list --json and every executor's dashboard list
---json matches. Use run --requester NAME with the default database. For
+If agents share a stand, use the same optional Dashboard across SE and VR.
+Check launchQueue in config-check or installation.launchQueue in autotest_guide.
+These only detect the installation. Use autotest_start or run --requester NAME
+for the managed test. The runner requests its own turn if Dashboard is
+installed. It launches directly if absent. For shared-stand
 external tests only, follow the installed START-HERE.md short calls. Save the
 token, request once, check status and acquire until canLaunch:true. After
 restoration release --restored and confirm closed. Never reserve twice or start a game merely to verify installation.

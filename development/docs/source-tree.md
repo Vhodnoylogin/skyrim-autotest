@@ -16,7 +16,7 @@ For source work the equivalent checkout paths are below.
 | tests | development/{common,autotest,autotest-vr}/src/test/tests/ |
 | tools/polygon | development/polygon/src/main/ |
 | tools/polygon/test_*.py | development/polygon/src/test/ |
-| run.py, skyrim-autotest.cmd, dependencies.json, pyproject.toml | development/tools/build/ |
+| run.py, dependencies.json, pyproject.toml | development/tools/build/ |
 | other tools, docs | development/ |
 
 For direct native builds include both the common and edition-specific native/observation directories. The portable archive merges them.
@@ -41,47 +41,38 @@ the portable source distribution. Keep dependencies and generated files outside 
 
 ## Windows x64 Nexus packages
 
-Build these from the checkout. The normal portable and wheel remain developer
-artifacts. Keep the two public archives separate. Use a fresh output directory
-and the original [CPython 3.14.11 Windows embeddable package (64-bit)](https://www.python.org/downloads/release/python-31411/).
-The builder checks the Python release digest before opening it, verifies the
-portable distribution against the supplied manifest digest, assembles each
-edition without the legacy audio capture pack and reads back every compressed file.
-Build the [SE wait component](se-wait.md) first. Supply its output directory
-with the exact DLL and CommonLib notices. The builder verifies all three
-files and includes them only in SE. The separate dashboard build needs none
-of these files.
+Build the portable distribution from the checkout with the external interpreter.
+Use its trusted manifest digest, the pinned [SE wait component](se-wait.md)
+including CommonLib notices, and the eight original SE and VR observer ZIPs
+listed by name and digest in `development/tools/build/nexus_fomod.py`.
+The developer wheel and portable remain separate artifacts.
 
 ```powershell
 $dist = 'D:\TestBench\dist'
+python -I -B -X utf8 development/tools/build_distribution.py --output $dist
+if ($LASTEXITCODE) { throw 'Distribution build failed' }
 $pin = (Get-FileHash "$dist\manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
-python -I -B development/tools/build/build_nexus.py --distribution $dist --manifest-sha256 $pin --python-zip D:\TestBench\python-3.14.11-embed-amd64.zip --se-wait-dir D:\TestBench\se-wait --output D:\TestBench\nexus
+python -I -B -X utf8 development/tools/build/build_nexus.py --distribution $dist --manifest-sha256 $pin --se-wait-dir D:\TestBench\se-wait --observers D:\TestBench\observers --output D:\TestBench\nexus
 ```
 
-For a distribution received from another builder use the digest from that
-builder's verified record. Keep the build output JSON with the two ZIP hashes.
-Add `--dashboard` in a separate invocation with a fresh output directory
-to produce the standalone SE + VR installation. Extract it once, outside
-all MO2 installations. Follow [the shared queue instructions](launch-dashboard.md).
-The MO2 packages include Polygon text dialogue and the optional Speech Broker
-client. Install the [voice worker](player-dialogue.md) separately if needed.
-Developer distributions retain the older capture tools, Polygon mapping and
-the launch board reset tool. They also supply the separate offline reviews of
-archived saves, snapshots, SE movement and photos, and legacy plan drafts.
-In the Nexus build receipt, `runtimeSourceSha256.se` and `runtimeSourceSha256.vr`
-identify the delivered executor files for each edition. `executorSourceSha256`
-identifies the full portable source catalogue for reproducible developer builds.
+Use a new output directory. For externally supplied distributions obtain the
+verified digest from the builder. The `archives` receipt and `SHA256SUMS.txt`
+identify three files. Both MO2 installers share identical files between editions.
 
-The archive root is `SKSE/SkyrimAutotest/`. Compare each ZIP against
-`SHA256SUMS.txt`, extract into separate fresh folders, then run
-`Autotest.cmd guide --json`, `Autotest.cmd dashboard list --json` and `Polygon.cmd --help`.
-Compare the queue path with the external Launch Queue installation.
-Check the edition, available examples and rejection of the opposite
-edition. Verify `script`, `agent`, `assist` and `Polygon.cmd --help`. Confirm that
-the voice client remains idle until explicitly selected. The embedded Python
-runtime retains `python/LICENSE.txt`.
-The virtual driver and its third-party sources, private configurations, speech
-models and game data remain external. See [the install guide](nexus.md).
+* **Skyrim Autotest** installs `SKSE/SkyrimAutotest` and one edition. Only SE
+  receives the wait helper. Both choices ship the API and Polygon text support.
+* **Skyrim Autotest Physics** selects one edition and one or more observers.
+  Check all 15 subsets per edition against the original files, especially the
+  edition-specific CBPC engine pins.
+* **Skyrim Launch Queue (Dashboard)** installs separately outside MO2. Check
+  `launchQueue.sha256` in `dependencies.json` and the API hashes in `queue_client.py`
+  whenever the Dashboard payload changes. Rebuild and verify both digests.
+
+The [agent guide](nexus.md) shows how to connect over MCP. Test installation
+discovery independently of queue access. Verify direct dispatch without Dashboard,
+and one reservation through cleanup with Dashboard installed. A failed reservation
+must never start a second run. [Voice support](player-dialogue.md), the Python
+interpreter, virtual driver, credentials and save fixtures stay outside the ZIPs.
 
 ## Private test adapters
 

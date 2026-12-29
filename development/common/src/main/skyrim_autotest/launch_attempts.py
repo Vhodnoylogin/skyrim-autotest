@@ -74,7 +74,8 @@ def await_free_host(edition, requester, build, *, timeout=1800, database=None):
     """Wait behind existing Windows processes without taking over the user's session."""
     import json
     import sys
-    from . import dashboard
+    from .queue_client import require
+    dashboard = require()
 
     end = time.monotonic() + timeout
     notice = dashboard.await_turn(edition, requester, build, timeout=timeout, database=database)
@@ -84,6 +85,8 @@ def await_free_host(edition, requester, build, *, timeout=1800, database=None):
             busy = dashboard._busy_processes()
             remaining = end - time.monotonic()
             if remaining <= 0 and (busy or timeout > 0):
+                if not hasattr(dashboard, 'QueueWaitExpired'):
+                    raise ValueError('Dashboard host wait expired before launch')
                 raise dashboard.QueueWaitExpired(notice[1], 'host', timeout)
             if not busy:
                 return notice
@@ -93,7 +96,10 @@ def await_free_host(edition, requester, build, *, timeout=1800, database=None):
             time.sleep(min(.5, remaining))
             dashboard.require_turn(*notice, edition, claiming=True)
     except BaseException as error:
-        dashboard.withdraw_waiter(notice, edition, error)
+        if hasattr(dashboard, 'withdraw_waiter'):
+            dashboard.withdraw_waiter(notice, edition, error)
+        else:
+            dashboard.withdraw(notice, edition)
         raise
 
 
@@ -102,27 +108,37 @@ def validate_limit(limit):
         raise ValueError('Launch attempts must be an integer from 1 through 5')
 
 
+def repeat(scenario, once, attempts, *, before_retry=None):
+    """The same retry boundary applies with or without the optional queue."""
+    validate_limit(attempts)
+    original = Path(scenario).read_bytes()
+    history = []
+    for index in range(attempts):
+        if index:
+            time.sleep(2)
+            if before_retry:
+                before_retry()
+            if Path(scenario).read_bytes() != original:
+                raise ValueError('Scenario changed between launch attempts')
+        terminal, state = once()
+        history.append(terminal)
+        if not retryable(state):
+            break
+    return history
+
+
 def run_on_board(notice, edition, scenario, once, attempts=3):
     """Caller supplies one complete, independently archived attempt per invocation."""
-    from . import dashboard, native
+    from . import native
+    from .queue_client import require
+    dashboard = require()
     validate_limit(attempts)
     db, identity, requester = notice
     dashboard.require_turn(*notice, edition)
-    history = []
     # SessionMutex is recursive for the owning Windows thread. Recheck after acquiring it.
     with native.SessionMutex(), dashboard.claim(notice, edition):
         try:
-            original = Path(scenario).read_bytes()
-            for index in range(attempts):
-                if index:
-                    time.sleep(2)
-                    dashboard.require_turn(*notice, edition)
-                    if Path(scenario).read_bytes() != original:
-                        raise ValueError('Scenario changed between launch attempts')
-                terminal, state = once()
-                history.append(terminal)
-                if not retryable(state):
-                    break
+            history = repeat(scenario, once, attempts, before_retry=lambda: dashboard.require_turn(*notice, edition))
         except BaseException as error:
             if not getattr(error, 'run_directory', None):
                 dashboard.operate(db, 'close', id=identity, requester=requester)
@@ -131,4 +147,4 @@ def run_on_board(notice, edition, scenario, once, attempts=3):
         closed = history[-1]['restored'] is True
         if closed:
             dashboard.operate(db, 'close', id=identity, requester=requester)
-    return dict(history[-1], launchAttempts=history, launchNoticeClosed=closed)
+    return dict(history[-1], launchAttempts=history, launchNoticeClosed=closed, launchMode='queue')

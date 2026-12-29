@@ -2,9 +2,9 @@
 
 ## Check the host before a managed run
 
-Use one dedicated MO2 profile per project on an existing test instance. A managed run places itself in the shared FIFO. At the head it waits for an open game, loader or MO2 to exit. Close your own sessions normally. No other agent's manager is closed. The explicit idle restart and reuse modes still require an exact configured manager.
+Use one dedicated MO2 profile per project on an existing test instance. If the separate Dashboard is installed, a managed run joins its shared FIFO. Otherwise the runner launches directly after the usual host checks. At the head it waits for an open game, loader or MO2 to exit. Close your own sessions normally. No other agent's manager is closed. The explicit idle restart and reuse modes still require an exact configured manager.
 
-For virtual VR, check `vrFileDriver.ready` in `config-check` output. A valid scenario can be checked offline before a driver is built. A managed file-driver run requires the adapter before joining the queue. If it is missing, run `Autotest.cmd --config <path> build-driver` using the same external runtime. The pinned upstream archive is a separate cache. Normal runs can fill it. Offline qualification needs that cache prepared too.
+For virtual VR, check `vrFileDriver.ready` in `config-check` output. A valid scenario can be checked offline before a driver is built. A managed file-driver run requires the adapter before launch or queue admission. If it is missing, run `python -I -B -X utf8 .\run.py --config <path> build-driver` using the same external runtime. The pinned upstream archive is a separate cache. Normal runs can fill it. Offline qualification needs that cache prepared too.
 
 Actor reads that identify a live reference, actor mutations, and VR hand checks that request a runtime handle require `world_observer`. Pin `SKSE/Plugins/SkyrimWorldObserver.dll` in `vfs_pins`, stage the DLL, or declare an inspect dependency with its own schema and module pins. A base-record query alone does not need a live actor.
 

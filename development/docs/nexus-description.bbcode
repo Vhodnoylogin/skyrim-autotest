@@ -1,0 +1,54 @@
+[size=4][color=#D0B17A][b]Skyrim Autotest — In-game testing for mod developers[/b][/color][/size]
+
+Skyrim Autotest connects your coding agent to Skyrim through a local API. Give the agent a scenario you already use, or describe the behavior you expect and let it write the test. The agent can then run the same checks after each change to your mod.
+
+[b]A regression test for an MCM setting[/b]
+Suppose you changed how your mod stores a setting. Ask your agent to set the value to 75, save the game, reload and read the value back through your mod’s Papyrus getter. If the value resets to 50, the agent can show you which check failed and rerun the same scenario after your fix.
+
+[size=4][color=#D0B17A][b]What the agent can do[/b][/color][/size]
+
+[list]
+[*]Start Skyrim through Mod Organizer 2 using a temporary copy of your test profile.
+[*]Send game controls, navigate menus and inspect actors, quests and Papyrus values.
+[*]Run a fixed sequence of checks or choose the next action from the current game state.
+[*]Report failed steps, how the game exited and whether the runner restored the test environment.
+[/list]
+You supply the coding agent. Skyrim Autotest provides the connection to the game. A saved-game test needs a disposable save setup and an observed result your mod exposes.
+
+[size=4][color=#D0B17A][b]Requirements[/b][/color][/size]
+
+[list]
+[*]Windows x64, Steam and a dedicated test profile in portable [url=https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2]Mod Organizer 2[/url].
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/194799]MO2 API Bridge[/url], [url=https://github.com/alandtse/devbench/releases/tag/v1.43.0]DevBench 1.43.0[/url], [url=https://skse.silverlock.org/]SKSE[/url] with matching scripts, and Address Library for [url=https://www.nexusmods.com/skyrimspecialedition/mods/32444]SE / AE[/url] or [url=https://www.nexusmods.com/skyrimspecialedition/mods/58101]VR[/url].
+[*]One external [url=https://www.python.org/downloads/windows/]64-bit Python 3.11 or newer[/url] and a coding agent that supports local MCP tools.
+[/list]
+[b]SE / AE[/b]   Tested with Steam SkyrimSE 1.7.104.0 and SKSE64 2.3.1. Older 1.5 and 1.6 builds and GOG are outside this test configuration.
+
+[b]VR[/b]   Tested with Skyrim VR 1.4.15.0, SKSEVR 2.0.12 and SteamVR. The optional virtual controller driver requires a one-time build with Visual Studio C++ tools and the Windows SDK.
+
+[size=4][color=#D0B17A][b]Installation[/b][/color][/size]
+
+[list=1]
+[*]Back up your saves. Register the matching loader as [b]SKSE[/b] in MO2.
+[*]Install [b]Skyrim Autotest[/b] in MO2. Choose SE / AE or VR and enable it in the test profile. Replace the old core completely when upgrading.
+[*]Right-click the installed mod and choose [b]Open in Explorer[/b]. Open [b]SKSE\SkyrimAutotest\START-HERE.md[/b] and copy the MCP configuration into your agent client. Set your Python path, test profile and working folder.
+[*]Close MO2. Ask the agent to check the setup and validate your scenario. Start the test when you are ready.
+[/list]
+[size=4][color=#D0B17A][b]Optional downloads[/b][/color][/size]
+
+[b]Skyrim Autotest Physics[/b] adds Geometry, Havok, CBPC and FSMP observers. Install it as a separate MO2 mod. Choose your game and the observers your test needs. CBPC and FSMP require compatible physics engines. Disable any earlier copies of those observers.
+
+[b]Skyrim Launch Queue (Dashboard)[/b] coordinates launches when several agents share one machine. Extract it outside MO2 and follow INSTALL.md. Autotest checks for Dashboard locally. If installed, it requests a turn when a run starts. Without Dashboard it starts the game directly.
+
+[size=4][color=#D0B17A][b]For mod developers[/b][/color][/size]
+
+Use [b]autotest_guide[/b] to inspect the setup and [b]autotest_check[/b] to validate a scenario without opening Skyrim. Pass the returned check ID to [b]autotest_start[/b] and follow the run with [b]autotest_status[/b]. The status includes check counts and restoration information. Keep the run folder until you have verified the result and resolved any recovery errors.
+
+For mod-specific observations, see the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.6.0/development/docs/plugin-api.md]plugin SDK[/url]. To check saved MO2 profiles while Skyrim is closed, use the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.6.0/development/docs/profile-compatibility.md]Bridge Research API[/url].
+
+[size=4][color=#D0B17A][b]Credits & source[/b][/color][/size]
+
+Thanks to the DevBench, MO2, SKSE, Root Builder and CommonLibSSE-NG teams, DubiousDuo, ar-zadeh, Valve and the mod authors who provided the interfaces used here.
+
+[url=https://github.com/Vhodnoylogin/skyrim-autotest]Skyrim Autotest on GitHub[/url]  •  [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.6.0/development/docs/ownership.md]Credits and licenses[/url]
+Skyrim Autotest is released under the MIT license. Third-party components retain their own licenses.

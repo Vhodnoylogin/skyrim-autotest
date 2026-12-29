@@ -95,7 +95,7 @@ class NativeRecipeTests(unittest.TestCase):
                 self.check_installed_guides(edition)
 
     def check_installed_guides(self, edition):
-        from tools.build.build_nexus import GUIDES, PREFIX, RUNTIME, package, runtime
+        from tools.build.build_nexus import GUIDES, PREFIX, RUNTIME, core_files, runtime
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             for name in RUNTIME | {'docs/se-wait.md'}:
@@ -110,7 +110,11 @@ class NativeRecipeTests(unittest.TestCase):
             (root / 'tools').mkdir(exist_ok=True)
             (root / 'tools/recover_vr_reboot.py').write_bytes(b'developer only')
             with patch('tools.build.build_nexus._se_wait_files', return_value={}) as native:
-                bundle = package(root, edition, {}, root)
+                (root/'dependencies.json').write_bytes(member('dependencies.json').read_bytes())
+                data = core_files(root, edition)
+                self.assertNotIn(PREFIX+'skyrim_autotest/dashboard.py', data)
+                bundle = root/'selected.zip'
+                release_components.write_archive(bundle, data)
                 self.assertEqual(native.call_count, int(edition == 'se'))
             with ZipFile(bundle) as archive:
                 guides = list(GUIDES.values())

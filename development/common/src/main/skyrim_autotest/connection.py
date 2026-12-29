@@ -15,15 +15,14 @@ from .storage import json_bytes, read_json, sha
 
 def describe(edition, folder, mo2=None, profile=None):
     """Report offline discovery separately from launch checks."""
-    launcher = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'Skyrim Launch Queue/Dashboard.cmd'
+    from . import queue_client
     report = dict(application=str(folder), modFolder=str(folder.parents[1]), edition=edition,
-                  queueInstaller=str(folder/'queue/Install.cmd'), queueLauncher=str(launcher),
-                  queuePresent=launcher.is_file(), launchChecked=False, status='blocked')
+                  launchChecked=False, status='blocked')
     try:
         if component_selection.selected() != (edition,):
             raise ValueError('Missing or incompatible installed edition marker')
         mo2 = mo2.resolve() if mo2 else installation.locate(folder)
-        report.update(mo2=str(mo2))
+        report.update(mo2=str(mo2), launchQueue=queue_client.describe(mo2))
         value, selected = _layout(mo2, edition, None)
         game = Path(value['game']) / editions.target(value)['executable']
         if not game.is_absolute():

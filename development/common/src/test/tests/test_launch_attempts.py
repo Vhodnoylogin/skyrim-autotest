@@ -15,6 +15,8 @@ def outcome(index, result='blocked', stage='launch', started=False, restored=Tru
 
 class BoardSeries(unittest.TestCase):
     def setUp(self):
+        # Use the test's private Dashboard even if the host has another installation.
+        self.enterContext(patch('skyrim_autotest.queue_client.current', return_value=dashboard))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.db = Path(tmp.name)/'board.sqlite3'

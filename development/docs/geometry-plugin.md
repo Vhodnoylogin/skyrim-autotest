@@ -7,22 +7,21 @@ hooks. The separately built graphics diagnostic remains experimental.
 
 ## Connect a test profile
 
-1. Follow [the core installation and shared queue guide](nexus.md). Choose
-   `Autotest-Geometry-se.zip` for the SE instance or `Autotest-Geometry-vr.zip`
-   for VR. Verify the supplied archive hash. Use a single external queue ticket
-   for all work that opens MO2.
+1. Follow [the core installation guide](nexus.md). Choose your edition and
+   **Geometry** in the optional **Skyrim Autotest Physics** installer.
+   On a shared stand acquire one Dashboard turn before opening MO2.
 2. Install the ZIP as its **own mod**. Enable it in the test profile. Expect
    `SKSE/Plugins/AutotestGeometry.dll` and exactly one
    `SKSE/AutotestPlugins/autotest.geometry.<edition>.json`. Use one version
    per profile. The optional integrated Havok read requires no extra DLL.
-3. Close MO2 and release the installation ticket after restoration. Reconnect
+3. Close MO2 and release any installation ticket after restoration. Reconnect
    Autotest to the profile to record the manifest and physical VFS winner.
    For a hand-written config include the enabled folder name in `required_mods`.
    A developer using the SDK's temporary `config-fragment.json` instead must
    keep the installed copy disabled. Never stage two copies.
 4. Prepare one of the steps below in an existing scenario with a loaded
-   actor. Run `Autotest.cmd --config <config.json> config-check --scenario <scenario.json>`
-   before a managed run. Use the automatic Launch Queue integration for that run.
+   actor. Run `python -I -B -X utf8 .\run.py --config <config.json> config-check --scenario <scenario.json>`
+   before a managed run. Autotest uses Dashboard automatically if installed.
    To remove the observer disable its mod between sessions and reconnect.
 
 ## Select geometry in two steps

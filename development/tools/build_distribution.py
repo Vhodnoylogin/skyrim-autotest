@@ -51,7 +51,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     wheel_entries = {p.relative_to(MAIN).as_posix(): p.read_bytes() for p in package_files()}
     entries = dict(wheel_entries)
-    for name in ('README.md', 'LICENSE', 'dependencies.json', 'run.py', 'skyrim-autotest.cmd', 'pyproject.toml'):
+    for name in ('README.md', 'LICENSE', 'dependencies.json', 'run.py', 'pyproject.toml'):
         entries[name] = source(name).read_bytes()
     if CHECKOUT:
         entries['README.md'] = (entries['README.md'].replace(b'development/common/src/main/', b'')
