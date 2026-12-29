@@ -46,6 +46,50 @@ struct Request {
     std::int64_t captureWindowNs = 0;
     std::size_t maximumSamples = 256;
 };
+inline void ParseCommon(const json& args, Request& r) {
+    if (args.contains("kind") && args.at("kind") != "world_observer")
+        throw std::invalid_argument("wrong observer kind");
+    const auto action = args.value("action", std::string("snapshot"));
+    if (action != "snapshot" && action != "capabilities")
+        throw std::invalid_argument("unsupported observation action");
+    if (args.contains("timeoutMs")) {
+        if (!args["timeoutMs"].is_number_integer()) throw std::invalid_argument("timeoutMs must be integer");
+        const auto& timeout=args["timeoutMs"];
+        if (timeout.is_number_unsigned()) {
+            const auto n=timeout.get<std::uint64_t>();
+            if (n<100 || n>3000) throw std::invalid_argument("timeoutMs outside 100..3000");
+            r.timeoutMs=static_cast<int>(n);
+        } else {
+            const auto n=timeout.get<std::int64_t>();
+            if (n<100 || n>3000) throw std::invalid_argument("timeoutMs outside 100..3000");
+            r.timeoutMs=static_cast<int>(n);
+        }
+    }
+    if (args.contains("refs")) {
+        if (!args["refs"].is_array() || args["refs"].size() > 16) throw std::invalid_argument("refs must be array <=16");
+        r.refs.reserve(args["refs"].size());
+        for (const auto& v : args["refs"]) r.refs.push_back(Form(v));
+    }
+    if (args.contains("nodes")) {
+        if (!args["nodes"].is_array() || args["nodes"].size() > 64) throw std::invalid_argument("nodes must be array <=64");
+        r.nodes.reserve(args["nodes"].size());
+        for (const auto& v : args["nodes"]) {
+            if (!v.is_object() || !v.contains("ref") || !v.contains("name") || !v["name"].is_string())
+                throw std::invalid_argument("node requires ref and name");
+            for (const auto& [k, unused] : v.items()) {
+                (void)unused;
+                if (k != "ref" && k != "name" && k != "firstPerson") throw std::invalid_argument("unsupported node field");
+            }
+            const auto name = v["name"].get<std::string>();
+            if (name.empty() || name.size() > 128 || name.find('\0') != std::string::npos)
+                throw std::invalid_argument("node name must be 1..128 bytes without NUL");
+            if (v.contains("firstPerson") && !v["firstPerson"].is_boolean()) throw std::invalid_argument("firstPerson must be boolean");
+            r.nodes.push_back({Form(v["ref"]), name, v.value("firstPerson", false)});
+        }
+    }
+    if (r.refs.empty() && r.nodes.empty()) r.refs.push_back(0x14);
+}
+
 inline Request Parse(const json& args) {
     if (!args.is_object()) throw std::invalid_argument("request must be an object");
     Request r;
@@ -54,6 +98,7 @@ inline Request Parse(const json& args) {
         if (key != "kind" && key != "action" && key != "refs" && key != "nodes" && key != "timeoutMs" && key != "physics" && key != "actorState")
             throw std::invalid_argument("unsupported request field: " + key);
     }
+    ParseCommon(args, r);
     if (args.contains("physics")) {
         const auto& p=args["physics"];
         if (!p.is_object() || !p.contains("refs") || !p["refs"].is_array() || p["refs"].empty() || p["refs"].size()>16)
@@ -88,42 +133,19 @@ inline Request Parse(const json& args) {
         if(!args["actorState"].is_boolean()) throw std::invalid_argument("actorState must be boolean");
         r.actorState=args["actorState"].get<bool>();
     }
-    if (args.contains("timeoutMs")) {
-        if (!args["timeoutMs"].is_number_integer()) throw std::invalid_argument("timeoutMs must be integer");
-        const auto& timeout=args["timeoutMs"];
-        if (timeout.is_number_unsigned()) {
-            const auto n=timeout.get<std::uint64_t>();
-            if (n<100 || n>3000) throw std::invalid_argument("timeoutMs outside 100..3000");
-            r.timeoutMs=static_cast<int>(n);
-        } else {
-            const auto n=timeout.get<std::int64_t>();
-            if (n<100 || n>3000) throw std::invalid_argument("timeoutMs outside 100..3000");
-            r.timeoutMs=static_cast<int>(n);
-        }
-    }
-    if (args.contains("refs")) {
-        if (!args["refs"].is_array() || args["refs"].size() > 16) throw std::invalid_argument("refs must be array <=16");
-        for (const auto& v : args["refs"]) r.refs.push_back(Form(v));
-    }
-    if (args.contains("nodes")) {
-        if (!args["nodes"].is_array() || args["nodes"].size() > 64) throw std::invalid_argument("nodes must be array <=64");
-        for (const auto& v : args["nodes"]) {
-            if (!v.is_object() || !v.contains("ref") || !v.contains("name") || !v["name"].is_string())
-                throw std::invalid_argument("node requires ref and name");
-            for (const auto& [k, unused] : v.items()) {
-                (void)unused;
-                if (k != "ref" && k != "name" && k != "firstPerson") throw std::invalid_argument("unsupported node field");
-            }
-            const auto name = v["name"].get<std::string>();
-            if (name.empty() || name.size() > 128 || name.find('\0') != std::string::npos)
-                throw std::invalid_argument("node name must be 1..128 bytes without NUL");
-            if (v.contains("firstPerson") && !v["firstPerson"].is_boolean()) throw std::invalid_argument("firstPerson must be boolean");
-            r.nodes.push_back({Form(v["ref"]), name, v.value("firstPerson", false)});
-        }
-    }
-    if (r.refs.empty() && r.nodes.empty()) r.refs.push_back(0x14);
     return r;
 }
+inline std::string Serialize(json result) {
+    try { return result.dump(); }
+    catch (const json::type_error&) {
+        // Native file/node labels can contain invalid engine text. Preserve
+        // numeric identity, disclose replacement and never throw across WriteFn.
+        result["textEncodingLossy"] = true;
+        result["quality"] = "partial";
+        return result.dump(-1, ' ', false, json::error_handler_t::replace);
+    }
+}
+
 enum class State { queued, running, finished, abandoned };
 class Gate {
 public:
@@ -132,6 +154,11 @@ public:
         if (now >= deadline_ || generation != generation_ || loading) { Cancel(); return false; }
         auto expected = State::queued;
         return state_.compare_exchange_strong(expected, State::running);
+    }
+    bool Current(std::uint64_t generation, bool loading) const {
+        // Only the first task can promote a readable, uninitialized world to epoch one.
+        const auto expected = generation_ ? generation_ : 1;
+        return state_.load() == State::running && expected == generation && !loading;
     }
     bool Cancel() { auto expected = State::queued; return state_.compare_exchange_strong(expected, State::abandoned); }
     void Finish() { state_.store(State::finished); }

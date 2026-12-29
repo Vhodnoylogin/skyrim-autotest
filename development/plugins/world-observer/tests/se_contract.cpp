@@ -28,9 +28,9 @@ int main() {
     Reject([] { observer::ParseSE(json{{"cbpc",json::object()}}); });
     Reject([] { observer::ParseSE(json{{"refs",json::array({0})}}); });
     Reject([] { observer::ParseSE(json{{"nodes",json::array({{{"ref",20},{"name","Hand"},{"offset",0}}})}}); });
-    const auto clean=json::parse(observer::SerializeSE(json{{"ok",true},{"sessionId","sample"}}));
+    const auto clean=json::parse(observer::Serialize(json{{"ok",true},{"sessionId","sample"}}));
     Require(clean["ok"] == true && !clean.contains("textEncodingLossy"));
-    const auto lossy=json::parse(observer::SerializeSE(json{{"ok",true},{"label",std::string(1,char(0xff))},{"runtimeHandle",123}}));
+    const auto lossy=json::parse(observer::Serialize(json{{"ok",true},{"label",std::string(1,char(0xff))},{"runtimeHandle",123}}));
     Require(lossy["runtimeHandle"] == 123 && lossy["quality"] == "partial" && lossy["textEncodingLossy"] == true);
     std::cout << "SE subset request and native-text safety checks passed\n";
 }
