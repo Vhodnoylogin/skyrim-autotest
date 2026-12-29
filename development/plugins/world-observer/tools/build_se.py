@@ -121,7 +121,7 @@ def main():
                 raise ValueError('Pinned DevBench ABI download differs: ' + name)
             target.write_bytes(raw)
         api_pins.append({'path': str(target), 'sha256': expected})
-    source_paths = [ROOT/'CMakeLists.txt', ROOT/'se-dependencies.json', Path(__file__)]
+    source_paths = [legacy.HOST_HEADER, ROOT/'CMakeLists.txt', ROOT/'se-dependencies.json', Path(__file__)]
     source_paths += sorted(p for p in (ROOT/'src').glob('*') if p.is_file())
     source_paths += sorted(p for p in (ROOT/'tests').glob('*') if p.is_file())
     source_paths += [ROOT/'tools/build.py']

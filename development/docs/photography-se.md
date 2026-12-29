@@ -13,7 +13,8 @@ Skyrim SE 1.7.104.0 runtime and uses the public DevBench extension interface.
 Use the [pinned DevBench 1.36 SDK receipt](devbench-136-arraydecode.md) and the
 [standalone observer build pattern](owned-snapshot-example.md#acquire-the-sdk-and-build)
 from a disposable external SDK checkout. Use `AutotestSEPhotographyObserver`
-as the target and `native/photography/SEPhotographyObserver.cpp` as the owned
+as the target. Keep `native/observation/DevBenchHost.h` alongside the other
+shared headers. Use `native/photography/SEPhotographyObserver.cpp` as the owned
 source. Keep `SKSETaskThread.h`, `SEGameWindow.h`, `SEObserver.h`, `SECameraBasis.h`
 and `SELookGeometry.h` in `native/observation` next to
 the `native/photography` directory. Build the native test with `tests/native/se_photography_observer.cpp`

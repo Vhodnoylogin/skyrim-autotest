@@ -1,9 +1,17 @@
+import re
 import unittest
+from tools.source_layout import source
 from skyrim_autotest import api_contract
 from pex_samples import file_reply, native_script
 
 
 class ApiContractTests(unittest.TestCase):
+    def test_native_hosts_match_the_minimum_runtime_build(self):
+        major, minor, patch = map(int, api_contract.MINIMUM_DEVBENCH.split('.'))
+        header = source('native/observation/DevBenchHost.h').read_text(encoding='utf-8')
+        builds = re.findall(r'MinimumDevBenchBuild = (\d+);', header)
+        self.assertEqual(builds, [str(major * 10000 + minor * 100 + patch)])
+
     def test_scenario_preserves_papyrus_float_offsets(self):
         from skyrim_autotest import scenarios
         args = [{'form': '0x14'}, -110.0, 130.0, 0.0, False]

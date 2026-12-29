@@ -83,6 +83,7 @@ $files = @(
     'tests/native/owned_vr_pump.cpp'
     'tests/native/owned_timed_action_example.cpp'
     'native/observation/EngineRuntime.h'
+    'native/observation/DevBenchHost.h'
     'native/observation/OwnedSnapshotProvider.h'
     'native/observation/SKSETaskThread.h'
     'native/observation/SEGameWindow.h'

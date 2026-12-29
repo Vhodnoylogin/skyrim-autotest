@@ -16,7 +16,8 @@ Use a fresh external Windows x64 build directory. Copy
 `tools/native/vr_inventory_selection.xmake.lua` as `xmake.lua` and the
 adjacent `.lock` as `xmake-requires.lock`. Copy `native/vr-inventory/*`
 into `src`, `tests/native/InventorySelectionTest.cpp` into `tests`,
-and the public DevBench API header and source into `sdk`. Set the
+and `native/observation/DevBenchHost.h` plus the pinned DevBench API header,
+source and license into `sdk`. Set the
 `AUTOTEST_INVENTORY_*` paths used by the recipe to the verified CommonLib,
 OpenVR, DirectX, spdlog, SimpleIni, Xbyak, rapidcsv and JSON input trees and
 library directories. Use headers and library built with the same CommonLib

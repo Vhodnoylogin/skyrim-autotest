@@ -1,5 +1,5 @@
 // Read a single run-owned nonce through the Skyrim VR process's MO2 save alias.
-#include "DevBenchAPI.h"
+#include "DevBenchHost.h"
 
 #include <Windows.h>
 #include <nlohmann/json.hpp>
@@ -184,8 +184,8 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
     }
     attempted = true;
     try {
-        auto* host = DevBenchAPI::GetDevBenchInterface001();
-        if (!host || host->GetBuildNumber() < 10500 ||
+        auto* host = SkyrimAutotest::CompatibleHost();
+        if (!host ||
             !host->RegisterToolExtension("inspect", kind, descriptor, MappingObserver::Handle, &*observer)) {
             OutputDebugStringA("AutotestVRSaveMapping: DevBench inspect registration unavailable.");
         }

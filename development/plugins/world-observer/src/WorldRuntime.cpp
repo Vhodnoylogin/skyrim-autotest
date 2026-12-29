@@ -1,5 +1,5 @@
 #include "WorldRuntime.h"
-#include "DevBenchAPI.h"
+#include "DevBenchHost.h"
 #include <spdlog/sinks/basic_file_sink.h>
 #include <chrono>
 #include <cstring>
@@ -143,8 +143,8 @@ void Handle(void*, const char* text, void* sink, DevBenchAPI::WriteFn write) {
 }
 
 void Connect() {
-    auto* host = DevBenchAPI::GetDevBenchInterface001();
-    if (!host || host->GetBuildNumber() < 14400) {
+    auto* host = SkyrimAutotest::CompatibleHost();
+    if (!host) {
         spdlog::warn("DevBench 1.44.0 or later is required");
         return;
     }
