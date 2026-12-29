@@ -46,6 +46,24 @@ class ManagerClose(unittest.TestCase):
         self.kill.assert_not_called()
         self.broad.assert_not_called()
 
+    def test_combined_ping_keeps_both_guards_and_both_download_observations(self):
+        self.live['capabilities']['sessionPing'] = True
+        self.request.side_effect = [dict(self.live, ping=self.ping), dict(requested=True)]
+        stop.close(self.session, MANAGER)
+        self.assertEqual([c.args[1] for c in self.request.call_args_list], ['session?include=ping', 'window'])
+        self.assertEqual(self.read.call_count, 2)
+        self.assertEqual(self.session.guard_shutdown.call_count, 2)
+
+    def test_failed_promised_ping_never_uses_an_unrelated_idle_ping(self):
+        self.live['capabilities']['sessionPing'] = True
+        for value in (None, [], dict(self.ping, ok=False), dict(self.ping, profile='other'),
+                      {k: v for k, v in self.ping.items() if k != 'busy'}):
+            self.request.reset_mock()
+            self.request.side_effect = [dict(self.live, ping=value), self.ping]
+            with self.subTest(ping=value), self.assertRaisesRegex(Blocked, 'idle check'):
+                stop.close(self.session, MANAGER)
+            self.assertEqual(self.request.call_count, 1)
+
     def test_two_transfers_settling_and_exit_without_native_fallback(self):
         self.read.side_effect = [reading('busy'), reading('busy', 2), reading('settling', 3),
                                  reading('idle', 4), reading('idle', 4)]
@@ -111,7 +129,7 @@ class ManagerClose(unittest.TestCase):
         self.request.side_effect = [self.live, self.ping, self.live, self.ping, dict(requested=True)]
         stop.close(self.session, MANAGER)
         self.assertEqual([c.args[1] for c in self.request.call_args_list],
-                         ['session', 'ping', 'session', 'ping', 'window'])
+                         ['session?include=ping', 'ping', 'session?include=ping', 'ping', 'window'])
         self.assertEqual(self.request.call_args.args[2]['expectedDownloadSeq'], 4)
 
     def test_changed_profile_blocks_mutation(self):
@@ -127,7 +145,7 @@ class ManagerClose(unittest.TestCase):
         with patch.object(stop, 'time', clock), self.assertRaisesRegex(Blocked, 'wait expired'):
             stop.close(self.session, MANAGER)
         self.session.phase.assert_called_once()
-        self.assertEqual([c.args[1] for c in self.request.call_args_list], ['session', 'ping'])
+        self.assertEqual([c.args[1] for c in self.request.call_args_list], ['session?include=ping', 'ping'])
 
     def test_new_boot_before_post_does_not_rearm_even_with_a_higher_sequence(self):
         self.read.side_effect = [reading(), dict(reading('busy', 2), serverBootId='c' * 32)]
@@ -135,17 +153,20 @@ class ManagerClose(unittest.TestCase):
             stop.close(self.session, MANAGER)
         self.assertEqual(self.request.call_count, 2)
 
-    def race(self, *, late=True, tamper=None):
+    def race(self, *, late=True, tamper=None, structured=False, defects=None):
         sent = []
         receipt = {}
+        proof = {}
         busy = reading('busy', 2)
         self.read.side_effect = [reading(), reading()] + [busy] * (2 if late else 1) + [
             reading('settling', 3), reading('idle', 4), reading('idle', 4)]
-        states = ['running', 'running', 'unavailable'] if tamper else ['running'] * (3 if late else 2) + ['exited']
+        if structured:
+            self.live['capabilities']['mo2CloseDeferral'] = 'mo2-close-deferral/1'
+        states = ['running', 'running', 'unavailable'] if (tamper or defects) else ['running'] * (3 if late else 2) + ['exited']
         self.retained.snapshot.side_effect = [dict(status=s) for s in states]
 
         def serve(port, route, body=None, **_):
-            if route == 'session':
+            if route == 'session?include=ping':
                 return self.live
             if route == 'ping':
                 return self.ping
@@ -159,9 +180,19 @@ class ManagerClose(unittest.TestCase):
                 receipt.update(id=BOOT['serverBootId'] + ':' + 'a' * 32, route='/window', terminal=True,
                                state='succeeded' if late else 'refused', operationId=body['operationId'],
                                httpStatus=200, result=result, stages=[])
+                if structured and not (defects or {}).get('omit'):
+                    proof.update(schema='mo2-close-deferral/1', state='deferred', reason='downloadsChanged',
+                                 operationId=body['operationId'], closeAttempted=False, pid=77,
+                                 expectedDownloadSeq=1, observedDownloadSeq=2, downloadState='busy',
+                                 phase='beforeQtClose' if late else 'beforeSchedule')
+                    proof.update(defects or {})
+                    if not late:
+                        receipt['mo2Close'] = proof
                 return dict(result, serverBootId=BOOT['serverBootId'], operation=receipt)
             self.assertEqual(route, 'operations?id=' + receipt['id'])
             status = dict(receipt, serverBootId=BOOT['serverBootId'], stages=[dict(stage='mo2CloseDeferredForDownloads')])
+            if proof:
+                status['mo2Close'] = proof
             return dict(status, **(tamper or {}))
 
         self.request.side_effect = serve
@@ -173,6 +204,36 @@ class ManagerClose(unittest.TestCase):
         first, second = self.race()
         self.assertNotEqual(first['operationId'], second['operationId'])
         self.assertEqual((first['expectedDownloadSeq'], second['expectedDownloadSeq']), (1, 4))
+
+    def test_unrecognized_deferral_schema_never_downgrades_to_stage_only(self):
+        for schema in (None, 1, 'mo2-close-deferral/9'):
+            self.request.reset_mock()
+            self.live['capabilities']['mo2CloseDeferral'] = schema
+            with self.subTest(schema=schema), self.assertRaisesRegex(Blocked, 'not confirmed'):
+                self.race(tamper={'serverBootId': BOOT['serverBootId']})
+            self.assertEqual([c.args[1] for c in self.request.call_args_list].count('window'), 1)
+
+    def test_structured_deferrals_require_newer_idle_and_new_operation_id(self):
+        for late in (True, False):
+            first, second = self.race(late=late, structured=True)
+            self.assertNotEqual(first['operationId'], second['operationId'])
+            self.assertEqual((first['expectedDownloadSeq'], second['expectedDownloadSeq']), (1, 4))
+
+    def test_mismatched_download_proof_never_allows_a_second_close(self):
+        for late in (True, False):
+            for change in (dict(omit=True), dict(pid=78), dict(operationId='wrong'), dict(closeAttempted=True),
+                           dict(expectedDownloadSeq=True), dict(expectedDownloadSeq=2), dict(observedDownloadSeq=1),
+                           dict(observedDownloadSeq=2.0), dict(phase='beforeSchedule' if late else 'beforeQtClose'),
+                           dict(schema='other'), dict(state='done'), dict(reason='other'), dict(downloadState='failed')):
+                self.request.reset_mock()
+                with self.subTest(late=late, change=change), self.assertRaisesRegex(Blocked, 'not confirmed'):
+                    self.race(late=late, structured=True, defects=change)
+                self.assertEqual([c.args[1] for c in self.request.call_args_list].count('window'), 1)
+
+    def test_sequence_before_bridge_deferral_is_stale_even_if_marked_idle(self):
+        with self.assertRaisesRegex(Blocked, 'session-changed'):
+            self.race(structured=True, defects={'observedDownloadSeq': 7})
+        self.assertEqual([c.args[1] for c in self.request.call_args_list].count('window'), 1)
 
     def test_early_refusal_has_no_scheduled_close_to_wait_for(self):
         self.assertEqual([b['expectedDownloadSeq'] for b in self.race(late=False)], [1, 4])

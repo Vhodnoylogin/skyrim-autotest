@@ -463,6 +463,20 @@ receipt that Bridge skipped the close for that exact operation. A lost reply
 never permits resubmission. The process has up to 30 seconds to exit. Paused,
 failed, unknown or expired observations block automatic close.
 
+Research and the final close check request `GET /session?include=ping`. Bridge
+2.6.5 ignores the option, so the client reads `/ping` separately. When
+`capabilities.sessionPing` is true, the embedded ping must include an explicit
+`busy: null` and a positive health check. Either way the two observations do
+not reserve MO2. The executor rechecks ownership and the download sequence
+before sending a close.
+
+If Bridge advertises `mo2-close-deferral/1`, resuming also requires its
+`mo2Close` evidence for this operation, process, original sequence and phase,
+with `closeAttempted=false`. The next verified idle observation must reach
+at least the sequence Bridge observed when it deferred the close. Without
+this capability, Bridge 2.6.5 still uses the exact refusal or the matching
+operation stage. The optional Research extension has no role in closing MO2.
+
 The tested Bridge build reports `downloadActivity.preexistingPaused` separately
 in `GET /session`. This covers only empty, uniquely identified partial files
 that predate the current MO2 process and were already paused on its first scan.

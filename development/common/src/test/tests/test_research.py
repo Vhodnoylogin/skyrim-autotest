@@ -39,7 +39,7 @@ class ResearchClientTests(unittest.TestCase):
 
     def request(self, route, body=None):
         self.calls.append((route, body))
-        return deepcopy({'/session': self.session, '/ping': self.ping, '/research/start': self.job,
+        return deepcopy({'/session?include=ping': self.session, '/ping': self.ping, '/research/start': self.job,
                          self.poll: dict(self.job, **self.done, summary=self.summary),
                          self.route: dict(self.job, **self.done, result=self.result),
                          '/research/cancel': dict(self.job, state='cancelling')}[route])
@@ -50,10 +50,26 @@ class ResearchClientTests(unittest.TestCase):
                                         expected_profile='Active', expected_instance='inst', expected_boot_id='boot')
         self.assertEqual(report, self.result)
         self.assertEqual([p for p, _ in self.calls],
-                         ['/session', '/ping', '/research/start', self.poll, self.route, '/session', '/ping'])
+                         ['/session?include=ping', '/ping', '/research/start', self.poll, self.route, '/session?include=ping', '/ping'])
         self.assertEqual(self.calls[2][1], dict(mode='compatibility', expectedInstance='inst',
                                               expectedProfile='Active', expectedServerBootId='boot',
                                               profile='Saved Ω', savedId='c'*32))
+
+    def test_session_ping_reads_active_profile_at_both_boundaries(self):
+        self.session['capabilities']['sessionPing'] = True
+        self.session['ping'] = self.ping
+        self.assertEqual(research.compatibility(**self.target), self.result)
+        self.assertEqual([p for p, _ in self.calls],
+                         ['/session?include=ping', '/research/start', self.poll, self.route, '/session?include=ping'])
+
+    def test_missing_promised_ping_or_busy_member_never_tries_another_probe(self):
+        self.session['capabilities']['sessionPing'] = True
+        for value in (None, [], dict(self.ping, busyKnown=False), dict(self.ping, ok=False),
+                      {k: v for k, v in self.ping.items() if k != 'busy'}):
+            self.session['ping'] = value
+            with self.subTest(ping=value), self.assertRaises(research.ResearchError):
+                research.compatibility(**self.target)
+        self.assertEqual([p for p, _ in self.calls], ['/session?include=ping'] * 5)
 
     def test_defaults_are_all_profiles_and_no_reused_export(self):
         self.ping['game'], self.target['edition'], self.result['game'] = 'SkyrimSE', 'se', 'Skyrim Special Edition'
@@ -76,7 +92,7 @@ class ResearchClientTests(unittest.TestCase):
         for key in ('expected_instance', 'expected_boot_id', 'expected_profile', 'saved_id', 'profile'):
             with self.subTest(field=key), self.assertRaises(research.ResearchError):
                 research.compatibility(**self.target, **{key: '../not-a-field'})
-        self.assertTrue(all(p in ('/session', '/ping') for p, _ in self.calls))
+        self.assertTrue(all(p in ('/session?include=ping', '/ping') for p, _ in self.calls))
 
     def test_unknown_job_and_cross_session_cancel_refused(self):
         c = research.Client(**self.target)
@@ -162,7 +178,7 @@ class TransportTests(unittest.TestCase):
                 research.Client(port=9999, token=secret, profiles_path=Path.cwd(), edition='vr')
             self.assertNotIn(secret, str(raised.exception))
             connect.assert_called_with('127.0.0.1', 9999, timeout=30)
-            self.assertEqual(request.call_args.args[:3], ('GET','/session',None))
+            self.assertEqual(request.call_args.args[:3], ('GET','/session?include=ping',None))
             self.assertEqual(request.call_args.args[3]['X-Token'], secret)
         self.assertEqual(request.call_count, 6)
         self.assertEqual(connect.return_value.close.call_count, 6)
