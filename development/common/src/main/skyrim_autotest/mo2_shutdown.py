@@ -38,7 +38,8 @@ def close(session, ident, *, restart=False):
 
     verify_owner()
     first = mo2_downloads.snapshot(ident)
-    if first['state'] in ('busy', 'settling'):
+    waiting = first['state'] in ('busy', 'settling') or first.get('reason') == 'model-reset'
+    if waiting:
         # The independent guardian must see this bounded phase instead of killing
         # the runner at its original cleanup deadline during a legitimate wait.
         session.phase('snapshot-downloads' if restart else 'stop-and-restore-downloads', DOWNLOAD_WAIT + 45)
@@ -95,3 +96,7 @@ def close(session, ident, *, restart=False):
                 session.save()
             raise Blocked('MO2 graceful exit not confirmed. No forced exit or retry.')
     session.log('mo2-graceful-exit', pid=ident['pid'])
+    if waiting and not restart:
+        # The remaining VR shutdown and file restoration keep the regular
+        # cleanup budget even if the download used its full allowance.
+        session.phase('stop-and-restore', 150)

@@ -57,7 +57,8 @@ class ManagerClose(unittest.TestCase):
         self.assertEqual(body['expectedBirth'], MANAGER['birth'])
         self.assertEqual(body['expectedProfile'], 'Test')
         self.assertNotIn('secret', str(self.session.log.mock_calls))
-        self.session.phase.assert_called_once()
+        self.assertEqual([c.args for c in self.session.phase.call_args_list],
+                         [('stop-and-restore-downloads', 645), ('stop-and-restore', 150)])
 
     def test_failed_or_partial_download_never_sends_close_even_before_dispatch(self):
         self.state.pop('mo2DownloadSession')

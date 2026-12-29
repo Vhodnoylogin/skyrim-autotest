@@ -25,6 +25,8 @@ if os.name == 'nt':
     K.MapViewOfFile.restype = C.c_void_p
     K.UnmapViewOfFile.argtypes = [C.c_void_p]
     K.GetTickCount64.restype = C.c_ulonglong
+    K.WaitForMultipleObjects.argtypes = [W.DWORD, C.POINTER(W.HANDLE), W.BOOL, W.DWORD]
+    K.WaitForMultipleObjects.restype = W.DWORD
 
 
 def _name(ident):
@@ -74,8 +76,25 @@ def _decode(raw, ident, now):
     if (row.get('state') not in ((expected,) if expected else ('settling', 'idle'))
             or row.get('closeBlocked') is not (row['state'] != 'idle')):
         raise ValueError('inconsistent')
-    return {k: row[k] for k in ('schema', 'pid', 'birth', 'seq', 'updatedTickMs',
-                                'serverBootId', 'instanceId', 'state', 'closeBlocked', *COUNTS)}
+    result = {k: row[k] for k in ('schema', 'pid', 'birth', 'seq', 'updatedTickMs',
+                                   'serverBootId', 'instanceId', 'state', 'closeBlocked', *COUNTS)}
+    if expected == 'unknown' and row.get('reason') == 'model-reset':
+        result['reason'] = 'model-reset'
+    return result
+
+
+def _read(ident):
+    # A writer invalidates the frame header while copying. Retry a torn
+    # observation once, never substitute a cached state for an invalid one.
+    for _ in range(2):
+        raw = _frame(_name(ident))
+        if raw is None:
+            return _unknown(ident['pid'], 'unavailable')
+        try:
+            return _decode(raw, ident, K.GetTickCount64())
+        except (ValueError, TypeError, struct.error, RecursionError):
+            continue
+    return _unknown(ident['pid'], 'invalid')
 
 
 def snapshot(ident):
@@ -86,12 +105,9 @@ def snapshot(ident):
             or not native.alive(ident)):
         return _unknown(pid, 'identity')
     try:
-        raw = _frame(_name(ident))
-        if raw is None:
-            return _unknown(pid, 'unavailable')
-        row = _decode(raw, ident, K.GetTickCount64())
+        row = _read(ident)
         return row if native.alive(ident) else _unknown(pid, 'identity')
-    except (ValueError, OSError, TypeError, struct.error, RecursionError):
+    except OSError:
         return _unknown(pid, 'invalid')
 
 
@@ -122,18 +138,31 @@ def changed_key(rows):
 
 
 def wait(rows, seconds):
-    """The auto-reset event is a hint. Every waiter also rechecks on a bounded timeout."""
+    """Wait for any observed generation to end. All readers must recheck."""
     seconds = max(0, min(1, seconds))
-    for row in rows:
-        if 'birth' not in row or os.name != 'nt':
-            continue
-        handle = K.OpenEventW(native.SYNCHRONIZE, False, _name(row) + '.changed')
-        if not handle:
-            continue
-        try:
-            if K.WaitForSingleObject(handle, int(seconds * 1000)) in (0, native.WAIT_TIMEOUT):
+    handles = []
+    try:
+        for row in rows:
+            if 'birth' not in row or os.name != 'nt':
+                continue
+            name = f"{_name(row)}.{row['serverBootId']}.{row['seq']}.changed"
+            handle = K.OpenEventW(native.SYNCHRONIZE, False, name)
+            if handle:
+                handles.append(handle)
+                if len(handles) == 64:  # MAXIMUM_WAIT_OBJECTS
+                    break
+            elif changed_key([_read(row)]) != changed_key([row]):
+                # The writer retired the event between our read and OpenEvent.
                 return
-        finally:
+        if handles:
+            count = len(handles)
+            result = K.WaitForMultipleObjects(count, (W.HANDLE * count)(*handles), False, int(seconds * 1000))
+            if result < count or result == native.WAIT_TIMEOUT:
+                return
+    except OSError:
+        pass  # A missing notification never implies idle.
+    finally:
+        for handle in handles:
             K.CloseHandle(handle)
     time.sleep(seconds)
 
@@ -161,6 +190,7 @@ def observe(ident, timeout=0, *, expected=None, notify=None, initial=None):
         raise ValueError('Download timeout must be 0 to 3600 seconds')
     end = time.monotonic() + timeout
     previous = None
+    reset_deadline = None
     while True:
         row = initial if initial is not None else snapshot(ident)
         initial = None
@@ -177,6 +207,16 @@ def observe(ident, timeout=0, *, expected=None, notify=None, initial=None):
         remaining = end - time.monotonic()
         if remaining <= 0:
             return dict(_unknown(ident['pid'], 'timeout') if not row['closeBlocked'] else row, timedOut=True)
-        if row['state'] not in ('busy', 'settling'):
-            return row
+        if row.get('reason') == 'model-reset':
+            # MO2 can rebuild its model during a transfer. Stay blocked through
+            # the reset, with a short independent bound if it never completes.
+            now = time.monotonic()
+            reset_deadline = reset_deadline or now + 1
+            remaining = min(remaining, reset_deadline - now)
+            if remaining <= 0:
+                return row
+        else:
+            reset_deadline = None
+            if row['state'] not in ('busy', 'settling'):
+                return row
         wait([row], remaining)

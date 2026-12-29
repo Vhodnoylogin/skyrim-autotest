@@ -72,6 +72,34 @@ class ReadBarrier(unittest.TestCase):
                 wait.assert_not_called()
 
     @unittest.skipUnless(os.name == 'nt', 'Windows session')
+    def test_subscription_race_rechecks_a_retired_generation_without_a_sleep(self):
+        busy = status('busy', active=2)
+        with patch.object(channel.K, 'OpenEventW', return_value=None) as opened, \
+                patch.object(channel, '_read', side_effect=[status(seq=2), busy]), \
+                patch.object(channel.time, 'sleep') as pause:
+            channel.wait([busy], .8)
+            pause.assert_not_called()
+            self.assertEqual(opened.call_args.args[2], channel._name(busy) + '.' + 'b' * 32 + '.1.changed')
+            channel.wait([busy], .8)
+            pause.assert_called_once_with(.8)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows session')
+    def test_transient_frames_and_model_resets_cannot_unlock_a_transfer(self):
+        busy = status('busy', active=1)
+        reset = status('unknown', 2, unknown=1, reason='model-reset')
+        with patch.object(channel, '_frame', side_effect=[bytes(channel.PAGE), frame(reset)]), \
+                patch.object(channel.K, 'GetTickCount64', return_value=10000):
+            self.assertEqual(channel._read(IDENT), reset)
+        sequence = [busy, reset, status('busy', 3, active=2), status('settling', 4), status(seq=5)]
+        with patch.object(channel, 'snapshot', side_effect=sequence), patch.object(channel, 'wait') as wait:
+            self.assertEqual(channel.observe(IDENT, 60), sequence[-1])
+            self.assertEqual(wait.call_count, 4)
+        with patch.object(channel, 'snapshot', return_value=reset), patch.object(channel, 'wait') as wait, \
+                patch.object(channel.time, 'monotonic', side_effect=[0, .1, .1, 1.2, 1.2]):
+            self.assertEqual(channel.observe(IDENT, 60), reset)
+            wait.assert_called_once_with([reset], 1.0)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows session')
     def test_missing_stale_or_reused_process_does_not_allow_close(self):
         for raw, reason in ((None, 'unavailable'), (bytes(channel.PAGE), 'invalid')):
             with patch.object(channel.native, 'alive', return_value=True), patch.object(channel, '_frame', return_value=raw):
