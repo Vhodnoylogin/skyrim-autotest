@@ -1,6 +1,5 @@
 """Verify and send one reserved Bridge /run, with read-only reconciliation."""
 from http.client import HTTPException
-import math
 from pathlib import PureWindowsPath
 import re
 import time
@@ -10,6 +9,7 @@ from uuid import uuid4
 from . import bridge_vfs, launch_lineage, launch_vfs, managed_profile_archive
 from .editions import TARGETS
 from .semantic_companion import json_equal
+from .numeric import finite
 
 
 Refused = launch_lineage.Refused
@@ -46,7 +46,7 @@ def fields(reservation):
 
 
 def _remaining(deadline):
-    if type(deadline) not in (int, float) or not math.isfinite(deadline):
+    if not finite(deadline):
         raise Refused('Bridge launch readback requires the original finite deadline')
     remaining = deadline - time.monotonic()
     if remaining <= 0:

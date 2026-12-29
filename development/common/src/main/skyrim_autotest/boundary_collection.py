@@ -6,11 +6,11 @@ in for native callbacks, consumer acknowledgements or renderer/physics frames.
 import copy
 import hashlib
 import json
-import math
 import re
 import time
 
 from .storage import atomic_json, sha
+from .numeric import positive_within
 
 
 OBSERVATIONS = {'hand.held_item', 'inventory.quantity',
@@ -35,7 +35,7 @@ def validate(plan, scenario=None, scenario_sha256=None):
             not re.fullmatch('[0-9a-f]{64}', plan['scenarioSha256'])):
         raise ValueError('Boundary collection requires an exact scenario pin and schema1')
     budget = plan['boundaryBudgetSeconds']
-    if type(budget) not in (int, float) or not math.isfinite(budget) or not 0 < budget <= 30:
+    if not positive_within(budget, 30):
         raise ValueError('Boundary collection budget must be finite in (0,30]')
     rows = plan['requests']
     if not isinstance(rows, list) or not 1 <= len(rows) <= 128:
@@ -74,7 +74,7 @@ def validate(plan, scenario=None, scenario_sha256=None):
         if args.get('request', {}).get('continuityWindowSeconds', 0) != 0:
             raise ValueError('A boundary read cannot open a timed ownership window')
         timeout = row['timeout']
-        if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 20:
+        if not positive_within(timeout, 20):
             raise ValueError('Boundary request timeout must be finite in (0,20]')
     if scenario is not None:
         if scenario.get('kind') in ('vr-hand-probe', 'vr-mobility-probe') or not isinstance(scenario.get('steps'), list):

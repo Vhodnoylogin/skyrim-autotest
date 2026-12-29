@@ -1,19 +1,13 @@
 """One sampled third-person skeleton pose per photo checkpoint."""
 import math
-import sys
 
 from . import inspect_extension, observer_query
 from .actor_domain import form
+from .numeric import finite
 
 
 _TOLERANCES = ('translationTolerance', 'rotationTolerance', 'scaleTolerance')
 _ROOT_BASIS = 'sampled_pointer_and_handle_changes_no_object_retention'
-
-
-def _finite(value):
-    # These are native floating-point observations. Test the range before
-    # converting a JSON integer that could be larger than a Python float.
-    return type(value) in (int, float) and -sys.float_info.max <= value <= sys.float_info.max
 
 
 def _request(reference, bones):
@@ -31,7 +25,7 @@ def configuration(value):
         raise ValueError('Photo pose requires 1..64 unique printable bone names')
     request = _request('0xFFFFFFFF', bones)
     observer_query.validate({'kind': 'world_observer', 'action': 'snapshot', 'timeoutMs': 3000, **request}, 4, 'se')
-    if any(not _finite(value[key]) or value[key] < 0 for key in _TOLERANCES) or value['rotationTolerance'] > 2:
+    if any(not finite(value[key]) or value[key] < 0 for key in _TOLERANCES) or value['rotationTolerance'] > 2:
         raise ValueError('Photo pose tolerances must be finite and nonnegative; rotation entries differ by at most 2')
     return {**value, 'bones': list(bones)}
 
@@ -41,7 +35,7 @@ def _transform(value):
         raise ValueError('Native bone transform unavailable')
     translation, rotation, scale = (value.get(key) for key in ('translation', 'rotationRowMajor', 'scale'))
     if (type(translation) is not list or len(translation) != 3 or type(rotation) is not list or len(rotation) != 9
-            or not _finite(scale) or any(not _finite(item) for item in [*translation, *rotation])):
+            or not finite(scale) or any(not finite(item) for item in [*translation, *rotation])):
         raise ValueError('Native bone transform must contain a finite 3-vector, 3x3 rotation and scale')
     return {'translation': translation, 'rotationRowMajor': rotation, 'scale': scale}
 

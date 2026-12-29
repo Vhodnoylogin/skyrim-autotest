@@ -2,10 +2,11 @@
 
 from contextlib import ExitStack
 import hashlib
-import math
 import ntpath
 import re
 import time
+
+from .numeric import finite
 
 
 BASIS = 'unique mapped image and stable backing file'
@@ -93,7 +94,7 @@ def _inventory(rows):
 
 
 def _deadline(deadline):
-    if type(deadline) not in (float, int) or not math.isfinite(deadline) or time.monotonic() >= deadline:
+    if not finite(deadline) or time.monotonic() >= deadline:
         raise TimeoutError('Mapped module evidence exceeded its original deadline')
 
 

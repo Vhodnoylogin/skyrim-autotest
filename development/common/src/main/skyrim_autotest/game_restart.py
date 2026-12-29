@@ -1,18 +1,20 @@
 """One bounded game-only restart; MO2, VR and the owned profile stay in place."""
 import copy
-import math
 from pathlib import Path
 import time
+
+from .numeric import bounded_window, finite
 
 
 def expected_restart(state, now):
     """Guardian exception requires durable owned identity and a <=180s window."""
     value=state.get('gameRestartTransition',{})
-    start,end=value.get('startedAt'),value.get('expiresAt')
+    if type(value) is not dict:
+        return False
+    start, end = value.get('startedAt'), value.get('expiresAt')
     before=value.get('beforeGame')
     return (value.get('completed') is False and value.get('stage') in ('stopping','launching','loading') and
-            type(start) in (int,float) and type(end) in (int,float) and
-            math.isfinite(start) and math.isfinite(end) and 0<end-start<=180 and start<=now<end and
+            bounded_window(start, end, 180) and finite(now) and start <= now < end and
             state.get('configuration',{}).get('allow_owned_save_load') is True and
             not state.get('phase','').startswith('stop-and-restore') and
             any(p.get('role')=='game' and p.get('identity')==before for p in state.get('owned',[])))

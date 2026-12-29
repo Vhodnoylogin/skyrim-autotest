@@ -1,6 +1,5 @@
 """Prove that an owned initial SE launch was refused before MO2 started SKSE."""
 import hashlib
-import math
 import re
 import time
 from urllib.parse import urlencode
@@ -8,6 +7,7 @@ from urllib.parse import urlencode
 from . import launch_lineage, launch_receipts
 from .qualification_steps import _artifact, _decode
 from .semantic_companion import json_equal
+from .numeric import finite
 
 
 OUTCOME = 'bridge-refused-before-start'
@@ -90,7 +90,7 @@ def _operation(original, reservation):
         and operation['state'] == 'refused' and operation['terminal'] is True
         and type(operation['httpStatus']) is int and operation['httpStatus'] == 200
         and [item['stage'] for item in stages] == ['accepted', 'running', 'refused']
-        and all(type(tick) in (float, int) and math.isfinite(tick) and tick >= 0 for tick in times)
+        and all(finite(tick) and tick >= 0 for tick in times)
         and times == sorted(times) and json_equal(operation['result'], body),
         'Original Bridge reply does not prove a terminal pre-native busy refusal')
     return identifier, dict(operation, serverBootId=reservation['serverBootId'])

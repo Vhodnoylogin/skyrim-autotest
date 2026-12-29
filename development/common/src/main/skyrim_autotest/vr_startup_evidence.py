@@ -6,12 +6,13 @@ to launch/close anything. Native identities remain the caller's responsibility.
 """
 from datetime import datetime
 import hashlib
-import math
 import ntpath
 import os
 from pathlib import Path
 import re
 import stat
+
+from .numeric import finite
 
 
 class Refused(RuntimeError):
@@ -34,13 +35,6 @@ MAX_TEXT = 4 * 1024 * 1024
 MAX_LINE = 64 * 1024
 
 
-def _wall(value):
-    try:
-        return type(value) in (int, float) and math.isfinite(value)
-    except OverflowError:
-        return False
-
-
 def _pid(value):
     number = int(value)
     if not 0 < number <= 0xffffffff:
@@ -51,7 +45,7 @@ def _pid(value):
 def fresh_lines(text, armed_wall, now_wall):
     """Read complete local-time records inside this exact startup wall boundary."""
     if (type(text) is not str or len(text) > MAX_TEXT or '\0' in text
-            or not _wall(armed_wall) or not _wall(now_wall) or armed_wall > now_wall):
+            or not finite(armed_wall) or not finite(now_wall) or armed_wall > now_wall):
         raise Refused('Invalid or unbounded SteamVR startup log boundary')
     result, previous = [], None
     for raw in text.splitlines(keepends=True):

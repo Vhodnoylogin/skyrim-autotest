@@ -4,13 +4,13 @@ Bridge replies are observations, never permission to launch again. A dead PID,
 matching executable path or responding DevBench endpoint alone grants no custody.
 """
 import copy
-import math
 from pathlib import PureWindowsPath
 import re
 import threading
 import time
 
 from .editions import TARGETS
+from .numeric import finite
 
 
 class Refused(RuntimeError):
@@ -103,8 +103,7 @@ def _configuration(state):
 
 def _intent(state, config):
     value = state.get('launchIntents', {}).get('game')
-    _require(type(value) is dict and type(value.get('at')) in (int, float) and
-             math.isfinite(value['at']) and value['at'] > 0 and
+    _require(type(value) is dict and finite(value.get('at')) and value['at'] > 0 and
              _path(value.get('directory')) == config['game'], 'Original game launch intent unavailable')
     return copy.deepcopy(value)
 
@@ -543,8 +542,8 @@ def observe(session, token, deadline, *, request, native, restart=False, cleanup
                      'Original owned manager authority changed')
     authority()
     now, wall = time.monotonic(), time.time()
-    _require(type(deadline) in (int, float) and math.isfinite(deadline) and deadline > now and
-             type(state.get('deadline')) in (int, float) and math.isfinite(state['deadline']) and state['deadline'] > wall,
+    _require(finite(deadline) and deadline > now and
+             finite(state.get('deadline')) and state['deadline'] > wall,
              'Original launch wait deadline unavailable')
     budget_key = 'cleanupBudget' if cleanup else 'budget'
     if budget_key not in record or (cleanup and record[budget_key]['phaseDeadlineWall'] != state['deadline']):
@@ -557,7 +556,7 @@ def observe(session, token, deadline, *, request, native, restart=False, cleanup
         _require(state['deadline'] == budget['phaseDeadlineWall'], 'Original launch phase deadline changed')
         value = min(deadline, budget['endMonotonic']) - time.monotonic()
         value = min(value, budget['endWall'] - time.time())
-        _require(math.isfinite(value) and value > 0, 'Original launch binding deadline expired')
+        _require(finite(value) and value > 0, 'Original launch binding deadline expired')
         return value
     remaining()
     polls = 'cleanupPolls' if cleanup else 'polls'

@@ -4,13 +4,11 @@ Every mutation has a durable, non-replayable intent. This helper never closes a
 window or terminates a process; the caller retains its guarded fallback.
 """
 import copy
-import math
 import time
 
 from . import game_shutdown as exit_observation
-
-
 from . import startup_ui
+from .numeric import bounded_window, finite, positive_within
 from .world_events import MainMenuEvents
 
 CONTRACT = startup_ui.CONTRACT
@@ -66,7 +64,7 @@ def release_crosshair(call, mutate, record, session, remaining):
             angle = value.get('returned') if isinstance(value, dict) else None
             if (not isinstance(value, dict) or value.get('called') is not True
                     or str(value.get('returnedType')).casefold() != 'float'
-                    or type(angle) not in (int, float) or not math.isfinite(angle) or abs(angle) > 3600):
+                    or not finite(angle) or abs(angle) > 3600):
                 raise ValueError('Actual finite player angle readback unavailable')
             angles.append(angle)
         receipt.update(api=api, player={'form': '0x00000014'}, anglesBeforeDegrees=angles, requestedPitchDegrees=-85.)
@@ -119,7 +117,7 @@ def selection(snapshot, state, selected=False, *, edition='se'):
 
 
 def request_and_wait(session, seconds=45):
-    if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 < seconds <= 60:
+    if not positive_within(seconds, 60):
         raise ValueError('Menu exit needs a finite original bound in (0,60]seconds')
     edition = session.state.get('configuration', {}).get('game_edition')
     if edition not in QUIT_INDEX:
@@ -292,8 +290,7 @@ def request_and_wait(session, seconds=45):
             # mutation in flight. Preserve its original observation grace
             # before the caller may use another shutdown path.
     started, deadline = record.get('startedMonotonic'), record.get('deadlineMonotonic')
-    if (type(started) not in (int, float) or type(deadline) not in (int, float)
-            or not math.isfinite(started) or not math.isfinite(deadline) or not 0 < deadline - started <= 60):
+    if not bounded_window(started, deadline, 60):
         raise RuntimeError('Original menu exit deadline unavailable; no replay')
     desktop = record.get('desktopQuit', {})
     if record.get('requestAttempted') is not True or desktop.get('requestAttempted') is not True or desktop.get('game') != game:
