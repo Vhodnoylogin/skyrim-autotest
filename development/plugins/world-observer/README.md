@@ -1,4 +1,10 @@
-# Skyrim World Observer
+# Skyrim Autotest world-state provider
+
+This directory contains an internal SKSE provider for Skyrim Autotest. Its
+module name and DevBench ABI stay stable for existing tests. The source and
+history were integrated from commit `22d20970531389662f9083a04336ab1e8e16fa78`.
+Run the build and contract tests below from this directory. Test clients use
+Autotest to launch the game, select the edition and inspect the world.
 
 The **0.3.1-se104 source candidate** adds direct read-only SKEE aggregates,
 zero-preserving morph presence/key observations, bounded OBody native callback
@@ -32,7 +38,7 @@ selected reference and skeleton-node state in one SKSE main-thread task. The
 result identifies the session, world-load generation, sample, producing frame,
 phase and units. Missing objects/nodes are explicit unavailable results.
 
-This is an optional automation plugin, not a controller driver or game launcher.
+The provider has no controller or launch responsibilities.
 Mods under test receive ordinary input and require no changes.
 
 ## VR requirements
@@ -51,7 +57,7 @@ downloaded sources and DLL/build outputs belong outside Git.
 ## VR build
 
 ```powershell
-python tools/build.py --build-dir D:/Builds/skyrim-world-observer
+python tools/build.py --build-dir <external-build-directory>
 ```
 
 The build tool discovers Visual Studio's bundled CMake if needed. For a verified
@@ -61,10 +67,11 @@ of the exact dependency commits, without copying them into this repository.
 Use an empty build directory for changing the dependency mode. Build outputs are
 in `<build-dir>/Release` and the installable DLL is `SkyrimWorldObserver.dll`.
 
-Install the DLL as a **separate MO2 mod**, in `SKSE/Plugins/`. Enable it only in
-the intended test profile. Do not overwrite other mods. It creates no persistent
-game settings, saves or world objects. The optional console client writes only
-to the explicitly requested external trace file.
+The optional `--devbench-api-cache` directory supplies the three files in
+`DevBenchAPI.files` for offline builds. The same hashes apply to both sources.
+Run `python -B -m unittest discover -s tests` to exercise the Python tools.
+Pass the verified DLL to the Autotest package build. The console trace client
+below is for internal protocol diagnostics and writes only to the requested file.
 
 ## Query
 

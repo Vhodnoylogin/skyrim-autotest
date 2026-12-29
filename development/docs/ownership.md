@@ -2,7 +2,9 @@
 
 Our code: standalone executor, independent guardian, scenario/order handling,
 physical file-frame client/protocol and driver transformation/build recipe.
-MO2 API Bridge and Skyrim World Observer are separate projects by this owner.
+World-state observation is maintained in this repository under
+`development/plugins/world-observer`, including its MIT license, build recipes
+and original history. MO2 API Bridge is a separate project by this owner.
 MO2, Root Builder, Skyrim VR, SKSEVR, SteamVR/OpenVR, DevBench, VRIK and HIGGS
 are independently maintained third-party dependencies/test subjects.
 

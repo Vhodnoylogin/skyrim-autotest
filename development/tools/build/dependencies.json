@@ -254,8 +254,8 @@
     },
     {
       "id": "world-observer",
-      "source": "https://github.com/Vhodnoylogin/skyrim-world-observer",
-      "rebuild": "Follow its tools/build.py and hash-pinned dependencies.json, output externally, stage own DLL via staged_plugins."
+      "source": "development/plugins/world-observer",
+      "rebuild": "Internal build input. Use tools/build_se.py for SE or tools/build.py for VR in this source directory. Keep outputs outside Git."
     },
     {
       "id": "devkit",

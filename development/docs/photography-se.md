@@ -25,10 +25,10 @@ candidate](photography-se-capture.md). Frame-only orders can use the pinned
 camera and World Observer composition without an image capture provider.
 
 Use an SE World Observer build that returns `rootIdentity.sampledRootToken`
-for third-person references and nodes. The 0.3.1 SE candidate from
-[Skyrim World Observer](https://github.com/Vhodnoylogin/skyrim-world-observer/tree/84a1c4e016534171e29abbd7e89385304b1cb692)
-has that source contract. Reacquire it from the owning repository and record
-the exact built file hash. Source support and the earlier SE observation
+for third-person references and nodes. The 0.3.1 SE candidate in
+[the internal provider](../plugins/world-observer/) has that source contract
+from revision `84a1c4e016534171e29abbd7e89385304b1cb692`.
+Record the exact built file hash. Source support and the earlier SE observation
 qualification cover different builds. Pin this new composition independently.
 
 In the reviewed SE operator configuration set `distanceGameUnits` and

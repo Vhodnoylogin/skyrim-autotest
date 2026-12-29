@@ -10,10 +10,10 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 
-def outside(path):
+def outside_build(path):
     path = Path(path).resolve()
-    if path == ROOT or ROOT in path.parents:
-        raise ValueError('Build/dependency directory must be outside this repository')
+    if path == ROOT or ROOT in path.parents or any((p / '.git').exists() for p in (path, *path.parents)):
+        raise ValueError('Use a build directory outside the source repository')
     return path
 
 def cmake_path():
@@ -28,8 +28,9 @@ def cmake_path():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--build-dir', type=outside, required=True)
-    parser.add_argument('--dependency-cache', type=outside)
+    parser.add_argument('--build-dir', type=outside_build, required=True)
+    parser.add_argument('--dependency-cache', type=Path)
+    parser.add_argument('--devbench-api-cache', type=Path, help='Directory with the three pinned API files')
     parser.add_argument('--contracts-only', action='store_true')
     args = parser.parse_args()
     deps = json.loads((ROOT/'dependencies.json').read_text())
@@ -41,7 +42,11 @@ def main():
     for name, expected in deps['DevBenchAPI']['files'].items():
         url = f"https://raw.githubusercontent.com/alandtse/devbench/{deps['DevBenchAPI']['commit']}/include/{name}"
         target = api_dir/name
-        raw = urllib.request.urlopen(url, timeout=30).read()
+        if args.devbench_api_cache:
+            raw = (args.devbench_api_cache / name).read_bytes()
+        else:
+            with urllib.request.urlopen(url, timeout=30) as response:
+                raw = response.read(1024 * 1024 + 1)
         digest = hashlib.sha256(raw).hexdigest()
         if digest != expected:
             raise RuntimeError(f'Pinned DevBench ABI hash mismatch: {name}')

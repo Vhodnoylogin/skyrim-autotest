@@ -158,8 +158,9 @@ driver component acknowledgements. Protocol v2 has native harness coverage;
 its separate live-game qualification is still pending. See [ownership and credits](development/docs/ownership.md).
 
 Install the core as an MO2 mod and run the agent tools from its physical folder.
-DevBench provides the in-game transport. Skyrim World Observer is a separate
-provider for its `inspect` kind. Devkit's AHK frontend is optional.
+DevBench provides the in-game transport. The
+[world-state provider](development/plugins/world-observer/) belongs to Autotest.
+Devkit's AHK frontend is optional.
 For offline NIF/TRI comparisons see the MorphBench companion in the MorphBench repository at `development/src/test/game/plugins/semantic-companion/`.
 
 ## Install optional observers
