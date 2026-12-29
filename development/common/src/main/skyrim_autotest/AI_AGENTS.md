@@ -5,6 +5,8 @@
 Read START-HERE.md and dependencies.json in the installed kit. Discover the local
 MCP tools and schemas with tools/list. Call autotest_guide for the edition, test
 profile, supported actions, world queries and optional Dashboard installation.
+Request just the setup section with {"section":"setup"} when you only need
+installation details. Use "platform" for actions or "examples" for scenarios.
 Report missing information. Keep credentials private.
 
 For setup only, create missing tmp, logs, dumps and screenshots folders under
@@ -18,7 +20,8 @@ Use script for fixed steps, agent for a feedback loop or assist for player dialo
 Use autotest_check to prepare and validate a scenario. Neither guide nor check
 reserves a turn. A checkId is valid only on this connection.
 Start only a requested test. Call autotest_start with the checkId and poll
-autotest_status until terminal. Never repeat an uncertain action with a new ID.
+autotest_status until terminal. Add waitMs (0 to 5000) to wait for interactive
+readiness or completion. Never repeat an uncertain action with a new ID.
 
 Without Dashboard the managed runner starts directly after host checks.
 When installed, Dashboard owns the shared Skyrim Launch Queue. Use one

@@ -46,11 +46,14 @@ def _commands(components, edition):
 
 
 def _guide_parser():
+    from .model_guide import SECTIONS
     parser = argparse.ArgumentParser(prog='skyrim-autotest guide',
                                      description='Print the model guide or export the installed scenario interface.')
     parser.add_argument('--json', action='store_true', help='Print the offline JSON guide')
     parser.add_argument('--edition', choices=component_selection.EDITIONS, help='Choose an installed edition')
-    parser.add_argument('--example', help='Export a named bundled scenario as JSON')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--example', help='Export a named bundled scenario as JSON')
+    selection.add_argument('--section', choices=SECTIONS, help='Read part of the JSON guide')
     parser.add_argument('--profile', help='Inspect a specific enabled MO2 profile')
     parser.add_argument('--mo2', type=Path, help='Portable MO2 directory for a separate mods folder')
     return parser
@@ -58,11 +61,13 @@ def _guide_parser():
 
 def _guide(argv, configuration):
     options = _guide_parser().parse_args(argv)
-    if (options.profile is not None or options.mo2 is not None) and (not options.json or options.example is not None):
-        raise ConfigurationError('Use --profile and --mo2 with guide --json, without --example')
+    inspect_profile = options.profile is not None or options.mo2 is not None
+    section = options.section or 'all'
+    if inspect_profile and (not options.json or options.example is not None or section not in ('all', 'setup')):
+        raise ConfigurationError('Use --profile and --mo2 with guide --json for setup or the full guide, without --example')
     if not options.json:
-        if options.edition or options.example is not None:
-            raise ConfigurationError('guide --edition and --example require --json')
+        if options.edition or options.example is not None or options.section:
+            raise ConfigurationError('guide --edition, --section and --example require --json')
         from importlib.resources import files
         print(files("skyrim_autotest").joinpath("AI_AGENTS.md").read_text(encoding="utf-8"))
         return 0
@@ -74,12 +79,12 @@ def _guide(argv, configuration):
     if edition not in components:
         raise ConfigurationError('Missing installed Skyrim Autotest component: ' + edition)
     if options.example is None:
-        result = model_guide.catalogue(edition, components, _commands(components, edition))
+        result = model_guide.catalogue(edition, components, _commands(components, edition), section=section)
         from . import installation
-        if folder := installation.application():
+        if section in ('all', 'setup') and (folder := installation.application()):
             from . import connection
             result['installation'] = connection.describe(edition, folder, options.mo2, options.profile)
-        elif options.profile is not None or options.mo2 is not None:
+        elif inspect_profile:
             raise ConfigurationError('Inspect profiles from the installed Autotest mod')
     else:
         result = model_guide.example(edition, options.example)

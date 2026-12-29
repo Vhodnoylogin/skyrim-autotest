@@ -1,6 +1,7 @@
 """Offline tool protocol, pinning, single dispatch and terminal verification."""
 import io
 import json
+import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -176,6 +177,88 @@ class AgentTests(unittest.TestCase):
         with self.assertRaises(BusError):
             bridge.call('autotest_start', {'checkId': False})
         self.assertNotIn('autotest_action', [t['name'] for t in bridge.tools()])
+
+    def test_discovery_is_not_repeated_on_each_call_and_cannot_edit_permissions(self):
+        tools = {t['name']: t['inputSchema'] for t in self.bridge.tools()}
+        self.assertEqual(tools['autotest_status']['required'], ['checkId'])
+        self.assertEqual(tools['autotest_status']['properties']['waitMs']['default'], 0)
+        self.assertEqual(tools['autotest_guide']['required'], [])
+        tools['autotest_guide']['properties']['section']['enum'].append('secrets')
+        with self.assertRaises(BusError):
+            self.bridge.call('autotest_guide', {'section': 'secrets'})
+        with patch.object(self.bridge, 'tools', side_effect=AssertionError('rebuilt schemas')):
+            self.bridge.initialized = True
+            request = dict(jsonrpc='2.0', id=1, method='tools/call',
+                           params=dict(name='autotest_guide', arguments={'section': 'platform'}))
+            self.assertNotIn('error', self.bridge.handle(request))
+            self.read.assert_called_once_with('guide', '--json', '--edition', 'se', '--section', 'platform')
+            request['params']['name'] = 'autotest_finish'
+            self.assertEqual(self.bridge.handle(request)['error']['code'], -32602)
+
+    def test_wait_does_not_dispatch_or_delay_an_unstarted_check(self):
+        key = self.prepare()
+        with (patch.object(api.subprocess, 'Popen', side_effect=AssertionError('launch')),
+              patch.object(self.host._lock, 'wait', side_effect=AssertionError('unstarted wait'))):
+            immediate = self.host.status(key)
+            for value in (0, 1, 5000):
+                self.assertEqual(self.bridge.call('autotest_status', {'checkId': key, 'waitMs': value}), immediate)
+            for invalid in (-1, True, 0.5, '3', None, 5001):
+                with self.subTest(invalid=invalid), self.assertRaises(BusError):
+                    self.bridge.call('autotest_status', {'checkId': key, 'waitMs': invalid})
+                with self.assertRaises(ValueError):
+                    self.host.status(key, waitMs=invalid)
+
+    def test_spurious_wakeup_keeps_original_budget_and_returns_pending(self):
+        key = self.prepare()
+        self.host.process = Mock()
+        with (patch.object(api.time, 'monotonic', side_effect=[1, 1, 1.125, 1.5]),
+              patch.object(self.host._lock, 'wait', return_value=True) as wait):
+            reply = self.bridge.call('autotest_status', {'checkId': key, 'waitMs': 500})
+        self.assertEqual([c.args[0] for c in wait.call_args_list], [.5, .375])
+        self.assertEqual(reply, dict(checkId=key, terminal=False, started=True, interactive=False))
+        self.assertIsNone(self.host.terminal)
+
+    def test_wait_releases_lock_until_collector_confirms_the_same_job(self):
+        key = self.prepare()
+        host = self.host
+        host.before = set()
+        host.process = Mock(returncode=0)
+        host.process.communicate.return_value = json.dumps(self.terminal()).encode(), b''
+        started = threading.Event()
+        actual_wait = host._lock.wait
+
+        def observed_wait(timeout):
+            started.set()
+            return actual_wait(timeout)
+
+        def collect():
+            if started.wait(2):
+                host._collect()
+
+        worker = threading.Thread(target=collect)
+        worker.start()
+        with patch.object(host._lock, 'wait', side_effect=observed_wait) as wait:
+            result = self.bridge.call('autotest_status', {'checkId': key, 'waitMs': 3000})
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        wait.assert_called_once()
+        self.assertTrue(result['terminal'])
+        result['evidence']['counts']['passed'] = 99
+        self.assertEqual(host.status(key)['evidence']['counts'], {'passed': 1})
+
+    def test_agent_wait_returns_on_readiness_and_never_switches_jobs(self):
+        self.host = api.Agent(**self.args, mode='agent')
+        key = self.prepare()
+        self.host.process = Mock()
+        state = dict(id='20261229-115733-02cafe', phase='interactive-session', interactiveSession={'ready': True})
+        with patch.object(self.host, '_live', side_effect=[None, state]), patch.object(
+                self.host._lock, 'wait', return_value=False) as wait:
+            self.assertTrue(self.host.status(key, waitMs=5000)['interactive'])
+            wait.assert_called_once_with(.25)
+        with patch.object(self.host, '_live', return_value=None), patch.object(
+                self.host._lock, 'wait', side_effect=lambda _: setattr(self.host, 'job', 'new')):
+            with self.assertRaisesRegex(ValueError, 'current checkId'):
+                self.host.status(key, waitMs=5000)
 
     def test_bad_pins_or_profile_never_launch(self):
         with self.assertRaises(ValueError):
