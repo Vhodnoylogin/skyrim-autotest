@@ -1,11 +1,11 @@
-# Skyrim Autotest 0.6.2 | Agent setup
+# Skyrim Autotest 0.6.3 | Agent setup
 
 Give your coding agent a regression to test, an MO2 test profile and the expected result. It can run a scenario you supply or prepare one from your instructions. Skyrim Autotest lets the agent start the game, operate the controls, read live state and collect evidence for each step. Your agent decides how to interpret the evidence.
 
 ## Install once
 
 1. Use portable Mod Organizer 2 on Windows x64 with a dedicated test profile and the [requirements below](#requirements). Install a standard **64-bit CPython 3.11 or newer** outside the game. Use the same interpreter for SE, VR and the optional Dashboard. The core uses the Python standard library.
-2. In MO2 choose **Install a new mod from an archive** and open **Skyrim Autotest**. Choose **SE / AE** or **VR** to match this instance. Enable one core. For an upgrade replace the old mod completely to avoid retaining files from the previous version.
+2. In MO2 choose **Install a new mod from an archive** and open **Skyrim Autotest - SE AE** or **Skyrim Autotest - VR** to match this instance. Enable one core. For an upgrade replace the old mod completely to avoid retaining files from the previous version.
 3. Optionally install **Skyrim Autotest Physics** as a separate mod. Pick the same edition and only the observers the test needs. For shared stands install the separate **Skyrim Launch Queue (Dashboard)** once outside MO2.
 4. In MO2 right-click the core and use **Open in Explorer**. Locate `SKSE\SkyrimAutotest\run.py`. Close MO2. Use a private working folder outside the game and MO2 for settings, scenarios and results.
 
@@ -83,6 +83,10 @@ Send `POST /research/start` with `{"mode":"compatibility"}` for all saved profil
 
 Read findings with `GET /research/status?id=<id>&select=/profiles/0/findings&offset=0&limit=50`. Use the profile index from the summary. Advance by the length of `result` until `total` is reached. Read `select=/projectionIssues` and `select=/recommendations` on the same job for context. For cancellation send `POST /research/cancel` with the job's `id`. If a read fails, times out or is cancelled, report that outcome. A saved-profile check cannot prove game behavior. Keep results in memory and leave profiles and mods unchanged.
 
+### Read world state through Autotest
+
+Use the `platform.worldSnapshot` example or send a `platform` step with `operation` set to `world.read` and `request` set to `{"observation":"world.snapshot","refs":["0x14"]}`. Check `refs.0.loaded3D` for the player model. Autotest selects the in-game reader, checks its binding to this session and restores temporary files. You do not need to install another mod for this operation.
+
 ### Optional observer mods (agent setup)
 
 The core works without observer mods. Keep the edition prerequisites below, including SKSE, DevBench, MO2 API Bridge and Address Library. Select the required observers in the **Physics** installer as one **separate** MO2 mod. Enable it in the test profile before connecting. Do not merge into the core, copy to Overwrite or stage a second DLL. Only enable trusted binaries after checking their archive hashes. SKSE loads enabled DLLs at startup even if the agent never requests a sample.
@@ -93,7 +97,7 @@ Run the normal profile connection again after changing the enabled set. The conn
 
 ### Requirements
 
-Use Windows x64, Steam, a matching SKSE or SKSEVR registered as **SKSE** in portable MO2, the matching Address Library, MO2 API Bridge and one active DevBench provider. Install prerequisites separately. See `dependencies.json` for the supported versions and sources.
+Use Windows x64, Steam, a matching SKSE or SKSEVR registered as **SKSE** in portable MO2, the matching Address Library, [MO2 API Bridge](https://www.nexusmods.com/skyrimspecialedition/mods/194799) and one active [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/181326) provider. Install prerequisites separately. See `dependencies.json` for the supported versions and sources.
 
 Use [DevBench 1.43.0 for Skyrim](https://github.com/alandtse/devbench/releases/tag/v1.43.0) (`devbench-v1.43.0.7z`). Verify the archive and DLL against `dependencies.json`. The minimum version is 1.39.0. Autotest discovers support for batched menu reads, reference poses, save plugin checks and the optional `devbench-files` mapping at runtime. If `pluginCheck` reports missing or unknown plugins, review the profile and save before launching again. Keep pinned providers for advanced scenarios that require them.
 
@@ -101,7 +105,7 @@ Install the matching SKSE **Scripts** folder as well as the loader. Keep the com
 
 Start with a dedicated test profile and backups. The executor copies the profile and stages its DevBench configuration separately. Use different Bridge ports for SE and VR. This setup was tested with MO2 2.5.2 and Bridge 2.3.8. See `dependencies.json` for the build identities. An installed Bridge must expose the required guarded launch and VFS routes.
 
-VR requires SteamVR. For virtual controllers, after connecting run `python -I -B -X utf8 .\run.py --config $cfg build-driver` once with network access, Visual Studio C++ desktop tools and the Windows SDK. The builder obtains pinned inputs and writes to the external runtime. The first ordinary virtual run also fetches a pinned driver resource archive if absent. For an installed headset, pass `--hardware-driver NAME` when connecting with the actual installed driver. This route does not emulate controllers. Advanced scenarios may require World Observer, HIGGS, VRIK or a matching save fixture.
+For virtual VR controllers, after connecting run `python -I -B -X utf8 .\run.py --config $cfg build-driver` once with network access, Visual Studio C++ desktop tools and the Windows SDK. The builder obtains pinned inputs and writes to the external runtime. The first ordinary virtual run also fetches a pinned driver resource archive if absent. For an installed headset, pass `--hardware-driver NAME` when connecting with the actual installed driver. This route does not emulate controllers. Advanced scenarios may require HIGGS, VRIK or a matching save fixture.
 
 For basic VR checks leave HIGGS and PLANCK disabled. HIGGS 1.10.10 and PLANCK 0.8.3 produced shutdown access violations in test sessions. Keep a failing exit as a failure even if gameplay succeeded. This distribution does not replace third-party DLLs.
 

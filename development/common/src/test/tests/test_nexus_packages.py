@@ -1,6 +1,9 @@
 """Account for all client-side installer choices without downloading native code."""
 import hashlib
 import itertools
+import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
@@ -41,13 +44,40 @@ class Packages(unittest.TestCase):
             result.update(matches)
         return result
 
-    def test_core_instances_are_disjoint_except_identical_bytes(self):
-        inputs = {game: {'SKSE/base.py': b'base', 'SKSE/version.json': game.encode(),
-                         'SKSE/' + game + '.py': b'only'} for game in ('se', 'vr')}
-        files = self.fomod.core(inputs, '1.0.0')
-        self.assertEqual(list(files.values()).count(b'base'), 1)
-        for index, expected in enumerate(inputs.values()):
-            self.assertEqual(self.expand(files, index), expected)
+    def test_core_prerequisites_follow_the_selected_runtime(self):
+        from tools.build import build_nexus as nexus
+        original = (nexus.HERE / 'dependencies.json').read_bytes()
+        common = {'python', 'mo2', 'mo2-api-bridge', 'devbench'}
+        for edition, extra in [('se', {'skse64', 'address-library'}), ('vr', {'sksevr', 'vr-address-library'})]:
+            with self.subTest(edition=edition):
+                data = json.loads(nexus._edition_spec(original, edition))
+                required = {row['id']: row['source'] for row in data['required']}
+                self.assertEqual(set(required), common | extra)
+                self.assertTrue(required['mo2-api-bridge'].endswith('/mods/194799'))
+                self.assertEqual('driver' in data, edition == 'vr')
+                self.assertEqual('seGameWait' in data, edition == 'se')
+                self.assertNotIn('store.steampowered.com', json.dumps(data))
+                optional = {row['id'] for row in data['optional']}
+                self.assertNotIn('world-observer', optional)
+                self.assertEqual('msvc' in optional, edition == 'vr')
+
+    def test_world_reader_must_match_edition_and_has_no_passive_skse_entry(self):
+        from tools.build import build_nexus as nexus
+        from skyrim_autotest import world_state
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            for edition in ('se', 'vr'):
+                path = base / edition / world_state.DLL
+                path.parent.mkdir()
+                path.write_bytes(edition.encode())
+                with self.assertRaises(ValueError):
+                    nexus._world_files(base, edition)
+                pin = hashlib.sha256(path.read_bytes()).hexdigest()
+                with patch.dict(world_state.BUILDS, {edition: (pin, 'schema', 'version')}):
+                    payload = nexus._world_files(base, edition)
+                    self.assertEqual(payload['skyrim_autotest/' + world_state.DLL], edition.encode())
+                    self.assertIn('licenses/world/' + edition + '.txt', payload)
+                    self.assertNotIn(world_state.DEST, payload)
 
     def test_all_thirty_physics_choices_match_individual_plugins(self):
         names = list(self.fomod.OBSERVERS)

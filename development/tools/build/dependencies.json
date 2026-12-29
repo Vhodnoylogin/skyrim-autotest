@@ -55,7 +55,7 @@
       "id": "sksevr",
       "editions": ["vr"],
       "observedVersion": "2.0.12",
-      "source": "https://skse.silverlock.org/"
+      "source": "https://www.nexusmods.com/skyrimspecialedition/mods/30457?file_id=499284&tab=files"
     },
     {
       "id": "mo2",
@@ -78,7 +78,7 @@
       "id": "mo2-api-bridge",
       "testedInstalledVersion": "2.3.8",
       "observedBuildSha256": "750268060c9531ba5328749589d46379d9abc00583d9e069b4b35ce72273e170",
-      "source": "https://github.com/Vhodnoylogin/MO2-ApI-Bridge/releases",
+      "source": "https://www.nexusmods.com/skyrimspecialedition/mods/194799",
       "historical237": {
         "testedInstalledVersion": "2.3.7",
         "source": "https://github.com/Vhodnoylogin/MO2-ApI-Bridge/releases/tag/v2.3.7",

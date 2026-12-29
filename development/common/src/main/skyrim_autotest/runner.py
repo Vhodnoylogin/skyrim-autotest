@@ -2062,10 +2062,10 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         run_inputs.require(expected, {'scenarioBytesSha256': scenario_hash})
     admission.stage = 'scenario_decode'
     scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
-    from . import game_wait
+    from . import game_wait, provider_plan
     admission.stage = 'game_wait_inputs'
     initial_configuration = P.snapshot()
-    requested_configuration = game_wait.prepare(initial_configuration, scenario)
+    requested_configuration = provider_plan.prepare(initial_configuration, scenario)
     admission.stage = 'executor_sources'
     source_snapshot = executor_sources.read(package)
     source_catalogue = executor_sources.catalogue(source_snapshot)
@@ -2128,8 +2128,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     from . import test_extension
     extension_plan, extension_sources = test_extension.prepare(requested_configuration, scenario)
     admission.stage = 'provider_plan'
-    from .provider_plan import validate as validate_provider_plan
-    validate_provider_plan(requested_configuration, scenario, extension_plan)
+    provider_plan.validate(requested_configuration, scenario, extension_plan)
     from .qualification_run import canonical_scenario
     qualifying = canonical_scenario(selected['edition'], scenario)
     expected_profile = run_inputs.PROFILE_FIELD in expected

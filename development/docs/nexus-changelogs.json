@@ -1,4 +1,10 @@
 {
+  "0.6.3": [
+    "Split the core into separate SE/AE and VR downloads with file requirements for each edition. Replace the previous combined core in MO2.",
+    "Added world.snapshot to the Autotest API. The matching in-game reader is included and selected automatically.",
+    "Fixed an MCP parsing error when sending a valid nested scenario directly to autotest_check.",
+    "Updated Physics to recognize API-based installations without a batch launcher. Reinstall Physics if you use Geometry, Havok, CBPC or FSMP."
+  ],
   "0.6.2": [
     "Fixed a VR cleanup issue that left Steam and its web helpers using a test run's temporary folders after an authorized client restart.",
     "Autotest now restores the Windows user's TEMP and TMP for Steam. Set steam_client_temp to use an existing permanent folder on your test drive instead."

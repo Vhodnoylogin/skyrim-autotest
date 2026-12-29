@@ -286,10 +286,10 @@ def main(argv=None):
             from .launch_vfs import configured_plan
             from .bridge_vfs import LEGACY_MAX_PATHS
             if options.scenario:
-                from . import game_wait
+                from . import provider_plan
                 scenario_bytes = options.scenario.read_bytes()
                 scenario = json.loads(scenario_bytes.decode('utf-8-sig'))
-                value = game_wait.prepare(value, scenario)
+                value = provider_plan.prepare(value, scenario)
             vfs_plan = configured_plan(value)
             if vfs_plan:
                 result['vfsPlan'] = {'state': 'planned', 'files': vfs_plan}
@@ -311,8 +311,7 @@ def main(argv=None):
                 if se_fixture_budget is not None:
                     result['seFixtureBudget'] = se_fixture_budget
                 extensions, _ = prepare_extensions(value, scenario)
-                from .provider_plan import validate as validate_provider_plan
-                validate_provider_plan(value, scenario, extensions)
+                provider_plan.validate(value, scenario, extensions)
                 from . import executor_sources, run_inputs
                 package = Path(runner.__file__).parent
                 sources = executor_sources.catalogue(executor_sources.read(package))

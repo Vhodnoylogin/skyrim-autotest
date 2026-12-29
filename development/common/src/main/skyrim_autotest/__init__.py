@@ -5,7 +5,7 @@ from os.path import abspath, dirname, normcase, sep
 import sys
 
 
-__version__ = "0.6.2"
+__version__ = "0.6.3"
 _source_root = normcase(dirname(abspath(__file__)))
 _compiled_sources = {}
 

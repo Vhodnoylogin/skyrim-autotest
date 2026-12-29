@@ -1,6 +1,6 @@
 # Skyrim Autotest
 
-**Development 0.6.2** · Windows x64 · [Published GitHub release 0.6.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0)
+**Development 0.6.3** · Windows x64 · [Published GitHub release 0.6.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0)
 
 Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, AE or VR. Supply a test scenario or let the agent prepare one from your expected behavior. The runner starts the game through a temporary MO2 profile, executes the test and reports both the observations and restoration status.
 
@@ -8,7 +8,8 @@ Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, A
 
 | Archive | Install |
 | --- | --- |
-| Skyrim Autotest | Required. In MO2 choose SE / AE or VR and enable the core in a dedicated test profile. |
+| Skyrim Autotest - SE AE | Install only in a flat SE/AE test instance. |
+| Skyrim Autotest - VR | Install only in a VR test instance. |
 | Skyrim Autotest Physics | Optional. Choose the same edition and any combination of Geometry, Havok, CBPC and FSMP observers. |
 | Skyrim Launch Queue (Dashboard) | Optional. Install once outside MO2 if multiple agents share a machine. |
 
@@ -37,7 +38,7 @@ No model weights or private recordings are included.
 From a checkout use `python development/tools/build/run.py --help`.
 The module commands below assume an installed package or a portable extraction.
 For a checkout use `python development/tools/build/run.py` in place of `python -m skyrim_autotest`.
-See [source paths and offline checks](development/docs/source-tree.md) and [how to build both MO2 archives](development/docs/source-tree.md#windows-x64-nexus-packages).
+See [source paths and offline checks](development/docs/source-tree.md) and [how to build the Nexus packages](development/docs/source-tree.md#windows-x64-nexus-packages).
 
 The [legacy Polygon operator](development/docs/operator-series.md) remains in developer builds for existing qualification stands. Use its existing queue and root on those stands.
 
@@ -187,7 +188,7 @@ contain no observer DLLs.
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.6.2-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.6.3-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
@@ -397,12 +398,12 @@ or bone position alone does not prove a contact or a solver result.
 
 Developed with assistance from [Codex (OpenAI)](https://github.com/codex).
 
-### Build all three Nexus archives
+### Build the four Nexus archives
 
-Use a newly built developer distribution, the trusted manifest hash, the pinned SE Wait build with its license files, and the eight verified SE/VR observer inputs. The installer shares byte-identical payloads and keeps edition-specific metadata separate.
+Use a newly built developer distribution, the trusted manifest hash, the pinned SE Wait build with its license files, the pinned readers in the se and vr folders, and eight verified Physics plugin inputs. Each core targets one runtime. The Physics installer shares byte-identical files across editions.
 
 ```powershell
-python -I -B -X utf8 development/tools/build/build_nexus.py --distribution $distribution --manifest-sha256 $manifestHash --se-wait-dir $seWait --observers $observerArchives --output $freshDirectory
+python -I -B -X utf8 development/tools/build/build_nexus.py --distribution $distribution --manifest-sha256 $manifestHash --se-wait-dir $seWait --world-dir $nativeReaders --observers $observerArchives --output $freshDirectory
 Expand-Archive "$freshDirectory\Skyrim-Launch-Queue-*.zip" $setup
 python -I -B -X utf8 development/dashboard/src/test/check_install.py $setup
 ```

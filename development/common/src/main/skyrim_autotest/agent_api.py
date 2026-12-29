@@ -293,6 +293,21 @@ _METHODS = {
 class AgentBridge(StdioBridge):
     server_info = {'name': 'skyrim-autotest', 'version': __version__}
 
+    @staticmethod
+    def document_root(value):
+        """Count the eight JSON levels from the same root as a file-based scenario.
+
+        The RPC envelope and every other field retain the ordinary limit.
+        Byte limits, JSON checks and all tool validation apply to the whole call.
+        """
+        if type(value) is dict and value.get('method') == 'tools/call':
+            params = value.get('params')
+            if type(params) is dict and type(params.get('arguments')) is dict:
+                if params.get('name') == 'autotest_check':
+                    return params['arguments'].get('scenario')
+                if params.get('name') == 'autotest_action':
+                    return params['arguments'].get('action')
+
     def tools(self):
         result = []
         for method, (description, fields) in _METHODS.items():

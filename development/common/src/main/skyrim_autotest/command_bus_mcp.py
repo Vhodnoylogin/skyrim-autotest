@@ -110,6 +110,7 @@ def tools_list():
 
 
 class StdioBridge:
+    document_root = None
     server_info = {"name": "skyrim-autotest-command-channel", "version": "1.0.0"}
 
     def __init__(self, bus):
@@ -190,7 +191,7 @@ def serve_bridge(bridge, incoming, outgoing):
             outgoing.flush()
             return
         try:
-            request = strict_json(line)
+            request = strict_json(line, document_root=bridge.document_root)
             response = bridge.handle(request)
         except (BusError, UnicodeError):
             response = bridge._error(None, -32700, "Parse error")

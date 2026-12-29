@@ -22,16 +22,27 @@ Autotest detects Dashboard locally. Validating a scenario never reserves a turn.
 
 [center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
 
-[size=4][color=#D0B17A][b]Requirements[/b][/color][/size]
+[size=4][color=#D0B17A][b]Which files do I need?[/b][/color][/size]
+
+Choose one Autotest core for each MO2 instance. Both editions use [url=https://www.nexusmods.com/skyrimspecialedition/mods/194799]MO2 API Bridge[/url] to prepare the test profile and [url=https://www.nexusmods.com/skyrimspecialedition/mods/181326]DevBench[/url] to send commands and read game state. Install Bridge in MO2’s plugins folder and enable DevBench in your test profile.
 
 [list]
-[*]Windows x64, Steam and a dedicated test profile in portable [url=https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2]Mod Organizer 2[/url].
-[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/194799]MO2 API Bridge[/url], [url=https://github.com/alandtse/devbench/releases/tag/v1.43.0]DevBench 1.43.0[/url], [url=https://skse.silverlock.org/]SKSE[/url] with matching scripts and the Address Library for [url=https://www.nexusmods.com/skyrimspecialedition/mods/32444]SE / AE[/url] or [url=https://www.nexusmods.com/skyrimspecialedition/mods/58101]VR[/url].
-[*][url=https://www.python.org/downloads/windows/]64-bit Python 3.11 or newer[/url] and a coding agent that supports local MCP tools. Autotest and Dashboard can share one Python installation.
+[*][b]SE / AE[/b] — Use [url=https://www.nexusmods.com/skyrimspecialedition/mods/30379]SKSE64[/url] with its scripts and the [url=https://www.nexusmods.com/skyrimspecialedition/mods/32444]Address Library[/url] matching your executable. Tested on Steam 1.7.104.0 with SKSE64 2.3.1.
+[*][b]VR[/b] — Use [url=https://www.nexusmods.com/skyrimspecialedition/mods/30457]SKSEVR[/url] with its scripts and the [url=https://www.nexusmods.com/skyrimspecialedition/mods/58101]VR Address Library[/url]. Tested on 1.4.15.0 with SKSEVR 2.0.12.
 [/list]
-[b]SE / AE[/b] — Tested on Steam 1.7.104.0 with SKSE64 2.3.1. Earlier 1.5 and 1.6 builds and GOG are untested here.
+[b]Physics[/b] adds mesh, collision and simulation checks to either core. Install it only for scenarios that need them. [b]Launch Queue[/b] is optional and runs outside the game.
 
-[b]VR[/b] — Tested on 1.4.15.0 with SKSEVR 2.0.12 and SteamVR. Virtual controllers require a one-time driver build with Visual Studio C++ tools and the Windows SDK.
+[center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
+
+[size=4][color=#D0B17A][b]External tools and optional downloads[/b][/color][/size]
+
+[list]
+[*][url=https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2]Mod Organizer 2[/url] — Use a portable instance on Windows x64 and a dedicated test profile. If you already use MO2, point Autotest at that instance.
+[*][url=https://www.python.org/downloads/windows/]64-bit Python 3.11 or newer[/url] — Runs the local MCP server and Dashboard. One installation serves both editions and all profiles.
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/31720]Root Builder[/url] — Use it if MO2 supplies the loader and other game-root files through your profile. Skip it if SKSE already runs directly from the game folder.
+[*][url=https://visualstudio.microsoft.com/downloads/]Visual Studio Build Tools[/url] — Choose Desktop development with C++ and the Windows SDK if you build the virtual VR controller driver or compile your own native test plugins. Running the supplied plugins needs no compiler.
+[*][url=https://github.com/Vhodnoylogin/speechbroker]Speech Broker AudioLab[/url] — For voice-assisted tests, configure the voice worker with [url=https://github.com/ggml-org/whisper.cpp/releases/tag/b5130]whisper.cpp[/url] and a [url=https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1]GGML model[/url]. Reuse existing weights where possible. Skip these downloads for text and scripted tests.
+[/list]
 
 [center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
 
@@ -39,7 +50,7 @@ Autotest detects Dashboard locally. Validating a scenario never reserves a turn.
 
 [list=1]
 [*]Back up your saves. In MO2, register the matching loader as [b]SKSE[/b]. Enable DevBench and your mod in the test profile.
-[*]Install [b]Skyrim Autotest[/b] in MO2. Choose [b]SE / AE[/b] or [b]VR[/b] from the same archive and enable it. Replace the old core completely when upgrading.
+[*]Download [b]Skyrim Autotest - SE AE[/b] or [b]Skyrim Autotest - VR[/b] for this MO2 instance. Install and enable only that core. Replace the old combined package completely when upgrading.
 [*]For physics tests, install [b]Skyrim Autotest Physics[/b] separately in MO2. Choose the Geometry, Havok, CBPC or FSMP observers you need. Disable earlier copies. CBPC and FSMP require compatible engines.
 [*]For shared testing, extract [b]Skyrim Launch Queue (Dashboard)[/b] outside MO2 and the game. Follow [b]INSTALL.md[/b] and run [b]install.py[/b] once as the MO2 user.
 [*]Right-click [b]Skyrim Autotest[/b] in MO2 and choose [b]Open in Explorer[/b]. Copy the MCP configuration from [b]SKSE\SkyrimAutotest\START-HERE.md[/b] into your agent client. Set the Python and run.py paths, profile name and a work folder outside MO2 and the game. For VR, complete the driver setup. Close MO2.

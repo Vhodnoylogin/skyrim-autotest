@@ -130,7 +130,10 @@ installation must remain within the owner's requested scope.
 6. Run once using `run --profile ... --scenario ...`. Poll only read-only tools
    with finite deadlines. Never blindly repeat spawn/load/console/Papyrus/input
    mutations, silently weaken assertions or automatically rerun failed tests.
-   The executor may repeat a polling world_observer snapshot only when its
+   Use the built-in `platform` operation `world.read` and observation
+   `world.snapshot` for references and nodes. See `platform.worldSnapshot`
+   in the guide. Autotest selects and verifies its own reader.
+   The executor may repeat a raw polling snapshot only when its
    structured outcome is abandoned_before_start; all attempts keep the same
    deadline and log. Started reads, unknown failures and mutations remain terminal.
    The built-in cell-readiness wait separately permits scene-only HTTP

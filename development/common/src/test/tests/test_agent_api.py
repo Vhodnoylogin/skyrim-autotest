@@ -37,6 +37,30 @@ class AgentTests(unittest.TestCase):
     def prepare(self):
         return self.host.check(self.scenario)['checkId']
 
+    def test_world_step_has_its_own_json_depth_budget_inside_mcp(self):
+        step = dict(name='Player', tool='platform', args=dict(operation='world.read',
+                    request=dict(observation='world.snapshot', refs=['0x14'])))
+        self.scenario['steps'] = [step]
+        request = dict(jsonrpc='2.0', id=1, method='tools/call',
+                       params=dict(name='autotest_check', arguments=dict(scenario=self.scenario)))
+        original = json.dumps(request)
+        self.bridge.initialized = True
+        def response(line):
+            output = io.StringIO()
+            serve_bridge(self.bridge, io.StringIO(line + '\n'), output)
+            return json.loads(output.getvalue())
+        self.assertNotIn('error', response(original))
+        self.assertTrue(self.host.job)
+        self.assertEqual(self.read.call_count, 2)
+        bad = [[[[[[[[[1]]]]]]]]]
+        for line in (original.replace('"refs":', '"refs": [], "refs":'),
+                     original.replace('"0x14"', 'NaN'),
+                     original.replace('"0x14"', json.dumps(bad)),
+                     json.dumps(dict(request, extra=bad)),
+                     original.replace('autotest_check', 'autotest_status')):
+            self.assertEqual(response(line)['error']['code'], -32700)
+        self.assertEqual(self.read.call_count, 2)
+
     def terminal(self, *, changed=False, queued=False, closed=True, errors=None):
         run = self.base/'runs/20261229-115733-02cafe'
         run.mkdir(parents=True)

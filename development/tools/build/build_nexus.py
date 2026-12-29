@@ -1,4 +1,4 @@
-"""Create independent Nexus downloads for Autotest, physics observers and Launch Queue."""
+"""Create separate SE/AE and VR cores, the Physics installer and Launch Queue."""
 import argparse
 import hashlib
 import io
@@ -18,7 +18,7 @@ from skyrim_autotest.storage import sha
 
 PREFIX = 'SKSE/SkyrimAutotest/'
 # This download has its own version. Core patches must not change observer bytes.
-PHYSICS_VERSION = '0.6.1'
+PHYSICS_VERSION = '0.6.3'
 GUIDES = {'docs/nexus.md': 'START-HERE.md', 'docs/geometry-plugin.md': 'geometry-plugin.md',
           'docs/physics-plugins.md': 'physics-plugins.md', 'docs/player-dialogue.md': 'player-dialogue.md'}
 RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, *GUIDES}
@@ -57,7 +57,49 @@ def _se_wait_files(directory):
     return files
 
 
-def core_files(directory, edition, *, se_wait_dir=None):
+def _world_files(directory, edition):
+    from skyrim_autotest.world_state import BUILDS, DLL
+    path = directory / edition / DLL
+    if not path.is_file() or not 0 < path.stat().st_size <= 4 * 1024 * 1024:
+        raise ValueError('Missing or oversized world reader for ' + edition)
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != BUILDS[edition][0]:
+        raise ValueError('Unexpected world reader for ' + edition)
+    source = HERE.parents[1] / 'plugins/world-observer'
+    return {'skyrim_autotest/' + DLL: data,
+            'licenses/world/LICENSE': (source / 'LICENSE').read_bytes(),
+            'licenses/world/common.txt': (source / 'notices/common.txt').read_bytes(),
+            'licenses/world/' + edition + '.txt': (source / 'notices' / (edition + '.txt')).read_bytes()}
+
+
+def _edition_spec(raw, edition):
+    """Keep acquisition instructions scoped to the installed runtime."""
+    spec = json.loads(raw)
+    if spec['launchQueue'] != _queue_pin():
+        raise ValueError('Portable Launch Queue dependency differs from this build')
+    entries = {item['id']: item for item in spec['required'] if edition in item.get('editions', EDITIONS)}
+    runtime_version = entries.pop('skyrim-' + edition)['observedVersion']
+    entries.pop('steamvr', None)
+    optional = [entries.pop('root-builder')]
+    compiler = entries.pop('msvc')
+    if edition == 'vr':
+        optional.append(dict(compiler, requiredFor='Building the virtual controller driver'))
+    for item in entries.values():
+        if item['id'] == 'devbench':
+            item['source'] = 'https://www.nexusmods.com/skyrimspecialedition/mods/181326?file_id=865024&tab=files'
+        for key in list(item):
+            if key.startswith('historical'):
+                del item[key]
+    optional.extend(item for item in spec['optional'] if item['id'] in ('speech-broker-v1', 'assisted-voice-asr'))
+    data = {key: spec[key] for key in ('schemaVersion', 'storagePolicy', 'launchQueue',
+                                       'driver' if edition == 'vr' else 'seGameWait')}
+    data.update(edition=edition, observedGameVersion=runtime_version, required=list(entries.values()), optional=optional)
+    return (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+
+
+def core_files(directory, edition, *, world_dir, se_wait_dir=None):
+    if edition not in EDITIONS:
+        raise ValueError('Unexpected game edition')
     prefix = PREFIX
     files = {path.relative_to(directory).as_posix(): path for path in directory.rglob('*') if path.is_file()}
     payload = _payload(files, edition)
@@ -65,8 +107,8 @@ def core_files(directory, edition, *, se_wait_dir=None):
         payload[target] = payload.pop(source).replace(b'(nexus.md)', b'(START-HERE.md)')
     if 'skyrim_autotest/dashboard.py' in payload or 'skyrim_autotest/launch_board.py' in payload:
         raise ValueError('The Dashboard is a separate download')
-    if json.loads(payload['dependencies.json'])['launchQueue'] != _queue_pin():
-        raise ValueError('Portable Launch Queue dependency differs from this build')
+    payload['dependencies.json'] = _edition_spec(payload['dependencies.json'], edition)
+    payload.update(_world_files(world_dir, edition))
     if edition == 'se':
         payload.update(_se_wait_files(se_wait_dir))
         payload['se-wait.md'] = files['docs/se-wait.md'].read_bytes()
@@ -122,7 +164,7 @@ def _write(output, name, files):
     return sha(archive)
 
 
-def build(distribution, manifest_sha256, output, *, se_wait_dir, observers):
+def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, world_dir):
     output = components._fresh(output)
     queue_name, queue, queue_digest = _queue_archive(_queue_payload(), _queue_pin())
     with tempfile.TemporaryDirectory(prefix='sa-', dir=output.parent) as temporary:
@@ -130,15 +172,16 @@ def build(distribution, manifest_sha256, output, *, se_wait_dir, observers):
         manifest = components.build(distribution, manifest_sha256, parts)
         pin = sha(parts / components.MANIFEST)
         staged.mkdir()
-        cores = {}
+        hashes = {}
         for edition in EDITIONS:
             directory = Path(temporary) / edition
             components.install(parts, pin, directory, [edition])
-            cores[edition] = core_files(directory, edition, se_wait_dir=se_wait_dir)
-        hashes = {}
-        for name, payload in ((f'Skyrim-Autotest-{VERSION}.zip', fomod.core(cores, VERSION)),
-                              (f'Skyrim-Autotest-Physics-{PHYSICS_VERSION}.zip', fomod.physics(observers, PHYSICS_VERSION))):
+            payload = core_files(directory, edition, se_wait_dir=se_wait_dir, world_dir=world_dir)
+            suffix = 'SE-AE' if edition == 'se' else 'VR'
+            name = f'Skyrim-Autotest-{suffix}-{VERSION}.zip'
             hashes[name] = _write(staged, name, payload)
+        physics = f'Skyrim-Autotest-Physics-{PHYSICS_VERSION}.zip'
+        hashes[physics] = _write(staged, physics, fomod.physics(observers, PHYSICS_VERSION))
         (staged / queue_name).write_bytes(queue)
         if sha(staged / queue_name) != queue_digest:
             raise ValueError('Standalone Launch Queue failed readback')
@@ -156,7 +199,8 @@ if __name__ == '__main__':
     parser.add_argument('--manifest-sha256', required=True)
     parser.add_argument('--se-wait-dir', type=Path, required=True, help='Verified build_se_wait.py output')
     parser.add_argument('--observers', type=Path, required=True, help='Directory with the eight verified observer builds')
+    parser.add_argument('--world-dir', type=Path, required=True, help='Pinned native inputs in se/ and vr/')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     print(json.dumps(build(args.distribution, args.manifest_sha256, args.output,
-                           se_wait_dir=args.se_wait_dir, observers=args.observers), indent=2))
+                           se_wait_dir=args.se_wait_dir, observers=args.observers, world_dir=args.world_dir), indent=2))

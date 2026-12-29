@@ -8,21 +8,21 @@ from zipfile import ZipFile
 
 
 EDITIONS = {'se': 'Special Edition / Anniversary Edition', 'vr': 'Skyrim VR'}
-# Published, game-tested 0.6.0 observers. Both editions must be verified before
+# SDK builds with API core discovery. Both editions must be verified before
 # sharing any payload. In particular, never merge or rewrite their CBPC pins.
 OBSERVERS = {
-    'Geometry': ('1.1.1', 'Meshes, skin weights, bones and vertex samples.',
-                 '32a9aacae8d6d72c0afa83b686d5712e616df7abc9fd2c2fb17d8f684bf58272',
-                 'b9a25ef9087f880e03ad27cabcb1601d24b3fcc36988c395d9f5a6c6bec7bf66'),
-    'Havok': ('1.2.0', 'Collision bodies and contact observations.',
-              'd2c2786c491983fe57001ce9370b6cb7eccbc7fb5a462097aa300cd792cbf718',
-              '0759a3d908a68cf4c2f78bd7ee4fe02fcf8c8cfc89871acc9e399ca74c47d435'),
-    'CBPC': ('1.1.0', 'Requires the matching CBPC build with collision event reporting.',
-             '660ed6f282a51359cebff5b2584884ec572a6bf9a3c76257204d30a8fab72d07',
-             '91bff00654db8dfb1695d1b9e8e078446e953e9523bb982200da8fbb90b84b5d'),
-    'FSMP': ('1.1.0', 'Bodies, constraints and simulation steps. Requires compatible Faster HDT-SMP.',
-             '0c1c4334ead9c3559f0c354463292fb0850f835f9b92d82b4c33b62af681c127',
-             'b74cde6207ad5b8806e5efd0a9205fe0dfc80a2e1ef15fe115564b4baee7d9e1'),
+    'Geometry': ('1.1.2', 'Meshes, skin weights, bones and vertex samples.',
+                 'c3cc2be064758ee18f0bdc9222e2a0af53ca03a01f78af4c14b1af07b78b4218',
+                 'd0bbb232d8484a9b6315c42bb80e9aee2f757129f588d7bbe5127bf7604a98db'),
+    'Havok': ('1.2.1', 'Collision bodies and contact observations.',
+              '10795da2c56abe04c9cfe176b07010fdadd9a0c0fd8c7cd31a0e8661ffebf17c',
+              'c41ac8daed6f525f852722df4ea64cabd8fd20d98cf44ac9c2e6dbeae7fd6761'),
+    'CBPC': ('1.1.1', 'Requires the matching CBPC build with collision event reporting.',
+             'e3bebe08c6ba9d11b246fcf431d1561f38907048ae7a6cdd5044052e3813ff71',
+             '548bb1279441704843b3dd37cc3bdb0b22c73c54321dfa7e1732a3b4ec82b943'),
+    'FSMP': ('1.1.1', 'Bodies, constraints and simulation steps. Requires compatible Faster HDT-SMP.',
+             'f0f8bad39dbea5c04d89b4076806f3d2c702686c4a655987296044e0950acf03',
+             '4e38680d189bee4744b4a1aae11b664602db9f761b673cafde2527f2e1cd01ba'),
 }
 
 
@@ -88,22 +88,6 @@ def _split(payload, packages, label):
                     if payload.setdefault(key, entries[name]) != entries[name]:
                         raise ValueError('Conflicting payload: ' + key)
     return folders
-
-
-def core(packages, version):
-    title = 'Skyrim Autotest'
-    data = {}
-    folders = _split(data, packages, '')
-    mod = _module(title)
-    _folder(ET.SubElement(mod, 'requiredInstallFiles'), '00 Common')
-    group = _group(ET.SubElement(mod, 'installSteps', order='Explicit'),
-                   'Game edition', 'Choose the game for this MO2 instance', 'SelectExactlyOne')
-    for edition, label in EDITIONS.items():
-        details = ('Steam Skyrim SE / AE 1.7.104.0 with SKSE64.' if edition == 'se'
-                   else 'Steam Skyrim VR 1.4.15.0 with SKSEVR and SteamVR.')
-        _option(group, label, details, [f for f in folders[edition] if f != '00 Common'])
-    data.update(_metadata(title, version, mod))
-    return data
 
 
 def original(directory, plugin, edition):

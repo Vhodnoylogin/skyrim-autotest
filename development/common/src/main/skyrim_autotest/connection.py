@@ -29,7 +29,12 @@ def describe(edition, folder, mo2=None, profile=None):
             raise ValueError('MO2 must specify an absolute game path')
         version = installation.game_version(game)
         spec = read_json(folder/'dependencies.json')
-        expected = next(i['observedVersion'] for i in spec['required'] if i['id'] == 'skyrim-'+edition)
+        if 'observedGameVersion' in spec:
+            if spec.get('edition') != edition:
+                raise ValueError('Installed dependencies do not match the selected edition')
+            expected = spec['observedGameVersion']
+        else:
+            expected = next(i['observedVersion'] for i in spec['required'] if i['id'] == 'skyrim-'+edition)
         report.update(gameExecutable=str(game), gameVersion=version, testedVersion=expected,
                       versionMatches=bool(version and version == expected), runtime=value['runtime'],
                       **installation.profiles(value, selected, folder))

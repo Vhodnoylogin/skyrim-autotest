@@ -149,9 +149,11 @@ def _text(value, name="text", limit=32768):
     return value
 
 
-def _validate_json(value, *, depth_limit=8):
+def _validate_json(value, *, depth_limit=8, nested_document=None):
     """Check JSON types; external artifact values need not fit an inline event."""
     def check(item, depth=0):
+        if item is nested_document and type(item) is dict:
+            depth = 0
         if depth_limit is not None and depth > depth_limit:
             raise BusError("JSON nesting exceeds eight levels")
         if item is None or isinstance(item, (str, bool, int)):
@@ -173,8 +175,8 @@ def _validate_json(value, *, depth_limit=8):
         raise BusError("Invalid JSON value") from exc
 
 
-def _json(value, limit=16384):
-    _validate_json(value)
+def _json(value, limit=16384, *, nested_document=None):
+    _validate_json(value, nested_document=nested_document)
     try:
         result = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         if len(result.encode("utf-8")) > limit:
@@ -227,12 +229,12 @@ def _action_reply_receipt(row, result=None):
     return None
 
 
-def strict_json(data):
+def strict_json(data, *, document_root=None):
     from .storage import json_checks
     try:
         value = json.loads(data, **json_checks("Duplicate JSON keys are forbidden",
                                               "Nonfinite JSON values are forbidden", BusError))
-        _json(value, limit=131072)
+        _json(value, limit=131072, nested_document=document_root(value) if document_root else None)
         return value
     except (ValueError, UnicodeError, RecursionError) as exc:
         if isinstance(exc, BusError):

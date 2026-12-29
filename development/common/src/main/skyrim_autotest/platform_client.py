@@ -127,6 +127,9 @@ class PlatformClient:
             self.s.save()
             raise
         transition['cursor'] = events.cursor
+        if 'world_observer' in state.get('configuration', {}).get('inspect_dependencies', {}):
+            from .inspect_extension import retain_observer_lifecycle
+            retain_observer_lifecycle(state, state['game'], state['ownedWorldGeneration'], batch)
         self.s.save()
         self.s.log('platform-current-world-validated',game=state['game'],generation=state['ownedWorldGeneration'],
                    port=state['port'],cursor=events.cursor,basis=key+' and contiguous native lifecycle; old probe remains invalid')

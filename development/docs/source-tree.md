@@ -43,7 +43,7 @@ the portable source distribution. Keep dependencies and generated files outside 
 
 Build the portable distribution from the checkout with the external interpreter.
 Use its trusted manifest digest, the pinned [SE wait component](se-wait.md)
-including CommonLib notices, and the eight original SE and VR observer ZIPs
+including CommonLib notices, the two pinned native readers in `se/` and `vr/` under the world input directory, and the eight SE and VR Physics ZIPs
 listed by name and digest in `development/tools/build/nexus_fomod.py`.
 The developer wheel and portable remain separate artifacts.
 
@@ -52,15 +52,14 @@ $dist = 'D:\TestBench\dist'
 python -I -B -X utf8 development/tools/build_distribution.py --output $dist
 if ($LASTEXITCODE) { throw 'Distribution build failed' }
 $pin = (Get-FileHash "$dist\manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
-python -I -B -X utf8 development/tools/build/build_nexus.py --distribution $dist --manifest-sha256 $pin --se-wait-dir D:\TestBench\se-wait --observers D:\TestBench\observers --output D:\TestBench\nexus
+python -I -B -X utf8 development/tools/build/build_nexus.py --distribution $dist --manifest-sha256 $pin --se-wait-dir D:\TestBench\se-wait --world-dir D:\TestBench\world --observers D:\TestBench\observers --output D:\TestBench\nexus
 ```
 
 Use a new output directory. For externally supplied distributions obtain the
 verified digest from the builder. The `archives` receipt and `SHA256SUMS.txt`
-identify three files. Both MO2 installers share identical files between editions.
+identify four files. Install only the core that matches the target game.
 
-* **Skyrim Autotest** installs `SKSE/SkyrimAutotest` and one edition. Only SE
-  receives the wait helper. Both choices ship the API and Polygon text support.
+* **Skyrim Autotest - SE AE** and **Skyrim Autotest - VR** each install `SKSE/SkyrimAutotest`. Both include the API, text support and a private reader for their edition. Only SE includes the wait helper.
 * **Skyrim Autotest Physics** selects one edition and one or more observers.
   Check all 15 subsets per edition against the original files, especially the
   edition-specific CBPC engine pins.

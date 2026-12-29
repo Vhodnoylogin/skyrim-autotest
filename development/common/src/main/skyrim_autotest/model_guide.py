@@ -48,6 +48,11 @@ def catalogue(edition, components, commands):
 
     write_operations = sorted(name for name in ACTIONS if edition == 'vr' or name != 'controller.perform')
     platform = {'readOperations': sorted(READS), 'writeOperations': write_operations}
+    platform['worldSnapshot'] = {
+        'name': 'Check the player model', 'tool': 'platform',
+        'args': {'operation': 'world.read', 'request': {'observation': 'world.snapshot', 'refs': ['0x14']}},
+        'assert': [{'path': 'refs.0.loaded3D', 'equals': True}],
+    }
     if edition == 'vr':
         from .legacy_adapters import features
         platform['controllerActions'] = sorted(set(ACTIONS['controller.perform']).union(*features('CONTROLLER_ACTIONS')))

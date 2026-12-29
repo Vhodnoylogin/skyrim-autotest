@@ -132,6 +132,10 @@ def validate(args, *, edition=None):
     if 'observation' in req and ('action' in req or operation != 'world.read'):
         raise ValueError('An observation requires an unambiguous world.read request')
     check_target(args, edition)
+    from . import world_state
+    if req.get('observation') == world_state.SNAPSHOT:
+        world_state.snapshot_args(req, edition or 'vr')
+        return
     from . import game_wait
     if game_wait.validate(operation, req):
         return
@@ -421,6 +425,9 @@ def execute(session, args, deadline):
         raise ValueError('Common gameplay bootstrap must precede semantic actions')
     backend = Backend(session, deadline)
     op, req = args['operation'], args.get('request', {})
+    from . import world_state
+    if req.get('observation') == world_state.SNAPSHOT:
+        return world_state.snapshot(session, req, deadline)
     from . import game_wait
     if game_wait.validate(op, req):
         return game_wait.observe(backend) if op == 'world.read' else game_wait.perform(backend, req)
