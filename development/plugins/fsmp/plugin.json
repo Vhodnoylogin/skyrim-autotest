@@ -1,5 +1,5 @@
 {
-  "id": "autotest.fsmp", "version": "1.1.0", "requiresCore": true, "editions": ["se", "vr"],
+  "id": "autotest.fsmp", "version": "1.1.1", "requiresCore": true, "editions": ["se", "vr"],
   "name": "AutotestFSMP", "provider": "autotest_fsmp", "author": "Skyrim Autotest",
   "requires": ["hdtsmp64.dll"],
   "resultTypes": {"fsmp.status": "string", "fsmp.ready": "boolean", "fsmp.bodyCount": "integer", "fsmp.step": "integer", "fsmp.truncated": "boolean", "fsmp.contactStatus": "string"}
