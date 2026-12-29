@@ -41,7 +41,7 @@ On virtual VR a trusted, explicitly pinned vr_startup_stacks configuration
 can collect non-suspending call sites. Leave it off for ordinary runs.
 Keep the SKSE script files enabled. For stock object-array signatures use
 Autotest and the winning PEX via DevBench files.read. Never retry a failed
-read through direct VM enumeration on DevBench 1.43.0.
+read through direct VM enumeration.
 Clean up after every attempt, even a failure. Use the owner's work drive.
 Read “Clean up after every attempt” in START-HERE.md. Let the runner protect
 only files that may change. Verify that rollback copies are gone before removing
@@ -97,8 +97,10 @@ when creating a new configuration (`init --edition se|vr`), keep
 independent configurations and never install VR runtime resources for SE. Use
 review-plan to critique relevant behavior and weighted planned coverage; technical
 startup assertions and unavailable checks do not count as exercised mod behavior.
-Prefer DevBench 1.43.0. New sessions require 1.39.0 or later, the exact target DLL and the
-capabilities declared by the scenario. MO2 API Bridge must advertise guarded
+New sessions require DevBench 1.44.0 or later for Skyrim, the exact target DLL and
+the capabilities declared by the scenario. Read agentSetup.devbench in the guide.
+A queued load is only an acknowledgement. Require postLoadGame with data.loaded
+equal to boolean true and the expected playable world. MO2 API Bridge must advertise guarded
 launch targets and retained operation evidence. New target/provider combinations
 need their own native qualification.
 

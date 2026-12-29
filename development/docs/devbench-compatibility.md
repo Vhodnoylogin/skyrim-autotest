@@ -1,5 +1,15 @@
 # DevBench type metadata compatibility
 
+## Current host
+
+The [1.44.0 Skyrim listener](https://github.com/alandtse/devbench/blob/v1.44.0/src/platform/skyrim/GameEvents.cpp)
+publishes the SKSE load result in the lifecycle event's `loaded` field.
+[The change from 1.43.0](https://github.com/alandtse/devbench/compare/v1.43.0...v1.44.0)
+does not change the Skyrim Papyrus metadata implementation. The executor
+therefore keeps its PEX declaration path for affected classes. A missing
+`files.read` capability stops that request. The crash below was recorded on
+1.43.0 and has not been reproduced here on 1.44.0.
+
 ## Skyrim SE with official 1.43.0
 
 A New Game test on 2026-12-25 failed twice at the same request, after
@@ -24,7 +34,7 @@ The VM walk traverses this declaration even for a caller that only needs
 The earlier incident is consistent with this stack. Its exact fault location
 cannot be established retrospectively.
 
-Autotest 0.4.0 uses the [PEX declaration path](configuration.md#devbench-143-inputs)
+Autotest 0.4.0 uses the [PEX declaration path](configuration.md#devbench-inputs)
 for the affected stock scripts. The SE ObjectReference file produced the
 same 196 method signatures as a successful prior VM description when comparing
 name, scope, native flag, parameter types and return type case-insensitively.

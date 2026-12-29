@@ -1,7 +1,7 @@
 # SE and VR toolchain review (2026-10-25)
 
-Current Autotest sessions require DevBench 1.39.0 or later. Use the
-[current provider recipe](devbench-139.md) for SE or VR and the
+Current Autotest sessions require DevBench 1.44.0 or later. Use the
+[current provider contract](configuration.md#devbench-inputs) for SE or VR and the
 [executor qualification procedure](executor-qualification.md) for the exact
 new configuration. The review below records the historical 0.3.7 setup.
 

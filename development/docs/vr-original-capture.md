@@ -2,7 +2,7 @@
 
 Autotest's optional SKSE add-on `AutotestVROriginalCapture.dll` registers
 `autotest-vr-png` with DevBench. The add-on targets Skyrim VR 1.4.15 and
-SKSEVR 2.0.12. Use it with a DevBench 1.39.0+ host whose `capture` tool
+SKSEVR 2.0.12. Use it with a DevBench 1.44.0+ host whose `capture` tool
 advertises `requireProviderEvent` and whose `capture` extension registry
 returns the add-on descriptor. Basic game and controller scenarios continue
 to use the ordinary VR executor and its configured input provider.

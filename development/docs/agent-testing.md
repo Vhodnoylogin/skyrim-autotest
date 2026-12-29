@@ -43,7 +43,7 @@ unsupported, skipped and unexecuted checks explicitly. Count only successful che
 Pin the actual subject, dependencies and fixture. Select SE/VR from the actual files.
 Keep semantic checks independent of tool versions. Record platform versions,
 hashes and capability qualification in the attempt plan.
-New sessions require DevBench 1.39.0 or later. Pin the exact SE or VR provider.
+New sessions require DevBench 1.44.0 or later. Pin the exact SE or VR provider.
 Check that the configured MO2 API Bridge advertises guarded launch and retained
 operation evidence before marking it ready.
 Use official acquisition recipes. Never put downloaded tools, models, saves,
