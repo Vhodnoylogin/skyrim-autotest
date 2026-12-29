@@ -1,12 +1,12 @@
-# Skyrim Launch Queue 0.5.2 | Windows x64 agent guide
+# Skyrim Launch Queue 0.5.3 | Windows x64 agent guide
 
 Use one queue per Windows account for all agents, profiles, MO2 instances, Skyrim SE and VR. Run in the same Windows account as MO2 with access to the host process list. Never pass --db or create a private installation. No viewer, service, administrator rights or separate Python installation is required. Direct launches bypass the queue. A grant coordinates access only. It does not authorize a test.
 
 ## 1. Discover or install once
 
-Both Skyrim Autotest editions include the same installer. From the physical mod folder use `.\SKSE\SkyrimAutotest\queue\Install.cmd --quiet`. It installs a standalone copy, reuses a verified 0.5.1 installation and refuses modified folders. Disabling or removing a mod has no effect on the queue. Never register a second instance with MO2.
+Both Skyrim Autotest editions include the same installer. From the physical mod folder use `.\SKSE\SkyrimAutotest\queue\Install.cmd --quiet`. It installs a standalone copy, reuses a verified 0.5.1, 0.5.2 or 0.5.3 installation and refuses modified folders. Disabling or removing a mod has no effect on the queue. Never register a second instance with MO2.
 
-For a standalone download, run this PowerShell block. If the launcher is missing, first verify the standalone Skyrim-Launch-Queue-0.5.2.zip against the trusted SHA256SUMS.txt, extract the entire archive into a temporary folder and run the block from the directory containing Install.cmd, install.py, manifest.json and app. Keep the installation outside MO2, Data and game folders.
+For a standalone download, run this PowerShell block. If the launcher is missing, first verify the standalone Skyrim-Launch-Queue-0.5.3.zip against the trusted SHA256SUMS.txt, extract the entire archive into a temporary folder and run the block from the directory containing Install.cmd, install.py, manifest.json and app. Keep the installation outside MO2, Data and game folders.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -16,7 +16,7 @@ if (-not (Test-Path -LiteralPath $q -PathType Leaf)) {
     if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
 }
 $version = & $q --version
-if ($LASTEXITCODE -ne 0 -or $version -notin @('0.5.1','0.5.2')) { throw 'Check installed version before proceeding' }
+if ($LASTEXITCODE -ne 0 -or $version -notin @('0.5.1','0.5.2','0.5.3')) { throw 'Check installed version before proceeding' }
 $board = & $q list --json | ConvertFrom-Json
 $expected = Join-Path $env:USERPROFILE '.skyrim-autotest\launch-board.sqlite3'
 if ($LASTEXITCODE -ne 0 -or $board.database -ne $expected) { throw 'Check host account and queue path' }

@@ -77,6 +77,13 @@ def package(directory, edition, entries, output, *, se_wait_dir=None):
     for source, target in GUIDES.items():
         payload[target] = payload.pop(source).replace(b'(nexus.md)', b'(START-HERE.md)')
     payload.update(entries)
+    if 'queue/manifest.json' in entries:
+        if json.loads(payload['dependencies.json'])['launchQueue'] != _queue_pin():
+            raise ValueError('Portable Launch Queue dependency differs from this build')
+        for name, pin in json.loads(entries['queue/manifest.json']).items():
+            data = payload.get('queue/app/' + name, payload.get(name))
+            if data is None or hashlib.sha256(data).hexdigest() != pin:
+                raise ValueError('Bundled Launch Queue member differs: ' + name)
     if edition == 'se':
         payload.update(_se_wait_files(se_wait_dir))
         payload['se-wait.md'] = files['docs/se-wait.md'].read_bytes()
@@ -114,23 +121,39 @@ def _queue_payload(entries):
     return payload
 
 
-def _bundled_queue(entries):
+def _queue_pin():
+    return json.loads((HERE / 'dependencies.json').read_bytes())['launchQueue']
+
+
+def _queue_archive(files, pin):
+    from skyrim_autotest.dashboard import QUEUE_VERSION
+    name = f'Skyrim-Launch-Queue-{QUEUE_VERSION}.zip'
+    stream = io.BytesIO()
+    write_archive(stream, files)
+    raw = stream.getvalue()
+    digest = hashlib.sha256(raw).hexdigest()
+    if name != pin['archive'] or digest != pin['sha256']:
+        raise ValueError(f'Launch Queue pin mismatch for {name} (actual SHA-256 {digest})')
+    return name, raw, digest
+
+
+def _bundled_queue(files):
     """Reuse the core interpreter and identical files when installing the external queue."""
     from dashboard.src.main.install import SHARED
-    files = _queue_payload(entries)
+    files = files.copy()
     installer = files['Install.cmd'].replace(b'app\\python', b'..\\python').replace(b' %*', b' --bundled %*')
     files['Install.cmd'] = installer
     return {'queue/' + key: raw for key, raw in files.items()
             if key != 'INSTALL.md' and not key.startswith('app/python/') and key.removeprefix('app/') not in SHARED}
 
 
-def build_dashboard(entries, output):
-    from skyrim_autotest.dashboard import QUEUE_VERSION
-    payload = _queue_payload(entries)
+def build_dashboard(checked, output):
+    name, raw, digest = checked
     output.mkdir()
-    archive = output / f'Skyrim-Launch-Queue-{QUEUE_VERSION}.zip'
-    write_archive(archive, payload)
-    digest = sha(archive)
+    archive = output / name
+    archive.write_bytes(raw)
+    if sha(archive) != digest:
+        raise ValueError('Standalone Launch Queue failed readback')
     (output / 'SHA256SUMS.txt').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
     return {'archives': {archive.name: digest}}
 
@@ -138,9 +161,11 @@ def build_dashboard(entries, output):
 def build(distribution, manifest_sha256, embedded, output, *, dashboard=False, se_wait_dir=None):
     entries = support(embedded)
     output = components._fresh(output)
+    queue = _queue_payload(entries)
+    checked = _queue_archive(queue, _queue_pin())
     if dashboard:
-        return build_dashboard(entries, output)
-    entries.update(_bundled_queue(entries))
+        return build_dashboard(checked, output)
+    entries.update(_bundled_queue(queue))
     with tempfile.TemporaryDirectory(prefix='sa-', dir=output.parent) as temporary:
         parts, staged = Path(temporary) / 'parts', Path(temporary) / 'release'
         manifest = components.build(distribution, manifest_sha256, parts)
