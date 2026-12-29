@@ -76,8 +76,12 @@
     },
     {
       "id": "mo2-api-bridge",
-      "testedInstalledVersion": "2.3.8",
-      "observedBuildSha256": "750268060c9531ba5328749589d46379d9abc00583d9e069b4b35ce72273e170",
+      "testedInstalledVersion": "2.6.5",
+      "observedBuildSha256": "e53e18f828a5518cda8d6c3e0194af2eb6763dd09459d1892dd595732bc1d0ed",
+      "ownedCloseCapabilities": {
+        "guardedMO2Close": true,
+        "downloadActivity": "mo2-download-state/1"
+      },
       "source": "https://www.nexusmods.com/skyrimspecialedition/mods/194799",
       "historical237": {
         "testedInstalledVersion": "2.3.7",
@@ -85,7 +89,7 @@
         "sourceCommit": "10e52bcd50c1b112465ed66f8058319c53ac59fc",
         "testPackageSha256": "f514bb6cdf08f4f9723fc67d65ecda7da61c1f10f68fed7ab0681b0e56278a8c"
       },
-      "note": "SE and VR service smoke verified. Use separate per-target ports and tokens. New sessions check guarded targets and retained launch evidence; staged VFS checks require the Bridge batch verification capability."
+      "note": "Check GET /session for download-aware close support. Earlier 2.6.5 builds may lack it. Use separate ports and tokens for each instance. Keep guarded targets, retained launch evidence and VFS batch verification enabled."
     },
     {
       "id": "steamvr",

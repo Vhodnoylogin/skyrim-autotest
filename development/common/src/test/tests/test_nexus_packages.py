@@ -46,6 +46,7 @@ class Packages(unittest.TestCase):
         return result
 
     def test_core_prerequisites_follow_the_selected_runtime(self):
+        from skyrim_autotest.dashboard import QUEUE_VERSION
         from tools.build import build_nexus as nexus
         original = (nexus.HERE / 'dependencies.json').read_bytes()
         common = {'python', 'mo2', 'mo2-api-bridge', 'devbench'}
@@ -55,6 +56,10 @@ class Packages(unittest.TestCase):
                 required = {row['id']: row['source'] for row in data['required']}
                 self.assertEqual(set(required), common | extra)
                 self.assertTrue(required['mo2-api-bridge'].endswith('/mods/194799'))
+                bridge = next(row for row in data['required'] if row['id'] == 'mo2-api-bridge')
+                self.assertEqual(bridge['ownedCloseCapabilities'], {
+                    'guardedMO2Close': True, 'downloadActivity': 'mo2-download-state/1'})
+                self.assertEqual(data['launchQueue']['archive'], f'Skyrim-Launch-Queue-{QUEUE_VERSION}.zip')
                 self.assertEqual('driver' in data, edition == 'vr')
                 self.assertEqual('seGameWait' in data, edition == 'se')
                 self.assertNotIn('store.steampowered.com', json.dumps(data))

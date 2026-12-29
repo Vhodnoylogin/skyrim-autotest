@@ -20,6 +20,8 @@ Give your coding agent a bug report and the result you expect. It can use your e
 
 Autotest detects Dashboard locally. Validating a scenario never reserves a turn. With Dashboard installed, Autotest requests one ticket when you start a run and holds it through cleanup. Without Dashboard, Autotest launches directly after its usual checks.
 
+Use MO2 API Bridge with download tracking and guarded shutdown. Autotest waits for active downloads before closing its test instance. A new download can postpone a pending close. Launch Queue reports the transfer state and waits for MO2 to exit before the next test starts.
+
 [center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
 
 [size=4][color=#D0B17A][b]Which files do I need?[/b][/color][/size]
@@ -51,7 +53,7 @@ Choose one Autotest core for each MO2 instance. Both editions use [url=https://w
 [*]Back up your saves. In MO2, register the matching loader as [b]SKSE[/b]. Enable DevBench and your mod in the test profile.
 [*]Download [b]Skyrim Autotest - SE AE[/b] or [b]Skyrim Autotest - VR[/b] for this MO2 instance. Install and enable only that core. Replace the old combined package completely when upgrading.
 [*]For physics tests, install [b]Skyrim Autotest Physics[/b] separately in MO2. Choose the Geometry, Havok, CBPC or FSMP observers you need. Disable earlier copies. CBPC and FSMP require compatible engines.
-[*]For shared testing, extract [b]Skyrim Launch Queue (Dashboard)[/b] outside MO2 and the game. Follow [b]INSTALL.md[/b] and run [b]install.py[/b] once as the MO2 user.
+[*]For shared testing, extract [b]Skyrim Launch Queue (Dashboard)[/b] outside MO2 and the game. Follow [b]INSTALL.md[/b] as the MO2 user. On existing stands, update Bridge first, then each Autotest core, then the shared queue.
 [*]Right-click the installed core in MO2 and choose [b]Open in Explorer[/b]. In [b]SKSE\SkyrimAutotest\START-HERE.md[/b], copy the local MCP configuration for your agent. Set the Python and run.py paths, test profile and a private work folder outside MO2, the game and Git. Close MO2.
 [*]The [b]VR core[/b] includes the virtual headset and controller driver. Use the default virtual input mode with a calibrated test profile. Ask your agent to check [b]installation.vrFileDriver[/b] in [b]autotest_guide[/b]. It should report [b]ready=true[/b] and [b]source=bundled[/b]. No compiler or separate driver download is needed.
 [/list]

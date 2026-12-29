@@ -1,5 +1,7 @@
 {
   "0.6.4": [
+    "Autotest now waits for MO2 downloads to finish before closing a test instance. A new download can postpone a pending close. Install MO2 API Bridge with download-aware shutdown first.",
+    "Added support for Skyrim Launch Queue 0.5.5. Upgrade all Autotest clients before replacing an older shared queue.",
     "The VR core now includes the x64 driver for a virtual headset and both controllers. Start with a fresh runtime without a separate driver download or Visual Studio Build Tools.",
     "Check vrFileDriver in autotest_check for the driver protocol and readiness. Replace the complete VR core in MO2 if any file is missing or damaged.",
     "Fixed the gameExit field in the MCP summary so agents can see how the game closed."
@@ -21,6 +23,10 @@
     "Made Dashboard optional. Setup checks for it locally. Starting a test requests a turn only when Dashboard is installed. Otherwise the test starts directly.",
     "Bundled Geometry, Havok, CBPC and FSMP in one optional Physics installer for SE/AE and VR. Choose only the observers your test needs.",
     "Kept the tested binaries from Geometry 1.1.1, Havok 1.2.0, CBPC 1.1.0 and FSMP 1.1.0. Disable the older individual packages before enabling Physics."
+  ],
+  "0.5.5": [
+    "Skyrim Launch Queue now shows download progress reported by MO2 API Bridge. Multiple waiting agents receive the same state changes.",
+    "Pending transfers and final file writes keep the close blocked. An idle notification lets the executor recheck the instance. The next test waits for MO2 to exit."
   ],
   "0.5.4": [
     "Packaged the launch queue and Dashboard together as a separate download for shared test machines.",

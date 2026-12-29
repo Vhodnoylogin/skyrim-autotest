@@ -59,6 +59,10 @@ Dashboard and Skyrim Launch Queue are one product. Both editions look for it in 
 
 Use the Dashboard guide for manual reservations and recovery on a shared stand. Dashboard needs no open viewer.
 
+For an upgrade, update MO2 API Bridge first, then each Autotest core, then Launch Queue. Finish outstanding runs and recovery before switching versions. Follow the maintenance steps in the Queue archive's `INSTALL.md`. The installer preserves a compatible older installation. Autotest 0.6.3 cannot use Queue 0.5.5.
+
+Autotest waits up to ten minutes for downloads in an MO2 instance it owns, including pending requests and final file writes. A new transfer can defer a close. If a transfer pauses, fails or cannot be verified, leave MO2 open, resolve the issue and recover the same session. Keep the work folder and ticket until restoration completes. An idle notification alone gives no permission to close someone else's MO2.
+
 ### Clean up after every attempt
 
 The agent that starts a test owns its cleanup, including a blocked start, timeout or crash.
@@ -112,7 +116,7 @@ Use [DevBench 1.43.0 for Skyrim](https://github.com/alandtse/devbench/releases/t
 
 Install the matching SKSE **Scripts** folder as well as the loader. Keep the compiled `.pex` files enabled in the test profile. DevBench 1.43.0 can crash while listing functions with object arrays. For affected stock classes Autotest reads `Scripts/<Class>.pex` using DevBench `files.read` through the running game's Data view. If that read fails, check the winning script in MO2 and the provider's `data` and `base64` support. Do not retry with a direct `papyrus describe ObjectReference` request.
 
-Start with a dedicated test profile and backups. The executor copies the profile and stages its DevBench configuration separately. Use different Bridge ports for SE and VR. This setup was tested with MO2 2.5.2 and Bridge 2.3.8. See `dependencies.json` for the build identities. An installed Bridge must expose the required guarded launch and VFS routes.
+Start with a dedicated test profile and backups. The executor copies the profile and stages its DevBench configuration separately. Use different Bridge ports for SE and VR. The tested setup uses MO2 2.5.2 and MO2 API Bridge 2.6.5 with guarded launch and VFS verification. For automatic shutdown, check that `GET /session` reports `capabilities.guardedMO2Close=true` and `capabilities.downloadActivity="mo2-download-state/1"`. Earlier builds of 2.6.5 may lack these features. See `dependencies.json` for the tested build.
 
 ### Virtual headset and controllers
 
