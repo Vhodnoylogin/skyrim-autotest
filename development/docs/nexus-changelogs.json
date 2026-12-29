@@ -1,7 +1,8 @@
 {
   "0.6.4": [
     "The VR core now includes the x64 driver for a virtual headset and both controllers. Start with a fresh runtime without a separate driver download or Visual Studio Build Tools.",
-    "Check vrFileDriver in autotest_check for the driver version and readiness. Replace the complete VR core in MO2 if any file is missing or damaged."
+    "Check vrFileDriver in autotest_check for the driver protocol and readiness. Replace the complete VR core in MO2 if any file is missing or damaged.",
+    "Fixed the gameExit field in the MCP summary so agents can see how the game closed."
   ],
   "0.6.3": [
     "Split the core into separate SE/AE and VR downloads with file requirements for each edition. Replace the previous combined core in MO2.",
