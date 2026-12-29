@@ -77,7 +77,7 @@ def _queue_payload():
     source = dev / 'common/src/main/skyrim_autotest'
     setup = dev / 'dashboard/src/main'
     files = {f'skyrim_autotest/{n}': (source / n).read_bytes()
-             for n in ('dashboard.py', 'native.py', 'process_names.py')}
+             for n in ('dashboard.py', 'native.py', 'process_names.py', 'mo2_downloads.py')}
     if sha(source / 'dashboard.py') != queue_client.SOURCES[dashboard.QUEUE_VERSION]:
         raise ValueError('Dashboard API differs from its pinned client input')
     files['skyrim_autotest/__init__.py'] = b''

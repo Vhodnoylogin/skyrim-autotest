@@ -1,4 +1,4 @@
-# Skyrim Launch Queue 0.5.4 (Dashboard)
+# Skyrim Launch Queue 0.5.5 (Dashboard)
 
 Dashboard coordinates access to Skyrim, SteamVR and MO2 when multiple agents share one Windows account. It owns the launch queue, including reservations, recovery and the optional viewer. Install it once for the whole machine's test account. Run as the MO2 user, with access to the host process list. A grant coordinates access only. It does not authorize a test.
 
@@ -6,7 +6,7 @@ Dashboard coordinates access to Skyrim, SteamVR and MO2 when multiple agents sha
 
 Skyrim Autotest works on its own. Without Dashboard, a managed run launches directly after the usual host checks. To coordinate several agents, install this separate download outside MO2, the game and Data. Use a 64-bit Windows CPython 3.11 or newer. No additional Python packages are needed.
 
-If a verified 0.5.1–0.5.4 installation is already present, keep it. Otherwise extract the full Skyrim-Launch-Queue ZIP. Run the following in its extracted directory. For a custom destination, pass the absolute directory to `install.py` and point every client’s `SKYRIM_LAUNCH_QUEUE` environment variable at that installed folder.
+The installer preserves verified installations from 0.5.1 through 0.5.4. They still coordinate turns. For download notifications, upgrade to 0.5.5 only after every installed caller accepts this version and its digest. See Maintenance below. For a new installation, extract the full Skyrim-Launch-Queue ZIP. Run the following in its extracted directory. For a custom destination, pass the absolute directory to `install.py` and point every client’s `SKYRIM_LAUNCH_QUEUE` environment variable at that installed folder.
 
 ```powershell
 python -I -B -X utf8 .\install.py
@@ -59,6 +59,19 @@ if ($LASTEXITCODE -ne 0 -or $grant.status -ne 'acquired' -or $true -ne $grant.ca
 ```
 
 Only a fresh successful acquire with JSON boolean canLaunch=true grants one test. On busy, wait 10 seconds and recheck status. On errors, missing JSON or unknown states, stop. To withdraw before acquisition use `python -I -B -X utf8 $q cancel --token $key`. Never close another agent's processes or tickets.
+
+## Check downloads before closing your own MO2
+
+In the same Windows session, a running Bridge with `downloadActivity` support publishes a small memory snapshot and signals transitions. No viewer, network connection, file name, token or additional database is needed. `watch`, `list --json`, `status` and a busy `acquire` or `release` show the observed MO2 states. To wait for the instance you own, pass its PID from your launch receipt.
+
+```powershell
+$transfer = python -I -B -X utf8 $q downloads --pid $mo2Process.Id --timeout 120 | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $false -ne $transfer.closeBlocked) { throw 'Preserve MO2 and the reservation' }
+```
+
+The default timeout is zero for one observation. A positive timeout (up to 3600 seconds) waits through `busy` and `settling`, including pending requests and final metadata work. Exit 0 means `idle`. Exit 1 blocks automated close on active, pending, paused, failed, unknown, stale or timed-out observations. Exit 2 indicates an invocation error. Check `state`, counts and any `reason` or `timedOut`. Never acknowledge a download interruption prompt, kill MO2, release an occupied slot or retry indefinitely. If your process is still open at the deadline, report its state and keep recovery possible.
+
+An idle notification clears only the download barrier. It never grants a launch or proves ownership or archive success. Check the exact PID, creation time, instance and Bridge boot again before a graceful close. The queue continues to count every live MO2 as an occupant until it exits. For someone else's MO2, contact that owner or withdraw your unacquired request when the wait expires.
 
 ## 4. Restore and release
 

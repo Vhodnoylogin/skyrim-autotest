@@ -72,8 +72,7 @@ def retryable(state):
 
 def await_free_host(edition, requester, build, *, timeout=1800, database=None):
     """Wait behind existing Windows processes without taking over the user's session."""
-    import json
-    import sys
+    from . import mo2_downloads
     from .queue_client import require
     dashboard = require()
 
@@ -90,10 +89,7 @@ def await_free_host(edition, requester, build, *, timeout=1800, database=None):
                 raise dashboard.QueueWaitExpired(notice[1], 'host', timeout)
             if not busy:
                 return notice
-            if busy != previous:
-                print(json.dumps({'waitingForHost': busy}), file=sys.stderr, flush=True)
-                previous = busy
-            time.sleep(min(.5, remaining))
+            previous = mo2_downloads.wait_host(busy, previous, remaining)
             dashboard.require_turn(*notice, edition, claiming=True)
     except BaseException as error:
         if hasattr(dashboard, 'withdraw_waiter'):

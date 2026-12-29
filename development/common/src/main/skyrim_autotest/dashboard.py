@@ -11,9 +11,10 @@ import sys
 import time
 import uuid
 
+from . import mo2_downloads
 from .process_names import GAME_NAMES, VR_ACTIVE_NAMES, VR_NAMES
 
-QUEUE_VERSION = '0.5.4'
+QUEUE_VERSION = '0.5.5'
 SHORT = ('request', 'status', 'acquire', 'release', 'cancel')
 OCCUPANT = 'CREATE TABLE IF NOT EXISTS occupant (slot INTEGER PRIMARY KEY, id TEXT, mode TEXT, owner INTEGER)'
 DEFAULT_DB = Path.home() / '.skyrim-autotest' / 'launch-board.sqlite3'
@@ -220,7 +221,7 @@ def short_call(database, action, *, token, restored=False, **fields):
                 if _locked(_lock_path(db)):
                     raise ValueError('Another session is still active')
                 if busy := _busy_processes():
-                    return dict(row, busy=busy)
+                    return dict(row, busy=busy, mo2Downloads=mo2_downloads.current(busy))
                 if action == 'acquire':
                     db.execute(OCCUPANT)
                     # Older clients see recovery without a sidecar lock. Even a legacy
@@ -341,12 +342,10 @@ def hold(database, edition, requester, build, timeout):
     try:
         previous = None
         while busy := _busy_processes():
-            if busy != previous:
-                print('Waiting for: ' + ', '.join(busy), file=sys.stderr, flush=True)
-                previous = busy
-            if time.monotonic() >= end:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
                 raise ValueError('Stand still busy. No reservation granted.')
-            time.sleep(.5)
+            previous = mo2_downloads.wait_host(busy, previous, remaining)
             require_turn(*notice, edition)
         with exclusive_session():
             if _busy_processes():
@@ -379,6 +378,15 @@ def render(notices):
     return '\n'.join(lines)
 
 
+def _display(rows, downloads):
+    lines = [render(rows)]
+    for row in downloads:
+        details = ' '.join(f'{k}={row[k]}' for k in mo2_downloads.COUNTS if row.get(k))
+        reason = row.get('reason', '')
+        lines.append(f"MO2 ({row['pid']}) downloads {row['state']} {details or reason}".rstrip())
+    return '\n'.join(lines)
+
+
 def _watch(database, viewer):
     """Exactly one live viewer per board, independent of jobs and their lock."""
     viewer.parent.mkdir(parents=True, exist_ok=True)
@@ -394,10 +402,12 @@ def _watch(database, viewer):
         last = None
         while True:
             rows = _list(database)
-            if rows != last:
-                print(time.strftime('%H:%M:%S'), render(rows), sep='\n', flush=True)
-                last = rows
-            time.sleep(1)
+            downloads = mo2_downloads.current()
+            key = rows, mo2_downloads.changed_key(downloads)
+            if key != last:
+                print(time.strftime('%H:%M:%S'), _display(rows, downloads), sep='\n', flush=True)
+                last = key
+            mo2_downloads.wait(downloads, 1)
 
 
 def main(argv=None):
@@ -415,6 +425,9 @@ def main(argv=None):
         if name == 'release':
             command.add_argument('--restored', action='store_true')
     commands.add_parser('watch', help='Follow the shared SE and VR queue until Ctrl+C')
+    transfers = commands.add_parser('downloads', help='Observe one MO2 without reserving, launching or closing it')
+    transfers.add_argument('--pid', type=int, required=True)
+    transfers.add_argument('--timeout', type=int, default=0, help='Wait up to 3600 seconds for downloads to settle')
     post = commands.add_parser('post')
     reserve = commands.add_parser('hold', help='Reserve the stand for an external test until you type restored')
     reserve.add_argument('--timeout', type=int, default=1800, help='Maximum wait in seconds before acquisition')
@@ -437,20 +450,26 @@ def main(argv=None):
     try:
         if action == 'watch':
             return _watch(database, viewer)
+        if action == 'downloads':
+            row = mo2_downloads.for_pid(**args)
+            print(json.dumps(dict(row, canLaunch=False)))
+            return int(row['closeBlocked'])
         if action in SHORT:
             record = short_call(database, action, **args)
         else:
             record = hold(database, **args) if action == 'hold' else operate(database, action, **args)
+        if action in ('status', 'list'):
+            record['mo2Downloads'] = mo2_downloads.current()
         if json_listing:
             record.update(database=str(database), viewerOpen=_locked(viewer))
     except KeyboardInterrupt:
         return 0 if action == 'watch' else 130
     except (ValueError, OSError, sqlite3.Error) as error:
-        if action in SHORT:
+        if action in SHORT or action == 'downloads':
             print(json.dumps(dict(status='error', canLaunch=False, error=str(error))))
         else:
             print(str(error), file=sys.stderr)
         return 2
-    print(render(record['notices']) if action == 'list' and not json_listing else
+    print(_display(record['notices'], record['mo2Downloads']) if action == 'list' and not json_listing else
           json.dumps(record, ensure_ascii=True))
     return 0
