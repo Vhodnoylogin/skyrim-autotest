@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from skyrim_autotest import hardware, inspect_extension, interactive, mobility_probe, platform, runner, vr_control
 from skyrim_autotest.command_bus import BusError, CommandBus
 from skyrim_autotest.restart_budget import digest
+from pex_samples import file_reply, native_script
 from test_qualification_vr import CELL, GAME, IMAGE, INPUT, OWNER, REGISTRY, SERVER, WORLD, native_sample
 
 
@@ -46,6 +47,8 @@ class InteractiveVRMotionTests(unittest.TestCase):
         self.scene = {'playerLoaded': True, 'cell': {'editorId': 'RealmLorkhan', 'formId': CELL}}
         self.owner = {'pid': 39, 'birth': 99, 'path': str(root / 'python.exe')}
         self.state = {'id': RUN, 'game': GAME, 'runner': self.owner, 'port': WORLD['port'],
+                      'devbenchVersion': '1.44.0',
+                      'devbenchFeatures': dict(game=GAME, port=WORLD['port'], scriptFiles=True),
                       'owned': [{'role': 'game', 'identity': GAME}, {'role': 'vr', 'identity': SERVER}],
                       'ownedWorldGeneration': 1, 'testProfile': 'owned-vr',
                       'initialWorldTransition': {'afterGame': GAME, 'worldGeneration': 1, 'scene': self.scene,
@@ -147,13 +150,16 @@ class InteractiveVRMotionTests(unittest.TestCase):
             for role in ('hmd', 'left', 'right'):
                 frame[role]['valid'] = True
             return {'source': 'physical_openvr', 'frame': frame}
+        if route == 'api/tool/files':
+            self.assertEqual(args, dict(action='read', root='data', path='Scripts/Utility.pex', encoding='base64'))
+            return file_reply('Utility', native_script('Utility', 'GetINIBool', 'bool', ['string']))
         if route == 'api/tool/papyrus':
             script = args['script']
-            function, params = {'Game': ('IsMovementControlsEnabled', []),
-                                'Utility': ('GetINIBool', ['string'])}[script]
+            function = {'Game': 'IsMovementControlsEnabled', 'Utility': 'GetINIBool'}[script]
             if args['action'] == 'describe':
+                self.assertEqual(script, 'Game')
                 return {'name': script, 'globalFunctions': [{'name': function, 'native': True,
-                         'params': [{'type': name} for name in params], 'returnType': 'bool'}]}
+                         'params': [], 'returnType': 'bool'}]}
             self.assertEqual(args['action'], 'call')
             self.assertEqual(args['function'], function)
             value = (args['args'] == [] if script == 'Game'
@@ -225,6 +231,14 @@ class InteractiveVRMotionTests(unittest.TestCase):
         rows = self.check_neutral()
         complete, = [row for row in rows if row['kind'] == 'interactive-observation-completed']
         self.assertEqual(complete['source']['digest'], self.source['digest'])
+
+    def test_missing_script_transport_blocks_before_a_motion_pulse(self):
+        self.state['devbenchFeatures']['scriptFiles'] = False
+        with self.assertRaisesRegex(interactive.InteractiveError, 'files.read'):
+            self.execute()
+        self.assertFalse(self.accepted_during_hold)
+        self.assertIsNone(self.active_since)
+        self.assertFalse(hardware.active(self.state['hardwareFrame']))
 
     def test_driver_ack_with_no_displacement_never_publishes_success(self):
         self.device_moves = False

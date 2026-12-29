@@ -1,5 +1,6 @@
 import unittest
 from skyrim_autotest import api_contract
+from pex_samples import file_reply, native_script
 
 
 class ApiContractTests(unittest.TestCase):
@@ -211,20 +212,11 @@ class ApiContractTests(unittest.TestCase):
 class ScriptMetadataTests(unittest.TestCase):
     @staticmethod
     def script():
-        # One member with an object-array parameter. No game files or player data.
-        from struct import pack
-        words = (b'', b'ObjectReference', b'Form', b'Example', b'None', b'items', b'MagicEffect[]')
-        table = pack('>H', len(words)) + b''.join(pack('>H', len(w)) + w for w in words)
-        header = bytes.fromhex('fa57c0de03020001') + bytes(14) + table + bytes(3)
-        body = pack('>HHIHHHHH', 2, 0, 0, 0, 0, 0, 1, 0) + pack('>H', 1)
-        body += pack('>HHHIBHHHHH', 3, 4, 0, 0, 2, 1, 5, 6, 0, 0)
-        return header + pack('>HHI', 1, 1, 4 + len(body)) + body
+        return native_script('ObjectReference', 'Example', 'None', ['MagicEffect[]'], member=True)
 
     @staticmethod
     def reply(data):
-        import base64
-        return dict(root='data', path='Scripts/ObjectReference.pex', bytes=len(data),
-                    encoding='base64', content=base64.b64encode(data).decode())
+        return file_reply('ObjectReference', data)
 
     def test_live_files_route_preserves_signature_and_never_walks_the_vm(self):
         from types import SimpleNamespace
