@@ -57,7 +57,7 @@ _MODULES = {
     '''.split(),
     'vr': '''
         build_driver grip_exchange hardware mobility_probe qualification_vr qualification_vr_continuation
-        raw_openvr reach_posture virtual_calibration vr_button vr_control vr_controller
+        raw_openvr reach_posture virtual_calibration vr_button vr_control vr_controller vr_driver
         vr_grip_continuation vr_grip_fixture vr_grip_observation vr_hand_motion vr_hand_world
         vr_handler_debug vr_hardware vr_hardware_pickup vr_inventory vr_melee vr_motion vr_pickup
         vr_pickup_binding vr_pin_review vr_probe vr_process_custody vr_save_mapping vr_session vr_startup

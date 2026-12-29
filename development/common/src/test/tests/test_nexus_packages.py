@@ -1,5 +1,6 @@
 """Account for all client-side installer choices without downloading native code."""
 import hashlib
+import io
 import itertools
 import json
 from pathlib import Path
@@ -59,7 +60,56 @@ class Packages(unittest.TestCase):
                 self.assertNotIn('store.steampowered.com', json.dumps(data))
                 optional = {row['id'] for row in data['optional']}
                 self.assertNotIn('world-observer', optional)
-                self.assertEqual('msvc' in optional, edition == 'vr')
+                self.assertNotIn('msvc', optional)
+                if edition == 'vr':
+                    from skyrim_autotest import vr_driver
+                    driver = data['driver']
+                    self.assertEqual(driver['distribution'], 'bundled')
+                    self.assertEqual(driver['bundleSha256'], vr_driver.bundle_sha256())
+                    self.assertEqual(driver['dllSha256'], vr_driver.BUILD['dllSha256'])
+                    self.assertFalse(driver['stockArchiveRequired'])
+                    self.assertNotIn('rebuildCommand', driver)
+                    self.assertNotIn('archive', driver)
+
+    def test_vr_package_accepts_only_the_reviewed_binary_and_settings(self):
+        from tools.build import build_nexus as nexus
+        from skyrim_autotest import runner, vr_driver
+        archive = io.BytesIO()
+        settings = {name: name.encode() for name in vr_driver.RESOURCES}
+        with nexus.ZipFile(archive, 'w') as stream:
+            for name, raw in settings.items():
+                stream.writestr('null/' + name, raw)
+            stream.writestr('null/VALVE-OPENVR-LICENSE.txt', b'notice')
+            stream.writestr('null/' + vr_driver.DLL, b'unapproved stock dll')
+            stream.writestr('null/bin/win64/driver_null.pdb', b'debug data')
+        sdk = json.loads((vr_driver.PACKAGE / 'driver_sources.json').read_bytes())
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(runner, 'stock_driver_archive',
+                return_value=archive.getvalue()), patch.dict(vr_driver.RESOURCES,
+                {name: hashlib.sha256(raw).hexdigest() for name, raw in settings.items()})):
+            root = Path(tmp)
+            binary = root / 'dependencies/driver-build/driver_null.dll'
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b'reviewed x64 adapter')
+            receipt = dict(vr_driver.BUILD, dllSha256=runner.sha(binary), sourceFileHashes=sdk['files'])
+            path = binary.with_name('manifest.json')
+            path.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, 'Unexpected VR adapter'):
+                nexus._vr_driver_files(root)
+            with patch.dict(vr_driver.BUILD, dllSha256=runner.sha(binary)):
+                files = nexus._vr_driver_files(root)
+                directory = 'skyrim_autotest/' + vr_driver.DIRECTORY + '/'
+                self.assertEqual(files, {directory + vr_driver.DLL: binary.read_bytes(),
+                                         **{directory + name: raw for name, raw in settings.items()},
+                                         'licenses/virtual-vr/Valve-OpenVR.txt': b'notice'})
+                self.fomod.validate({nexus.PREFIX + k: raw for k, raw in files.items()})
+                for name, raw in settings.items():
+                    with self.assertRaises(ValueError):
+                        self.fomod.validate({nexus.PREFIX + directory + name: raw + b'!'})
+                    with self.assertRaises(ValueError):
+                        self.fomod.validate({'other/' + name: raw})
+                path.write_text(json.dumps(dict(receipt, sourceFileHashes={})))
+                with self.assertRaisesRegex(ValueError, 'source catalogue'):
+                    nexus._vr_driver_files(root)
 
     def test_world_reader_must_match_edition_and_has_no_passive_skse_entry(self):
         from tools.build import build_nexus as nexus

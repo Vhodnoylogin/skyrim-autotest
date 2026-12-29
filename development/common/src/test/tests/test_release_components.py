@@ -110,10 +110,14 @@ class NativeRecipeTests(unittest.TestCase):
             (root / 'tools').mkdir(exist_ok=True)
             (root / 'tools/recover_vr_reboot.py').write_bytes(b'developer only')
             with (patch('tools.build.build_nexus._se_wait_files', return_value={}) as native,
+                  patch('tools.build.build_nexus._vr_driver_files', return_value={}) as driver,
                   patch('tools.build.build_nexus._world_files', return_value={}) as world):
                 (root/'dependencies.json').write_bytes(member('dependencies.json').read_bytes())
-                data = core_files(root, edition, world_dir=root)
+                data = core_files(root, edition, world_dir=root, vr_runtime=root)
                 world.assert_called_once_with(root, edition)
+                self.assertEqual(driver.call_count, int(edition == 'vr'))
+                if edition == 'vr':
+                    driver.assert_called_once_with(root)
                 self.assertTrue(all(key.startswith(PREFIX) for key in data))
                 self.assertNotIn(PREFIX+'skyrim_autotest/dashboard.py', data)
                 bundle = root/'selected.zip'

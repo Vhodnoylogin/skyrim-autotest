@@ -24,6 +24,9 @@ def describe(edition, folder, mo2=None, profile=None):
         mo2 = mo2.resolve() if mo2 else installation.locate(folder)
         report.update(mo2=str(mo2), launchQueue=queue_client.describe(mo2))
         value, selected = _layout(mo2, edition, None)
+        if edition == 'vr':
+            from .runner import file_driver_status
+            report['vrFileDriver'] = file_driver_status(value['runtime'])
         game = Path(value['game']) / editions.target(value)['executable']
         if not game.is_absolute():
             raise ValueError('MO2 must specify an absolute game path')

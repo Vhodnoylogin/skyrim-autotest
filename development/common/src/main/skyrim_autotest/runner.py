@@ -66,11 +66,15 @@ def trace_interactive_action(session, action_id):
 
 
 def verified_driver_build(runtime=None):
-    """Validate the external adapter before any setup mutation can occur."""
+    """Validate the installed driver or the standalone kit's explicit build."""
+    from . import vr_driver
+    if vr_driver.bundled():
+        vr_driver.payload()
+        return vr_driver.manifest()
     build = (ROOT if runtime is None else Path(runtime)) / 'dependencies/driver-build'
     manifest = read_json(build / 'manifest.json')
     here = Path(__file__).resolve().parent
-    if (not isinstance(manifest, dict) or
+    if (not isinstance(manifest, dict) or 'distribution' in manifest or
             sha(build / 'driver_null.dll') != manifest.get('dllSha256') or
             sha(here / 'autotest_protocol.h') != manifest.get('ownProtocolSha256') or
             sha(here / 'build_driver.py') != manifest.get('buildScriptSha256') or
@@ -83,13 +87,33 @@ def verified_driver_build(runtime=None):
 
 def file_driver_status(runtime):
     """Offline diagnostics. Never build, download, or reserve a turn for config-check."""
+    from . import vr_driver
     try:
         manifest = verified_driver_build(runtime)
     except (OSError, ValueError, Blocked) as error:
+        if vr_driver.bundled():
+            return dict(ready=False, source='bundled', reason=f'{error}. Reinstall the complete VR core.')
         return {'ready': False, 'reason': 'VR file driver unavailable: ' + str(error)
                 + '. Run build-driver with the same --config before requesting a turn.'}
+    if manifest.get('distribution') == 'bundled':
+        return dict(ready=True, source='bundled', dllSha256=manifest['dllSha256'],
+                    protocolVersion=manifest['protocolVersion'], bundleSha256=vr_driver.bundle_sha256(),
+                    stockArchiveRequired=False)
     return {'ready': True, 'dllSha256': manifest['dllSha256'],
             'stockArchiveCached': (Path(runtime) / 'dependencies/driver-dedb8ab.zip').is_file()}
+
+
+def qualification_driver_inputs(runtime):
+    """Bind the actual offline input set, with no archive claim for bundled runs."""
+    manifest = verified_driver_build(runtime)
+    receipt = dict(fileAdapterSha256=manifest['dllSha256'])
+    if manifest.get('distribution') == 'bundled':
+        from . import vr_driver
+        receipt['bundledDriverSha256'] = vr_driver.bundle_sha256()
+    else:
+        stock_driver_archive(runtime)
+        receipt['stockDriverArchiveSha256'] = DRIVER_ZIP_HASH
+    return receipt
 
 
 def stock_driver_archive(runtime=None, *, download=False):
@@ -116,6 +140,52 @@ def stock_driver_archive(runtime=None, *, download=False):
         finally:
             temporary.unlink(missing_ok=True)
     return raw
+
+
+def _stage_driver(session, driver, manifest, driver_archive):
+    """Stage the requested route only, retaining the original DLL, settings and signature."""
+    from . import vr_driver
+    binary = driver / vr_driver.DLL
+    if manifest is not None and manifest.get('distribution') == 'bundled':
+        if driver_archive is not None or not vr_driver.bundled() or manifest != vr_driver.manifest():
+            raise Blocked('VR driver selection changed during setup')
+        files = vr_driver.payload()
+        adapter = files.pop(vr_driver.DLL)
+        for name, raw in files.items():
+            session.write(driver / name, raw)
+        evidence = dict(bundledDriverSha256=vr_driver.bundle_sha256())
+    else:
+        with zipfile.ZipFile(io.BytesIO(driver_archive)) as archive:
+            if hashlib.sha256(archive.read('null/' + vr_driver.DLL)).hexdigest() != DRIVER_DLL_HASH:
+                raise Blocked('Pinned driver DLL hash mismatch')
+            for name in archive.namelist():
+                relative = Path(name)
+                if name.endswith('/'):
+                    continue
+                if relative.parts[0] != 'null' or '..' in relative.parts:
+                    raise Blocked('Unsafe pinned driver archive member')
+                session.write(driver / Path(*relative.parts[1:]), archive.read(name))
+        evidence = dict(driverHash=DRIVER_DLL_HASH, stockDriverArchiveSha256=DRIVER_ZIP_HASH)
+        if manifest is None:
+            return evidence
+        if verified_driver_build() != manifest:
+            raise Blocked('External driver adapter changed during setup')
+        adapter = checked_payload(ROOT / 'dependencies/driver-build/driver_null.dll',
+                                  manifest['dllSha256'], 'VR driver adapter hash mismatch')
+    # A client may load the temporary DLL as soon as it is written. Preserve
+    # the exact expected identity in the recovery journal before that write.
+    session.state['driverManifest'] = manifest
+    session.save()
+    session.write(binary, adapter)
+    signature = binary.with_suffix('.dll.sig')
+    if signature.exists():
+        session.snapshot(signature)
+        signature.unlink()
+    if manifest.get('distribution') == 'bundled':
+        vr_driver.verify_staged(driver)
+    elif sha(binary) != manifest['dllSha256']:
+        raise Blocked('Staged virtual VR driver differs from the verified source')
+    return evidence
 
 
 def request(*args, **kwargs):
@@ -770,8 +840,12 @@ class Session:
             from .vr_hardware import recheck_route
             recheck_route(self.state, before_setup=True)
         manifest = verified_driver_build() if vr and self.state['driverBackend'] == 'file' else None
+        bundled = manifest is not None and manifest.get('distribution') == 'bundled'
+        if 'qualificationBundledDriverSha256' in self.state or 'qualificationDriverArchiveSha256' in self.state:
+            from . import vr_driver
+            vr_driver.qualification_proof(dict(self.state, driverManifest=manifest), DRIVER_ZIP_HASH)
         driver_archive = (stock_driver_archive(download='qualificationDriverArchiveSha256' not in self.state)
-                          if vr and not hardware else None)
+                          if vr and not hardware and not bundled else None)
         self.phase('snapshot', 180)
         info = self.state['preflight']
         source_profile = P.profiles / info['profile']
@@ -974,27 +1048,8 @@ class Session:
         # Disable autobuild's redirect case: registered SKSE is already game-root based.
         self.write(P.game / 'openvr_api.dll',
                    checked_payload(info['stockOpenVR'], info['stockOpenVRHash'], 'Stock OpenVR hash mismatch'))
-        with zipfile.ZipFile(io.BytesIO(driver_archive)) as archive:
-            binary = archive.read('null/bin/win64/driver_null.dll')
-            if hashlib.sha256(binary).hexdigest() != DRIVER_DLL_HASH:
-                raise Blocked('Pinned driver DLL hash mismatch')
-            for name in archive.namelist():
-                relative = Path(name)
-                if name.endswith('/'):
-                    continue
-                if relative.parts[0] != 'null' or '..' in relative.parts:
-                    raise Blocked('Unsafe pinned driver archive member')
-                self.write(driver / Path(*relative.parts[1:]), archive.read(name))
+        driver_evidence = _stage_driver(self, driver, manifest, driver_archive)
         if manifest is not None:
-            build = ROOT / 'dependencies/driver-build'
-            if verified_driver_build() != manifest:
-                raise Blocked('External driver adapter changed during setup')
-            self.write(driver / 'bin/win64/driver_null.dll',
-                       checked_payload(build / 'driver_null.dll', manifest['dllSha256'], 'VR driver adapter hash mismatch'))
-            signature = driver / 'bin/win64/driver_null.dll.sig'
-            if signature.exists():
-                signature.unlink()
-            self.state['driverManifest'] = manifest
             from . import hardware
             with self.lock:
                 self.snapshot(hardware.PATH)
@@ -1017,7 +1072,7 @@ class Session:
             for name, xyz in [('headset', '0 1.65 0'), ('controller1', '-0.3 1.2 -0.35'), ('controller2', '0.3 1.2 -0.35')]:
                 self.write(actions / f'{name}_position_changes.txt', xyz)
                 self.write(actions / f'{name}_rotation_changes.txt', '0 0 0')
-        self.log('configured', driverHash=DRIVER_DLL_HASH, stockDriverArchiveSha256=DRIVER_ZIP_HASH,
+        self.log('configured', **driver_evidence,
                  driverBackend=self.state['driverBackend'],
                  installedDriverSha256=manifest['dllSha256'] if manifest is not None else DRIVER_DLL_HASH,
                  initialPoseSource='owned-neutral-frame' if manifest is not None else 'stock-devkit-actions',
@@ -1028,6 +1083,10 @@ class Session:
         plugins = configuration.get('staged_plugins', [])
         expected = []
         proof = {}
+        if self.state.get('driverManifest', {}).get('distribution') == 'bundled':
+            from . import vr_driver
+            vr_driver.verify_staged(Path(self.state['preflight']['runtime']) / 'drivers/null')
+            proof['bundledDriverSha256'] = vr_driver.bundle_sha256()
         if plugins:
             overwrite = Path(configuration['overwrite'])
             expected = [{'destination': str(staged_destination(overwrite, plugin['destination'])),
@@ -2144,8 +2203,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         admission.stage = 'qualification_inputs'
         qualification_plan(requested_configuration, scenario, extension_plan)
         if selected['edition'] == 'vr':
-            verified_driver_build()
-            stock_driver_archive()
+            driver_inputs = qualification_driver_inputs(P.runtime)
     admission.stage = 'startup_policy'
     if selected['edition'] == 'vr':
         from .vr_startup import require_configuration
@@ -2201,7 +2259,10 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         if expected_profile:
             state['qualificationProfileInputs'] = approved_profile
         if qualifying and selected['edition'] == 'vr':
-            state['qualificationDriverArchiveSha256'] = DRIVER_ZIP_HASH
+            if 'bundledDriverSha256' in driver_inputs:
+                state['qualificationBundledDriverSha256'] = driver_inputs['bundledDriverSha256']
+            else:
+                state['qualificationDriverArchiveSha256'] = driver_inputs['stockDriverArchiveSha256']
         state['driverBackend'] = driver_backend
         state['inputBackend'] = input_backend
         if launch_notice is not None:

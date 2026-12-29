@@ -14,6 +14,7 @@ from tools import release_components as components
 from tools.build import nexus_fomod as fomod
 from tools.build_distribution import VERSION, write_archive
 from skyrim_autotest.component_selection import EDITIONS, FILENAME
+from skyrim_autotest import vr_driver
 from skyrim_autotest.storage import sha
 
 PREFIX = 'SKSE/SkyrimAutotest/'
@@ -72,6 +73,30 @@ def _world_files(directory, edition):
             'licenses/world/' + edition + '.txt': (source / 'notices' / (edition + '.txt')).read_bytes()}
 
 
+def _vr_driver_files(runtime_dir):
+    """Package only the approved x64 adapter and its two exact configuration files."""
+    from skyrim_autotest import runner
+    if runtime_dir is None:
+        raise ValueError('Use --vr-runtime with the approved external native build')
+    manifest = runner.verified_driver_build(runtime_dir)
+    if (manifest.get('distribution') or any(manifest.get(key) != value for key, value in vr_driver.BUILD.items())
+            or manifest.get('sourceFileHashes') != runner.read_json(vr_driver.PACKAGE / 'driver_sources.json')['files']):
+        raise ValueError('Unexpected VR adapter build or source catalogue')
+    dll = vr_driver.read_pinned(runtime_dir, 'dependencies/driver-build/driver_null.dll', vr_driver.BUILD['dllSha256'])
+    files = {vr_driver.DLL: dll}
+    with ZipFile(io.BytesIO(runner.stock_driver_archive(runtime_dir))) as archive:
+        for name, pin in vr_driver.RESOURCES.items():
+            data = archive.read('null/' + name)
+            if hashlib.sha256(data).hexdigest() != pin:
+                raise ValueError('Unexpected virtual driver resource: ' + name)
+            files[name] = data
+        license_text = archive.read('null/VALVE-OPENVR-LICENSE.txt')
+    prefix = 'skyrim_autotest/' + vr_driver.DIRECTORY + '/'
+    output = {prefix + name: data for name, data in files.items()}
+    output['licenses/virtual-vr/Valve-OpenVR.txt'] = license_text
+    return output
+
+
 def _edition_spec(raw, edition):
     """Keep acquisition instructions scoped to the installed runtime."""
     spec = json.loads(raw)
@@ -81,9 +106,7 @@ def _edition_spec(raw, edition):
     runtime_version = entries.pop('skyrim-' + edition)['observedVersion']
     entries.pop('steamvr', None)
     optional = [entries.pop('root-builder')]
-    compiler = entries.pop('msvc')
-    if edition == 'vr':
-        optional.append(dict(compiler, requiredFor='Building the virtual controller driver'))
+    entries.pop('msvc')
     for item in entries.values():
         if item['id'] == 'devbench':
             item['source'] = 'https://www.nexusmods.com/skyrimspecialedition/mods/181326?file_id=865024&tab=files'
@@ -93,11 +116,18 @@ def _edition_spec(raw, edition):
     optional.extend(item for item in spec['optional'] if item['id'] in ('speech-broker-v1', 'assisted-voice-asr'))
     data = {key: spec[key] for key in ('schemaVersion', 'storagePolicy', 'launchQueue',
                                        'driver' if edition == 'vr' else 'seGameWait')}
+    if edition == 'vr':
+        upstream = spec['driver']
+        data['driver'] = dict(vr_driver.manifest(), bundleSha256=vr_driver.bundle_sha256(),
+                              path='skyrim_autotest/' + vr_driver.DIRECTORY + '/' + vr_driver.DLL,
+                              stockArchiveRequired=False, license='licenses/virtual-vr/Valve-OpenVR.txt',
+                              credits=upstream['credits'], source=upstream['source'],
+                              use='Autotest stages the virtual headset and controllers for the session and restores the original files.')
     data.update(edition=edition, observedGameVersion=runtime_version, required=list(entries.values()), optional=optional)
     return (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
 
 
-def core_files(directory, edition, *, world_dir, se_wait_dir=None):
+def core_files(directory, edition, *, world_dir, se_wait_dir=None, vr_runtime=None):
     if edition not in EDITIONS:
         raise ValueError('Unexpected game edition')
     prefix = PREFIX
@@ -112,6 +142,8 @@ def core_files(directory, edition, *, world_dir, se_wait_dir=None):
     if edition == 'se':
         payload.update(_se_wait_files(se_wait_dir))
         payload['se-wait.md'] = files['docs/se-wait.md'].read_bytes()
+    else:
+        payload.update(_vr_driver_files(vr_runtime))
     return {prefix + name: raw for name, raw in payload.items()}
 
 
@@ -164,7 +196,7 @@ def _write(output, name, files):
     return sha(archive)
 
 
-def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, world_dir):
+def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, world_dir, vr_runtime):
     output = components._fresh(output)
     queue_name, queue, queue_digest = _queue_archive(_queue_payload(), _queue_pin())
     with tempfile.TemporaryDirectory(prefix='sa-', dir=output.parent) as temporary:
@@ -176,7 +208,8 @@ def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, worl
         for edition in EDITIONS:
             directory = Path(temporary) / edition
             components.install(parts, pin, directory, [edition])
-            payload = core_files(directory, edition, se_wait_dir=se_wait_dir, world_dir=world_dir)
+            payload = core_files(directory, edition, se_wait_dir=se_wait_dir, world_dir=world_dir,
+                                 vr_runtime=vr_runtime)
             suffix = 'SE-AE' if edition == 'se' else 'VR'
             name = f'Skyrim-Autotest-{suffix}-{VERSION}.zip'
             hashes[name] = _write(staged, name, payload)
@@ -200,7 +233,9 @@ if __name__ == '__main__':
     parser.add_argument('--se-wait-dir', type=Path, required=True, help='Verified build_se_wait.py output')
     parser.add_argument('--observers', type=Path, required=True, help='Directory with the eight verified observer builds')
     parser.add_argument('--world-dir', type=Path, required=True, help='Pinned native inputs in se/ and vr/')
+    parser.add_argument('--vr-runtime', type=Path, required=True, help='External build-driver runtime and pinned resources')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     print(json.dumps(build(args.distribution, args.manifest_sha256, args.output,
-                           se_wait_dir=args.se_wait_dir, observers=args.observers, world_dir=args.world_dir), indent=2))
+                           se_wait_dir=args.se_wait_dir, observers=args.observers, world_dir=args.world_dir,
+                           vr_runtime=args.vr_runtime), indent=2))

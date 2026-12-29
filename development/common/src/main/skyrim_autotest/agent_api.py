@@ -342,7 +342,7 @@ def parser():
                                   description='Run the local MCP stdio server for one MO2 test profile.')
     cli.add_argument('--profile', required=True)
     cli.add_argument('--work', required=True, type=Path, help='Private external settings and scenarios folder')
-    cli.add_argument('--runtime', type=Path, help='External runs and VR driver cache')
+    cli.add_argument('--runtime', type=Path, help='External directory for managed runs and recovery')
     cli.add_argument('--mo2', type=Path)
     cli.add_argument('--edition', choices=component_selection.EDITIONS)
     cli.add_argument('--scenario', type=Path, help='Fix the scenario file instead of accepting inline scenarios')

@@ -340,6 +340,13 @@ def main(argv=None):
                 raise ConfigurationError('Skyrim SE does not use the VR driver')
             if rest:
                 raise ConfigurationError("Unexpected arguments to build-driver")
+            from . import vr_driver
+            if vr_driver.bundled():
+                status = runner.file_driver_status(P.runtime)
+                if not status['ready']:
+                    raise ConfigurationError(status['reason'])
+                print(json.dumps(dict(status, buildPerformed=False)))
+                return 0
             from .build_driver import main as build
             build()
             return 0

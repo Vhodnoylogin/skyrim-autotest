@@ -127,6 +127,9 @@ def physics(directory, version):
 
 def validate(entries):
     """Reject interpreter payloads, shell launchers, nested archives and ambiguous paths."""
+    from skyrim_autotest import vr_driver
+    vr_settings = {'SKSE/SkyrimAutotest/skyrim_autotest/' + vr_driver.DIRECTORY + '/' + name: pin
+                   for name, pin in vr_driver.RESOURCES.items()}
     names = set()
     for name, raw in entries.items():
         path = PurePosixPath(name)
@@ -134,7 +137,8 @@ def validate(entries):
                 or ':' in name or str(path) != name):
             raise ValueError('Ambiguous package member: ' + name)
         names.add(name.casefold())
-        if (path.suffix.lower() not in {'.py', '.h', '.md', '.xml', '.txt', '.json', '.dll', ''}
+        if ((path.suffix.lower() not in {'.py', '.h', '.md', '.xml', '.txt', '.json', '.dll', ''}
+             and vr_settings.get(name) != hashlib.sha256(raw).hexdigest())
                 or path.name.lower().startswith('python') or 'python' in name.lower().split('/')
                 or raw.startswith((b'PK\x03\x04', b'PK\x05\x06', b'7z\xbc\xaf\x27\x1c', b'Rar!'))
                 or raw.startswith(b'MZ') and path.suffix.lower() != '.dll'):

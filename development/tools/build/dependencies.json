@@ -177,7 +177,7 @@
     "sdkHeader": "https://raw.githubusercontent.com/ValveSoftware/openvr/v1.26.7/headers/openvr_driver.h",
     "sdkHeaderSha256": "2d0f91ea9bfe0ef1a60d0010f7a8fb8b4ce8bed759803c135ce4f185bdf4a9ab",
     "rebuildCommand": "python -m skyrim_autotest --config <external JSON> build-driver",
-    "redistribution": "Not included in distributions; preserve external archive licenses and verify permissions before redistributing derived binaries.",
+    "redistribution": "The Nexus VR core ships the verified x64 adapter and two settings files with the Valve OpenVR license. The standalone developer kit builds the adapter externally.",
     "sourceFiles": "skyrim_autotest/driver_sources.json; raw exact-commit files are fetched individually and SHA-256 checked",
     "credits": [
       "DubiousDuo / DubiousDodo",
