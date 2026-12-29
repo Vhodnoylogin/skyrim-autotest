@@ -441,8 +441,16 @@ and finalization, then checks the exact process, instance, profile and boot
 before requesting a graceful close. A new download returns the executor
 to the same wait budget. After sending a request this requires a positive
 receipt that Bridge skipped the close for that exact operation. A lost reply
-never permits resubmission. The process has up to 30 seconds to exit. Paused, failed, unknown or expired observations
-block automatic close. A borrowed manager stays open. An unconfirmed exit
+never permits resubmission. The process has up to 30 seconds to exit. Paused,
+failed, unknown or expired observations block automatic close.
+
+The tested Bridge build reports `downloadActivity.preexistingPaused` separately
+in `GET /session`. This covers only empty, uniquely identified partial files
+that predate the current MO2 process and were already paused on its first scan.
+If a transfer resumes and pauses again, it counts as a current pause. Autotest
+always honors `closeBlocked` and never removes or resumes a user's downloads.
+
+A borrowed manager stays open. An unconfirmed exit
 leaves recovery pending. Preserve the work directory and the reservation.
 Inspect the indicated manager and resolve outstanding transfers before
 recovering the same session. Do not dismiss a download interruption prompt.

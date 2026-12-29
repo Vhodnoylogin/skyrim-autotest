@@ -57,6 +57,7 @@ class Packages(unittest.TestCase):
                 self.assertEqual(set(required), common | extra)
                 self.assertTrue(required['mo2-api-bridge'].endswith('/mods/194799'))
                 bridge = next(row for row in data['required'] if row['id'] == 'mo2-api-bridge')
+                self.assertRegex(bridge['observedBuildSha256'], r'^[0-9a-f]{64}$')
                 self.assertEqual(bridge['ownedCloseCapabilities'], {
                     'guardedMO2Close': True, 'downloadActivity': 'mo2-download-state/1'})
                 self.assertEqual(data['launchQueue']['archive'], f'Skyrim-Launch-Queue-{QUEUE_VERSION}.zip')

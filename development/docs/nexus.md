@@ -63,6 +63,8 @@ For an upgrade, update MO2 API Bridge first, then each Autotest core, then Launc
 
 Autotest waits up to ten minutes for downloads in an MO2 instance it owns, including pending requests and final file writes. A new transfer can defer a close. If a transfer pauses, fails or cannot be verified, leave MO2 open, resolve the issue and recover the same session. Keep the work folder and ticket until restoration completes. An idle notification alone gives no permission to close someone else's MO2.
 
+If MO2 shows only old, empty partial downloads, check `downloadActivity.preexistingPaused` in the Bridge session. The tested build counts verified entries that were already paused at startup separately. A resumed transfer that pauses again blocks closing. Leave existing download files in place when diagnosing the queue.
+
 ### Clean up after every attempt
 
 The agent that starts a test owns its cleanup, including a blocked start, timeout or crash.

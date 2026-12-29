@@ -77,7 +77,7 @@
     {
       "id": "mo2-api-bridge",
       "testedInstalledVersion": "2.6.5",
-      "observedBuildSha256": "e53e18f828a5518cda8d6c3e0194af2eb6763dd09459d1892dd595732bc1d0ed",
+      "observedBuildSha256": "815b4f166fc15c02ff0f96383cec7fc9ca3b39a06915a25a01804a2993bf98f4",
       "ownedCloseCapabilities": {
         "guardedMO2Close": true,
         "downloadActivity": "mo2-download-state/1"
@@ -89,7 +89,7 @@
         "sourceCommit": "10e52bcd50c1b112465ed66f8058319c53ac59fc",
         "testPackageSha256": "f514bb6cdf08f4f9723fc67d65ecda7da61c1f10f68fed7ab0681b0e56278a8c"
       },
-      "note": "Check GET /session for download-aware close support. Earlier 2.6.5 builds may lack it. Use separate ports and tokens for each instance. Keep guarded targets, retained launch evidence and VFS batch verification enabled."
+      "note": "Check GET /session for guarded close and download tracking. Earlier 2.6.5 builds may lack them or count empty transfers already paused before startup as current pauses. Use separate ports and tokens for each instance. Keep guarded targets, retained launch evidence and VFS batch verification enabled."
     },
     {
       "id": "steamvr",
