@@ -1,5 +1,5 @@
 // Optional Skyrim VR renderer backend for the DevBench capture extension.
-#include "DevBenchAPI.h"
+#include "DevBenchHost.h"
 #include "OriginalCaptureContract.h"
 #include "VrPng.h"
 #include "vr_png_readback.h"
@@ -218,8 +218,8 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
         return;
     }
     try {
-        host = DevBenchAPI::GetDevBenchInterface001();
-        if (host && host->GetBuildNumber() >= 13900 && Attach() &&
+        host = SkyrimAutotest::CompatibleHost();
+        if (host && Attach() &&
             host->RegisterToolExtension("capture", Provider, Descriptor, Queue, nullptr)) {
             registered.store(true, std::memory_order_release);
             return;

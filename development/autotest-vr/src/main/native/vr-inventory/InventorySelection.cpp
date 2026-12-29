@@ -1,5 +1,5 @@
 // Optional Skyrim VR native UI readback over the public DevBench SDK.
-#include "DevBenchAPI.h"
+#include "DevBenchHost.h"
 #include "InventorySelection.h"
 
 #include <RE/C/ControlMap.h>
@@ -9,6 +9,7 @@
 #include <RE/M/Misc.h>
 #include <RE/S/Setting.h>
 
+#include <Windows.h>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -259,9 +260,9 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
         return;
     }
     try {
-        auto* host = DevBenchAPI::GetDevBenchInterface001();
-        if (host && host->GetBuildNumber() >= 13900) {
-            host->RegisterToolExtension("inspect", Kind, Descriptor, Observe, nullptr);
+        auto* host = SkyrimAutotest::CompatibleHost();
+        if (!host || !host->RegisterToolExtension("inspect", Kind, Descriptor, Observe, nullptr)) {
+            OutputDebugStringA("AutotestVRInventorySelection: inspect registration unavailable.\n");
         }
     } catch (...) {
         // A missing or failed registration leaves this inspect kind unavailable.

@@ -9,6 +9,7 @@ import subprocess
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+HOST_HEADER = ROOT.parents[1] / 'common/src/main/native/observation/DevBenchHost.h'
 
 def outside_build(path):
     path = Path(path).resolve()
@@ -80,6 +81,7 @@ def main():
     subprocess.run([str(Path(cmake_path()).with_name('ctest.exe')),'--test-dir',str(build),'-C','Release','--output-on-failure'],check=True)
     manifest = {'schemaVersion':1, 'devbenchApi':downloaded, 'cacheCommits':cache_pins,
                 'inputSchemaSha256':input_schema_hashes(build/'Release/observer_contract_tests.exe')['vr'],
+                'hostHeaderSha256':hashlib.sha256(HOST_HEADER.read_bytes()).hexdigest(),
                 'sourceFiles':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT/'src').glob('*'))}}
     dll=build/'Release/SkyrimWorldObserver.dll'
     if dll.exists():

@@ -1,5 +1,5 @@
 // A read-only DevBench inspect provider in a separate, flat Skyrim SKSE DLL.
-#include "DevBenchAPI.h"
+#include "../observation/DevBenchHost.h"
 #include "../observation/SKSETaskThread.h"
 #include "../observation/SEObserver.h"
 #include "../observation/SECameraBasis.h"
@@ -555,9 +555,8 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
     case SKSE::MessagingInterface::kDataLoaded:
         if (!registered) {
             try {
-                taskThread.Begin(tasks);
-                auto* host = DevBenchAPI::GetDevBenchInterface001();
-                if (host && host->GetBuildNumber() >= 10500) {
+                if (auto* host = SkyrimAutotest::CompatibleHost()) {
+                    taskThread.Begin(tasks);
                     registered = true;
                     if (!host->RegisterToolExtension("inspect", provider, descriptor, Handle, nullptr)) {
                         OutputDebugStringA("AutotestSEPhotographyObserver: duplicate inspect registration.\n");

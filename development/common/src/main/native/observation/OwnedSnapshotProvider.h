@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DevBenchAPI.h"
+#include "DevBenchHost.h"
 #include "SKSETaskThread.h"
 
 #include <Windows.h>
@@ -572,15 +572,18 @@ private:
 
     void Register()
     {
-        if (registered_) {
+        if (registrationAttempted_) {
             return;
         }
-        registered_ = true;
-        taskThread_.Begin(tasks_);
+        registrationAttempted_ = true;
         try {
-            auto* host = DevBenchAPI::GetDevBenchInterface001();
-            if (host && host->GetBuildNumber() >= 10500 &&
-                !host->RegisterToolExtension("inspect", Policy::kind, Policy::descriptor, Handle, this)) {
+            auto* host = SkyrimAutotest::CompatibleHost();
+            if (!host) {
+                OutputDebugStringA("Autotest snapshot: incompatible or missing DevBench host.\n");
+                return;
+            }
+            taskThread_.Begin(tasks_);
+            if (!host->RegisterToolExtension("inspect", Policy::kind, Policy::descriptor, Handle, this)) {
                 OutputDebugStringA("Autotest snapshot: DevBench rejected inspect registration.\n");
             }
         } catch (...) {
@@ -590,7 +593,7 @@ private:
 
     const SKSE::TaskInterface* tasks_;
     SKSETaskThread taskThread_;
-    bool registered_ = false;
+    bool registrationAttempted_ = false;
     bool allowInitialVR_ = false;
     std::atomic<std::uint64_t> world_{0};
     std::atomic<std::uint32_t> initialCell_{0};

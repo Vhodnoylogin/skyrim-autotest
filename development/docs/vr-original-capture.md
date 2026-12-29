@@ -44,7 +44,7 @@ Prepare a clean build directory with these inputs:
 | `xmake.lua` | `tools/native/vr_original_capture.xmake.lua` |
 | `xmake-requires.lock` | `tools/native/vr_original_capture.lock` |
 | `src/` | Headers and sources in `native/vr-capture/` |
-| `sdk/` | `DevBenchAPI.h`, `DevBenchAPI.cpp` and their license from the pinned DevBench SDK |
+| `sdk/` | `native/observation/DevBenchHost.h` from Autotest plus `DevBenchAPI.h`, `DevBenchAPI.cpp` and their license from the pinned DevBench SDK |
 
 Point the `AUTOTEST_CAPTURE_*` variables listed in the build recipe to the
 local headers and matching static libraries. The build uses DevBench SDK
