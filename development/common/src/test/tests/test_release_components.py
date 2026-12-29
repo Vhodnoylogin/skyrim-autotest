@@ -29,6 +29,47 @@ def _sha(raw):
 
 
 class NativeRecipeTests(unittest.TestCase):
+    @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
+    def test_queue_identity_is_pinned_before_either_package_is_written(self):
+        from tools.build.build_nexus import _queue_archive, _queue_pin
+        from dashboard.src.main.install import COMPATIBLE
+        from skyrim_autotest.dashboard import QUEUE_VERSION
+        import io
+        pin = _queue_pin()
+        self.assertEqual(pin['archive'], f'Skyrim-Launch-Queue-{QUEUE_VERSION}.zip')
+        self.assertEqual(set(pin['compatibleVersions']), {*COMPATIBLE, QUEUE_VERSION})
+        files = {'app/START-HERE.md': b'original'}
+        stream = io.BytesIO()
+        release_components.write_archive(stream, files)
+        raw = stream.getvalue()
+        example = dict(pin, sha256=_sha(raw))
+        self.assertEqual(_queue_archive(files, example), (pin['archive'], raw, _sha(raw)))
+        for payload, metadata in (({'app/START-HERE.md': b'changed'}, example),
+                                  (files, dict(example, archive='other.zip'))):
+            with self.assertRaisesRegex(ValueError, 'pin mismatch'):
+                _queue_archive(payload, metadata)
+
+    @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file() and hasattr(Path, 'is_junction'),
+                         'Queue installer needs Python 3.12+ and the checkout')
+    def test_queue_compatibility_requires_the_whole_previous_application(self):
+        from dashboard.src.main import install
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            launcher = root / 'Dashboard.cmd'
+            launcher.write_bytes(b'prior')
+            key = _sha(json.dumps({'Dashboard.cmd': _sha(b'prior')}, sort_keys=True).encode())
+            with patch.dict(install.COMPATIBLE, {'prior': key}):
+                install.verify(root, {}, compatible=True)
+                with self.assertRaises(ValueError):
+                    install.verify(root, {})
+                (root / 'extra').write_bytes(b'')
+                with self.assertRaises(ValueError):
+                    install.verify(root, {}, compatible=True)
+                (root / 'extra').unlink()
+                launcher.write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    install.verify(root, {}, compatible=True)
+
     def test_native_wait_recipe_matches_the_runtime_and_is_se_only(self):
         from skyrim_autotest import se_wait
         wait = json.loads(member('dependencies.json').read_bytes())['seGameWait']

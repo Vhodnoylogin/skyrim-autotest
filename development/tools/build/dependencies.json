@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "storagePolicy": "Keep external programs, source, archives and SDKs outside Git. The MO2 archives include the unmodified Windows x64 Python runtime.",
   "launchQueue": {
-    "archive": "Skyrim-Launch-Queue-0.5.2.zip",
-    "sha256": "7f71487768393f6696dbbfee363bf1312f2c461acc0f163e1fae69dda9989a79",
+    "archive": "Skyrim-Launch-Queue-0.5.3.zip",
+    "sha256": "c67a851f7fdadd37062a2c6f059932452b61f32dc170fb7824066f5c2b826a83",
     "bundledInstaller": "queue/Install.cmd --quiet",
-    "compatibleVersions": ["0.5.1", "0.5.2"],
+    "compatibleVersions": ["0.5.1", "0.5.2", "0.5.3"],
     "install": "Install.cmd --quiet",
     "launcher": "%LOCALAPPDATA%/Skyrim Launch Queue/Dashboard.cmd",
     "scope": "One external installation per Windows account. Use run --requester NAME for automatic acquisition and cleanup."

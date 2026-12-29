@@ -11,8 +11,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 
 
-# Same protocol and database. Reuse the exact previous standalone distribution.
-COMPATIBLE = '63c68bf9b3d5146f849782c5e25d0979b9eada040ffbdf905b17d0bcd4c3e212'
+# Same protocol and database. Match the entire application tree of an earlier release.
+COMPATIBLE = {
+    '0.5.1': '63c68bf9b3d5146f849782c5e25d0979b9eada040ffbdf905b17d0bcd4c3e212',
+    '0.5.2': '4a94088e07bdec2553bffe0086b8a8776755822a1cfc70c9fd889d4c8c763dad',
+}
 SHARED = {'skyrim_autotest/dashboard.py', 'skyrim_autotest/native.py', 'LICENSE'}
 
 
@@ -25,7 +28,7 @@ def verify(folder, expected, *, compatible=False):
             raise ValueError(f'Unexpected link: {path}')
         if path.is_file():
             actual[path.relative_to(folder).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
-    if compatible and hashlib.sha256(json.dumps(actual, sort_keys=True).encode()).hexdigest() == COMPATIBLE:
+    if compatible and hashlib.sha256(json.dumps(actual, sort_keys=True).encode()).hexdigest() in COMPATIBLE.values():
         return
     if actual != expected:
         raise ValueError(f'Files differ from manifest. No overwrite: {folder}')

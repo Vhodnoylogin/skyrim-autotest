@@ -86,7 +86,7 @@ Run the normal profile connection again after changing the enabled set. The conn
 
 ### One shared Skyrim Launch Queue
 
-The installing agent runs `.\queue\Install.cmd --quiet` from either installed edition. Require exit code zero. It installs one external copy at `%LOCALAPPDATA%\Skyrim Launch Queue`, reuses the verified 0.5.1 or 0.5.2 installation and refuses unknown contents. No viewer, extra download or second service is required. Read `START-HERE.md` there for upgrades and external tickets.
+The installing agent runs `.\queue\Install.cmd --quiet` from either installed edition. Require exit code zero. It installs one external copy at `%LOCALAPPDATA%\Skyrim Launch Queue`, reuses a verified 0.5.1, 0.5.2 or 0.5.3 installation and refuses unknown contents. No viewer, extra download or second service is required. Read `START-HERE.md` there for upgrades and external tickets.
 
 For an external test or an MO2 installation, read `%LOCALAPPDATA%\Skyrim Launch Queue\START-HERE.md`. Keep one private token for the operation. Request once, poll status and acquire. Only a fresh `acquired` reply with `canLaunch: true` grants the turn. Close the owned processes and restore the stand before `release --restored`. Check for `closed`. Cancel unused requests. A ticket grants access to the stand only for the authorized task.
 
