@@ -8,9 +8,10 @@ from . import __version__
 from . import component_selection
 from .config import P, ConfigurationError, load, template
 
-PUBLIC_COMMANDS = ("connect", "act", "polygon", "init", "setup", "doctor", "guide", "compatibility", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
+PUBLIC_COMMANDS = ("connect", "act", "polygon", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
                    "status", "recover", "build-driver", "queue", "channel", "dashboard", "asr-bridge",
-                   "owner-speech", "owner-text", "attach-interactive", "finish-interactive")
+                   "owner-speech", "owner-text", "attach-interactive", "finish-interactive",
+                   "compatibility")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
                         "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
                         "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft")
@@ -117,9 +118,6 @@ def main(argv=None):
         from .subject_shutdown import main as review_shutdown
         return review_shutdown([*rest, "--help"] if args.help else rest)
     if args.help:
-        if args.command == 'compatibility':
-            from .research import main as compatibility_main
-            return compatibility_main(['--help'], args.config)
         if args.command in ("run", "preflight"):
             from .runner import main as runner_main
             return runner_main([args.command, "--help"])
@@ -132,6 +130,9 @@ def main(argv=None):
         if args.command == 'connect':
             from .connection import main as connect
             return connect(['--help'])
+        if args.command == 'compatibility':
+            from .research import main as compatibility_main
+            return compatibility_main(['--help'], args.config)
         if args.command in ('act', 'polygon'):
             from importlib import import_module
             return import_module('.' + _DIRECT[args.command], __package__).main([*rest, '--help'])
