@@ -7,7 +7,6 @@ This is a bracketed observation, not an atomic endpoint/process lifetime claim.
 import copy
 import hashlib
 import json
-import math
 import ntpath
 import os
 from pathlib import Path
@@ -15,16 +14,10 @@ import stat
 import time
 
 from .mo2_profile import _file_id, _metadata
+from .numeric import finite
 
 
 LIMIT = 64 * 1024
-
-
-def _finite(value):
-    try:
-        return type(value) in (int, float) and math.isfinite(value)
-    except OverflowError:
-        return False
 
 
 def _identity(game):
@@ -139,7 +132,7 @@ class Admission:
     or full owned process identity changes.
     """
     def __init__(self, session, candidates, selected, *, request, native, deadline):
-        if not _finite(deadline):
+        if not finite(deadline):
             raise ValueError('DevBench startup needs a finite monotonic deadline')
         if (not isinstance(selected, dict) or selected.get('edition') not in ('se', 'vr') or
                 selected.get('executable') != ('SkyrimVR.exe' if selected['edition'] == 'vr' else 'SkyrimSE.exe')):
@@ -148,7 +141,7 @@ class Admission:
         self.selected, self.deadline = dict(selected), deadline
         self.run = copy.deepcopy(session.state.get('id'))
         self.launch = copy.deepcopy(session.state.get('launchIntents', {}).get('game'))
-        if not isinstance(self.launch, dict) or not _finite(self.launch.get('at')):
+        if not isinstance(self.launch, dict) or not finite(self.launch.get('at')):
             raise ValueError('DevBench startup requires the retained game launch intent')
         self.candidates = []
         for index, candidate in enumerate(candidates):

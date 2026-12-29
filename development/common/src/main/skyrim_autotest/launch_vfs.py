@@ -1,13 +1,13 @@
 """Bind declared VFS files to one reserved SKSE operation."""
 
 from http.client import HTTPException
-import math
 import ntpath
 from pathlib import PureWindowsPath
 import time
 
 from . import bridge_vfs, plugin_order
 from .semantic_companion import canonical_hash as digest
+from .numeric import finite
 
 
 _PLUGIN_DIRECTORY = PureWindowsPath('SKSE/Plugins')
@@ -149,7 +149,7 @@ def _require_scope(proof, *, state, target, payload, batched=False):
             or proof['schemaVersion'] != (3 if batched else 2 if extended else 1)
             or proof['runId'] != state['id']
             or any(proof[key] != target[key] for key in ('runId', 'operationId', 'bridgePort'))
-            or type(proof['observedAt']) not in (int, float) or not math.isfinite(proof['observedAt'])
+            or not finite(proof['observedAt'])
             or proof['observedAt'] < target['observedAt']
             or proof['planSha256'] != digest(entries)):
         raise ValueError('Predispatch VFS proof differs from the frozen plan or reserved SKSE operation')

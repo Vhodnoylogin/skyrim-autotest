@@ -7,11 +7,11 @@ and exit telemetry remains distinct from scenario checks.
 from __future__ import annotations
 
 import copy
-import math
 import time
 
 from . import native
 from .exit_projection import first_exit_observation, terminal_exit_observation
+from .numeric import bounded_window, positive_within
 
 
 def _identity(value):
@@ -88,7 +88,7 @@ def request_and_wait(session, seconds=10, *, route='qqq'):
     unknown. Recovery retains the original monotonic deadline. A previous boot's
     dead process returns without creating a fresh grace or sending input.
     """
-    if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 < seconds <= 30:
+    if not positive_within(seconds, 30):
         raise ValueError('Graceful game exit requires a finite grace in(0,30]seconds')
     if route not in ('qqq', 'window-close'):
         raise ValueError('Unknown owned graceful exit route')
@@ -135,9 +135,7 @@ def request_and_wait(session, seconds=10, *, route='qqq'):
         record = existing
         deadline = record.get('deadlineMonotonic')
         started = record.get('startedMonotonic')
-        if (record.get('command') != route or type(deadline) not in (int, float)
-                or type(started) not in (int, float) or not math.isfinite(deadline)
-                or not math.isfinite(started) or not 0 < deadline - started <= 30):
+        if record.get('command') != route or not bounded_window(started, deadline, 30):
             raise RuntimeError('Previous graceful exit deadline is unavailable; never replay its request')
     while True:
         alive = _alive(session, game)

@@ -1,12 +1,12 @@
 """Small identity-bound heartbeat persistence, separate from mutable run state."""
 import copy
 import json
-import math
 import ntpath
 from pathlib import Path
 import time
 
 from .exit_projection import process_identity
+from .numeric import finite
 
 RECOVERY_KEYS = ('owned', 'hardwareFrame', 'hardwareOwner', 'hardwareHoldUntil', 'hardwareHoldUntilTickMs')
 
@@ -42,7 +42,7 @@ def read(directory, state, filename='heartbeat.json'):
         return None
     if (not isinstance(value,dict) or value.get('schemaVersion')!=1 or value.get('id')!=state.get('id')
             or value.get('runner')!=state.get('runner') or type(value.get('healthy')) is not bool
-            or type(value.get('at')) not in (int,float) or not math.isfinite(value['at'])
+            or not finite(value.get('at'))
             or value['at']>time.time()+5 or not isinstance(value.get('recovery'),dict)
             or set(value['recovery'])-set(RECOVERY_KEYS)):
         return None

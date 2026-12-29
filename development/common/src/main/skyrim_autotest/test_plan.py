@@ -1,7 +1,6 @@
 """Review declared behavior coverage without pretending to measure a whole mod."""
 import argparse
 import json
-import math
 from pathlib import Path
 import re
 
@@ -13,7 +12,7 @@ def _identifier(value):
 
 
 def _number(value, maximum):
-    if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= maximum:
+    if type(value) not in (int, float) or not 0 < value <= maximum:
         raise ValueError('Weights, budget and estimated minutes must be finite and positive')
     return value
 
