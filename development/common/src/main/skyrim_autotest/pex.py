@@ -2,7 +2,7 @@
 import base64
 
 from .api_contract import supports
-from .pex_format import OPERANDS, declarations
+from .pex_format import declarations
 from .session_guard import Blocked
 
 # The SE and VR SKSE scripts declaring object-array arguments or results.

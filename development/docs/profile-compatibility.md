@@ -25,7 +25,55 @@ server session throughout the job.
    prerequisite. For an authorized MO2 start, follow the existing shared
    Launch Queue procedure. Keep other sessions and installations untouched.
 
-## Request a report
+## Use the optional Autotest client
+
+With the target MO2 already open, select its external configuration. The
+client uses only the edition, profiles directory, loopback port and token
+file. It never starts a game or edits a profile. Use an existing read-only
+credential with `--research-token-file` if available. Keep the token out
+of command lines and URLs.
+
+```powershell
+python -I -B -X utf8 .\run.py --config $config compatibility
+python -I -B -X utf8 .\run.py --config $config compatibility --profile 'SkyrimVR-Core' --research-token-file $tokenPath
+```
+
+An optional `--saved-id` refers to a retained job on this server. Output
+is the original `skyrim-autotest/compatibility/1` report. Exit code 0 means
+complete with no error-level findings. Code 1 means a complete read with
+errors. Code 2 covers an incomplete read or a blocked request. A blocked
+request reports its reason instead of presenting an empty profile list.
+Read `risk` and `review` even on exit 0.
+
+For a Python agent, import from the installed Autotest package. Obtain
+`token` from a trusted credential file and pass it only in memory.
+
+```python
+from skyrim_autotest.research import Client
+
+client = Client(port=port, token=token, profiles_path=profiles, edition="se")
+job = client.start()
+report = client.wait()
+```
+
+For a single call use the helper in the same module.
+
+```python
+from skyrim_autotest.research import compatibility
+
+report = compatibility(port=port, token=token, profiles_path=profiles,
+                       edition="se", profile=name)
+```
+
+Omit `profile` for all saved profiles. Pass `expected_instance`,
+`expected_boot_id` and `expected_profile`
+to require a previously identified session and active profile.
+`client.status()` polls only this job. To stop early call `client.cancel()`
+and follow its state until terminal. A command-line interrupt requests
+cancellation of the acknowledged job. After a lost response check the
+original job on Bridge before making a new request.
+
+## Request a report directly through HTTP
 
 Send JSON to `POST /research/start`. Use one of the following bodies.
 
@@ -196,23 +244,19 @@ optional in-memory comparison of trusted listings is outside the HTTP
 contract. It checks the linked archive's SHA-256 and compares names,
 lengths and CRC32 values. A matching CRC alone cannot identify a variant.
 
-## How Research embeds the analyzer
+## Where the checks run
 
-The worker imports `inspect_saved` from `compatibility.check`. Its only
-argument from the worker is the trusted `mo2-bridge/saved/1` object bound
-to this instance and selection. Do not accept exported objects from
-HTTP clients. Bridge owns the saved profiles, file index and generator
-observations. Autotest owns the [compatibility analysis](../tools/compatibility/check.py)
-and its tests. Package both `compatibility` and the required
-`skyrim_autotest` modules, including `pex`, from one pinned Autotest
-commit. No second implementation or source checkout is needed at runtime.
+Bridge Research owns the analyzer and its tests. Its worker checks the
+instance, the selected profiles and the saved inputs before reading providers.
+It rechecks the file index and archive settings before returning a report.
+Changed inputs invalidate that result. A stable but incomplete read retains its
+diagnostics. Both products use the same physical MO2, VFS and PEX readers.
 
-Before opening provider files the library calls `saved_profiles.recheck`.
-It builds one physical index, uses the same cache across selected profiles
-and rechecks the index and archive INI inputs before returning. Changes
-raise an error. A stable but incomplete read returns its diagnostics.
+The Autotest client checks the instance and boot, the active profile, the
+package manifest, the job identity, the requested profile and the final
+summary. It returns the original report without reinterpreting any findings.
 
-## Interpret the Autotest result
+## Interpret the Research result
 
 `readComplete` describes only the requested reads. `liveVerified` is always false. The report has four levels. An `error` is a direct inconsistency, a `gap` is missing evidence, a `risk` requires confirmation, and `review` includes optional or inherited conditions. A clean static result cannot certify a game session.
 
@@ -230,6 +274,6 @@ raise an error. A stable but incomplete read returns its diagnostics.
 - Configuration checks cover active OAR branches and variants, distribution targets, wind forms, translation encoding heuristics, selected XML documents and layered seasonal and preset settings. Disabled branches and negative SPID filters are not mandatory dependencies. An unresolved prerequisite may be optional. Runtime predicates, physics behavior and dialogue delivery remain unverified.
 - `generators.behaviorFiles` counts loose behavior HKX under `meshes/actors`. Other mesh folders and internal tool templates have distinct counts. The Bridge data includes assigned targets, inactive or empty layers, unstarred plugins with resources, module selection, scene labels and conflicting project choices. An available output need not be current.
 - `generators.pg` compares originals without the generated layer, patched files in that layer and final winners separately. `archiveStatus` distinguishes a single candidate, an inferred winner, an absent input and a failed read. `multipleArchives` includes CRC32 values of lower candidates. A matching alternative qualifies how an original may have changed. It never changes the selected winner.
-- Bridge rechecks the file projection and registered inputs. Autotest rechecks the profile and game archive settings. Reading a changed input invalidates the result. These observations do not form an atomic filesystem snapshot. `generators.readComplete`, `generators.complete` and `alternativesComplete` distinguish access failures, incomplete generation evidence and problems with inactive alternatives. Check each section's coverage and limits even when the top-level read completed.
+- Bridge rechecks the file projection, registered inputs and archive settings for the profile and game. Reading a changed input invalidates the result. These observations do not form an atomic filesystem snapshot. `generators.readComplete`, `generators.complete` and `alternativesComplete` distinguish access failures, incomplete generation evidence and problems with inactive alternatives. Check each section's coverage and limits even when the top-level read completed.
 
 Review the named providers and applicable mod documentation before editing a profile. Do not change plugin flags, compact records or regenerate outputs solely on this report.

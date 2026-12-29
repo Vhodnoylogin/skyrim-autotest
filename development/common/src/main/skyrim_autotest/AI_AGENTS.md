@@ -1,5 +1,10 @@
 # AI-agent instructions: Skyrim Autotest
 
+For a static profile review on an open MO2 instance, use
+`--config <config.json> compatibility` and optionally `--profile <exact name>`. This calls the Bridge
+Research API without starting Skyrim. Check readComplete before interpreting
+findings. Research is optional for game tests. Never put a token in a prompt.
+
 For a Nexus installation start with START-HERE.md next to Autotest.cmd.
 Use script for fixed steps, agent for autonomous actions or assist for player dialogue.
 Use one Skyrim Launch Queue installation per Windows user. See
