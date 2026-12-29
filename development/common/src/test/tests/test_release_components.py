@@ -40,6 +40,13 @@ class NativeRecipeTests(unittest.TestCase):
                 self.assertTrue(member(name).is_file())
                 self.assertEqual(release_components._role(name), 'se')
 
+    def test_previous_boot_companion_is_vr_developer_only(self):
+        for name in ('tools/recover_vr_reboot.py', 'tests/test_vr_boot_recovery.py'):
+            with self.subTest(name=name):
+                self.assertTrue(member(name).is_file())
+                self.assertEqual(release_components._role(name), 'vr')
+                self.assertNotIn(name, release_components.runtime_files('common', 'vr', 'se'))
+
     @unittest.skipUnless((DEV / 'tools/build/build_nexus.py').is_file(), 'Checkout packaging only')
     def test_nexus_installed_guides_are_navigable_offline(self):
         for edition in ('se', 'vr'):
@@ -59,6 +66,8 @@ class NativeRecipeTests(unittest.TestCase):
                 path.parent.mkdir(exist_ok=True)
                 path.write_bytes((MAIN / name).read_bytes())
             (root / 'skyrim_autotest/debug.py').write_bytes(b'private test')
+            (root / 'tools').mkdir(exist_ok=True)
+            (root / 'tools/recover_vr_reboot.py').write_bytes(b'developer only')
             with patch('tools.build.build_nexus._se_wait_files', return_value={}) as native:
                 bundle = package(root, edition, {}, root)
                 self.assertEqual(native.call_count, int(edition == 'se'))
@@ -78,6 +87,7 @@ class NativeRecipeTests(unittest.TestCase):
                 self.assertNotIn(b'research.cmd', guide.lower())
                 self.assertNotIn(b'compatibility/check.py', guide)
                 self.assertNotIn(PREFIX + 'skyrim_autotest/debug.py', archive.namelist())
+                self.assertNotIn(PREFIX + 'tools/recover_vr_reboot.py', archive.namelist())
                 for name in guides:
                     guide = archive.read(PREFIX+name).decode('utf-8')
                     for target in re.findall(r'\]\(([^)]+)\)', guide):

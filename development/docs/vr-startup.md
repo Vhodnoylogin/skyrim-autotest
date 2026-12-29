@@ -238,6 +238,71 @@ An exit that predates all verified captures remains unknown. For an older
 session, changing executors cannot recreate a lost handle. Keep the recovery
 ticket and original files until restoration is proven.
 
+### Previous Windows boot on a 0.5.1 virtual VR stand
+
+After a Windows restart the original process handles are gone. The
+`recover_vr_reboot.py` companion can document that the
+recorded processes belonged to a previous Windows boot. It cannot establish
+how they exited. This developer tool is separate from the installed mod.
+It targets the local `D:\Skyrim Modding` workspace and the original 0.5.1 VR
+executor. Ordinary startup, shutdown and guardian checks are unchanged.
+
+Use it only on your own interrupted, single-run runtime. Keep the original
+Launch Queue ticket in recovery. Verify ownership and status separately.
+The tool checks the ticket ID in the run, without accessing the queue.
+The last manual `recover` must have stopped with
+`Exact owned exit is UNKNOWN; no retirement` on an admitted SteamVR member.
+Other recovery failures, hardware, a borrowed MO2, unresolved launches,
+partial file restoration and pending shutdown requests require separate
+investigation. Preserve the run and all backups until restoration succeeds.
+
+In PowerShell, use the absolute path to this repository for `$repo` and
+the original mod's `SKSE\SkyrimAutotest` directory for `$executor`.
+Supply the original absolute configuration path, run ID and ticket ID.
+Use the ID, never a queue secret. Run on the same Windows host, outside
+a restricted process sandbox, with access to the complete host process
+list and System log.
+
+```powershell
+$python = Join-Path $executor 'python\python.exe'
+$tool = Join-Path $repo 'development\tools\recover_vr_reboot.py'
+$inputs = @('--config', $cfg, '--run-id', $runId, '--ticket', $ticketId)
+& $python -B -I -X utf8 $tool @inputs
+```
+
+In the portable VR developer kit, the same script is at
+`tools\recover_vr_reboot.py` relative to the kit root.
+
+The default read-only check requires two consistent readings of the latest
+Kernel-General event 12, the CIM boot time and Windows uptime. All previous
+process births and original launch timestamps must precede that boot.
+Each pass brackets read-only probes of every old PID with full process
+inventories. Reuse, access denial, an incomplete inventory or another
+game, MO2 or SteamVR instance stops the check. It also verifies the
+original executor, SteamVR image catalogue, guardian, ownership records,
+configuration, run files and backup hashes.
+
+After a `verified` response, review the run ID and counts. For the same
+unchanged run, set `$check` to the full digest printed in that response.
+The next step repeats the checks under the session mutex. It appends
+`previousBootRecovery` and separate prior-boot retirement records in one
+atomic checkpoint. It keeps the original ledger, known exits and failure.
+
+```powershell
+& $python -B -I -X utf8 $tool @inputs --record $check
+```
+
+Only after `recorded`, run the unchanged installed
+`Autotest.cmd --config <original-config> recover`. A checkpoint alone
+leaves `restored=false`. A changed input, an ambiguous write or any refusal
+requires inspecting the current state before another action. Do not edit
+the ledger or apply another checkpoint to an already recorded run.
+If Steam holds the staged driver, keep the ticket and follow the existing
+Steam restore permissions. The companion cannot restart Steam. Confirm
+all original hashes and absences, save custody, profile removal and
+`done`, `restored` and empty `restoreErrors` before closing the ticket.
+Discard only the run's own temporary files and rollback copies afterwards.
+
 ## Gameplay succeeded but the process crashed at exit
 
 Check `scenarioResult`, `gameTermination`, `heartbeatHealth`, `saveCustody`,

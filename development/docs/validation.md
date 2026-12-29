@@ -1,5 +1,30 @@
 # Validation and scope
 
+## 2026-12-29 VR recovery across a Windows restart
+
+A virtual VR run on 0.5.1 lost its process handles across a host restart.
+The normal executor refused to infer the exit of the old VR server.
+The [previous-boot companion](vr-startup.md#previous-windows-boot-on-a-051-virtual-vr-stand)
+at `829e8d0` verified 18 owned processes plus the runner and guardian.
+Of 15 SteamVR members, three already had verified exits and 12 needed
+previous-boot evidence. Two independent checks agreed on the same inputs.
+The restricted process list had only four entries and was unsuitable.
+The host check verified all 103 snapshot entries, including 75 original
+files and 28 previously absent paths.
+
+The CLAW operator recorded the evidence and used the unchanged installed
+executor. The first restore stopped at a loaded virtual driver. After a
+separately authorized restart of the idle Steam client, the operator
+confirmed all 103 paths twice, unchanged saves, the original driver, no
+temporary profile, no restoration errors and a closed queue ticket.
+The interrupted test remained failed. No exit code was reconstructed.
+
+Offline regression tests also exercise the ordinary recovery refusal,
+atomic evidence recording, restoration, repeat recovery and a new SteamVR
+process appearing after recording. These tests use disposable files and
+simulated process inventories. Later stricter input validation was tested
+on those fixtures without replaying the live recovery.
+
 ## 2026-12-28 Research compatibility engine
 
 The [Research API guide](profile-compatibility.md) describes the client

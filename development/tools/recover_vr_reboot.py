@@ -36,9 +36,13 @@ $t=[DateTimeOffset]::Parse($start[0].'#text',[Globalization.CultureInfo]::Invari
 """
 
 
+class Refusal(ValueError):
+    """A diagnostic that contains no configuration or ticket secret."""
+
+
 def require(ok, why):
     if not ok:
-        raise ValueError(why)
+        raise Refusal(why)
 
 
 def digest(raw):
@@ -74,7 +78,7 @@ def filetime(seconds):
 def verified_boot(cim, start, record, logged, now, uptime):
     require(all(type(x) is int and x > 0 for x in (cim, start, record, logged, now, uptime)),
             'Incomplete Windows boot evidence')
-    require(EPOCH < start <= logged <= now and 0 < now - start and
+    require(EPOCH < start <= logged <= now and start < now and
             abs(start - cim) <= TICKS and abs(start - (now - uptime)) <= SKEW,
             'Windows boot event, CIM and uptime disagree')
     return dict(cimFileTime=cim, kernelStartFileTime=start, kernelRecordId=record,
@@ -105,7 +109,7 @@ def absent(kernel, pid):
     error = ctypes.get_last_error()
     if handle:
         kernel.CloseHandle(handle)
-        raise ValueError('Original PID is queryable or reused')
+        raise Refusal('Original PID is queryable or reused')
     require(error == 87, 'OpenProcess did not prove absence (error %d)' % error)
 
 
@@ -157,12 +161,22 @@ def validate_ledger(api, state, ready, executable):
             and Path(guardian['path']) == Path(runner['path']) == executable,
             'Guardian, runner or executor mismatch')
     lineage = state['launchLineage']
-    require(lineage['runId'] == state['id'] and lineage['status'] == 'admitted'
+    dispatch = state.get('vrSkseDispatch')
+    require(isinstance(dispatch, dict) and api.lineage.matches_dispatch_operation(dispatch, lineage)
+            and lineage['runId'] == state['id'] and lineage['status'] == 'admitted'
             and not api.lineage.recovery_uncertainty(state), 'Unresolved launch lineage')
+    certificate = lineage['certificate']
+    require(certificate['noRestartOrReplay'] is True
+            and all(api.lineage._same(certificate[k]['game'], state['game'])
+                    for k in ('proof', 'initialNative', 'finalNative'))
+            and api.lineage._same(certificate['proof']['loader'], lineage['loader']),
+            'Missing the admitted game and loader certificate')
     intents = state['launchIntents']
     require(set(intents) == {'mo2', 'vr', 'game'} and
             start['requestedAt'] <= start['readyAt'] <= intents['mo2']['at'] <=
             intents['vr']['at'] <= intents['game']['at'], 'Invalid launch order')
+    require(runner['birth'] <= guardian['birth'] <= filetime(start['readyAt']),
+            'Guardian lifetime is inconsistent with its readiness')
     actors = [runner, guardian]
     vr = []
     roles = {'mo2': (lineage['manager'], Path(cfg['mo2_exe'])),
@@ -212,13 +226,15 @@ def validate_ledger(api, state, ready, executable):
                 and proof.get('identityVerified') is True and proof.get('status') == 'exited',
                 'Inconsistent prior retirement or already recorded')
         remaining.remove(old)
-    stage = state['executionStages'][-1]
+    stages = state.get('executionStages')
+    require(isinstance(stages, list) and stages, 'Missing the last recovery attempt')
+    stage = stages[-1]
     failure = stage['failure']
     prefix = 'SteamVR custody refused: '
     require(stage['name'] == 'recovery' and stage['status'] == 'failed'
             and failure['exceptionType'] == 'Refused' and failure['reason'].startswith(prefix),
             'Last failure is not a manual SteamVR recovery refusal')
-    refusal = json.loads(failure['reason'][len(prefix):])
+    refusal = json.loads(failure['reason'][len(prefix):], **api.storage.json_checks())
     require(refusal['stage'] == 'exit' and refusal['reason'] == 'Exact owned exit is UNKNOWN; no retirement'
             and refusal['row'] is None and refusal['identity'] in remaining,
             'Recovery did not stop at the affected unknown-exit check')
@@ -242,7 +258,10 @@ def validate_ledger(api, state, ready, executable):
 def verify_files(api, directory, state, package):
     pins = state['executorHashes']
     api.sources.require_current(package, pins, 'Installed executor changed')
-    require(api.sources.catalogue(api.sources.read(directory / 'executor-source')) == pins,
+    archive = ordinary(directory / 'executor-source', directory=True)
+    captured = list(archive.iterdir())
+    require(pins and {p.name for p in captured} == set(pins) and
+            all(api.storage.sha(ordinary(p)) == pins[p.name] for p in captured),
             'Captured executor differs from installation')
     paths = set()
     backups = 0
@@ -258,7 +277,8 @@ def verify_files(api, directory, state, package):
             backups += 1
         else:
             require(set(row) == {'path', 'exists'}, 'Unexpected backup for an absent target')
-    require(paths and backups, 'Snapshot inventory unavailable')
+    require(paths and backups and len(list((directory / 'backups').iterdir())) == backups,
+            'Snapshot inventory is empty or inconsistent')
     return backups
 
 
@@ -307,12 +327,14 @@ def inspect_run(api, args):
     notice = state['launchNotice']
     require(state['id'] == args.run_id and notice['id'] == args.ticket
             and notice['build'] == '0.5.1' and notice['edition'] == state['gameEdition'] == 'vr'
-            and state['configuration'] == cfg, 'Run, ticket or original configuration mismatch')
+            and canonical(state['configuration']) == canonical(cfg), 'Run, ticket or original configuration mismatch')
     require(state['done'] is False and state['restored'] is False and state['setupStarted'] is True
             and state['result'] == 'failed' and state['phase'] == 'stop-and-restore'
             and state['driverBackend'] == 'file' and not state['preflight'].get('idleMO2')
+            and 'previousBootRecovery' not in state
             and not any(state.get(k) for k in ('borrowedMO2', 'reopenMO2', 'restoringFiles',
-                                               'crashCapture', 'reusableProfile', 'previousBootRecovery')),
+                                               'crashCapture', 'reusableProfile', 'gameRestartTransition',
+                                               'ownedGameRestartCount', 'seSkseDispatch')),
             'Unsupported recovery phase, external owner or completed session')
     identities, pending, times = validate_ledger(api, state, read('guardian-ready.json'), api.executable)
     for name in ('heartbeat.json', 'input-state.json'):
@@ -341,15 +363,18 @@ def execute(api, args):
                        bootStart=first['boot']['kernelStartFileTime'], recordId=first['boot']['kernelRecordId'])
         fingerprint = digest(canonical(binding))
         require(not args.record or args.record == fingerprint, 'Changed recovery binding, check again')
-        for path, pin in pins.items():
-            require(api.storage.sha(ordinary(path)) == pin, 'Recovery input changed before commit')
-        require(list(directory.parent.iterdir()) == [directory], 'Runtime changed')
+        def recheck():
+            require(list(directory.parent.iterdir()) == [directory], 'Runtime changed')
+            for path, pin in pins.items():
+                require(api.storage.sha(ordinary(path)) == pin, 'Recovery input changed before commit')
+
         result = dict(runId=args.run_id, status='verified', check=fingerprint, bootFileTime=binding['bootStart'],
                       bootRecord=binding['recordId'], identities=len(actors), pendingVR=len(pending),
                       snapshots=len(state['snapshots']), backups=backups,
                       inventories=first['inventorySizes'] + second['inventorySizes'],
                       processActions=0, restored=False)
         if not args.record:
+            recheck()
             return result
         # Use the executor's normal atomic checkpoint under the recovery mutex.
         # Keep all ownership, all earlier proofs and the failed outcome intact.
@@ -362,15 +387,14 @@ def execute(api, args):
             require(not api.custody.active_members(session) and
                     not any(r['role'] == 'vr' for r in api.custody.active_owned(session)), 'VR ledger incomplete')
             inventory_check(api, pids)
-            require(api.storage.sha(ordinary(directory / 'state.json')) == pins[directory / 'state.json'],
-                    'State changed before checkpoint')
+            recheck()
             session.save()
         require(read_input(api, directory / 'state.json')[1] == state, 'Checkpoint readback failed')
         return dict(result, status='recorded', next='Run the installed recover with the same config')
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--ticket', required=True, help='Original VR ticket ID, never the key')
@@ -380,9 +404,10 @@ def main():
         require(args.record is None or re.fullmatch('[0-9a-f]{64}', args.record), 'Invalid check digest')
         print(json.dumps(execute(load_api(), args)))
         return 0
-    except (ValueError, OSError, RuntimeError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as exc:
+    except (ValueError, OSError, RuntimeError, KeyError, TypeError, IndexError, AttributeError,
+            OverflowError, subprocess.SubprocessError) as exc:
         print(json.dumps(dict(status='refused', error=type(exc).__name__,
-                              reason=str(exc) if type(exc) is ValueError else 'Unverified input or host operation')))
+                              reason=str(exc) if isinstance(exc, Refusal) else 'Unverified input or host operation')))
         return 2
 
 
