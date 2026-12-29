@@ -13,13 +13,11 @@ Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, A
 | Skyrim Autotest Physics | Optional. Choose the same edition and any combination of Geometry, Havok, CBPC and FSMP observers. |
 | Skyrim Launch Queue (Dashboard) | Optional. Install once outside MO2 if multiple agents share a machine. |
 
-Use an external Windows x64 CPython 3.11 or newer. Follow the [MCP setup guide](development/docs/nexus.md#connect-an-agent-by-api) to register `run.py api` in your agent client. Use `autotest_guide`, `autotest_example` and `autotest_check` to prepare a test. Only `autotest_start` starts the managed session. Call `autotest_status` to verify completion.
+Use an external Windows x64 CPython 3.11 or newer. Follow the [MCP setup guide](development/docs/nexus.md#connect-an-agent-by-api) to register `run.py api` in your agent client.
 
-**Give this prompt to your local agent. Replace only `<MOD_FOLDER>`.**
+**First connection** — Paste the [setup prompt](development/common/src/main/agent-kit/PROMPT.txt) into your agent. Point it to the installed `SKSE\SkyrimAutotest` folder. It reads the API, prepares private folders for results and temporary files, reports what it can verify and waits. You can describe your first task in your own words later.
 
-```text
-My installed Skyrim Autotest mod folder is "<MOD_FOLDER>". Read SKSE\SkyrimAutotest\START-HERE.md there (or START-HERE.md if already in that folder). Follow its agent setup. Detect the edition, MO2 profile, dependencies, plugins and the optional Dashboard yourself. If I gave you a task, use the matching mode and verify the result and cleanup. Otherwise check readiness offline and tell me what is available. Do not start Skyrim, MO2 or the microphone just to check readiness.
-```
+**When you request a test** — The agent can use `autotest_example` and `autotest_check` to prepare a scenario. Only `autotest_start` starts the managed session. Call `autotest_status` to verify completion.
 
 [Requirements and setup](development/docs/nexus.md) include DevBench 1.43.0, MO2 API Bridge, matching SKSE scripts, Address Library and VR driver instructions. Older Skyrim runtimes and GOG have separate compatibility requirements and are not covered by the SE/AE test.
 

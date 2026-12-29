@@ -1,10 +1,22 @@
 # Skyrim Autotest for coding agents
 
-Read START-HERE.md beside run.py. Use the local MCP API for a dedicated profile.
+## First connection
+
+Read START-HERE.md and dependencies.json in the installed kit. Discover the local
+MCP tools and schemas with tools/list. Call autotest_guide for the edition, test
+profile, supported actions, world queries and optional Dashboard installation.
+Report missing information. Keep credentials private.
+
+For setup only, create missing tmp, logs, dumps and screenshots folders under
+the configured external work directory, and runs under the configured runtime.
+Report the paths and wait. Skip scenarios, code changes, reservations and game
+launches until the developer asks for more.
+
+## When the developer requests a test
+
 Use script for fixed steps, agent for a feedback loop or assist for player dialogue.
-Use autotest_guide to discover the installed edition and optional Dashboard.
-Use autotest_check to prepare and validate a scenario. These steps never contact
-the launch queue or reserve a turn. A checkId is valid only on this connection.
+Use autotest_check to prepare and validate a scenario. Neither guide nor check
+reserves a turn. A checkId is valid only on this connection.
 Start only a requested test. Call autotest_start with the checkId and poll
 autotest_status until terminal. Never repeat an uncertain action with a new ID.
 
@@ -35,7 +47,7 @@ Read “Clean up after every attempt” in START-HERE.md. Let the runner protect
 only files that may change. Verify that rollback copies are gone before removing
 your own temporary files, logs, dumps and spent fixtures. Never erase a pending
 recovery, shared dependencies or another user's data. Report space released.
-A managed run must report restored:true and launchNoticeClosed:true.
+A managed run must report restored:true. A queued run must also report launchNoticeClosed:true.
 Read result.json for restoreErrors and gameTermination. Never accept a
 nonzero process exit, even if all scenario checks succeeded.
 For player assistance read player-dialogue.md next to run.py or
@@ -79,8 +91,9 @@ The public workflow uses `config-check --scenario <FILE>`, `preflight`, and
 `run` with a local profile. The maintainer procedure is documented separately
 in `docs/executor-qualification.md`.
 
-For either Skyrim SE or VR, read docs/devbench-139.md and the distributed
-agent-kit/PROMPT.txt. Select the target explicitly (`init --edition se|vr`), keep
+For either Skyrim SE or VR, the full developer kit includes
+docs/devbench-139.md and docs/agent-testing.md. Select the target explicitly
+when creating a new configuration (`init --edition se|vr`), keep
 independent configurations and never install VR runtime resources for SE. Use
 review-plan to critique relevant behavior and weighted planned coverage; technical
 startup assertions and unavailable checks do not count as exercised mod behavior.
