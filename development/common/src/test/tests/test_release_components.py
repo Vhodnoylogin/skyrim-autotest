@@ -127,6 +127,10 @@ class NativeRecipeTests(unittest.TestCase):
                     self.assertIn(marker, guide)
                 self.assertNotIn(b'research.cmd', guide.lower())
                 self.assertNotIn(b'compatibility/check.py', guide)
+                self.assertIn(b'--config <config.json> compatibility', guide)
+                self.assertIn(PREFIX + 'skyrim_autotest/research.py', archive.namelist())
+                self.assertFalse(any('compatibility' in Path(name).parts or 'test_profile_compatibility' in name
+                                     for name in archive.namelist()))
                 self.assertNotIn(PREFIX + 'skyrim_autotest/debug.py', archive.namelist())
                 self.assertNotIn(PREFIX + 'tools/recover_vr_reboot.py', archive.namelist())
                 for name in guides:

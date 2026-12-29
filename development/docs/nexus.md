@@ -70,6 +70,8 @@ both installed editions.
 
 ### Optional saved-profile checks
 
+Run `python -I -B -X utf8 .\run.py --config <config.json> compatibility` against an open MO2 instance. Add `--profile <exact name>` to limit the review to one saved profile. Use `--research-token-file <path>` to select a read-only credential. The client calls the Bridge Research API and returns its original report. Check `readComplete` before reviewing the findings. Exit code 1 indicates a complete report with errors. Code 2 means an incomplete read or a blocked request. Use either this client or the direct HTTP procedure below for a given review.
+
 For a static compatibility review, use the target instance's running MO2 API Bridge and matching Research add-on. Keep Skyrim closed. Do not launch MO2 as a side effect of checking readiness. Use the authorized local Bridge port and the matching `X-Token` header. Keep the token private. Confirm `GET /session` identifies the intended `profilesPath`, `capabilities.research.available` is true and `capabilities.research.modes` includes `compatibility`. If unavailable, report what is missing. The version string alone cannot confirm support.
 
 Send `POST /research/start` with `{"mode":"compatibility"}` for all saved profiles. Add `"profile":"<exact name>"` for one. Keep the returned `id` and poll `GET /research/status?id=<id>&select=summary` until `terminal` is true. On `state=done`, inspect `summary.readComplete` and each `summary.profiles` entry. Report issues and gaps even when a job finishes. Errors and risks can remain after a complete read.
