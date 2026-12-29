@@ -23,7 +23,7 @@ For virtual VR input the [MO2 core](development/docs/nexus.md#virtual-headset-an
 
 [Requirements and setup](development/docs/nexus.md) cover DevBench 1.43.0, MO2 API Bridge, matching SKSE scripts and Address Library. Older Skyrim runtimes and GOG have separate compatibility requirements and are outside the SE/AE test.
 
-For [static compatibility checks of saved SE and VR profiles](development/docs/profile-compatibility.md), use the target MO2 instance’s **Bridge Research API**. Check `GET /session` for the `compatibility` mode. A running Bridge with the matching Research add-on supplies the analyzer. Skyrim stays closed. This optional check needs no source checkout.
+To [check saved SE and VR profiles](development/docs/profile-compatibility.md) on a running MO2 instance, use `python -I -B -X utf8 run.py --config <config.json> compatibility` or call the **Bridge Research API** directly. Research owns the analyzer. Autotest verifies the target and reads the report. Skyrim stays closed. This optional check needs no source checkout.
 
 In **script** mode the executor runs the prepared steps without a model. In **agent** mode the model reads the world and chooses the next command. In [**assist** mode](development/docs/player-dialogue.md) you play and give the paired agent a message or one spoken request. Polygon returns the reply. A separate local Speech Broker worker handles optional speech. [Skyrim Launch Queue](development/docs/launch-queue-install.md) is a separate utility with an optional viewer. When Dashboard is installed, both editions reserve one shared launch slot and retain it through cleanup. The executor starts and restores each owned session.
 

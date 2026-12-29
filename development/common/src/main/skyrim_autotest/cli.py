@@ -10,7 +10,8 @@ from .config import P, ConfigurationError, load, template
 
 PUBLIC_COMMANDS = ("api", "connect", "act", "polygon", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
                    "status", "recover", "build-driver", "queue", "channel", "dashboard", "asr-bridge",
-                   "owner-speech", "owner-text", "attach-interactive", "finish-interactive")
+                   "owner-speech", "owner-text", "attach-interactive", "finish-interactive",
+                   "compatibility")
 MAINTENANCE_COMMANDS = ("guardian", "review-plan", "validate-native14", "qualify-run",
                         "verify-motion", "verify-effect", "verify-snapshot-series", "verify-load",
                         "verify-photo", "verify-owner-capture", "compare-vfs", "review-draft")
@@ -136,6 +137,9 @@ def main(argv=None):
         if args.command == 'connect':
             from .connection import main as connect
             return connect(['--help'])
+        if args.command == 'compatibility':
+            from .research import main as compatibility_main
+            return compatibility_main(['--help'], args.config)
         if args.command in ('act', 'polygon'):
             from importlib import import_module
             return import_module('.' + _DIRECT[args.command], __package__).main([*rest, '--help'])
@@ -152,6 +156,9 @@ def main(argv=None):
         if args.command == 'connect':
             from .connection import main as connect
             return connect(rest, args.config)
+        if args.command == 'compatibility':
+            from .research import main as compatibility_main
+            return compatibility_main(rest, args.config)
         if args.command in _SEMI_TEST_COMMANDS:
             component_selection.require('semi-test')
         if args.command == 'validate-native14':

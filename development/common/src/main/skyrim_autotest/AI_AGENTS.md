@@ -102,6 +102,12 @@ capabilities declared by the scenario. MO2 API Bridge must advertise guarded
 launch targets and retained operation evidence. New target/provider combinations
 need their own native qualification.
 
+For a saved profile review on a running MO2 instance, use
+`--config <config.json> compatibility` and optionally `--profile <exact name>`.
+This calls the Bridge Research API without starting Skyrim. Check
+`readComplete` before interpreting findings. Research is optional for game
+tests. Keep the token out of prompts and command lines.
+
 Use this tool for autonomous, bounded Skyrim SE or VR tests after the owner has
 requested/authorized testing. Existing authorization persists; do not ask again
 for ordinary reversible launches within that scope. New fixture setup and mod

@@ -14,6 +14,8 @@ from pathlib import Path
 import stat
 import time
 
+from .mo2_profile import _file_id, _metadata
+
 
 LIMIT = 64 * 1024
 
@@ -31,17 +33,6 @@ def _identity(game):
             game['birth'] <= 0 or type(game.get('path')) is not str or not game['path']):
         raise ValueError('Malformed owned game identity')
     return {key: game[key] for key in ('pid', 'birth', 'path')}
-
-
-def _file_id(info):
-    return info.st_dev, info.st_ino
-
-
-def _metadata(info):
-    # Python 3.12 Windows lstat/fstat can disagree on st_ctime_ns after writes;
-    # their explicit birth time agrees. On other hosts ctime remains useful.
-    return (*_file_id(info), info.st_size, info.st_mtime_ns,
-            getattr(info, 'st_birthtime_ns', info.st_ctime_ns))
 
 
 def _regular(info):
