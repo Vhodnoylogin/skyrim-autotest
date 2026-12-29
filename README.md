@@ -367,6 +367,8 @@ is required.
 
 ## Build and checks
 
+See the [development backlog](development/docs/backlog.md) for planned work, including Vortex support.
+
 See [release packaging](development/docs/source-tree.md) for the two Windows MO2 builds.
 
 ```powershell
