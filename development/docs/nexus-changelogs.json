@@ -1,4 +1,8 @@
 {
+  "0.6.2": [
+    "Fixed a VR cleanup issue that left Steam and its web helpers using a test run's temporary folders after an authorized client restart.",
+    "Autotest now restores the Windows user's TEMP and TMP for Steam. Set steam_client_temp to use an existing permanent folder on your test drive instead."
+  ],
   "0.6.1": [
     "Added a local MCP API so coding agents can validate a scenario, start a test, inspect failed steps and check restoration.",
     "Combined SE/AE and VR in one MO2 installer. Choose the edition that matches your test instance.",

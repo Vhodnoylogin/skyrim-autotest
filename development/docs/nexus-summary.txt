@@ -1,1 +1,1 @@
-Give your coding agent a local API to test your Skyrim mod in SE, AE or VR. Run a scenario you wrote or let the agent build one from your instructions. Get step-by-step results from the game and a separate report on cleanup.
+Turn a bug report into a repeatable in-game test for your Skyrim mod. Give your coding agent a scenario or let it write one. Skyrim Autotest runs the checks in SE, AE or VR. Skyrim Launch Queue coordinates runs when several agents share a test PC.
