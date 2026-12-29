@@ -155,14 +155,15 @@ def for_pid(pid, timeout):
     return observe(ident, timeout) if ident else _unknown(pid, 'identity')
 
 
-def observe(ident, timeout=0, *, expected=None, notify=None):
+def observe(ident, timeout=0, *, expected=None, notify=None, initial=None):
     """Wait only through progress, rechecking boot, lifetime and deadline on every signal."""
     if type(timeout) is not int or not 0 <= timeout <= 3600:
         raise ValueError('Download timeout must be 0 to 3600 seconds')
     end = time.monotonic() + timeout
     previous = None
     while True:
-        row = snapshot(ident)
+        row = initial if initial is not None else snapshot(ident)
+        initial = None
         if 'birth' in row:
             if expected and (any(row[k] != expected.get(k) for k in ('instanceId', 'serverBootId'))
                              or row['seq'] < expected.get('seq', 0)):
@@ -171,9 +172,11 @@ def observe(ident, timeout=0, *, expected=None, notify=None):
         if notify and changed_key([row]) != previous:
             notify(row)
             previous = changed_key([row])
-        if not timeout or row['state'] not in ('busy', 'settling'):
+        if not timeout:
             return row
         remaining = end - time.monotonic()
         if remaining <= 0:
-            return dict(row, timedOut=True)
+            return dict(_unknown(ident['pid'], 'timeout') if not row['closeBlocked'] else row, timedOut=True)
+        if row['state'] not in ('busy', 'settling'):
+            return row
         wait([row], remaining)
