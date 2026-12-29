@@ -7,6 +7,8 @@ import math
 import time
 
 from . import actor_domain, fixture_anchor as arena, se_camera, se_look
+from .semantic_companion import json_equal
+from .world_events import MainMenuEvents
 from .fixture_actors import PLAYER
 from .platform_client import owned_world
 from .interactive_bindings import BindingError, _native_call
@@ -302,7 +304,6 @@ def _tool(rows, name, arguments):
 
 def _camera_line(rows, view, state, anchor, admission):
     from .inspect_extension import snapshot_cursor
-    from .semantic_companion import json_equal
 
     projection = view['projectionSample']
     nonce = projection['requestNonce']
@@ -324,7 +325,6 @@ def _camera_line(rows, view, state, anchor, admission):
 
 
 def _anchor_lines(rows, state, anchor):
-    from .semantic_companion import json_equal
 
     intent_line, intent = _kind(rows, 'se-standard-shutdown-anchor-intent')
     ready_line, ready = _kind(rows, 'se-standard-shutdown-anchor-prepared')
@@ -379,7 +379,6 @@ def _anchor_lines(rows, state, anchor):
 
 
 def _cache_lines(rows, state, record, anchor, ready_line, menu_line):
-    from .semantic_companion import json_equal
 
     samples = _cache_samples(record, anchor)
     release_line, logged = _kind(rows, 'menu-exit-crosshair-released')
@@ -417,27 +416,15 @@ def _cache_lines(rows, state, record, anchor, ready_line, menu_line):
 def _menu_lifecycle(rows, record, world, returned, selected_line):
     observations = [(i, row) for i, row in rows if row.get('kind') == 'se-standard-exit-lifecycle']
     cursor = record['cursorBeforeMainMenu']
-    opened = False
-    if type(cursor) is not int or cursor < 0:
-        raise ValueError('Standard SE exit lacks an original before-menu lifecycle cursor')
+    monitor = MainMenuEvents(cursor)
     for i, row in observations:
-        head = row['headSeq']
-        if (not returned < i < selected_line or row['world'] != world or row['cursorBefore'] != cursor
-                or type(head) is not int or head < cursor or not isinstance(row['events'], list)):
+        if (not returned < i < selected_line or not json_equal(row['world'], world)
+                or type(row['cursorBefore']) is not int or row['cursorBefore'] != monitor.stream.position):
             raise ValueError('Standard SE menu lifecycle ownership or event window changed')
-        for event in row['events']:
-            data = event['data']
-            if (type(event['seq']) is not int or event['seq'] != cursor + 1 or event['seq'] > head
-                    or not isinstance(data, dict)
-                    or event['topic'] == 'lifecycle' and data.get('event') in ('newGame', 'preLoadGame', 'postLoadGame')):
-                raise ValueError('Standard SE menu lifecycle has a gap or crossed a new owned world')
-            cursor = event['seq']
-            if event['topic'] == 'menu' and data.get('name') == 'Main Menu':
-                if type(data.get('opening')) is not bool:
-                    raise ValueError('Standard SE menu event has no native opening state')
-                opened = data['opening']
-    if (not observations or not opened or cursor != observations[-1][1]['headSeq']
-            or cursor != record['mainMenuCursor'] or record.get('mainMenuOpenedObserved') is not True):
+        monitor.observe(row)
+    if (not observations or not monitor.opened or not monitor.stream.caught_up
+            or not json_equal(monitor.stream.position, record['mainMenuCursor'])
+            or record.get('mainMenuOpenedObserved') is not True):
         raise ValueError('Standard SE exit lacks the newly observed Main Menu event')
     return [i for i, _ in observations]
 
@@ -445,7 +432,6 @@ def _menu_lifecycle(rows, record, world, returned, selected_line):
 def _menu_snapshot(rows, first, last, remembered=None, *, menu_state, selected=False):
     from . import startup_ui
     from .menu_shutdown import selection
-    from .semantic_companion import json_equal
 
     gets = [(i, row) for i, row in rows if first < i < last and row.get('kind') == 'tool'
             and row.get('tool') == 'gfx' and row.get('args', {}).get('op') in ('get', 'batch')]
@@ -469,7 +455,6 @@ def verify(directory, state, result, terminal):
     from . import startup_ui
     from .exit_projection import first_exit_observation
     from .qualification_run import _bytes
-    from .semantic_companion import json_equal
 
     record = state['gracefulGameExit']
     anchor = require_prepared(state)

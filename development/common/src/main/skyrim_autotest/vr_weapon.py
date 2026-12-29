@@ -51,10 +51,10 @@ def _route(backend):
 
 
 def _clear(backend, events):
-    from .owned_saves import lifecycle
+    from .world_events import WORLD_CHANGES, lifecycle
 
     for event in events.read():
-        if event['topic'] == 'scene.cellLoaded' or lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'):
+        if event['topic'] == 'scene.cellLoaded' or lifecycle(event) in WORLD_CHANGES:
             raise ValueError('World changed inside the Vive ready weapon bracket')
         if event['topic'] == 'menu':
             row = event.get('data')
@@ -80,7 +80,7 @@ def _equipment(backend, events, request, before=None):
 
 
 def source(backend, request, anchor):
-    from .owned_saves import Events
+    from .world_events import Events
 
     events = Events(backend, anchor['cursor'], transition_key=anchor['transitionKey'])
     start = _TRANSITIONS[request['targetState']][0]
@@ -97,7 +97,7 @@ def source(backend, request, anchor):
 
 
 def confirm(backend, request, baseline, anchor):
-    from .owned_saves import Events
+    from .world_events import Events
 
     before, route_before = baseline
     events = Events(backend, anchor['cursor'], transition_key=anchor['transitionKey'])

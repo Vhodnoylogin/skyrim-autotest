@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import time
 
-from .session_guard import devbench_endpoint
+from .world_events import Events, WORLD_CHANGES, lifecycle, load_complete, world_changes
 from .api_contract import supports
 from .actor_domain import form
 # Retain the load boundary even when reviewing an archive without its test module.
@@ -311,58 +311,6 @@ def archived_pair(directory, stem):
         raise ValueError(f'Archived ESS/SKSE pair could not be read: {error}') from error
 
 
-class Events:
-    def __init__(self, backend, cursor, *, transition_key=None, probe_binding=None, save_action=None):
-        self.backend, self.cursor = backend, cursor
-        self.transition_key = transition_key
-        self.probe_binding = probe_binding
-        self.save_action = save_action
-    def read(self):
-        from .transport import request
-        b, collected = self.backend, []
-        frontier = self.cursor
-        if type(frontier) is not int or frontier < 0:
-            raise ValueError('Native lifecycle cursor is unavailable or malformed')
-        provenance = {'transitionKey': self.transition_key} if self.transition_key else {}
-        if self.probe_binding is not None:
-            provenance['probeBinding'] = self.probe_binding
-        if self.save_action is not None:
-            provenance['saveAction'] = self.save_action
-        for _ in range(3):
-            port, fenced = devbench_endpoint(b.s)
-            game = copy.deepcopy(b.s.state.get('game'))
-            envelope = request(port, 'api/events?since=' + str(self.cursor), timeout=min(3, b.remaining()))
-            b.s.log('owned-save-lifecycle-envelope',runId=b.s.state.get('id'),
-                    game=game,port=port,cursorRequested=self.cursor,
-                    loadOrdinal=b.s.state.get('ownedLoadTransition',{}).get('ordinal'),
-                    restartOrdinal=b.s.state.get('gameRestartTransition',{}).get('ordinal'),
-                    envelope=envelope, **provenance)
-            if fenced:
-                devbench_endpoint(b.s)
-            if type(envelope) is not dict:
-                raise ValueError('Owned save/load lifecycle stream reset or malformed')
-            events, head = envelope.get('events'), envelope.get('headSeq')
-            if not isinstance(events, list) or type(head) is not int or head < max(frontier, self.cursor):
-                raise ValueError('Owned save/load lifecycle stream reset or malformed')
-            frontier = head
-            for event in events:
-                if not isinstance(event, dict) or type(event.get('seq')) is not int or event['seq'] != self.cursor+1:
-                    raise ValueError('Owned save/load lifecycle event gap')
-                if event['seq'] > head:
-                    raise ValueError('Lifecycle event exceeds producer head')
-                if type(event.get('topic')) is not str or not event['topic']:
-                    raise ValueError('Native lifecycle event topic is unavailable or malformed')
-                self.cursor = event['seq']
-                collected.append(event)
-            if head == self.cursor: return collected
-        raise ValueError('Unseen lifecycle head could not be reconciled within the bound')
-
-
-def lifecycle(event):
-    data = event.get('data', {})
-    return data.get('event', data.get('type')) if event.get('topic') == 'lifecycle' and isinstance(data, dict) else None
-
-
 class BoundSession:
     def __init__(self, backend): self.backend = backend
     def __getattr__(self, name): return getattr(self.backend.s, name)
@@ -404,7 +352,7 @@ def _restart_load_baseline(backend, tag, listener_cursor, mapping_marker):
         raise ValueError('Replacement game is not admitted for the owned load')
     events = Events(backend, 0, save_action={'operation': 'restart-baseline', 'tag': tag})
     observed = events.read()
-    if (events.cursor < listener_cursor or any(lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame')
+    if (events.cursor < listener_cursor or any(lifecycle(event) in WORLD_CHANGES
                                                for event in observed)):
         raise ValueError('Replacement listener differs from its startup checkpoint or changed worlds before owned load')
     if mapping_marker is not None:
@@ -454,7 +402,7 @@ def _destination_matches(scene, menus, destination):
 
 def _save_world_changed(event):
     return (event.get('topic') == 'scene.cellLoaded' or
-            lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'))
+            lifecycle(event) in WORLD_CHANGES)
 
 
 def perform(backend, req, restart_prepare=None):
@@ -609,24 +557,13 @@ def perform(backend, req, restart_prepare=None):
     transition['loadIntent'].update(acknowledged=True, receipt=copy.deepcopy(receipt))
     b.s.save()
     events = Events(b, cursor, save_action={'operation': 'load', 'tag': tag})
-    saw_pre, completed_events, observer_events = False, [], []
+    completed_events, observer_events = [], []
     while True:
         batch = events.read()
-        for event in batch:
-            if event.get('topic') == 'world_observer.lifecycle':
-                observer_events.append(event)
-            name = lifecycle(event)
-            if name == 'newGame': raise ValueError('Unexpected New Game during owned load')
-            if name == 'preLoadGame':
-                if saw_pre: raise ValueError('Repeated load transition; provenance ambiguous')
-                saw_pre = True
-                completed_events.append(event)
-            if name == 'postLoadGame':
-                if not saw_pre or len(completed_events) != 1: raise ValueError('Owned load completion lacks unique ordered preLoadGame')
-                if 'success' in event['data'] and event['data']['success'] is not True:
-                    raise ValueError('Native lifecycle reported a failed owned load')
-                completed_events.append(event)
-        if len(completed_events) == 2: break
+        observer_events.extend(event for event in batch if event.get('topic') == 'world_observer.lifecycle')
+        completed_events.extend(world_changes(batch))
+        if load_complete(completed_events):
+            break
         if se and any(
                 event.get('topic') == 'menu' and event.get('data', {}).get('name') == 'MessageBoxMenu'
                 and event['data'].get('opening') is True for event in batch):
@@ -643,7 +580,7 @@ def perform(backend, req, restart_prepare=None):
     def watch_settle():
         batch = events.read()
         for event in batch:
-            if lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'):
+            if lifecycle(event) in WORLD_CHANGES:
                 raise ValueError('Additional world transition during owned load readiness')
             if event.get('topic') == 'world_observer.lifecycle':
                 observer_events.append(event)

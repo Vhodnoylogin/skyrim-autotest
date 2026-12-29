@@ -2,7 +2,7 @@
 import copy
 import time
 
-from .owned_saves import Events, lifecycle
+from .world_events import Events, LOAD_EVENTS, lifecycle, load_complete, world_changes
 
 
 def current_transition_key(state):
@@ -39,6 +39,7 @@ class InitialWorld:
         from .platform_client import PlatformClient
         self.s, self.mode = session, mode
         self.probe_fixture = probe_fixture
+        self._changes = []
         key = 'probeFixtureTransition' if probe_fixture else 'initialWorldTransition'
         if session.state.get(key):
             raise ValueError('World transition already requested; no replay')
@@ -68,13 +69,13 @@ class InitialWorld:
             raise ValueError('Initial world process identity changed')
         self.events.cursor = self.record['cursor']
         fresh = self.events.read()
-        self.record['events'].extend(copy.deepcopy(fresh))
+        batch = copy.deepcopy(fresh)
+        self.record['events'].extend(batch)
         self.record['cursor'] = self.events.cursor
-        names = [lifecycle(e) for e in self.record['events']
-                 if lifecycle(e) in ('preLoadGame', 'postLoadGame', 'newGame')]
+        self._changes.extend(world_changes(batch))
+        names = [lifecycle(e) for e in self._changes]
         if self.mode == 'fixture':
-            if names not in ([], ['preLoadGame'], ['preLoadGame', 'postLoadGame']):
-                raise ValueError('Initial fixture lacks a unique ordered native load transition')
+            load_complete(self._changes)
         elif self.probe_fixture and names:
             raise ValueError('Unexpected lifecycle change during probe cell transfer')
         elif any(n != 'newGame' for n in names) or len(names) > 1:
@@ -83,14 +84,14 @@ class InitialWorld:
         return names
 
     def fixture_loaded(self):
-        return self.read() == ['preLoadGame', 'postLoadGame']
+        return tuple(self.read()) == LOAD_EVENTS
 
     def complete(self, scene, menus, *, expected_cell=None):
         if self.record['completed']:
             raise ValueError('Initial world transition already completed; no replay')
         names = self.read()
         state = self.s.state
-        if self.mode == 'fixture' and names != ['preLoadGame', 'postLoadGame']:
+        if self.mode == 'fixture' and not load_complete(list(world_changes(self.record['events']))):
             raise ValueError('Initial fixture has no native pre/post load completion')
         from .readiness_state import gameplay_ready
         if not gameplay_ready(scene, menus, expected_cell or state.get('scenario', {}).get('cell')):

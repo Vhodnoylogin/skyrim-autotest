@@ -17,7 +17,10 @@ MENUS = dict(messageBoxOpen=False, openMenus=[], menuStates=[])
 
 
 def event(seq, name):
-    return dict(seq=seq, topic='lifecycle', data=dict(event=name))
+    data = {'event': name}
+    if name == 'postLoadGame':
+        data['loaded'] = True
+    return dict(seq=seq, topic='lifecycle', data=data)
 
 
 def fixture_at(profile):
@@ -255,6 +258,33 @@ class InitialWorldTests(unittest.TestCase):
             w.complete(SCENE, MENUS)
         s.state['gameplayBootstrap'] = dict(completed=True)
         return s, w
+
+    def test_fixture_requires_native_boolean_loaded_even_with_a_playable_old_scene(self):
+        for data in ({}, {'success': True}, {'loaded': False}, {'loaded': None}, {'loaded': 1},
+                     {'loaded': 'true'}, {'loaded': True, 'success': False}):
+            with self.subTest(data=data):
+                session = Session()
+                world = InitialWorld(session, 'fixture')
+                post = dict(seq=12, topic='lifecycle', data=dict(event='postLoadGame', **data))
+                with patch.object(runner.transport, 'request', return_value=dict(
+                        headSeq=12, events=[event(11, 'preLoadGame'), post])), self.assertRaisesRegex(
+                        ValueError, 'postLoadGame.loaded'):
+                    world.complete(SCENE, MENUS)
+                self.assertFalse(world.record['completed'])
+                self.assertFalse(session.state.get('ownedWorldGeneration'))
+
+    def test_fixture_reconciles_a_split_pair_and_does_not_hide_a_later_load(self):
+        session = Session()
+        world = InitialWorld(session, 'fixture')
+        replies = [dict(headSeq=11, events=[event(11, 'preLoadGame')]),
+                   dict(headSeq=12, events=[event(12, 'postLoadGame')]),
+                   dict(headSeq=13, events=[event(13, 'preLoadGame')])]
+        with patch.object(runner.transport, 'request', side_effect=replies):
+            self.assertFalse(world.fixture_loaded())
+            self.assertTrue(world.fixture_loaded())
+            with self.assertRaisesRegex(ValueError, 'Repeated load'):
+                world.complete(SCENE, MENUS)
+        self.assertFalse(world.record['completed'])
 
     def test_late_load_gap_reset_or_incomplete_transition_cannot_be_accepted(self):
         replies = [dict(headSeq=11, events=[event(11, 'postLoadGame')]),

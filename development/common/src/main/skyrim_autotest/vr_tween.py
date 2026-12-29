@@ -1,7 +1,7 @@
 """Observe stock Skyrim VR Tween selections around Vive input."""
 
 from . import vr_inventory
-from .owned_saves import Events, lifecycle
+from .world_events import Events, WORLD_CHANGES, lifecycle
 from .readiness_state import OFFICIAL_BENIGN_MENUS
 from .semantic_companion import result_type
 
@@ -83,7 +83,7 @@ def sample_touch(backend, expiry, tick):
 
 def _require_continuity(events):
     for event in events.read():
-        if event['topic'] == 'scene.cellLoaded' or lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'):
+        if event['topic'] == 'scene.cellLoaded' or lifecycle(event) in WORLD_CHANGES:
             raise ValueError('World changed during Vive Tween input')
         if event['topic'] == 'menu':
             data = event.get('data')
@@ -126,7 +126,7 @@ def swipe_transition(backend, action, anchor, menus, sample):
         raise ValueError('Vive swipe native menu observations disagree')
     opened = modal = closed = False
     for event in Events(backend, anchor['cursor'], transition_key=anchor['transitionKey']).read():
-        if event['topic'] == 'scene.cellLoaded' or lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame'):
+        if event['topic'] == 'scene.cellLoaded' or lifecycle(event) in WORLD_CHANGES:
             raise ValueError('World changed during Vive swipe')
         if event['topic'] != 'menu':
             continue

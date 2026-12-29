@@ -110,7 +110,7 @@ class PlatformClient:
         # An attempted later load must never fall back to the earlier bootstrap.
         from .initial_world import completed_transition
         key, transition = completed_transition(state)
-        from .owned_saves import Events,lifecycle
+        from .world_events import Events, WORLD_CHANGES, lifecycle
         try:
             events = Events(PlatformClient(self.s,min(self.end,time.monotonic()+3)),transition['cursor'], transition_key=key)
             batch = events.read()
@@ -120,7 +120,7 @@ class PlatformClient:
                 name = lifecycle(event)
                 if type(name) is not str or not name:
                     raise ValueError('Malformed native world lifecycle event')
-                if name in ('preLoadGame', 'postLoadGame', 'newGame'):
+                if name in WORLD_CHANGES:
                     raise ValueError('Later world transition invalidates current world lifecycle')
         except Exception:
             transition['worldInvalidated'] = True

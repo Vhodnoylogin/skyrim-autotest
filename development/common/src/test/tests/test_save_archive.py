@@ -148,7 +148,7 @@ def create_archive(root, edition='se', *, with_readback=False, restart_model=Non
                 raise AssertionError(args)
             event('lifecycle', {'event': 'preLoadGame'})
             event('world_observer.lifecycle', {'phase': 'invalidated'})
-            event('lifecycle', {'event': 'postLoadGame'})
+            event('lifecycle', {'event': 'postLoadGame', 'loaded': True})
             event('scene.cellLoaded', {'cell': 'QASmoke'})
         else:
             raise AssertionError((route, args))
@@ -376,6 +376,17 @@ class SaveArchiveTests(ArchiveTestCase):
         proof = save_archive.verify(self.directory, 'steps', 2)
         self.assertEqual(proof.get('status'), 'unverified')
         self.assertIn('one original native load', proof['reason'])
+
+    def test_contradictory_post_load_event_cannot_be_overridden_by_playable_scene(self):
+        def fail(rows):
+            for row in rows:
+                for event in row.get('envelope', {}).get('events', []):
+                    if event.get('data', {}).get('event') == 'postLoadGame':
+                        event['data'].update(loaded=False, success=True)
+        self.mutate_journal(fail)
+        proof = save_archive.verify(self.directory, 'steps', 2)
+        self.assertEqual(proof.get('status'), 'unverified')
+        self.assertIn('postLoadGame.loaded', proof['reason'])
 
     def test_missing_original_load_envelope(self):
         def remove(rows):

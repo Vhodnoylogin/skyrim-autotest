@@ -1,6 +1,6 @@
 """Corroborate observed menu transitions using the owned world guard journal."""
 
-from .owned_saves import lifecycle
+from .world_events import EventCursor, EventError, WORLD_CHANGES, lifecycle
 from .semantic_companion import json_equal
 
 
@@ -17,8 +17,8 @@ def _window(rows, begin, end):
     if (type(cursor) is not int or cursor < 0 or type(game) is not dict or not game
             or type(generation) is not int or generation <= 0):
         raise ValueError('unbound-world')
-    starting_cursor = cursor
-    head = None
+    stream = EventCursor(cursor)
+    page_seen = False
     events = []
     for line, row in rows:
         if not start_line < line <= finish_line:
@@ -26,29 +26,23 @@ def _window(rows, begin, end):
         if not json_equal(row.get('game'), game):
             raise ValueError('game-identity-changed')
         if row['kind'] == VALIDATED:
-            if (type(row.get('cursor')) is not int or row['cursor'] != cursor or head != cursor
+            if (type(row.get('cursor')) is not int or row['cursor'] != stream.position
+                    or not page_seen or not stream.caught_up
                     or type(row.get('generation')) is not int or row['generation'] != generation):
                 raise ValueError('unreconciled-world-guard')
-            head = None
+            page_seen = False
             continue
-        envelope = row.get('envelope')
-        if (type(row.get('cursorRequested')) is not int or row['cursorRequested'] != cursor
-                or type(envelope) is not dict or type(envelope.get('events')) is not list
-                or type(envelope.get('headSeq')) is not int):
+        if type(row.get('cursorRequested')) is not int or row['cursorRequested'] != stream.position:
             raise ValueError('invalid-event-envelope')
-        producer_head = envelope['headSeq']
-        if producer_head < max(cursor, head if head is not None else cursor):
-            raise ValueError('event-stream-reset')
-        for event in envelope['events']:
-            if (type(event) is not dict or type(event.get('seq')) is not int or event['seq'] != cursor + 1
-                    or event['seq'] > producer_head or type(event.get('topic')) is not str):
-                raise ValueError('event-stream-gap')
-            cursor = event['seq']
-            events.append(event)
-        head = producer_head
-    if cursor != finish['cursor']:
+        try:
+            events.extend(stream.advance(row.get('envelope')))
+        except EventError as error:
+            raise ValueError(error.reason) from error
+        page_seen = True
+    if (type(finish.get('cursor')) is not int or stream.position != finish['cursor']
+            or page_seen and not stream.caught_up):
         raise ValueError('unreconciled-event-stream')
-    return starting_cursor, cursor, events
+    return cursor, stream.position, events
 
 
 def observe(rows, samples, returned_line, action, *, expected_world=None):
@@ -77,7 +71,7 @@ def observe(rows, samples, returned_line, action, *, expected_world=None):
                'cursorBefore': start, 'cursorAfter': finish}
     changes = []
     for event in events:
-        if lifecycle(event) in ('newGame', 'preLoadGame', 'postLoadGame') or event['topic'] == 'scene.cellLoaded':
+        if lifecycle(event) in WORLD_CHANGES or event['topic'] == 'scene.cellLoaded':
             raise ValueError('Observed a world transition inside the Inventory sample bracket')
         if event['topic'] != 'menu':
             continue

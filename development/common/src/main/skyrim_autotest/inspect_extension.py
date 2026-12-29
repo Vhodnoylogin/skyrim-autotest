@@ -430,7 +430,7 @@ def _observer_transition(state, game, generation):
 
 
 def _probe_cell_origin(state, transition, game, generation):
-    from .owned_saves import lifecycle
+    from .world_events import WORLD_CHANGES, lifecycle
     from .readiness_state import gameplay_ready
 
     origin = state.get('initialWorldTransition', {})
@@ -447,7 +447,7 @@ def _probe_cell_origin(state, transition, game, generation):
             or not isinstance(cell, str) or not gameplay_ready(transition.get('scene'), transition.get('menus'), cell)
             or type(events) is not list or len(events) > head - start
             or any(type(row) is not dict or not _bounded(row.get('seq'), start + index, start + index)
-                   or lifecycle(row) in ('preLoadGame', 'postLoadGame', 'newGame')
+                   or lifecycle(row) in WORLD_CHANGES
                    for index, row in enumerate(events, 1))
             or not any(row['seq'] > since and row.get('topic') == 'scene.cellLoaded'
                        and type(row.get('data')) is dict and row['data'].get('cell') == cell for row in events)):
@@ -478,7 +478,7 @@ def _initial_vr_cell(state, game, generation):
 
 
 def _initial_cell(state, game, generation, *, allow_desktop, explain=False):
-    from .owned_saves import lifecycle
+    from .world_events import WORLD_CHANGES, lifecycle
     from .readiness_state import gameplay_ready
 
     origin = state.get('initialWorldTransition', {})
@@ -508,7 +508,7 @@ def _initial_cell(state, game, generation, *, allow_desktop, explain=False):
     if (type(events) is not list or not _bounded(start) or not _bounded(head, start)
             or len(events) > head - start
             or any(type(row) is not dict or not json_equal(row.get('seq'), start + i)
-                   or lifecycle(row) in ('preLoadGame', 'postLoadGame', 'newGame')
+                   or lifecycle(row) in WORLD_CHANGES
                    for i, row in enumerate(events, 1))):
         return None
     scene = origin['scene']['cell']

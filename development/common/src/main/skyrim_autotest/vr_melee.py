@@ -92,7 +92,7 @@ def _fixture(session, tag):
 
 def perform(backend, request):
     from .initial_world import guard_checkpoint
-    from .owned_saves import Events
+    from .world_events import Events
 
     session = backend.s
     state = session.state

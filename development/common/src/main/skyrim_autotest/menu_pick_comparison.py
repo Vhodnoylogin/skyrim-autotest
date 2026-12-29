@@ -6,7 +6,7 @@ import time
 from . import inspect_extension, se_look
 from .actor_domain import returned_form
 from .initial_world import completed_transition
-from .owned_saves import Events, lifecycle
+from .world_events import Events, WORLD_CHANGES, lifecycle
 from .platform import Backend
 
 
@@ -92,7 +92,7 @@ def compare(session, world, cell, settled, cached, deadline, read_cache):
         last = result['nativeAfter'] = _read(backend, export, admission, world, fixture, settled, cell, first)
         events = Events(backend, cursor, transition_key=key)
         fresh = events.read()
-        if (any(lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame')
+        if (any(lifecycle(event) in WORLD_CHANGES
                 or event['topic'] == 'scene.cellLoaded' for event in fresh)
                 or _checkpoint(state, world) != (key, cursor)):
             raise ValueError('Owned world transitioned during the SE pick comparison')

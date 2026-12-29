@@ -87,7 +87,7 @@ class QualificationSaveTests(unittest.TestCase):
                       'afterGame': game, 'worldGeneration': 3, 'loadIntent': intent, 'destinationCell': identity,
                       'cursorBefore': 31, 'cursor': 36, 'scene': scene,
                       'events': [{'seq': 33, 'topic': 'lifecycle', 'data': {'event': 'preLoadGame'}},
-                                 {'seq': 35, 'topic': 'lifecycle', 'data': {'event': 'postLoadGame', 'success': True}}]}
+                                 {'seq': 35, 'topic': 'lifecycle', 'data': {'event': 'postLoadGame', 'loaded': True}}]}
         self.state.update(game=game, ownedSaves={'cycle-checkpoint': copy.deepcopy(record)},
                           ownedLoadTransition=copy.deepcopy(transition), ownedLoadHistory=[copy.deepcopy(transition)],
                           ownedWorldGeneration=3, gameplayBootstrap={'completed': True,
@@ -231,8 +231,16 @@ class QualificationSaveTests(unittest.TestCase):
         for transition in (self.state['ownedLoadTransition'], *self.state['ownedLoadHistory']):
             transition['loadIntent']['receipt']['name'] = self.stem
             transition['events'][1]['data']['success'] = False
-        with self.assertRaisesRegex(ValueError, 'out of order or failed'):
+        with self.assertRaisesRegex(ValueError, 'failed owned load'):
             self.verify()
+
+    def test_archive_rejects_load_attempt_without_explicit_success(self):
+        for loaded in (False, 1, None, 'true'):
+            with self.subTest(loaded=loaded):
+                for transition in (self.state['ownedLoadTransition'], *self.state['ownedLoadHistory']):
+                    transition['events'][1]['data'].update(loaded=loaded, success=True)
+                with self.assertRaisesRegex(ValueError, 'postLoadGame.loaded'):
+                    self.verify()
 
     def test_load_must_keep_exact_process_next_generation_and_observed_cell(self):
         for transition in (self.state['ownedLoadTransition'], *self.state['ownedLoadHistory']):

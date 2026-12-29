@@ -31,7 +31,7 @@ _MODULES = {
         startup_diagnostics startup_wait
         editions effect_archive effect_witness executor_sources exit_projection
         fixture_actors fixture_anchor fixture_files fixture_request fixture_visibility
-        frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity world_state
+        frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity world_events world_state
         inspect_dependencies inspect_extension inspect_series installation installed_plugins interactive
         interactive_artifacts interactive_bindings inventory_events launch_attempts launch_lineage
         launch_receipts launch_recovery launch_refusal launch_vfs legacy_adapters managed_profile_archive

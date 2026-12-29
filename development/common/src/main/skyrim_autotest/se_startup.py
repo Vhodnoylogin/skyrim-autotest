@@ -1,5 +1,6 @@
 """SE startup admission using listener-side native events, before task requests."""
 import time
+from .world_events import MainMenuEvents
 from .fixture_files import verify
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ def wait_main_menu(session, timeout=75):
     from .session_guard import Blocked
     session.phase('se-native-startup-events', timeout + 5)
     end = time.monotonic() + timeout
-    cursor, loaded, menu = 0, False, False
+    monitor = MainMenuEvents(0)
     samples = []
     while time.monotonic() < end:
         remaining = end - time.monotonic()
@@ -23,34 +24,20 @@ def wait_main_menu(session, timeout=75):
         remaining = end - time.monotonic()
         if remaining <= 0:
             break
-        envelope = transport.request(session.state['port'], 'api/events?since=' + str(cursor),
-                                  timeout=min(3, remaining))
-        events, head = envelope.get('events'), envelope.get('headSeq')
-        if (not isinstance(events, list) or type(head) is not int or head < cursor):
-            raise Blocked('SE startup event stream reset or malformed')
-        for event in events:
-            if (not isinstance(event, dict) or type(event.get('seq')) is not int
-                    or event['seq'] != cursor + 1 or event['seq'] > head):
-                raise Blocked('SE startup event gap; readiness is unavailable')
-            cursor = event['seq']
-            data = event.get('data', {})
-            if event.get('topic') == 'lifecycle' and isinstance(data, dict):
-                name = data.get('event')
-                if name in ('newGame', 'preLoadGame', 'postLoadGame'):
-                    raise Blocked('Unexpected world transition before SE startup admission')
-                if name == 'dataLoaded':
-                    loaded = True
-            if event.get('topic') == 'menu' and isinstance(data, dict) and data.get('name') == 'Main Menu':
-                if type(data.get('opening')) is not bool:
-                    raise Blocked('Malformed SE native Main Menu event')
-                menu = data['opening']
-        sample = {'frame': health.get('frame'), 'cursor': cursor, 'head': head,
-                  'dataLoaded': loaded, 'mainMenuOpen': menu}
+        envelope = transport.request(session.state['port'], 'api/events?since=' + str(monitor.stream.position),
+                                     timeout=min(3, remaining))
+        try:
+            monitor.observe(envelope)
+        except ValueError as error:
+            raise Blocked(f'SE startup event stream: {error}') from error
+        cursor = monitor.stream.position
+        sample = {'frame': health.get('frame'), 'cursor': cursor, 'head': monitor.stream.head,
+                  'dataLoaded': monitor.loaded, 'mainMenuOpen': monitor.opened}
         if not samples or sample != samples[-1]:
             samples.append(sample)
             session.log('se-native-startup-observation', **sample)
         # A newer stream head is not yet observed evidence. Drain it first.
-        if loaded and menu and cursor == head and time.monotonic() <= end:
+        if monitor.loaded and monitor.opened and monitor.stream.caught_up and time.monotonic() <= end:
             session.state['seStartupAdmission'] = {'completed': True, 'game': dict(game),
                 'cursor': cursor, 'samples': samples,
                 'basis': 'contiguous native dataLoaded and Main Menu; not gameplay readiness'}

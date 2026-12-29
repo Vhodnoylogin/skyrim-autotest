@@ -11,6 +11,7 @@ from . import game_shutdown as exit_observation
 
 
 from . import startup_ui
+from .world_events import MainMenuEvents
 
 CONTRACT = startup_ui.CONTRACT
 QUIT_INDEX = {'se': 9, 'vr': 7}
@@ -221,34 +222,20 @@ def request_and_wait(session, seconds=45):
                         or str(answer.get('returnedType')).casefold() != 'none'
                         or 'returned' not in answer or answer['returned'] is not None):
                     raise ValueError('QuitToMainMenu completion unavailable; no replay')
-                opened = False
+                monitor = MainMenuEvents(cursor)
                 while True:
                     if not exit_observation._alive(session, game):
                         raise RuntimeError('Game ended before desktop quit was requested')
                     envelope = request(session.state['port'], 'api/events?since=' + str(cursor),
                                        timeout=min(3, remaining()))
                     before = cursor
-                    events, head = envelope.get('events'), envelope.get('headSeq')
-                    if not isinstance(events, list) or type(head) is not int or head < cursor:
-                        raise ValueError('Exit event stream reset or malformed')
-                    for event in events:
-                        if (not isinstance(event, dict) or type(event.get('seq')) is not int
-                                or event['seq'] != cursor + 1 or event['seq'] > head
-                                or not isinstance(event.get('data'), dict)):
-                            raise ValueError('Exit event stream has a gap')
-                        cursor = event['seq']
-                        data = event['data']
-                        if event.get('topic') == 'lifecycle' and data.get('event') in ('newGame', 'preLoadGame', 'postLoadGame'):
-                            raise ValueError('Unexpected world load during owned menu exit')
-                        if event.get('topic') == 'menu' and data.get('name') == 'Main Menu':
-                            if type(data.get('opening')) is not bool:
-                                raise ValueError('Malformed Main Menu transition')
-                            opened = data['opening']
+                    events = monitor.observe(envelope)
+                    cursor, head = monitor.stream.position, monitor.stream.head
                     record['mainMenuCursor'] = cursor
                     if standard:
                         session.log('se-standard-exit-lifecycle', world=anchor['world'],
                                     cursorBefore=before, headSeq=head, events=copy.deepcopy(events))
-                    if opened and cursor == head and 'Main Menu' in menus()['openMenus']:
+                    if monitor.opened and monitor.stream.caught_up and 'Main Menu' in menus()['openMenus']:
                         record['mainMenuOpenedObserved'] = True
                         session.save()
                         break

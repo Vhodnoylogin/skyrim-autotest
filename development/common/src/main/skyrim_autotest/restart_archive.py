@@ -5,6 +5,7 @@ import ntpath
 import re
 
 from . import launch_lineage, launch_receipts, owned_saves, restart_budget
+from .world_events import WORLD_CHANGES
 from .editions import TARGETS
 from .qualification_run import _entries, _require
 from .save_archive import _kind, _lifecycle, _one, _restart_for_game, _tool
@@ -213,7 +214,7 @@ def verify_restart(directory, state, rows, scoped, slot, guard, intent, transiti
     anchor = {**baseline, 'cursor': 0, 'worldGeneration': transition['beforeWorld']['worldGeneration']}
     _, events = _lifecycle(rows, scoped, anchor, tag, 'restart-baseline', start, target, baseline['cursor'],
                            state['id'], transition['ordinal'], ordinal)
-    _require(not any(owned_saves.lifecycle(event) in ('newGame', 'preLoadGame', 'postLoadGame') for event in events),
+    _require(not any(owned_saves.lifecycle(event) in WORLD_CHANGES for event in events),
              'Replacement process changed worlds before the designated owned load')
     if state['gameEdition'] == 'se':
         _se_mapping(directory, state, scoped, history, baseline, record, start, target, events)

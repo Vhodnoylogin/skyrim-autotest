@@ -9,6 +9,7 @@ import zlib
 
 from . import capture_artifact, capture_events, inspect_extension, inventory_events, owned_saves, save_archive
 from . import photography, photography_pose, photography_region, se_photography
+from .world_events import WORLD_CHANGES
 from .actor_domain import form
 from .capture_artifact import image_info
 from .qualification_modules import _valid_game, require_image
@@ -296,7 +297,7 @@ def _observer_epoch(rows, scoped, line, cursor, admission):
         anchor = {'cursor': transition['cursor'], 'game': world['game'], 'generation': world['worldGeneration']}
         _, _, native_events = inventory_events._window(sorted(envelopes + guards),
                                                         (boundary, anchor), (guard_line, guard))
-        _require(not any(owned_saves.lifecycle(event) in ('preLoadGame', 'postLoadGame', 'newGame')
+        _require(not any(owned_saves.lifecycle(event) in WORLD_CHANGES
                          for event in native_events), 'World Observer sample crossed a subsequent game load')
     else:
         native_events = [event for _, row in envelopes if row['transitionKey'] == _WORLDS[marker['kind']]

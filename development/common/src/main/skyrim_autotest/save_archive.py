@@ -16,6 +16,7 @@ from .readiness_state import OFFICIAL_MENU_CONTRACT
 from .semantic_companion import json_equal
 from .scenarios import validate
 from .save_mapping import VR_NONCE_MODE
+from .world_events import WORLD_CHANGES, lifecycle, load_complete, world_changes
 
 
 _WORLDS = {
@@ -23,7 +24,6 @@ _WORLDS = {
     'probe-fixture-world-completed': 'probeFixtureTransition',
     'owned-load-completed': 'ownedLoadTransition',
 }
-_CROSSINGS = {'newGame', 'preLoadGame', 'postLoadGame'}
 _MARKERS = {*_WORLDS, 'owned-save-intent', 'owned-save-completed', 'owned-load-intent',
             'readiness-api-contract', inventory_events.ENVELOPE, inventory_events.VALIDATED}
 _RESTART_MARKERS = {'owned-game-restart-stop', 'owned-game-restart-dispatch-reserved',
@@ -225,7 +225,7 @@ def _checkpoint(rows, scoped, end, source, state):
     anchor = boundary, {'cursor': transition['cursor'], 'game': source['game'],
                         'generation': source['worldGeneration']}
     _, _, events = inventory_events._window(authority, anchor, (line, guard))
-    _require(not any(owned_saves.lifecycle(event) in _CROSSINGS for event in events),
+    _require(not any(lifecycle(event) in WORLD_CHANGES for event in events),
              'Save/load source crossed an unowned world transition')
     return line, transition.get('ordinal')
 
@@ -259,7 +259,7 @@ def _lifecycle(rows, scoped, source, tag, operation, begin, end, cursor, run_id,
     anchor = {'cursor': source['cursor'], 'game': source['game'], 'generation': source['worldGeneration']}
     _require(envelopes[-1][1]['envelope'].get('headSeq') == cursor, f'{operation} did not reconcile the native head')
     _, _, events = inventory_events._window(envelopes, (begin, anchor), (end, {**anchor, 'cursor': cursor}))
-    _require(all(owned_saves.lifecycle(event) for event in events if event['topic'] == 'lifecycle'),
+    _require(all(lifecycle(event) for event in events if event['topic'] == 'lifecycle'),
              f'{operation} contains a malformed native lifecycle event')
     return envelopes, events
 
@@ -328,7 +328,7 @@ def _save(directory, state, rows, scoped, slot, tag):
     prior_restart = _restart_for_game(state, source['game'])
     envelopes, events = _lifecycle(rows, scoped, source, tag, 'save', line, end, record['eventCursor'],
                                    state['id'], ordinal, prior_restart and prior_restart['ordinal'])
-    saves_observed = [event for event in events if owned_saves.lifecycle(event) == 'saveGame']
+    saves_observed = [event for event in events if lifecycle(event) == 'saveGame']
     _require(len(saves_observed) == 1 and json_equal(saves_observed[0], record['saveEvent'])
              and not any(owned_saves._save_world_changed(event) for event in events),
              'Save did not observe one native save event in the same world')
@@ -401,9 +401,8 @@ def _load(directory, state, rows, scoped, slot, tag, record, save_proof):
     line = _dispatch(rows, scoped, slot, begin, end, 'load', request, intent['receipt'])
     envelopes, events = _lifecycle(rows, scoped, after, tag, 'load', line, end, transition['cursor'],
                                    state['id'], ordinal, restart and restart['ordinal'])
-    crossing = [event for event in events if owned_saves.lifecycle(event) in _CROSSINGS]
-    _require([owned_saves.lifecycle(event) for event in crossing] == ['preLoadGame', 'postLoadGame']
-             and crossing[-1]['data'].get('success', True) is True and json_equal(crossing, transition['events'])
+    crossing = list(world_changes(events))
+    _require(load_complete(crossing) and json_equal(crossing, transition['events'])
              and json_equal([event for event in events if event['topic'] == 'world_observer.lifecycle'],
                             transition['observerLifecycleEvents']),
              'Load lacks the original unique ordered native pre/post-load events')

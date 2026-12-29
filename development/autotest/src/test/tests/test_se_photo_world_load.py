@@ -48,7 +48,7 @@ class LoadModel(Model):
             self.camera.update(freeCam=False, freeCamOwned=False, pov='first', stateId=11)
             for topic, payload in (
                     ('lifecycle', {'event': 'preLoadGame'}),
-                    ('lifecycle', {'event': 'postLoadGame', 'success': True}),
+                    ('lifecycle', {'event': 'postLoadGame', 'loaded': True}),
                     ('world_observer.lifecycle', {'schemaVersion': 1, 'sessionId': SESSION, 'loading': False,
                                                   'loadGeneration': self.load_generation, 'loadSucceeded': True,
                                                   'producerMonotonicNs': 1101})):
