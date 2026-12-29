@@ -96,7 +96,9 @@ class Packages(unittest.TestCase):
             binary = root / 'dependencies/driver-build/driver_null.dll'
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b'reviewed x64 adapter')
-            receipt = dict(vr_driver.BUILD, dllSha256=runner.sha(binary), sourceFileHashes=sdk['files'])
+            receipt = dict(vr_driver.BUILD, dllSha256=runner.sha(binary), sourceFileHashes=sdk['files'],
+                           source=vr_driver.SOURCE + '.git', sdkHeader=vr_driver.SDK_HEADER,
+                           compilationSources=vr_driver.translation_units(sdk))
             path = binary.with_name('manifest.json')
             path.write_text(json.dumps(receipt))
             with self.assertRaisesRegex(ValueError, 'Unexpected VR adapter'):

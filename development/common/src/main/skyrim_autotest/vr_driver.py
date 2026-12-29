@@ -5,12 +5,18 @@ import os
 from pathlib import Path
 import stat
 
+from .storage import json_checks
+
 from . import installation
 from .session_guard import Blocked
 
 
 PACKAGE = Path(__file__).resolve().parent
 DIRECTORY = 'virtual-vr'
+REPOSITORY = 'DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit'
+SOURCE = 'https://github.com/' + REPOSITORY
+SDK_HEADER = 'https://raw.githubusercontent.com/ValveSoftware/openvr/v1.26.7/headers/openvr_driver.h'
+EXTERNAL = 'dependencies/driver-build/'
 DLL = 'bin/win64/driver_null.dll'
 RESOURCES = {
     'driver.vrdrivermanifest': '6f1b77fe8c8a8a606fe5c7ade3ce1bf2333346509f68aef2c90a556115b3112f',
@@ -26,7 +32,7 @@ BUILD = {
     'ownProtocolSha256': 'b6230e0f6bcd93cfaa6b8048dbddb6a874d887c033425cd69733e5545d931218',
     'protocolV2Sha256': 'd7fe73422fb3930c7b241933b1cf08132732fbcf7bdb04851cc75e7345496a13',
     'sourceCatalogueSha256': '0693f0a69a1b072ccd427127eaa855b9aa4c18677f5156d4456a96cb67ea30df',
-    'buildScriptSha256': 'db47110a743c42d62a184df36cb1be3fa5e179d4f6474221eb727fea2e023a05',
+    'buildScriptSha256': '2edc59f2c1f69ce5eba82f3c1701e17bf8826ca79aa70a2889b7beb41d6e3af8',
 }
 INPUTS = {'autotest_protocol.h': 'ownProtocolSha256', 'driver_protocol_v2.h': 'protocolV2Sha256',
           'driver_sources.json': 'sourceCatalogueSha256', 'build_driver.py': 'buildScriptSha256'}
@@ -61,8 +67,10 @@ def qualification_proof(state, archive_sha256):
     return dict(stockDriverArchiveSha256=archive_sha256)
 
 
-def read_pinned(base, name, digest, limit=1024 * 1024):
+def _read_member(base, name, limit, *, allow_missing=False):
     """Check fixed members without following junctions or accepting extra bytes."""
+    if Path(name).anchor or '..' in Path(name).parts or ':' in name:
+        raise Blocked('Invalid VR driver member: ' + name)
     path = Path(base) / name
     try:
         for part in reversed(path.relative_to(base).parents):
@@ -76,16 +84,60 @@ def read_pinned(base, name, digest, limit=1024 * 1024):
         with path.open('rb') as stream:
             raw = stream.read(limit + 1)
     except OSError as exc:
+        if allow_missing and isinstance(exc, FileNotFoundError):
+            raise
         raise Blocked('Missing or unreadable VR driver member: ' + name) from exc
-    if len(raw) != entry.st_size or hashlib.sha256(raw).hexdigest() != digest:
+    if len(raw) != entry.st_size:
+        raise Blocked('VR driver member changed while reading: ' + name)
+    return raw
+
+
+def read_pinned(base, name, digest, limit=1024 * 1024):
+    raw = _read_member(base, name, limit)
+    if hashlib.sha256(raw).hexdigest() != digest:
         raise Blocked('VR driver SHA-256 mismatch: ' + name)
     return raw
 
 
+def source_inputs():
+    """Pin both protocol headers, the build recipe and every upstream source."""
+    inputs = {name: read_pinned(PACKAGE, name, BUILD[key]) for name, key in INPUTS.items()}
+    catalogue = json.loads(inputs['driver_sources.json'], **json_checks())
+    if catalogue['schemaVersion'] != 1 or catalogue['commit'] != BUILD['commit']:
+        raise Blocked('VR driver source catalogue differs from the pinned commit')
+    return inputs, catalogue
+
+
+def external_payload(runtime):
+    """Return the bytes just verified, avoiding a second open between check and use."""
+    raw = _read_member(runtime, EXTERNAL + 'manifest.json', 256 * 1024, allow_missing=True)
+    receipt = json.loads(raw, **json_checks(error=Blocked))
+    _, catalogue = source_inputs()
+    if (type(receipt) is not dict or 'distribution' in receipt
+            or type(receipt.get('protocolVersion')) is not int
+            or any(receipt.get(k) != v for k, v in BUILD.items() if k != 'dllSha256')
+            or receipt.get('source') != SOURCE + '.git' or receipt.get('sdkHeader') != SDK_HEADER
+            or receipt.get('sourceFileHashes') != catalogue['files']
+            or receipt.get('compilationSources') != translation_units(catalogue)):
+        raise Blocked('External driver adapter is stale or source catalogue differs. Run build-driver')
+    try:
+        adapter = read_pinned(runtime, EXTERNAL + 'driver_null.dll', receipt.get('dllSha256'))
+    except Blocked as exc:
+        raise Blocked('External driver adapter is stale. Run build-driver') from exc
+    return receipt, adapter
+
+
+def translation_units(catalogue):
+    names = catalogue['files']
+    if not names or any(Path(name).name != name or '/' in name or '\\' in name or ':' in name
+                        or name in ('.', '..') for name in names):
+        raise ValueError('Driver catalogue must contain flat file names')
+    return sorted(name for name in names if name.endswith('.cpp'))
+
+
 def payload():
     """Read only the three verified files for this session. No cache writes."""
-    for name, key in INPUTS.items():
-        read_pinned(PACKAGE, name, BUILD[key])
+    source_inputs()
     return {name: read_pinned(PACKAGE, DIRECTORY + '/' + name, digest)
             for name, digest in {**RESOURCES, DLL: BUILD['dllSha256']}.items()}
 
