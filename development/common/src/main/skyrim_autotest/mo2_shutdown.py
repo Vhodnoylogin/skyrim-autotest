@@ -1,5 +1,7 @@
 """The only automatic MO2 exit path for setup, cleanup, guardian and recovery."""
+import math
 from pathlib import Path
+import re
 import time
 import uuid
 
@@ -15,8 +17,88 @@ def _require(condition, reason):
         raise Blocked('MO2 close refused: ' + reason)
 
 
+def _receipt_id(operation, body, requested):
+    """Bind readback to this exact boot, tracked request, manager and observation."""
+    if not isinstance(operation, dict) or not isinstance(operation.get('result'), dict):
+        return None
+    result = operation['result']
+    identifier = operation.get('id')
+    if (isinstance(identifier, str) and re.fullmatch('[0-9a-f]{32}:[0-9a-f]{32}', identifier)
+            and identifier.startswith(body['expectedServerBootId'] + ':')
+            and operation.get('route') == '/window' and operation.get('terminal') is True
+            and operation.get('operationId') == body['operationId'] and operation.get('httpStatus') == 200
+            and operation.get('state') == ('succeeded' if requested else 'refused')
+            and result.get('target') == 'mo2' and result.get('pid') == body['expectedPid']
+            and result.get('downloadSeq') == body['expectedDownloadSeq']
+            and result.get('requested') is requested and result.get('shutdownObserved') is False):
+        return identifier
+    return None
+
+
+def _deferred(port, token, body, identifier):
+    """Only a matching receipt can be probed again. None ends reconciliation."""
+    try:
+        status = transport.request(port, 'operations?id=' + identifier, token=token, timeout=1)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if (_receipt_id(status, body, True) != identifier
+            or status.get('serverBootId') != body['expectedServerBootId']
+            or not isinstance(status.get('stages'), list)):
+        return None
+    return any(isinstance(s, dict) and s.get('stage') == 'mo2CloseDeferredForDownloads'
+               for s in status['stages'])
+
+
+def _attempt(session, ident, port, token, body, restart):
+    """Return False only for an acknowledged withdrawal before Qt touched the window."""
+    state = session.state
+    with process_exit.capture(ident) as retained:
+        _require(retained.snapshot()['status'] == 'running', 'cannot retain process identity')
+        if restart:
+            state['reopenMO2'] = True
+            session.save()
+        # A lost reply is ambiguous. Only an observed exit on the exact original
+        # handle permits restoration. Never replay or answer a prompt.
+        identifier = None
+        try:
+            reply = transport.request(port, 'window', body, token=token, timeout=4)
+            if isinstance(reply, dict) and reply.get('serverBootId') == body['expectedServerBootId']:
+                op = reply.get('operation')
+                if (_receipt_id(op, body, False) and reply.get('requested') is False
+                        and op['result'].get('applied') is False and op['result'].get('reason') == 'downloadsChanged'):
+                    return False
+                if reply.get('requested') is True:
+                    identifier = _receipt_id(op, body, True)
+            session.log('mo2-graceful-close', pid=ident['pid'],
+                        requested=isinstance(reply, dict) and reply.get('requested') is True)
+        except (OSError, ValueError, RuntimeError) as error:
+            session.log('mo2-close-uncertain', pid=ident['pid'], error=type(error).__name__)
+        end = time.monotonic() + EXIT_WAIT
+        probe_at, interval = 0, .5
+        while (seen := retained.snapshot()['status']) == 'running' and time.monotonic() < end:
+            time.sleep(.25)
+            if not identifier or time.monotonic() < probe_at:
+                continue
+            if mo2_downloads.snapshot(ident).get('seq', 0) <= body['expectedDownloadSeq']:
+                continue
+            deferred = _deferred(port, token, body, identifier)
+            if deferred:
+                return False
+            if deferred is None:
+                identifier = None
+            # The HTTP operation can finish before the final Qt check. Read
+            # back at most six times during a normal 30-second exit window.
+            probe_at, interval = time.monotonic() + interval, interval * 2
+        if seen != 'exited':
+            if restart and seen == 'running':
+                state['reopenMO2'] = False
+                session.save()
+            raise Blocked('MO2 graceful exit not confirmed. No forced exit or retry.')
+    return True
+
+
 def close(session, ident, *, restart=False):
-    """Wait once, recheck the actual target, request one graceful close and observe exit."""
+    """Use one wait budget. Only a proven pre-close deferral can start a fresh request."""
     state = session.state
     config = state['configuration']
     info = state.get('preflight', {})
@@ -36,65 +118,59 @@ def close(session, ident, *, restart=False):
                  and Path(ident['path']).resolve() == Path(config['mo2_exe']).resolve(),
                  'process identity changed')
 
-    verify_owner()
-    first = mo2_downloads.snapshot(ident)
-    waiting = first['state'] in ('busy', 'settling') or first.get('reason') == 'model-reset'
-    if waiting:
-        # The independent guardian must see this bounded phase instead of killing
-        # the runner at its original cleanup deadline during a legitimate wait.
-        session.phase('snapshot-downloads' if restart else 'stop-and-restore-downloads', DOWNLOAD_WAIT + 45)
-    row = mo2_downloads.observe(ident, DOWNLOAD_WAIT, expected=bound, initial=first,
-                                notify=lambda r: session.log('mo2-downloads', **r))
-    if row['closeBlocked']:
-        reason = row.get('reason', row['state'])
-        if row.get('timedOut'):
-            reason += ' (download wait expired)'
-        raise Blocked('MO2 downloads: ' + reason + '. Process preserved, no close sent.')
-    session.guard_shutdown()
-    verify_owner()
-    port = config['bridge_port']
-    token = Path(config['bridge_token']).read_text().strip()
-    _require(token and type(port) is int and 0 < port <= 65535, 'missing control endpoint')
-    live = transport.request(port, 'session', token=token, timeout=3)
-    ping = transport.request(port, 'ping', token=token, timeout=3)
-    _require(live.get('mo2Pid') == ident['pid'] and
-             all(live.get(k) == row[k] for k in ('instanceId', 'serverBootId')) and
-             live.get('capabilities', {}).get('guardedMO2Close') is True and
-             Path(live.get('profilesPath', '')).resolve() == Path(config['profiles']).resolve() and
-             ping.get('ok') is True and ping.get('busyKnown') is True and ping.get('busy') is None and
-             profile and ping.get('profile') == profile, 'Bridge target, capability or idle check failed')
-    if not restart:
-        launch_lineage.verify_context(state, {'session': live, 'ping': ping}, ident, native=native)
-    session.guard_shutdown()
-    verify_owner()
-    check = mo2_downloads.snapshot(ident)
-    _require(not check['closeBlocked'] and all(check[k] == row[k] for k in
-             ('instanceId', 'serverBootId', 'seq')), 'download session changed before request')
-    body = dict(target='mo2', action='close', expectedPid=ident['pid'], expectedBirth=ident['birth'],
-                expectedProfile=profile, expectedInstance=row['instanceId'],
-                expectedServerBootId=row['serverBootId'], expectedDownloadSeq=row['seq'],
-                expectedTickMs=check['updatedTickMs'], operationId='close-' + uuid.uuid4().hex,
-                iUnderstandTheRisk='yes-I-read-the-docs-and-accept-irreversible-changes')
-    with process_exit.capture(ident) as retained:
-        _require(retained.snapshot()['status'] == 'running', 'cannot retain process identity')
+    deadline = time.monotonic() + DOWNLOAD_WAIT
+    waiting = False
+    while True:
+        verify_owner()
+        first = mo2_downloads.snapshot(ident)
+        remaining = deadline - time.monotonic()
+        _require(remaining > 0, 'download wait expired')
+        if not waiting and (first['state'] in ('busy', 'settling') or first.get('reason') == 'model-reset'):
+            session.phase('snapshot-downloads' if restart else 'stop-and-restore-downloads', math.ceil(remaining) + 45)
+            waiting = True
+        row = mo2_downloads.observe(ident, int(remaining), expected=bound, initial=first,
+                                    notify=lambda r: session.log('mo2-downloads', **r))
+        if row['closeBlocked']:
+            reason = row.get('reason', row['state'])
+            if row.get('timedOut'):
+                reason += ' (download wait expired)'
+            raise Blocked('MO2 downloads: ' + reason + '. Process preserved, no close sent.')
+        session.guard_shutdown()
+        verify_owner()
+        port = config['bridge_port']
+        token = Path(config['bridge_token']).read_text().strip()
+        _require(token and type(port) is int and 0 < port <= 65535, 'missing control endpoint')
+        live = transport.request(port, 'session', token=token, timeout=3)
+        ping = transport.request(port, 'ping', token=token, timeout=3)
+        _require(live.get('mo2Pid') == ident['pid'] and
+                 all(live.get(k) == row[k] for k in ('instanceId', 'serverBootId')) and
+                 live.get('capabilities', {}).get('guardedMO2Close') is True and
+                 Path(live.get('profilesPath', '')).resolve() == Path(config['profiles']).resolve() and
+                 ping.get('ok') is True and ping.get('busyKnown') is True and ping.get('busy') is None and
+                 profile and ping.get('profile') == profile, 'Bridge target, capability or idle check failed')
+        if not restart:
+            launch_lineage.verify_context(state, {'session': live, 'ping': ping}, ident, native=native)
+        session.guard_shutdown()
+        verify_owner()
+        check = mo2_downloads.snapshot(ident)
+        _require(all(check.get(k) == row[k] for k in ('instanceId', 'serverBootId'))
+                 and check['seq'] >= row['seq'], 'download session changed before request')
+        if check['seq'] > row['seq']:
+            bound = check
+            continue
+        _require(not check['closeBlocked'] and time.monotonic() < deadline, 'no fresh idle observation')
+        body = dict(target='mo2', action='close', expectedPid=ident['pid'], expectedBirth=ident['birth'],
+                    expectedProfile=profile, expectedInstance=row['instanceId'],
+                    expectedServerBootId=row['serverBootId'], expectedDownloadSeq=row['seq'],
+                    expectedTickMs=check['updatedTickMs'], operationId='close-' + uuid.uuid4().hex,
+                    iUnderstandTheRisk='yes-I-read-the-docs-and-accept-irreversible-changes')
+        if _attempt(session, ident, port, token, body, restart):
+            break
         if restart:
-            state['reopenMO2'] = True
+            state['reopenMO2'] = False
             session.save()
-        # A lost reply is ambiguous. Only an observed exit on the exact original
-        # handle permits restoration. Never replay or answer a prompt.
-        try:
-            reply = transport.request(port, 'window', body, token=token, timeout=4)
-            session.log('mo2-graceful-close', pid=ident['pid'], requested=reply.get('requested') is True)
-        except (OSError, ValueError, RuntimeError) as error:
-            session.log('mo2-close-uncertain', pid=ident['pid'], error=type(error).__name__)
-        end = time.monotonic() + EXIT_WAIT
-        while (seen := retained.snapshot()['status']) == 'running' and time.monotonic() < end:
-            time.sleep(.25)
-        if seen != 'exited':
-            if restart and seen == 'running':
-                state['reopenMO2'] = False
-                session.save()
-            raise Blocked('MO2 graceful exit not confirmed. No forced exit or retry.')
+        session.log('mo2-close-deferred', pid=ident['pid'], seq=row['seq'])
+        bound = dict(row, seq=row['seq'] + 1)
     session.log('mo2-graceful-exit', pid=ident['pid'])
     if waiting and not restart:
         # The remaining VR shutdown and file restoration keep the regular
