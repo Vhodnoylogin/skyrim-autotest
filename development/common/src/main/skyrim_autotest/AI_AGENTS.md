@@ -114,7 +114,10 @@ installation must remain within the owner's requested scope.
    criteria. Put every mutable input/output file in `extra_files`, and stage an
    optional observation plugin through `staged_plugins` with SHA-256. Keep saves,
    tokens, binaries, backups and generated artifacts outside Git.
-3. Run `config-check` and build the pinned driver if missing or stale.
+3. Run `config-check`. For virtual VR check `vrFileDriver.ready`. An MO2 VR
+   installation expects `source=bundled`. Reinstall the complete core if a
+   driver file is missing or damaged. Only a standalone source kit needs
+   `build-driver` to prepare an external adapter.
    Use `preflight --profile <name>` for a separate idle-stand diagnostic.
    An idle MO2 restart is explicit. Never take over
    a user's running game/SteamVR or force-close unrelated processes.

@@ -4,7 +4,9 @@
 
 Use one dedicated MO2 profile per project on an existing test instance. If the separate Dashboard is installed, a managed run joins its shared FIFO. Otherwise the runner launches directly after the usual host checks. At the head it waits for an open game, loader or MO2 to exit. Close your own sessions normally. No other agent's manager is closed. The explicit idle restart and reuse modes still require an exact configured manager.
 
-For virtual VR, check `vrFileDriver.ready` in `config-check` output. A valid scenario can be checked offline before a driver is built. A managed file-driver run requires the adapter before launch or queue admission. If it is missing, run `python -I -B -X utf8 .\run.py --config <path> build-driver` using the same external runtime. The pinned upstream archive is a separate cache. Normal runs can fill it. Offline qualification needs that cache prepared too.
+For virtual VR, check `vrFileDriver.ready` in `config-check` or `autotest_check` before launch. The VR core for MO2 supplies a compiled x64 adapter plus both settings files. Expect `source=bundled` and `stockArchiveRequired=false`. An incomplete installation blocks automatic queue admission. Reinstall the complete VR core if a digest check fails.
+
+The standalone source kit has a separate build workflow. Use `build-driver` with the same configuration and runtime, then prepare the pinned upstream archive for offline qualification. See [VR startup](vr-startup.md).
 
 The SE/AE and VR downloads include their own world reader. Select a [world snapshot](platform.md#world-state-through-autotest) in the scenario or use an interactive session. Autotest prepares the required files, verifies DevBench and checks the native input schema. Reconnect after replacing a core. A base-record query alone does not need a live actor.
 

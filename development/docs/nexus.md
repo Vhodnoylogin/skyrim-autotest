@@ -1,4 +1,4 @@
-# Skyrim Autotest 0.6.3 | Agent setup
+# Skyrim Autotest 0.6.4 | Agent setup
 
 Skyrim Autotest gives a coding agent a local API for launching Skyrim through a test profile, operating controls, reading the world and collecting evidence. Start by connecting the agent to the installed tools. Later, describe the behavior you want to check in your own words or provide a scenario.
 
@@ -47,7 +47,7 @@ Ask the agent to learn the installed interface and prepare a workspace. It can d
 
 For feedback during play add `--mode`, `agent` to the server arguments. After the scenario reaches `interactive=true` use `autotest_action` with the current `checkId`, a unique `event` and an `action` object. See [live agent](#live-agent) for the action format. Use `autotest_finish` with `checkId` and wait for terminal status. Never repeat an uncertain action under a new event ID.
 
-Use `--mo2` for a separate mods location. For a host-prepared configuration put `--config` and the file path **before** `api`, omitting `--mo2`. By default a discovered installation uses `runtime` under the work folder. Use `--runtime` to select an existing driver cache and session root. For VR, prepare the virtual driver with the same runtime first or use an appropriate hardware configuration.
+Use `--mo2` for a separate mods location. For a host-prepared configuration put `--config` and the file path **before** `api`, omitting `--mo2`. A discovered installation uses `runtime` under the work folder by default. Use `--runtime` to choose a different location for runs and recovery. A fresh directory works for virtual VR input.
 
 ### Dashboard is optional
 
@@ -114,9 +114,15 @@ Install the matching SKSE **Scripts** folder as well as the loader. Keep the com
 
 Start with a dedicated test profile and backups. The executor copies the profile and stages its DevBench configuration separately. Use different Bridge ports for SE and VR. This setup was tested with MO2 2.5.2 and Bridge 2.3.8. See `dependencies.json` for the build identities. An installed Bridge must expose the required guarded launch and VFS routes.
 
-The VR ZIP contains a build script and checksums for the virtual headset and controller driver. It does **not** contain a compiled driver DLL. For virtual input, install Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Follow the connection steps below, then run `python -I -B -X utf8 .\run.py --config $cfg build-driver` with network access once per runtime. The builder checks its inputs and writes `dependencies/driver-build/driver_null.dll` under that runtime. Reuse it for subsequent runs. If `config-check` reports a stale driver, rebuild it. The first virtual run also fetches a pinned driver resource archive if absent.
+### Virtual headset and controllers
 
-For an installed headset, pass `--hardware-driver NAME` when connecting with the actual installed driver. This route does not emulate controllers. It requires no local driver build. The supplied SKSE plugins are already compiled. Advanced scenarios may require HIGGS, VRIK or a matching save fixture.
+**The VR core includes the compiled x64 driver and its settings.** Use the default virtual input route. You need no compiler, separate driver download or manual copying into the VR runtime. Keep the installed Vive controller profile available. Autotest stages the driver for the managed session and restores the original files on exit.
+
+1. Read `installation.vrFileDriver` in `autotest_guide` or `vrFileDriver` in `autotest_check` or `config-check`. Expect `ready=true`, `source=bundled` and `protocolVersion=2`. These are offline file checks.
+2. If any file is missing or changed, replace the complete VR core in MO2 and reconnect. Autotest ignores old `driver-build` caches. Leave any files used by earlier versions alone.
+3. For a live test, verify the headset and both hands with `input` → `vrTrackedSet`. After sending a pose or button command, compare the game’s observation with the requested input. A driver acknowledgement alone cannot establish what the game received.
+
+For a physical headset, pass `--hardware-driver NAME` with its actual installed driver when connecting. This route uses the physical controllers. Advanced scenarios may require HIGGS, VRIK or a matching save fixture.
 
 For basic VR checks leave HIGGS and PLANCK disabled. HIGGS 1.10.10 and PLANCK 0.8.3 produced shutdown access violations in test sessions. Keep a failing exit as a failure even if gameplay succeeded. This distribution does not replace third-party DLLs.
 
@@ -128,7 +134,7 @@ On restart both Steam commands receive the Windows user’s TEMP and TMP directo
 
 ## Optional manual setup and diagnostics
 
-Use PowerShell in the installed `SKSE\SkyrimAutotest` folder when preparing a driver or diagnosing a setup outside MCP. Use the same runtime as the API.
+Use PowerShell in the installed `SKSE\SkyrimAutotest` folder when diagnosing a setup outside MCP. Use the same runtime as the API.
 
 ```powershell
 $profile = 'My mod tests'  # Same profile as the MCP server
@@ -143,7 +149,7 @@ $cfg = $setup.configuration
 $cfg
 ```
 
-Prepare the VR driver if needed. Pick a scenario matching the enabled mods. For a VR profile with Realm of Lorkhan, change `startup.json` to `vr-realm-smoke.json` before exporting.
+Pick a scenario matching the enabled mods. For a VR profile with Realm of Lorkhan, change `startup.json` to `vr-realm-smoke.json` before exporting.
 
 ```powershell
 $scenario = Join-Path (Split-Path $cfg) 'smoke.json'

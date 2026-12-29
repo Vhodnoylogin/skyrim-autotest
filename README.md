@@ -1,6 +1,6 @@
 # Skyrim Autotest
 
-**Development 0.6.3** · Windows x64 · [Published GitHub release 0.6.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0)
+**Development 0.6.4** · Windows x64 · [Published GitHub release 0.6.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.0)
 
 Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, AE or VR. Supply a test scenario or let the agent prepare one from your expected behavior. The runner starts the game through a temporary MO2 profile, executes the test and reports both the observations and restoration status.
 
@@ -9,7 +9,7 @@ Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, A
 | Archive | Install |
 | --- | --- |
 | Skyrim Autotest - SE AE | Install only in a flat SE/AE test instance. |
-| Skyrim Autotest - VR | Install only in a VR test instance. |
+| Skyrim Autotest - VR | Includes the x64 virtual headset and controller driver. Install in a VR test instance. |
 | Skyrim Autotest Physics | Optional. Choose the same edition and any combination of Geometry, Havok, CBPC and FSMP observers. |
 | Skyrim Launch Queue (Dashboard) | Optional. Install once outside MO2 if multiple agents share a machine. |
 
@@ -19,7 +19,9 @@ Use an external Windows x64 CPython 3.11 or newer. Follow the [MCP setup guide](
 
 **When you request a test** — The agent can use `autotest_example` and `autotest_check` to prepare a scenario. Only `autotest_start` starts the managed session. Call `autotest_status` to verify completion.
 
-[Requirements and setup](development/docs/nexus.md) include DevBench 1.43.0, MO2 API Bridge, matching SKSE scripts, Address Library and VR driver instructions. Older Skyrim runtimes and GOG have separate compatibility requirements and are not covered by the SE/AE test.
+For virtual VR input the [MO2 core](development/docs/nexus.md#virtual-headset-and-controllers) works in a fresh runtime with no driver download or Visual Studio Build Tools. Check `installation.vrFileDriver` in `autotest_guide` for `ready=true` and `source=bundled`. Autotest stages the verified files for a managed session and restores the original driver afterwards.
+
+[Requirements and setup](development/docs/nexus.md) cover DevBench 1.43.0, MO2 API Bridge, matching SKSE scripts and Address Library. Older Skyrim runtimes and GOG have separate compatibility requirements and are outside the SE/AE test.
 
 For [static compatibility checks of saved SE and VR profiles](development/docs/profile-compatibility.md), use the target MO2 instance’s **Bridge Research API**. Check `GET /session` for the `compatibility` mode. A running Bridge with the matching Research add-on supplies the analyzer. Skyrim stays closed. This optional check needs no source checkout.
 
@@ -186,7 +188,7 @@ contain no observer DLLs.
 Requires Windows and Python 3.11+. For a wheel:
 
 ```powershell
-python -m pip install --no-deps ./skyrim_autotest-0.6.3-py3-none-any.whl
+python -m pip install --no-deps ./skyrim_autotest-0.6.4-py3-none-any.whl
 python -m skyrim_autotest init --directory C:/TestBench/config
 ```
 
@@ -197,9 +199,10 @@ emulator. Follow [the standalone setup](development/docs/standalone.md)
 to prepare a current SE or VR configuration. For the frozen 0.3.7 build and
 its 21-step smoke, see the [historical SE setup](development/docs/se-qualified.md).
 
-Alternatively extract the portable ZIP and run its `run.py` by absolute path,
-from any working directory. A Python interpreter must be installed; third-party
-programs, interpreter binaries, driver binaries and game saves are not bundled.
+Alternatively extract the standalone developer ZIP and run its `run.py` by absolute
+path from any working directory. This source kit uses an external Python
+interpreter and a local driver build. For a ready-to-use virtual driver, choose
+the VR download for MO2.
 
 ```powershell
 python C:/Tools/skyrim-autotest/run.py init --directory C:/TestBench/config
@@ -224,7 +227,7 @@ the dependencies of the subject mod. These directory names are configurable.
 The runner currently expects exactly one stock `openvr_api.dll` in Root Builder's
 Backup tree, and refuses separately registered external SteamVR drivers.
 
-The emulator adapter is built from pinned external source, not copied into Git:
+The following commands use the standalone developer kit. Skip the build step when using the VR core installed through MO2.
 
 ```powershell
 python -m skyrim_autotest --config C:/TestBench/config/config.json config-check
@@ -234,7 +237,7 @@ python -m skyrim_autotest --config C:/TestBench/config/config.json run --profile
 python -m skyrim_autotest --config C:/TestBench/config/config.json status
 ```
 
-`build-driver` requires Visual Studio desktop C++ tools. It retrieves
+In the standalone kit, `build-driver` requires Visual Studio desktop C++ tools. It retrieves
 only exact-commit, hash-pinned source files/SDK header to `runtime/dependencies`, applies our adapter, and records
 compiler, source, protocol and binary hashes. Rebuild if that source changes.
 Downloads are checked by digest; no mutable-main source is used for the driver.

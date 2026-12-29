@@ -4,8 +4,9 @@ in my own words later. This session is for setup only.
 Read START-HERE.md and dependencies.json. Connect to the configured local MCP
 API. Use tools/list to learn the tools and their input schemas, then call
 autotest_guide. Identify the version, game edition, MO2 test profile, available
-controls, world queries and optional Launch Queue. Tell me what you could verify
-and what is missing. Keep credentials private.
+controls, world queries and optional Launch Queue. For VR, report the virtual
+driver status if available. Tell me what you could verify and what is missing.
+Keep credentials private.
 
 Use the configured work folder outside the game, MO2 and Git. Keep each project
 and edition separate. Create only missing folders for tmp, logs, dumps and

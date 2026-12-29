@@ -66,7 +66,9 @@ an existing MO2 test profile as the source. Autotest makes an isolated copy
 for the run. A scenario can start in the initial world or an approved save.
 A destination is optional. [Configuration](configuration.md) · [Scenarios](scenarios.md)
 
-On VR, run `python $tool prepare-vr` and copy the returned `vr_process_custody`
+For the [MO2 VR core](nexus.md#virtual-headset-and-controllers) use the bundled driver. No compiler is needed.
+
+For the standalone VR kit, run `python $tool prepare-vr` and copy the returned `vr_process_custody`
 field into your VR configuration. With the virtual controller route, install
 Visual Studio C++ build tools and run
 `python $tool --config C:/Autotest/vr/config.json build-driver`. For real

@@ -1,7 +1,13 @@
 # Physical driver protocol v2
 
-This is our adapter interface, built over externally acquired pinned driver
-sources. A frozen platform using protocol v1 must keep its matching binary and
+The MO2 VR core includes the x64 adapter, driver manifest and default settings.
+`vrFileDriver` reports the installed binary hash, protocol version and bundle digest.
+A managed run checks the files before queue admission, stages them under the
+registered runtime and rechecks the staged files before SKSE dispatch. Cleanup
+restores the original driver, signature and settings.
+
+The standalone developer kit builds the adapter from pinned sources.
+A frozen platform using protocol v1 must keep its matching binary and
 client. A source update does not upgrade an installed platform.
 
 The ASCII frame starts with `SKYRIM_AUTOTEST 2`, then owner token, sequence,

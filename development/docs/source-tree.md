@@ -47,19 +47,27 @@ including CommonLib notices, the two pinned native readers in `se/` and `vr/` un
 listed by name and digest in `development/tools/build/nexus_fomod.py`.
 The developer wheel and portable remain separate artifacts.
 
+For `--vr-runtime` supply an approved external build directory containing
+`dependencies/driver-build/manifest.json`, `dependencies/driver-build/driver_null.dll`
+and `dependencies/driver-dedb8ab.zip`. The builder checks the recorded inputs
+against the source catalogue and `vr_driver.py` pins. It takes the x64 adapter
+from the build, the manifest, settings and Valve license from the pinned ZIP.
+It excludes the build receipt, stock binaries, debug files and source cache.
+Review and test any new driver binary before changing its digest.
+
 ```powershell
 $dist = 'D:\TestBench\dist'
 python -I -B -X utf8 development/tools/build_distribution.py --output $dist
 if ($LASTEXITCODE) { throw 'Distribution build failed' }
 $pin = (Get-FileHash "$dist\manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
-python -I -B -X utf8 development/tools/build/build_nexus.py --distribution $dist --manifest-sha256 $pin --se-wait-dir D:\TestBench\se-wait --world-dir D:\TestBench\world --observers D:\TestBench\observers --output D:\TestBench\nexus
+python -I -B -X utf8 development/tools/build/build_nexus.py --distribution $dist --manifest-sha256 $pin --se-wait-dir D:\TestBench\se-wait --world-dir D:\TestBench\world --vr-runtime D:\TestBench\vr\runtime --observers D:\TestBench\observers --output D:\TestBench\nexus
 ```
 
 Use a new output directory. For externally supplied distributions obtain the
 verified digest from the builder. The `archives` receipt and `SHA256SUMS.txt`
 identify four files. Install only the core that matches the target game.
 
-* **Skyrim Autotest - SE AE** and **Skyrim Autotest - VR** each install `SKSE/SkyrimAutotest`. Both include the API, text support and a private reader for their edition. Only SE includes the wait helper.
+* **Skyrim Autotest - SE AE** and **Skyrim Autotest - VR** each install `SKSE/SkyrimAutotest`. Both include the API, text support and a private reader for their edition. Only SE includes the wait helper. Only VR includes the virtual headset and controller driver.
 * **Skyrim Autotest Physics** selects one edition and one or more observers.
   Check all 15 subsets per edition against the original files, especially the
   edition-specific CBPC engine pins.
@@ -71,7 +79,7 @@ The [agent guide](nexus.md) shows how to connect over MCP. Test installation
 discovery independently of queue access. Verify direct dispatch without Dashboard,
 and one reservation through cleanup with Dashboard installed. A failed reservation
 must never start a second run. [Voice support](player-dialogue.md), the Python
-interpreter, virtual driver, credentials and save fixtures stay outside the ZIPs.
+interpreter, credentials and save fixtures stay outside the ZIPs.
 
 ## Private test adapters
 
