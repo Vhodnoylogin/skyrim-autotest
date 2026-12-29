@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from skyrim_autotest import config, hardware, managed_profile_archive as managed, native, root_builder as rb, runner
-from skyrim_autotest import launch_lineage, mo2_shutdown, vr_startup
+from skyrim_autotest import launch_lineage, mo2_shutdown, vr_driver, vr_startup
 if __package__:
     from . import test_root_builder as fixtures
 else:
@@ -163,7 +163,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
         adapter.write_bytes(b'synthetic file adapter')
         manifest = {'dllSha256': runner.sha(adapter)}
 
-        with (mock.patch.object(runner, 'verified_driver_build', return_value=manifest),
+        with (mock.patch.object(vr_driver, 'external_payload', return_value=(manifest, adapter.read_bytes())),
               mock.patch.object(hardware, 'PATH', frame)):
             session.setup()
 

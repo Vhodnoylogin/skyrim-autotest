@@ -71,17 +71,7 @@ def verified_driver_build(runtime=None):
     if vr_driver.bundled():
         vr_driver.payload()
         return vr_driver.manifest()
-    build = (ROOT if runtime is None else Path(runtime)) / 'dependencies/driver-build'
-    manifest = read_json(build / 'manifest.json')
-    here = Path(__file__).resolve().parent
-    if (not isinstance(manifest, dict) or 'distribution' in manifest or
-            sha(build / 'driver_null.dll') != manifest.get('dllSha256') or
-            sha(here / 'autotest_protocol.h') != manifest.get('ownProtocolSha256') or
-            sha(here / 'build_driver.py') != manifest.get('buildScriptSha256') or
-            sha(here / 'driver_sources.json') != manifest.get('sourceCatalogueSha256')):
-        raise Blocked('External driver adapter is stale; run build-driver')
-    if manifest.get('protocolVersion') != 2 or sha(here / 'driver_protocol_v2.h') != manifest.get('protocolV2Sha256'):
-        raise Blocked('External driver adapter protocol mismatch; run build-driver')
+    manifest, _ = vr_driver.external_payload(ROOT if runtime is None else Path(runtime))
     return manifest
 
 
@@ -168,10 +158,11 @@ def _stage_driver(session, driver, manifest, driver_archive):
         evidence = dict(driverHash=DRIVER_DLL_HASH, stockDriverArchiveSha256=DRIVER_ZIP_HASH)
         if manifest is None:
             return evidence
-        if verified_driver_build() != manifest:
+        if vr_driver.bundled():
+            raise Blocked('VR driver selection changed during setup')
+        verified, adapter = vr_driver.external_payload(ROOT)
+        if verified != manifest:
             raise Blocked('External driver adapter changed during setup')
-        adapter = checked_payload(ROOT / 'dependencies/driver-build/driver_null.dll',
-                                  manifest['dllSha256'], 'VR driver adapter hash mismatch')
     # A client may load the temporary DLL as soon as it is written. Preserve
     # the exact expected identity in the recovery journal before that write.
     session.state['driverManifest'] = manifest

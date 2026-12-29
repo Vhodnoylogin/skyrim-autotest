@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from skyrim_autotest import qualification_inputs, qualification_modules, runner, vr_process_custody
+from skyrim_autotest import qualification_inputs, qualification_modules, runner, vr_driver, vr_process_custody
 from test_qualification_inputs import example_input
 
 
@@ -78,12 +78,10 @@ class VRQualificationInputsTests(unittest.TestCase):
         pin = patch.object(runner, 'DRIVER_ZIP_HASH', runner.sha(stock))
         pin.start()
         self.addCleanup(pin.stop)
-        source = Path(runner.__file__).parent
-        manifest = {'protocolVersion': 2, 'dllSha256': runner.sha(driver),
-                    'ownProtocolSha256': runner.sha(source / 'autotest_protocol.h'),
-                    'buildScriptSha256': runner.sha(source / 'build_driver.py'),
-                    'sourceCatalogueSha256': runner.sha(source / 'driver_sources.json'),
-                    'protocolV2Sha256': runner.sha(source / 'driver_protocol_v2.h')}
+        _, catalogue = vr_driver.source_inputs()
+        manifest = dict(vr_driver.BUILD, dllSha256=runner.sha(driver), source=vr_driver.SOURCE + '.git',
+                        sdkHeader=vr_driver.SDK_HEADER, sourceFileHashes=catalogue['files'],
+                        compilationSources=vr_driver.translation_units(catalogue))
         (driver_build / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
         staged = root / 'observer.dll'
         staged.write_bytes(b'inert observer')

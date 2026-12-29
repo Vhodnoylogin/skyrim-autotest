@@ -78,11 +78,12 @@ def _vr_driver_files(runtime_dir):
     from skyrim_autotest import runner
     if runtime_dir is None:
         raise ValueError('Use --vr-runtime with the approved external native build')
-    manifest = runner.verified_driver_build(runtime_dir)
-    if (manifest.get('distribution') or any(manifest.get(key) != value for key, value in vr_driver.BUILD.items())
-            or manifest.get('sourceFileHashes') != runner.read_json(vr_driver.PACKAGE / 'driver_sources.json')['files']):
-        raise ValueError('Unexpected VR adapter build or source catalogue')
-    dll = vr_driver.read_pinned(runtime_dir, 'dependencies/driver-build/driver_null.dll', vr_driver.BUILD['dllSha256'])
+    try:
+        manifest, dll = vr_driver.external_payload(runtime_dir)
+    except vr_driver.Blocked as exc:
+        raise ValueError('Unexpected VR adapter build or source catalogue') from exc
+    if manifest['dllSha256'] != vr_driver.BUILD['dllSha256']:
+        raise ValueError('Unexpected VR adapter digest')
     files = {vr_driver.DLL: dll}
     with ZipFile(io.BytesIO(runner.stock_driver_archive(runtime_dir))) as archive:
         for name, pin in vr_driver.RESOURCES.items():

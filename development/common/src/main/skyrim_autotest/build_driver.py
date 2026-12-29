@@ -4,31 +4,26 @@ All downloaded source, SDK headers and compiler outputs live outside Git in the 
 Only our protocol and transformation instructions belong in this repository.
 Requires Microsoft Visual Studio C++ desktop tools (MSVC, Windows SDK).
 """
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
-import sys
-import urllib.request
 import tempfile
-from . import runner
+import urllib.request
 
-COMMIT = 'dedb8ab33fc46b25ecee191f882951c064422505'
-URL = 'https://github.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit.git'
-SDK_URL = 'https://raw.githubusercontent.com/ValveSoftware/openvr/v1.26.7/headers/openvr_driver.h'
-SDK_HASH = '2d0f91ea9bfe0ef1a60d0010f7a8fb8b4ce8bed759803c135ce4f185bdf4a9ab'
-HERE = Path(__file__).resolve().parent
+from . import vr_driver
+from .storage import atomic_json, atomic_write, sha
+
+
+LIMIT = 2 * 1024 * 1024
 
 
 def compilation_sources(build, catalogue):
     """Only declared flat translation units participate, never a directory glob."""
-    names = list(catalogue['files'])
-    if any(Path(name).name != name or '/' in name or '\\' in name for name in names):
-        raise ValueError('Driver catalogue must contain flat file names')
-    sources = [build/name for name in sorted(names) if name.endswith('.cpp')]
+    sources = [build / name for name in vr_driver.translation_units(catalogue)]
     if not sources or any(not p.is_file() or p.is_symlink() for p in sources):
         raise ValueError('Declared driver compilation source unavailable')
     return sources
@@ -45,47 +40,44 @@ def replace_function(text, signature, body):
     return text[:opening] + '{\n' + body + '\n}' + text[cursor:]
 
 
-def main():
-    # Fetch only the pinned source files, avoiding the repository's huge binary
-    # history/archive. Foreign content is cached externally; this package stores
-    # filenames/digests only. Leave any incomplete old Git cache untouched.
-    pins = runner.read_json(HERE / 'driver_sources.json')
-    if pins['commit'] != COMMIT:
-        raise RuntimeError('Source catalogue commit mismatch')
-    source = runner.ROOT / 'dependencies/driver-source-files'
-    source.mkdir(parents=True, exist_ok=True)
-    output = runner.ROOT / 'dependencies/driver-build'
-    output.mkdir(exist_ok=True)
-    # Never reuse transformed sources/includes/compiler intermediates. Existing
-    # caches and old build evidence remain intact outside Git.
-    build = Path(tempfile.mkdtemp(prefix='stage-', dir=output))
-    from concurrent.futures import ThreadPoolExecutor
-    def acquire(item):
-        name, digest = item
-        file = source / name
-        if file.is_file() and runner.sha(file) == digest:
-            return file
-        url = 'https://raw.githubusercontent.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/' + COMMIT + '/' + name
+def _materialize(cache, build, name, digest, url, offline):
+    if os.path.lexists(cache / name):
+        data = vr_driver.read_pinned(cache, name, digest, LIMIT)
+    else:
+        if offline:
+            raise FileNotFoundError('Missing pinned driver input in offline cache: ' + name)
         with urllib.request.urlopen(url, timeout=30) as response:
-            data = response.read(2 * 1024 * 1024 + 1)
-        if len(data) > 2 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
+            data = response.read(LIMIT + 1)
+        if len(data) > LIMIT or hashlib.sha256(data).hexdigest() != digest:
             raise RuntimeError('Pinned source hash/size mismatch: ' + name)
-        file.write_bytes(data)
-        return file
-    with ThreadPoolExecutor(max_workers=4) as workers:
-        files = list(workers.map(acquire, pins['files'].items()))
-    for file in files:
-        shutil.copy2(file, build / file.name)
-    header = build / 'openvr_driver.h'
-    with urllib.request.urlopen(SDK_URL, timeout=30) as response:
-        data = response.read(2 * 1024 * 1024 + 1)
-    if len(data) > 2 * 1024 * 1024:
-        raise RuntimeError('SDK header exceeds the bounded download size')
-    header.write_bytes(data)
-    if runner.sha(header) != SDK_HASH:
-        raise RuntimeError('Pinned OpenVR SDK header hash mismatch')
-    shutil.copy2(HERE / 'autotest_protocol.h', build / 'autotest_protocol.h')
-    shutil.copy2(HERE / 'driver_protocol_v2.h', build / 'driver_protocol_v2.h')
+        atomic_write(cache / name, data)
+    # Stage the bytes that were checked, independently of later cache changes.
+    (build / name).write_bytes(data)
+
+
+def prepare(runtime, *, offline=False):
+    """Stage only verified inputs in a new directory. Never reuse transformed sources."""
+    inputs, catalogue = vr_driver.source_inputs()
+    vr_driver.translation_units(catalogue)
+    base = Path(runtime) / 'dependencies'
+    cache, output = base / 'driver-source-files', base / 'driver-build'
+    for path in (base, cache, output):
+        path.mkdir(parents=True, exist_ok=True)
+        if path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & 0x400:
+            raise ValueError('Redirected driver build directory: ' + str(path))
+    build = Path(tempfile.mkdtemp(prefix='stage-', dir=output))
+    raw = f"https://raw.githubusercontent.com/{vr_driver.REPOSITORY}/{catalogue['commit']}/"
+    jobs = [(name, digest, raw + name) for name, digest in catalogue['files'].items()]
+    jobs.append(('openvr_driver.h', vr_driver.BUILD['sdkHeaderSha256'], vr_driver.SDK_HEADER))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda job: _materialize(cache, build, *job, offline), jobs))
+    for name in ('autotest_protocol.h', 'driver_protocol_v2.h'):
+        (build / name).write_bytes(inputs[name])
+    _adapt(build)
+    return build, catalogue
+
+
+def _adapt(build):
     device = build / 'csampledevicedriver.cpp'
     text = device.read_text(encoding='utf-8-sig')
     text = '#include "autotest_protocol.h"\n' + text
@@ -125,38 +117,69 @@ if (m_unObjectId != vr::k_unTrackedDeviceIndexInvalid) {
 }'''
     text = replace_function(text, 'void CSampleControllerDriver::RunFrame()', body)
     controller.write_text(text, encoding='utf-8')
+
+
+def _compiler():
     vswhere = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'
-    vs = subprocess.check_output([str(vswhere), '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'], text=True).strip()
+    vs = subprocess.check_output([str(vswhere), '-latest', '-products', '*', '-requires',
+                                  'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+                                  '-property', 'installationPath'], text=True, timeout=20).strip()
     if not vs:
         raise RuntimeError('Visual Studio MSVC desktop component is not installed')
-    files = compilation_sources(build, pins)
-    command = ['cl.exe', '/nologo', '/Bv', '/std:c++17', '/EHsc', '/O2', '/LD', '/DWIN32', '/D_WINDOWS', '/I' + str(build),
-               *[str(p) for p in files], '/link', '/OUT:' + str(build / 'driver_null.dll'), 'user32.lib']
-    batch = build / 'build.cmd'
-    batch.write_text('@echo off\ncall "' + vs + '\\Common7\\Tools\\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul\nif errorlevel 1 exit /b 1\nwhere cl.exe > compiler-path.txt\nif errorlevel 1 exit /b 1\n' + subprocess.list2cmdline(command) + '\n', encoding='utf-8')
-    with (build / 'build.log').open('w', encoding='utf-8') as build_log:
-        subprocess.run(['cmd.exe', '/d', '/c', str(batch)], cwd=build, check=True, stdout=build_log, stderr=subprocess.STDOUT, timeout=300)
-    compiler = Path((build/'compiler-path.txt').read_text(encoding='utf-8-sig').splitlines()[0].strip())
-    if not compiler.is_file(): raise RuntimeError('Actual compiler identity unavailable')
-    manifest = {'source': URL, 'commit': COMMIT, 'sdkHeader': SDK_URL, 'sdkHeaderSha256': runner.sha(header),
-                'sourceFileHashes': pins['files'], 'sourceCatalogueSha256': runner.sha(HERE / 'driver_sources.json'),
-                'ownProtocolSha256': runner.sha(HERE / 'autotest_protocol.h'),
-                'protocolVersion':2,'protocolV2Sha256':runner.sha(HERE/'driver_protocol_v2.h'),
-                'buildScriptSha256': runner.sha(Path(__file__)),
-                'dllSha256': runner.sha(build / 'driver_null.dll'), 'visualStudio': vs,
-                'buildDirectory':str(build), 'compilationSources':[p.name for p in files],
-                'transformedInputs':{p.name:runner.sha(p) for p in [*[build/name for name in pins['files']],header,build/'autotest_protocol.h',build/'driver_protocol_v2.h']},
-                'compiler':{'path':str(compiler),'sha256':runner.sha(compiler)},
-                'command':command,'buildLogSha256':runner.sha(build/'build.log')}
-    runner.atomic_json(build / 'manifest.json', manifest)
-    # Existing consumers resolve this stable output path; publish completed bytes
-    # and then their manifest. A concurrent mismatch fails preflight, never runs.
-    target=output/'driver_null.dll.next'
-    shutil.copy2(build/'driver_null.dll',target)
-    os.replace(target,output/'driver_null.dll')
-    runner.atomic_json(output/'manifest.json', manifest)
-    print(json.dumps(manifest, indent=2))
+    # Only the fixed Microsoft environment script uses the shell. Paths, flags and
+    # compiler inputs are passed directly to cl.exe, including paths with spaces.
+    dump = subprocess.check_output(
+        ['cmd.exe', '/d', '/u', '/c', 'call VsDevCmd.bat -arch=amd64 -host_arch=amd64 >nul && set'],
+        cwd=Path(vs) / 'Common7/Tools', timeout=90).decode('utf-16-le')
+    env = dict((k.upper(), v) for k, v in (line.split('=', 1) for line in dump.splitlines()
+                                           if '=' in line and not line.startswith('=')))
+    for name in ('CL', '_CL_', 'LINK', '_LINK_'):
+        env.pop(name, None)
+    compiler = Path(env['VCTOOLSINSTALLDIR']) / 'bin/Hostx64/x64/cl.exe'
+    if not compiler.is_file():
+        raise RuntimeError('Actual compiler identity unavailable')
+    return vs, compiler, env
+
+
+def build(runtime, *, offline=False):
+    """Developer build with an explicit external runtime. Never stage into the game."""
+    if vr_driver.bundled():
+        raise RuntimeError('The installed VR core already contains its pinned adapter')
+    stage, pins = prepare(Path(runtime).resolve(), offline=offline)
+    output = stage.parent
+    files = compilation_sources(stage, pins)
+    vs, compiler, env = _compiler()
+    command = [str(compiler), '/nologo', '/Bv', '/std:c++17', '/EHsc', '/O2', '/LD', '/Brepro',
+               '/DWIN32', '/D_WINDOWS', '/I.', *[p.name for p in files],
+               '/link', '/Brepro', '/OUT:driver_null.dll', 'user32.lib']
+    names = [*pins['files'], 'openvr_driver.h', 'autotest_protocol.h', 'driver_protocol_v2.h']
+    transformed = {name: sha(stage / name) for name in names}
+    with (stage / 'build.log').open('wb') as log:
+        subprocess.run(command, cwd=stage, env=env, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=300)
+    if any(sha(stage / name) != digest for name, digest in transformed.items()):
+        raise RuntimeError('A driver build input changed during compilation')
+    adapter = (stage / 'driver_null.dll').read_bytes()
+    manifest = {**vr_driver.BUILD, 'source': vr_driver.SOURCE + '.git', 'sdkHeader': vr_driver.SDK_HEADER,
+                'sourceFileHashes': pins['files'], 'dllSha256': hashlib.sha256(adapter).hexdigest(),
+                'visualStudio': vs, 'buildDirectory': str(stage), 'compilationSources': [p.name for p in files],
+                'transformedInputs': transformed, 'compiler': {'path': str(compiler), 'sha256': sha(compiler)},
+                'command': command, 'buildLogSha256': sha(stage / 'build.log')}
+    atomic_json(stage / 'manifest.json', manifest)
+    # If a reader sees a mixed pair, its digest check fails before use.
+    atomic_write(output / 'driver_null.dll', adapter, replace=True)
+    atomic_json(output / 'manifest.json', manifest)
+    return manifest
+
+
+def main(*, offline=False):
+    from . import runner
+    print(json.dumps(build(runner.ROOT, offline=offline), indent=2))
 
 
 if __name__ == '__main__':
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--runtime', type=Path, required=True)
+    parser.add_argument('--offline', action='store_true')
+    args = parser.parse_args()
+    print(json.dumps(build(args.runtime, offline=args.offline), indent=2))

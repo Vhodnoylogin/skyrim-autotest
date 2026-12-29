@@ -1,9 +1,11 @@
+import hashlib
+import io
 import json
 import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
-from skyrim_autotest import runner, vr_driver
+from skyrim_autotest import build_driver, runner, vr_driver
 from skyrim_autotest.build_driver import compilation_sources
 
 
@@ -94,6 +96,77 @@ class BundledDriver(unittest.TestCase):
                        dict(qualificationBundledDriverSha256='bad'), dict(qualificationDriverArchiveSha256=archive)]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 vr_driver.qualification_proof(dict(state, **change), archive)
+
+
+class AdapterInputs(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.cache = self.root / 'cache'
+        self.stage = self.root / 'stage'
+        self.cache.mkdir()
+        self.stage.mkdir()
+        self.read = self.enterContext(patch.object(build_driver.urllib.request, 'urlopen',
+                                                   side_effect=AssertionError('unexpected download')))
+        self.content = b'original'
+        self.hexdigest = hashlib.sha256(self.content).hexdigest()
+
+    def copy(self, offline=True):
+        build_driver._materialize(self.cache, self.stage, 'test.cpp', self.hexdigest, 'local', offline)
+
+    def test_offline_staging_reads_once_and_separates_cache_from_transforms(self):
+        self.assertRaises(FileNotFoundError, self.copy)
+        path = self.cache / 'test.cpp'
+        path.write_bytes(self.content)
+        self.copy()
+        path.write_bytes(b'tampered')
+        self.assertEqual((self.stage / 'test.cpp').read_bytes(), self.content)
+        self.assertRaisesRegex(runner.Blocked, 'SHA-256', self.copy, False)
+        self.assertEqual(path.read_bytes(), b'tampered')
+        self.read.assert_not_called()
+
+    def test_verify_before_publishing_or_caching(self):
+        self.read.side_effect = [io.BytesIO(b'changed'), io.BytesIO(self.content)]
+        with self.assertRaisesRegex(RuntimeError, 'hash/size mismatch'):
+            self.copy(False)
+        self.assertEqual([], list(self.cache.iterdir()))
+        self.assertEqual([], list(self.stage.iterdir()))
+        self.copy(False)
+        for directory in self.stage, self.cache:
+            self.assertEqual((directory / 'test.cpp').read_bytes(), self.content)
+
+    def test_external_recipe_binds_sdk_origin_headers_and_all_translation_units(self):
+        _, cat = vr_driver.source_inputs()
+        external = self.root / vr_driver.EXTERNAL
+        external.mkdir(parents=True)
+        dll = external / 'driver_null.dll'
+        dll.write_bytes(self.content)
+        valid = dict(vr_driver.BUILD, source=vr_driver.SOURCE + '.git', sdkHeader=vr_driver.SDK_HEADER,
+                     dllSha256=self.hexdigest, sourceFileHashes=cat['files'],
+                     compilationSources=vr_driver.translation_units(cat))
+        path = external / 'manifest.json'
+        path.write_text(json.dumps(valid))
+        self.assertEqual(vr_driver.external_payload(self.root), (valid, self.content))
+        for k in valid:
+            with self.subTest(k=k), self.assertRaises(runner.Blocked):
+                path.write_text(json.dumps(dict(valid, **{k: None})))
+                vr_driver.external_payload(self.root)
+        for change in ('"distribution":"bundled",', '"compiler":null,"compiler":null,'):
+            path.write_text('{' + change + json.dumps(valid)[1:])
+            with self.assertRaises(runner.Blocked):
+                vr_driver.external_payload(self.root)
+        self.read.assert_not_called()
+
+    def test_untrusted_name_cannot_escape_external_tree(self):
+        for name in ('../input', 'sub/../input', 'C:/input', 'test.txt:stream'):
+            with self.subTest(name=name), self.assertRaisesRegex(runner.Blocked, 'Invalid VR driver member'):
+                vr_driver.read_pinned(self.cache, name, self.hexdigest)
+
+    def test_installed_driver_never_calls_a_compiler(self):
+        with patch.object(vr_driver, 'bundled', return_value=True), patch.object(build_driver, '_compiler') as cc:
+            with self.assertRaisesRegex(RuntimeError, 'already contains'):
+                build_driver.build(self.root)
+            cc.assert_not_called()
+        self.read.assert_not_called()
 
 
 class CompilationInputs(unittest.TestCase):
