@@ -41,15 +41,35 @@
     "completedOn": "2026-12-31"
   },
   {
-    "id": "riften",
-    "goal": "Implement and validate a repeatable Riften route with frame timing",
+    "id": "riften-se",
+    "goal": "Record two clean Riften camera passes with engine frame times in SE",
+    "requestedOn": "2026-12-30",
+    "gameVersions": [
+      "SE/AE 1.7.104.0"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": "2026-12-31"
+  },
+  {
+    "id": "riften-vr",
+    "goal": "Obtain continuous VR samples on the Riften route without missing frame IDs",
+    "requestedOn": "2026-12-30",
+    "gameVersions": [
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": ""
+  },
+  {
+    "id": "vortex-inspect",
+    "goal": "Verify exported Vortex file hashes and explicit load order in offline tests",
     "requestedOn": "2026-12-30",
     "gameVersions": [
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
     "targetRelease": "0.8.0",
-    "completedOn": ""
+    "completedOn": "2026-12-31"
   },
   {
     "id": "vortex",
