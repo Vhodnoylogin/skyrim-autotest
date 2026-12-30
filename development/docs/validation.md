@@ -1,5 +1,55 @@
 # Validation and scope
 
+## VR physics reads and a single startup recovery, 2026-12-30
+
+These checks used DevBench 1.44.0, MO2 2.5.2 and the shared Launch Queue
+0.6.0. The development builds came from `11ac670`. Neither the diagnostic
+delay nor the message generator is part of a user package. The original
+0.7.0 tag and its archives remain unchanged.
+
+### Window traffic and read deadlines
+
+The first VR report (`20261230-140741-3fdc79`) lost a CBPC snapshot at
+the listener deadline. It did not record the message stream. The following
+controls distinguish a reproducible scheduling defect from an inference
+about the cause of that particular occurrence.
+
+| Trial | Observation |
+| --- | --- |
+| `20261230-151305-9238b4` | 1,200 empty messages addressed to the owned game window over 3.364 s reproduced the CBPC timeout at 3,030.5 ms on 0.7.0. |
+| `20261230-151532-b237cf` | Starting the traffic one read earlier also timed out Havok at 3,032.8 ms. No reliable message count survived this trial. |
+| `20261230-152904-a88752` | With the [two verified read sites](owned-snapshot-example.md#vr-snapshots-with-a-busy-window), 1,241 empty messages over 3.604 s allowed 20 reads. Nineteen used the second site. All 47 steps passed. |
+
+The read-only change applies to Geometry, Havok, CBPC and FSMP. The controlled
+message tests used identical installed plugin bytes to the final Physics
+archive. The latter also carries five DevBench license and attribution files.
+For clean runs, the core and all four Physics modules were installed into
+private profiles from the complete ZIPs. The two VR runs
+(`20261230-154011-7c29d5`, `20261230-154145-439b95`) each passed 47 steps,
+with ten CBPC reads between 37.7 and 69.1 ms. SE
+(`20261230-154503-0ea1b6`) passed all ten steps. The checks included the
+effective providers, loaded plugin order, process exit 0, restoration, original
+saves and ticket closure. Times are elapsed observations between logged steps.
+
+### SKSE before the first connection
+
+The original stall (`20261230-141130-cbf7f6`) left an unpaired check
+for devbench.dll. The loader's CPU time did not advance between the two
+samples. No stack was recorded. The precise native cause remains unresolved.
+
+For a controlled check of [MCP recovery](agent-testing.md#a-virtual-vr-boot-stops-before-devbench-connects),
+a separate test-only SKSE plugin consumed one signaled auto-reset event
+and requested 175 seconds of sleep on its first load. Two stack captures
+of the loader thread showed the test DLL in SleepEx. The 150-second
+connection deadline expired after 286 prelaunch discovery reads and zero
+health requests. Run `20261230-154718-18ad6c` ended with verified forced
+exit 125, zero scenario checks and a failed receipt. After full restoration
+the same queue ticket admitted a new game process with matching input
+hashes. Run `20261230-155019-42db5b` passed all 47 checks and exited 0.
+The two receipts remained separate. Both protected save sets matched,
+both restorations succeeded and the ticket closed. The delay demonstrates
+the recovery path only. It does not reproduce the earlier native wait.
+
 ## 2026-12-29 VR recovery across a Windows restart
 
 A virtual VR run on 0.5.1 lost its process handles across a host restart.
