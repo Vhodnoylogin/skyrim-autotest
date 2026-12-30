@@ -220,6 +220,7 @@
       "worker": "voice_worker.py",
       "configuration": "audio.json",
       "protocol": 1,
+      "combinedTurn": "status.speakListen=true for a spoken question followed by one reply",
       "verify": "python -I -B run.py polygon self-test --broker ABSOLUTE_AUDIOLAB_FOLDER --wav NEW_ABSOLUTE_WAV"
     },
     {

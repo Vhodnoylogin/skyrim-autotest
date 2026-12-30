@@ -31,6 +31,8 @@ In **script** mode the executor runs the prepared steps without a model. In **ag
 
 With [DevBench 1.44.0 or later](development/docs/configuration.md#devbench-inputs), the executor can batch menu reads, query a reference position and heading in one game task, check array signatures using the active SKSE scripts, check required plugins before loading a save and verify the MO2 save mapping with a private nonce. It detects support from the running game. See the [VR mapping options](development/docs/vr-save-mapping.md) before changing a pinned provider.
 
+For a manual test, [voice mode](development/docs/player-dialogue.md#speak-with-a-player) lets a connected agent warn the player, hear a microphone reply and take a requested screenshot from a bound game. Speech Broker handles audio locally.
+
 All three modes support operation without voice models. [Agent setup](development/docs/player-dialogue.md)
 covers the external Speech Broker installation, WAV verification and explicit device selection.
 No model weights or private recordings are included.

@@ -80,6 +80,10 @@ def _setup(commands):
                                      'singleton': True, 'viewerRequired': False,
                                      'detect': 'Read installation.launchQueue without contacting the queue.',
                                      'run': 'Automatic reservation if installed. Direct launch if absent. No double booking.'},
+                       'voice': {'entry': 'run.py api --mode voice --work DIR --voice-config FILE',
+                                 'tools': ['autotest_voice_status', 'autotest_speak', 'autotest_listen'],
+                                 'manualCapture': 'autotest_voice_capture only with an explicit game binding',
+                                 'listening': 'one requested turn', 'combinedTurn': 'speakListen'},
                        'speechRecipe': 'player-dialogue.md',
                        'speechRequired': False, 'speechSetup': 'only upon explicit request'},
     }
