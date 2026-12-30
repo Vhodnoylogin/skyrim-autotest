@@ -3,7 +3,8 @@
 The SE/AE and VR downloads contain ready-to-use Windows x64 binaries. Running
 them requires no compiler. Install the Skyrim edition of [DevBench 1.44.0 or
 newer](https://www.nexusmods.com/skyrimspecialedition/mods/181326) as its own
-MO2 mod. Launch Queue runs under the external Python interpreter.
+MO2 mod. Launch Queue runs under the external Python interpreter. Speech Broker
+is optional and supplies its own audio runtime and models.
 
 The paths below refer to the `development` directory in the
 [Skyrim Autotest repository](https://github.com/Vhodnoylogin/skyrim-autotest).

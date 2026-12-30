@@ -54,12 +54,18 @@ def _check_wav(path):
     return (frames * 1000 + 15999) // 16000
 
 
+def _check_error(error):
+    _require(type(error) is dict and set(error) == {'code', 'message'} and _name(error['code'])
+             and type(error['message']) is str)
+
+
 def _validate(op, args, key, result):
     _require(type(result) is dict)
     if op == 'status':
         _require(all(type(result.get(k)) is bool for k in ('asr', 'tts', 'audio'))
                  and all(type(result.get(k)) is list for k in ('voices', 'languages', 'issues'))
-                 and all(_name(s) for s in result['voices'] + result['languages']) and 'model' in result)
+                 and all(_name(s) for s in result['voices'] + result['languages']) and 'model' in result
+                 and type(result.get('speakListen', False)) is bool)
     elif op == 'warmup':
         _require(all(type(result.get(k)) is bool for k in ('asr', 'tts'))
                  and type(result.get('elapsedMs')) is int and result['elapsedMs'] >= 0
@@ -70,6 +76,15 @@ def _validate(op, args, key, result):
             _require(type(entries) is list and all(type(d) is dict and _name(d.get('id'))
                                                    and _name(d.get('name')) for d in entries))
             _require(len({d['id'] for d in entries}) == len(entries))
+    elif op == 'speakListen':
+        # Both acknowledgements belong to the same reservation and the same
+        # request. Silence after a spoken question is a possible outcome.
+        _require(set(result) in ({'playback', 'utterance'}, {'playback', 'listenError'}))
+        _validate('speak', args, key, result['playback'])
+        if 'utterance' in result:
+            _validate('listen', args, key, result['utterance'])
+        else:
+            _check_error(result['listenError'])
     elif op in ('transcribe', 'listen'):
         segments = result.get('segments')
         _require(result.get('utteranceId') == key and result.get('final') is True and _name(result.get('language'))
@@ -92,6 +107,12 @@ def _validate(op, args, key, result):
         else:
             _require(result.get('wav') == args['wav'] and result['audioMs'] == _check_wav(args['wav']))
     return result
+
+
+def _speech(text, voice):
+    if not _name(voice) or not _name(text) or len(text) > 500:
+        raise ValueError('Choose a voice and 1..500 printable characters')
+    return dict(voice=voice, text=text)
 
 
 class Broker:
@@ -168,8 +189,8 @@ class Broker:
                 _require('error' not in reply)
                 return _validate(op, args, key, reply.get('result'))
             error = reply.get('error')
-            _require('result' not in reply and type(error) is dict and _name(error.get('code'))
-                     and type(error.get('message')) is str)
+            _require('result' not in reply)
+            _check_error(error)
         except BaseException:
             if p.poll() is None:
                 p.kill()
@@ -196,24 +217,42 @@ class Broker:
         _require(abs(result['audioMs'] - duration) <= 1)
         return result
 
-    def listen(self, input_id, max_ms=10000, seconds=90):
+    def _input(self, input_id, max_ms, seconds):
         if not self.lock or not _name(input_id) or type(max_ms) is not int or not 500 <= max_ms <= 120000:
             raise ValueError('Listening needs an explicit microphone, shared lock and 500..120000 ms bound')
         if seconds * 1000 <= max_ms:
             raise VoiceError('timeout', 'Not enough time left to listen and transcribe')
+        return dict(inputId=input_id, maxMs=max_ms)
+
+    def _output(self, output_id):
+        if not self.lock or not _name(output_id):
+            raise ValueError('Playback requires an explicit output device and a shared lock')
+        return dict(outputId=output_id)
+
+    def _live(self, op, args, seconds):
         self.lock.parent.mkdir(parents=True, exist_ok=True)
-        return self._request('listen', dict(inputId=input_id, maxMs=max_ms), seconds)
+        return self._request(op, args, seconds)
+
+    def listen(self, input_id, max_ms=10000, seconds=90):
+        return self._live('listen', self._input(input_id, max_ms, seconds), seconds)
+
+    def speak_listen(self, text, *, input_id, output_id, voice=DEFAULT_VOICE,
+                     max_ms=10000, echo_guard_ms=250, seconds=90):
+        call = _speech(text, voice)
+        if type(echo_guard_ms) is not int or not 0 <= echo_guard_ms <= 3000:
+            raise ValueError('Expected a playback guard from 0 to 3000 ms')
+        call.update(self._input(input_id, max_ms, min(seconds, 180) - echo_guard_ms / 1000))
+        call.update(self._output(output_id), echoGuardMs=echo_guard_ms)
+        return self._live('speakListen', call, seconds)
 
     def render(self, text, *, voice=DEFAULT_VOICE, output_id=None, wav=None, seconds=90):
-        if not _name(voice) or not _name(text) or len(text) > 500 or (wav is None) == (output_id is None):
-            raise ValueError('Choose a voice, 1..500 printable characters and exactly one output')
+        call = _speech(text, voice)
+        if (wav is None) == (output_id is None):
+            raise ValueError('Choose exactly one output')
         if wav is None:
-            if not self.lock or not _name(output_id):
-                raise ValueError('Playback requires an explicit output device and a shared lock')
-            self.lock.parent.mkdir(parents=True, exist_ok=True)
-            return self._request('speak', dict(voice=voice, text=text, outputId=output_id), seconds)
+            return self._live('speak', {**call, **self._output(output_id)}, seconds)
         path = audio_path(wav, output=True)
-        result = self._request('synthesize', dict(voice=voice, text=text, wav=str(path)), seconds)
+        result = self._request('synthesize', dict(call, wav=str(path)), seconds)
         return dict(result, sha256=sha(path))
 
 
