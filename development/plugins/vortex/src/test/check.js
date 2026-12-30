@@ -63,3 +63,41 @@ test('export and verify both games through the Autotest CLI',async t=>{
         assert.equal(JSON.parse(run.stdout).verifiedFiles,1);
     }
 });
+
+const {launch}=require('../main/launch');
+for (const game of ['skyrimse','skyrimvr']) test('Vortex launch handshake '+game,async t=>{
+    const root=await fs.mkdtemp(path.join(process.env.TEMP,'launch-'));
+    t.after(()=>fs.rm(root,{recursive:true}));
+    const expected={root,game,instance:'test',profile:'a'};
+    const profile={id:'a',gameId:game,name:'Autotest - disposable',features:{local_game_settings:true,local_saves:true}};
+    const loader=path.join(root,game==='skyrimse'?'skse64_loader.exe':'sksevr_loader.exe');
+    await fs.writeFile(loader,'fixture');
+    let starts=0;
+    const api={store:{getState:()=>({})},runExecutable:async(file,args,options)=>{
+        assert.equal(file,loader);assert.deepEqual(args,[]);assert.equal(options.cwd,root);
+        assert.equal(options.shell,false);assert.equal(options.suggestDeploy,false);
+        options.onSpawned(123);
+        starts++;
+    }};
+    const vortex={selectors:{activeProfile:()=>profile}};
+    for(const mode of ['shared','changed','wrong','allowed']){
+        const folder=path.join(root,mode);
+        await fs.mkdir(folder);
+        await fs.writeFile(path.join(folder,'request.json'),JSON.stringify({...expected,expires:Date.now()+3000}));
+        profile.features.local_saves=mode!=='shared';
+        let observations=0;
+        const action=launch(api,vortex,folder,async()=>({...expected,
+            files:mode==='changed'?[observations++]:[]}));
+        if(mode==='shared'){await assert.rejects(action,/dedicated/);continue;}
+        const receipt=path.join(folder,'deployment.json');
+        for(let i=0;i<100&&!require('node:fs').existsSync(receipt);i++)await new Promise(r=>setTimeout(r,10));
+        const {nonce}=JSON.parse(await fs.readFile(receipt));
+        await fs.writeFile(path.join(folder,'grant.json'),JSON.stringify({nonce:mode==='wrong'?'wrong':nonce,expires:Date.now()+2000}));
+        if(mode!=='allowed')await assert.rejects(action);
+        else {
+            await action;
+            assert.deepEqual(JSON.parse(await fs.readFile(path.join(folder,'spawned.json'))),{nonce,pid:123});
+        }
+    }
+    assert.equal(starts,1);
+});

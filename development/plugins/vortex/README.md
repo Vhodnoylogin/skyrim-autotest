@@ -1,6 +1,6 @@
 # Vortex deployment inspection (experimental)
 
-This extension checks an existing deployment. It cannot yet launch Skyrim.
+This extension inspects an existing deployment and can request an interactive SKSE launch.
 Use a disposable instance for evaluation. The implementation targets the
 Vortex 2.9.1 extension API. Only mock-store and local filesystem tests have
 run so far. No changes to the default MO2 launch path are required.
@@ -19,7 +19,33 @@ launch permission. Unsupported deployment types, merges and redirections
 must be resolved separately. Do not purge a personal deployment to test this.
 
 Run node src/test/check.js with a private TEMP and the common Python
-test_vortex_inspect suite. Before enabling launches, test deployment,
-conflict resolution, active downloads, save isolation and rollback on
-disposable instances of both editions under Launch Queue.
+test_vortex_inspect suite.
 
+## Interactive launch preview
+
+Use a freshly deployed, disposable profile named `Autotest - ...` with
+profile-specific saves and settings, an empty Saves/<profile ID> directory,
+a stock SKSE loader in the game root and DevBench 1.44.0 or newer in Data.
+Only ordinary Data deployments are supported. Use a physical headset for
+VR. Launch Queue users must start with the runtime idle. Keep the profile
+and deployment unchanged until the game exits. Do not use an existing save.
+Inspect the deployment first. From a private workspace run
+
+```
+python -m skyrim_autotest vortex-launch inventory.json --edition se --profile PROFILE_ID --game "D:/Games/Skyrim Special Edition" --session "D:/Runs/new-session"
+```
+
+The session path must be new. Select **Launch Skyrim Autotest** in Vortex
+and choose that directory within five minutes. The client requests the
+installed Launch Queue if present. The extension rechecks the deployment
+and starts the edition-specific SKSE loader with the Vortex executable API.
+Use --port for non-default DevBench ports. Wait for ready.json before using
+DevBench. The client checks loader parent, game path, PID, edition and
+version. Exit through the game menu. Keep the console open until finished.json.
+
+This preview does not create a profile, deploy mods, drive managed scenarios,
+or roll back a changed deployment. A changed INI, new save, lost startup
+receipt or process mismatch can require manual recovery. The session may
+contain the private queue token. Do not share it. Check game and manager
+state and restore changes before releasing an acquired ticket with the
+documented Launch Queue recovery procedure. Do not launch twice.

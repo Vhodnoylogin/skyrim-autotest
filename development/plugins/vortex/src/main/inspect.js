@@ -28,7 +28,7 @@ function stateOf(api, selectors) {
             return {id, type:mod.type || '', source:mod.installationPath};
         }).sort((a,b) => a.id.localeCompare(b.id));
     // Native masters may be implicit. Compare only explicit enabled entries.
-    const plugins = Object.entries(state.loadOrder).filter(([,row]) => row.enabled)
+    const plugins = Object.entries(state.loadOrder).filter(([name,row]) => row.enabled && !state.session.plugins.pluginList[name]?.isNative)
         .map(([name,row]) => {
             check(Number.isSafeInteger(row.loadOrder) && row.loadOrder>=0 &&
                   state.session.plugins.pluginList[name]?.deployed === true,

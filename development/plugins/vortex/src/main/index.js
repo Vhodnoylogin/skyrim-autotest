@@ -19,6 +19,14 @@ function init(context) {
             api.sendNotification({type:'warning',message:String(error.message)});
         }
     });
+    context.registerAction('global-icons',211,'play',{},'Launch Skyrim Autotest',async ()=>{
+        try {
+            const folder=await api.selectDir({title:'Select the private vortex-launch session directory'});
+            if (folder) await require('./launch').launch(api,vortex,folder);
+        } catch (e) {
+            api.sendNotification({type:'error',message:String(e.message)});
+        }
+    });
     return true;
 }
 module.exports = {default:init};
