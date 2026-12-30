@@ -3,11 +3,12 @@
 Steam can retain a loaded driver after the owned VR processes have stopped.
 Only its exact preflight client may receive one ordinary shutdown request.
 """
-import hashlib
+import io
 import os
 from pathlib import Path
 import subprocess
 import time
+import zipfile
 
 from .session_guard import Blocked
 from .storage import sha as digest
@@ -299,24 +300,20 @@ def staged_digest(session, target):
         raise RuntimeError('Staged driver identity unavailable for graceful Steam restoration')
     if actual == session.state.get('driverManifest', {}).get('dllSha256'):
         return actual
-    # Setup first unpacks the hash-pinned upstream archive, then replaces its
-    # DLL with our adapter. An interrupted pre-launch setup can leave this
-    # intermediate, equally identified payload. Do not invent an adapter
-    # manifest or accept arbitrary bytes to recover that state.
-    from . import runner
-    archive = runner.ROOT / 'dependencies/driver-dedb8ab.zip'
+    # Retain recovery for an earlier executor interrupted between writing the
+    # upstream DLL and its own file adapter. Current runs never stage both.
+    from . import runner, vr_driver
     if (session.state.get('owned') or session.state.get('launchIntents') or
             session.state.get('game') or session.state.get('hardwareFrame') or
-            actual != runner.DRIVER_DLL_HASH or not archive.is_file() or
-            digest(archive) != runner.DRIVER_ZIP_HASH):
+            actual != vr_driver.STOCK_DLL_SHA256):
         raise RuntimeError('Staged driver identity unavailable for graceful Steam restoration')
-    import zipfile
-    member = 'null/bin/win64/driver_null.dll'
-    with zipfile.ZipFile(archive) as z:
-        if z.namelist().count(member) != 1 or hashlib.sha256(z.read(member)).hexdigest() != actual:
-            raise RuntimeError('Pinned intermediate driver payload mismatch')
+    try:
+        with zipfile.ZipFile(io.BytesIO(vr_driver.stock_archive(runner.ROOT))) as archive:
+            vr_driver.stock_binary(archive)
+    except (Blocked, OSError, zipfile.BadZipFile) as error:
+        raise RuntimeError('Staged driver identity unavailable for graceful Steam restoration') from error
     session.log('steam-driver-intermediate-identity', driverSha256=actual,
-                archiveSha256=runner.DRIVER_ZIP_HASH, noLaunchIntent=True,
+                archiveSha256=vr_driver.ARCHIVE_SHA256, noLaunchIntent=True,
                 basis='Exact pinned upstream archive/DLL during interrupted pre-launch staging')
     return actual
 

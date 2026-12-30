@@ -62,6 +62,13 @@ for the adapter. See `docs/driver-protocol.md` for ownership, button masks,
 expiry and acknowledgement. A driver acknowledgement and a pose read in the
 game are separate observations.
 
+Both a bundled run and a standalone file-driver run stage the same three
+paths. The standalone route verifies the Devkit archive and its x64 DLL, then
+reads the two pinned settings from that archive. It writes the locally built
+adapter directly. The legacy Devkit backend still uses the upstream tree.
+Recovery can identify an interrupted two-step installation from an earlier
+version only with the original pinned archive and no launch or input intent.
+
 Review on 2026-12-30 found two upstream changes worth tracking.
 
 * [Devkit 2.0.2](https://github.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/releases/tag/Release_v2.0.2)

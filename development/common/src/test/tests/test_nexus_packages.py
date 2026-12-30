@@ -82,6 +82,14 @@ class Packages(unittest.TestCase):
                     self.assertNotIn('rebuildCommand', driver)
                     self.assertNotIn('archive', driver)
 
+    def test_upstream_driver_acquisition_matches_the_runtime(self):
+        from tools.build import build_nexus as nexus
+        for field in ('archive', 'archiveSha256', 'upstreamDllSha256'):
+            spec = json.loads((nexus.HERE / 'dependencies.json').read_bytes())
+            spec['driver'][field] = 'wrong'
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'Driver source'):
+                nexus._edition_spec(json.dumps(spec), 'vr')
+
     def test_vr_package_accepts_only_the_reviewed_binary_and_settings(self):
         from tools.build import build_nexus as nexus
         from skyrim_autotest import runner, vr_driver
@@ -94,7 +102,7 @@ class Packages(unittest.TestCase):
             stream.writestr('null/' + vr_driver.DLL, b'unapproved stock dll')
             stream.writestr('null/bin/win64/driver_null.pdb', b'debug data')
         sdk = json.loads((vr_driver.PACKAGE / 'driver_sources.json').read_bytes())
-        with (tempfile.TemporaryDirectory() as tmp, patch.object(runner, 'stock_driver_archive',
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(vr_driver, 'stock_archive',
                 return_value=archive.getvalue()), patch.dict(vr_driver.RESOURCES,
                 {name: hashlib.sha256(raw).hexdigest() for name, raw in settings.items()})):
             root = Path(tmp)

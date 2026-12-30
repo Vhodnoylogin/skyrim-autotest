@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
 from unittest.mock import patch
 
 from skyrim_autotest import runner, startup_world, vr_probe
@@ -136,7 +137,7 @@ class SceneReadinessTests(unittest.TestCase):
     def test_http_exception_keeps_status_route_and_exact_body(self):
         error = urllib.error.HTTPError('http://127.0.0.1:1', 500, 'server failure', {},
                                        io.BytesIO(b'{"error":"busy"}'))
-        with patch.object(runner.urllib.request, 'urlopen', side_effect=error):
+        with patch.object(urllib.request, 'urlopen', side_effect=error):
             with self.assertRaises(runner.HTTPResponseError) as raised:
                 runner.transport.request(1, 'api/tool/inspect', {'kind': 'scene'})
         self.assertEqual((raised.exception.status, raised.exception.route, raised.exception.body),

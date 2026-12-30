@@ -100,9 +100,8 @@ def verify_edition(edition, selection, bundle):
              'Recorded timed provider or Papyrus script differs from Polygon preflight')
     if edition == 'vr':
         from skyrim_autotest import vr_driver
-        from skyrim_autotest.runner import DRIVER_ZIP_HASH
 
-        driver = vr_driver.qualification_proof(state, DRIVER_ZIP_HASH)
+        driver = vr_driver.qualification_proof(state)
         bundled = 'bundledDriverSha256' in driver
         forbidden = 'stockDriverArchiveSha256' if bundled else 'bundledDriverSha256'
         for proof in (qualification_inputs, checks['owned-launch']['evidence']):

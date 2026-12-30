@@ -5,7 +5,6 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import copy
 import hashlib
-import io
 import json
 import math
 import os
@@ -17,10 +16,7 @@ import sys
 import threading
 import time
 import traceback
-import urllib.request
-import urllib.error
 import uuid
-import zipfile
 
 from .config import P, check_staging_limits, configure as configure_paths
 from . import native, skse_logs, transport
@@ -29,10 +25,6 @@ from .session_guard import (Blocked, HTTPResponseError, ToolError, changes_refer
                             devbench_endpoint, fence_devbench)
 from .storage import atomic_json, read_json, sha
 
-DRIVER_URL = 'https://raw.githubusercontent.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/dedb8ab33fc46b25ecee191f882951c064422505/null%20driver.zip'
-DRIVER_ZIP_HASH = '4a4015b710e0b764f4d61ad642e3e3dbba59e5100749e43e7853e1f4e6fe41bd'
-DRIVER_DLL_HASH = '798a148e3579bb790070d1800b0c753d814acdf46c010984f6c81969fd71b939'
-DRIVER_ARCHIVE_LIMIT = 64 * 1024 * 1024
 ROOT = P.runtime
 RUNS = ROOT / 'runs'
 
@@ -89,50 +81,24 @@ def file_driver_status(runtime):
                     protocolVersion=manifest['protocolVersion'], bundleSha256=vr_driver.bundle_sha256(),
                     stockArchiveRequired=False)
     return {'ready': True, 'dllSha256': manifest['dllSha256'],
-            'stockArchiveCached': (Path(runtime) / 'dependencies/driver-dedb8ab.zip').is_file()}
+            'stockArchiveCached': (Path(runtime) / vr_driver.ARCHIVE).is_file()}
 
 
 def qualification_driver_inputs(runtime):
     """Bind the actual offline input set, with no archive claim for bundled runs."""
+    from . import vr_driver
     manifest = verified_driver_build(runtime)
     receipt = dict(fileAdapterSha256=manifest['dllSha256'])
     if manifest.get('distribution') == 'bundled':
-        from . import vr_driver
         receipt['bundledDriverSha256'] = vr_driver.bundle_sha256()
     else:
-        stock_driver_archive(runtime)
-        receipt['stockDriverArchiveSha256'] = DRIVER_ZIP_HASH
+        vr_driver.stock_archive(runtime)
+        receipt['stockDriverArchiveSha256'] = vr_driver.ARCHIVE_SHA256
     return receipt
 
 
-def stock_driver_archive(runtime=None, *, download=False):
-    """Read the exact upstream VR driver resources, with optional cache fill."""
-    path = (ROOT if runtime is None else Path(runtime)) / 'dependencies/driver-dedb8ab.zip'
-    acquire = download and not path.exists()
-    if acquire:
-        with urllib.request.urlopen(DRIVER_URL, timeout=30) as stream:
-            raw = stream.read(DRIVER_ARCHIVE_LIMIT + 1)
-    else:
-        try:
-            with path.open('rb') as stream:
-                raw = stream.read(DRIVER_ARCHIVE_LIMIT + 1)
-        except FileNotFoundError as error:
-            raise Blocked('Pinned stock VR driver archive is not prepared: ' + str(path)) from error
-    if len(raw) > DRIVER_ARCHIVE_LIMIT or hashlib.sha256(raw).hexdigest() != DRIVER_ZIP_HASH:
-        raise Blocked('Pinned driver archive hash mismatch or archive exceeds its size bound: ' + str(path))
-    if acquire:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-        try:
-            temporary.write_bytes(raw)
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
-    return raw
-
-
 def _stage_driver(session, driver, manifest, driver_archive):
-    """Stage the requested route only, retaining the original DLL, settings and signature."""
+    """Resolve and verify every selected input before the first driver write."""
     from . import vr_driver
     binary = driver / vr_driver.DLL
     if manifest is not None and manifest.get('distribution') == 'bundled':
@@ -140,28 +106,23 @@ def _stage_driver(session, driver, manifest, driver_archive):
             raise Blocked('VR driver selection changed during setup')
         files = vr_driver.payload()
         adapter = files.pop(vr_driver.DLL)
-        for name, raw in files.items():
-            session.write(driver / name, raw)
         evidence = dict(bundledDriverSha256=vr_driver.bundle_sha256())
     else:
-        with zipfile.ZipFile(io.BytesIO(driver_archive)) as archive:
-            if hashlib.sha256(archive.read('null/' + vr_driver.DLL)).hexdigest() != DRIVER_DLL_HASH:
-                raise Blocked('Pinned driver DLL hash mismatch')
-            for name in archive.namelist():
-                relative = Path(name)
-                if name.endswith('/'):
-                    continue
-                if relative.parts[0] != 'null' or '..' in relative.parts:
-                    raise Blocked('Unsafe pinned driver archive member')
-                session.write(driver / Path(*relative.parts[1:]), archive.read(name))
-        evidence = dict(driverHash=DRIVER_DLL_HASH, stockDriverArchiveSha256=DRIVER_ZIP_HASH)
+        files = vr_driver.upstream_payload(driver_archive, stock=manifest is None)
+        evidence = dict(stockDriverArchiveSha256=vr_driver.ARCHIVE_SHA256)
         if manifest is None:
-            return evidence
-        if vr_driver.bundled():
-            raise Blocked('VR driver selection changed during setup')
-        verified, adapter = vr_driver.external_payload(ROOT)
-        if verified != manifest:
-            raise Blocked('External driver adapter changed during setup')
+            evidence['driverHash'] = vr_driver.STOCK_DLL_SHA256
+        else:
+            evidence['upstreamDriverSha256'] = vr_driver.STOCK_DLL_SHA256
+            if vr_driver.bundled():
+                raise Blocked('VR driver selection changed during setup')
+            verified, adapter = vr_driver.external_payload(ROOT)
+            if verified != manifest:
+                raise Blocked('External driver adapter changed during setup')
+    for name, raw in files.items():
+        session.write(driver / name, raw)
+    if manifest is None:
+        return evidence
     # A client may load the temporary DLL as soon as it is written. Preserve
     # the exact expected identity in the recovery journal before that write.
     session.state['driverManifest'] = manifest
@@ -171,10 +132,7 @@ def _stage_driver(session, driver, manifest, driver_archive):
     if signature.exists():
         session.snapshot(signature)
         signature.unlink()
-    if manifest.get('distribution') == 'bundled':
-        vr_driver.verify_staged(driver)
-    elif sha(binary) != manifest['dllSha256']:
-        raise Blocked('Staged virtual VR driver differs from the verified source')
+    vr_driver.verify_staged(driver, dll_sha256=manifest['dllSha256'])
     return evidence
 
 
@@ -833,11 +791,16 @@ class Session:
             recheck_route(self.state, before_setup=True)
         manifest = verified_driver_build() if vr and self.state['driverBackend'] == 'file' else None
         bundled = manifest is not None and manifest.get('distribution') == 'bundled'
-        if 'qualificationBundledDriverSha256' in self.state or 'qualificationDriverArchiveSha256' in self.state:
+        driver_archive = None
+        qualified_driver = 'qualificationBundledDriverSha256' in self.state or 'qualificationDriverArchiveSha256' in self.state
+        if qualified_driver and (not vr or hardware):
+            raise Blocked('Virtual driver evidence is incompatible with this session')
+        if vr and not hardware:
             from . import vr_driver
-            vr_driver.qualification_proof(dict(self.state, driverManifest=manifest), DRIVER_ZIP_HASH)
-        driver_archive = (stock_driver_archive(download='qualificationDriverArchiveSha256' not in self.state)
-                          if vr and not hardware and not bundled else None)
+            if qualified_driver:
+                vr_driver.qualification_proof(dict(self.state, driverManifest=manifest))
+            if not bundled:
+                driver_archive = vr_driver.stock_archive(ROOT, download=not qualified_driver)
         self.phase('snapshot', 180)
         info = self.state['preflight']
         source_profile = P.profiles / info['profile']
@@ -1058,7 +1021,7 @@ class Session:
                 self.write(actions / f'{name}_rotation_changes.txt', '0 0 0')
         self.log('configured', **driver_evidence,
                  driverBackend=self.state['driverBackend'],
-                 installedDriverSha256=manifest['dllSha256'] if manifest is not None else DRIVER_DLL_HASH,
+                 installedDriverSha256=manifest['dllSha256'] if manifest is not None else vr_driver.STOCK_DLL_SHA256,
                  initialPoseSource='owned-neutral-frame' if manifest is not None else 'stock-devkit-actions',
                  stockOpenVRHash=info['stockOpenVRHash'], profile=profile_name)
 
@@ -1067,10 +1030,20 @@ class Session:
         plugins = configuration.get('staged_plugins', [])
         expected = []
         proof = {}
-        if self.state.get('driverManifest', {}).get('distribution') == 'bundled':
+        manifest = self.state.get('driverManifest')
+        if self.state.get('driverBackend') == 'file' and not (type(manifest) is dict and manifest.get('dllSha256')):
+            raise Blocked('Missing file driver receipt before SKSE dispatch')
+        if manifest is not None:
             from . import vr_driver
-            vr_driver.verify_staged(Path(self.state['preflight']['runtime']) / 'drivers/null')
-            proof['bundledDriverSha256'] = vr_driver.bundle_sha256()
+            driver = Path(self.state['preflight']['runtime']) / 'drivers/null'
+            if 'distribution' in manifest:
+                if manifest != vr_driver.manifest():
+                    raise Blocked('Bundled VR driver manifest changed before SKSE dispatch')
+                vr_driver.verify_staged(driver)
+                proof['bundledDriverSha256'] = vr_driver.bundle_sha256()
+            else:
+                vr_driver.verify_staged(driver, dll_sha256=manifest['dllSha256'])
+                proof['fileAdapterSha256'] = manifest['dllSha256']
         if plugins:
             overwrite = Path(configuration['overwrite'])
             expected = [{'destination': str(staged_destination(overwrite, plugin['destination'])),

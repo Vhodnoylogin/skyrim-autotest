@@ -4,6 +4,7 @@ import json
 import tempfile
 from pathlib import Path
 import unittest
+import zipfile
 from unittest.mock import Mock, patch
 from skyrim_autotest import build_driver, runner, vr_driver
 from skyrim_autotest.build_driver import compilation_sources
@@ -28,8 +29,8 @@ class BundledDriver(unittest.TestCase):
         self.enterContext(patch.dict(vr_driver.RESOURCES,
                                      {name: runner.sha(self.driver / name) for name in vr_driver.RESOURCES}))
         self.enterContext(patch.object(runner, 'ROOT', self.runtime))
-        self.enterContext(patch.object(runner, 'stock_driver_archive', side_effect=AssertionError('external archive')))
-        self.enterContext(patch.object(runner.urllib.request, 'urlopen', side_effect=AssertionError('network')))
+        self.enterContext(patch.object(vr_driver, 'stock_archive', side_effect=AssertionError('external archive')))
+        self.enterContext(patch.object(vr_driver.urllib.request, 'urlopen', side_effect=AssertionError('network')))
 
     def test_clean_runtime_has_all_inputs_without_build_download_or_cache(self):
         self.assertEqual(vr_driver.payload(), self.payload)
@@ -86,16 +87,64 @@ class BundledDriver(unittest.TestCase):
         self.assertFalse(session.method_calls)
 
     def test_qualification_rejects_mixed_incomplete_or_forged_inputs(self):
-        archive = runner.DRIVER_ZIP_HASH
+        archive = vr_driver.ARCHIVE_SHA256
         state = dict(driverBackend='file', driverManifest=vr_driver.manifest(),
                      qualificationBundledDriverSha256=vr_driver.bundle_sha256())
-        self.assertEqual(vr_driver.qualification_proof(state, archive),
+        self.assertEqual(vr_driver.qualification_proof(state),
                          runner.qualification_driver_inputs(self.runtime))
         for change in [dict(driverBackend='hardware'), dict(driverManifest={}),
                        dict(driverManifest=dict(vr_driver.manifest(), protocolVersion=1)),
                        dict(qualificationBundledDriverSha256='bad'), dict(qualificationDriverArchiveSha256=archive)]:
             with self.subTest(change=change), self.assertRaises(ValueError):
-                vr_driver.qualification_proof(dict(state, **change), archive)
+                vr_driver.qualification_proof(dict(state, **change))
+
+class ExternalDriverInputs(unittest.TestCase):
+    def setUp(self):
+        self.runtime = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(vr_driver, 'bundled', return_value=False))
+        self.stock = b'stock driver'
+        self.adapter = b'separately built adapter'
+        self.settings = {name: name.encode() for name in vr_driver.RESOURCES}
+        self.manifest = {'dllSha256': hashlib.sha256(self.adapter).hexdigest()}
+        self.enterContext(patch.object(vr_driver, 'STOCK_DLL_SHA256', hashlib.sha256(self.stock).hexdigest()))
+        self.enterContext(patch.dict(vr_driver.RESOURCES,
+                                     {k: hashlib.sha256(v).hexdigest() for k, v in self.settings.items()}))
+
+    def archive(self, files):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as z:
+            for name, payload in files.items():
+                z.writestr('null/' + name, payload)
+        return data.getvalue()
+
+    def test_failed_selection_never_writes_the_intermediate_driver(self):
+        files = {vr_driver.DLL: self.stock, **self.settings}
+        payload = self.archive(files)
+        session = Mock(state={})
+        with patch.object(vr_driver, 'external_payload', return_value=(self.manifest, self.adapter)):
+            for name in files:
+                for changed in ({k: v for k, v in files.items() if k != name}, {**files, name: b'tampered'}):
+                    with self.subTest(name=name), self.assertRaises(runner.Blocked):
+                        runner._stage_driver(session, self.runtime, self.manifest, self.archive(changed))
+            with self.assertRaisesRegex(runner.Blocked, 'changed'):
+                runner._stage_driver(session, self.runtime, dict(self.manifest, dllSha256='stale'), payload)
+        self.assertFalse(session.method_calls)
+        self.assertEqual(session.state, {})
+
+    def test_cache_fill_never_replaces_a_file_created_during_transfer(self):
+        cache = self.runtime / vr_driver.ARCHIVE
+        cache.parent.mkdir()
+        original = b'verified'
+        def fetch(url, timeout):
+            self.assertEqual(url, vr_driver.ARCHIVE_URL)
+            cache.write_bytes(b'competing bytes')
+            return io.BytesIO(original)
+        with (patch.object(vr_driver, 'ARCHIVE_SHA256', hashlib.sha256(original).hexdigest()),
+              patch('urllib.request.urlopen', side_effect=fetch),
+              self.assertRaisesRegex(runner.Blocked, 'archive hash mismatch')):
+            vr_driver.stock_archive(self.runtime, download=True)
+        self.assertEqual(cache.read_bytes(), b'competing bytes')
+        self.assertEqual(list(cache.parent.iterdir()), [cache])
 
 
 class AdapterInputs(unittest.TestCase):

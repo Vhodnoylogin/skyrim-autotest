@@ -1,11 +1,14 @@
-"""Pinned, offline OpenVR file driver shipped with the VR core only."""
+"""Pinned OpenVR adapter, upstream inputs and settings for VR sessions."""
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import stat
+import urllib.request
+import zipfile
 
-from .storage import json_checks
+from .storage import atomic_write, json_checks
 
 from . import installation
 from .session_guard import Blocked
@@ -37,6 +40,12 @@ BUILD = {
 INPUTS = {'autotest_protocol.h': 'ownProtocolSha256', 'driver_protocol_v2.h': 'protocolV2Sha256',
           'driver_sources.json': 'sourceCatalogueSha256', 'build_driver.py': 'buildScriptSha256'}
 
+ARCHIVE = 'dependencies/driver-dedb8ab.zip'
+ARCHIVE_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/{BUILD['commit']}/null%20driver.zip"
+ARCHIVE_SHA256 = '4a4015b710e0b764f4d61ad642e3e3dbba59e5100749e43e7853e1f4e6fe41bd'
+STOCK_DLL_SHA256 = '798a148e3579bb790070d1800b0c753d814acdf46c010984f6c81969fd71b939'
+ARCHIVE_LIMIT = 64 * 1024 * 1024
+
 
 def bundled():
     # Deleting even the entire driver directory from an MO2 installation
@@ -53,7 +62,7 @@ def bundle_sha256():
     return hashlib.sha256(data).hexdigest()
 
 
-def qualification_proof(state, archive_sha256):
+def qualification_proof(state):
     """Replay either input set from its own evidence, never substitute one for the other."""
     driver = state.get('driverManifest') or {}
     if 'qualificationBundledDriverSha256' in state or 'distribution' in driver:
@@ -62,9 +71,9 @@ def qualification_proof(state, archive_sha256):
                 or state.get('qualificationBundledDriverSha256') != bundle_sha256()):
             raise ValueError('VR qualification lacks the verified bundled driver and settings')
         return dict(bundledDriverSha256=bundle_sha256(), fileAdapterSha256=BUILD['dllSha256'])
-    if state.get('qualificationDriverArchiveSha256') != archive_sha256:
+    if state.get('qualificationDriverArchiveSha256') != ARCHIVE_SHA256:
         raise ValueError('VR qualification lacks the verified stock driver archive pin')
-    return dict(stockDriverArchiveSha256=archive_sha256)
+    return dict(stockDriverArchiveSha256=ARCHIVE_SHA256)
 
 
 def _read_member(base, name, limit, *, allow_missing=False):
@@ -97,6 +106,71 @@ def read_pinned(base, name, digest, limit=1024 * 1024):
     if hashlib.sha256(raw).hexdigest() != digest:
         raise Blocked('VR driver SHA-256 mismatch: ' + name)
     return raw
+
+
+def stock_archive(runtime, *, download=False):
+    """Use the same bounded, pinned bytes for packaging, staging and recovery."""
+    path = Path(runtime) / ARCHIVE
+    try:
+        raw = _read_member(runtime, ARCHIVE, ARCHIVE_LIMIT, allow_missing=True)
+        acquired = False
+    except FileNotFoundError as error:
+        if not download:
+            raise Blocked('Pinned stock VR driver archive is not prepared: ' + str(path)) from error
+        with urllib.request.urlopen(ARCHIVE_URL, timeout=30) as stream:
+            raw = stream.read(ARCHIVE_LIMIT + 1)
+        acquired = True
+    if len(raw) > ARCHIVE_LIMIT or hashlib.sha256(raw).hexdigest() != ARCHIVE_SHA256:
+        raise Blocked('Pinned driver archive hash mismatch or archive exceeds its size bound: ' + str(path))
+    if acquired:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            atomic_write(path, raw)
+        except FileExistsError:
+            # Never overwrite a file created while the download was in flight.
+            return stock_archive(runtime)
+    return raw
+
+
+def stock_binary(archive):
+    name = 'null/' + DLL
+    if archive.namelist().count(name) != 1:
+        raise Blocked('Expected one pinned stock driver DLL')
+    data = archive.read(name)
+    if hashlib.sha256(data).hexdigest() != STOCK_DLL_SHA256:
+        raise Blocked('Pinned driver DLL hash mismatch')
+    return data
+
+
+def settings(archive):
+    """Only these two upstream resources accompany our file adapter."""
+    files = {}
+    for name, pin in RESOURCES.items():
+        key = 'null/' + name
+        if archive.namelist().count(key) != 1:
+            raise Blocked('Missing or duplicate virtual driver resource: ' + name)
+        data = archive.read(key)
+        if hashlib.sha256(data).hexdigest() != pin:
+            raise Blocked('Unexpected virtual driver resource: ' + name)
+        files[name] = data
+    return files
+
+
+def upstream_payload(raw, *, stock):
+    """The legacy Devkit route uses the stock tree. A file run uses settings only."""
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        binary = stock_binary(archive)
+        if not stock:
+            return settings(archive)
+        files = {DLL: binary}
+        for name in archive.namelist():
+            if name.endswith('/') or name == 'null/' + DLL:
+                continue
+            path = Path(name)
+            if not name.startswith('null/') or '..' in path.parts or ':' in name or '\\' in name:
+                raise Blocked('Unsafe pinned driver archive member')
+            files[path.relative_to('null').as_posix()] = archive.read(name)
+        return files
 
 
 def source_inputs():
@@ -142,9 +216,9 @@ def payload():
             for name, digest in {**RESOURCES, DLL: BUILD['dllSha256']}.items()}
 
 
-def verify_staged(driver):
+def verify_staged(driver, *, dll_sha256=None):
     """Recheck the bytes in the active runtime, including the two settings files."""
-    for name, digest in {**RESOURCES, DLL: BUILD['dllSha256']}.items():
+    for name, digest in {**RESOURCES, DLL: BUILD['dllSha256'] if dll_sha256 is None else dll_sha256}.items():
         read_pinned(driver, name, digest)
     if os.path.lexists(driver / (DLL + '.sig')):
         raise Blocked('Original VR driver signature is present during virtual input')

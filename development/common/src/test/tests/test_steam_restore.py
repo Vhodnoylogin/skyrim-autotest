@@ -10,7 +10,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from skyrim_autotest import native, steam_restore as steam, config, runner
+from skyrim_autotest import native, steam_restore as steam, config, runner, vr_driver
 
 
 class SteamRestoreTests(unittest.TestCase):
@@ -140,8 +140,8 @@ class SteamRestoreTests(unittest.TestCase):
         self.driver.write_bytes(b'upstream-intermediate');self.session.state.pop('driverManifest')
         self.session.state.update(owned=[],launchIntents={})
         self.stack.enter_context(patch.object(runner,'ROOT',self.root))
-        self.stack.enter_context(patch.object(runner,'DRIVER_ZIP_HASH',steam.digest(archive)))
-        self.stack.enter_context(patch.object(runner,'DRIVER_DLL_HASH',steam.digest(self.driver)))
+        self.stack.enter_context(patch.object(vr_driver,'ARCHIVE_SHA256',steam.digest(archive)))
+        self.stack.enter_context(patch.object(vr_driver,'STOCK_DLL_SHA256',steam.digest(self.driver)))
         return archive
 
     def test_interrupted_archive_staging_identified_without_invented_adapter_manifest(self):

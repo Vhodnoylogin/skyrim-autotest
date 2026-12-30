@@ -10,7 +10,7 @@ from unittest.mock import patch
 from tools import qualify_release as release
 from skyrim_autotest import run_inputs
 from skyrim_autotest.qualification_inputs import profile_input_sha256
-from skyrim_autotest.runner import DRIVER_ZIP_HASH
+from skyrim_autotest.vr_driver import ARCHIVE_SHA256
 
 
 CATALOGUE = '1' * 64
@@ -39,9 +39,9 @@ class ReleaseQualificationTests(unittest.TestCase):
                      'inputBackend': 'driver' if edition == 'vr' else 'devbench',
                      'driverBackend': 'file' if edition == 'vr' else 'none',
                      'profileOrderInputs': {'sourceProfile': str(source), 'files': hashes}}
-            driver = {'stockDriverArchiveSha256': DRIVER_ZIP_HASH} if edition == 'vr' else {}
+            driver = {'stockDriverArchiveSha256': ARCHIVE_SHA256} if edition == 'vr' else {}
             if driver:
-                state['qualificationDriverArchiveSha256'] = DRIVER_ZIP_HASH
+                state['qualificationDriverArchiveSha256'] = ARCHIVE_SHA256
             (run / 'state.json').write_text(json.dumps(state), encoding='utf-8')
             pins = {'schemaVersion': 1, 'configurationSha256': '9' * 64, 'scenarioPlanSha256': 'a' * 64,
                     'scenarioBytesSha256': 'b' * 64, 'executorSourceSha256': CATALOGUE,

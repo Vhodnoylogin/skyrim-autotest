@@ -634,9 +634,8 @@ def verify(directory, edition):
         evidence['devbenchRelease'] = verify_devbench_release(directory, state, edition)
         if edition == 'vr':
             from . import vr_driver
-            from .runner import DRIVER_ZIP_HASH
 
-            evidence.update(vr_driver.qualification_proof(state, DRIVER_ZIP_HASH))
+            evidence.update(vr_driver.qualification_proof(state))
             if 'bundledDriverSha256' in evidence:
                 _require(state.get('preparedInputsAtDispatch', {}).get('bundledDriverSha256')
                          == evidence['bundledDriverSha256'], 'Bundled driver recheck missing at SKSE dispatch')
