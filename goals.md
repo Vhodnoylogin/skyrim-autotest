@@ -91,6 +91,20 @@
     ]
   },
   {
+    "id": "vortex-isolation",
+    "goal": "Verify a dedicated Vortex instance with NXM registration disabled",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "Vortex 2.9.1, vxprobe31, associateNXM=false in renderer, unchanged NXM handler, both Skyrim configurations unchanged, queue closed"
+    ]
+  },
+  {
     "id": "vortex",
     "goal": "Run scenarios via isolated Vortex deployment and verify recovery",
     "requestedOn": "2026-12-30",
