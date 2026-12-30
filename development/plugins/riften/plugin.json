@@ -1,0 +1,6 @@
+{
+  "id":"autotest.riften", "name":"AutotestRiften", "provider":"autotest_riften",
+  "version":"0.1.0", "author":"Skyrim Autotest", "scope":"world",
+  "requiresCore":true, "editions":["se","vr"],
+  "resultTypes":{"routeState":"string","samples":"integer"}
+}
