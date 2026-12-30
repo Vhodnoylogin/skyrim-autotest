@@ -46,6 +46,7 @@ class LaunchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             launch.publish(root/'spawned.json',dict(nonce='one',pid=11))
+            (root/'spawned.json.ready').touch()
             child=dict(name='SkyrimVR.exe',parent=22,pid=12)
             state=dict(plugin='devbench',exe='SkyrimVR.exe',vr=True,pid=12,port=8921,version='1.44.0')
             with patch.object(launch.native,'processes',return_value=[child]), \
@@ -58,3 +59,56 @@ class LaunchTest(unittest.TestCase):
                 child['parent']=11
                 launch.observe(root,root,'vr',8921,'one')
                 self.assertEqual(json.loads((root/'ready.json').read_bytes())['version'],'1.44.0')
+
+    def test_launch_session(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import subprocess
+        original_wait=launch.wait_json
+        def bounded(path,end):
+            return original_wait(path,min(end,launch.time.monotonic()+12))
+        script=Path(__file__).resolve().parents[4]/'plugins/vortex/src/main/launch.js'
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            loader=root/'skse64_loader.exe'
+            loader.write_bytes(b'fixture')
+            inventory=root/'inventory.json'
+            inventory.write_text(json.dumps(dict(root=str(root),game='skyrimse',instance='test',profile='one')))
+            session=root/'session'
+            args=SimpleNamespace(session=session,game=root,edition='se',profile='one',inventory=inventory,port=8920)
+            js="""
+                const fs=require('node:fs'),path=require('node:path');
+                const [script,folder,file]=process.argv.slice(1);
+                const snapshot=JSON.parse(fs.readFileSync(file));
+                const profile={id:'one',gameId:'skyrimse',name:'Autotest - private',
+                    features:{local_game_settings:true,local_saves:true}};
+                const api={store:{getState:()=>({})},runExecutable:async (exe,args,opts)=>{
+                    if(exe!==path.join(snapshot.root,'skse64_loader.exe')) throw Error('loader');
+                    opts.onSpawned(42);
+                }};
+                let ticks=0;
+                const timer=setInterval(()=>{
+                    if(++ticks>500) process.exit(2);
+                    if(!fs.existsSync(path.join(folder,'request.json'))) return;
+                    clearInterval(timer);
+                    require(script).launch(api,{selectors:{activeProfile:()=>profile}},folder,
+                        async()=>snapshot).catch(e=>{console.error(e);process.exit(1);});
+                },20);
+            """
+            queue=Mock()
+            queue.short_call.side_effect=[{},dict(status='ready'),dict(canLaunch=True),dict(status='closed')]
+            state=dict(plugin='devbench',exe='SkyrimSE.exe',vr=False,pid=44,port=8920,version='1.44.0')
+            with patch.object(launch,'confirm_profile',return_value={'verifiedFiles':1}), \
+                    patch.object(launch.queue_client,'detect',return_value=True), \
+                    patch.object(launch.queue_client,'bind',return_value=queue), \
+                    patch.object(launch.native,'processes',side_effect=[[],[dict(name='SkyrimSE.exe',parent=42,pid=44)]]), \
+                    patch.object(launch.native,'identity',return_value=dict(pid=44,path=str(root/'SkyrimSE.exe'))), \
+                    patch.object(launch.native,'alive',side_effect=[True,True,False]), \
+                    patch.object(launch.transport,'request',side_effect=[dict(pid=44),state]), \
+                    patch.object(launch,'wait_json',side_effect=bounded), \
+                    subprocess.Popen(['node','-e',js,str(script),str(session),str(inventory)]) as host:
+                launch.run(args)
+                self.assertEqual(host.wait(timeout=5),0)
+            self.assertEqual([c.args[1] for c in queue.short_call.call_args_list],['request','status','acquire','release'])
+            self.assertTrue(queue.short_call.call_args.kwargs['restored'])
+            self.assertTrue((session/'finished.json').exists())

@@ -12,7 +12,12 @@ function isolated(api, selectors, expected) {
 }
 async function launch(api,vortex,folder,inventory=inspect) {
     const read=async name=>JSON.parse(await fs.readFile(path.join(folder,name),'utf8'));
-    const write=(name,value)=>fs.writeFile(path.join(folder,name),JSON.stringify(value),{flag:'wx'});
+    function write(name,value) {
+        const sync=require('node:fs');
+        const target=path.join(folder,name);
+        sync.writeFileSync(target,JSON.stringify(value),{flag:'wx'});
+        sync.writeFileSync(target+'.ready','',{flag:'wx'});
+    }
     const req=await read('request.json');
     if (!['skyrimse','skyrimvr'].includes(req.game) || !(req.expires>Date.now())) throw Error('Invalid or expired request');
     isolated(api,vortex.selectors,req);
@@ -36,7 +41,7 @@ async function launch(api,vortex,folder,inventory=inspect) {
     if (await fs.realpath(loader)!==loader) throw Error('Unexpected loader path');
     await write('attempt.json',{nonce});
     await api.runExecutable(loader,[],{cwd:current.root,detach:false,shell:false,suggestDeploy:false,
-        onSpawned:pid=>require("node:fs").writeFileSync(path.join(folder,"spawned.json"),JSON.stringify({nonce,pid}),{flag:"wx"}),expectSuccess:true});
+        onSpawned:pid=>write("spawned.json",{nonce,pid}),expectSuccess:true});
     await write('loader-returned.json',{nonce});
 }
 module.exports={launch};

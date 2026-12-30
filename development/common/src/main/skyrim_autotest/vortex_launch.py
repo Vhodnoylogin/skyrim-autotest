@@ -22,7 +22,7 @@ def publish(path, data):
 
 def wait_json(path, deadline):
     while time.monotonic() < deadline:
-        if path.exists():
+        if path.with_name(path.name+".ready").is_file():
             return json.loads(path.read_bytes())
         time.sleep(.15)
     raise TimeoutError(path.name)
