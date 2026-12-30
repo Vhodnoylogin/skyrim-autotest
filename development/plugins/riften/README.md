@@ -100,3 +100,6 @@ Rebuilt DLL SHA-256
 | VR run | Frame range | Samples | Native gaps | Probe gaps within route | Median ms | p95 ms | p99 ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 20261231-015535-13eca3 | 2022–3043 | 1022 | 0 | 173 | 29.408 | 30.365 | 30.949 |
+| 20261231-020231-44fba1 | 2062–3083 | 1022 | 0 | 126 | 29.407 | 30.479 | 32.264 |
+
+Both 27-step VR runs exited normally through Launch Queue 0.6.0. Original saves were unchanged. Root Builder returned the original OpenComposite deployment.
