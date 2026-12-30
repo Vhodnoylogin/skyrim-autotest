@@ -12,17 +12,17 @@ EDITIONS = {'se': 'Special Edition / Anniversary Edition', 'vr': 'Skyrim VR'}
 # sharing any payload. In particular, never merge or rewrite their CBPC pins.
 OBSERVERS = {
     'Geometry': ('1.1.3', 'Meshes, skin weights, bones and vertex samples.',
-                 'b56d4473908cf43ae8f1deff558a91c4d523422157957c194aa4e1bf674b3dc9',
-                 'a6485fb684431dc172c8fb49ec2ef7ccaa10b0e6adf3349239dcf8d545156e64'),
+                 '21a2987748d83f90c08e67429a1570fb0d9d86fbb05da9a3ac45b942770f75fd',
+                 '38e0e3f6a2d58043bc8f696208cc6a4ff0462c12584637d8496cf925d3f683d4'),
     'Havok': ('1.2.2', 'Collision bodies and contact observations.',
-              '41b3e9ba86559447198745b757b8511778cbd92f5646fa6ede1cfa1ba8f669f5',
-              'b409d2304c057d41093d0e06129ca88befcecd6ec84954a32454a7e9abdf58b5'),
+              'fe5f3c0e6e163df69ee7207ea11ed23fd3ec19f6bce947a5da73d179b106d06f',
+              'a30b549f385ab247a3efc975716f9f3648b158f90187990447dfd4faed114e10'),
     'CBPC': ('1.1.2', 'Requires the matching CBPC build with collision event reporting.',
-             'bf598a66edab6bbd67898407306cc2331ef78b8c4389d7d36a19f74c85b626ab',
-             '787eaa499d714d867b9343ebd537b99faaf779bc088beba9e4d3b121574f4a7b'),
+             '7aec807791a74e32792b77bffe37e66ceef15a885aa0ed5391d1eb9066d5fd11',
+             'a6ef1824f7f2cb6a2249b5fb6c2fc339c20450bf9d5a452adc145be5f90528cf'),
     'FSMP': ('1.1.2', 'Bodies, constraints and simulation steps. Requires compatible Faster HDT-SMP.',
-             '410c2282b66db1ce556195f98200822a1972b4e8e9e761c7b188ca8560ab25a4',
-             '72aa1a1f4930a09750aa35a6a76e954233cdb1fd4d41c91f57d2324829825c3c'),
+             '5a8cc30678f54032344b4440bea7f2b61171635a0f59d89820378ce22e4ffb5a',
+             'ba3542242cc5707040edf454da0e762c1a3e87af6343655e174a540a59ed2116'),
 }
 
 
