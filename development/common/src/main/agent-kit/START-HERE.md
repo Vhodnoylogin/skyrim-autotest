@@ -48,10 +48,11 @@ unconfirmed, check the displayed ticket ID on the same board before retrying.
 
    Fill paths in the created external config. Use different MO2 installations,
    profiles, tokens, Bridge ports and runtime directories for different games.
-   SE never builds/installs a VR driver. Both targets use the same exclusive
-   session barrier and refuse existing games/VR sessions.
-3. Use DevBench 1.39.0 or later and consult `docs/devbench-139.md` for the
-   pinned compositions. Choose the DLL that matches the actual Skyrim
+   SE never installs a VR driver. Wait for the previous game to exit and its
+   profile to be restored. With Queue 0.6.0, reuse an open MO2 or VR runtime
+   only when granted for that target. See `docs/launch-queue-install.md`.
+3. Use DevBench 1.44.0 or later. See `docs/configuration.md` under DevBench
+   inputs. Choose the DLL that matches the actual Skyrim
    executable and the requested native capabilities. Bind its actual SHA-256.
    MO2 API Bridge must advertise guarded launch targets and retained operation
    evidence. See `dependencies.json` for the separate acquisition references

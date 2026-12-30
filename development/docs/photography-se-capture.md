@@ -9,7 +9,17 @@ DevBench's completion `frame` and the renderer's `renderFrame` are distinct.
 Camera and skeleton samples bracket the capture. Matching observations do not
 identify the exact animation state in that render pass.
 
-## Prepare the DevBench host
+## Host requirements
+
+New sessions require [DevBench 1.44.0 or later](configuration.md#devbench-inputs).
+Before requesting strict captures, confirm `requireProviderEvent` in the
+running host's capture schema. If it is missing, strict capture is unavailable.
+A PNG alone cannot establish the renderer frame or the provider that wrote it.
+
+## Reproduce the historical DevBench host
+
+The following patches only reproduce older builds with their matching
+executors. They do not qualify a host for the current runtime.
 
 Apply the recipe to the official [pinned DevBench 1.39 source](devbench-139.md)
 in an external working tree after staging the SE combined recipe. Keep that
