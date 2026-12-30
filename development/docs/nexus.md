@@ -213,9 +213,4 @@ clear a pending Root Builder build from the instance that created it first.
 
 ## Optional speech setup for an agent
 
-[Set up Speech Broker](player-dialogue.md) only if the player requests voice.
-An active agent can announce a measurement, hear a reply such as “Я готов”
-and report completion. `api --mode voice` works alongside a manually started
-game. A player can also request one screenshot with “Снять”. Bind the exact
-game and a capture source first. Test the worker with a WAV before selecting
-devices. Text works without speech software.
+Use [the player dialogue guide](player-dialogue.md) to install the optional local Speech Broker worker, test it with a WAV and pair the player with a running agent. The archives contain neither weights nor audio recordings. Text works without any speech software.

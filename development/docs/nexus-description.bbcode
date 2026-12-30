@@ -10,8 +10,6 @@ Give your coding agent a bug report and the result you expect. It can use your e
 
 [b]Interactive tests[/b] — Use [b]--mode agent[/b] to let the agent inspect the scene and choose its next action. Once it can reproduce the bug, keep those steps as a regression test.
 
-[b]Hands-free testing[/b] — Ask the agent to announce a measurement, wait until you say you are ready and tell you when you can move again. In a manual session, bind the game and a screenshot provider first if you want to request a screenshot by voice.
-
 [b]Results[/b] — Review the failed step and observed values in [b]report.md[/b] and [b]result.json[/b]. Autotest reports the scenario, game exit and restoration separately.
 
 [center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
@@ -46,7 +44,6 @@ Choose one Autotest core for each MO2 instance. Both editions use [url=https://w
 [*][url=https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2]Mod Organizer 2[/url] — Use a portable instance on Windows x64 and a dedicated test profile. If you already use MO2, point Autotest at that instance.
 [*][url=https://www.python.org/downloads/windows/]64-bit Python 3.11 or newer[/url] — Runs the local MCP server and Dashboard. One installation serves both editions and all profiles.
 [*][url=https://www.nexusmods.com/skyrimspecialedition/mods/31720]Root Builder[/url] — Use it if MO2 supplies the loader and other game-root files through your profile. Skip it if SKSE already runs directly from the game folder.
-[*][url=https://github.com/Vhodnoylogin/speechbroker]Speech Broker[/url] — For hands-free testing, set up the local v1 voice worker, its recognition model and a voice in your language. Use a worker with [b]speakListen[/b] to let the agent warn you and wait for one reply. See [b]player-dialogue.md[/b] in the core. Text and scripted tests need no audio software.
 [/list]
 
 [center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]

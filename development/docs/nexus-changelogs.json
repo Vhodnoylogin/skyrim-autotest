@@ -1,7 +1,6 @@
 {
   "0.7.0": [
     "Requires DevBench 1.44.0 or later for SE, AE and VR. Install the matching core and replace Physics if you use its observers.",
-    "The agent can ask a question, listen for one reply and announce when a measurement ends. Manual voice mode can take one requested screenshot from the selected game. Voice features use the optional local Speech Broker worker.",
     "Added section-specific API help and bounded status waits. Agents can wait up to five seconds for an update instead of sending repeated status requests.",
     "World checks reuse a common reader and process new events incrementally. Saved games need positive confirmation that loading succeeded.",
     "The VR core checks the active OpenVR library before dispatching a virtual session. The prebuilt driver is included.",

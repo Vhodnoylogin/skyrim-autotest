@@ -303,13 +303,9 @@ class Agent:
 class AgentBridge(StdioBridge):
     server_info = {'name': 'skyrim-autotest', 'version': __version__}
 
-    def __init__(self, bus, *, voice=None):
-        if bus is None and voice is None:
-            raise ValueError('Select an agent profile or a manual voice session')
+    def __init__(self, bus):
         super().__init__(bus)
-        self.voice = voice
-        self._tools = agent_tools.registry(mode=bus.mode if bus else 'voice',
-                                           fixed_scenario=bool(bus and bus.scenario_file), voice=voice)
+        self._tools = agent_tools.registry(mode=bus.mode, fixed_scenario=bool(bus.scenario_file))
 
     @staticmethod
     def document_root(value):
@@ -338,50 +334,29 @@ class AgentBridge(StdioBridge):
             raise BusError('Unknown tool')
         tool.validate(arguments)
         try:
-            return getattr(self.voice if tool.voice else self.bus, tool.method)(**arguments)
+            return getattr(self.bus, tool.method)(**arguments)
         except BusError:
             raise
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-            raise BusError(str(error), getattr(error, 'code', 'autotest_error')) from error
+            raise BusError(str(error), 'autotest_error') from error
 
 
 def parser():
     cli = argparse.ArgumentParser(prog='skyrim-autotest api',
-                                  description='Local MCP stdio for one MO2 test profile or supervised voice.')
-    cli.add_argument('--profile', help='Required for script and agent modes')
+                                  description='Run the local MCP stdio server for one MO2 test profile.')
+    cli.add_argument('--profile', required=True)
     cli.add_argument('--work', required=True, type=Path, help='Private external settings and scenarios folder')
     cli.add_argument('--runtime', type=Path, help='External directory for managed runs and recovery')
     cli.add_argument('--mo2', type=Path)
     cli.add_argument('--edition', choices=component_selection.EDITIONS)
     cli.add_argument('--scenario', type=Path, help='Fix the scenario file instead of accepting inline scenarios')
-    cli.add_argument('--mode', choices=('script', 'agent', 'voice'), default='script',
-                     help='Voice mode has no game launch or profile tools')
-    cli.add_argument('--voice-config', type=Path, help='Opt into voice with a private local settings file')
+    cli.add_argument('--mode', choices=('script', 'agent'), default='script')
     cli.add_argument('--requester', default='Autotest API')
     cli.add_argument('--queue-timeout', type=int, default=1800)
     return cli
 
 
 def main(argv, configuration=None):
-    from contextlib import ExitStack
-
-    cli = parser()
-    args = vars(cli.parse_args(argv))
-    settings = args.pop('voice_config')
-    manual = args['mode'] == 'voice'
-    if manual:
-        if (not settings or configuration is not None
-                or any(args[key] is not None for key in ('profile', 'mo2', 'runtime', 'scenario', 'edition'))):
-            cli.error('Voice mode uses --work and --voice-config only')
-        host = None
-    else:
-        if args['profile'] is None:
-            cli.error('--profile is required for game modes')
-        host = Agent(**args, configuration=configuration)
-    with ExitStack() as stack:
-        voice = None
-        if settings:
-            from .voice_session import VoiceSession
-            voice = stack.enter_context(VoiceSession(settings, args['work'], manual=manual))
-        serve_local(AgentBridge(host, voice=voice))
+    host = Agent(**vars(parser().parse_args(argv)), configuration=configuration)
+    serve_local(AgentBridge(host))
     return 0
