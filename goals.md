@@ -91,6 +91,38 @@
     ]
   },
   {
+    "id": "vortex-isolation",
+    "goal": "Verify a dedicated Vortex instance with NXM registration disabled",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "Vortex 2.9.1, vxprobe31, associateNXM=false in renderer, unchanged NXM handler, both Skyrim configurations unchanged, queue closed"
+    ]
+  },
+  {
+    "id": "vortex-live-launch",
+    "goal": "Launch both Skyrim editions through Vortex and verify live world reads and restoration under Launch Queue",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "vxse03 SkyrimSE.exe PID 42752, 154 deployed files, DevBench 1.44.0, Main Menu, exit 0, settings and NXM verified, ticket closed",
+      "vxvr01 SkyrimVR.exe PID 13004, 154 deployed files, DevBench 1.44.0, CalibrationOptionMenu, exit 0, settings and NXM verified, ticket closed",
+      "vxse06 SkyrimSE.exe PID 24808, 154 deployed files, DevBench 1.44.0, QASmoke twice, exit 0, settings and NXM verified, ticket closed",
+      "vxvr02 SkyrimVR.exe PID 40508, 154 deployed files, DevBench 1.44.0, QASmoke twice, exit 0, settings and NXM verified, ticket closed",
+      "Vortex 2.9.1 extension API, isolated copies, shared queue 0.6.0, SKSE 2.3.1 / 2.0.12, Address Library v13 / 0.328.0, stock SteamVR null driver, QASmoke 0x00032AE7. External harness handled configuration, ticket, scenario and recovery."
+    ]
+  },
+  {
     "id": "vortex",
     "goal": "Run scenarios via isolated Vortex deployment and verify recovery",
     "requestedOn": "2026-12-30",
@@ -100,7 +132,7 @@
     ],
     "targetRelease": "0.8.0",
     "completedOn": "",
-    "progress": "Interactive SKSE loader, queue and DevBench checks implemented on dev/vortex. Mock tests only. Live launch and recovery still open."
+    "progress": "Live Vortex 2.9.1 API launch through SKSE confirmed on separate SE and VR copies. Both sessions loaded QASmoke via an external test harness using the extension API and the Autotest observer. Managed Vortex scenarios and automatic rollback remain open."
   },
   {
     "id": "assist",
