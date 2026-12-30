@@ -47,7 +47,7 @@ _MODULES = {
         restart_budget rollback root_builder run_inputs run_outcomes run_review runner runner_monitor runtime_items
         save_custody save_mapping save_protection scenario_evidence scenarios
         semantic_companion session_guard setup skse_logs skse_log_win32 startup_ui startup_world steam_restore
-        storage subject_reads subject_shutdown test_extension test_plan transport vfs_compare visual_freeze
+        storage subject_reads subject_shutdown test_extension test_plan transport vfs_compare video visual_freeze
         dialogue owner_attach owner_reply_artifact owner_text polygon speech_broker windows_fault
     '''.split(),
     'se': '''

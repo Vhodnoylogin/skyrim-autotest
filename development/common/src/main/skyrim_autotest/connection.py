@@ -152,6 +152,9 @@ def prepare_session(value, directory, options):
         value['interactive_session'] = hold
         return
     allowed = ['inspect', 'menu', 'platform', 'input', 'papyrus']
+    if value.get('video_capture'):
+        from .video import TOOLS as video_tools
+        allowed.extend(sorted(video_tools))
     if value['game_edition'] == 'vr' and 'vr_hardware' not in value:
         allowed.append('driver')
     value['interactive_session'] = dict(channelConfig=str(directory / 'channel.json'), sourceId='operator.actions',

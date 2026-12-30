@@ -15,6 +15,7 @@ def main():
         suites['se'] = SE_TEST / 'tests'
         suites['vr'] = VR_TEST / 'tests'
         suites['world-state'] = DEV / 'plugins/world-observer/tests'
+        suites['video'] = DEV / 'plugins/video/src/test'
     for name in ('plugin-sdk', 'plugins/physics-evidence'):
         directory = DEV / name / 'src/test'
         if CHECKOUT or directory.is_dir():

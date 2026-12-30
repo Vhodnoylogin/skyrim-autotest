@@ -713,14 +713,18 @@ class Session:
             return self.driver_tool(args, deadline=deadline)
         from .legacy_adapters import tool
         plugin = tool(name)
-        if name == 'platform' or plugin:
-            if plugin:
+        video_call = name.startswith('capture.video.')
+        if name == 'platform' or plugin or video_call:
+            if video_call:
+                from . import video
+            elif plugin:
                 execute = plugin.execute
             else:
                 from .platform import execute
             started = time.monotonic()
             try:
-                result = execute(self, args, deadline if deadline is not None else started + timeout)
+                end = deadline if deadline is not None else started + timeout
+                result = video.execute(self, name, args, end) if video_call else execute(self, args, end)
             except Exception as error:
                 self.log('tool-error', tool=name, args=args, error=str(error),
                          elapsedMs=int((time.monotonic() - started) * 1000))
@@ -1456,6 +1460,14 @@ class Session:
 
     def _cleanup(self):
         self.phase('stop-and-restore', 150)
+        if getattr(self, '_video_take', None) is not None:
+            from .video import cleanup as stop_recording
+            try:
+                stop_recording(self)
+            except Exception as error:
+                self.log('video-stop-error', error=str(error), restorationStillRequired=True)
+            if self.state.get('result') == 'passed':
+                self.state.update(result='failed', reason='Video was still recording at the end of the session')
         if self.state.get('hardwareFrame'):
             from . import hardware
             with self.lock:
