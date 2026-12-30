@@ -28,6 +28,7 @@ target("AutotestVROriginalCapture")
     )
     -- Mirror the exact layout-critical options and dependency macros of the retained .lib.
     add_defines(
+        "DEVBENCHAPI_GAME_SKYRIM=1",
         "ENABLE_SKYRIM_SE=1", "ENABLE_SKYRIM_AE=1", "ENABLE_SKYRIM_VR=1",
         "SKSE_SUPPORT_PATCH_SAFETY=1", "SKSE_SUPPORT_XBYAK=1", "REX_OPTION_INI=1",
         "SPDLOG_COMPILED_LIB", "SPDLOG_USE_STD_FORMAT", "SPDLOG_WCHAR_TO_UTF8_SUPPORT",

@@ -52,7 +52,7 @@ Mods under test receive ordinary input and require no changes.
 ## VR requirements
 
 - Skyrim VR 1.4.15 and SKSEVR 2.0.12; this plugin refuses other game runtimes.
-- DevBench >=1.5.0 for extension registration; tested host baseline is 1.22.0.
+- DevBench 1.44.0 or later. The native reader requires build 14400 before registration.
 - VR Address Library required by CommonLibSSE-NG; use the existing installed
   VR address database for this game version.
 - Microsoft Visual Studio Desktop C++ tools, CMake >=3.24, Git and Python3.11+.
@@ -70,13 +70,19 @@ python tools/build.py --build-dir <external-build-directory>
 
 The build tool discovers Visual Studio's bundled CMake if needed. For a verified
 existing CommonLibSSE-NG3.7.0 build, pass `--dependency-cache <external _deps>`;
-its source commit is checked. Default clean builds fetch hash-checked archives
+the builder checks its Git commits and working trees. The local libraries remain developer inputs. Default clean builds fetch hash-checked archives
 of the exact dependency commits, without copying them into this repository.
 Use an empty build directory for changing the dependency mode. Build outputs are
 in `<build-dir>/Release` and the installable DLL is `SkyrimWorldObserver.dll`.
 
-The optional `--devbench-api-cache` directory supplies the three files in
-`DevBenchAPI.files` for offline builds. The same hashes apply to both sources.
+For an offline VR build, pass `--source-archive-cache` pointing to the five
+`<name>-<tag>.tar.gz` archives from [dependencies.json](dependencies.json).
+Both editions accept `--devbench-api-cache` with `DevBenchAPI.h`, `DevBenchAPI.cpp`,
+`COPYING` and `COPYING.LESSER` from the same [DevBench pin](../../tools/build/dependencies.json).
+The SE builder also accepts `--provider-api-cache` containing the two exact files
+from [se-dependencies.json](se-dependencies.json). Build in a new directory
+to keep earlier CMake overrides and binary outputs out of the receipt.
+See [native dependencies](../../docs/native-dependencies.md) for the full setup.
 Run `python -B -m unittest discover -s tests` to exercise the Python tools.
 Pass the verified DLL to the Autotest package build. The console trace client
 below is for internal protocol diagnostics and writes only to the requested file.

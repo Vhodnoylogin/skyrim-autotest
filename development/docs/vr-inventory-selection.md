@@ -1,7 +1,7 @@
 # Optional Skyrim VR Inventory selection observer
 
 Build this separate SKSE plugin for Skyrim VR 1.4.15 against the public
-DevBench ABI 001 and DevBench 1.39 or newer. It registers
+DevBench ABI 001 and DevBench 1.44.0 or newer. It registers
 `inspect kind=autotest_vr_inventory_selection`. The plugin reads the
 native InventoryMenu on the SKSE UI queue and returns the current player cell,
 menu state, world pause and selected runtime FormID when available.
@@ -17,12 +17,12 @@ Use a fresh external Windows x64 build directory. Copy
 adjacent `.lock` as `xmake-requires.lock`. Copy `native/vr-inventory/*`
 into `src`, `tests/native/InventorySelectionTest.cpp` into `tests`,
 and `native/observation/DevBenchHost.h` plus the pinned DevBench API header,
-source and license into `sdk`. Set the
+source and both license texts into `sdk`. Set the
 `AUTOTEST_INVENTORY_*` paths used by the recipe to the verified CommonLib,
 OpenVR, DirectX, spdlog, SimpleIni, Xbyak, rapidcsv and JSON input trees and
 library directories. Use headers and library built with the same CommonLib
-configuration as the recipe. The reference inputs use DevBench 1.39.0 source
-`294f40e5`, CommonLibSSE-NG `abe9ca7` and OpenVR `60eb1878`.
+configuration as the recipe. The reference inputs use [DevBench 1.44.0](owned-snapshot-example.md#acquire-the-sdk-and-build)
+`6d8be08e`, CommonLibSSE-NG `abe9ca7` and OpenVR `60eb1878`.
 The recipe's empty package lock allows a fully local build.
 
 ```powershell

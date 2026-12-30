@@ -192,7 +192,8 @@ def main():
                    'native/wait/SEWait.cpp', 'native/wait/WaitScope.h',
                    'tests/native/se_wait_scope.cpp', 'tools/native/build_se_wait.py',
                    'native/observation/VRSaveMappingObserver.cpp', 'tests/native/owned_snapshot_example.cpp',
-                   'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock'):
+                   'tools/native/owned_snapshot_example.xmake.lua', 'tools/native/owned_snapshot_example.lock',
+                   'tools/native/sdk-lock.json', 'tools/native/verify_sdk.py', 'tools/native/devbench_api.py'):
         if hashlib.sha256((portable/source).read_bytes()).hexdigest() != manifest['sourceFiles'][source]:
             raise RuntimeError('Portable observer source missing or changed: ' + source)
     verify('portable-owned-snapshot-example-recipe',

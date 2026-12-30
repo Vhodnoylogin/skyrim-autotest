@@ -104,6 +104,17 @@
       "observedVersion": "1.44.0",
       "source": "https://github.com/alandtse/devbench/releases/tag/v1.44.0",
       "sourceCommit": "6d8be08e49bfa2c515b90d069594499952a6fa68",
+      "sdk": {
+        "repository": "https://github.com/alandtse/devbench",
+        "path": "include",
+        "license": "LGPL-3.0-or-later",
+        "files": {
+          "DevBenchAPI.h": "4854c1baa103f22cc692871d74a38dd8245ea08408e7dbd89923ea6e2be84739",
+          "DevBenchAPI.cpp": "86debd4d07ac341d0351e02c01dfe039010802a85805fef5dd09200013a7a16e",
+          "COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "COPYING.LESSER": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+        }
+      },
       "nexusFileId": 867999,
       "archive": "devbench-v1.44.0.7z",
       "archiveSha256": "b678d84bafbbe13be97ab7c2d490564ca28bbd41237ada6afea8dc7e4ad36b0f",
@@ -187,6 +198,7 @@
     "archive": "https://raw.githubusercontent.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/dedb8ab33fc46b25ecee191f882951c064422505/null%20driver.zip",
     "archiveSha256": "4a4015b710e0b764f4d61ad642e3e3dbba59e5100749e43e7853e1f4e6fe41bd",
     "upstreamDllSha256": "798a148e3579bb790070d1800b0c753d814acdf46c010984f6c81969fd71b939",
+    "sdkCommit": "751538d6cbde9d060e5906c1d45c8cedeaf0ee18",
     "sdkHeader": "https://raw.githubusercontent.com/ValveSoftware/openvr/v1.26.7/headers/openvr_driver.h",
     "sdkHeaderSha256": "2d0f91ea9bfe0ef1a60d0010f7a8fb8b4ce8bed759803c135ce4f185bdf4a9ab",
     "rebuildCommand": "python -m skyrim_autotest --config <external JSON> build-driver",
@@ -200,13 +212,19 @@
     "maintenance": "Our owned automation-backend candidate. Devkit author has declined full automation API scope and permitted a credited fork; external original licensing remains independent.",
     "authorReply": "https://www.nexusmods.com/skyrimspecialedition/mods/191452?tab=posts#comment-176787264",
     "reviewedUpstream": {
-      "version": "2.0.1",
-      "source": "https://github.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/releases/tag/Release_v2.0.1",
-      "commit": "32ec30294a871683254b944b4129cbdec2591e6a",
-      "frontendArchiveSha256": "3ea1160c04b84012b95001d5f9c823202057d3d9e70695a992fc0445e2108b40",
-      "driverArchiveSha256": "391d4dfc30f1a9884e849ea2cc2299af6893e5bb54a76734f5d96f1408d1c434",
-      "driverDllSha256": "fc689623914c6643c6e8629dc6bcb130193888b6835d902ed6411ab476121454",
-      "decision": "Do not replace owned physical backend: neutral grip/trigger/axes and shared pose cannot provide equivalent automation; keep existing qualified pins."
+      "version": "2.0.2",
+      "source": "https://github.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/releases/tag/Release_v2.0.2",
+      "commit": "9768933f7afb40ee8d2b309d0eb4681ec3592133",
+      "driverArchiveSha256": "6945d28eabb4b25c2a42fde7abb9e52ecf6b76923d2f35965e0e06922e91b889",
+      "driverDllSha256": "0f094e689107e1ff6b7b3c355930630e6beef4931c7077e87944c597e91704fc",
+      "decision": "Keep the adapter for independent hand poses, input masks and per-command acknowledgements. The new frontend relies on keyboard input. Both configuration files match."
+    },
+    "reviewedOpenVR": {
+      "version": "2.18.4",
+      "source": "https://github.com/ValveSoftware/openvr/releases/tag/v2.18.4",
+      "commit": "89a78f2224fae83a99334ee87609be92daed17f1",
+      "headerSha256": "58b08c7e8e6836605c2bdb2b02459d43b6fe5d9db0c8664ae78d697e8d17a17e",
+      "decision": "Keep the driver ABI pinned to v1.26.7. IVRDisplayComponent_003 requires ComputeInverseDistortion and IVRDriverInput_005 needs separate qualification."
     }
   },
   "optional": [

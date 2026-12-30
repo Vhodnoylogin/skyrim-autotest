@@ -11,6 +11,7 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 from tools import release_components as components
+from tools.native import devbench_api
 from tools.build import nexus_fomod as fomod
 from tools.build_distribution import VERSION, write_archive
 from skyrim_autotest.component_selection import EDITIONS, FILENAME
@@ -123,10 +124,14 @@ def _edition_spec(raw, edition):
                                        'driver' if edition == 'vr' else 'seGameWait')}
     if edition == 'vr':
         upstream = spec['driver']
+        if (upstream['source'] != vr_driver.SOURCE or upstream['sdkHeader'] != vr_driver.SDK_HEADER
+                or any(upstream[k] != vr_driver.BUILD[k] for k in ('commit', 'sdkHeaderSha256'))):
+            raise ValueError('Driver source or OpenVR SDK pin differs from the native runtime')
         data['driver'] = dict(vr_driver.manifest(), bundleSha256=vr_driver.bundle_sha256(),
                               path='skyrim_autotest/' + vr_driver.DIRECTORY + '/' + vr_driver.DLL,
                               stockArchiveRequired=False, license='licenses/virtual-vr/Valve-OpenVR.txt',
                               credits=upstream['credits'], source=upstream['source'],
+                              sdkCommit=upstream['sdkCommit'], sdkHeader=upstream['sdkHeader'],
                               use='Autotest stages the virtual headset and controllers for the session and restores the original files.')
     data.update(edition=edition, observedGameVersion=runtime_version, required=list(entries.values()), optional=optional)
     return (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
@@ -203,8 +208,9 @@ def _write(output, name, files):
     return sha(archive)
 
 
-def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, world_dir, vr_runtime):
+def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, world_dir, vr_runtime, devbench_api_cache):
     output = components._fresh(output)
+    notices = {'licenses/devbench/' + name: data for name, data in devbench_api.notices(devbench_api_cache).items()}
     queue_name, queue, queue_digest = _queue_archive(_queue_payload(), _queue_pin())
     with tempfile.TemporaryDirectory(prefix='sa-', dir=output.parent) as temporary:
         parts, staged = Path(temporary) / 'parts', Path(temporary) / 'release'
@@ -217,11 +223,12 @@ def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, worl
             components.install(parts, pin, directory, [edition])
             payload = core_files(directory, edition, se_wait_dir=se_wait_dir, world_dir=world_dir,
                                  vr_runtime=vr_runtime)
+            payload.update({PREFIX + k: v for k, v in notices.items()})
             suffix = 'SE-AE' if edition == 'se' else 'VR'
             name = f'Skyrim-Autotest-{suffix}-{VERSION}.zip'
             hashes[name] = _write(staged, name, payload)
         physics = f'Skyrim-Autotest-Physics-{PHYSICS_VERSION}.zip'
-        hashes[physics] = _write(staged, physics, fomod.physics(observers, PHYSICS_VERSION))
+        hashes[physics] = _write(staged, physics, fomod.physics(observers, PHYSICS_VERSION) | notices)
         (staged / queue_name).write_bytes(queue)
         if sha(staged / queue_name) != queue_digest:
             raise ValueError('Standalone Launch Queue failed readback')
@@ -239,10 +246,11 @@ if __name__ == '__main__':
     parser.add_argument('--manifest-sha256', required=True)
     parser.add_argument('--se-wait-dir', type=Path, required=True, help='Verified build_se_wait.py output')
     parser.add_argument('--observers', type=Path, required=True, help='Directory with the eight verified observer builds')
+    parser.add_argument('--devbench-api-cache', type=Path, required=True, help='The exact API and licenses from the native build')
     parser.add_argument('--world-dir', type=Path, required=True, help='Pinned native inputs in se/ and vr/')
     parser.add_argument('--vr-runtime', type=Path, required=True, help='External build-driver runtime and pinned resources')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     print(json.dumps(build(args.distribution, args.manifest_sha256, args.output,
                            se_wait_dir=args.se_wait_dir, observers=args.observers, world_dir=args.world_dir,
-                           vr_runtime=args.vr_runtime), indent=2))
+                           vr_runtime=args.vr_runtime, devbench_api_cache=args.devbench_api_cache), indent=2))

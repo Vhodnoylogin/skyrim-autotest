@@ -62,17 +62,12 @@ For a portable installation, follow the [standalone observer recipe](owned-snaps
 It builds both AutotestExampleObserver.dll and AutotestVRSaveMapping.dll
 in the same external build directory. Run the native checks there, then use
 the [offline configuration example](standalone.md#check-the-bundled-vr-full-cycle-offline)
-with your separately prepared VR DevBench host. The 1.36 SDK supplies build
-headers and API code. The game still requires DevBench 1.39 or newer.
+with your separately prepared VR DevBench 1.44.0 or later host.
 
 ### Alternative build inside the SDK checkout
 
-In an external build directory, acquire [official DevBench 1.36](https://github.com/alandtse/devbench/tree/cb0c0a9898f656e6df9697570026e7ef2705c44f)
-at commit `cb0c0a9898f656e6df9697570026e7ef2705c44f` and initialize its
-recursive submodules. The CommonLibVR source must be pinned to
-`abe9ca7b7318dbc04bccfcd59fc3fb670244c2d7`. Use the pinned checkout's
-`include/DevBenchAPI.h` and `include/DevBenchAPI.cpp`. Follow the [x64 MSVC,
-Xmake and dependency-lock setup](devbench-136-arraydecode.md#explicit-offline-build-and-controls).
+Acquire [the same SDK and CommonLib sources](owned-snapshot-example.md#acquire-the-sdk-and-build).
+Use the pinned checkout's `include/DevBenchAPI.h` and `include/DevBenchAPI.cpp`.
 
 Add this opt-in target to the DevBench build checkout's `xmake.lua`. Replace
 `<Autotest>` with the path to the exact Autotest source.
@@ -83,6 +78,7 @@ target("AutotestVRSaveMapping")
     set_kind("shared")
     add_deps("commonlibsse-ng")
     add_packages("nlohmann_json")
+    add_defines("DEVBENCHAPI_GAME_SKYRIM=1")
     add_includedirs("include")
     add_files("<Autotest>/native/observation/VRSaveMappingObserver.cpp", "include/DevBenchAPI.cpp")
 target_end()

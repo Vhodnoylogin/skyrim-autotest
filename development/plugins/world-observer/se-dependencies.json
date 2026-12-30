@@ -23,28 +23,14 @@
     },
     "OBodyAPI.h": {
       "repository": "https://github.com/Aietos/OBody-NG",
-      "commit": "13513609145313f721970c2ebe113290f6add6e8",
-      "url": "https://raw.githubusercontent.com/Aietos/OBody-NG/13513609145313f721970c2ebe113290f6add6e8/include/API/API.h",
-      "sha256": "f04945202d9daa6408d7555e46eb2a553a1041ab5d84a8f4efc288168563ea18",
-      "historicalCRLFCheckoutSha256": "42a899e88ba53bcc673d2d8e9513e839f0d661ee1e002514fe3551827a98681d",
-      "lineEndings": "Unmodified LF download; historical CRLF checkout is text-equivalent but not byte-identical"
+      "commit": "9fb5264808ce168dc7b0dea506c5451ffdb91af7",
+      "url": "https://raw.githubusercontent.com/Aietos/OBody-NG/9fb5264808ce168dc7b0dea506c5451ffdb91af7/include/API/API.h",
+      "sha256": "1ad479260701bb129f73fa66487fcbea2d9c2c2ae5e2e718f827909d0444755e",
+      "version": "5.3.3",
+      "requestedInterface": "v1"
     }
   },
-  "DevBenchAPI": {
-    "repository": "https://github.com/alandtse/devbench",
-    "commit": "32823e465c18a676afc9048ac948aa22a616abd0",
-    "files": {
-      "DevBenchAPI.h": "dfe5f23d305b439853a5ae0392b39e0baae294eba5718b28d5a0fc65003bc440",
-      "DevBenchAPI.cpp": "05824b50e48310cc44f9d81585482aa0e413b030fb6086477a77f427d6ab183e",
-      "DevBenchAPI.LICENSE.txt": "678208fd4c5a5b64995f4b83f2fbb9cef9389c668503791d90d461784790df8a"
-    }
-  },
-  "host": {
-    "repository": "https://github.com/Vhodnoylogin/devbench.git",
-    "commit": "3bb1673f95923f9a8185cf3df0337d775548033d",
-    "version": "1.32.0",
-    "observedDllSha256": "665d71e91390aae754cf1296dd8318d58fafee45da92f2d51cc9488a9658c512"
-  },
+  "devbenchSdk": {"lock": "../../tools/build/dependencies.json", "entry": "devbench"},
   "compiler": {
     "architecture": "x64",
     "observedMSVC": "14.51.36231",

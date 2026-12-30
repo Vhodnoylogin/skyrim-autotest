@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "physicsSources": {
+    "commonLib": {
+      "source": "https://github.com/alandtse/CommonLibSSE-NG",
+      "commit": "abe9ca7b7318dbc04bccfcd59fc3fb670244c2d7"
+    },
+    "openvr": {
+      "source": "https://github.com/ValveSoftware/openvr",
+      "commit": "60eb187801956ad277f1cae6680e3a410ee0873b"
+    },
+    "fsmpHeaders": {
+      "source": "https://github.com/Vhodnoylogin/CLAW",
+      "commit": "e8bc795b3510d3bd84f7825b10b2a8769166f866",
+      "path": "development/claw/src/cpp/stock-fsmp"
+    },
+    "fsmpApi": {
+      "source": "https://github.com/DaymareOn/hdtSMP64",
+      "commit": "2215ec3ba09adf0843a3291ed0437a6ca6d385e2",
+      "path": "src/PluginAPI.h",
+      "version": "2.0.0"
+    },
+    "bullet": {
+      "source": "https://github.com/bulletphysics/bullet3",
+      "version": "3.25",
+      "headers": "BULLET-HEADERS.json",
+      "reportedVersion": "3.24.0"
+    },
+    "xmake": {
+      "json": "v3.12.0",
+      "DirectXMath": "2024.02",
+      "DirectXTK": "24.2.0",
+      "spdlog": "v1.16.0",
+      "rapidcsv": "v8.92",
+      "SimpleIni": "v4.25",
+      "Xbyak": "v7.06"
+    }
+  },
+  "requiredModules": {
+    "cbpc": {
+      "se": {
+        "basename": "cbp.dll",
+        "sha256": "4996c85ee00e051a903c15746e8686a2357b70c9b27957f8ef3026dbc62d5387"
+      },
+      "vr": {
+        "basename": "cbp.dll",
+        "sha256": "9585f78b2e4f1e09a3a33e1c7789e353caecd368738939b70ecd832b7792d729"
+      }
+    },
+    "fsmp": {
+      "se": {
+        "basename": "hdtsmp64.dll",
+        "sha256": "5290e2a8c3ddc4c13fecfd08234ff455f50c6a9ca42dcd381cde158631446672"
+      },
+      "vr": {
+        "basename": "hdtsmp64.dll",
+        "sha256": "5290e2a8c3ddc4c13fecfd08234ff455f50c6a9ca42dcd381cde158631446672"
+      }
+    }
+  },
+  "physics": {
+    "headers": {
+      "CommonLib": {"count": 2105, "sha256": "2c783ddb0eeb54e4c5251ddf6890390390db5b064454a00dcd1485a7ca550f2e"},
+      "OpenVR": {"count": 3, "sha256": "4e1e95d4fe6d9434db0149c10462929df3d0625e6972245e4a8e0077854173b6"},
+      "json": {"count": 46, "sha256": "f683230f63e548a42c4623c82fd84a6ee3efb3d1a3946225a120312c821dfddc"},
+      "DirectXMath": {"count": 10, "sha256": "e920c08fb3f3332cac994d0f9b9d0362c68dd6463a47314cf363666554a28f0e"},
+      "DirectXTK": {"count": 43, "sha256": "c59ccd9dc7a4d2c3c49d92c686750aaf8edb185fedbec8320173a99da634b17f"},
+      "spdlog": {"count": 90, "sha256": "effbd3de865252c8510e184452577231a8c9b50acaab6e6ca31d32562b01fd24"},
+      "rapidcsv": {"count": 1, "sha256": "f53ad52c1c3e49628c8dcdf5220aca3f75bafccca5a92091b033743ea16b9e4e"},
+      "SimpleIni": {"count": 1, "sha256": "f92471eb550f0a35af9ce0c58f995d5d0205af0830a4d6baa362172dbd5b1c25"},
+      "Xbyak": {"count": 4, "sha256": "ac8d189db7083cec4766fd722031c69fd1d5689c5184f5ed763d9b20c3cbdc83"},
+      "Bullet": {"count": 353, "sha256": "87dc3adbe0a111be9023b03687e55d97b2eb65d1733bc39bba8d52a9299695bf"},
+      "FSMP bridge": {"count": 3, "sha256": "f2ed3e63b85480501b022c5147dcb820faed4d96f29272a457abf4801f0f716e"},
+      "FSMP API": {"count": 1, "sha256": "24c9f25c0d2299199b945dddd8020f58ca4972ba52d42306b84d9d8180fd6227"}
+    },
+    "libraries": {
+      "commonlibsse-ng.lib": "3f3e9f77ca0785d9e9a0bc33266120625c0e07859fce2002262dfb5f357f9599",
+      "directxtk.lib": "69c028b2ed7a1634d334b6a0055285244e2be6fdd978cbe5c34d03644cee88d7",
+      "spdlog.lib": "b74da14b02a682aee8d63ff638914714d8d77966915701adc2e79bf05b34743e",
+      "linearmath.lib": "268a6e2bafc23fb736aedfca851af5826817bc9ab35d0ee77ea632f1736ffb4c"
+    },
+    "defines": [
+      "BT_USE_SSE_IN_API"
+    ]
+  },
+  "worldSE": {
+    "headers": {
+      "CommonLib": {"count": 2105, "sha256": "15bcd961b715dd95b14c40e2a4fcfa8001af067ae18948d9a52f2d347ff95dd2"},
+      "OpenVR": {"count": 3, "sha256": "4e1e95d4fe6d9434db0149c10462929df3d0625e6972245e4a8e0077854173b6"},
+      "rapidcsv": {"count": 1, "sha256": "07fa24036f45875626430ced73b7680596c110bef0c1dddd1de21abfc1c31792"},
+      "spdlog": {"count": 90, "sha256": "effbd3de865252c8510e184452577231a8c9b50acaab6e6ca31d32562b01fd24"},
+      "DirectXTK": {"count": 43, "sha256": "c59ccd9dc7a4d2c3c49d92c686750aaf8edb185fedbec8320173a99da634b17f"},
+      "DirectXMath": {"count": 10, "sha256": "e920c08fb3f3332cac994d0f9b9d0362c68dd6463a47314cf363666554a28f0e"},
+      "Xbyak": {"count": 4, "sha256": "ac8d189db7083cec4766fd722031c69fd1d5689c5184f5ed763d9b20c3cbdc83"},
+      "SimpleIni": {"count": 1, "sha256": "10648d2f38ffe5a1cd4340a2fc61b2cb0f8017aab6358da78df58a11f00f9d5a"},
+      "json": {"count": 46, "sha256": "af58ca39e2726b720109b3a7f0e14279ca88f0d1d2f435d28aee886a0c7b3ad1"}
+    },
+    "libraries": {
+      "commonlibsse-ng.lib": "53d73e96b01069844331ce394ecd4a2ba5cbbad71d8ee4cd01b6dcf3e39a58f7",
+      "spdlog.lib": "d14642c2b5ceb0046b3a4c59a1d463fb226a8ca9f305f9c5d4ffc5b04203d6ba",
+      "directxtk.lib": "69c028b2ed7a1634d334b6a0055285244e2be6fdd978cbe5c34d03644cee88d7"
+    }
+  },
+  "waitSE": {
+    "headers": {
+      "CommonLib": {"count": 2105, "sha256": "15bcd961b715dd95b14c40e2a4fcfa8001af067ae18948d9a52f2d347ff95dd2"},
+      "prefix": {"count": 248, "sha256": "a06f8adb29ca8eacbbae702bbcdc0852686cb9a120b09fad1a356cc40bf24e88"}
+    },
+    "libraries": {
+      "fmt.lib": "ed03c7fb717c38f6e9e14efe200b80279083fa5263532a364a40d0fa17291ab4",
+      "spdlog.lib": "bf8cc261ce32e7b012a7bba523116f96342ddda3f5f8dee80338c86d57c1d640",
+      "directxtk.lib": "4569767de67abf0da6b215cd5bbbea119236e99922209880e63b29a2d0d1cd31"
+    }
+  }
+}
