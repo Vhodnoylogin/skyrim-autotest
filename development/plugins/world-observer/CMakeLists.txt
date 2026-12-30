@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(SkyrimWorldObserver VERSION 0.2.6 LANGUAGES CXX)
+project(SkyrimWorldObserver VERSION 0.2.7 LANGUAGES CXX)
 set(AUTOTEST_OBSERVATION "${CMAKE_CURRENT_SOURCE_DIR}/../../common/src/main/native/observation")
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

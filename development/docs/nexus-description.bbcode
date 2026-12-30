@@ -10,6 +10,8 @@ Give your coding agent a bug report and the result you expect. It can use your e
 
 [b]Interactive tests[/b] — Use [b]--mode agent[/b] to let the agent inspect the scene and choose its next action. Once it can reproduce the bug, keep those steps as a regression test.
 
+[b]Hands-free testing[/b] — Ask the agent to announce a measurement, wait until you say you are ready and tell you when you can move again. In a manual session, bind the game and a screenshot provider first if you want to request a screenshot by voice.
+
 [b]Results[/b] — Review the failed step and observed values in [b]report.md[/b] and [b]result.json[/b]. Autotest reports the scenario, game exit and restoration separately.
 
 [center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
@@ -20,7 +22,7 @@ Give your coding agent a bug report and the result you expect. It can use your e
 
 Autotest detects Dashboard locally. Validating a scenario never reserves a turn. With Dashboard installed, Autotest requests one ticket when you start a run and holds it through cleanup. Without Dashboard, Autotest launches directly after its usual checks.
 
-Autotest waits for MO2 to finish downloading and writing files before it closes the test instance. If another download starts during shutdown, Bridge can defer the close. Launch Queue shows the transfer state and waits for MO2 to exit before the next test starts.
+Autotest waits for MO2 to finish downloading and writing files before it closes the test instance. If another download starts during shutdown, Bridge can defer the close. Launch Queue shows the running game version, MO2 instance and download state. After the game exits and the agent verifies restoration, a compatible request can reuse that MO2 instance and select its own profile. Two manual VR sessions can keep the headset service running when their driver mode and runtime match.
 
 [center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
 
@@ -28,7 +30,7 @@ Autotest waits for MO2 to finish downloading and writing files before it closes 
 
 Choose one Autotest core for each MO2 instance. Both editions use [url=https://www.nexusmods.com/skyrimspecialedition/mods/194799]MO2 API Bridge[/url] to prepare the test profile and [url=https://www.nexusmods.com/skyrimspecialedition/mods/181326]DevBench 1.44.0 or later[/url] to send commands and read game state. Enable DevBench in your test profile.
 
-[b]Install the main [url=https://www.nexusmods.com/skyrimspecialedition/mods/194799?tab=files]MO2 API Bridge 2.6.5[/url] file before Autotest 0.6.4.[/b] It reports active downloads so Autotest can wait for MO2 to finish writing files before closing the test instance. Add the matching Research package only if you want your agent to check saved profiles for compatibility.
+[b]Install the main [url=https://www.nexusmods.com/skyrimspecialedition/mods/194799?tab=files]MO2 API Bridge 2.6.5 or later[/url] file before Autotest 0.7.0.[/b] It reports active downloads so Autotest can wait for MO2 to finish writing files before closing the test instance. Add the matching Research package only if you want your agent to check saved profiles for compatibility.
 
 [list]
 [*][b]SE / AE[/b] — Use [url=https://www.nexusmods.com/skyrimspecialedition/mods/30379]SKSE64[/url] with its scripts and the [url=https://www.nexusmods.com/skyrimspecialedition/mods/32444]Address Library[/url] matching your executable. Tested on Steam 1.7.104.0 with SKSE64 2.3.1.
@@ -44,7 +46,7 @@ Choose one Autotest core for each MO2 instance. Both editions use [url=https://w
 [*][url=https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2]Mod Organizer 2[/url] — Use a portable instance on Windows x64 and a dedicated test profile. If you already use MO2, point Autotest at that instance.
 [*][url=https://www.python.org/downloads/windows/]64-bit Python 3.11 or newer[/url] — Runs the local MCP server and Dashboard. One installation serves both editions and all profiles.
 [*][url=https://www.nexusmods.com/skyrimspecialedition/mods/31720]Root Builder[/url] — Use it if MO2 supplies the loader and other game-root files through your profile. Skip it if SKSE already runs directly from the game folder.
-[*][url=https://github.com/Vhodnoylogin/speechbroker]Speech Broker AudioLab[/url] — For voice-assisted tests, configure the voice worker with [url=https://github.com/ggml-org/whisper.cpp/releases/tag/b5130]whisper.cpp[/url] and a [url=https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1]GGML model[/url]. Reuse existing weights where possible. Skip these downloads for text and scripted tests.
+[*][url=https://github.com/Vhodnoylogin/speechbroker]Speech Broker[/url] — For hands-free testing, set up the local v1 voice worker, its recognition model and a voice in your language. Use a worker with [b]speakListen[/b] to let the agent warn you and wait for one reply. See [b]player-dialogue.md[/b] in the core. Text and scripted tests need no audio software.
 [/list]
 
 [center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
@@ -55,7 +57,7 @@ Choose one Autotest core for each MO2 instance. Both editions use [url=https://w
 [*]Back up your saves. In MO2, register the matching loader as [b]SKSE[/b]. Enable DevBench and your mod in the test profile.
 [*]Download [b]Skyrim Autotest - SE AE[/b] or [b]Skyrim Autotest - VR[/b] for this MO2 instance. Install and enable only the matching core. Replace the entire previous installation when upgrading.
 [*]For physics tests, install [b]Skyrim Autotest Physics[/b] separately in MO2. Choose the Geometry, Havok, CBPC or FSMP observers you need. Disable earlier copies. CBPC and FSMP require compatible engines.
-[*]For shared testing, extract [b]Skyrim Launch Queue (Dashboard)[/b] outside MO2 and the game. Follow [b]INSTALL.md[/b] as the MO2 user. When upgrading a shared PC, update Bridge first, then every Autotest core, then the queue. Autotest 0.6.3 cannot use Queue 0.5.5.
+[*]For shared testing, extract [b]Skyrim Launch Queue (Dashboard)[/b] outside MO2 and the game. Follow [b]INSTALL.md[/b] as the MO2 user. When upgrading a shared PC, update Bridge first, then every Autotest core, then the queue. Update all cores to 0.7.0 before installing Queue 0.6.0.
 [*]Right-click the installed core in MO2 and choose [b]Open in Explorer[/b]. In [b]SKSE\SkyrimAutotest\START-HERE.md[/b], copy the local MCP configuration for your agent. Set the Python and run.py paths, test profile and a private work folder outside MO2, the game and Git. Close MO2.
 [*]The [b]VR core[/b] includes the virtual headset and controller driver. Use the default virtual input mode with a calibrated test profile. Ask your agent to check [b]installation.vrFileDriver[/b] in [b]autotest_guide[/b]. It should report [b]ready=true[/b] and [b]source=bundled[/b]. No compiler or separate driver download is needed.
 [/list]

@@ -23,3 +23,40 @@ Vortex button is already possible. Running a scenario currently requires MO2.
 Acceptance requires repeatable SE/AE and VR runs, failed and interrupted run
 recovery, and before/after checks on the original profile, deployment, saves
 and active downloads. Check the existing MO2 workflow for regressions.
+
+## Benchmark scenarios as a separate plugin
+
+**Planned. No release date assigned.** [Requested on Nexus](https://www.nexusmods.com/skyrimspecialedition/mods/194830?tab=posts&comment_id=182822481).
+
+Use the test plugin SDK and the existing agent API to offer repeatable
+measurement scenarios. Keep benchmark content and measurement overhead
+out of ordinary Autotest runs.
+
+- Start with a fixed route through Riften and capture frame times along the route.
+- Add separate stress scenarios that increase actor or object counts in batches.
+  Record the actual counts and stop if a batch cannot be verified.
+- Keep edition, load order, save, weather, camera path, settings, warm-up
+  and sampling windows with the results. Compare repeated runs on the same
+  setup. Report interrupted runs separately.
+- Demonstrate setup, a run and interpretation of the results.
+
+Verify cleanup and unchanged original saves after success, failure and
+interruption before qualifying a preset.
+
+## Optional recording plugin for a managed run
+
+**Proposal.** Reuse the single-window capture checks in `manual_capture`
+and the Earn Your Shape 0.3.0 video trial
+to record a demonstration without a second launch ticket.
+
+- Explore `capture.video.start`, `capture.video.mark` and `capture.video.stop`.
+  Keep the folder, duration and size limits, frame rate, resolution, codec and
+  local FFmpeg pin in the run settings. Capture only the verified game window.
+  Exclude cursor, audio, borders and all other windows.
+- Record timestamps and frame PTS alongside run, step and checkpoint IDs.
+  Keep camera control independent. Preserve synchronized PNG checks for
+  renderer assertions. A recording's frame rate cannot establish game FPS.
+- Stop if the process, window or recording changes unexpectedly. Never fall
+  back to desktop capture. Finalize only the recorder owned by this run and
+  check duration, dimensions and frame counts with ffprobe. Flag black or
+  repeated frames for review. Test interrupted capture and software encoding.

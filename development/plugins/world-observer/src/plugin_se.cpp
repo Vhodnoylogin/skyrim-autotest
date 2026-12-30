@@ -4,7 +4,7 @@
 #include "OBodyObservation.h"
 
 namespace observer::world {
-const char* const Version = "0.3.1-se104-candidate";
+const char* const Version = "0.3.2-se104";
 static observer::RootObservation roots;
 
 void Prepare(std::uint32_t message) {
@@ -104,7 +104,7 @@ bool ReadDomains(const Query& request, std::uint64_t gen, std::int64_t deadline,
 
 extern "C" __declspec(dllexport) constinit SKSE::PluginVersionData SKSEPlugin_Version = [] {
     SKSE::PluginVersionData value{};
-    value.PluginVersion({0,3,1,0});
+    value.PluginVersion({0,3,2,0});
     value.PluginName("SkyrimWorldObserver");
     value.AuthorName("Vhodnoylogin");
     value.UsesAddressLibrary();
@@ -115,7 +115,7 @@ extern "C" __declspec(dllexport) constinit SKSE::PluginVersionData SKSEPlugin_Ve
 }();
 extern "C" __declspec(dllexport) bool SKSEPlugin_Query(const SKSE::QueryInterface* skse,SKSE::PluginInfo* info) {
     if (!skse || !info) return false;
-    info->infoVersion=SKSE::PluginInfo::kVersion; info->name="SkyrimWorldObserver"; info->version=0x00030100;
+    info->infoVersion=SKSE::PluginInfo::kVersion; info->name="SkyrimWorldObserver"; info->version=0x00030200;
     return !skse->IsEditor() && skse->RuntimeVersion()==SKSE::RUNTIME_SSE_1_7_104;
 }
 extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface* skse) {

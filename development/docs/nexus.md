@@ -1,4 +1,4 @@
-# Skyrim Autotest 0.6.4 | Agent setup
+# Skyrim Autotest 0.7.0 | Agent setup
 
 Skyrim Autotest gives a coding agent a local API for launching Skyrim through a test profile, operating controls, reading the world and collecting evidence. Start by connecting the agent to the installed tools. Later, describe the behavior you want to check in your own words or provide a scenario.
 
@@ -60,7 +60,9 @@ Dashboard and Skyrim Launch Queue are one product. Both editions look for it in 
 
 Use the Dashboard guide for manual reservations and recovery on a shared stand. Dashboard needs no open viewer.
 
-For an upgrade, update MO2 API Bridge first, then each Autotest core, then Launch Queue. Finish outstanding runs and recovery before switching versions. Follow the maintenance steps in the Queue archive's `INSTALL.md`. The installer preserves a compatible older installation. Autotest 0.6.3 cannot use Queue 0.5.5.
+For an upgrade, update MO2 API Bridge first, then each Autotest core, then Launch Queue. Finish outstanding runs and recovery before switching versions. Follow the maintenance steps in the Queue archive's `INSTALL.md`. The installer preserves a compatible older installation. Update every core to 0.7.0 before installing Queue 0.6.0. Autotest 0.6.4 rejects that queue. The new core also works with Queue 0.5.1 through 0.5.5 or without a queue.
+
+For compatible sessions the queue can keep a portable MO2 instance open and switch to the requested profile. Two manual VR sessions can also share a running headset service if the executable, runtime and driver mode match. Finish the game and verify restoration first. Read `reuse` on the next grant before starting another process. See `INSTALL.md` in the separate Queue archive for the handoff commands and exclusions.
 
 Autotest waits up to ten minutes for downloads in an MO2 instance it owns, including pending requests and final file writes. A new transfer can defer a close. If a transfer pauses, fails or cannot be verified, leave MO2 open, resolve the issue and recover the same session. Keep the work folder and ticket until restoration completes. An idle notification alone gives no permission to close someone else's MO2.
 
@@ -115,7 +117,7 @@ Run the normal profile connection again after changing the enabled set. The conn
 
 ### Requirements
 
-Use Windows x64, Steam, a matching SKSE or SKSEVR registered as **SKSE** in portable MO2, the matching Address Library, [MO2 API Bridge](https://www.nexusmods.com/skyrimspecialedition/mods/194799) and one active [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/181326) provider. Install prerequisites separately. See `dependencies.json` for the supported versions and sources.
+Use Windows x64, Steam, a matching SKSE or SKSEVR registered as **SKSE** in portable MO2, the matching Address Library, [MO2 API Bridge 2.6.5 or later](https://www.nexusmods.com/skyrimspecialedition/mods/194799) and one active [DevBench 1.44.0 or later](https://www.nexusmods.com/skyrimspecialedition/mods/181326) provider. Install prerequisites separately. See `dependencies.json` for the supported versions and sources.
 
 Use [DevBench 1.44.0 or later for Skyrim](https://www.nexusmods.com/skyrimspecialedition/mods/181326?tab=files&file_id=867999). The reference archive and DLL hashes are in `dependencies.json`. For a saved world, Autotest requires an ordered native load with `postLoadGame.data.loaded=true`, then checks that the expected world is playable. Autotest discovers support for batched menu reads, reference poses, save plugin checks and the optional `devbench-files` mapping at runtime. If `pluginCheck` reports missing or unknown plugins, review the profile and save before launching again. Keep pinned providers for advanced scenarios that require them.
 
