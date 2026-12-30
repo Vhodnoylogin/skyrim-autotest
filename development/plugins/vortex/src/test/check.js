@@ -33,3 +33,29 @@ for (const game of ['skyrimse','skyrimvr']) test(game,async t => {
     util.getManifest=async()=>{profile.id='other';return manifest;};
     await assert.rejects(run,/changed/);
 });
+
+test('export and verify both games through the Autotest CLI',async t=>{
+    const {spawnSync}=require('node:child_process');
+    const root=await fs.mkdtemp(path.join(process.env.TEMP,'deployment-'));
+    t.after(()=>fs.rm(root,{recursive:true}));
+    const data=path.join(root,'Data');
+    await fs.mkdir(data);
+    await fs.writeFile(path.join(data,'test.esp'),'abc');
+    for (const game of ['skyrimse','skyrimvr']) {
+        const state={app:{instanceId:'test'},settings:{gameMode:{discovered:{[game]:{path:root}}}},
+            session:{base:{activity:{},toolsRunning:{}}},persistent:{downloads:{files:{}},
+            mods:{[game]:{x:{state:'installed',installationPath:'test'}}}}};
+        const selectors={activeGameId:()=>game,activeProfile:()=>({gameId:game,id:'one',
+            modState:{x:{enabled:true}}}),needToDeploy:()=>false};
+        const util={getGame:()=>({getModPaths:()=>({'':data})}),getManifest:async()=>({
+            instance:'test',deploymentMethod:'hardlink',files:[{relPath:'test.esp',source:'test'}]})};
+        const value=await inspect({store:{getState:()=>state}},{selectors,util});
+        const inventory=path.join(root,game+'.json');
+        await fs.writeFile(inventory,JSON.stringify(value));
+        const run=spawnSync('python',['-B','-m','skyrim_autotest','vortex-inspect',inventory,
+            '--game',root,'--edition',game.slice(-2),'--profile','one'],
+            {cwd:path.resolve(__dirname,'../../../../common/src/main'),encoding:'utf8'});
+        assert.equal(run.status,0,run.stderr);
+        assert.equal(JSON.parse(run.stdout).verifiedFiles,1);
+    }
+});
