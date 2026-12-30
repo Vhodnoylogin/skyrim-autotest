@@ -1,5 +1,16 @@
 # Development backlog
 
+## Remove the legacy `assist` mode in the first version after 0.7.0
+
+Keep `assist` available throughout 0.7.0. In the next version, remove it from
+the CLI, API, configuration, examples and guides. Give callers using the old
+mode a clear migration message. Document when to choose `script` for prepared
+steps or `agent` for an interactive run. Preserve shared code those modes need.
+
+Verify that both editions reject `assist` before reserving a launch slot,
+that existing `script` and `agent` sessions still work, and that the separate
+voice control work does not reintroduce the retired mode.
+
 ## Run test scenarios through Vortex
 
 **Planned. No release date assigned.** [Requested on Nexus](https://www.nexusmods.com/skyrimspecialedition/mods/194830?tab=posts&comment_id=182821875).
