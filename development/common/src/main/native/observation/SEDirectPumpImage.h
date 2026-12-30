@@ -76,7 +76,9 @@ struct VRDirectPumpRecipe {
     // A nonempty primary peek enters the dispatch loop. Its last peek uses
     // the same import and reaches the same empty branch after draining.
     static constexpr std::array<BYTE, 6> drainCall{0xFF, 0x15, 0xCF, 0x89, 0xFC, 0x00};
-    static constexpr std::array<BYTE, 4> drainContinuation{0x85, 0xC0, 0x75, 0xCA};
+    static constexpr std::array<BYTE, 4> drainContinuation{0x85, 0xC0, 0x75, 0xCB};
+    static_assert(vrPrimaryPumpReturnRva + 4 + primaryContinuation[3] == vrDrainPumpReturnRva + 4);
+    static_assert(vrDrainPumpReturnRva + 4 + drainContinuation[3] - 256 == vrPrimaryPumpReturnRva + 5);
 
     static constexpr auto immutableSpans = std::tuple{
         DirectPumpSpan{0x3C, ntHeaderOffset}, DirectPumpSpan{0x160, amd64PeSignature},
