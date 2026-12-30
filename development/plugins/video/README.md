@@ -4,6 +4,9 @@ Record a demonstration of one managed Skyrim SE/AE or VR session. Capture uses
 [Windows Graphics Capture through FFmpeg](https://ffmpeg.org/ffmpeg-filters.html#gfxcapture).
 In VR the source is the game's desktop mirror. The recorder has no desktop,
 audio, mouse cursor or microphone input. It does not control the camera.
+The image is centered without cropping. Choose a square output such as
+1080×1080 for a square VR mirror to fill the frame. Keep the window at the
+same size throughout a take. Resizing interrupts recording.
 
 ## Set up once
 

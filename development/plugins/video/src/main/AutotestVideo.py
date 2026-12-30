@@ -91,9 +91,17 @@ class Source:
         self.owner = bind(u, 'GetWindowThreadProcessId', W.DWORD, W.HWND, ctypes.POINTER(W.DWORD))
         self.visible = bind(u, 'IsWindowVisible', W.BOOL, W.HWND)
         self.minimized = bind(u, 'IsIconic', W.BOOL, W.HWND)
+        self.client = bind(u, 'GetClientRect', W.BOOL, W.HWND, ctypes.POINTER(W.RECT))
         self.pid, self.hwnd = pid, hwnd
         self.tid = self.owner(hwnd, None)
+        self.size = self.dimensions()
         self.check()
+
+    def dimensions(self):
+        rect = W.RECT()
+        if not self.client(self.hwnd, ctypes.byref(rect)) or min(rect.right, rect.bottom) <= 0:
+            raise RuntimeError('No visible client area')
+        return rect.right, rect.bottom
 
     def check(self):
         pid = W.DWORD()
@@ -101,14 +109,26 @@ class Source:
                 or self.minimized(self.hwnd) or self.owner(self.hwnd, ctypes.byref(pid)) != self.tid
                 or pid.value != self.pid):
             raise RuntimeError('Lost the selected game window')
+        if self.dimensions() != self.size:
+            raise RuntimeError('Game window resized during recording')
 
 
-def capture_command(cfg, hwnd, outfile):
+def fit(size, width, height):
+    """Scale on the GPU first. gfxcapture scale_aspect anchors padding at the top left."""
+    w, h = size
+    if w * height > h * width:
+        return width, max(2, width * h // (2 * w) * 2)
+    return max(2, height * w // (2 * h) * 2), height
+
+
+def capture_command(cfg, hwnd, outfile, size):
     if type(hwnd) is not int or not 0 < hwnd < 2**64:
         raise ValueError('An explicit HWND is required')
+    width, height = fit(size, cfg['width'], cfg['height'])
     graph = (f"gfxcapture=hwnd={hwnd}:capture_cursor=0:capture_border=0:display_border=0"
-             f":max_framerate={cfg['fps']}:width={cfg['width']}:height={cfg['height']}"
-             ":resize_mode=scale_aspect,hwdownload,format=bgra,format=yuv420p,showinfo=checksum=0[v]")
+             f":max_framerate={cfg['fps']}:width={width}:height={height}"
+             ":resize_mode=scale,hwdownload,format=bgra,format=yuv420p,"
+             f"pad={cfg['width']}:{cfg['height']}:(ow-iw)/2:(oh-ih)/2,setsar=1,showinfo=checksum=0[v]")
     codec = (['-c:v', 'libx264', '-preset', 'veryfast', '-threads', '4', '-crf', '19']
              if cfg['codec'] == 'libx264' else ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '19'])
     return [cfg['ffmpeg']['path'], '-hide_banner', '-nostats', '-loglevel', 'info', '-n',
@@ -258,7 +278,7 @@ def record():
     path = Path('recording.mp4')
     if any(p.exists() for p in (path, temp, Path('timeline.json'))):
         raise ValueError('A capture already exists')
-    args = capture_command(cfg, source.hwnd, temp)
+    args = capture_command(cfg, source.hwnd, temp, source.size)
     source.check()
     clock = Clock()
     proc = sp.Popen(args, stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.PIPE, creationflags=HIDDEN)
@@ -301,7 +321,7 @@ def record():
             if clock.error:
                 raise ValueError(clock.error)
             report['unencodedTailFrames'] = clock.check_packets(pts)
-            index = dict(version=VERSION, runId=start['run'], target=start['target'],
+            index = dict(version=VERSION, runId=start['run'], target=start['target'], clientSize=source.size,
                          name=start['name'], report=report, configHashes={k:cfg[k]['sha256']
                          for k in ('plugin', 'ffmpeg', 'ffprobe')}, **clock.index(marks, pts))
             with Path('timeline.json').open('x', encoding='utf-8') as f:

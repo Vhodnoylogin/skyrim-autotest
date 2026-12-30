@@ -12,18 +12,25 @@ class RecorderTests(unittest.TestCase):
     def test_no_secondary_capture_source(self):
         settings = dict(ffmpeg=dict(path='ffmpeg.exe'),fps=60,width=1920,height=1080,maxMiB=512,maxSeconds=300)
         for codec in ['libx264','h264_nvenc']:
-            args=worker.capture_command(dict(settings,codec=codec),123456,Path('clip.mp4'))
+            args=worker.capture_command(dict(settings,codec=codec),123456,Path('clip.mp4'),(960,960))
             self.assertIn('-an',args)
             self.assertNotIn('-i',args)
             self.assertIn(codec,args)
             graph=args[args.index('-filter_complex')+1]
+            self.assertIn('width=1080:height=1080:',graph)
+            self.assertIn('pad=1920:1080:(ow-iw)/2:(oh-ih)/2',graph)
             for s in ('hwnd=123456:', 'capture_cursor=0','capture_border=0','display_border=0'):
                 self.assertIn(s,graph)
             for s in ('monitor_idx','hmonitor','window_title','window_exe','window_class'):
                 self.assertNotIn(s,graph)
         for hwnd in (0,-1,None,True,2**64):
             with self.assertRaises(ValueError):
-                worker.capture_command(settings, hwnd, Path('clip.mp4'))
+                worker.capture_command(settings, hwnd, Path('clip.mp4'), (960,540))
+
+    def test_fit_with_even_pixels_including_vr_mirror(self):
+        for size, expected in [((1512,1512),(720,720)), ((1920,1080),(1280,720)),
+                               ((3440,1440),(1280,534)), ((961,1301),(530,720))]:
+            self.assertEqual(worker.fit(size,1280,720),expected)
 
     def test_frame_integrity_and_tail(self):
         clock = worker.Clock()
