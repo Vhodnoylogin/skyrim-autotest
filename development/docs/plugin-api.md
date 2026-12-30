@@ -162,17 +162,18 @@ For more complex observation and timing contracts see
 ## Build and prepare
 
 Current sessions require **DevBench 1.44.0 or later**. Historical in-game tests used 1.43.0.
-The client used here is its
-compatible public interface 001 from DevBench SDK **1.36.0**, revision
-`cb0c0a9898f656e6df9697570026e7ef2705c44f`. Follow the
-[standalone build recipe](owned-snapshot-example.md#acquire-the-sdk-and-build)
-to obtain the matching CommonLib sources, package pins and x64 libraries.
+Use the [DevBench 1.44.0 API](https://github.com/alandtse/devbench/tree/v1.44.0/include)
+and the [standalone build recipe](owned-snapshot-example.md#acquire-the-sdk-and-build)
+for the matching CommonLib sources, package pins and x64 libraries. See
+[native dependencies](native-dependencies.md) for source and license checks.
 The runtime guards cover desktop SE 1.7.104.0 and VR 1.4.15.0 with the
 documented SKSEVR interface. Other executables need independent qualification.
 
 Create a local toolchain JSON file. Replace each example path with the absolute
 path of the corresponding input in your build. `devbench` is the directory
-containing `include/DevBenchAPI.cpp` and `lib/commonlibsse-ng`. Use release
+containing `lib/commonlibsse-ng`. Set `devbenchApi` to the verified API
+directory when using a separate checkout for CommonLib. It defaults to the
+`include` directory under `devbench`. Use release
 libraries with the dynamic MSVC runtime. The tested compiler supports
 `/std:c++23preview`. Include directories must expose the headers as in the
 standalone build.
@@ -180,6 +181,7 @@ standalone build.
 ```json
 {
   "devbench": "D:/TestBuilds/sdk",
+  "devbenchApi": "D:/TestBuilds/sdk/include",
   "includes": [
     "D:/deps/nlohmann_json/include",
     "D:/deps/directxmath/include/directxmath",

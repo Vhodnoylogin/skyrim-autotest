@@ -8,22 +8,13 @@ import subprocess
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('observer_legacy_build', ROOT/'tools/build.py')
+spec = importlib.util.spec_from_file_location('observer_build', ROOT/'tools/build.py')
 legacy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(legacy)
 
 
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def outside_build(value):
-    path = Path(value).resolve()
-    if any((p/'.git').exists() for p in (path, *path.parents)):
-        raise ValueError('Keep build output outside every Git checkout')
-    if path == ROOT or ROOT in path.parents:
-        raise ValueError('Build output cannot be inside observer source')
-    return path
+digest = legacy.digest
+outside_build = legacy.outside_build
 
 
 def pinned_file(pin):
@@ -33,7 +24,7 @@ def pinned_file(pin):
     return path
 
 
-def provider_headers(build, pins):
+def provider_headers(build, pins, cache=None):
     folder = build/'external/provider-api'
     folder.mkdir(parents=True, exist_ok=True)
     result = []
@@ -42,7 +33,8 @@ def provider_headers(build, pins):
             raise ValueError('Unexpected provider API header name')
         target = folder/name
         if not target.is_file() or digest(target) != pin['sha256']:
-            with urllib.request.urlopen(pin['url'], timeout=30) as response:
+            opener = (cache / name).open('rb') if cache is not None else urllib.request.urlopen(pin['url'], timeout=30)
+            with opener as response:
                 raw = response.read(1024*1024+1)
             if len(raw) > 1024*1024 or hashlib.sha256(raw).hexdigest() != pin['sha256']:
                 raise ValueError('Pinned provider ABI download differs: '+name)
@@ -99,6 +91,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-dir', type=outside_build, required=True)
     parser.add_argument('--sdk-manifest', type=Path, required=True)
+    parser.add_argument('--devbench-api-cache', type=Path)
+    parser.add_argument('--provider-api-cache', type=Path)
     args = parser.parse_args()
     pins = json.loads((ROOT/'se-dependencies.json').read_text(encoding='utf-8'))
     manifest_path = args.sdk_manifest.resolve()
@@ -107,24 +101,13 @@ def main():
     library, links, headers = verify_sdk(sdk, pins)
     build = args.build_dir
     build.mkdir(parents=True, exist_ok=True)
-    provider_dir, provider_pins = provider_headers(build, pins)
+    provider_dir, provider_pins = provider_headers(build, pins, args.provider_api_cache)
     api_dir = build/'external/devbench-api'
-    api_dir.mkdir(parents=True, exist_ok=True)
-    api_pins = []
-    api = pins['DevBenchAPI']
-    for name, expected in api['files'].items():
-        target = api_dir/name
-        if not target.is_file() or digest(target) != expected:
-            url = f"https://raw.githubusercontent.com/alandtse/devbench/{api['commit']}/include/{name}"
-            raw = urllib.request.urlopen(url, timeout=30).read()
-            if hashlib.sha256(raw).hexdigest() != expected:
-                raise ValueError('Pinned DevBench ABI download differs: ' + name)
-            target.write_bytes(raw)
-        api_pins.append({'path': str(target), 'sha256': expected})
+    api_pins = legacy.devbench_api.stage(api_dir, args.devbench_api_cache)
     source_paths = [legacy.HOST_HEADER, ROOT/'CMakeLists.txt', ROOT/'se-dependencies.json', Path(__file__)]
     source_paths += sorted(p for p in (ROOT/'src').glob('*') if p.is_file())
     source_paths += sorted(p for p in (ROOT/'tests').glob('*') if p.is_file())
-    source_paths += [ROOT/'tools/build.py']
+    source_paths += [ROOT/'tools/build.py', Path(legacy.devbench_api.__file__), legacy.devbench_api.LOCK]
     source_files = [{'path': str(p), 'sha256': digest(p)} for p in source_paths]
     cmake = legacy.cmake_path()
     command = [cmake, '-S', str(ROOT), '-B', str(build), '-A', 'x64',
@@ -140,8 +123,7 @@ def main():
     _, _, final_headers = verify_sdk(sdk, pins)
     if final_headers != headers or digest(manifest_path) != sdk_sha:
         raise ValueError('External SDK changed during compilation')
-    for pin in source_files + api_pins + provider_pins:
-        pinned_file(pin)
+    legacy.check_pins(source_files + api_pins + provider_pins)
     artifacts = []
     for suffix in ('.dll', '.pdb'):
         path = build/'Release'/('SkyrimWorldObserver'+suffix)

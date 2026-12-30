@@ -490,9 +490,10 @@ recovering the same session. Do not dismiss a download interruption prompt.
 
 For an existing shared installation, upgrade Bridge first, then every
 Autotest client, then the optional [Launch Queue](launch-queue-install.md).
-The download-aware executor works with Queue 0.5.1 through 0.5.5, or
+This executor works with Queue 0.5.1 through 0.5.5 and 0.6.0, or
 without a Dashboard. Queue 0.5.5 adds download reporting to its own commands.
-Clients pinned only through 0.5.4 reject 0.5.5. Verify client support
+Queue 0.6.0 adds target identity and compatible handoffs. Clients pinned only
+through 0.5.5 reject 0.6.0. Verify client support
 before changing a shared Dashboard. An idle download state never grants
 permission to launch or take over another manager.
 

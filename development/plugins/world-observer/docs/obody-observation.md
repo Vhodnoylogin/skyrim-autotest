@@ -99,20 +99,12 @@ interrupted safely.
 
 ## Official source and acquisition
 
-Public source: [Aietos/OBody-NG](https://github.com/Aietos/OBody-NG), commit
-`13513609145313f721970c2ebe113290f6add6e8`. The official header is
-[`include/API/API.h`](https://github.com/Aietos/OBody-NG/blob/13513609145313f721970c2ebe113290f6add6e8/include/API/API.h),
-Raw LF download SHA256
-`f04945202d9daa6408d7555e46eb2a553a1041ab5d84a8f4efc288168563ea18`.
-The historical Windows checkout hash is
-`42a899e88ba53bcc673d2d8e9513e839f0d661ee1e002514fe3551827a98681d`;
-it differs only by1419 CRLF line endings. These are distinct byte identities.
-The build acquires/verifies the unmodified raw LF header in its external dependency area
-as `OBodyAPI.h`; no downloaded header, source checkout or binary is vendored.
-The API header includes its upstream GPLv3 license text. Preserve that notice
-with the external acquisition and account for the selected dependency license
-before any later binary distribution. This implementation task publishes no
-third-party package or observer binary.
+The [5.3.3 header](https://github.com/Aietos/OBody-NG/blob/9fb5264808ce168dc7b0dea506c5451ffdb91af7/include/API/API.h)
+adds preset menu controls and preview queries. The getter and listener methods used by this
+reader still belong to v1. Request v1 explicitly to keep the same read-only contract,
+even when the installed provider advertises v2 or v3. The SE builder checks the exact raw
+bytes as `OBodyAPI.h` against [se-dependencies.json](../se-dependencies.json).
+The MIT notice from this header accompanies the SE core in `licenses/world/se.txt`.
 
 The callback responsibilities and borrowed-string lifetimes are documented in
 that header. Source cross-checks: `src/main.cpp` handles interface acquisition

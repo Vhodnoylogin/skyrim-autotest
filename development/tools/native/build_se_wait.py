@@ -15,13 +15,7 @@ from source_layout import source
 
 # Compile the translation units needed by this plugin. No prebuilt CommonLib,
 # VR driver, network fetch, CMake installation or post-build copy into Data.
-SOURCES = """
-    RE/B/BSAtomic RE/B/BSHandleRefObject RE/B/BSPointerHandle RE/G/GRefCountImpl
-    RE/M/Main RE/N/NiPoint3 RE/N/NiRefObject RE/P/PlayerCamera RE/P/PlayerCharacter
-    RE/S/ScriptEventSourceHolder RE/S/SkyrimVM RE/U/UI RE/V/VirtualMachine
-    REL/IDDB REL/Module REL/Relocation REL/Version
-    REX/W32 SKSE/API SKSE/Interfaces SKSE/Logger SKSE/Trampoline
-""".split()
+SOURCES = json.loads(source('tools/native/sdk-lock.json').read_bytes())['waitSources']
 FLAGS = """
     /nologo /Brepro /std:c++latest /permissive- /Zc:preprocessor /Zc:__cplusplus /utf-8
     /bigobj /EHsc /MD /Oi /O1 /Gy /Gw /DNDEBUG /DWINVER=0x0601 /D_WIN32_WINNT=0x0601

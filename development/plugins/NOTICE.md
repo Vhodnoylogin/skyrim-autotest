@@ -4,12 +4,15 @@ The CBPC event window and FSMP observation code adapt work from CLAW revision
 `9ed12c0d208f3480db5fd5b257233380cca16954`. Relevant paths under
 `development/claw` include `test/cpp/vr_cbpc_events`, `test/cpp/fsmp_step_witness`,
 `test/cpp/fsmp_pair_contact` and `src/cpp/stock-fsmp/FsmpOwnership.h`.
-The FSMP build includes that ownership header directly from an external checkout.
+The FSMP build includes the ownership header, route pins and public plugin
+declarations from the CLAW revision pinned in development/tools/native/sdk-lock.json.
+These are build inputs. The runtime does not require CLAW.
 
 The external headers and binaries retain their respective upstream terms. See
 `src/cpp/stock-fsmp/upstream/{FSMP-LICENSE,FSMP-EXCEPTIONS,Bullet-LICENSE}`
 in that CLAW checkout, and the licenses in the specific FSMP, CommonLib, SKSE
-and DevBench source distributions used for a build. This directory contains
+and DevBench source distributions used for a build. The Physics archive
+includes the DevBench 1.44.0 interface and license texts under licenses/devbench/. This directory contains
 no upstream DLLs. The diagnostic generator changes a fresh local copy of
 FSMP source for private tests. Keep that build and its provenance separate
 from the runtime distribution.

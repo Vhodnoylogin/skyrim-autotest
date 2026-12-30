@@ -44,17 +44,17 @@ Prepare a clean build directory with these inputs:
 | `xmake.lua` | `tools/native/vr_original_capture.xmake.lua` |
 | `xmake-requires.lock` | `tools/native/vr_original_capture.lock` |
 | `src/` | Headers and sources in `native/vr-capture/` |
-| `sdk/` | `native/observation/DevBenchHost.h` from Autotest plus `DevBenchAPI.h`, `DevBenchAPI.cpp` and their license from the pinned DevBench SDK |
+| `sdk/` | `native/observation/DevBenchHost.h` from Autotest plus `DevBenchAPI.h`, `DevBenchAPI.cpp` plus `COPYING` and `COPYING.LESSER` from the pinned DevBench SDK |
 
 Point the `AUTOTEST_CAPTURE_*` variables listed in the build recipe to the
 local headers and matching static libraries. The build uses DevBench SDK
-`294f40e5b24ff5e75cd77ebb74da0fc4e7d35262`, CommonLib
+`6d8be08e49bfa2c515b90d069594499952a6fa68`, CommonLib
 `abe9ca7b7318dbc04bccfcd59fc3fb670244c2d7` with SE, AE and VR layout support,
 and Detours 4.0.1 at `9764cebcb1a75940e68fa83d6730ffaf0f669401`. Use the
 matching OpenVR, DirectXMath, DirectXTK, spdlog, SimpleIni, Xbyak, rapidcsv and
 nlohmann JSON headers against that CommonLib build. The libraries stay outside
-the Autotest package. See the DevBench 1.39 recipe for acquiring the SDK and
-CommonLib inputs.
+the Autotest package. See [the SDK recipe](owned-snapshot-example.md#acquire-the-sdk-and-build)
+for acquiring these inputs.
 
 ```text
 xmake f -p windows -a x64 -m releasedbg --toolchain=msvc

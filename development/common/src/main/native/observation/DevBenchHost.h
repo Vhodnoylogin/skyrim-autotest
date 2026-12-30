@@ -1,5 +1,8 @@
 #pragma once
 
+// DevBench 1.44 declares a game-neutral interface. Own the Skyrim includes here.
+#include <RE/Skyrim.h>
+#include <SKSE/SKSE.h>
 #include "DevBenchAPI.h"
 
 namespace SkyrimAutotest {

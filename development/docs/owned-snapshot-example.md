@@ -50,24 +50,24 @@ example supplies just the readout policy used by those checks.
 ## Acquire the SDK and build
 
 Use Xmake 3.1.1 and x64 MSVC from the [DevBench acquisition recipe](devbench-modern-se.md#reacquire-and-build-externally).
-The standalone consumer uses the official DevBench 1.36 SDK and its CommonLibVR
+The standalone consumer uses the official DevBench 1.44.0 SDK and its CommonLibVR
 source. Use a matching Autotest source checkout or extracted portable ZIP for
 the build inputs. A wheel installation can validate the generated scenario
 and manifest once the consumer has been built.
 
 Choose a new external directory and obtain the pinned SDK there. The relevant
 submodule pins are CommonLibVR `abe9ca7b7318dbc04bccfcd59fc3fb670244c2d7`,
-OpenVR `60eb187801956ad277f1cae6680e3a410ee0873b` and cpp-mcp
-`f1117d5286efe6477ddd14322703f034615b6c0e`. Check the recursive submodule output
-and use the clean SDK tree, with no prebuilt CommonLib library.
+and OpenVR `60eb187801956ad277f1cae6680e3a410ee0873b`. This target only
+uses the Skyrim submodule. Check the recursive output and use the clean SDK tree
+without any prebuilt CommonLib library.
 
 ```powershell
 $autotest = 'C:/path/to/extracted-autotest'
 $sdk = 'C:/TestBuilds/owned-snapshot/sdk'
 $build = 'C:/TestBuilds/owned-snapshot/example'
 git clone --no-checkout https://github.com/alandtse/devbench.git $sdk
-git -C $sdk checkout --detach cb0c0a9898f656e6df9697570026e7ef2705c44f
-git -C $sdk submodule update --init --recursive
+git -C $sdk checkout --detach 6d8be08e49bfa2c515b90d069594499952a6fa68
+git -C $sdk submodule update --init --recursive -- lib/commonlibsse-ng
 git -C $sdk submodule status --recursive
 if (Test-Path "$sdk/lib/commonlibsse-ng/lib/commonlibsse-ng.lib") { throw 'Use the pinned CommonLib source' }
 

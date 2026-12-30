@@ -3,7 +3,8 @@
 Current Autotest sessions require DevBench 1.44.0 or later. Use the
 [current provider contract](configuration.md#devbench-inputs) for SE or VR and the
 [executor qualification procedure](executor-qualification.md) for the exact
-new configuration. The review below records the historical 0.3.7 setup.
+new configuration. See [native dependencies](native-dependencies.md) for the current build inputs.
+The review below records the historical 0.3.7 setup.
 
 SE update2026-10-26: the exact0.3.7 configuration completed a21-step native
 smoke including world loading, selected typed calls, actual movement, stock

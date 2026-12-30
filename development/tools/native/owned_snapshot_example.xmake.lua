@@ -16,7 +16,7 @@ local function snapshot_target(name, kind, source, direct_pump)
         set_default(false)
         add_deps("commonlibsse-ng")
         add_packages("nlohmann_json")
-        add_defines("_WINSOCKAPI_")
+        add_defines("_WINSOCKAPI_", "DEVBENCHAPI_GAME_SKYRIM=1")
         add_includedirs(path.join(sdk, "include"), "native/examples")
         add_files(path.join(sdk, "include/DevBenchAPI.cpp"), source)
         if direct_pump or name == "vr-save-mapping-check" then

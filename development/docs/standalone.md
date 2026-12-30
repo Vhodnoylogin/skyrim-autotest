@@ -85,7 +85,7 @@ It requires extra inputs even for static validation.
 
 Use the portable VR installation (including its tools) and PowerShell 7.
 Prepare three trusted VR binaries in one external directory using the
-[DevBench 1.39+ recipe](devbench-139.md), [save mapping build](vr-save-mapping.md)
+[DevBench 1.44.0+ runtime](configuration.md#devbench-inputs), [save mapping build](vr-save-mapping.md)
 and [snapshot example build](owned-snapshot-example.md). Check their origin
 before use. The hashes below identify your files. They cannot establish
 compatibility. Set these paths to your installation, provider folder and a

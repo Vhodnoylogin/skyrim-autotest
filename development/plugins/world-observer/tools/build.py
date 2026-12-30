@@ -6,16 +6,33 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import urllib.request
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parents[1]))
+from tools.native import devbench_api
+
 HOST_HEADER = ROOT.parents[1] / 'common/src/main/native/observation/DevBenchHost.h'
 
 def outside_build(path):
     path = Path(path).resolve()
     if path == ROOT or ROOT in path.parents or any((p / '.git').exists() for p in (path, *path.parents)):
         raise ValueError('Use a build directory outside the source repository')
+    if path.exists() and any(path.iterdir()):
+        raise ValueError('Use a fresh build directory to avoid stale headers, binaries or CMake settings')
     return path
+
+
+def digest(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def check_pins(files):
+    for pin in files:
+        if digest(pin['path']) != pin['sha256']:
+            raise ValueError('Changed native input: ' + pin['path'])
+
 
 def cmake_path():
     if found := shutil.which('cmake'):
@@ -40,52 +57,54 @@ def input_schema_hashes(executable):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-dir', type=outside_build, required=True)
-    parser.add_argument('--dependency-cache', type=Path)
-    parser.add_argument('--devbench-api-cache', type=Path, help='Directory with the three pinned API files')
+    cache = parser.add_mutually_exclusive_group()
+    cache.add_argument('--dependency-cache', type=Path, help='Local development with prebuilt libraries')
+    cache.add_argument('--source-archive-cache', type=Path, help='Offline build from the exact pinned tarballs')
+    parser.add_argument('--devbench-api-cache', type=Path, help='Directory with the pinned API sources and two licenses')
     parser.add_argument('--contracts-only', action='store_true')
     args = parser.parse_args()
     deps = json.loads((ROOT/'dependencies.json').read_text())
     build = args.build_dir
     build.mkdir(parents=True, exist_ok=True)
-    api_dir = build / 'external/devbench-api'
-    api_dir.mkdir(parents=True, exist_ok=True)
-    downloaded = {}
-    for name, expected in deps['DevBenchAPI']['files'].items():
-        url = f"https://raw.githubusercontent.com/alandtse/devbench/{deps['DevBenchAPI']['commit']}/include/{name}"
-        target = api_dir/name
-        if args.devbench_api_cache:
-            raw = (args.devbench_api_cache / name).read_bytes()
-        else:
-            with urllib.request.urlopen(url, timeout=30) as response:
-                raw = response.read(1024 * 1024 + 1)
-        digest = hashlib.sha256(raw).hexdigest()
-        if digest != expected:
-            raise RuntimeError(f'Pinned DevBench ABI hash mismatch: {name}')
-        target.write_bytes(raw)
-        downloaded[name] = digest
-    command = [cmake_path(), '-S', str(ROOT), '-B', str(build), '-A', 'x64']
+    api = devbench_api.stage(build/'external/devbench-api', args.devbench_api_cache)
+    cmake = cmake_path()
+    command = [cmake, '-S', str(ROOT), '-B', str(build), '-A', 'x64']
     cache_pins = {}
+    if args.source_archive_cache:
+        cache = args.source_archive_cache.resolve(strict=True)
+        command.append('-DOBSERVER_ARCHIVE_CACHE=' + cache.as_posix())
+        for name, pin in deps.items():
+            if isinstance(pin, dict) and 'archiveSha256' in pin:
+                if args.contracts_only and name != 'nlohmann_json':
+                    continue
+                archive = cache / f"{name}-{pin['tag']}.tar.gz"
+                if digest(archive) != pin['archiveSha256']:
+                    raise ValueError('Wrong pinned archive: ' + name)
     if args.dependency_cache:
         names = {'CommonLibSSE-NG':'commonlibsse', 'fmt':'fmt', 'spdlog':'spdlog', 'nlohmann_json':'nlohmann_json', 'rapidcsv':'rapidcsv'}
         for name, directory in names.items():
             source = args.dependency_cache / (directory+'-src')
             head = subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()
-            if head != deps[name]['commit']:
+            dirty = subprocess.check_output(['git', '-C', str(source), 'status', '--porcelain'], text=True)
+            if dirty or head != deps[name]['commit']:
                 raise RuntimeError(f'Cached dependency commit mismatch: {name}')
             cache_pins[name] = head
-        command.append('-DOBSERVER_DEPENDENCY_CACHE='+str(args.dependency_cache))
+        command.append('-DOBSERVER_DEPENDENCY_CACHE='+str(args.dependency_cache.resolve(strict=True)))
     if args.contracts_only:
         command.append('-DOBSERVER_BUILD_PLUGIN=OFF')
     subprocess.run(command, check=True)
-    subprocess.run([cmake_path(), '--build',str(build),'--config','Release','--parallel','4'], check=True)
-    subprocess.run([str(Path(cmake_path()).with_name('ctest.exe')),'--test-dir',str(build),'-C','Release','--output-on-failure'],check=True)
-    manifest = {'schemaVersion':1, 'devbenchApi':downloaded, 'cacheCommits':cache_pins,
+    subprocess.run([cmake, '--build',str(build),'--config','Release','--parallel','4'], check=True)
+    subprocess.run([str(Path(cmake).with_name('ctest.exe')),'--test-dir',str(build),'-C','Release','--output-on-failure'],check=True)
+    check_pins(api)
+    manifest = {'schemaVersion':1, 'devbenchApi':api, 'cacheCommits':cache_pins,
+                'nativeQualified':False, 'installed':False, 'gameStarted':False,
+                'edition':'vr', 'dependencyLockSha256':digest(ROOT/'dependencies.json'),
                 'inputSchemaSha256':input_schema_hashes(build/'Release/observer_contract_tests.exe')['vr'],
-                'hostHeaderSha256':hashlib.sha256(HOST_HEADER.read_bytes()).hexdigest(),
-                'sourceFiles':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT/'src').glob('*'))}}
+                'hostHeaderSha256':digest(HOST_HEADER),
+                'sourceFiles':{str(p.relative_to(ROOT)):digest(p) for p in sorted((ROOT/'src').glob('*'))}}
     dll=build/'Release/SkyrimWorldObserver.dll'
     if dll.exists():
-        manifest['dllSha256']=hashlib.sha256(dll.read_bytes()).hexdigest()
+        manifest['dllSha256']=digest(dll)
     (build/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(manifest,indent=2))
 

@@ -134,13 +134,15 @@ def build(project, output, toolchain, tests=False):
     settings = load(toolchain)
     dev = Path(settings['devbench']).resolve(strict=True)
     clib = dev/'lib/commonlibsse-ng'
+    # The game SDK and the game-neutral DevBench interface can be upgraded independently.
+    api = Path(settings.get('devbenchApi', dev/'include')).resolve(strict=True)
     native = COMMON/'native'
-    includes = [output, SDK/'src/main', native/'observation', dev/'include',
+    includes = [output, SDK/'src/main', native/'observation', api,
                 clib/'include', clib/'extern/openvr/headers', *map(Path, settings['includes'])]
     libs = [str(Path(p).resolve(strict=True)) for p in settings['libraries']]
     output.mkdir(parents=True, exist_ok=False)
     (output/'PluginConfig.h').write_bytes(config.encode())
-    common = ['cl.exe','/nologo','/std:c++23preview','/MD','/EHsc','/utf-8','/O2','/permissive-',
+    common = ['cl.exe','/nologo','/std:c++23preview','/Brepro','/DDEVBENCHAPI_GAME_SKYRIM=1','/MD','/EHsc','/utf-8','/O2','/permissive-',
               '/Zc:preprocessor','/bigobj', *('/D'+d for d in DEFINES.split()+settings.get('defines',[])),
               *('/I'+str(p.resolve(strict=True)) for p in includes)]
     if tests and spec.get('requiresCore'):
@@ -153,7 +155,7 @@ def build(project, output, toolchain, tests=False):
         source = project/('src/test/test.cpp' if test else 'src/main/Plugin.cpp')
         target = spec['name']+('Test.exe' if test else '.dll')
         subprocess.run(common+([] if test else ['/LD'])+[str(source.resolve(strict=True)),
-              str(dev/'include/DevBenchAPI.cpp'), '/link','/Brepro','/OUT:'+target, *libs,
+              str(api/'DevBenchAPI.cpp'), '/link','/Brepro','/OUT:'+target, *libs,
             *(lib+'.lib' for lib in LIBS.split())], cwd=output, check=True)
         if test:
             subprocess.run([str((output/target).resolve())],cwd=output,check=True,timeout=90)
