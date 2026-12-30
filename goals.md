@@ -60,7 +60,8 @@
     "targetRelease": "0.8.0",
     "completedOn": "2026-12-31",
     "evidence": [
-      "20261231-015535-13eca3"
+      "20261231-015535-13eca3",
+      "20261231-020231-44fba1"
     ]
   },
   {
@@ -85,7 +86,8 @@
     "targetRelease": "0.8.0",
     "completedOn": "2026-12-31",
     "evidence": [
-      "dev/vortex 03f9859"
+      "dev/vortex 03f9859",
+      "dev/vortex a15df86"
     ]
   },
   {
