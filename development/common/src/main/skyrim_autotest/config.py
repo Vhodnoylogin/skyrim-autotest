@@ -102,7 +102,7 @@ CONFIG_KEYS = PATH_KEYS | {
     'owned_fixture_confirmation', 'photography', 'physical_grip_geometry', 'plugin_order_pins',
     'required_mods', 'reuse_test_profile', 'root_builder', 'root_builder_passive', 'schemaVersion',
     'se_fixture_anchor', 'se_fixture_transition', 'se_look', 'se_motion', 'se_new_game_ui', 'se_shutdown',
-    'staged_plugins', 'subject_reads', 'subject_state_bindings', 'test_extensions', 'vfs_pins',
+    'staged_plugins', 'subject_reads', 'subject_state_bindings', 'test_extensions', 'vfs_pins', 'video_capture',
     'vr_grip_fixture_transition', 'vr_hardware', 'vr_hardware_pickup', 'vr_process_custody',
     'vr_save_mapping', 'vr_shutdown', 'vr_startup_stacks', 'vr_virtual_calibration',
 }
@@ -205,6 +205,10 @@ def configure(value, base=None, *, discover_installed=False):
         if selected['edition'] != 'se' or result.get('reuse_test_profile'):
             raise ConfigurationError('Explicit copied-profile mod composition requires a cold-owned SE profile')
         result['copied_profile_mods'] = _validated(validate_copied_profile, result['copied_profile_mods'], label='Invalid copied-profile mod composition: ', errors=_POLICY_ERRORS)
+    if 'video_capture' in result:
+        from .video import policy as video_policy
+        result['video_capture'] = _validated(video_policy, result['video_capture'],
+                                             label='Invalid video_capture: ', errors=(ValueError, OSError, RuntimeError))
     if 'vr_startup_stacks' in result:
         if value.get('game_edition') != 'vr' or 'vr_hardware' in result or 'crash_capture' in result:
             raise ConfigurationError('Startup stacks require virtual VR without a concurrent crash debugger')
@@ -223,6 +227,11 @@ def configure(value, base=None, *, discover_installed=False):
         from .interactive import validate as validate_interactive
         try:
             result['interactive_session'] = validate_interactive(result['interactive_session'])
+            from .video import TOOLS as video_tools
+            selected_video = video_tools.intersection(result['interactive_session']['allowedTools'])
+            if selected_video and (not result.get('video_capture') or not {
+                    'capture.video.start', 'capture.video.stop'}.issubset(selected_video)):
+                raise ValueError('Video control needs video_capture plus both start and stop permissions')
             if result['interactive_session'].get('seMoveHold') and not motion_pins:
                 raise ValueError('seMoveHold requires the pinned SE movement policy')
             if 'vrMoveHold' in result['interactive_session'] and selected['edition'] != 'vr':

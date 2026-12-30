@@ -188,6 +188,9 @@ def validate(scenario, configuration=None):
                 raise ValueError('Polling is limited to known read-only inspection/status tools')
     if not assertion_count:
         raise ValueError('Observation-only or driver-publication-only scenario cannot establish a passing test')
+    if any(step['tool'].startswith('capture.video.') for step in steps):
+        from .video import validate_sequence
+        validate_sequence(steps, configuration)
 
 
 def retryable_observer_read(step, error):

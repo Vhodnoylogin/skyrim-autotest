@@ -50,6 +50,13 @@ def _platform(edition):
 
     write_operations = sorted(name for name in ACTIONS if edition == 'vr' or name != 'controller.perform')
     platform = {'readOperations': sorted(READS), 'writeOperations': write_operations}
+    platform['optionalVideo'] = {
+        'requires': 'Host-pinned video_capture configuration, Windows and FFmpeg with gfxcapture by HWND',
+        'tools': {'capture.video.start': {'name': 'take1'},
+                  'capture.video.mark': {'label': 'First check', 'checkpointId': 'check01'},
+                  'capture.video.stop': {}},
+        'artifacts': ['recording.mp4', 'timeline.json'],
+        'timing': 'Variable presentation timestamps for the window. Measure game frames separately.'}
     platform['worldSnapshot'] = {
         'name': 'Check the player model', 'tool': 'platform',
         'args': {'operation': 'world.read', 'request': {'observation': 'world.snapshot', 'refs': ['0x14']}},

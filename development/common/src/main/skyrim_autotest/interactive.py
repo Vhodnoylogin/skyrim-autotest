@@ -18,7 +18,9 @@ from . import native, legacy_adapters, native_session
 from .semantic_companion import canonical_hash as digest
 from .command_bus import BusError, CommandBus, _json, _validate_json, action_ingress, load_config, routed_action_kind, strict_json
 
-TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'driver', 'capture', 'test-extension'}
+from .video import TOOLS as VIDEO_TOOLS
+
+TOOLS = {'inspect', 'menu', 'input', 'papyrus', 'platform', 'driver', 'capture', 'test-extension'} | VIDEO_TOOLS
 KEYS = {'W', 'A', 'S', 'D', 'SPACE'}
 INPUT_CONTRACT = {'name': 'devbench.input', 'version': {'major': 2, 'minor': 0}}
 INLINE_RESULT_BYTES = 16 * 1024
@@ -151,7 +153,13 @@ def _request(text, settings, session):
     edition = session.state.get('configuration', {}).get('game_edition', 'vr')
     if edition == 'se' and tool == 'driver':
         raise InteractiveError('VR-only tool is unavailable in this SE session')
-    if tool == 'test-extension':
+    if tool in VIDEO_TOOLS:
+        from .video import validate as validate_video
+        try:
+            validate_video(tool, args, session.state.get('configuration'))
+        except ValueError as error:
+            raise InteractiveError(str(error)) from error
+    elif tool == 'test-extension':
         from .test_extension import agent_template
         agent_template(session.state, args)
     elif tool == 'inspect':
