@@ -58,7 +58,11 @@
       "VR 1.4.15"
     ],
     "targetRelease": "0.8.0",
-    "completedOn": ""
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-015535-13eca3",
+      "20261231-020231-44fba1"
+    ]
   },
   {
     "id": "vortex-inspect",
@@ -72,6 +76,21 @@
     "completedOn": "2026-12-31"
   },
   {
+    "id": "vortex-handshake",
+    "goal": "Verify Vortex launch permission, profile checks and loader identity with offline tests",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "dev/vortex 03f9859",
+      "dev/vortex a15df86"
+    ]
+  },
+  {
     "id": "vortex",
     "goal": "Run scenarios via isolated Vortex deployment and verify recovery",
     "requestedOn": "2026-12-30",
@@ -80,7 +99,8 @@
       "VR 1.4.15"
     ],
     "targetRelease": "0.8.0",
-    "completedOn": ""
+    "completedOn": "",
+    "progress": "Interactive SKSE loader, queue and DevBench checks implemented on dev/vortex. Mock tests only. Live launch and recovery still open."
   },
   {
     "id": "assist",
