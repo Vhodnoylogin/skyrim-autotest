@@ -14,6 +14,13 @@ The native test executable accepts `--schemas`. Each build records the
 canonical input schema digest for comparison with `world_state.BUILDS`
 before packaging. A successful contract test does not verify a game build.
 
+The 0.7.0 tree builds the SE reader `0.3.2-se104` and VR reader `0.2.7`.
+Both use the pinned DevBench 1.44.0 API and share lifecycle and snapshot code.
+Follow the [rebuild guide](../../docs/native-dependencies.md) for exact inputs.
+Earlier in-game checks below describe the stated builds only.
+
+### Earlier capability changes
+
 The **0.3.1-se104 source candidate** adds direct read-only SKEE aggregates,
 zero-preserving morph presence/key observations, bounded OBody native callback
 receipts and assignment reads, plus sampled NPC sex/race/weight and 3D-root
