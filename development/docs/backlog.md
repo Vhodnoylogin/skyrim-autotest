@@ -53,21 +53,3 @@ out of ordinary Autotest runs.
 
 Verify cleanup and unchanged original saves after success, failure and
 interruption before qualifying a preset.
-
-## Optional recording plugin for a managed run
-
-**Proposal.** Reuse the single-window capture checks in `assisted_capture`
-and the Earn Your Shape 0.3.0 video trial
-to record a demonstration without a second launch ticket.
-
-- Explore `capture.video.start`, `capture.video.mark` and `capture.video.stop`.
-  Keep the folder, duration and size limits, frame rate, resolution, codec and
-  local FFmpeg pin in the run settings. Capture only the verified game window.
-  Exclude cursor, audio, borders and all other windows.
-- Record timestamps and frame PTS alongside run, step and checkpoint IDs.
-  Keep camera control independent. Preserve synchronized PNG checks for
-  renderer assertions. A recording's frame rate cannot establish game FPS.
-- Stop if the process, window or recording changes unexpectedly. Never fall
-  back to desktop capture. Finalize only the recorder owned by this run and
-  check duration, dimensions and frame counts with ffprobe. Flag black or
-  repeated frames for review. Test interrupted capture and software encoding.

@@ -780,3 +780,21 @@ remain terminal with collected text/buttons. Five added offline regressions
 cover the actual UTF-8 failure, modal arrival, unknown choices, unrelated cell
 text/no loaded player, and safe display-text degradation versus unavailable
 identity. All150 executor tests pass. This is not a live Body acceptance result.
+
+## Optional video recorder 0.1.0 on the 0.8.0 candidate
+
+Both trials used the same recorder ZIP
+`5810b2899449a0a9411d0877058f8635d1f5f7fa20156d6ea00daf765a8c058f`
+and the managed Launch Queue path. The runs checked three timestamped
+markers against actual video frames, the game process identity, final MP4
+and original saves. Both closed normally with restoration.
+
+| Runtime | Run | Checks | Frames | Seconds | Physics PTS (s) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| SE 1.7.104 | 20261231-005221-e6d07c | 15/15 | 106 | 3.851556 | 1.127256 |
+| VR 1.4.15 mirror | 20261230-162203-362603 | 52/52 | 165 | 6.916 | 2.040456 |
+
+SE used libx264. Its MP4 SHA-256 was
+`eb13ad23c98f02d011e178a62989b191d4ec02243364918ecff9b1178c904be2`.
+These runs qualify short captures only. WGC frame counts cannot establish
+engine FPS or headset display timing.
