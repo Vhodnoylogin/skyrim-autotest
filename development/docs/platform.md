@@ -141,8 +141,8 @@ never repeats the button press.
 ### Time a virtual hand movement
 
 In an owned Skyrim VR session using the virtual OpenVR file driver and
-DevBench 1.39 or later, use the tracked-set 1.1 facility to move one hand
-from its current pose:
+[DevBench 1.44.0 or later](configuration.md#devbench-inputs), use the
+tracked-set 1.1 facility to move one hand from its current pose.
 
 ```json
 {"operation":"controller.perform","request":{"action":"move-vive-hand","hand":"right","offsetMetres":[0.3,0,0],"durationMs":400}}

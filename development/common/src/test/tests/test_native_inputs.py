@@ -32,6 +32,20 @@ class SharedSdkTests(TestCase):
         for digest in pin['sdk']['files'].values():
             self.assertRegex(digest, r'^[a-f0-9]{64}$')
 
+    def test_installation_guides_use_the_runtime_minimum(self):
+        root = sdk.TOOLS.parent
+        source = (root / 'common/src/main').is_dir()
+        kit = root / 'common/src/main' if source else root
+        docs = root / 'docs'
+        guides = [kit / 'agent-kit/START-HERE.md', docs / 'nexus.md', docs / 'platform.md',
+                  docs / 'agent-testing.md', docs / 'standalone.md', docs / 'photography-se-capture.md']
+        if source:
+            guides.append(docs / 'nexus-description.bbcode')
+        for guide in guides:
+            with self.subTest(name=guide.name):
+                text = guide.read_text(encoding='utf-8')
+                self.assertIn('DevBench ' + MINIMUM_DEVBENCH, text)
+
     def test_missing_license_invalidates_the_whole_pin(self):
         del self.pins['sdk']['files']['COPYING']
         lock = self.folder / 'lock.json'
