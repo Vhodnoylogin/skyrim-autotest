@@ -70,14 +70,15 @@ def retryable(state):
             and stages[-1].get('name') == 'cleanup' and stages[-1].get('status') == 'completed')
 
 
-def await_free_host(edition, requester, build, *, timeout=1800, database=None):
+def await_free_host(edition, requester, build, *, timeout=1800, database=None, target=None):
     """Wait behind existing Windows processes without taking over the user's session."""
     from . import mo2_downloads
     from .queue_client import require
     dashboard = require()
 
     end = time.monotonic() + timeout
-    notice = dashboard.await_turn(edition, requester, build, timeout=timeout, database=database)
+    details = {'target': target} if target else {}
+    notice = dashboard.await_turn(edition, requester, build, timeout=timeout, database=database, **details)
     previous = None
     try:
         while True:
@@ -130,11 +131,17 @@ def run_on_board(notice, edition, scenario, once, attempts=3):
     dashboard = require()
     validate_limit(attempts)
     db, identity, requester = notice
-    dashboard.require_turn(*notice, edition)
+    head = dashboard.require_turn(*notice, edition)
+    last = None
+    def attempt():
+        nonlocal last
+        result, last = once()
+        return result, last
+
     # SessionMutex is recursive for the owning Windows thread. Recheck after acquiring it.
     with native.SessionMutex(), dashboard.claim(notice, edition):
         try:
-            history = repeat(scenario, once, attempts, before_retry=lambda: dashboard.require_turn(*notice, edition))
+            history = repeat(scenario, attempt, attempts, before_retry=lambda: dashboard.require_turn(*notice, edition))
         except BaseException as error:
             if not getattr(error, 'run_directory', None):
                 dashboard.operate(db, 'close', id=identity, requester=requester)
@@ -142,5 +149,8 @@ def run_on_board(notice, edition, scenario, once, attempts=3):
         # A second installation must not start while the first still needs recovery.
         closed = history[-1]['restored'] is True
         if closed:
-            dashboard.operate(db, 'close', id=identity, requester=requester)
+            if head and head.get('target', {}).get('reuseMO2'):
+                dashboard.complete(notice, edition, last)
+            else:
+                dashboard.operate(db, 'close', id=identity, requester=requester)
     return dict(history[-1], launchAttempts=history, launchNoticeClosed=closed, launchMode='queue')

@@ -32,7 +32,7 @@ _MODULES = {
         editions effect_archive effect_witness executor_sources exit_projection
         fixture_actors fixture_anchor fixture_files fixture_request fixture_visibility
         frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity world_state
-        inspect_dependencies inspect_extension inspect_series installation installed_plugins interactive
+        inspect_dependencies inspect_extension inspect_series installation launch_target installed_plugins interactive
         interactive_artifacts interactive_bindings inventory_events launch_attempts launch_lineage
         launch_receipts launch_recovery launch_refusal launch_vfs legacy_adapters managed_profile_archive
         manual_timeout mapped_image_win32 mapped_images menu_shutdown minidump mo2_downloads mo2_profile mo2_shutdown
@@ -42,7 +42,7 @@ _MODULES = {
         player_equipment plugin_forms plugin_order process_exit producer_timing profile_cache profile_inputs
         provider_plan qualification_devbench qualification_example qualification_inputs
         qualification_modules qualification_run qualification_saves qualification_steps qualification_timing
-        queue read_batch readiness_reads readiness_state reference_state
+        queue queue_manager queue_handoff read_batch readiness_reads readiness_state reference_state
         restart_budget rollback root_builder run_inputs run_outcomes run_review runner runner_monitor runtime_items
         save_custody save_mapping save_protection scenario_evidence scenarios
         semantic_companion session_guard setup skse_logs skse_log_win32 startup_ui startup_world steam_restore

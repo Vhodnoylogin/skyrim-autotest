@@ -8,7 +8,7 @@ import tempfile
 
 from . import component_selection, config, editions, installation, profile_inputs
 from .command_bus import external_path, initialize
-from .mo2_profile import _qt
+from .launch_target import layout
 from .session_guard import Blocked
 from .setup import PROVIDER_DESTINATION, prepared_configuration
 from .storage import json_bytes, read_json, sha
@@ -72,28 +72,16 @@ def _documents():
 
 
 def _layout(mo2, edition, port):
-    ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=('=',))
-    ini.read_string((mo2 / 'ModOrganizer.ini').read_text(encoding='utf-8-sig'))
-    general = ini['General']
-    paths = ini['Settings'] if ini.has_section('Settings') else {}
-    base = Path(_qt(paths.get('base_directory', str(mo2))).replace('%BASE_DIR%', str(mo2)))
-    if not base.is_absolute():
-        raise ValueError('Use an absolute MO2 base directory or supply an existing --config')
+    paths, selected = layout(mo2, port)
     value = config.template(edition)
     if edition == 'se':
         value['se_shutdown'] = 'main-menu-v1'
     else:
         value['vr_shutdown'] = 'console-qqq-grace-v1'
-    value.update(mo2=str(mo2), game=_qt(general['gamepath']), fixture_dir=None,
-                 bridge_token=str(mo2 / 'plugins/mo2aibridge/mo2aibridge-token.txt'))
+    value.update(paths, fixture_dir=None)
     game_folder = 'Skyrim VR' if edition == 'vr' else 'Skyrim Special Edition'
     value['skse_logs'] = str(_documents() / 'My Games' / game_folder / 'SKSE')
-    for key, option in [('mods', 'mod_directory'), ('profiles', 'profiles_directory'), ('overwrite', 'overwrite_directory')]:
-        raw = _qt(paths.get(option, '')).replace('%BASE_DIR%', str(base))
-        value[key] = str((base / (raw or key)).resolve())
-    value['bridge_port'] = port if port is not None else ini.getint(
-        'Plugins', r'MO2%20ApI%20Bridge\port', fallback=8930)
-    return value, _qt(general.get('selected_profile', ''))
+    return value, selected
 
 
 def discover(mo2, edition, profile, port, *, folder=None):

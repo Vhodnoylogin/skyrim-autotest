@@ -11,20 +11,11 @@ from types import SimpleNamespace
 
 from .storage import sha as digest
 from . import process_exit
+from .process_names import IMAGES
 
 MODE = 'exact-steamvr-children-v1'
 CURRENT_MODE = 'current-steamvr-children-v1'
 RETAINED_PARENT = 'same-handle-original-parent-exit'
-IMAGES = {
-    'vrstartup.exe': ('bin/win64/vrstartup.exe', 'producer'),
-    'vrserver.exe': ('bin/win64/vrserver.exe', 'producer'),
-    'vrcompositor.exe': ('bin/win64/vrcompositor.exe', 'producer'),
-    'vrmonitor.exe': ('bin/win64/vrmonitor.exe', 'producer'),
-    'vrdashboard.exe': ('bin/win64/vrdashboard.exe', 'helper'),
-    'vrprismhost.exe': ('bin/win64/vrprismhost.exe', 'helper'),
-    'vrwebhelper.exe': ('bin/vrwebhelper/win64/vrwebhelper.exe', 'helper'),
-    'steamvr_room_setup.exe': ('tools/steamvr_room_setup/win64/steamvr_room_setup.exe', 'startup-scene'),
-}
 
 
 class Refused(RuntimeError):

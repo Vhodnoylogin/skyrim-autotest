@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "storagePolicy": "The Windows x64 interpreter is external. Keep private configuration and runtime outside MO2.",
   "launchQueue": {
-    "archive": "Skyrim-Launch-Queue-0.5.5.zip",
-    "sha256": "c7037b17c6c250b30f959f21c60f7b9666d6f7117a13f4021815ffb2b8a4d899",
-    "compatibleVersions": ["0.5.1", "0.5.2", "0.5.3", "0.5.4", "0.5.5"],
+    "archive": "Skyrim-Launch-Queue-0.6.0.zip",
+    "sha256": "2fe1f02eb3215ad39cfe7ea964e41cc2b38d8eef0a5df0199c68765a2e0eb34c",
+    "compatibleVersions": ["0.5.1", "0.5.2", "0.5.3", "0.5.4", "0.5.5", "0.6.0"],
     "optional": true,
     "location": "%LOCALAPPDATA%/Skyrim Launch Queue",
     "override": "SKYRIM_LAUNCH_QUEUE",

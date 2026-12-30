@@ -27,6 +27,7 @@ class Reservations(unittest.TestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.db = Path(folder) / 'queue with spaces.sqlite3'
         self.enterContext(patch.object(board, 'exclusive_session', nullcontext))
+        self.enterContext(patch.object(board.queue_handoff, 'running', return_value=None))
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
         self.errors = self.enterContext(redirect_stderr(io.StringIO()))
 
@@ -46,18 +47,37 @@ class Reservations(unittest.TestCase):
 
     def test_one_viewer_per_board_and_read_only_status(self):
         args = ['--db', str(self.db)]
-        def second(_):
+        # A live Bridge wakes the viewer via a Win32 event instead of time.sleep.
+        # Control both sides of that boundary, including nested "list" requests.
+        downloads = [{'pid': 41, 'state': 'busy', 'active': 1, 'seq': 3}]
+        self.enterContext(patch.object(board.mo2_downloads, 'current', return_value=downloads))
+
+        def second(observed, timeout):
+            self.assertEqual(observed, downloads)
+            self.assertEqual(timeout, 1)
             self.assertEqual(board.main([*args, 'list', '--json']), 0)
             report = json.loads(self.output.getvalue().splitlines()[-1])
             self.assertEqual(report['database'], str(self.db.resolve()))
             self.assertTrue(report['viewerOpen'])
+            self.assertEqual(report['mo2Downloads'], downloads)
             self.assertEqual(board.main([*args, 'watch']), 0)
             self.assertIn('already open', self.output.getvalue())
             raise KeyboardInterrupt
-        with patch.object(board.time, 'sleep', side_effect=second):
+        with patch.object(board.mo2_downloads, 'wait', side_effect=second):
             self.assertEqual(board.main([*args, 'watch']), 0)
         self.assertEqual(board.main([*args, 'list', '--json']), 0)
         self.assertFalse(json.loads(self.output.getvalue().splitlines()[-1])['viewerOpen'])
+        self.assertFalse(self.db.exists())
+
+    def test_viewer_reports_a_new_idle_generation_without_consulting_real_mo2(self):
+        busy = [{'pid': 41, 'state': 'busy', 'active': 2, 'seq': 10}]
+        idle = [{'pid': 41, 'state': 'idle', 'active': 0, 'seq': 11}]
+        with (patch.object(board.mo2_downloads, 'current', side_effect=[busy, idle]),
+              patch.object(board.mo2_downloads, 'wait', side_effect=[None, KeyboardInterrupt]) as wait):
+            self.assertEqual(board.main(['--db', str(self.db), 'watch']), 0)
+        self.assertEqual([c.args for c in wait.call_args_list], [(busy, 1), (idle, 1)])
+        text = self.output.getvalue()
+        self.assertLess(text.index('downloads busy active=2'), text.index('downloads idle'))
         self.assertFalse(self.db.exists())
 
     def test_live_owner_then_recovery_preserves_fifo_across_editions(self):
