@@ -8,6 +8,12 @@ cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${CMAKE_BINARY_DIR}" NORMALIZE BUILD_INSI
 if(BUILD_INSIDE_REPO)
   message(FATAL_ERROR "Keep dependencies and build outputs outside this repository")
 endif()
+# Compile the fetched libraries under the same reproducibility settings as
+# the plugin. Keep relative file names in source_location diagnostics.
+if(MSVC)
+  add_compile_options(/Brepro "/d1trimfile:${CMAKE_BINARY_DIR}/" "/d1trimfile:${CMAKE_CURRENT_SOURCE_DIR}/")
+  set(CMAKE_STATIC_LINKER_FLAGS "${CMAKE_STATIC_LINKER_FLAGS} /Brepro")
+endif()
 function(autotest_native_plugin)
   foreach(file DevBenchAPI.h DevBenchAPI.cpp COPYING COPYING.LESSER)
     if(NOT EXISTS "${DEVBENCH_API_DIR}/${file}")
@@ -15,7 +21,7 @@ function(autotest_native_plugin)
     endif()
   endforeach()
   target_compile_definitions(SkyrimWorldObserver PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN DEVBENCHAPI_GAME_SKYRIM=1)
-  target_compile_options(SkyrimWorldObserver PRIVATE /W4 /Brepro /EHsc /utf-8 /wd4200 /wd4201)
+  target_compile_options(SkyrimWorldObserver PRIVATE /W4 /EHsc /utf-8 /wd4200 /wd4201)
   target_link_options(SkyrimWorldObserver PRIVATE /Brepro /INCREMENTAL:NO /OPT:REF,ICF)
   set_target_properties(SkyrimWorldObserver PROPERTIES PREFIX "" SUFFIX ".dll")
 endfunction()
@@ -34,6 +40,7 @@ if(OBSERVER_BUILD_SE104)
   endif()
   add_library(observer_modern_sdk STATIC IMPORTED)
   set_target_properties(observer_modern_sdk PROPERTIES IMPORTED_LOCATION "${OBSERVER_SE_SDK_LIBRARY}")
+  target_compile_options(observer_modern_sdk INTERFACE "/d1trimfile:${OBSERVER_SE_SDK_ROOT}/")
   target_include_directories(observer_modern_sdk INTERFACE "${OBSERVER_SE_SDK_ROOT}/include"
     "${OBSERVER_SE_SDK_ROOT}/extern/openvr/headers" ${OBSERVER_SE_INCLUDE_DIRS})
   target_compile_definitions(observer_modern_sdk INTERFACE ENABLE_SKYRIM_SE=1 ENABLE_SKYRIM_AE=1 ENABLE_SKYRIM_VR=1
@@ -108,6 +115,7 @@ endif()
 if(OBSERVER_DEPENDENCY_CACHE)
   add_library(CommonLibSSE STATIC IMPORTED)
   set_target_properties(CommonLibSSE PROPERTIES IMPORTED_LOCATION "${OBSERVER_DEPENDENCY_CACHE}/commonlibsse-build/Release/CommonLibSSE.lib")
+  target_compile_options(CommonLibSSE INTERFACE "/d1trimfile:${OBSERVER_DEPENDENCY_CACHE}/")
   target_include_directories(CommonLibSSE INTERFACE
     "${OBSERVER_DEPENDENCY_CACHE}/commonlibsse-src/include"
     "${OBSERVER_DEPENDENCY_CACHE}/fmt-src/include"
