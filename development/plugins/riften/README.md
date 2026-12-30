@@ -44,7 +44,8 @@ Run the script using the normal Autotest API and Launch Queue.
 
 Run python report.py RUN_DIRECTORY after restoration. Compare clean passes
 only within the same runtime, mod order, graphics settings and camera FOV.
-The engine times come from the probe clock, excluding the clamped endpoint.
+SE uses the probe clock. VR uses the monotonic timestamp at the first input
+dispatch for each distinct BSGraphics frame. Both exclude the clamped endpoint.
 Present covers a slightly larger window between the two draws calls. If any
 hook was replaced, the report omits Present. Reject interrupted passes even
 when the scenario itself passed. Fixed waits do not guarantee a stable
@@ -76,5 +77,26 @@ The probe returned 897 rows with 134 missing frame IDs on
 20261231-010847-357c8d and 901 rows with 133 missing on
 20261231-011210-72f63a. Each gap was one frame, the dropped counter was
 zero and OMSetRenderTargets was replaced. The report rejects both sessions.
-The underlying cause of the missing callbacks is unresolved. Do not
-interpolate, count samples as headset FPS or publish a VR baseline.
+
+## VR frame clock
+
+In [DevBench 1.44 GameClock.cpp](https://github.com/alandtse/devbench/blob/6d8be08e49bfa2c515b90d069594499952a6fa68/src/platform/skyrim/GameClock.cpp),
+Pump posts SKSE work after a 4 ms sleep. Tick coalesces same-frame calls
+and reports one observation even when the frame counter advanced by two.
+This is a polling clock. It cannot supply the timestamp of a missed frame.
+The exact scheduler delay behind an individual gap was not measured.
+
+In VR the input event sink advances the camera on the first dispatch of
+each engine frame. It records the raw frame ID and elapsed nanoseconds in
+a bounded array. The read-only timeline tool exposes it only after the
+last pose. The simultaneous probe is diagnostic. The report requires
+adjacent native IDs, strictly increasing timestamps, matching sample count,
+full route duration and final pose. It never fills gaps. This measures
+engine intervals, not headset FPS or compositor reprojection.
+
+Rebuilt DLL SHA-256
+`4d615529a4c28df5e734ba1538de82ade3114afc5cc00eaa6e71c25cd84e94a5`.
+
+| VR run | Frame range | Samples | Native gaps | Probe gaps within route | Median ms | p95 ms | p99 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261231-015535-13eca3 | 2022–3043 | 1022 | 0 | 173 | 29.408 | 30.365 | 30.949 |

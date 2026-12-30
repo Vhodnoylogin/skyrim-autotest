@@ -42,6 +42,8 @@ def scenario(survival=None,edition="se"):
     add("Route status", "test-extension", {"result.available":True,"result.routeState":"done"},extension="autotest.riften",
         version="0.1.0", operation="sample",request={})
     add("Timeline", "probe",action="read",format="csv",recordingId=1)
+    if edition=="vr":
+        add("Frame clock", "autotest_riften_timeline", {"complete":True})
     plan = dict(schemaVersion=1,requireSaveCustody=True,cell="QASmoke",steps=steps)
     if edition=="vr":
         plan.update(startMode="new-game",cell="RealmLorkhan")

@@ -53,6 +53,18 @@ def coverage(timeline):
                 dropped=timeline['dropped']), rows
 
 
+def frame_times(measurement,count):
+    rows=measurement['framesNs']
+    require(measurement['complete'] is True and len(rows)==count and 3<=count<=36000,
+            'Incomplete native recording')
+    require(all(type(f) is int and f>0 and type(ns) is int and ns>=0 for f,ns in rows)
+            and all(b==a+1 and y>x for (a,x),(b,y) in zip(rows,rows[1:])),
+            'Missing or reordered input frame')
+    require(rows[0][1]==0 and rows[-2][1]<30_000_000_000<=rows[-1][1],
+            'Incomplete native duration')
+    return [ns/1e6 for _,ns in rows[:-1]]+[30000]
+
+
 def report(folder):
     steps=read_run(folder)
     scene=steps['Environment']
@@ -70,24 +82,37 @@ def report(folder):
     require(status['routeState']=='done' and steps['Begin route']['armed'] is True,'Incomplete pass')
     timeline=steps['Timeline']
     details,rows=coverage(timeline)
-    require(not any(details[key] for key in ('missedFrames','missingFrameIds','dropped')),
-            'Unusable probe recording '+json.dumps(details))
-    for sample in [steps['Sample'],steps['Stop'],timeline]:
-        require(sample['recordingId']==1 and sample['names']==['autotest.riften.elapsedMs']
-                and sample['missedFrames']==sample['dropped']==0,'Incomplete or foreign recording')
-    require(len(rows)==steps['Stop']['rows'],'Changed probe length')
-    taken=[(int(frame),float(t)) for frame,_,t in rows if t]
-    require(len(taken)==status['samples'] and all(y[0]==x[0]+1 for x,y in zip(taken,taken[1:])),
-            'Interrupted clock')
+    state=json.loads((Path(folder)/'state.json').read_bytes())
+    if state['gameEdition']=='vr':
+        measurement=steps['Frame clock']
+        times=frame_times(measurement,status['samples'])
+        frames=measurement['framesNs']
+        probe_ids={int(row[0]) for row in rows}
+        require(frames[0][0]>=min(probe_ids) and frames[-1][0]<=max(probe_ids),
+                'Diagnostic window does not cover route')
+        details['missingDuringRoute']=sum(f not in probe_ids for f,_ in frames)
+        details=dict(source='BSGraphics.State.frameCount/input',rows=len(times),
+                     firstFrame=frames[0][0],lastFrame=frames[-1][0],
+                     missingFrameIds=0,diagnosticProbe=details)
+    else:
+        require(not any(details[key] for key in ('missedFrames','missingFrameIds','dropped')),
+                'Unusable probe recording '+json.dumps(details))
+        for sample in [steps['Sample'],steps['Stop'],timeline]:
+            require(sample['recordingId']==1 and sample['names']==['autotest.riften.elapsedMs']
+                    and sample['missedFrames']==sample['dropped']==0,'Incomplete or foreign recording')
+        require(len(rows)==steps['Stop']['rows'],'Changed probe length')
+        taken=[(int(frame),float(t)) for frame,_,t in rows if t]
+        require(len(taken)==status['samples'] and all(y[0]==x[0]+1 for x,y in zip(taken,taken[1:])),
+                'Interrupted clock')
+        times=[t for _,t in taken]
     draws=steps['Draws']
     require(draws['frames']>0 and draws['fps']>0,'Rendering window unavailable')
-    state=json.loads((Path(folder)/'state.json').read_bytes())
     settings = {p.name:hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in (Path(folder)/'test-profile').glob('*.ini') if p.is_file()}
     require(settings and state['id']==Path(folder).name, 'Missing run identity or settings')
     return dict(settingsSha256=settings,profileSha256=state['preflight']['profileHashes'],
                 run=Path(folder).name,edition=state['gameEdition'],scenarioSha256=state['scenarioHash'],
-                coverage=details,engine=intervals([t for _,t in taken]),
+                coverage=details,engine=intervals(times),
                 hooksReplaced=draws['hooksReplaced'],
                 present=None if draws['hooksReplaced'] else {key:draws[key] for key in ('frames','seconds','fps','frameMs')},
                 loadOrder=steps['Load order'],environment=scene,camera=steps['Check camera'])

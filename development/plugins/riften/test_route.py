@@ -27,3 +27,11 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(stats['missingFrameIds'],1)
         with self.assertRaises(ValueError):
             coverage(dict(data,rows=4))
+
+    def test_native_frames(self):
+        from report import frame_times
+        good=[[10,0],[11,15500000],[12,30000000001]]
+        self.assertEqual(frame_times(dict(complete=True,framesNs=good),3),[0,15.5,30000])
+        for mid in ([10,1],[12,2],[11,0],[11,30000000000],[11,1.0]):
+            with self.assertRaises(ValueError):
+                frame_times(dict(complete=True,framesNs=[good[0],mid,good[2]]),3)

@@ -28,7 +28,10 @@ void Arm(void*,const char*,void* sink,DevBenchAPI::WriteFn write)
         R"({"armed":true})" : R"({"armed":false})");
 }
 
-bool Tick(void*,float* value,std::int32_t*)
+struct Sample { std::uint32_t frame; std::uint64_t elapsed; };
+Sample history[36000]{};
+
+bool Advance(float* value, std::uint32_t frame)
 {
     const auto state=phase.load();
     if (state!=armed && state!=moving) return false;
@@ -63,9 +66,55 @@ bool Tick(void*,float* value,std::int32_t*)
     cam.rotation.x=0;
     cam.rotation.y=rad*std::lerp(a.yaw,b.yaw,u);
     *value=t*1000.f;
+    if (samples>=std::size(history)) {
+        phase=interrupted;
+        return false;
+    }
+    history[samples.load()]={frame,now-start};
     ++samples;
     if (t>=30) phase=done;
     return true;
+}
+
+// VR can drain the SKSE task queue before a timer-driven probe is posted.
+// Sample on input dispatch instead, including frames without button changes.
+struct InputClock final : RE::BSTEventSink<RE::InputEvent*> {
+    RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const*,
+        RE::BSTEventSource<RE::InputEvent*>*) override
+    {
+        const auto state=phase.load();
+        if (state==armed || state==moving) {
+            auto graphics=RE::BSGraphics::State::GetSingleton();
+            if (!graphics) phase=interrupted;
+            else {
+                const auto frame=graphics->GetFrameCount();
+                const auto n=samples.load();
+                float value{};
+                if (!n || history[n-1].frame!=frame) Advance(&value,frame);
+            }
+        }
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+InputClock inputClock;
+
+bool Tick(void*,float* value,std::int32_t*)
+{
+    if (!REL::Module::IsVR()) return Advance(value,0);
+    const auto n=samples.load();
+    if (!n) return false;
+    *value=static_cast<float>(history[n-1].elapsed)*1e-6f;
+    return true;
+}
+
+void Timeline(void*,const char*,void* sink,DevBenchAPI::WriteFn write)
+{
+    if (phase.load()!=done) return write(sink,R"({"complete":false})");
+    autotest::plugin::Json rows=autotest::plugin::Json::array();
+    for (unsigned i=0;i<samples.load();++i)
+        rows.push_back({history[i].frame,history[i].elapsed});
+    const auto text=autotest::plugin::Json{{"complete",true},{"framesNs",rows}}.dump();
+    write(sink,text.c_str());
 }
 
 struct Riften {
@@ -80,6 +129,13 @@ struct Riften {
     {
         if (msg.type!=SKSE::MessagingInterface::kDataLoaded) return;
         auto host=SkyrimAutotest::CompatibleHost();
+        if (host && REL::Module::IsVR()) {
+            auto input=RE::BSInputDeviceManager::GetSingleton();
+            if (!input || !host->RegisterTool("autotest_riften_timeline",
+                R"({"description":"Read completed input frame clock","inputSchema":{"type":"object","properties":{}},"readOnly":true})",
+                Timeline,nullptr)) return;
+            input->AddEventSink(&inputClock);
+        }
         if (host && host->RegisterProbe("autotest.riften.elapsedMs","Route time in ms",Tick,nullptr))
             host->RegisterTool("autotest_riften_run",
                 R"({"description":"Arm a single Riften free camera pass","inputSchema":{"type":"object","properties":{}},"readOnly":false})",
