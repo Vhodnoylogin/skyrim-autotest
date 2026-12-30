@@ -30,7 +30,7 @@ class AgentTests(unittest.TestCase):
             folder.mkdir()
             path = folder/'config.json'
             path.write_bytes(b'{}')
-            return dict(configuration=str(path), profile='Test agent', edition='se', mode=self.host.mode)
+            return dict(configuration=str(path), profile='Test agent', edition=self.host.edition, mode=self.host.mode)
         self.assertIn('config-check', args)
         self.pins['scenarioBytesSha256'] = run_inputs.scenario_bytes_sha256(Path(args[-1]).read_bytes())
         return dict(runInputPins=self.pins, configurationValid=True, scenarioValid=True, runtime=str(self.base))
@@ -102,6 +102,22 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(result, host.start(key))
             create.assert_called_once()
             return result
+
+    def test_vr_mcp_uses_only_unconnected_boot_recovery_and_honors_single_boot(self):
+        for single in (False, True):
+            with self.subTest(single=single), patch.object(api.subprocess, 'Popen') as start, \
+                    patch.object(api.threading, 'Thread'):
+                self.host = api.Agent(**dict(self.args, edition='vr', single_boot=single))
+                report = self.host.check(self.scenario)
+                self.assertEqual(report['recoverUnconnectedVRBoot'], not single)
+                self.host.start(report['checkId'])
+                self.host.start(report['checkId'])
+                start.assert_called_once()
+                args = start.call_args.args[0]
+                self.assertEqual('--recover-vr-boot' in args, not single)
+                self.assertEqual('--launch-attempts' in args, single)
+                if single:
+                    self.assertEqual(args[args.index('--launch-attempts')+1], '1')
 
     def test_api_never_dispatches_during_discovery_or_check(self):
         with patch.object(api.subprocess, 'Popen') as start:
@@ -259,6 +275,32 @@ class AgentTests(unittest.TestCase):
                 self.host._lock, 'wait', side_effect=lambda _: setattr(self.host, 'job', 'new')):
             with self.assertRaisesRegex(ValueError, 'current checkId'):
                 self.host.status(key, waitMs=5000)
+
+    def test_agent_does_not_bind_actions_to_an_unconnected_vr_attempt(self):
+        self.host = api.Agent(**dict(self.args, mode='agent', edition='vr'))
+        key = self.prepare()
+        self.host.process = Mock()
+        self.host.process.poll.return_value = None
+        self.host.identity = {'pid': 12, 'birth': 22}
+        self.host.before = set()
+        def run(name, done, **extra):
+            path = self.host.run_root / name
+            path.mkdir(parents=True, exist_ok=True)
+            state = dict(id=name, done=done, runner=self.host.identity, configuration={'runtime': str(self.base)},
+                         dispatchInputs=run_inputs.recorded(self.pins, self.pins), **extra)
+            (path/'state.json').write_text(json.dumps(state))
+            return path
+        first = '20261229-115733-02cafe'
+        second = '20261229-120617-02cafe'
+        run(first, False, phase='wait-devbench')
+        self.assertEqual(self.host.status(key)['runId'], first)
+        self.assertIsNone(self.host.directory)
+        run(first, True)
+        live = run(second, False, phase='interactive-session', port=123, interactiveSession={'ready': True})
+        self.assertEqual(self.host._hold(key), live)
+        run(second, True)
+        run('20261229-120817-02cafe', False, phase='interactive-session', interactiveSession={'ready': True})
+        self.assertFalse(self.host.status(key)['interactive'])
 
     def test_bad_pins_or_profile_never_launch(self):
         with self.assertRaises(ValueError):

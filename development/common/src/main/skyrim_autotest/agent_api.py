@@ -65,7 +65,7 @@ class Agent:
     """One local client. Use a distinct work directory per project."""
 
     def __init__(self, *, work, profile, mo2=None, runtime=None, configuration=None, scenario=None,
-                 edition=None, mode='script', requester='Autotest API', queue_timeout=1800):
+                 edition=None, mode='script', requester='Autotest API', queue_timeout=1800, single_boot=False):
         if (not isinstance(profile, str) or not profile.strip() or profile in ('.', '..')
                 or any(c in profile for c in '/\\:\r\n\0')):
             raise ValueError('Choose one profile by name')
@@ -86,6 +86,7 @@ class Agent:
         if not edition and self.configuration:
             edition = read_json(self.configuration)['game_edition']
         self.edition = edition or component_selection.default_edition()
+        self.recover_boot = self.edition == 'vr' and not single_boot
         if self.edition not in component_selection.EDITIONS:
             raise ValueError('Select a supported edition')
         component_selection.require(self.edition)
@@ -156,21 +157,23 @@ class Agent:
             self.pins = pins
             self.directory = self.identity = None
             self.job = key
-            return dict(report, checkId=key, profile=self.profile, configuration=str(config))
+            return dict(report, checkId=key, profile=self.profile, configuration=str(config),
+                        recoverUnconnectedVRBoot=self.recover_boot)
 
     def _check_id(self, checkId):
         if not self.job or self.job != checkId:
             raise ValueError('Use the current checkId from a successful check')
 
     def start(self, checkId):
-        """Exactly one dispatch per check, even on duplicate calls. No shell or retry."""
+        """Dispatch once per check. Only an unconnected virtual boot can be recovered."""
         with self._lock:
             self._check_id(checkId)
             if self.process is None:
                 command = [*_entry(), '--config', str(self.folder / 'config.json'), 'run', '--json',
                            '--profile=' + self.profile, '--scenario', str(self.folder / 'scenario.json'),
                            '--expected-inputs-json', json.dumps(self.pins, separators=(',', ':')),
-                           '--launch-attempts', '1', '--requester=' + self.requester,
+                           *(['--recover-vr-boot'] if self.recover_boot else ['--launch-attempts', '1']),
+                           '--requester=' + self.requester,
                            '--queue-timeout', str(self.timeout)]
                 self.before = (set(map(os.path.normcase, os.listdir(self.run_root)))
                                if self.run_root.is_dir() else set())
@@ -255,7 +258,10 @@ class Agent:
                     and state.get('id') == entry.name and state.get('runner') == self.identity
                     and state.get('dispatchInputs') == run_inputs.recorded(self.pins, self.pins)
                     and state.get('done') is False and state.get('configuration', {}).get('runtime') == str(self.run_root.parent)):
-                self.directory = entry
+                # An unconnected boot can end before an agent session exists.
+                # Do not bind future actions to a retired run directory.
+                if not self.recover_boot or 'port' in state or state.get('interactiveSession'):
+                    self.directory = entry
                 return state
         return None
 
@@ -353,6 +359,7 @@ def parser():
     cli.add_argument('--mode', choices=('script', 'agent'), default='script')
     cli.add_argument('--requester', default='Autotest API')
     cli.add_argument('--queue-timeout', type=int, default=1800)
+    cli.add_argument('--single-boot', action='store_true', help='Keep the first VR boot as the only attempt')
     return cli
 
 

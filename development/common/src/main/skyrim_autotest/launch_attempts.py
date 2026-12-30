@@ -50,7 +50,7 @@ def _cleared_vr_boot(state, stages):
                 and state.get('gameTermination') and vr_exit(state) == state['gameTermination'])
 
 
-def retryable(state):
+def retryable(state, *, vr_boot_only=False):
     if (state.get('done') is not True or state.get('restored') is not True
             or state.get('restoreErrors') or state.get('result') not in ('blocked', 'failed')
             or state.get('checks') or state.get('scenarioResult') or state.get('activeScenarioStep')
@@ -59,9 +59,15 @@ def retryable(state):
     stages = state.get('executionStages')
     if not isinstance(stages, list) or len(stages) < 2 or not all(isinstance(row, dict) for row in stages):
         return False
-    if (state.get('configuration', {}).get('game_edition') == 'vr' and state.get('game')
-            and (state.get('forcedGameStop') or (state.get('gameTermination') or {}).get('kind') != 'normal_close')
-            and not _cleared_vr_boot(state, stages)):
+    vr = state.get('configuration', {}).get('game_edition') == 'vr'
+    if vr_boot_only:
+        # A single MCP dispatch may recover a virtual boot only. It never
+        # repeats readiness, a connected API, or the caller's scenario.
+        if not vr or not _cleared_vr_boot(state, stages):
+            return False
+    elif (vr and state.get('game')
+          and (state.get('forcedGameStop') or (state.get('gameTermination') or {}).get('kind') != 'normal_close')
+          and not _cleared_vr_boot(state, stages)):
         return False
     return (all(row.get('name') in ('initialization', 'setup', 'launch')
                     and row.get('status') == 'completed' for row in stages[:-2])
@@ -105,9 +111,11 @@ def validate_limit(limit):
         raise ValueError('Launch attempts must be an integer from 1 through 5')
 
 
-def repeat(scenario, once, attempts, *, before_retry=None):
+def repeat(scenario, once, attempts, *, before_retry=None, vr_boot_only=False):
     """The same retry boundary applies with or without the optional queue."""
     validate_limit(attempts)
+    if vr_boot_only and attempts > 2:
+        raise ValueError('Virtual boot recovery permits at most one fresh process')
     original = Path(scenario).read_bytes()
     history = []
     for index in range(attempts):
@@ -119,12 +127,12 @@ def repeat(scenario, once, attempts, *, before_retry=None):
                 raise ValueError('Scenario changed between launch attempts')
         terminal, state = once()
         history.append(terminal)
-        if not retryable(state):
+        if not retryable(state, vr_boot_only=vr_boot_only):
             break
     return history
 
 
-def run_on_board(notice, edition, scenario, once, attempts=3):
+def run_on_board(notice, edition, scenario, once, attempts=3, *, vr_boot_only=False):
     """Caller supplies one complete, independently archived attempt per invocation."""
     from . import native
     from .queue_client import require
@@ -132,6 +140,9 @@ def run_on_board(notice, edition, scenario, once, attempts=3):
     validate_limit(attempts)
     db, identity, requester = notice
     head = dashboard.require_turn(*notice, edition)
+    if vr_boot_only and head and head.get('target', {}).get('reuseMO2'):
+        # An accepted handoff belongs to one managed session.
+        attempts = 1
     last = None
     def attempt():
         nonlocal last
@@ -141,7 +152,8 @@ def run_on_board(notice, edition, scenario, once, attempts=3):
     # SessionMutex is recursive for the owning Windows thread. Recheck after acquiring it.
     with native.SessionMutex(), dashboard.claim(notice, edition):
         try:
-            history = repeat(scenario, attempt, attempts, before_retry=lambda: dashboard.require_turn(*notice, edition))
+            history = repeat(scenario, attempt, attempts, before_retry=lambda: dashboard.require_turn(*notice, edition),
+                             vr_boot_only=vr_boot_only)
         except BaseException as error:
             if not getattr(error, 'run_directory', None):
                 dashboard.operate(db, 'close', id=identity, requester=requester)
