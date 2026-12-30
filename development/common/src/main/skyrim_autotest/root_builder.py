@@ -21,7 +21,20 @@ SUPPORTED_PLUGIN_SHA256 = 'b1c2ae18837b625016a125d7e8897d6f7b73016bef6d64ddd398c
 MAX_FILE_BYTES = 256 * 1024 * 1024
 _EXCLUDED = {'data', 'data files', 'saves', 'morrowind.ini'}
 _BUNDLE = {'sksevr_loader.exe', 'sksevr_1_4_15.dll', 'sksevr_steam_loader.dll'}
-_DISABLED = {'OpenComposite Unleashed for Skyrim VR', 'OpenComposite Unleashed for Skyrim VR - No Grip Ready Weapon'}
+_DISABLED = frozenset(prefix + ' Unleashed for Skyrim VR' + suffix
+                      for prefix in ('OpenComposite', 'Open Composite')
+                      for suffix in ('', ' - No Grip Ready Weapon'))
+_OCU_NAMES = frozenset(name.casefold() for name in _DISABLED)
+
+
+def is_opencomposite(name):
+    return name.casefold() in _OCU_NAMES
+
+
+def steamvr_modlist(text):
+    """Apply one projection to the Root Builder plan and the owned SteamVR copy."""
+    return '\n'.join('-' + line[1:] if line.startswith('+') and is_opencomposite(line[1:]) else line
+                     for line in text.splitlines()) + '\n'
 
 
 class RootBuilderUncertainty(RootBuilderError):
@@ -309,9 +322,8 @@ def preflight(value, profile_dir):
     enabled = [line[1:] for line in source_text.splitlines() if line.startswith('+')]
     if len(enabled) != len(set(enabled)) or policy['loaderMod'] not in enabled:
         _fail('The named SKSEVR source mod must be enabled exactly once')
-    effective_text = '\n'.join('-' + line[1:] if line.startswith('+') and line[1:] in _DISABLED else line
-                               for line in source_text.splitlines()) + '\n'
-    active = [name for name in enabled if name not in _DISABLED]
+    effective_text = steamvr_modlist(source_text)
+    active = [name for name in enabled if not is_opencomposite(name)]
     trees, roots = [], {}
     for mod in sorted(paths['mods'].iterdir()):
         _safe(mod)
@@ -340,6 +352,8 @@ def preflight(value, profile_dir):
                 _fail('Invalid staged overwrite Root input')
             winners[relative.casefold()] = {'source': str(paths['overwrite'] / 'Root' / relative),
                                            'relative': relative, **_hash(item['source'])}
+    if 'vr_hardware' not in value and 'openvr_api.dll' in winners:
+        _fail('A Root Builder winner would replace stock openvr_api.dll during virtual VR launch')
     root = roots.get(policy['loaderMod'])
     if root is None:
         _fail('Enabled SKSEVR source Root directory is absent')
@@ -368,7 +382,7 @@ def preflight(value, profile_dir):
             'paths': {key: str(path) for key, path in paths.items()}, 'plugin': str(plugin),
             'profile': str(profile), 'sourceProfileSha256': _order_hashes(source_order),
             'effectiveModlistSha256': hashlib.sha256(effective_text.encode()).hexdigest(),
-            'disabledMods': sorted(set(enabled).intersection(_DISABLED)), 'winners': winners, 'trees': trees,
+            'disabledMods': sorted(set(enabled).difference(active)), 'winners': winners, 'trees': trees,
             'cachePaths': [_relative(record['Relative']) for record in cache.values()],
             'gameDirectories': _directories(paths['game']),
             'versionManifest': str(expected_data.parent.parent / 'VersionManifest.json'),

@@ -33,7 +33,6 @@ DRIVER_URL = 'https://raw.githubusercontent.com/DubiousDuo/VR-Emulator-Driver---
 DRIVER_ZIP_HASH = '4a4015b710e0b764f4d61ad642e3e3dbba59e5100749e43e7853e1f4e6fe41bd'
 DRIVER_DLL_HASH = '798a148e3579bb790070d1800b0c753d814acdf46c010984f6c81969fd71b939'
 DRIVER_ARCHIVE_LIMIT = 64 * 1024 * 1024
-OCU = {'OpenComposite Unleashed for Skyrim VR', 'OpenComposite Unleashed for Skyrim VR - No Grip Ready Weapon'}
 ROOT = P.runtime
 RUNS = ROOT / 'runs'
 
@@ -987,10 +986,10 @@ class Session:
         if P.value.get('allow_owned_save_load') is True:
             from .owned_saves import prepare_required_mapping_probe
             prepare_required_mapping_probe(self,test_profile/'saves')
-        modlist = test_profile / 'modlist.txt'
-        text = modlist.read_text(encoding='utf-8-sig')
-        text = '\n'.join('-' + line[1:] if line.startswith('+') and line[1:] in OCU else line for line in text.splitlines()) + '\n'
-        modlist.write_text(text, encoding='utf-8')
+        if vr:
+            from .root_builder import steamvr_modlist
+            modlist = test_profile / 'modlist.txt'
+            modlist.write_text(steamvr_modlist(modlist.read_text(encoding='utf-8-sig')), encoding='utf-8')
         if P.value.get('copied_profile_mods') is not None:
             from .copied_profile import apply as apply_copied_profile
             apply_copied_profile(self, P.snapshot(), source_order=source_order)

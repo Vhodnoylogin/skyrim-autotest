@@ -351,7 +351,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.assertTrue(alias.samefile(self.fixture.game / 'SkyrimVR.exe'))
 
     def launch_transport(self, session, *, changed_session=None, changed_ping=None, changed_receipt=None,
-                         boot_change=None, admission=None):
+                         boot_change=None, admission=None, ocu_mounted=False):
         profile = self.fixture.prepare_profile(session)
         runtime_file = self.root / 'devbench-runtime.json'
         mo2 = {'pid': 11, 'birth': 100, 'path': str(config.P.mo2_exe)}
@@ -360,7 +360,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
                 'modsPath': str(config.P.mods)}
         identity = {'serverBootId': 'boot-1', 'instanceId': 'instance-1', 'mo2Pid': 11,
                     'profilesPath': str(config.P.profiles), 'bridgeVersion': '2.3.7', 'protocolVersion': 1,
-                    'capabilities': {'launchOperationEvidence': True,
+                    'capabilities': {'launchOperationEvidence': True, 'vfsBatchVerification': True,
                                      'expectedTargets': ['expectedServerBootId', 'expectedInstance', 'expectedProfile']}}
         receipt = {'serverBootId': 'boot-1', 'started': True, 'applied': True, 'processHandleOwned': True,
                    'pid': 12, 'key': 'boot-1:p1', 'process': {'pid': 12, 'creationTime': 101,
@@ -391,6 +391,18 @@ class RootBuilderRunnerTests(unittest.TestCase):
             calls.append((port, route, copy.deepcopy(body)))
             if route == 'ping': return copy.deepcopy(ping)
             if route == 'session': return copy.deepcopy(identity)
+            if route == 'vfs/verify':
+                from test_bridge_vfs import observation, missing_row
+                self.assertEqual(body['paths'], ['SKSE/Plugins/OpenCompositeInput.dll','Root/openvr_api.dll'])
+                reply = observation()
+                reply.update(profile=ping['profile'], files=[missing_row(path) for path in body['paths']])
+                for side in reply['snapshot']['observations'].values():
+                    side.update(serverBootId=identity['serverBootId'], instanceId=identity['instanceId'],
+                                profile=ping['profile'], profilePath=str(profile))
+                if ocu_mounted:
+                    reply['files'][0].update(status='verified', winner='Renamed', origins=['Renamed'],
+                                             real=str(config.P.mods / 'Renamed' / body['paths'][0]), sha256='b'*64)
+                return reply
             if route == 'run':
                 runtime_file.write_text(json.dumps({'port': 17777}))
                 fresh = runner.time.time()
@@ -409,7 +421,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
             state = session.state
             state['launchIntents']['game'] = {'at': at, 'directory': str(game_directory)}
             state['vrSkseDispatch'] = {'at': at, 'outcome': 'unknown', 'correlation': correlation,
-                                       'prelaunchTargetRequired': True}
+                                       'prelaunchTargetRequired': True, 'prelaunchVfsRequired': True}
             response, outcome = send(20)
             state['vrSkseDispatch']['outcome'] = outcome
             return response
@@ -488,6 +500,17 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.assertEqual(failure['counts']['healthRequests'], 0)
         self.assertNotIn('devbenchStartup', persisted)
 
+    def test_renamed_opencomposite_in_the_effective_vfs_prevents_virtual_game_dispatch(self):
+        session = self.session()
+        rb.prepare(session, session.state['preflight']['rootBuilder'])
+        calls, patches = self.launch_transport(session, ocu_mounted=True)
+        for patch in patches:
+            self.enterContext(patch)
+        with self.assertRaisesRegex(runner.Blocked, 'OpenCompositeInput'):
+            session.launch()
+        self.assertNotIn('run', [route for _, route, _ in calls])
+        self.assertEqual(session.state['vrSkseDispatch']['outcome'], 'not-sent')
+
     def test_launch_uses_session_identity_and_expected_guards_with_handle_backed_exited_loader(self):
         session = self.session()
         rb.prepare(session, session.state['preflight']['rootBuilder'])
@@ -507,7 +530,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
             self.addCleanup(patch.stop)
         session.launch()
         self.assertEqual([route for _, route, _ in calls],
-                         ['ping', 'session', 'session', 'ping', 'session', 'run', 'api/health', 'api/health'])
+                         ['ping', 'session', 'session', 'ping', 'session', 'vfs/verify', 'run', 'api/health', 'api/health'])
         launch = next(body for _, route, body in calls if route == 'run')
         self.assertEqual({key: launch[key] for key in ('expectedServerBootId', 'expectedInstance', 'expectedProfile')},
                          {'expectedServerBootId': 'boot-1', 'expectedInstance': 'instance-1',
