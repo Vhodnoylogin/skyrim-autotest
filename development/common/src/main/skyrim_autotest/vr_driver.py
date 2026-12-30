@@ -25,7 +25,7 @@ RESOURCES = {
 # These pins are part of the executor source proof. Never trust an adjacent
 # manifest or a cache override to select the binary in an installed core.
 BUILD = {
-    'dllSha256': '20b5c3b3d260d631e5ac4b88f952a18ff4498951b7da917dcaea45ad5c9b2939',
+    'dllSha256': '21b2b49dd137ccdc9bed2631bde0243a64e47f29cddc5d322b4e701457fe9413',
     'protocolVersion': 2,
     'commit': 'dedb8ab33fc46b25ecee191f882951c064422505',
     'sdkHeaderSha256': '2d0f91ea9bfe0ef1a60d0010f7a8fb8b4ce8bed759803c135ce4f185bdf4a9ab',
