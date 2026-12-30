@@ -158,7 +158,11 @@ python -IB "$native/build_physics.py" --toolchain "$deps/physics.json" --devbenc
 To build the VR adapter directly from the checkout, run
 `python -B -m skyrim_autotest.build_driver --runtime D:/TestBuilds/autotest/runtime --offline`
 from `development/common/src/main`. Omit `--offline` to fill the source cache.
-No game, MO2, registration or file replacement is part of a build.
+From the repository root, run `python -IB development/common/src/test/tests/test_driver_lease.py --runtime D:/TestBuilds/autotest/runtime`
+to exercise the protocol against those exact headers. Keep the original build
+directory for this test. It compiles in a fresh temporary directory, isolates
+`PROGRAMDATA` and checks the acknowledgements for accepted and rejected inputs.
+Neither step starts MO2 or the game, registers a driver or replaces live files.
 
 Stop on any failed command. `verify_sdk.py` compares the release SDK against
 `sdk-lock.json`. It sorts exact relative POSIX header names, hashes each file,

@@ -52,6 +52,7 @@ may precede the asynchronous ACK. Poll driver status with the existing bounded
 read-only scenario mechanism, then assert the resulting world/subject state.
 
 The native harness covers monotonic expiry, repeat/partial reads, stale/future
-frames, owner exclusion/replay, parsing and ACK identity/components. Live-game
-qualification of this version remains pending; historical v1 proofs do not
-qualify v2.
+frames, owner exclusion/replay, parsing and ACK identity/components. It checks
+that an unsupported touch sets the error bit and leaves the role unacknowledged.
+See [the native build instructions](native-dependencies.md) to run it in isolation.
+In-game verification of the 0.7.0 candidate remains pending.

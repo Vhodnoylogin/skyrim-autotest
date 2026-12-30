@@ -210,6 +210,26 @@ class AdapterInputs(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(runner.Blocked, 'Invalid VR driver member'):
                 vr_driver.read_pinned(self.cache, name, self.hexdigest)
 
+    def test_native_harness_rejects_foreign_stage_and_changed_header_before_compiling(self):
+        from test_driver_lease import exercise, headers
+        stage = self.root / vr_driver.EXTERNAL / 'stage-test'
+        stage.mkdir(parents=True)
+        receipt = dict(buildDirectory=str(self.root / 'other' / stage.name))
+        with (patch.object(vr_driver, 'external_payload', return_value=(receipt, b'adapter')),
+              patch.object(build_driver, '_compiler') as compiler,
+              patch.dict(vr_driver.BUILD, sdkHeaderSha256=self.hexdigest)):
+            with self.assertRaisesRegex(ValueError, 'original driver build'):
+                exercise(self.root)
+            receipt['buildDirectory'] = str(stage)
+            (stage / 'openvr_driver.h').write_bytes(self.content)
+            for name in ('autotest_protocol.h', 'driver_protocol_v2.h'):
+                (stage / name).write_bytes((vr_driver.PACKAGE / name).read_bytes())
+            self.assertEqual(set(headers(self.root)), {p.name for p in stage.iterdir()})
+            (stage / 'driver_protocol_v2.h').write_bytes(b'changed')
+            with self.assertRaisesRegex(runner.Blocked, 'SHA-256 mismatch'):
+                exercise(self.root)
+            compiler.assert_not_called()
+
     def test_installed_driver_never_calls_a_compiler(self):
         with patch.object(vr_driver, 'bundled', return_value=True), patch.object(build_driver, '_compiler') as cc:
             with self.assertRaisesRegex(RuntimeError, 'already contains'):
