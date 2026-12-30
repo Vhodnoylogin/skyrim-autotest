@@ -142,6 +142,17 @@ class Packages(unittest.TestCase):
                     self.assertIn('licenses/world/' + edition + '.txt', payload)
                     self.assertNotIn(world_state.DEST, payload)
 
+    def test_installer_pins_match_the_physics_projects(self):
+        for label, (version, _, se, vr) in self.fomod.OBSERVERS.items():
+            with self.subTest(plugin=label):
+                spec = json.loads((DEV/'plugins'/label.lower()/'plugin.json').read_bytes())
+                self.assertEqual(spec['name'], 'Autotest' + label)
+                self.assertEqual(spec['version'], version)
+                self.assertEqual(set(spec['editions']), set(self.fomod.EDITIONS))
+                self.assertNotEqual(se, vr)
+                for digest in (se, vr):
+                    self.assertRegex(digest, r'^[0-9a-f]{64}$')
+
     def test_all_thirty_physics_choices_match_individual_plugins(self):
         names = list(self.fomod.OBSERVERS)
         def package(_, name, edition):

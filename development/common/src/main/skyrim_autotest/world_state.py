@@ -13,10 +13,10 @@ HOST = 'SKSE/Plugins/DevBench.dll'
 SNAPSHOT = 'world.snapshot'
 # Binary, canonical registered schema and capabilities version are one contract.
 BUILDS = {
-    'se': ('7e81410b2b446f6606715e3f4b0f00466a1eac655d4b1789c32a77aaf5260c0a',
-           'f9258bf9b977b6768e08e5d5047a9bd6f1447a22ebd588f72e8f6f02d939410a', '0.3.1-se104-candidate'),
-    'vr': ('60956a5afcab2c17e61956e05b144244b7bcf1158850744e54518fe5d523c1e1',
-           '73f2f28d2e9a9b26a86aa630fcd48b9e2cf743f3adf0d5a275024b9e0df7a787', '0.2.6'),
+    'se': ('838c6422801ec47fc314eda52654e2734de1b36edbbf8c39f36bad8754b42f02',
+           'f9258bf9b977b6768e08e5d5047a9bd6f1447a22ebd588f72e8f6f02d939410a', '0.3.2-se104'),
+    'vr': ('fd68b12c6c5db762f48b0a985a8e9e340fbc43616dd527ab53e02449ac3a8635',
+           '73f2f28d2e9a9b26a86aa630fcd48b9e2cf743f3adf0d5a275024b9e0df7a787', '0.2.7'),
 }
 
 
