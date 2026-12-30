@@ -43,6 +43,17 @@ def normalize_pins(pins):
     return bridge_vfs.normalize_entries(pins)
 
 
+def steamvr_pins(pins):
+    """Protect the virtual driver even if a mod was renamed or installed in overwrite."""
+    checks = {path.casefold(): path for path in
+              ('SKSE/Plugins/OpenCompositeInput.dll', 'Root/openvr_api.dll')}
+    for pin in pins:
+        path = checks.pop(pin['path'].casefold(), None)
+        if path and pin.get('absent') is not True:
+            raise ValueError('Virtual VR requires this path to be absent: ' + path)
+    return normalize_pins(pins + [{'path': path, 'absent': True} for path in checks.values()])
+
+
 def _plans(configuration):
     explicit = {entry['path'].casefold(): entry for entry in normalize_pins(configuration.get('vfs_pins', []))}
     order = plugin_order.policy(configuration['plugin_order_pins']) if 'plugin_order_pins' in configuration else None

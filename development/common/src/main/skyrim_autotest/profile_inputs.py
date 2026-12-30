@@ -51,6 +51,13 @@ def selected_mods(configuration, modlist):
         raise Blocked('Copied-profile composition cannot enable source-disabled/missing mods: ' + str(sorted(effective - enabled)))
     if not required <= effective:
         raise Blocked('Copied-profile composition excludes required mods: ' + str(sorted(required - effective)))
+    if configuration.get('game_edition', 'vr') == 'vr':
+        from .root_builder import is_opencomposite
+        disabled = {name for name in enabled if is_opencomposite(name)}
+        conflict = disabled & (effective if composition is not None else required)
+        if conflict:
+            raise Blocked('SteamVR test explicitly requires OpenComposite: ' + str(sorted(conflict)))
+        effective = effective - disabled
     return enabled, required, effective
 
 

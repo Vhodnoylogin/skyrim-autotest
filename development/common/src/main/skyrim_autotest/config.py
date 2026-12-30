@@ -430,6 +430,8 @@ def configure(value, base=None, *, discover_installed=False):
     try:
         if 'vfs_pins' in result:
             result['vfs_pins'] = launch_vfs.normalize_pins(result['vfs_pins'])
+        if selected['edition'] == 'vr' and 'vr_process_custody' in result and 'vr_hardware' not in result:
+            result['vfs_pins'] = launch_vfs.steamvr_pins(result.get('vfs_pins', []))
         if 'plugin_order_pins' in result:
             result['plugin_order_pins'] = plugin_order.policy(result['plugin_order_pins'])
         if launch_vfs.required(result):

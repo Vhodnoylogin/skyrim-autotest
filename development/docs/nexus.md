@@ -197,6 +197,18 @@ Read each result before choosing the next request. To issue a tool command, repl
 
 For mod-specific read-only tools, see `docs/plugin-api.md` in the matching full developer kit. Ask the mod author for their pinned observer and scenario. Plugin reads require explicit opt-in and a prepared scenario step.
 
+## Playing outside a test
+
+The core keeps its driver and native readers under `SKSE/SkyrimAutotest`.
+Leaving the core enabled in a regular profile does not register a VR driver
+or replace the game's OpenVR DLL. DevBench and the optional physics plugins
+are separate SKSE plugins. Keep those in test profiles.
+
+Manual play can use OpenComposite. An automated virtual headset needs the
+stock OpenVR API. Autotest disables known OpenComposite rows in its copy
+and checks the effective files before starting SKSE. On a shared game folder,
+clear a pending Root Builder build from the instance that created it first.
+
 ## Optional speech setup for an agent
 
 [Set up Speech Broker](player-dialogue.md) only if the player requests voice.

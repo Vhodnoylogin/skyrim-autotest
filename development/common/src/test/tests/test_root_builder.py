@@ -200,6 +200,44 @@ class RootBuilderTests(unittest.TestCase):
         with self.assertRaises(rb.RootBuilderError):
             rb.discover(self.mo2, self.game, self.mods, [self.loader_mod, 'Other loader'])
 
+    def test_open_composite_projection_includes_both_mo2_spellings_only_in_steamvr_copy(self):
+        from skyrim_autotest import profile_inputs
+        names = ('Open Composite Unleashed for Skyrim VR', 'OPENCOMPOSITE UNLEASHED FOR SKYRIM VR',
+                 'Open Composite Unleashed for Skyrim VR - No Grip Ready Weapon')
+        other = 'My OpenComposite test assets'
+        text = ''.join('+' + name + '\n' for name in (*names, other))
+        self.assertEqual(rb.steamvr_modlist(text), ''.join('-' + name + '\n' for name in names) + '+' + other + '\n')
+        source = text.encode()
+        vr = dict(game_edition='vr', required_mods=[other])
+        enabled, required, effective = profile_inputs.selected_mods(vr, source)
+        self.assertEqual((enabled, required, effective), ({*names, other}, {other}, {other}))
+        self.assertEqual(profile_inputs.selected_mods(dict(vr, game_edition='se'), source)[2], enabled)
+        for override in (dict(required_mods=[names[0]]), dict(copied_profile_mods=dict(enabledMods=[names[2],other]))):
+            with self.assertRaisesRegex(profile_inputs.Blocked, 'requires OpenComposite'):
+                profile_inputs.selected_mods(vr | override, source)
+
+    def test_an_unrecognized_active_root_cannot_replace_the_selected_openvr_api(self):
+        for directory in (self.source, self.overwrite / 'Root'):
+            directory.mkdir(exist_ok=True)
+            file = directory / 'OpenVR_api.DLL'
+            file.write_bytes(b'unrecognized replacement')
+            with self.assertRaisesRegex(rb.RootBuilderError, 'stock openvr_api'):
+                rb.preflight(self.config,self.profile)
+            file.unlink()
+
+    def test_virtual_vfs_proves_input_plugin_and_root_absence_and_rejects_overwrite(self):
+        from skyrim_autotest import launch_vfs
+        pins = launch_vfs.steamvr_pins([])
+        self.assertEqual(pins,[{'path':name, 'absent':True}
+                               for name in ('SKSE/Plugins/OpenCompositeInput.dll','Root/openvr_api.dll')])
+        self.assertEqual(launch_vfs.steamvr_pins(pins),pins)
+        for pin in pins:
+            path = pin['path'].swapcase()
+            with self.assertRaisesRegex(ValueError, 'requires this path'):
+                launch_vfs.steamvr_pins([dict(path=path,sha256='a'*64,real='D:/external/mock.dll')])
+            with self.assertRaisesRegex(ValueError, 'staged file'):
+                launch_vfs.configured_plan(dict(vfs_pins=pins,staged_plugins=[dict(destination=path)]))
+
     def test_read_only_plan_accepts_absent_physical_loader_without_hashing_data(self):
         original = rb._hash
         def bounded(path, **kwargs):

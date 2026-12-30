@@ -49,8 +49,16 @@ Before setup writes, the executor journals existing bytes and membership for
 all Root source trees, overwrite/Root, the filtered game-root view and the exact
 Root Builder data tree, plus the version manifest. This includes disabled Root
 mods because plugin clear can synchronize game changes back into mod sources.
-The two known OpenComposite mods are disabled in the copied SteamVR profile;
-their sources remain snapshotted. Staged overwrite/Root winners are planned
+A managed SteamVR copy disables the base OpenComposite Unleashed mod and
+its No Grip Ready Weapon option under both common MO2 spellings (OpenComposite
+and Open Composite). The source profile and manual play keep their choices.
+A virtual session requires Bridge to prove the absence of
+`SKSE/Plugins/OpenCompositeInput.dll` and `Root/openvr_api.dll` before SKSE.
+The Root Builder plan also refuses an active replacement for the game-root
+OpenVR API. This catches renamed mods without guessing which mod to disable.
+Keep the original game API in Root Builder Backup. If another instance uses
+the same game folder, clear its deployed build before changing instances.
+The disabled mod sources remain snapshotted. Staged overwrite/Root winners are planned
 before deployment. A mismatched or ambiguous SKSEVR winner is refused.
 
 Before MO2 starts, the executor records the disposable copy's order files
