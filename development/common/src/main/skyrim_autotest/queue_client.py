@@ -15,6 +15,7 @@ import sys
 # Files published in standalone Dashboard releases. Never import an arbitrary
 # directory, its package initializer, its bytecode caches or a substituted file.
 SOURCES = {
+    '0.6.0': 'f7c1725597889dac85c5790f4a6f4cd0d7ed9d54ff4cd97d0f2c9f8857f86c40',
     '0.5.1': '5c1bce973eefd2701b5afe7a0268573545da65fc0c853195098da36d108fdeff',
     '0.5.2': '93e12e69a136d50479c9a3042910f83928ec49499bd8b23b017ebfba24f48478',
     '0.5.3': 'eab8bef6ba36129434306f3eb615df884896492c16de82f1dc1b4a3556ab15b4',

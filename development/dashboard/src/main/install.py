@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent
 
 # Same protocol and database. Match the entire application tree of an earlier release.
 COMPATIBLE = {
+    '0.5.5': 'ee8d4dd343d080de8d896b03fcf7ca0cd6033c16c07333e1f3e80635aefc1bf8',
     '0.5.1': '63c68bf9b3d5146f849782c5e25d0979b9eada040ffbdf905b17d0bcd4c3e212',
     '0.5.2': '4a94088e07bdec2553bffe0086b8a8776755822a1cfc70c9fd889d4c8c763dad',
     '0.5.3': 'db0f69aa2123043b19b11077f86f39e208bed831a5cc27c39f90a23558bb887e',

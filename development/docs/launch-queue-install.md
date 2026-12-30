@@ -1,4 +1,4 @@
-# Skyrim Launch Queue 0.5.5 (Dashboard)
+# Skyrim Launch Queue 0.6.0 (Dashboard)
 
 Dashboard coordinates access to Skyrim, SteamVR and MO2 when multiple agents share one Windows account. It owns the launch queue, including reservations, recovery and the optional viewer. Install it once for the whole machine's test account. Run as the MO2 user, with access to the host process list. A grant coordinates access only. It does not authorize a test.
 
@@ -6,7 +6,7 @@ Dashboard coordinates access to Skyrim, SteamVR and MO2 when multiple agents sha
 
 Skyrim Autotest works on its own. Without Dashboard, a managed run launches directly after the usual host checks. To coordinate several agents, install this separate download outside MO2, the game and Data. Use a 64-bit Windows CPython 3.11 or newer. No additional Python packages are needed.
 
-The installer preserves verified installations from 0.5.1 through 0.5.4. They still coordinate turns. For download notifications, upgrade to 0.5.5 only after every installed caller accepts this version and its digest. See Maintenance below. For a new installation, extract the full Skyrim-Launch-Queue ZIP. Run the following in its extracted directory. For a custom destination, pass the absolute directory to `install.py` and point every client’s `SKYRIM_LAUNCH_QUEUE` environment variable at that installed folder.
+The installer recognizes 0.5.1 through 0.5.5 and preserves the existing queue. Upgrade Autotest clients first. The 0.7.0 client accepts the previous Dashboard versions and 0.6.0. The 0.6.4 client rejects the new Dashboard. See Maintenance below. For a new installation, extract the full Skyrim-Launch-Queue ZIP. Run the following in its extracted directory. For a custom destination, pass the absolute directory to `install.py` and point every client’s `SKYRIM_LAUNCH_QUEUE` environment variable at that installed folder.
 
 ```powershell
 python -I -B -X utf8 .\install.py
@@ -49,9 +49,23 @@ python -I -B -X utf8 $q request --token $key --edition se --requester Player --b
 python -I -B -X utf8 $q status --token $key
 ```
 
+### Reuse an open MO2 or SteamVR
+
+For a session that can continue on the same setup, use this form **instead of** the request above. Both adjacent callers must declare their destinations before the first releases its ticket. Supply the actual portable instance directory and the profile already available in its profile menu.
+
+```powershell
+python -I -B -X utf8 $q request --token $key --edition vr --requester Player --build headset --mo2 'D:\MO2 VR Test' --profile 'Headset Male' --vr-mode hardware
+```
+
+- `list --json` and `watch` report the running game version and MO2 directories separately from planned `target` entries. `handoff.mo2` and `handoff.steamVR` show what the next ticket can reuse. Only `acquire` grants permission.
+- SteamVR can stay up across two external VR tickets with the same game executable, version, runtime and driver mode. Different MO2 directories are fine. Use `hardware` for the owner's headset, `virtual` for a persistent null driver, or `none` for a tool that requires SteamVR to exit. For VR the default with `--mo2` is `hardware`. On a first reservation, use `acquire --owner-steamvr` only with the owner's permission to use an already running physical headset.
+- MO2 can stay open for the same game and portable instance, independently of SteamVR. The receiver rechecks the PID, creation time, Bridge boot, instance, directories, current profile, running tools and downloads. With `--profile` the receiver asks Bridge to select that profile once if needed. Without it the profile stays unchanged. An active load, unknown state or changed process prevents transfer.
+- The previous holder must first finish the game, verify restoration and release. A successful `release` lists `transferred` resources. A successful `acquire` lists live resources in `reuse`. Never start a second copy of these applications or assume permission to close a borrowed process. A failed or uncertain profile switch returns `canLaunch=false`. If `status` is `acquired`, the receiver must resolve and restore that session.
+- Automatic Autotest tickets report their own target. A configured reusable MO2 can be handed off after the original profile is restored. Private driver staging and cold Root Builder sessions require teardown before restoring their files. Untyped tickets and `hold` retain exclusive cold-start behavior.
+
 ## 3. Acquire before touching the shared setup
 
-Each call exits immediately. While queued, wait 10 seconds and repeat status with the same key. Position zero or ready only means you are first. When ready, run this once.
+Each call handles a single request. A handoff may wait for a bounded Bridge response. While queued, wait 10 seconds and repeat status with the same key. Position zero or ready only means you are first. When ready, run this once.
 
 ```powershell
 $grant = python -I -B -X utf8 $q acquire --token $key | ConvertFrom-Json
@@ -71,11 +85,11 @@ if ($LASTEXITCODE -ne 0 -or $false -ne $transfer.closeBlocked) { throw 'Preserve
 
 The default timeout is zero for one observation. A positive timeout (up to 3600 seconds) waits through `busy` and `settling`, including pending requests and final metadata work. Exit 0 means `idle`. Exit 1 blocks automated close on active, pending, paused, failed, unknown, stale or timed-out observations. Exit 2 indicates an invocation error. Check `state`, counts and any `reason` or `timedOut`. Never acknowledge a download interruption prompt, kill MO2, release an occupied slot or retry indefinitely. If your process is still open at the deadline, report its state and keep recovery possible.
 
-An idle notification clears only the download barrier. It never grants a launch or proves ownership or archive success. Check the exact PID, creation time, instance and Bridge boot again before a graceful close. The queue continues to count every live MO2 as an occupant until it exits. For someone else's MO2, contact that owner or withdraw your unacquired request when the wait expires.
+An idle notification clears only the download barrier. It never grants a launch or proves ownership or archive success. Check the exact PID, creation time, instance and Bridge boot again before a graceful close. An open MO2 keeps the stand busy unless both adjacent tickets explicitly allow the same instance. For someone else's MO2, contact that owner or withdraw your unacquired request when the wait expires.
 
 ## 4. Restore and release
 
-Close your own processes, restore files and profile, and verify cleanup before confirming restoration.
+Exit the game and loader first. Check `status` before sending any close command. Leave compatible resources available to the next ticket and shut down only your own incompatible processes. Restore files and profile and verify cleanup. If a MO2 close has already been sent or could still be pending, include `--closing-mo2` with `release --restored`. That application cannot be passed on. On Bridge versions without a pending-close indicator, only the holder knows whether it has issued a close. Do not release while a close request has an uncertain outcome.
 
 ```powershell
 $result = python -I -B -X utf8 $q release --token $key --restored | ConvertFrom-Json

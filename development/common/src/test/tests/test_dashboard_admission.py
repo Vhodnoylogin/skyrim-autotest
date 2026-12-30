@@ -27,6 +27,7 @@ class Reservations(unittest.TestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.db = Path(folder) / 'queue with spaces.sqlite3'
         self.enterContext(patch.object(board, 'exclusive_session', nullcontext))
+        self.enterContext(patch.object(board.queue_handoff, 'running', return_value=None))
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
         self.errors = self.enterContext(redirect_stderr(io.StringIO()))
 

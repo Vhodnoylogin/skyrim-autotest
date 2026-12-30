@@ -812,9 +812,8 @@ class Session:
         if ping.get('profile') != desired:
             self.state['bridgeSelectionIntent'] = {'from': ping['profile'], 'to': desired, 'restoring': restoring}
             self.save()
-            body = {'profile': desired, 'expectedProfile': ping['profile'],
-                    'expectedServerBootId': expected['serverBootId'], 'expectedInstance': expected['instanceId'],
-                    'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes'}
+            from .queue_manager import selection
+            body = selection(desired, ping['profile'], expected)
             result = request(P.bridge_port, 'profiles/select', body, token=token, timeout=40)
             if result.get('applied') is not True or result.get('current') != desired:
                 raise Blocked('MO2 did not confirm profile selection')
@@ -2215,6 +2214,9 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         admission.stage = 'preflight'
         info = (preflight(profile, restart_idle_mo2, qualification=True) if qualifying
                 else preflight(profile, restart_idle_mo2))
+        if launch_notice is not None and admission.data['launchNotice'].get('target'):
+            from . import launch_target
+            require().check_target(launch_notice, launch_target.managed(P.value, profile, driver_backend), info)
         if qualifying:
             from .qualification_inputs import profile_input_sha256, profile_inputs_from_preflight
             from .qualification_modules import preflight_pins
@@ -2444,6 +2446,7 @@ def _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, 
 
     automatic = launch_notice is None
     order = options.get('order')
+    details = {}
     edition = target(P.value)['edition']
     if automatic:
         if edition == 'vr' and not order:
@@ -2471,9 +2474,15 @@ def _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, 
         # remain pending instead of holding that mutex while waiting for another run.
         reuse = options.get('restart_idle_mo2') or P.value.get('reuse_test_profile')
         reserve = dashboard.await_turn if order or reuse else await_free_host
+        if (getattr(dashboard, 'TARGET_SCHEMA', None) == 1 and
+                all(k in P.value for k in ('mo2', 'profiles', 'mods', 'game'))):
+            from . import launch_target
+            from .editions import input_route
+            mode = input_route(P.value, options.get('driver_backend'), options.get('input_backend'))[0]
+            details['target'] = launch_target.managed(P.value, profile, mode)
         try:
             launch_notice = reserve(edition, requester or 'Autotest', __version__,
-                                    timeout=0 if order else (queue_timeout or 1800))
+                                    timeout=0 if order else (queue_timeout or 1800), **details)
         except getattr(dashboard, 'QueueWaitExpired', ()) as error:
             print(json.dumps(error.result()), flush=True)
             return 2
