@@ -41,7 +41,7 @@ installed Launch Queue if present. The extension rechecks the deployment
 and starts the edition-specific SKSE loader with the Vortex executable API.
 Use --port for non-default DevBench ports. Wait for ready.json before using
 DevBench. The client checks loader parent, game path, PID, edition and
-version. Exit through the game menu. Keep the console open until finished.json.
+version. It checks every explicit plugin against the full and light runtime lists, preserving order within each index space. Additional implicit files are outside this check. Exit through the game menu. Keep the console open until finished.json.
 
 This preview does not create a profile, deploy mods, drive managed scenarios,
 or roll back a changed deployment. A changed INI, new save, lost startup

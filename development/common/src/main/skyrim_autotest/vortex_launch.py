@@ -56,7 +56,25 @@ def confirm_profile(snapshot, edition, game, profile):
     return dict(checked, ini=digest(ini), plugins=digest(plugins), loader=digest(loader))
 
 
-def observe(folder, game, edition, port, nonce):
+def check_order(mods, expected):
+    # The runtime separates full plugins and light plugins. Compare order
+    # within each real index space and require every explicit file once.
+    positions={name:i for i,name in enumerate(expected)}
+    found=[]
+    for group, count in [('plugins','count'),('lightPlugins','lightCount')]:
+        entries=mods[group]
+        if len(entries)!=mods[count]:
+            raise ValueError('Partial DevBench plugin inventory')
+        names=[entry['name'].casefold() for entry in entries]
+        active=[name for name in names if name in positions]
+        if any(positions[b]<=positions[a] for a,b in zip(active,active[1:])):
+            raise ValueError('Runtime plugin order differs from Vortex')
+        found.extend(active)
+    if sorted(found)!=sorted(expected):
+        raise ValueError('Missing or duplicated runtime plugin')
+
+
+def observe(folder, game, edition, port, nonce, expected):
     deadline=time.monotonic()+180
     spawned=wait_json(folder/'spawned.json',deadline)
     if spawned['nonce']!=nonce or type(spawned['pid']) is not int or spawned['pid']<=0:
@@ -84,9 +102,13 @@ def observe(folder, game, edition, port, nonce):
             raise ValueError('Foreign DevBench endpoint')
         state=transport.request(port,'api/tool/inspect',{'kind':'state'})
         version=require_devbench_release(state,pid=ident['pid'],port=port,edition=edition)
+        if not native.alive(ident) or transport.request(port,'api/health',timeout=2).get('pid')!=ident['pid']:
+            raise ValueError('DevBench changed during verification')
+        mods=transport.request(port,'api/tool/inspect',{'kind':'mods'})
         if not native.alive(ident):
             raise ValueError('Game exited during verification')
-        publish(folder/'ready.json',dict(process=ident,version=version,port=port))
+        check_order(mods,expected)
+        publish(folder/'ready.json',dict(process=ident,version=version,port=port,mods=mods))
         print('DevBench ready. Exit through the game menu when finished.',flush=True)
         while native.alive(ident):
             time.sleep(1)
@@ -138,7 +160,7 @@ def run(args):
             raise ValueError('Profile changed')
         publish(folder/'grant.json',dict(nonce=message['nonce'],expires=int(time.time()*1000)+60000))
         issued=True
-        observe(folder,game,edition,args.port or (8921 if edition=='vr' else 8920),message['nonce'])
+        observe(folder,game,edition,args.port or (8921 if edition=='vr' else 8920),message['nonce'],before['explicitPlugins'])
         if before!=confirm_profile(initial,edition,game,args.profile):
             raise ValueError('Inspect changed profile before releasing the ticket')
         issued=False

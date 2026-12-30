@@ -9,7 +9,20 @@ from unittest.mock import patch
 from skyrim_autotest import vortex_launch as launch
 
 
+EMPTY=dict(count=0,plugins=[],lightCount=0,lightPlugins=[])
+
+
 class LaunchTest(unittest.TestCase):
+    def test_runtime_order(self):
+        mods=dict(plugins=[dict(name='Skyrim.esm'),dict(name='A.esp'),dict(name='B.esp')],
+                  count=3,lightPlugins=[dict(name='x.esl')],lightCount=1)
+        launch.check_order(mods,['a.esp','x.esl','b.esp'])
+        for order in [['b.esp','a.esp'],['missing.esp']]:
+            with self.assertRaises(ValueError):
+                launch.check_order(mods,order)
+        with self.assertRaises(ValueError):
+            launch.check_order(dict(mods,count=4),[])
+
     def test_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()
@@ -51,13 +64,13 @@ class LaunchTest(unittest.TestCase):
             state=dict(plugin='devbench',exe='SkyrimVR.exe',vr=True,pid=12,port=8921,version='1.44.0')
             with patch.object(launch.native,'processes',return_value=[child]), \
                     patch.object(launch.native,'identity',return_value=dict(pid=12,path=str(root/child['name']))), \
-                    patch.object(launch.native,'alive',side_effect=[True,True,False]), \
-                    patch.object(launch.transport,'request',side_effect=[dict(pid=12),state]) as request:
+                    patch.object(launch.native,'alive',side_effect=[True,True,True,False]), \
+                    patch.object(launch.transport,'request',side_effect=[dict(pid=12),state,dict(pid=12),EMPTY]) as request:
                 with self.assertRaises(ValueError):
-                    launch.observe(root,root,'vr',8921,'one')
+                    launch.observe(root,root,'vr',8921,'one',[])
                 request.assert_not_called()
                 child['parent']=11
-                launch.observe(root,root,'vr',8921,'one')
+                launch.observe(root,root,'vr',8921,'one',[])
                 self.assertEqual(json.loads((root/'ready.json').read_bytes())['version'],'1.44.0')
 
     def test_launch_session(self):
@@ -98,13 +111,13 @@ class LaunchTest(unittest.TestCase):
             queue=Mock()
             queue.short_call.side_effect=[{},dict(status='ready'),dict(canLaunch=True),dict(status='closed')]
             state=dict(plugin='devbench',exe='SkyrimSE.exe',vr=False,pid=44,port=8920,version='1.44.0')
-            with patch.object(launch,'confirm_profile',return_value={'verifiedFiles':1}), \
+            with patch.object(launch,'confirm_profile',return_value={'verifiedFiles':1,'explicitPlugins':[]}), \
                     patch.object(launch.queue_client,'detect',return_value=True), \
                     patch.object(launch.queue_client,'bind',return_value=queue), \
                     patch.object(launch.native,'processes',side_effect=[[],[dict(name='SkyrimSE.exe',parent=42,pid=44)]]), \
                     patch.object(launch.native,'identity',return_value=dict(pid=44,path=str(root/'SkyrimSE.exe'))), \
-                    patch.object(launch.native,'alive',side_effect=[True,True,False]), \
-                    patch.object(launch.transport,'request',side_effect=[dict(pid=44),state]), \
+                    patch.object(launch.native,'alive',side_effect=[True,True,True,False]), \
+                    patch.object(launch.transport,'request',side_effect=[dict(pid=44),state,dict(pid=44),EMPTY]), \
                     patch.object(launch,'wait_json',side_effect=bounded), \
                     subprocess.Popen(['node','-e',js,str(script),str(session),str(inventory)]) as host:
                 launch.run(args)
