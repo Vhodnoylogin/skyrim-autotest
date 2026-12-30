@@ -7,7 +7,7 @@ import time
 
 from . import launch_target, native, queue_manager
 from .process_names import GAME_NAMES, IMAGES, VR_ACTIVE_NAMES
-from .queue_manager import require
+from .local_endpoint import require
 
 
 ACTIVE = GAME_NAMES | VR_ACTIVE_NAMES | {'modorganizer.exe', 'bridgeprobe.exe'}

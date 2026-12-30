@@ -36,7 +36,7 @@ _MODULES = {
         inspect_dependencies inspect_extension inspect_series installation launch_target installed_plugins interactive
         interactive_artifacts interactive_bindings inventory_events launch_attempts launch_lineage
         launch_receipts launch_recovery launch_refusal launch_vfs legacy_adapters managed_profile_archive
-        manual_timeout mapped_image_win32 mapped_images menu_shutdown minidump mo2_downloads mo2_profile mo2_shutdown
+        local_endpoint manual_capture manual_timeout mapped_image_win32 mapped_images menu_shutdown minidump mo2_downloads mo2_profile mo2_shutdown
         modal_debug model_guide native native_session npc_persistence numeric observer_query owned_saves owner_return owner_scene
         pex pex_format research
         photo_index photography photography_pose photography_region platform platform_client platform_math
@@ -48,7 +48,7 @@ _MODULES = {
         save_custody save_mapping save_protection scenario_evidence scenarios
         semantic_companion session_guard setup skse_logs skse_log_win32 startup_ui startup_world steam_restore
         storage subject_reads subject_shutdown test_extension test_plan transport vfs_compare visual_freeze
-        dialogue owner_attach owner_reply_artifact owner_text polygon speech_broker windows_fault
+        dialogue owner_attach owner_reply_artifact owner_text polygon speech_broker voice_session windows_fault
     '''.split(),
     'se': '''
         engine_hit_witness fixture_confirmation inventory_actions inventory_movie load_modal menu_crosshair

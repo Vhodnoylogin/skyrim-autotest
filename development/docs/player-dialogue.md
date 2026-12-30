@@ -1,4 +1,132 @@
-# Polygon player dialogue for SE and VR
+# Player dialogue for SE and VR
+
+Use the [voice API](#speak-with-a-player) for hands-free conversation with
+the agent during a manual session. Use [Polygon](#agent-setup) when a
+managed run also needs a paired text or audio inbox.
+
+## Speak with a player
+
+Autotest gives the active agent one final transcript at a time. The agent
+can warn the player before a measurement and say when it is safe to move.
+The optional [Speech Broker](https://github.com/Vhodnoylogin/speechbroker)
+worker handles the audio devices, local speech recognition and synthesis.
+An agent must stay connected and request a turn. Idle chats cannot hear
+the player. The microphone opens only for the requested listening window.
+
+1. Follow the [worker setup](#agent-setup) below. Test a WAV first. Ask the
+   player which input and output to use. Copy their exact IDs from `polygon devices`.
+   For a combined question and reply use a worker advertising `speakListen`.
+2. Create a private UTF-8 JSON file outside the game, MO2 and repositories.
+   The example assumes AudioLab's default interpreter and `audio.json`.
+   Optional `python` and `audioConfig` select absolute local files. Share the
+   same absolute `listenLock` with the game adapter and all other audio clients.
+
+```json
+{
+  "broker": "D:/Tools/SpeechBroker/audiolab",
+  "listenLock": "D:/Tests/audio/listen.lock",
+  "inputId": "replace-with-the-selected-microphone-id",
+  "outputId": "replace-with-the-selected-headphones-id",
+  "voice": "ru_RU-irina-medium",
+  "echoGuardMs": 250
+}
+```
+
+3. Have the agent host start Autotest over MCP stdio with a fresh work folder.
+   The following example is for an already running manual play session. It
+   takes no ownership of the game, MO2 or the launch ticket. Keep the normal
+   external ticket for the full manual run on shared stands.
+
+```powershell
+python -I -B -X utf8 .\run.py api --mode voice --work D:/Tests/visit01 --voice-config D:/Tests/audio/voice.json
+```
+
+The same `--voice-config` enables speech on a normal `api --profile …` host.
+The host controls the devices and the manual game binding. Tool arguments
+cannot supply a command line, a file, a PID or an audio device.
+
+| MCP tool | Example arguments | Expected result |
+| --- | --- | --- |
+| `autotest_voice_status` | `{"warmup":true}` | Check `inputReady`, `outputReady` and model warmup before putting on the headset. |
+| `autotest_listen` | `{"event":"pose.1","prompt":"Приготовьтесь. Скажите, когда будете готовы.","maxMs":12000}` | Wait for playback, then listen once. Read `heard`, `utterance.text` and `intent`. |
+| `autotest_speak` | `{"event":"pose.2","text":"Сейчас сделаю замер. Замрите на три секунды."}` | Require `playback.played` before beginning an already authorized measurement. |
+| `autotest_speak` | `{"event":"pose.3","text":"Замер завершён. Можно двигаться."}` | Say this only after the action has actually finished. |
+
+Use a fresh event ID for each request. IDs accept 1–96 ASCII letters,
+digits and `._:-`. Autotest reserves them in `work/voice` before speaking
+or listening. Reopening the same folder cannot replay a turn. The local
+markers contain no audio or transcript. The transcript goes to the agent
+and may appear in the agent's own history.
+
+A prompt and reply use one `speakListen` reservation. Output drains before
+the microphone opens. The guard is configurable from 0 to 3000 ms. It
+cannot remove all room echo. For a plain microphone turn omit `prompt`.
+Use `maxMs` from 500 to 30000, default 10000. On an older worker with
+`speakListen=false`, use separate `autotest_speak` and `autotest_listen`
+calls. They do not reserve both devices across the gap.
+
+`Я готов`, `Я готова` and `Готов` are examples of `ready`. Prefer a complete
+phrase. The agent also gets ordinary speech, including objections, with
+timed segments, language, duration and the utterance ID. Use the whole reply.
+A transcription may miss a negation. A readiness hint only applies to the
+current low-risk step and never authorizes a consequential action. On a
+negative, unclear or missing reply, pause. `heard=false` and `listenError`
+after a prompt still carry the playback receipt. On errors, timeout or lost
+acknowledgement, use text to clarify. Never automatically retry.
+
+### Take one screenshot on request
+
+Manual `--mode voice` can also offer `autotest_voice_capture`. For each new
+game, put its actual `pid`, process creation FILETIME (`birth`), absolute
+executable path and DevBench port in `capture` in the private settings.
+Get the exact identity with `skyrim_autotest.native.identity(pid)` using
+the current local game process. These are example values only.
+
+```json
+{
+  "capture": {
+    "game": {"pid": 1234, "birth": 134430000000000000, "path": "D:/Games/SkyrimVR/SkyrimVR.exe"},
+    "port": 8080,
+    "provider": "autotest-vr-png"
+  }
+}
+```
+
+Choose a registered renderer. The example requires the optional VR original
+PNG provider. If there is only one eligible registered renderer, omit
+`provider` to select it. An alternative for a game without a renderer is
+to replace `provider` with `window`. This uses a separately installed
+[FFmpeg](https://ffmpeg.org/download.html) with the Windows `gfxcapture`
+filter. Use `ffmpeg -h filter=gfxcapture` to check `hwnd` support. Pin
+`ffmpeg.exe` with `Get-FileHash -Algorithm SHA256`. Choose one visible
+game window from `native.focus_owned(identity)['ownedWindows']`.
+
+```json
+{
+  "window": {
+    "hwnd": 5678,
+    "ffmpeg": "D:/Tools/ffmpeg/bin/ffmpeg.exe",
+    "sha256": "replace-with-the-lowercase-sha256-of-that-executable"
+  }
+}
+```
+
+When the player says `Снять` or `Сделай скриншот` during a listening turn,
+look for `capturePending=true`. Pass just the latest `utterance.utteranceId`
+as `{"utteranceId":"…"}` to `autotest_voice_capture` within 30 seconds.
+The next turn invalidates it. The agent announces a countdown and the tool
+checks the current game and DevBench 1.44.0+ again before taking one frame.
+It confirms completion only after checking the saved PNG and its SHA-256.
+If completion audio fails, keep the verified result and report it in text.
+
+Window capture records the game's mirror window with its visible interface.
+It never falls back to a desktop or a stock game screenshot. Both paths
+save to `work/voice/screenshots`. File verification does not establish what
+the player saw in the headset or that the content passes a visual test.
+For strict managed capture use the existing paired owner action and pinned
+provider instead.
+
+## Polygon dialogue
 
 Use **assist** when the player is in the game and an agent is actively helping.
 Use **agent** for autonomous tool calls and **script** for a fixed test.

@@ -1,69 +1,14 @@
 """Check one portable MO2 and, after acquisition, select only the requested profile."""
 
-from contextlib import closing
-import ctypes
-import http.client
-import json
 from pathlib import Path
-import socket
-import struct
 
-from . import bridge_status, launch_target, mo2_downloads, native
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
-
-
-def _peer(sock, pid):
-    """Bind this connected loopback socket to the exact server PID before sending X-Token."""
-    local, remote = sock.getsockname(), sock.getpeername()
-    require(local[0] == remote[0] == '127.0.0.1', 'Bridge endpoint must be local')
-    table = ctypes.WinDLL('iphlpapi').GetExtendedTcpTable
-    size = ctypes.c_uint32()
-    for _ in range(3):
-        require(size.value <= 16 * 1024 * 1024, 'TCP owner inventory too large')
-        raw = ctypes.create_string_buffer(size.value) if size.value else None
-        # AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS
-        error = table(raw, ctypes.byref(size), False, socket.AF_INET, 4, 0)
-        if error == 122:  # ERROR_INSUFFICIENT_BUFFER
-            continue
-        require(not error and raw and 4 <= size.value <= len(raw), 'Cannot verify local Bridge endpoint')
-        count, = struct.unpack_from('<I', raw)
-        require(count <= (size.value - 4) // 24, 'Truncated TCP owner inventory')
-        addresses = (socket.inet_aton(remote[0]), socket.htons(remote[1]),
-                     socket.inet_aton(local[0]), socket.htons(local[1]))
-        owners = [row[-1] for row in struct.iter_unpack('<I4sI4sII', raw[4:4+count*24])
-                  if row[0] == 5 and row[1:5] == addresses]  # MIB_TCP_STATE_ESTAB
-        require(owners == [pid], 'Bridge connection does not belong to this MO2')
-        return
-    raise ValueError('TCP owner inventory changed repeatedly')
+from . import bridge_status, launch_target, local_endpoint, mo2_downloads, native
+from .local_endpoint import require
 
 
 def _call(config, ident, route, body=None):
-    """Bounded local requests only, without proxies, redirects or response text in errors."""
-    port = config['bridge_port']
-    require(type(port) is int and 0 < port < 65536, 'Invalid Bridge port')
-    with closing(http.client.HTTPConnection('127.0.0.1', port, timeout=3 if body is None else 40)) as conn:
-        conn.connect()
-        _peer(conn.sock, ident['pid'])
-        require(native.alive(ident), 'MO2 changed during the Bridge connection')
-        token = Path(config['bridge_token']).read_text(encoding='utf-8-sig').strip()
-        require(token and token.isascii() and token.isprintable(), 'Invalid local Bridge credential')
-        try:
-            conn.request('GET' if body is None else 'POST', '/' + route,
-                         body=None if body is None else json.dumps(body).encode('ascii'),
-                         headers={'X-Token': token, 'Content-Type': 'application/json'})
-            with conn.getresponse() as response:
-                require(response.status == 200, 'Bridge refused ' + route)
-                raw = response.read(1024 * 1024 + 1)
-            require(len(raw) <= 1024 * 1024, 'Bridge observation too large')
-            data = json.loads(raw)
-        except (http.client.HTTPException, UnicodeError, json.JSONDecodeError) as exc:
-            raise ValueError('Incomplete Bridge observation') from exc
-        require(type(data) is dict, 'Invalid Bridge observation')
-        return data
+    return local_endpoint.request(ident, config['bridge_port'], route, body,
+                                  token_file=config['bridge_token'], timeout=3 if body is None else 40)
 
 
 def selection(profile, previous, session):

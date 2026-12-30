@@ -3,7 +3,7 @@
   "storagePolicy": "The Windows x64 interpreter is external. Keep private configuration and runtime outside MO2.",
   "launchQueue": {
     "archive": "Skyrim-Launch-Queue-0.6.0.zip",
-    "sha256": "2fe1f02eb3215ad39cfe7ea964e41cc2b38d8eef0a5df0199c68765a2e0eb34c",
+    "sha256": "cd84906daec90fd0e9fcad9e3fd9b9d649766a7c418a31e61f6baceb1b3c7117",
     "compatibleVersions": ["0.5.1", "0.5.2", "0.5.3", "0.5.4", "0.5.5", "0.6.0"],
     "optional": true,
     "location": "%LOCALAPPDATA%/Skyrim Launch Queue",
@@ -220,6 +220,7 @@
       "worker": "voice_worker.py",
       "configuration": "audio.json",
       "protocol": 1,
+      "combinedTurn": "status.speakListen=true for a spoken question followed by one reply",
       "verify": "python -I -B run.py polygon self-test --broker ABSOLUTE_AUDIOLAB_FOLDER --wav NEW_ABSOLUTE_WAV"
     },
     {
