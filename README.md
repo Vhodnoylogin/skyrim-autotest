@@ -1,23 +1,23 @@
 # Skyrim Autotest
 
-**Current release · Skyrim Autotest 0.6.4 and Launch Queue 0.5.5** · Windows x64 · [Release notes](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.6.4) · [SHA-256 checksums](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/SHA256SUMS.txt)
+**Current release · Skyrim Autotest 0.7.0 and Launch Queue 0.6.0** · Windows x64 · [Release notes](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.7.0) · [SHA-256 checksums](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.7.0/SHA256SUMS.txt)
 
 Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, AE or VR. Supply a test scenario or let the agent prepare one from your expected behavior. The runner starts the game through a temporary MO2 profile, executes the test and reports both the observations and restoration status.
 
-**Candidate 0.7.0** includes updated SE/AE and VR cores, Physics 0.7.0 and Launch Queue 0.6.0. It requires DevBench 1.44.0 or later. See the [upgrade guide](development/docs/nexus.md) and [native dependency guide](development/docs/native-dependencies.md) for this source tree. Downloads below point to the previous stable build.
+Install [DevBench 1.44.0 or later](https://www.nexusmods.com/skyrimspecialedition/mods/181326) in each test profile. See the [setup guide](development/docs/nexus.md) and [native dependency guide](development/docs/native-dependencies.md).
 
 ## Published downloads
 
 | Archive | Install |
 | --- | --- |
-| [Skyrim Autotest SE / AE 0.6.4](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/Skyrim-Autotest-SE-AE-0.6.4.zip) | Install in the SE or AE test instance. |
-| [Skyrim Autotest VR 0.6.4](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/Skyrim-Autotest-VR-0.6.4.zip) | Install in the VR test instance. Includes the virtual headset and controller driver. |
-| [Skyrim Autotest Physics 0.6.3](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/Skyrim-Autotest-Physics-0.6.3.zip) | Optional. Choose the same edition and any combination of Geometry, Havok, CBPC and FSMP observers. |
-| [Skyrim Launch Queue 0.5.5 (Dashboard)](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.6.4/Skyrim-Launch-Queue-0.5.5.zip) | Optional. Install once outside MO2 if multiple agents share a Windows account. |
+| [Skyrim Autotest SE / AE 0.7.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.7.0/Skyrim-Autotest-SE-AE-0.7.0.zip) | Install in the SE or AE test instance. |
+| [Skyrim Autotest VR 0.7.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.7.0/Skyrim-Autotest-VR-0.7.0.zip) | Install in the VR test instance. Includes the virtual headset and controller driver. |
+| [Skyrim Autotest Physics 0.7.0](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.7.0/Skyrim-Autotest-Physics-0.7.0.zip) | Optional. Choose the same edition and any combination of Geometry, Havok, CBPC and FSMP observers. |
+| [Skyrim Launch Queue 0.6.0 (Dashboard)](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.7.0/Skyrim-Launch-Queue-0.6.0.zip) | Optional. Install once outside MO2 if multiple agents share a Windows account. |
 
-**Upgrading a shared test PC** — Finish outstanding runs and recovery. Install [MO2 API Bridge 2.6.5 or later](https://www.nexusmods.com/skyrimspecialedition/mods/194799) first, replace each Autotest core, then [upgrade Launch Queue](development/docs/launch-queue-install.md). For the candidate, update all Autotest clients to 0.7.0 before installing Launch Queue 0.6.0. Autotest 0.6.4 rejects that queue.
+**Upgrading a shared test PC** — Finish outstanding runs and recovery. Install [MO2 API Bridge 2.6.5 or later](https://www.nexusmods.com/skyrimspecialedition/mods/194799) first, replace each Autotest core, then [upgrade Launch Queue](development/docs/launch-queue-install.md). Update all Autotest clients to 0.7.0 before installing Launch Queue 0.6.0. Autotest 0.6.4 rejects that queue.
 
-Use an external Windows x64 CPython 3.11 or newer. Follow the [MCP setup guide](development/docs/nexus.md#connect-an-agent-by-api) to register `run.py api` in your agent client.
+Use standalone Windows x64 CPython 3.11 or newer. A virtual environment launcher can give the guardian a different process ID and prevent startup. Follow the [MCP setup guide](development/docs/nexus.md#connect-an-agent-by-api) to register `run.py api` in your agent client.
 
 **First connection** — Paste the [setup prompt](development/common/src/main/agent-kit/PROMPT.txt) into your agent. Point it to the installed `SKSE\SkyrimAutotest` folder. It reads the API, prepares private folders for results and temporary files, reports what it can verify and waits. You can describe your first task in your own words later.
 

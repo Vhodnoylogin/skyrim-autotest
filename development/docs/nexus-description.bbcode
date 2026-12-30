@@ -42,7 +42,7 @@ Choose one Autotest core for each MO2 instance. Both editions use [url=https://w
 
 [list]
 [*][url=https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2]Mod Organizer 2[/url] — Use a portable instance on Windows x64 and a dedicated test profile. If you already use MO2, point Autotest at that instance.
-[*][url=https://www.python.org/downloads/windows/]64-bit Python 3.11 or newer[/url] — Runs the local MCP server and Dashboard. One installation serves both editions and all profiles.
+[*][url=https://www.python.org/downloads/windows/]64-bit Python 3.11 or newer[/url] — Use standalone CPython for the local MCP server and Dashboard. A virtual environment launcher can prevent the guardian process from confirming its identity.
 [*][url=https://www.nexusmods.com/skyrimspecialedition/mods/31720]Root Builder[/url] — Use it if MO2 supplies the loader and other game-root files through your profile. Skip it if SKSE already runs directly from the game folder.
 [/list]
 
@@ -74,11 +74,11 @@ Briefly tell me what’s connected, where the files will go and what’s missing
 
 [size=4][color=#D0B17A][b]Credits & source[/b][/color][/size]
 
-Extend your tests with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/89cb7f04b64e154d04db3fc82c1ab5cacea35a3f/development/docs/plugin-api.md]plugin SDK[/url] or check saved MO2 profiles with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/89cb7f04b64e154d04db3fc82c1ab5cacea35a3f/development/docs/profile-compatibility.md]Bridge Research API[/url].
+Extend your tests with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.7.0/development/docs/plugin-api.md]plugin SDK[/url] or check saved MO2 profiles with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.7.0/development/docs/profile-compatibility.md]Bridge Research API[/url].
 
 Thanks to the DevBench, MO2, SKSE, Root Builder and CommonLibSSE-NG teams, DubiousDuo, ar-zadeh, Valve and the mod authors who provided the interfaces used here.
 
-[url=https://github.com/Vhodnoylogin/skyrim-autotest]Skyrim Autotest on GitHub[/url]  •  [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/89cb7f04b64e154d04db3fc82c1ab5cacea35a3f/development/docs/ownership.md]Credits and licenses[/url]
+[url=https://github.com/Vhodnoylogin/skyrim-autotest]Skyrim Autotest on GitHub[/url]  •  [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.7.0/development/docs/ownership.md]Credits and licenses[/url]
 Skyrim Autotest is released under the MIT license. Third-party components retain their own licenses.
 
 [center][img width=600,height=100]https://staticdelivery.nexusmods.com/mods/1704/images/194796/194796-1791664990-433961669.png[/img][/center]
