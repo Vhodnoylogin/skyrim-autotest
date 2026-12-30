@@ -18,3 +18,12 @@ class RouteTest(unittest.TestCase):
             self.assertFalse(any(s['tool'].startswith('capture') for s in steps))
             self.assertEqual(sum(s['args']['ms'] for s in steps if s['name'].startswith('Travel ') and s['tool']=='wait'),30000)
             self.assertEqual(plan.get('startMode')=='new-game',edition=='vr')
+
+    def test_lost_frames(self):
+        from report import coverage
+        data=dict(rows=3,missedFrames=1,dropped=0,
+                  csv='frame,gameMs,autotest.riften.elapsedMs\n1,0,0\n2,10,10\n4,30,30')
+        stats,_=coverage(data)
+        self.assertEqual(stats['missingFrameIds'],1)
+        with self.assertRaises(ValueError):
+            coverage(dict(data,rows=4))

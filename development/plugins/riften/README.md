@@ -49,3 +49,32 @@ Present covers a slightly larger window between the two draws calls. If any
 hook was replaced, the report omits Present. Reject interrupted passes even
 when the scenario itself passed. Fixed waits do not guarantee a stable
 world on every system. Close the game between passes.
+
+## Development checks, 2026-12-31
+
+DevBench 1.44.0 and Autotest 0.8.0 candidate on fresh profiles with the
+physics observers enabled. Test DLL SHA-256
+`f8acd9ce8a3918907e3ac2eb4a1f36b7f65fefbd81ab3b090d552607e1187174`.
+The initial direct arrival encountered a Survival prompt and an access
+violation during shutdown. A subsequent pass triggered an NPC dialogue.
+Neither contributes to the sample. Moving the player to the north gate after
+entering the city gave these clean SE 1.7.104 runs at world FOV 80.
+
+| Run | Engine intervals | Median ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 20261231-010321-1525a8 | 1791 | 16.724 | 17.458 | 18.097 |
+| 20261231-010614-da544e | 1793 | 16.707 | 17.487 | 17.914 |
+
+Scenario, load order and camera matched. Only four persistent UUID fields
+differed in SkyrimPrefs.ini. Both passed 28 steps and restored the profile.
+OMSetRenderTargets was reported replaced, so Present data was withheld.
+These figures describe this test setup only.
+
+VR 1.4.15 with a virtual headset reached the end pose (174290, -100046,
+11620) and restored both times. Both 26-step runs exited normally.
+The probe returned 897 rows with 134 missing frame IDs on
+20261231-010847-357c8d and 901 rows with 133 missing on
+20261231-011210-72f63a. Each gap was one frame, the dropped counter was
+zero and OMSetRenderTargets was replaced. The report rejects both sessions.
+The underlying cause of the missing callbacks is unresolved. Do not
+interpolate, count samples as headset FPS or publish a VR baseline.

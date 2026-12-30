@@ -41,6 +41,18 @@ def intervals(times):
                 maxMs=gaps[-1])
 
 
+def coverage(timeline):
+    rows = list(csv.reader(timeline['csv'].splitlines()))
+    require(rows and rows.pop(0)==['frame','gameMs','autotest.riften.elapsedMs']
+            and len(rows)==timeline['rows'], 'Missing samples')
+    frames = [int(row[0]) for row in rows]
+    gaps = [b-a-1 for a,b in zip(frames,frames[1:])]
+    require(frames and all(gap>=0 for gap in gaps), 'Invalid frame sequence')
+    return dict(rows=len(rows), missedFrames=timeline['missedFrames'],
+                missingFrameIds=sum(gaps), largestGap=max(gaps,default=0),
+                dropped=timeline['dropped']), rows
+
+
 def report(folder):
     steps=read_run(folder)
     scene=steps['Environment']
@@ -57,23 +69,33 @@ def report(folder):
     status=steps['Route status']['result']
     require(status['routeState']=='done' and steps['Begin route']['armed'] is True,'Incomplete pass')
     timeline=steps['Timeline']
+    details,rows=coverage(timeline)
+    require(not any(details[key] for key in ('missedFrames','missingFrameIds','dropped')),
+            'Unusable probe recording '+json.dumps(details))
     for sample in [steps['Sample'],steps['Stop'],timeline]:
         require(sample['recordingId']==1 and sample['names']==['autotest.riften.elapsedMs']
                 and sample['missedFrames']==sample['dropped']==0,'Incomplete or foreign recording')
-    rows=list(csv.reader(timeline['csv'].splitlines()))
-    require(rows.pop(0)==['frame','gameMs','autotest.riften.elapsedMs'] and
-            len(rows)==timeline['rows']==steps['Stop']['rows'],'Missing samples')
+    require(len(rows)==steps['Stop']['rows'],'Changed probe length')
     taken=[(int(frame),float(t)) for frame,_,t in rows if t]
     require(len(taken)==status['samples'] and all(y[0]==x[0]+1 for x,y in zip(taken,taken[1:])),
             'Interrupted clock')
     draws=steps['Draws']
     require(draws['frames']>0 and draws['fps']>0,'Rendering window unavailable')
-    return dict(run=Path(folder).name,engine=intervals([t for _,t in taken]),
+    state=json.loads((Path(folder)/'state.json').read_bytes())
+    settings = {p.name:hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in (Path(folder)/'test-profile').glob('*.ini') if p.is_file()}
+    require(settings and state['id']==Path(folder).name, 'Missing run identity or settings')
+    return dict(settingsSha256=settings,profileSha256=state['preflight']['profileHashes'],
+                run=Path(folder).name,edition=state['gameEdition'],scenarioSha256=state['scenarioHash'],
+                coverage=details,engine=intervals([t for _,t in taken]),
                 hooksReplaced=draws['hooksReplaced'],
                 present=None if draws['hooksReplaced'] else {key:draws[key] for key in ('frames','seconds','fps','frameMs')},
                 loadOrder=steps['Load order'],environment=scene,camera=steps['Check camera'])
 
 if __name__=='__main__':
     import sys
-    print(json.dumps(report(sys.argv[1]),indent=2))
+    try:
+        print(json.dumps(report(sys.argv[1]),indent=2))
+    except (ValueError, KeyError, OSError, IndexError, TypeError) as exc:
+        sys.exit('Rejected benchmark: '+str(exc))
 
