@@ -11,12 +11,6 @@ from .speech_broker import audio_path
 from .storage import sha
 
 
-def require_event(event):
-    if (not isinstance(event, str) or not event.isascii() or not 1 <= len(event) <= 96
-            or not all(c.isalnum() or c in '._:-' for c in event)):
-        raise ValueError('Use a stable event ID of 1..96 ASCII letters, digits or ._:-')
-
-
 def scene_name_hints(scene):
     """Display candidates only. Preserve exact labels, IDs and the observation digest."""
     hints = {}
@@ -66,7 +60,9 @@ class Dialogue:
         return until
 
     def submit(self, event, *, text=None, worker=None, wav=None, input_id=None, max_ms=10000, speech=False):
-        require_event(event)
+        if (not isinstance(event, str) or not event.isascii() or not 1 <= len(event) <= 96
+                or not all(c.isalnum() or c in '._:-' for c in event)):
+            raise ValueError('Use a stable event ID of 1..96 ASCII letters, digits or ._:-')
         if sum(v is not None for v in (text, wav, input_id)) != 1:
             raise ValueError('Choose exactly one input for each turn')
         key = self.attached['runId'] + '.' + event

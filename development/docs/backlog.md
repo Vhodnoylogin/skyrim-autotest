@@ -45,7 +45,7 @@ interruption before qualifying a preset.
 
 ## Optional recording plugin for a managed run
 
-**Proposal.** Reuse the single-window capture checks in `manual_capture`
+**Proposal.** Reuse the single-window capture checks in `assisted_capture`
 and the Earn Your Shape 0.3.0 video trial
 to record a demonstration without a second launch ticket.
 
