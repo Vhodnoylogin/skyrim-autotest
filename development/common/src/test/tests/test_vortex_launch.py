@@ -116,8 +116,11 @@ class LaunchTest(unittest.TestCase):
                     patch.object(launch.queue_client,'bind',return_value=queue), \
                     patch.object(launch.native,'processes',side_effect=[[],[dict(name='SkyrimSE.exe',parent=42,pid=44)]]), \
                     patch.object(launch.native,'identity',return_value=dict(pid=44,path=str(root/'SkyrimSE.exe'))), \
-                    patch.object(launch.native,'alive',side_effect=[True,True,True,False]), \
-                    patch.object(launch.transport,'request',side_effect=[dict(pid=44),state,dict(pid=44),EMPTY]), \
+                    patch.object(launch.native,'alive',side_effect=[True,True,True,True,False]), \
+                    patch.object(launch.transport,'request',side_effect=[
+                        dict(pid=44),launch.transport.HTTPResponseError(
+                            504,'api/tool/inspect','queued task abandoned before entry'),
+                        dict(pid=44),state,dict(pid=44),EMPTY]), \
                     patch.object(launch,'wait_json',side_effect=bounded), \
                     subprocess.Popen(['node','-e',js,str(script),str(session),str(inventory)]) as host:
                 launch.run(args)

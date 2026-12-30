@@ -100,11 +100,19 @@ def observe(folder, game, edition, port, nonce, expected):
             continue
         if health.get('pid')!=ident['pid']:
             raise ValueError('Foreign DevBench endpoint')
-        state=transport.request(port,'api/tool/inspect',{'kind':'state'})
-        version=require_devbench_release(state,pid=ident['pid'],port=port,edition=edition)
-        if not native.alive(ident) or transport.request(port,'api/health',timeout=2).get('pid')!=ident['pid']:
-            raise ValueError('DevBench changed during verification')
-        mods=transport.request(port,'api/tool/inspect',{'kind':'mods'})
+        try:
+            state=transport.request(port,'api/tool/inspect',{'kind':'state'})
+            version=require_devbench_release(state,pid=ident['pid'],port=port,edition=edition)
+            if not native.alive(ident) or transport.request(port,'api/health',timeout=2).get('pid')!=ident['pid']:
+                raise ValueError('DevBench changed during verification')
+            mods=transport.request(port,'api/tool/inspect',{'kind':'mods'})
+        except transport.HTTPResponseError as error:
+            if error.status!=504 or 'queued task abandoned before entry' not in error.body:
+                raise
+            # HTTP can be listening before SKSE services the main thread.
+            # Recheck process and endpoint on the next bounded iteration.
+            time.sleep(.4)
+            continue
         if not native.alive(ident):
             raise ValueError('Game exited during verification')
         check_order(mods,expected)
