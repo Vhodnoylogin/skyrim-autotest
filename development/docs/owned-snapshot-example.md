@@ -40,8 +40,26 @@ owner. A window with no eligible call before the deadline yields no snapshot.
 Cleanup clears the pending request and attempts to restore the original import
 only while the wrapper still owns the slot. The executable on disk stays
 untouched. Successful delivery and restoration require runtime evidence.
-The VR example continues to use the deferred SKSE probe thread and its
-existing native lifecycle checks.
+
+### VR snapshots with a busy window
+
+On Skyrim VR 1.4.15 the window thread checks for messages at the start
+of a frame. If a message is present it drains the queue at a second site
+in the same loop. Waiting for the first check alone can starve a read on
+every frame even when the game is responsive.
+
+The VR reader validates both direct calls and both branches on the loaded
+image. A read may run on an empty first check, or on an empty drain after
+that same request observed the window owner receive a message at the
+first check. A drain in isolation, a different thread, a nested peek or
+a peek that still returns a message cannot deliver the snapshot.
+The caller in `taskAuthority.callerRva` records which check delivered it.
+The original timeout and the requirement to restore the import still apply.
+Actions that change game state continue to require the first site.
+
+The [native fixture](../common/src/test/tests/native/owned_vr_pump.cpp)
+checks forwarding, paired delivery, rejected calls, expiry, restoration
+and one-shot effects using a separate Windows test window.
 
 The [reused header](../common/src/main/native/observation/OwnedSnapshotProvider.h) keeps the
 bounded task, nonce and native lifecycle checks with the provider. The small

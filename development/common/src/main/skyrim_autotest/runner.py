@@ -2397,7 +2397,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         return 0 if session.state['result'] == 'passed' and session.state['restored'] else 1
 
 
-def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=1, queue_timeout=None, **options):
+def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=1, queue_timeout=None,
+             vr_boot_only=False, **options):
     """Choose the launch route once. A failed reservation must never fall back to direct."""
     from . import queue_client
 
@@ -2408,10 +2409,12 @@ def dispatch(profile, scenario, *, launch_notice=None, requester=None, attempts=
         if launch_notice is not None or options.get('order'):
             raise ValueError('--queue-timeout requires an automatic Launch Queue request')
     with queue_client.connection() as dashboard:
-        return _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, queue_timeout, options)
+        return _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, queue_timeout, options,
+                         vr_boot_only=vr_boot_only)
 
 
-def _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, queue_timeout, options):
+def _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, queue_timeout, options, *,
+              vr_boot_only=False):
     from . import __version__
     from .editions import target
     from .launch_attempts import await_free_host, repeat, run_on_board
@@ -2420,6 +2423,10 @@ def _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, 
     order = options.get('order')
     details = {}
     edition = target(P.value)['edition']
+    if vr_boot_only and (edition != 'vr' or attempts != 2 or not automatic or order or not options.get('input_pins')):
+        raise ValueError('VR boot recovery requires a pinned automatic VR run')
+    if vr_boot_only and (options.get('restart_idle_mo2') or P.value.get('reuse_test_profile')):
+        attempts = 1
     if automatic:
         if edition == 'vr' and not order:
             from .editions import input_route
@@ -2437,7 +2444,7 @@ def _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, 
         if not automatic:
             raise ValueError('A supplied ticket requires its Launch Queue installation')
         with native.SessionMutex():
-            history = repeat(scenario, once, attempts)
+            history = repeat(scenario, once, attempts, vr_boot_only=vr_boot_only)
         result = dict(history[-1], launchAttempts=history, launchMode='direct')
         print(json.dumps(result), flush=True)
         return 0 if result['result'] == 'passed' and result['restored'] else 1
@@ -2460,7 +2467,7 @@ def _dispatch(dashboard, profile, scenario, launch_notice, requester, attempts, 
             return 2
 
     try:
-        result = run_on_board(launch_notice, edition, scenario, once, attempts)
+        result = run_on_board(launch_notice, edition, scenario, once, attempts, vr_boot_only=vr_boot_only)
     except (ValueError, OSError, native.Busy) as error:
         if not hasattr(error, 'admission') and not hasattr(error, 'run_directory'):
             if automatic:
@@ -2487,8 +2494,11 @@ def main(argv=None):
             pins.add_argument('--expected-inputs', type=Path, help='JSON containing the approved run input pins')
             pins.add_argument('--expected-inputs-json', help='Inline input hashes supplied by the local agent API')
             item.add_argument('--board-db', type=Path, help='Require an eligible request on this standalone launch board')
-            item.add_argument('--launch-attempts', type=int, choices=range(1, 6),
-                              help='Maximum startup attempts including the first (default 3)')
+            boots = item.add_mutually_exclusive_group()
+            boots.add_argument('--launch-attempts', type=int, choices=range(1, 6),
+                               help='Maximum startup attempts including the first (default 3)')
+            boots.add_argument('--recover-vr-boot', action='store_true',
+                               help='Recover once after an unconnected, fully restored virtual VR boot')
             item.add_argument('--requester', help='Label the request when Dashboard is installed')
             item.add_argument('--queue-timeout', type=int, metavar='SECONDS',
                               help='Wait for automatic queue admission and an idle host (default 1800 seconds)')
@@ -2537,7 +2547,8 @@ def main(argv=None):
             return dispatch(args.profile, args.scenario, fault=args.fault, restart_idle_mo2=args.restart_idle_mo2,
                             driver_backend=args.driver_backend, input_backend=args.input_backend,
                             input_pins=input_pins, launch_notice=launch_notice, requester=args.requester,
-                            attempts=args.launch_attempts or 3, queue_timeout=args.queue_timeout)
+                            attempts=2 if args.recover_vr_boot else args.launch_attempts or 3,
+                            queue_timeout=args.queue_timeout, vr_boot_only=args.recover_vr_boot)
         finally:
             _progress_to_stderr.reset(progress)
     elif args.command == 'guardian':

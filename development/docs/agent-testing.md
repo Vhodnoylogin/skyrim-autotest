@@ -22,6 +22,23 @@ Keep the token private, request once and wait for acquisition with
 `canLaunch: true`. After restoration use `release --restored` and confirm
 `closed`. Never reserve twice or start a game merely to verify installation.
 
+### A virtual VR boot stops before DevBench connects
+
+The agent API can start one fresh process under the same request when a
+virtual headset run times out before its first connection. The first
+process must have been identified, stopped by the runner and observed
+exiting with its expected code. Complete evidence, unchanged protected
+saves and successful restoration are required. A physical headset,
+manager handoff, crash, ambiguous exit, connection or scenario activity
+prevents recovery. The original readiness deadline still applies.
+
+Use `api --single-boot` for a single-attempt diagnostic. The check response
+reports the selected policy in `recoverUnconnectedVRBoot`. Review
+`result.launchAttempts` for the directories and outcome of each boot. A
+successful second boot does not change the first boot's recorded failure.
+The last DLL mentioned in an SKSE log identifies a loading boundary.
+Attributing a hang to that DLL requires independent evidence.
+
 ## Test design
 
 Read the mod's design and public user flows. Identify its main value,

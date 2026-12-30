@@ -214,6 +214,27 @@ class VrTerminationTests(unittest.TestCase):
         state['devbenchStartupFailure']['boundary'] = 'no-coherent-runtime'
         self.assertTrue(launch_attempts.retryable(state))
 
+    def test_virtual_boot_only_keeps_first_receipt_and_reenters_once(self):
+        state = self.timed_out()
+        self.assertTrue(launch_attempts.retryable(state, vr_boot_only=True))
+        with TemporaryDirectory() as root, patch.object(launch_attempts.time, 'sleep'):
+            scenario = Path(root) / 'scenario.json'
+            scenario.write_text('{}')
+            next_boot = Mock(side_effect=[({'run': 'first', 'result': 'blocked'}, state),
+                                         ({'run': 'second', 'result': 'blocked'}, state)])
+            reclaim = Mock()
+            history = launch_attempts.repeat(scenario, next_boot, 2, vr_boot_only=True, before_retry=reclaim)
+            self.assertEqual([row['run'] for row in history], ['first', 'second'])
+            reclaim.assert_called_once_with()
+            with self.assertRaises(ValueError):
+                launch_attempts.repeat(scenario, next_boot, 3, vr_boot_only=True)
+            self.assertEqual(next_boot.call_count, 2)
+        for field in ('done', 'restored', 'forcedGameStop', 'collectionComplete'):
+            self.assertFalse(launch_attempts.retryable({**state, field: False}, vr_boot_only=True))
+        normal = dict(state, forcedGameStop=False, gameTermination={'kind': 'normal_close'})
+        self.assertTrue(launch_attempts.retryable(normal))
+        self.assertFalse(launch_attempts.retryable(normal, vr_boot_only=True))
+
     def test_no_retry_on_untrusted_exit_or_after_any_subject_or_api_activity(self):
         state = self.timed_out()
         for change in (
@@ -227,6 +248,7 @@ class VrTerminationTests(unittest.TestCase):
         ):
             with self.subTest(key=next(iter(change))):
                 self.assertFalse(launch_attempts.retryable({**state, **change}))
+                self.assertFalse(launch_attempts.retryable({**state, **change}, vr_boot_only=True))
         for key, number in [('predatesLaunch', 279), ('futureTimestamp', 1), ('coherentFiles', 1),
                             ('healthRequests', 1), ('boundSamples', 1)]:
             changed = deepcopy(state)

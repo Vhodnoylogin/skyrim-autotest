@@ -14,6 +14,7 @@
 namespace autotest::observation {
 
 inline constexpr std::uintptr_t vrPrimaryPumpReturnRva = 0x005B6DCB;
+inline constexpr std::uintptr_t vrDrainPumpReturnRva = 0x005B6E01;
 
 template <std::size_t N>
 struct DirectPumpSpan {
@@ -72,6 +73,12 @@ struct VRDirectPumpRecipe {
     // tests EAX and bypasses message dispatch when PeekMessageA returns zero.
     static constexpr std::array<BYTE, 6> primaryCall{0xFF, 0x15, 0x05, 0x8A, 0xFC, 0x00};
     static constexpr std::array<BYTE, 4> primaryContinuation{0x85, 0xC0, 0x74, 0x36};
+    // A nonempty primary peek enters the dispatch loop. Its last peek uses
+    // the same import and reaches the same empty branch after draining.
+    static constexpr std::array<BYTE, 6> drainCall{0xFF, 0x15, 0xCF, 0x89, 0xFC, 0x00};
+    static constexpr std::array<BYTE, 4> drainContinuation{0x85, 0xC0, 0x75, 0xCB};
+    static_assert(vrPrimaryPumpReturnRva + 4 + primaryContinuation[3] == vrDrainPumpReturnRva + 4);
+    static_assert(vrDrainPumpReturnRva + 4 + drainContinuation[3] - 256 == vrPrimaryPumpReturnRva + 5);
 
     static constexpr auto immutableSpans = std::tuple{
         DirectPumpSpan{0x3C, ntHeaderOffset}, DirectPumpSpan{0x160, amd64PeSignature},
@@ -79,6 +86,8 @@ struct VRDirectPumpRecipe {
         DirectPumpSpan{0x01E69000, peekNameThunk}, DirectPumpSpan{0x01E69FE6, peekHintAndName},
         DirectPumpSpan{vrPrimaryPumpReturnRva - primaryCall.size(), primaryCall},
         DirectPumpSpan{vrPrimaryPumpReturnRva, primaryContinuation},
+        DirectPumpSpan{vrDrainPumpReturnRva - drainCall.size(), drainCall},
+        DirectPumpSpan{vrDrainPumpReturnRva, drainContinuation},
     };
 };
 

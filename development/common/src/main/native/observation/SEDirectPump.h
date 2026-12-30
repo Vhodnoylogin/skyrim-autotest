@@ -52,9 +52,14 @@ struct SEDirectPumpRoute {
 };
 
 struct VRDirectPumpRoute {
+    static constexpr bool IsDrain(std::uintptr_t rva) noexcept
+    {
+        return rva == vrDrainPumpReturnRva;
+    }
+
     static constexpr bool AcceptsCaller(std::uintptr_t rva) noexcept
     {
-        return rva == vrPrimaryPumpReturnRva;
+        return rva == vrPrimaryPumpReturnRva || IsDrain(rva);
     }
 
     static constexpr std::array errors{
@@ -186,6 +191,9 @@ private:
         const Sample sample;
         std::optional<std::promise<const char*>> completion;
         std::atomic<Stage> stage{Stage::pending};
+        // Only the window owner touches this, at outermost depth. Never
+        // transfer a partial dispatch cycle to a later request.
+        bool draining = false;
     };
 
     enum class Change { done, conflict, protection, readback, unrestored };
@@ -346,6 +354,20 @@ private:
         }
     }
 
+    static bool EmptyReadSite(Pending& request, std::uintptr_t rva, BOOL result) noexcept
+    {
+        const bool approved = AcceptsCaller(rva);
+        if constexpr (requires { Route::IsDrain(rva); }) {
+            if (approved && Route::IsDrain(rva)) {
+                // An empty second call alone cannot prove a complete cycle.
+                // Effects are still confined to the primary site.
+                return !result && std::exchange(request.draining, false) && !request.completion;
+            }
+            request.draining = approved && result;
+        }
+        return approved && !result;
+    }
+
     static __declspec(noinline) BOOL WINAPI Intercept(LPMSG message, HWND window, UINT minimum, UINT maximum,
                                                       UINT remove) noexcept
     {
@@ -364,9 +386,9 @@ private:
             result = original(message, window, minimum, maximum, remove);
             originalError = GetLastError();
 
-            if (!result && request && AcceptsCaller(rva) &&
-                request->window.thread == GetCurrentThreadId() && request->stage.load() == Stage::pending &&
-                Clock::now() < request->deadline) {
+            if (request && request->window.thread == GetCurrentThreadId() &&
+                request->stage.load() == Stage::pending && Clock::now() < request->deadline &&
+                EmptyReadSite(*request, rva, result)) {
                 try {
                     TrySample(*request, rva);
                 } catch (...) {

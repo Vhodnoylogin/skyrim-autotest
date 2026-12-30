@@ -26,6 +26,7 @@ using autotest::observation::VRDirectPumpRoute;
 constexpr UINT fixtureMessage = WM_APP + 55;
 constexpr DWORD seedError = 0x4213;
 BOOL volatile outerBarrier;
+BOOL volatile drainBarrier;
 BOOL volatile otherBarrier;
 unsigned foreignCalls;
 
@@ -50,12 +51,20 @@ __declspec(noinline) BOOL OtherPeek(MSG& message, UINT filter, UINT flags)
     return result;
 }
 
+__declspec(noinline) BOOL DrainPeek(MSG& message)
+{
+    const auto result = PeekMessageA(&message, nullptr, 0, 0, PM_REMOVE);
+    drainBarrier = result;
+    return result;
+}
+
 struct FixtureImage {
     using Peek = BOOL (WINAPI*)(LPMSG, HWND, UINT, UINT, UINT);
     HMODULE module{};
     PVOID volatile* slot{};
     Peek original{};
     std::uintptr_t approved{};
+    std::uintptr_t drain{};
 
     static const FixtureImage& Get() noexcept;
 
@@ -166,6 +175,7 @@ const FixtureImage& FixtureImage::Get() noexcept
         if (image.slot && user) {
             image.original = reinterpret_cast<Peek>(GetProcAddress(user, "PeekMessageA"));
             image.approved = FindCallerRva(reinterpret_cast<const void*>(&OuterPeek), image.slot, image.module);
+            image.drain = FindCallerRva(reinterpret_cast<const void*>(&DrainPeek), image.slot, image.module);
         }
         return image;
     }();
@@ -173,7 +183,11 @@ const FixtureImage& FixtureImage::Get() noexcept
 }
 
 struct FixtureRoute : VRDirectPumpRoute {
-    static bool AcceptsCaller(std::uintptr_t rva) noexcept { return rva == FixtureImage::Get().approved; }
+    static bool IsDrain(std::uintptr_t rva) noexcept { return rva == FixtureImage::Get().drain; }
+    static bool AcceptsCaller(std::uintptr_t rva) noexcept
+    {
+        return rva == FixtureImage::Get().approved || (IsDrain(rva) && VRDirectPumpRoute::AcceptsCaller(0x005B6E01));
+    }
 };
 using Pump = DirectPump<FixtureImage, FixtureRoute>;
 
@@ -321,6 +335,9 @@ void CheckRestoredEffects(const SEWindowCensus& window, PVOID original)
         std::thread other([] { MSG value{}; OuterPeek(value); });
         other.join();
         Require(!OtherPeek(message, 0, PM_REMOVE) && effects == 0, "ineligible callback ran an effect");
+        Require(PostThreadMessageW(window.thread, fixtureMessage, 7, 8) && OuterPeek(message) &&
+                message.message == fixtureMessage && !DrainPeek(message) && effects == 0,
+                "a drain site authorized an effect");
         Require(!OuterPeek(message) && result.get() == nullptr, "restored callback did not run");
         Require(!OuterPeek(message) && effects == 1, "one-shot effect repeated");
     }
@@ -478,6 +495,28 @@ void CheckFixture()
     }
     CheckRestoredEffects(census, original);
     checkOriginal();
+    {
+        Require(image.drain && image.drain != image.approved && image.drain != other, "drain site is not distinct");
+        unsigned drained = 0;
+        Request request(census, [&](std::uintptr_t rva) {
+            Require(rva == image.drain && GetCurrentThreadId() == owner, "wrong drain authority");
+            ++drained;
+        });
+        request.AwaitArm();
+        MSG message{};
+        Require(!DrainPeek(message) && drained == 0, "orphaned drain admitted");
+        Require(PostThreadMessageW(owner, fixtureMessage, 1, 2) && OuterPeek(message) &&
+                !OtherPeek(message, 0, PM_REMOVE) && !DrainPeek(message) && drained == 0,
+                "a foreign call left a pending cycle active");
+        Require(PostThreadMessageW(owner, fixtureMessage, 7, 8) && PostThreadMessageW(owner, fixtureMessage, 9, 10),
+                "queue fixture failed");
+        Require(OuterPeek(message) && message.wParam == 7 && !drained, "primary message lost");
+        Require(DrainPeek(message) && message.wParam == 9 && !drained, "nonempty drain sampled");
+        Require(!DrainPeek(message) && drained == 1, "starved when the primary poll had input");
+        Require(!DrainPeek(message) && !OuterPeek(message) && drained == 1, "duplicate drain read");
+        Require(request.Finish() == nullptr, "drain did not restore");
+        checkOriginal();
+    }
     Require(DestroyWindow(window), "could not close the fixture window");
 }
 }
@@ -488,7 +527,7 @@ int main()
         CheckFixture();
         std::cout << "{\"status\":\"passed\",\"checks\":[\"forwarding_and_one_sample\","
                      "\"wrong_thread_and_timeout\",\"foreign_pointer_conflict\",\"protection_conflict\","
-                     "\"effect_after_restoration\",\"effect_timeout_before_claim\","
+                     "\"paired_empty_drain\",\"effect_after_restoration\",\"effect_timeout_before_claim\","
                      "\"effect_restoration_conflict\",\"effect_claim_before_timeout\"]}\n";
         return 0;
     } catch (const std::exception& error) {
