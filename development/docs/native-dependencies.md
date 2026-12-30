@@ -102,6 +102,17 @@ Use an x64 MSVC developer shell with the Windows SDK, CMake 3.24+ and Python
 fresh external directories. The generated receipts keep local paths and
 must stay out of the archives.
 
+The 0.7.0 Windows build uses MSVC 19.51.36256 (tools 14.51.36231) and SDK
+10.0.26100.0. Use clean directories. The reader and Physics compilers trim
+local project and build paths from source-location diagnostics. A pinned
+CommonLib static library may retain its own `IDDB.h` and `Interfaces.h` source
+paths in diagnostic strings. Those strings are not file dependencies.
+The Physics recipe adds `/Os` after `/O2`. With `/O2` alone, repeated compiles of
+the same translation unit sometimes emitted different instructions in standard
+library formatting code. Compare each packaged DLL and ZIP by SHA-256 even
+when the same toolset is used. Debug symbols and local build receipts are
+outside that comparison.
+
 1. Prepare the source and libraries described in `development/docs/plugin-api.md`
    and `development/plugins/world-observer/docs/se104.md`. Use matching headers
    and static libraries from each SDK. A game-compatible SDK checkout can point

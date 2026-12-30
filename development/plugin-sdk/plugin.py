@@ -127,7 +127,7 @@ def create(root, identifier, name, scope='actor'):
     save(root / 'plugin.json', spec)
 
 
-def build(project, output, toolchain, tests=False):
+def build(project, output, toolchain, tests=False, *, favor_size=False):
     """Use the same CommonLib build, runtime, headers and libraries as the chosen DevBench SDK."""
     spec = load(project/'plugin.json')
     config = header(spec)
@@ -144,7 +144,10 @@ def build(project, output, toolchain, tests=False):
     (output/'PluginConfig.h').write_bytes(config.encode())
     common = ['cl.exe','/nologo','/std:c++23preview','/Brepro','/DDEVBENCHAPI_GAME_SKYRIM=1','/MD','/EHsc','/utf-8','/O2','/permissive-',
               '/Zc:preprocessor','/bigobj', *('/D'+d for d in DEFINES.split()+settings.get('defines',[])),
+              *('/d1trimfile:' + p.resolve().as_posix() + '/' for p in (clib, project, output, api, SDK, native)),
               *('/I'+str(p.resolve(strict=True)) for p in includes)]
+    if favor_size:
+        common.append('/Os')
     if tests and spec.get('requiresCore'):
         executable = output / 'InstalledCoreTest.exe'
         subprocess.run(common + [str(SDK/'src/test/installed_core.cpp'), '/link', '/Brepro',

@@ -52,7 +52,9 @@ def build(settings, api_cache, modules, output):
     receipt = {}
     for name, project in projects.items():
         spec = plugin.load(project / 'plugin.json')
-        dll = plugin.build(project, output / name, toolchain, tests=True)
+        # /O2 alone varied the encoding of integer formatting between identical
+        # MSVC 19.51 invocations. Keep optimization and prefer compact encodings.
+        dll = plugin.build(project, output / name, toolchain, tests=True, favor_size=True)
         legal = output / name / 'notices'
         notices(legal, settings, name == 'fsmp')
         for edition in ('se', 'vr'):
