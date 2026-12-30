@@ -8,7 +8,7 @@ from . import __version__
 from . import component_selection
 from .config import P, ConfigurationError, load, template
 
-PUBLIC_COMMANDS = ("api", "connect", "act", "polygon", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
+PUBLIC_COMMANDS = ("api", "vortex-inspect", "connect", "act", "polygon", "init", "setup", "doctor", "guide", "prepare-vr", "config-check", "preflight", "run", "review-shutdown",
                    "status", "recover", "build-driver", "queue", "channel", "dashboard", "asr-bridge",
                    "owner-speech", "owner-text", "attach-interactive", "finish-interactive",
                    "compatibility")
@@ -113,6 +113,11 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, help="External configuration JSON; required for live operations")
     parser.add_argument("command", nargs="?", metavar="COMMAND", choices=PUBLIC_COMMANDS + MAINTENANCE_COMMANDS)
     args, rest = parser.parse_known_args(argv)
+    if args.command == 'vortex-inspect':
+        if args.config is not None:
+            parser.error('Vortex inspection takes a deployment inventory')
+        from .vortex_inspect import main as inspect_vortex
+        return inspect_vortex(['--help'] if args.help else rest)
     if args.command == 'dashboard':
         if args.config is not None:
             parser.error('Dashboard uses --db')
