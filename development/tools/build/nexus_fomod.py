@@ -11,18 +11,18 @@ EDITIONS = {'se': 'Special Edition / Anniversary Edition', 'vr': 'Skyrim VR'}
 # SDK builds with API core discovery. Both editions must be verified before
 # sharing any payload. In particular, never merge or rewrite their CBPC pins.
 OBSERVERS = {
-    'Geometry': ('1.1.3', 'Meshes, skin weights, bones and vertex samples.',
-                 '21a2987748d83f90c08e67429a1570fb0d9d86fbb05da9a3ac45b942770f75fd',
-                 '38e0e3f6a2d58043bc8f696208cc6a4ff0462c12584637d8496cf925d3f683d4'),
-    'Havok': ('1.2.2', 'Collision bodies and contact observations.',
-              'fe5f3c0e6e163df69ee7207ea11ed23fd3ec19f6bce947a5da73d179b106d06f',
-              'a30b549f385ab247a3efc975716f9f3648b158f90187990447dfd4faed114e10'),
-    'CBPC': ('1.1.2', 'Requires the matching CBPC build with collision event reporting.',
-             '7aec807791a74e32792b77bffe37e66ceef15a885aa0ed5391d1eb9066d5fd11',
-             'a6ef1824f7f2cb6a2249b5fb6c2fc339c20450bf9d5a452adc145be5f90528cf'),
-    'FSMP': ('1.1.2', 'Bodies, constraints and simulation steps. Requires compatible Faster HDT-SMP.',
-             '5a8cc30678f54032344b4440bea7f2b61171635a0f59d89820378ce22e4ffb5a',
-             'ba3542242cc5707040edf454da0e762c1a3e87af6343655e174a540a59ed2116'),
+    'Geometry': ('1.1.4', 'Meshes, skin weights, bones and vertex samples.',
+                 '60783a7b21d46c297ce4bce774937306eea109fdd840f7777f737ad236775fc1',
+                 'fa6164a91be6032ec5996fd92ea64054988c21cf68ed994e556bd29d678853bf'),
+    'Havok': ('1.2.3', 'Collision bodies and contact observations.',
+              'b0ca2f7b6c5d94d710fb7da900adcaea6a6f751dca35b291a21a4f9b519c2065',
+              'dffca51a6d8b59cf4bdc4b0857e6af08d887f067397374ae8258c6d6730f55da'),
+    'CBPC': ('1.1.3', 'Requires the matching CBPC build with collision event reporting.',
+             '6ea9849ffffd89c3bffc4ea18ff724dd3a2c869f7d1bc61d472a066e5bd8654e',
+             '795bcb46cf49e3dcc1a7211e4391a4f3540f1393aa8d6fa1cfa7de62a172bce2'),
+    'FSMP': ('1.1.3', 'Bodies, constraints and simulation steps. Requires compatible Faster HDT-SMP.',
+             'ea725396261ef059229a09aef3af6b4fd01ef4da9661a5df5d688f7a3bd57321',
+             '4499513e24f259fb499c997d77b0068239a1f827245ad1012856e24ea2f0bd36'),
 }
 
 
