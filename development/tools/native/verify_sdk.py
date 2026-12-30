@@ -14,12 +14,15 @@ def digest(path):
 
 
 def tree(folder):
-    """Hash exact bytes under portable, sorted relative names, independently of drive and mtime."""
     root = Path(folder).resolve(strict=True)
-    entries = sorted((p.relative_to(root).as_posix(), p) for p in root.rglob('*')
-                     if p.suffix.lower() in HEADERS and p.is_file())
+    return inventory(root, (p for p in root.rglob('*') if p.suffix.lower() in HEADERS and p.is_file()))
+
+
+def inventory(root, files):
+    """Hash exact bytes under portable, sorted relative names, independently of drive and mtime."""
+    entries = sorted((p.relative_to(root).as_posix(), p) for p in files)
     if not entries:
-        raise ValueError('Empty header directory: ' + str(root))
+        raise ValueError('Empty SDK input: ' + str(root))
     checksum = hashlib.sha256()
     names = set()
     for name, path in entries:
@@ -61,7 +64,10 @@ def world_se(settings):
 
 
 def wait_se(commonlib, prefix):
-    return dict(headers=dict(CommonLib=tree(commonlib / 'include'), prefix=tree(prefix / 'include')),
+    sources = json.loads(LOCK.read_bytes())['waitSources']
+    root = commonlib.resolve(strict=True) / 'src'
+    return dict(sources=inventory(root, (root / (path + '.cpp') for path in sources)),
+                headers=dict(CommonLib=tree(commonlib / 'include'), prefix=tree(prefix / 'include')),
                 libraries=libraries(prefix / 'lib' / name for name in ('fmt.lib', 'spdlog.lib', 'DirectXTK.lib')))
 
 

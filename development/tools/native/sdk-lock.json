@@ -101,7 +101,32 @@
       "directxtk.lib": "69c028b2ed7a1634d334b6a0055285244e2be6fdd978cbe5c34d03644cee88d7"
     }
   },
+  "waitSources": [
+    "RE/B/BSAtomic",
+    "RE/B/BSHandleRefObject",
+    "RE/B/BSPointerHandle",
+    "RE/G/GRefCountImpl",
+    "RE/M/Main",
+    "RE/N/NiPoint3",
+    "RE/N/NiRefObject",
+    "RE/P/PlayerCamera",
+    "RE/P/PlayerCharacter",
+    "RE/S/ScriptEventSourceHolder",
+    "RE/S/SkyrimVM",
+    "RE/U/UI",
+    "RE/V/VirtualMachine",
+    "REL/IDDB",
+    "REL/Module",
+    "REL/Relocation",
+    "REL/Version",
+    "REX/W32",
+    "SKSE/API",
+    "SKSE/Interfaces",
+    "SKSE/Logger",
+    "SKSE/Trampoline"
+  ],
   "waitSE": {
+    "sources": {"count": 22, "sha256": "8737cb9f3fe835df02b41c24787455bc61510aff17ee20cede29b30e0d166997"},
     "headers": {
       "CommonLib": {"count": 2105, "sha256": "15bcd961b715dd95b14c40e2a4fcfa8001af067ae18948d9a52f2d347ff95dd2"},
       "prefix": {"count": 248, "sha256": "a06f8adb29ca8eacbbae702bbcdc0852686cb9a120b09fad1a356cc40bf24e88"}

@@ -22,6 +22,7 @@ PREFIX = 'SKSE/SkyrimAutotest/'
 # This download has its own version. Core patches must not change observer bytes.
 PHYSICS_VERSION = '0.6.3'
 GUIDES = {'docs/nexus.md': 'START-HERE.md', 'docs/geometry-plugin.md': 'geometry-plugin.md',
+          'docs/native-dependencies.md': 'native-dependencies.md',
           'docs/physics-plugins.md': 'physics-plugins.md', 'docs/player-dialogue.md': 'player-dialogue.md'}
 RUNTIME = {'run.py', 'LICENSE', 'dependencies.json', FILENAME, *GUIDES}
 

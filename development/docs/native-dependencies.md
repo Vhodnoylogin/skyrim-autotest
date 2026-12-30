@@ -94,3 +94,72 @@ toolchain, especially when formatting, logging or vector layouts affect the ABI.
 | Text and logging | VR world 11.0.2 / 1.15.0, wait 12.2.0 / 1.17.0, Physics and SE world use spdlog 1.16.0 with standard formatting | [fmt 12.2.1](https://github.com/fmtlib/fmt/releases/tag/12.2.1), [spdlog 1.17.0](https://github.com/gabime/spdlog/releases/tag/v1.17.0) |
 | JSON, CSV and INI | VR world 3.11.3 and 8.99, modern SDKs 3.12.0 and 8.92 with SimpleIni 4.25 or 4.27 | [JSON 3.12.0](https://github.com/nlohmann/json/releases/tag/v3.12.0), [rapidcsv 9.09](https://github.com/d99kris/rapidcsv/releases/tag/v9.09), [SimpleIni 4.28](https://github.com/brofield/simpleini/releases/tag/v4.28) |
 | Math, textures, code generation | Physics and SE world use 2024.02, 24.2.0 and 7.06. The wait prefix has its own header and library hashes. | [DirectXMath June 2026](https://github.com/microsoft/DirectXMath/releases/tag/jun2026), [DirectXTK December 2026](https://github.com/microsoft/DirectXTK/releases/tag/dec2026), [Xbyak 7.49](https://github.com/herumi/xbyak/tree/v7.49) |
+
+## Rebuild from the repository
+
+Use an x64 MSVC developer shell with the Windows SDK, CMake 3.24+ and Python
+3.11+. Run these commands at the repository root. The paths below stand for
+fresh external directories. The generated receipts keep local paths and
+must stay out of the archives.
+
+1. Prepare the source and libraries described in `development/docs/plugin-api.md`
+   and `development/plugins/world-observer/docs/se104.md`. Use matching headers
+   and static libraries from each SDK. A game-compatible SDK checkout can point
+   to the separate 1.44.0 API cache via `devbenchApi`.
+2. For Physics, start with the seven include directories in `plugin-api.md`.
+   Append the patched Bullet include root, the CLAW `stock-fsmp` directory and
+   its `upstream` subdirectory, in that order. Add `LinearMath.lib` to
+   `libraries` and `BT_USE_SSE_IN_API` to `defines`. The CBPC and FSMP inputs
+   must be the real matching DLLs from the relevant packages. They are read to
+   verify identities and construct separate manifests. They are never copied.
+3. For the VR reader, save each archive named in
+   `plugins/world-observer/dependencies.json` as `<key>-<tag>.tar.gz` without
+   unpacking or recompressing it. For the SE reader, save the raw files listed
+   under `providerAPIs` in `se-dependencies.json` with the listed filenames.
+4. Check the wait helper inputs against `docs/se-wait.md`. For the virtual
+   driver, cache the upstream archive from `driver.archive` in
+   `dependencies/driver-dedb8ab.zip` under the external runtime. The driver
+   builder separately fills `dependencies/driver-source-files` on its first
+   online build. Use `--offline` on subsequent builds to require that cache.
+
+```powershell
+$src = (Resolve-Path ./development).Path
+$deps = 'D:/TestBuilds/inputs'
+$work = 'D:/TestBuilds/autotest'
+$api = "$deps/devbench/include"
+$native = "$src/tools/native"
+$reader = "$src/plugins/world-observer/tools"
+
+python -IB "$native/verify_sdk.py" --physics-toolchain "$deps/physics.json" --se-manifest "$deps/se.json" --wait-commonlib "$deps/wait/commonlib" --wait-prefix "$deps/wait/prefix"
+python -IB "$reader/build_se.py" --build-dir "$work/reader-se" --sdk-manifest "$deps/se.json" --devbench-api-cache $api --provider-api-cache "$deps/providers"
+python -IB "$reader/build.py" --build-dir "$work/reader-vr" --source-archive-cache "$deps/tarballs" --devbench-api-cache $api
+python -IB "$native/build_se_wait.py" --commonlib "$deps/wait/commonlib" --prefix "$deps/wait/prefix" --output "$work/wait"
+python -IB "$native/build_physics.py" --toolchain "$deps/physics.json" --devbench-api-cache $api --se-cbpc "$deps/se/cbp.dll" --vr-cbpc "$deps/vr/cbp.dll" --fsmp "$deps/hdtsmp64.dll" --output "$work/physics"
+```
+
+To build the VR adapter directly from the checkout, run
+`python -B -m skyrim_autotest.build_driver --runtime D:/TestBuilds/autotest/runtime --offline`
+from `development/common/src/main`. Omit `--offline` to fill the source cache.
+No game, MO2, registration or file replacement is part of a build.
+
+Stop on any failed command. `verify_sdk.py` compares the release SDK against
+`sdk-lock.json`. It sorts exact relative POSIX header names, hashes each file,
+then hashes the concatenated UTF-8 names, each followed by one NUL byte and
+the 32 raw digest bytes. The wait helper's selected CommonLib source files use the same recipe. Libraries are checked separately. A developer can use
+`plugin-sdk/plugin.py` for a separate custom build. A release with different
+inputs needs new evidence, updated pins and affected in-game checks.
+
+After verifying each native receipt, put only the respective
+`Release/SkyrimWorldObserver.dll` under `$work/world/se` and `$work/world/vr`.
+Compare the emitted schema hashes with `world_state.BUILDS`. Build the source
+kit, verify its manifest, then assemble the four archives with the same inputs.
+
+```powershell
+python -IB "$src/tools/build_distribution.py" --output "$work/dist"
+$sha = (Get-FileHash -Algorithm SHA256 "$work/dist/manifest.json").Hash.ToLowerInvariant()
+python -IB "$src/tools/build/build_nexus.py" --distribution "$work/dist" --manifest-sha256 $sha --world-dir "$work/world" --se-wait-dir "$work/wait" --observers "$work/physics/optional" --devbench-api-cache $api --vr-runtime "$work/runtime" --output "$work/packages"
+```
+
+The archive builder compares input identities to the checked-in runtime pins.
+A successful offline build proves packaging consistency. Game qualification
+requires installation from those exact archives with verified dependencies.

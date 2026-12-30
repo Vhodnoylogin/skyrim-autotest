@@ -104,6 +104,18 @@ class SdkInventoryTests(TestCase):
             (first / 'api/more.hpp').write_bytes(b'first')
             self.assertNotEqual(expected, verify_sdk.tree(first))
 
+    def test_selected_translation_units_are_pinned_too(self):
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            source = folder / 'wait.cpp'
+            source.write_bytes(b'first')
+            expected = verify_sdk.inventory(folder, [source])
+            source.write_bytes(b'changed')
+            self.assertNotEqual(expected, verify_sdk.inventory(folder, [source]))
+            source.unlink()
+            with self.assertRaises(FileNotFoundError):
+                verify_sdk.inventory(folder, [source])
+
     def test_reject_empty_headers_and_duplicate_libraries(self):
         with TemporaryDirectory() as work:
             folder = Path(work)
