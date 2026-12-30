@@ -77,7 +77,6 @@ def _world_files(directory, edition):
 
 def _vr_driver_files(runtime_dir):
     """Package only the approved x64 adapter and its two exact configuration files."""
-    from skyrim_autotest import runner
     if runtime_dir is None:
         raise ValueError('Use --vr-runtime with the approved external native build')
     try:
@@ -86,13 +85,8 @@ def _vr_driver_files(runtime_dir):
         raise ValueError('Unexpected VR adapter build or source catalogue') from exc
     if manifest['dllSha256'] != vr_driver.BUILD['dllSha256']:
         raise ValueError('Unexpected VR adapter digest')
-    files = {vr_driver.DLL: dll}
-    with ZipFile(io.BytesIO(runner.stock_driver_archive(runtime_dir))) as archive:
-        for name, pin in vr_driver.RESOURCES.items():
-            data = archive.read('null/' + name)
-            if hashlib.sha256(data).hexdigest() != pin:
-                raise ValueError('Unexpected virtual driver resource: ' + name)
-            files[name] = data
+    with ZipFile(io.BytesIO(vr_driver.stock_archive(runtime_dir))) as archive:
+        files = {vr_driver.DLL: dll, **vr_driver.settings(archive)}
         license_text = archive.read('null/VALVE-OPENVR-LICENSE.txt')
     prefix = 'skyrim_autotest/' + vr_driver.DIRECTORY + '/'
     output = {prefix + name: data for name, data in files.items()}
@@ -126,6 +120,8 @@ def _edition_spec(raw, edition):
     if edition == 'vr':
         upstream = spec['driver']
         if (upstream['source'] != vr_driver.SOURCE or upstream['sdkHeader'] != vr_driver.SDK_HEADER
+                or upstream['archive'] != vr_driver.ARCHIVE_URL or upstream['archiveSha256'] != vr_driver.ARCHIVE_SHA256
+                or upstream['upstreamDllSha256'] != vr_driver.STOCK_DLL_SHA256
                 or any(upstream[k] != vr_driver.BUILD[k] for k in ('commit', 'sdkHeaderSha256'))):
             raise ValueError('Driver source or OpenVR SDK pin differs from the native runtime')
         data['driver'] = dict(vr_driver.manifest(), bundleSha256=vr_driver.bundle_sha256(),

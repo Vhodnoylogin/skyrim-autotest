@@ -10,6 +10,21 @@ void Write(std::ostream& out,const autotest::Frame& f){
         out<<d.x<<' '<<d.y<<' '<<d.z<<' '<<d.w<<' '<<d.qx<<' '<<d.qy<<' '<<d.qz<<' ';
         if(i){out<<d.pressed<<' '<<d.touched<<' ';for(auto v:d.axes)out<<v<<' ';}}
 }
+bool CheckAck(const std::filesystem::path& directory, const autotest::Frame& frame,
+              unsigned int expectedRoles, unsigned int expectedErrors, bool expired,
+              unsigned long long expectedTick) {
+    std::ifstream ack(directory/"ack.txt");
+    std::string magic, instance, owner, command, extra;
+    unsigned int version, roles, errors, isExpired;
+    unsigned long long seq, at, until;
+    if (!(ack >> magic >> version >> instance >> owner >> seq >> command >> at >> until
+              >> roles >> errors >> isExpired) || (ack >> extra)) return false;
+    return magic=="SKYRIM_AUTOTEST_ACK" && version==2 && instance==autotest::Instance() &&
+           owner==frame.owner && seq==frame.seq && command==frame.command &&
+           at==expectedTick && until==frame.tick+frame.lease && roles==expectedRoles &&
+           errors==expectedErrors && isExpired==unsigned(expired) && !autotest::Shared().ackPending;
+}
+
 int main(){
     autotest::Device supported;
     supported.pressed=1ULL<<33;supported.touched=1ULL<<32;supported.axes[2]=.7;
@@ -30,7 +45,7 @@ int main(){
     }
     autotest::State state;autotest::Frame f;
     f.owner=std::string(32,'a');f.command=std::string(32,'b');f.seq=77;f.tick=1000;f.lease=500;f.valid=true;
-    f.devices[2].pressed=4;f.devices[2].touched=4;f.devices[2].axes[0]=.5;
+    f.devices[2].pressed=4;f.devices[2].touched=1ULL<<32;f.devices[2].axes[0]=.5;
     auto t=autotest::Clock::time_point{};
     if(!autotest::Accept(state,f,1000,t))return 11;
     if(autotest::Accept(state,f,1300,t+std::chrono::milliseconds(300)))return 12; // Same seq never extends lease.
@@ -52,7 +67,9 @@ int main(){
     {std::stringstream input;Write(input,f);input<<" trailing";autotest::Frame parsed;if(autotest::Parse(input,parsed))return 22;}
     {std::stringstream input("77 123456");autotest::Frame parsed;if(autotest::Parse(input,parsed))return 23;}
     {auto bad=f;bad.lease=5001;std::stringstream input;Write(input,bad);autotest::Frame parsed;if(autotest::Parse(input,parsed))return 24;}
-    auto directory=std::filesystem::path(autotest::Directory());std::filesystem::create_directories(directory);
+    auto directory=std::filesystem::path(autotest::Directory());
+    if(directory!=std::filesystem::current_path()/"SkyrimVR Autotest"/"" ||
+       !std::filesystem::create_directory(directory))return 39;
     f.tick=GetTickCount64();f.lease=500;
     {std::ofstream file(directory/"frame.txt");Write(file,f);}
     auto accepted=autotest::Read();if(!accepted.valid||accepted.devices[2].pressed!=4)return 25;
@@ -62,7 +79,7 @@ int main(){
     auto reader=CreateFileA(file.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,
                             OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(reader==INVALID_HANDLE_VALUE)return 36;
-    autotest::Applied(accepted,2,true);
+    autotest::Applied(accepted,2,autotest::SupportedComponents(accepted.devices[2]));
     auto originalTick=autotest::Shared().ackTick;
     if(!autotest::Shared().ackPending)return 38;
     CloseHandle(reader);
@@ -71,13 +88,21 @@ int main(){
     auto same=autotest::Read();
     if(!same.valid||same.seq!=accepted.seq||same.tick!=accepted.tick||same.lease!=accepted.lease)return 37;
     autotest::Applied(same,0,true);
-    {std::ifstream ack(directory/"ack.txt");std::string magic,instance,owner,command;unsigned int version,roles,errors,isExpired;
-     unsigned long long seq,at,until;ack>>magic>>version>>instance>>owner>>seq>>command>>at>>until>>roles>>errors>>isExpired;
-     if(!ack||magic!="SKYRIM_AUTOTEST_ACK"||version!=2||owner!=f.owner||seq!=77||command!=f.command||roles!=7||errors||isExpired||at!=originalTick||until!=f.tick+f.lease||autotest::Shared().ackPending)return 26;}
+    if(!CheckAck(directory,f,7,0,false,originalTick))return 26;
     {std::ofstream truncated(directory/"frame.txt");truncated<<"SKYRIM_AUTOTEST 2 ";}
     if(autotest::Read().devices[2].pressed!=4)return 27;
     Sleep(600);expired=autotest::Read();
-    if(expired.valid||expired.devices[2].pressed||expired.devices[2].touched||expired.devices[2].axes[0])return 28;
+    if(expired.valid||expired.devices[2].pressed||expired.devices[2].touched)return 28;
+    for(auto value:expired.devices[2].axes)if(value!=0)return 40;
+
+    if(!CheckAck(directory,f,0,0,true,autotest::Shared().ackTick))return 43;
+    // A parseable frame can request an unsupported component. Its ACK must report an error.
+    ++f.seq;f.tick=GetTickCount64();f.devices[2].touched=4;
+    {std::ofstream file(directory/"frame.txt");Write(file,f);}
+    auto invalid=autotest::Read();
+    if(!invalid.valid||invalid.seq!=f.seq)return 41;
+    autotest::Applied(invalid,2,autotest::SupportedComponents(invalid.devices[2]));
+    if(!CheckAck(directory,f,0,4,false,autotest::Shared().ackTick))return 42;
     std::cout<<"PASS: monotonic expiry, original lease on repeat/partial IO, owner exclusion/high-water, stale/future/version rejection and exact component ACK.\n";
     return 0;
 }

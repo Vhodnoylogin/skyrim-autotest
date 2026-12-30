@@ -58,11 +58,18 @@ class RootBuilderRunnerTests(unittest.TestCase):
         archive = runner.ROOT / 'dependencies/driver-dedb8ab.zip'
         archive.parent.mkdir(parents=True)
         driver = b'synthetic null driver, never loaded'
+        self.resources = {name: name.encode() for name in vr_driver.RESOURCES}
+        self.enterContext(mock.patch.dict(vr_driver.RESOURCES,
+            {name: hashlib.sha256(data).hexdigest() for name, data in self.resources.items()}))
         with zipfile.ZipFile(archive, 'w') as stream:
             stream.writestr('null/bin/win64/driver_null.dll', driver)
-        for patch in (mock.patch.object(runner, 'DRIVER_ZIP_HASH', runner.sha(archive)),
-                      mock.patch.object(runner, 'DRIVER_DLL_HASH', hashlib.sha256(driver).hexdigest()),
-                      mock.patch.object(runner.urllib.request, 'urlopen', side_effect=AssertionError('network forbidden')),
+            stream.writestr('null/bin/win64/driver_null.pdb', b'debug data')
+            stream.writestr('null/bin/win32/driver_null.dll', b'unused')
+            for name, data in self.resources.items():
+                stream.writestr('null/' + name, data)
+        for patch in (mock.patch.object(vr_driver, 'ARCHIVE_SHA256', runner.sha(archive)),
+                      mock.patch.object(vr_driver, 'STOCK_DLL_SHA256', hashlib.sha256(driver).hexdigest()),
+                      mock.patch.object(vr_driver.urllib.request, 'urlopen', side_effect=AssertionError('network forbidden')),
                       mock.patch.dict(os.environ, {'PROGRAMDATA': str(self.root / 'program-data')}),
                       mock.patch.object(native, 'alive', side_effect=lambda identity: bool(
                           identity and self.fixture.identities.get(identity['pid']) == identity))):
@@ -182,6 +189,23 @@ class RootBuilderRunnerTests(unittest.TestCase):
         self.assertEqual(event['kind'], 'configured')
         self.assertEqual(event['initialPoseSource'], 'owned-neutral-frame')
         self.assertEqual(event['installedDriverSha256'], manifest['dllSha256'])
+        self.assertEqual(event['upstreamDriverSha256'], vr_driver.STOCK_DLL_SHA256)
+        self.assertNotIn('driverHash', event)
+
+        driver = self.root / 'steamvr/drivers/null'
+        files = {**self.resources, vr_driver.DLL: adapter.read_bytes()}
+        self.assertEqual({p.relative_to(driver).as_posix(): p.read_bytes()
+                          for p in driver.rglob('*') if p.is_file()}, files)
+        session.verify_prepared_inputs()
+        self.assertEqual(session.state['preparedInputsAtDispatch']['fileAdapterSha256'], manifest['dllSha256'])
+        with mock.patch.dict(session.state, driverManifest=None), self.assertRaises(runner.Blocked):
+            session.verify_prepared_inputs()
+        for name, original in files.items():
+            with self.subTest(member=name):
+                (driver / name).write_bytes(original + b'!')
+                with self.assertRaises(runner.Blocked):
+                    session.verify_prepared_inputs()
+                (driver / name).write_bytes(original)
 
     def test_bundled_driver_stages_and_restores_only_the_selected_files(self):
         from skyrim_autotest import vr_driver
@@ -205,7 +229,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
               mock.patch.dict(vr_driver.BUILD, dllSha256=hashlib.sha256(payload[vr_driver.DLL]).hexdigest()),
               mock.patch.dict(vr_driver.RESOURCES, {name: hashlib.sha256(payload[name]).hexdigest()
                                                     for name in vr_driver.RESOURCES}),
-              mock.patch.object(runner, 'stock_driver_archive', side_effect=AssertionError('archive accessed'))):
+              mock.patch.object(vr_driver, 'stock_archive', side_effect=AssertionError('archive accessed'))):
             session.setup()
             self.assertEqual(session.state['driverManifest'], vr_driver.manifest())
             self.assertEqual({k: (driver / k).read_bytes() for k in payload}, payload)

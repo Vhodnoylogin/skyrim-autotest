@@ -75,7 +75,7 @@ class VRQualificationInputsTests(unittest.TestCase):
         driver.write_bytes(b'inert protocol adapter')
         stock = driver_build.parent / 'driver-dedb8ab.zip'
         stock.write_bytes(b'inert pinned stock driver archive')
-        pin = patch.object(runner, 'DRIVER_ZIP_HASH', runner.sha(stock))
+        pin = patch.object(vr_driver, 'ARCHIVE_SHA256', runner.sha(stock))
         pin.start()
         self.addCleanup(pin.stop)
         _, catalogue = vr_driver.source_inputs()
@@ -103,7 +103,7 @@ class VRQualificationInputsTests(unittest.TestCase):
         before = snapshot()
         receipt = qualification_inputs.check_files(configuration, {'edition': 'vr'})
         self.assertEqual(receipt, {'edition': 'vr', 'stagedSourcesVerified': 1, 'steamVrImages': 8,
-                                   'fileAdapterSha256': runner.sha(driver), 'stockDriverArchiveSha256': runner.DRIVER_ZIP_HASH})
+                                   'fileAdapterSha256': runner.sha(driver), 'stockDriverArchiveSha256': vr_driver.ARCHIVE_SHA256})
         self.assertEqual(before, snapshot())
 
     def test_changed_binary_and_external_driver_fail_admission(self):
@@ -128,7 +128,7 @@ class VRQualificationInputsTests(unittest.TestCase):
         configuration, _, _, _, driver, _ = self._files()
         stock = driver.parent.parent / 'driver-dedb8ab.zip'
         stock.unlink()
-        with patch.object(runner.urllib.request, 'urlopen') as network:
+        with patch.object(vr_driver.urllib.request, 'urlopen') as network:
             with self.assertRaisesRegex(runner.Blocked, 'not prepared'):
                 qualification_inputs.check_files(configuration, {'edition': 'vr'})
             self.assertFalse(stock.exists())
@@ -142,10 +142,10 @@ class VRQualificationInputsTests(unittest.TestCase):
         stock = driver.parent.parent / 'driver-dedb8ab.zip'
         original = stock.read_bytes()
         stock.unlink()
-        with patch.object(runner.urllib.request, 'urlopen', return_value=io.BytesIO(b'changed')):
+        with patch.object(vr_driver.urllib.request, 'urlopen', return_value=io.BytesIO(b'changed')):
             with self.assertRaisesRegex(runner.Blocked, 'driver archive hash mismatch'):
-                runner.stock_driver_archive(configuration['runtime'], download=True)
+                vr_driver.stock_archive(configuration['runtime'], download=True)
             self.assertFalse(stock.exists())
-        with patch.object(runner.urllib.request, 'urlopen', return_value=io.BytesIO(original)):
-            self.assertEqual(runner.stock_driver_archive(configuration['runtime'], download=True), original)
+        with patch.object(vr_driver.urllib.request, 'urlopen', return_value=io.BytesIO(original)):
+            self.assertEqual(vr_driver.stock_archive(configuration['runtime'], download=True), original)
             self.assertEqual(stock.read_bytes(), original)

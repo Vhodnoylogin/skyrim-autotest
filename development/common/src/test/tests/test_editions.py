@@ -266,7 +266,7 @@ class EditionTests(unittest.TestCase):
         session = runner.Session(directory, state)
         original = config.P.mo2_ini.read_bytes()
         with (patch.object(runner, 'verified_driver_build', side_effect=AssertionError('VR driver accessed')),
-              patch.object(runner.urllib.request, 'urlopen', side_effect=AssertionError('download attempted')),
+              patch('urllib.request.urlopen', side_effect=AssertionError('download attempted')),
               patch.object(save_protection, 'documents_folder', return_value=self.root / 'Documents')):
             session.setup()
         paths = [p['path'] for p in state['snapshots']]

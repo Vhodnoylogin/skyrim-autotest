@@ -62,6 +62,13 @@ for the adapter. See `docs/driver-protocol.md` for ownership, button masks,
 expiry and acknowledgement. A driver acknowledgement and a pose read in the
 game are separate observations.
 
+Both a bundled run and a standalone file-driver run stage the same three
+paths. The standalone route verifies the Devkit archive and its x64 DLL, then
+reads the two pinned settings from that archive. It writes the locally built
+adapter directly. The legacy Devkit backend still uses the upstream tree.
+Recovery can identify an interrupted two-step installation from an earlier
+version only with the original pinned archive and no launch or input intent.
+
 Review on 2026-12-30 found two upstream changes worth tracking.
 
 * [Devkit 2.0.2](https://github.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/releases/tag/Release_v2.0.2)
@@ -151,7 +158,11 @@ python -IB "$native/build_physics.py" --toolchain "$deps/physics.json" --devbenc
 To build the VR adapter directly from the checkout, run
 `python -B -m skyrim_autotest.build_driver --runtime D:/TestBuilds/autotest/runtime --offline`
 from `development/common/src/main`. Omit `--offline` to fill the source cache.
-No game, MO2, registration or file replacement is part of a build.
+From the repository root, run `python -IB development/common/src/test/tests/test_driver_lease.py --runtime D:/TestBuilds/autotest/runtime`
+to exercise the protocol against those exact headers. Keep the original build
+directory for this test. It compiles in a fresh temporary directory, isolates
+`PROGRAMDATA` and checks the acknowledgements for accepted and rejected inputs.
+Neither step starts MO2 or the game, registers a driver or replaces live files.
 
 Stop on any failed command. `verify_sdk.py` compares the release SDK against
 `sdk-lock.json`. It sorts exact relative POSIX header names, hashes each file,
