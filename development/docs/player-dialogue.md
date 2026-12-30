@@ -65,9 +65,18 @@ Use `maxMs` from 500 to 30000, default 10000. On an older worker with
 `speakListen=false`, use separate `autotest_speak` and `autotest_listen`
 calls. They do not reserve both devices across the gap.
 
-`Я готов`, `Я готова` and `Готов` are examples of `ready`. Prefer a complete
-phrase. The agent also gets ordinary speech, including objections, with
-timed segments, language, duration and the utterance ID. Use the whole reply.
+Prefer a complete reply. Short words are harder to distinguish by ear.
+
+| Player says | Agent receives | What to do |
+| --- | --- | --- |
+| `Я готов`, `Я готова` | `ready` | Announce the next measurement before starting it. |
+| `Я не готов`, `Я не готова`, `Подожди` | `wait` | Pause and wait for fresh confirmation. |
+| `Отмена`, `Не снимай`, `Снять не надо` | `stop` | Drop the pending step. |
+| `Сделай скриншот`, `Снять` | `screenshot` | Check `capturePending` and use that reply's ID for one shot. |
+
+The agent receives the whole transcript, timed segments, language, duration
+and utterance ID. Only complete phrases match. Leave unclear words such as
+`Готовь` or `Топ` as ordinary `speech` and ask the player to clarify.
 A transcription may miss a negation. A readiness hint only applies to the
 current low-risk step and never authorizes a consequential action. On a
 negative, unclear or missing reply, pause. `heard=false` and `listenError`

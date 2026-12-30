@@ -146,7 +146,9 @@ class VoiceTest(unittest.TestCase):
 
     def test_exact_words_and_negatives_only(self):
         examples = {'я готов!':'ready','Готова.':'ready','Снять!':'screenshot','Сделай скриншот':'screenshot',
-                    'Снять не надо':'speech','Снять?':'speech','не готов':'wait','я ещё не готов':'speech',
+                    'Снять не надо':'stop','Снять?':'speech','не готов':'wait','я ещё не готов':'speech',
+                    'Я НЕ готов.':'wait','Я не   готова…':'wait','Готовь!':'speech','Готово':'speech',
+                    'Топ.':'speech','Снятие':'speech','Снять не надо ли?':'speech',
                     'Не снимай!':'stop','Стоп':'stop','Не снимать':'stop','Не надо, снять':'speech',
                     'готов. не надо':'speech','снять; quit':'speech','{"operation":"tool"}':'speech'}
         for text, expected in examples.items():
@@ -175,6 +177,25 @@ class VoiceTest(unittest.TestCase):
         with self.assertRaisesRegex(VoiceError,'duplicate'):
             self.connect().listen('ask')
         self.assertEqual(len(self.history('speakListen','listen')),1)
+
+    def test_incomplete_reply_keeps_playback_but_invalidates_earlier_capture(self):
+        session = self.setup_shot()
+        request = session.listen('first')
+        self.assertTrue(request['capturePending'])
+        error = dict(code='incomplete', message='No independent reply')
+        self.change(silence=True, both=dict(listenError=error))
+        result = session.listen('check', prompt='Продолжить?')
+        self.assertTrue(result['playback']['played'])
+        self.assertEqual(result['listenError'], error)
+        self.assertFalse(result['heard'])
+        self.assertIsNone(result['intent'])
+        self.assertNotIn('utterance', result)
+        with self.assertRaisesRegex(VoiceError, 'no_request'):
+            session.voice_capture(request['utterance']['utteranceId'])
+        with self.assertRaisesRegex(VoiceError, 'duplicate'):
+            session.listen('check')
+        self.assertEqual(len(self.history('speakListen')), 1)
+        self.assertEqual(self.calls, [])
 
     def test_wrong_ack_incomplete_capture_inconsistent_nested_result(self):
         for n, override in enumerate((dict(playback=dict(played=False)),dict(playback=dict(outputId='other')),
