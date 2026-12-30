@@ -27,7 +27,16 @@ function stateOf(api, selectors) {
             check(mod?.state === 'installed' && mod.installationPath, 'Missing enabled mod');
             return {id, type:mod.type || '', source:mod.installationPath};
         }).sort((a,b) => a.id.localeCompare(b.id));
-    return {game, profile:profile.id, instance:state.app.instanceId, root, enabled};
+    // Native masters may be implicit. Compare only explicit enabled entries.
+    const plugins = Object.entries(state.loadOrder).filter(([,row]) => row.enabled)
+        .map(([name,row]) => {
+            check(Number.isSafeInteger(row.loadOrder) && row.loadOrder>=0 &&
+                  state.session.plugins.pluginList[name]?.deployed === true,
+                  'Plugin deployment is unknown');
+            return {name, index:row.loadOrder};
+        }).sort((a,b) => a.index-b.index);
+    check(plugins.every((item,i) => i===0 || item.index>plugins[i-1].index), 'Ambiguous plugin order');
+    return {game, profile:profile.id, instance:state.app.instanceId, root, enabled, plugins};
 }
 
 async function inspect(api, {selectors, util}) {

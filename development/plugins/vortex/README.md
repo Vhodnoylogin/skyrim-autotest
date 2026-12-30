@@ -10,9 +10,9 @@ Skyrim deployment**. Select a private directory for the JSON inventory.
 The inventory includes your game path, profile and enabled mod IDs.
 For ordinary Data deployments, verify the bytes independently with
 
-    python -m skyrim_autotest vortex-inspect inventory.json --edition se --game "D:\Games\Skyrim Special Edition" --profile PROFILE_ID
+    python -m skyrim_autotest vortex-inspect inventory.json --edition se --game "D:\Games\Skyrim Special Edition" --profile PROFILE_ID --plugins "D:\TestProfile\plugins.txt"
 
-Use the profile ID in the export. The CLI checks only the listed files.
+Use the profile ID in the export. The CLI verifies listed file hashes and compares the order of explicit starred entries in the supplied plugins.txt. Implicit masters are outside this check.
 It cannot attest to an active profile, exclude unmanaged files, or prove
 that plugins.txt, INIs or saves are isolated. Never treat the inventory as
 launch permission. Unsupported deployment types, merges and redirections
@@ -22,3 +22,4 @@ Run node src/test/check.js with a private TEMP and the common Python
 test_vortex_inspect suite. Before enabling launches, test deployment,
 conflict resolution, active downloads, save isolation and rollback on
 disposable instances of both editions under Launch Queue.
+
