@@ -21,6 +21,12 @@ def _require(ok, reason):
         raise Blocked('MO2 environment: ' + reason)
 
 
+def _unavailable(row):
+    reason = row.get('reason')
+    code = reason if isinstance(reason, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,95}', reason) else 'blocked'
+    return f'Bridge refused preparation ({code}). Coordinate environment restoration with the owner before retrying.'
+
+
 def _read(cfg, lease, token, request, timeout=4):
     _require(native.identity(lease['manager']['pid']) == lease['manager'], 'manager process changed')
     row = request(cfg['bridge_port'], 'environment', token=token, timeout=timeout)
@@ -87,6 +93,7 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
                 and result.get('ready') is False and result.get('state') == 'blocked'):
             lease['refused'] = True
             session.save()
+        raise Blocked('MO2 environment: ' + _unavailable(result))
     _require(op.get('state') == 'succeeded' and op.get('httpStatus') == 200
              and _matches(result, lease, target) and result.get('applied') is True, action + ' not confirmed')
     row = _read(cfg, lease, token, transport.request)
@@ -120,7 +127,8 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
     row = _read(cfg, lease, token, transport.request)
     _require(row['profile'] == lease.get('originalProfile', lease['profile']), 'initial profile changed')
     _require((row.get('state') == 'idle' and row.get('leaseId') is None)
-             or (row.get('state') == 'restored' and row.get('ready') is True), 'deployment unavailable')
+             or (row.get('state') == 'restored' and row.get('ready') is True),
+             _unavailable(row) if row.get('state') == 'blocked' else 'deployment unavailable')
     state['environmentLease'] = lease
     _change(session, lease, token, 'prepare', 'prepared', row['profile'], options)
 

@@ -135,6 +135,25 @@ class EnvironmentTests(unittest.TestCase):
             self.prepare()
         self.assertFalse(self.posts)
 
+    def test_blocked_before_prepare(self):
+        self.row.update(state='blocked', reason='foreignDeployment')
+        with self.assertRaisesRegex(env.Blocked, 'foreignDeployment'):
+            self.prepare()
+        self.assertFalse(self.posts)
+        self.assertNotIn('environmentLease', self.state)
+
+    def test_refused_before_change(self):
+        def refused(*args, **kwargs):
+            reply = self.request(*args, **kwargs)
+            if 'operation' in reply:
+                reply['operation'].update(state='refused', result=dict(
+                    state='blocked', reason='foreignDeployment', recoveryRequired=False, applied=False, ready=False))
+            return reply
+        with patch.object(env.transport, 'request', refused), self.assertRaisesRegex(env.Blocked, 'foreignDeployment'):
+            self.prepare()
+        env.restore(self.session)
+        self.assertEqual(self.posts, ['environment/prepare'])
+
     def test_already_occupied(self):
         self.row.update(leaseId='elsewhere', state='prepared', ready=True)
         with self.assertRaises(env.Blocked):
