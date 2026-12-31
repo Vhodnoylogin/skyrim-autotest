@@ -220,5 +220,33 @@
       "20261231-123926-1c441d",
       "20261231-123305-ad2160"
     ]
+  },
+  {
+    "id": "stress-package",
+    "goal": "Measure bounded chicken and cheese batches in fresh QASmoke worlds",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-130313-83febc",
+      "20261231-131540-d6959a",
+      "20261231-130559-c39b15",
+      "20261231-131006-77f5f5"
+    ]
+  },
+  {
+    "id": "stress-empty",
+    "goal": "Benchmark humanoid dummies and objects on an empty plane and identify a performance threshold",
+    "requestedOn": "2026-12-30",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "",
+    "completedOn": ""
   }
 ]

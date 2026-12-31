@@ -23,3 +23,14 @@ Both H.264 samples decoded completely with one checkpoint each. No missing IDs i
 |---|---|
 | Skyrim-Autotest-Video-0.1.0.zip | 5810b2899449a0a9411d0877058f8635d1f5f7fa20156d6ea00daf765a8c058f |
 | Skyrim-Autotest-Riften-0.1.0.zip | 0f352f0d77c2826377457f5c098f453b9ada731cef33a4dac1a1b096a8fb462c |
+
+## Stress 0.1.0
+
+Generate a bounded QASmoke stress scenario with stress.py. Select cheese wheels or chicken NPCs, then run analyze.py against the restored session. The report verifies new reference IDs at each level. Engine frequency is estimated from frame numbers and receipt timestamps. Present FPS is omitted for replaced hooks. The tested sequence was 0, 4, 8 and 12 additions. No empty-plane, humanoid dummy or crash-limit claim.
+
+| Workload | SE | VR |
+|---|---|---|
+| Actors | 20261231-130313-83febc | 20261231-130559-c39b15 |
+| Cheese | 20261231-131540-d6959a | 20261231-131006-77f5f5 |
+
+All four additional games exited with code 0 and passed restoration, original save and queue closure checks. Skyrim-Autotest-Stress-0.1.0.zip SHA-256 is 107c9dd484f2b9a7aa8f9062ce489b85be72ddbd4b43b479632fc19385b86b6d.

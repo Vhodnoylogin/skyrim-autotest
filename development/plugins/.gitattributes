@@ -1,0 +1,4 @@
+# Keep the exact text bytes of the game-qualified 0.1.0 add-ons.
+riften/README.md text eol=crlf
+riften/configure.py -text
+stress/stress.py text eol=crlf
