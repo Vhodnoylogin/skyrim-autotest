@@ -45,6 +45,14 @@ class EnvironmentTests(unittest.TestCase):
                 self.assertEqual(body['vfsPins'], [])
                 self.row.update(originalProfile=self.row['profile'], testProfile=body['testProfile'],
                                 profile=body['testProfile'], evidence=dict(profileReady=True, vfsReady=True))
+                if 'vrCalibration' in body:
+                    self.row['evidence']['profile'] = dict(vrCalibration=dict(body['vrCalibration'],
+                        sourceVerified=True, preferencesVerified=True, heightOffset='-1.250',
+                        beforePresent=False, beforeSha256=env.sha256(b'').hexdigest(), preparedSha256='f'*64))
+                if 'stagedPlugins' in body:
+                    self.plugins = body['stagedPlugins']
+                    self.row['evidence']['stagedPlugins'] = [dict(p, sourceVerified=True, copyVerified=True,
+                        vfsVerified=True) for p in self.plugins]
                 if 'saveFixture' in body:
                     self.row['evidence']['profile'] = dict(saveFixture=dict(body['saveFixture'],
                         sourceVerified=True, copyVerified=True, localDirectory=r'D:\Profiles\Test\saves'))
@@ -57,6 +65,9 @@ class EnvironmentTests(unittest.TestCase):
             if 'originalProfile' in self.row:
                 self.row.update(profile=self.row['originalProfile'], ready=True, recoveryRequired=False)
                 self.row['evidence'].update(profileRestored=True)
+                if hasattr(self, 'plugins'):
+                    self.row['evidence']['stagedPlugins'] = [dict(p, removed=True, vfsRestored=True)
+                                                             for p in self.plugins]
         if self.lose:
             raise TimeoutError
         self.op = dict(route='/'+route, operationId=body['operationId'], id='b:' + '1'*32, terminal=True,
@@ -115,6 +126,41 @@ class EnvironmentTests(unittest.TestCase):
             with patch.dict(profile['copiedProfileMods'], enabledMods=[]), self.assertRaises(env.Blocked):
                 env.verify(self.state, 'private', request, 1)
             env.restore(self.session)
+
+    def test_registered_resources(self):
+        self.row.update(profile='Original')
+        caps = self.bridge['capabilities']
+        caps.update(environmentScope=env.SCOPE, environmentVrCalibration='registered-preferences/1',
+                    environmentStagedPlugins='registered-overwrite/1')
+        calibration = dict(resourceId='VR.1', sourceSha256='c'*64)
+        plugins = [dict(resourceId=n, sha256='a'*64, destination='SKSE/Plugins/'+n+'.dll') for n in ('A','B')]
+        def prepare():
+            env.prepare(self.session, self.bridge, self.manager, 'private', original_profile='Original',
+                        vr_calibration=calibration, staged_plugins=plugins)
+        with self.assertRaises(env.Blocked):
+            prepare()
+        self.cfg['game_edition'] = 'vr'
+        with patch.dict(self.cfg, vr_hardware={}), self.assertRaises(env.Blocked):
+            prepare()
+        with patch.dict(calibration, resourceId='VR.'), self.assertRaises(env.Blocked):
+            prepare()
+        with patch.dict(plugins[0], destination='SKSE/Plugins/../other.dll'), self.assertRaises(env.Blocked):
+            prepare()
+        self.assertFalse(self.posts)
+        prepare()
+        evidence = self.row['evidence']
+        before = evidence['stagedPlugins']
+        height = evidence['profile']['vrCalibration']
+        for key in height:
+            with patch.dict(height, {key:None}), self.assertRaises(env.Blocked):
+                env.verify(self.state, 'private', self.request, 1)
+        with patch.dict(evidence, stagedPlugins=before[::-1]), self.assertRaises(env.Blocked):
+            env.verify(self.state, 'private', self.request, 1)
+        with patch.dict(before[0], vfsVerified=False), self.assertRaises(env.Blocked):
+            env.verify(self.state, 'private', self.request, 1)
+        env.restore(self.session)
+        with patch.dict(evidence, stagedPlugins=before):
+            self.assertFalse(env._matches(self.row, self.state['environmentLease'], 'restored'))
 
     def test_save_pair(self):
         self.row.update(profile='Original')

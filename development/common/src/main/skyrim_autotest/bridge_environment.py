@@ -1,4 +1,5 @@
 """Delegate deployment to the exact MO2 process used for the managed run."""
+from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 import re
 import time
@@ -79,6 +80,48 @@ def _selection_matches(evidence, lease):
                     for k in ('enabledMods', 'enabledPlugins')))
 
 
+def _digest(value):
+    return isinstance(value, str) and bool(re.fullmatch('[0-9a-f]{64}', value))
+
+
+def _resource(item, plugin=False):
+    fields = {'resourceId', 'sha256', 'destination'} if plugin else {'resourceId', 'sourceSha256'}
+    _require(isinstance(item, dict) and set(item) == fields and all(isinstance(v, str) for v in item.values())
+             and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', item['resourceId'])
+             and not item['resourceId'].endswith('.') and _digest(item['sha256' if plugin else 'sourceSha256']),
+             'invalid registered resource')
+    if plugin:
+        _require(re.fullmatch(r'SKSE/Plugins/[^/\\:\x00-\x1f]+[.](?i:dll)', item['destination']),
+                 'invalid registered plugin destination')
+    return dict(item)
+
+
+def _confirmed(actual, expected, flags):
+    return (isinstance(actual, dict) and all(actual.get(k) == v for k, v in expected.items())
+            and all(actual.get(k) is True for k in flags))
+
+
+def _resources_match(evidence, lease, state):
+    if 'vrCalibration' in lease:
+        profile = evidence.get('profile')
+        row = profile.get('vrCalibration') if isinstance(profile, dict) else None
+        if not (_confirmed(row, lease['vrCalibration'], ('sourceVerified', 'preferencesVerified'))
+                and isinstance(row.get('heightOffset'), str)
+                and re.fullmatch(r'[+-]?[0-9]{1,3}(?:\.[0-9]{1,8})?', row['heightOffset'])
+                and type(row.get('beforePresent')) is bool and _digest(row.get('preparedSha256'))
+                and _digest(row.get('beforeSha256'))
+                and (row['beforePresent'] or row['beforeSha256'] == sha256(b'').hexdigest())):
+            return False
+    if 'stagedPlugins' not in lease:
+        return True
+    rows = evidence.get('stagedPlugins')
+    pins = lease['stagedPlugins']
+    flags = (('removed', 'vfsRestored') if state == 'restored'
+             else ('sourceVerified', 'copyVerified', 'vfsVerified'))
+    return (isinstance(rows, list) and len(rows) == len(pins)
+            and all(_confirmed(row, pin, flags) for row, pin in zip(rows, pins)))
+
+
 def _matches(row, lease, state):
     profile = lease.get('originalProfile', lease['profile']) if state == 'restored' else lease['profile']
     if not (_bound(row, lease) and row.get('state') == state and row.get('ready') is True
@@ -89,6 +132,7 @@ def _matches(row, lease, state):
     evidence = row.get('evidence')
     keys = ('profileRestored',) if state == 'restored' else ('profileReady', 'vfsReady')
     return (isinstance(evidence, dict) and all(evidence.get(k) is True for k in keys)
+            and _resources_match(evidence, lease, state)
             and ('copiedProfileMods' not in lease or _selection_matches(evidence, lease))
             and ('saveFixture' not in lease or _pair_matches(evidence, lease)))
 
@@ -140,7 +184,7 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
 
 
 def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=(), order_sha256=None,
-            save_fixture=None, copied_profile_mods=None):
+            save_fixture=None, copied_profile_mods=None, vr_calibration=None, staged_plugins=None):
     state = session.state
     cfg = state['configuration']
     _require(bridge.get('capabilities', {}).get('environment') == SCHEMA
@@ -178,10 +222,23 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
         lease['saveDirectory'] = str(PureWindowsPath(root) / lease['profile'] / 'saves')
         lease['saveFixture'] = dict(save_fixture)
         options['saveFixture'] = dict(save_fixture)
+    caps = bridge['capabilities']
+    if vr_calibration is not None:
+        _require(original_profile is not None and runtime == 'vr-virtual'
+                 and caps.get('environmentVrCalibration') == 'registered-preferences/1',
+                 'registered virtual calibration unavailable')
+        options['vrCalibration'] = lease['vrCalibration'] = _resource(vr_calibration)
+    if staged_plugins is not None:
+        _require(original_profile is not None and isinstance(staged_plugins, list) and staged_plugins
+                 and caps.get('environmentStagedPlugins') == 'registered-overwrite/1',
+                 'registered plugin staging unavailable')
+        plugins = [_resource(item, True) for item in staged_plugins]
+        _require(len({p['destination'].casefold() for p in plugins}) == len(plugins),
+                 'duplicate registered plugin destination')
+        options['stagedPlugins'] = lease['stagedPlugins'] = plugins
     source = None
     if copied_profile_mods is not None:
         from .copied_profile import validate
-        caps = bridge['capabilities']
         _require(original_profile is not None and runtime == 'se'
                  and caps.get('environmentSourceOrder') == 'profile-order/1'
                  and caps.get('environmentCopiedProfileMods') == 'se-reduction/1',
