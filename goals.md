@@ -198,6 +198,24 @@
     "gameVersions": ["SE/AE", "VR"],
     "targetRelease": "",
     "completedOn": "",
-    "progress": "Client integration in progress. Verify native prepare and restore, managed launch, recovery and preservation of the source profile."
+    "progress": "The client can request native preparation and restoration. Local profile handling and VFS checks remain until Bridge confirms the complete environment.",
+    "acceptance": [
+      "Bridge owns MO2 profiles, deployment, VFS checks and restoration. Launch Queue owns scheduling. Autotest consumes the readiness receipt for the requested session without inspecting manager internals or duplicating checks.",
+      "Identify the running game and runtime. Support current versions and restrict only operations missing required capabilities. Report the reason for each unavailable operation.",
+      "Run scripted and agent-driven tests and analyze results. Defer the semi-manual mode until Speech Broker is ready."
+    ]
+  },
+  {
+    "id": "bethesda-shared-core",
+    "goal": "Extract a shared test engine and build separate applications for Bethesda games.",
+    "requestedOn": "2026-12-31",
+    "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Other Bethesda games to be selected"],
+    "targetRelease": "",
+    "completedOn": "",
+    "acceptance": [
+      "Keep scenario orchestration, agent interaction and reporting independent of game-specific SDKs and mod managers.",
+      "Isolate runtime identification, capabilities, commands and observations behind game adapters. Keep SKSE bindings in the Skyrim adapter.",
+      "Build and verify separate applications sharing the same core for Skyrim and a second game."
+    ]
   }
 ]
