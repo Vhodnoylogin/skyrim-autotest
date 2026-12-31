@@ -238,10 +238,43 @@ class EditionTests(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigurationError, 'vr_shutdown'):
             config.configure(dict(vr, vr_shutdown=True))
 
+    def test_se_root_payload_and_old_cache_do_not_identify_a_plugin(self):
+        (config.P.mods / 'Inactive/Root').mkdir(parents=True)
+        self.preflight()
+        (config.P.mods / 'DevBench/Root').mkdir(parents=True)
+        cache = config.P.mo2 / 'plugins/data/RootBuilder/Skyrim/old'
+        cache.mkdir(parents=True)
+        self.preflight()
+        (cache / 'BuildData.json').write_text('{}')
+        with self.assertRaisesRegex(runner.Blocked, 'Root Builder'):
+            self.preflight()
+
+    def test_se_linked_loader_must_still_be_registered_in_game(self):
+        loader = config.P.game / 'skse64_loader.exe'
+        payload = config.P.mods / 'Managed/Root' / loader.name
+        payload.parent.mkdir(parents=True)
+        loader.rename(payload)
+        try:
+            loader.symlink_to(payload)
+        except OSError as error:
+            if getattr(error, 'winerror', None) != 1314:
+                raise
+            loader.hardlink_to(payload)
+            resolve = Path.resolve
+            link = patch.object(Path, 'resolve', lambda path, *a, **kw:
+                                payload if path == loader else resolve(path, *a, **kw))
+            link.start()
+            self.addCleanup(link.stop)
+        self.preflight()
+        ini = config.P.mo2_ini
+        ini.write_text(ini.read_text().replace(str(loader), str(payload)))
+        with self.assertRaisesRegex(runner.Blocked, 'Registered SKSE'):
+            self.preflight()
+
     def test_se_rejects_foreign_vr_session_and_ambiguous_root_builder(self):
         with patch.object(runner.native, 'processes', return_value=[{'name': 'SkyrimVR.exe', 'pid': 1}]):
             with self.assertRaisesRegex(runner.Blocked, 'Existing'): runner.preflight('Source')
-        (config.P.mo2 / 'plugins/data/RootBuilder').mkdir(parents=True)
+        (config.P.mo2 / 'plugins/rootbuilder').mkdir(parents=True)
         with self.assertRaisesRegex(runner.Blocked, 'Root Builder'): self.preflight()
 
     def test_stale_other_game_loader_and_unqualified_reused_or_root_paths_are_rejected(self):

@@ -110,9 +110,9 @@ def root_builder_files(configuration, source, edition, *, require_idle=True):
         original = originals[0]
         data = original.parent.parent
     elif edition == 'se' and (
-            configuration.get('root_builder_passive') or (mo2 / 'plugins/data/RootBuilder').exists()
-            or (mo2 / 'plugins/rootbuilder').exists()
-            or any((mod / 'Root').is_dir() for mod in Path(configuration['mods']).iterdir())):
+            configuration.get('root_builder_passive') or (mo2 / 'plugins/rootbuilder').exists()
+            or any((mo2 / 'plugins/data/RootBuilder').rglob('BuildData.json'))):
+        # A Root folder is a payload, not evidence of a deployment by Root Builder.
         if not configuration.get('root_builder_passive'):
             raise Blocked('SE Root Builder integration is not qualified; no Root Builder files will be modified')
         from . import root_builder_passive
