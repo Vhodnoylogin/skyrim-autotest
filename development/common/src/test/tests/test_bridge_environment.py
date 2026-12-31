@@ -37,16 +37,23 @@ class EnvironmentTests(unittest.TestCase):
             return self.op
         self.assertIn(body['operationId'], self.saved[-1])
         self.assertEqual((body['expectedInstance'], body['expectedServerBootId'], body['expectedProfile']),
-                         ('i', 'b', 'Test'))
+                         ('i', 'b', self.row['profile']))
         self.posts.append(route)
         if route == 'environment/prepare':
             self.assertEqual(body['sourceProfile'], 'Base')
+            if 'testProfile' in body:
+                self.assertEqual(body['vfsPins'], [])
+                self.row.update(originalProfile=self.row['profile'], testProfile=body['testProfile'],
+                                profile=body['testProfile'], evidence=dict(profileReady=True, vfsReady=True))
             self.row.update(runtime=body['runtime'], sourceProfile='Base', leaseId=body['leaseId'],
                             state='prepared', ready=True)
         else:
             self.assertEqual(route, 'environment/restore')
             self.assertEqual(body['leaseId'], self.row['leaseId'])
             self.row.update(state='restored')
+            if 'originalProfile' in self.row:
+                self.row.update(profile=self.row['originalProfile'], ready=True, recoveryRequired=False,
+                                evidence=dict(profileRestored=True))
         if self.lose:
             raise TimeoutError
         self.op = dict(route='/'+route, operationId=body['operationId'], id='b:' + '1'*32, terminal=True,
@@ -55,6 +62,32 @@ class EnvironmentTests(unittest.TestCase):
 
     def prepare(self):
         env.prepare(self.session, self.bridge, self.manager, 'private')
+
+    def test_delegated(self):
+        self.row.update(profile='Original')
+        self.bridge['capabilities']['environmentScope'] = env.SCOPE
+        env.prepare(self.session, self.bridge, self.manager, 'private', original_profile='Original')
+        env.verify(self.state, 'private', self.request, 1)
+        for field in ('profileReady', 'vfsReady'):
+            with patch.dict(self.row['evidence'], {field: False}), self.assertRaises(env.Blocked):
+                env.verify(self.state, 'private', self.request, 1)
+        env.restore(self.session)
+        self.assertEqual(self.row['profile'], 'Original')
+
+    def test_partial_rollback(self):
+        self.row.update(profile='Original')
+        self.bridge['capabilities']['environmentScope'] = env.SCOPE
+        self.lose = True
+        with self.assertRaises(TimeoutError):
+            env.prepare(self.session, self.bridge, self.manager, 'private', original_profile='Original')
+        self.lose = False
+        self.row.update(profile='Original', state='blocked', ready=False, recoveryRequired=True)
+        for key in ('serverBootId', 'instanceId', 'leaseId', 'testProfile', 'originalProfile', 'profile'):
+            with patch.dict(self.row, {key:'other'}), self.assertRaises(env.Blocked):
+                env.restore(self.session)
+        self.assertEqual(len(self.posts), 1)
+        env.restore(self.session)
+        self.assertEqual(self.posts[-1], 'environment/restore')
 
     def test_round_trip(self):
         self.prepare()

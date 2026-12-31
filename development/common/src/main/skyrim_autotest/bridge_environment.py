@@ -9,6 +9,7 @@ from . import native, transport
 from .session_guard import Blocked
 
 SCHEMA = 'mo2-environment/1'
+SCOPE = 'profile-vfs-deployment/1'
 
 
 def installed(mo2):
@@ -24,18 +25,32 @@ def _read(cfg, lease, token, request, timeout=4):
     _require(native.identity(lease['manager']['pid']) == lease['manager'], 'manager process changed')
     row = request(cfg['bridge_port'], 'environment', token=token, timeout=timeout)
     _require(isinstance(row, dict) and row.get('schema') == SCHEMA and all(
-        row.get(k) == lease[k] for k in ('instanceId', 'serverBootId', 'profile')),
+        row.get(k) == lease[k] for k in ('instanceId', 'serverBootId'))
+        and row.get('profile') in (lease['profile'], lease.get('originalProfile', lease['profile'])),
         'wrong instance, boot, profile or schema')
     return row
 
 
+def _bound(row, lease):
+    return (isinstance(row, dict) and row.get('schema') == SCHEMA and all(
+        row.get(k) == lease[k] for k in ('leaseId', 'instanceId', 'serverBootId', 'runtime', 'sourceProfile'))
+        and ('originalProfile' not in lease or (row.get('originalProfile') == lease['originalProfile']
+             and row.get('testProfile') == lease['profile'])))
+
+
 def _matches(row, lease, state):
-    return (isinstance(row, dict) and row.get('schema') == SCHEMA and row.get('state') == state
-            and row.get('ready') is True and all(row.get(k) == lease[k] for k in (
-                'leaseId', 'instanceId', 'serverBootId', 'profile', 'runtime', 'sourceProfile')))
+    profile = lease.get('originalProfile', lease['profile']) if state == 'restored' else lease['profile']
+    if not (_bound(row, lease) and row.get('state') == state and row.get('ready') is True
+            and row.get('profile') == profile and row.get('recoveryRequired', False) is False):
+        return False
+    if 'originalProfile' not in lease:
+        return True
+    evidence = row.get('evidence')
+    keys = ('profileRestored',) if state == 'restored' else ('profileReady', 'vfsReady')
+    return isinstance(evidence, dict) and all(evidence.get(k) is True for k in keys)
 
 
-def _change(session, lease, token, action, target):
+def _change(session, lease, token, action, target, expected_profile, options=None):
     cfg = session.state['configuration']
     port = cfg['bridge_port']
     route = 'environment/' + action
@@ -43,10 +58,12 @@ def _change(session, lease, token, action, target):
     _require(key not in lease, 'unconfirmed previous ' + action + ', refusing replay')
     lease[key] = uuid4().hex
     body = dict(operationId=lease[key], expectedInstance=lease['instanceId'],
-                expectedServerBootId=lease['serverBootId'], expectedProfile=lease['profile'],
+                expectedServerBootId=lease['serverBootId'], expectedProfile=expected_profile,
                 leaseId=lease['leaseId'], iUnderstandTheRisk='yes-I-read-the-docs-and-accept-irreversible-changes')
     if action == 'prepare':
         body.update(runtime=lease['runtime'], sourceProfile=lease['sourceProfile'])
+        if options:
+            body.update(options)
     session.save()  # Persist intent before transport, never store the credential.
     response = transport.request(port, route, body, token=token, timeout=10)
     op = response.get('operation') if isinstance(response, dict) else None
@@ -66,8 +83,10 @@ def _change(session, lease, token, action, target):
                                           token=token, timeout=3)
     result = op.get('result')
     if action == 'prepare' and op.get('state') == 'refused' and isinstance(result, dict) and result.get('applied') is False:
-        lease['refused'] = True
-        session.save()
+        if ('originalProfile' not in lease and 'recoveryRequired' not in result) or (result.get('recoveryRequired') is False
+                and result.get('ready') is False and result.get('state') == 'blocked'):
+            lease['refused'] = True
+            session.save()
     _require(op.get('state') == 'succeeded' and op.get('httpStatus') == 200
              and _matches(result, lease, target) and result.get('applied') is True, action + ' not confirmed')
     row = _read(cfg, lease, token, transport.request)
@@ -76,7 +95,7 @@ def _change(session, lease, token, action, target):
     session.save()
 
 
-def prepare(session, bridge, manager, token):
+def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=(), order_sha256=None):
     state = session.state
     cfg = state['configuration']
     _require(bridge.get('capabilities', {}).get('environment') == SCHEMA
@@ -87,11 +106,23 @@ def prepare(session, bridge, manager, token):
     lease = dict(serverBootId=bridge['serverBootId'], instanceId=bridge['instanceId'],
                  manager=manager, profile=state['testProfileName'], sourceProfile=state['preflight']['profile'],
                  leaseId=uuid4().hex, runtime=runtime, state='pending')
+    options = {}
+    if original_profile is not None:
+        _require(bridge['capabilities'].get('environmentScope') == SCOPE and
+                 isinstance(original_profile, str) and original_profile and original_profile != lease['profile'],
+                 'profile and VFS delegation unavailable')
+        lease['originalProfile'] = original_profile
+        options.update(testProfile=lease['profile'], vfsPins=list(vfs_pins))
+        if order_sha256 is not None:
+            options['orderSha256'] = order_sha256
+    else:
+        _require(not vfs_pins and order_sha256 is None, 'pins require profile delegation')
     row = _read(cfg, lease, token, transport.request)
+    _require(row['profile'] == lease.get('originalProfile', lease['profile']), 'initial profile changed')
     _require((row.get('state') == 'idle' and row.get('leaseId') is None)
              or (row.get('state') == 'restored' and row.get('ready') is True), 'deployment unavailable')
     state['environmentLease'] = lease
-    _change(session, lease, token, 'prepare', 'prepared')
+    _change(session, lease, token, 'prepare', 'prepared', row['profile'], options)
 
 
 def verify(state, token, request, timeout):
@@ -117,5 +148,7 @@ def restore(session):
         lease['state'] = 'restored'
         session.save()
         return
-    _require(_matches(row, lease, 'prepared'), 'cannot confirm deployment ownership for recovery')
-    _change(session, lease, token, 'restore', 'restored')
+    partial = (_bound(row, lease) and row.get('state') == 'blocked'
+               and row.get('ready') is False and row.get('recoveryRequired') is True)
+    _require(partial or _matches(row, lease, 'prepared'), 'cannot confirm deployment ownership for recovery')
+    _change(session, lease, token, 'restore', 'restored', row['profile'])
