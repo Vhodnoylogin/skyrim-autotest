@@ -55,7 +55,7 @@ class RootBuilderRunnerTests(unittest.TestCase):
         (self.fixture.profile / 'plugins.txt').write_text('*synthetic.esm\n')
         self.fixture.ini.write_text('[General]\nselected_profile=@ByteArray(Source)\n' + self.fixture.ini.read_text())
         runner.configure(self.value)
-        archive = runner.ROOT / 'dependencies/driver-dedb8ab.zip'
+        archive = runner.ROOT / 'dependencies/driver-0ce091e.zip'
         archive.parent.mkdir(parents=True)
         driver = b'synthetic null driver, never loaded'
         self.resources = {name: name.encode() for name in vr_driver.RESOURCES}

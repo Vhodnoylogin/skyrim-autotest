@@ -49,7 +49,7 @@ The developer wheel and portable remain separate artifacts.
 
 For `--vr-runtime` supply an approved external build directory containing
 `dependencies/driver-build/manifest.json`, `dependencies/driver-build/driver_null.dll`
-and `dependencies/driver-dedb8ab.zip`. The builder checks the recorded inputs
+and `dependencies/driver-0ce091e.zip`. The builder checks the recorded inputs
 against the source catalogue and `vr_driver.py` pins. It takes the x64 adapter
 from the build, the manifest, settings and Valve license from the pinned ZIP.
 It excludes the build receipt, stock binaries, debug files and source cache.

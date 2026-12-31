@@ -73,7 +73,7 @@ class VRQualificationInputsTests(unittest.TestCase):
         driver_build.mkdir(parents=True)
         driver = driver_build / 'driver_null.dll'
         driver.write_bytes(b'inert protocol adapter')
-        stock = driver_build.parent / 'driver-dedb8ab.zip'
+        stock = driver_build.parent / 'driver-0ce091e.zip'
         stock.write_bytes(b'inert pinned stock driver archive')
         pin = patch.object(vr_driver, 'ARCHIVE_SHA256', runner.sha(stock))
         pin.start()
@@ -126,7 +126,7 @@ class VRQualificationInputsTests(unittest.TestCase):
 
     def test_vr_qualification_refuses_missing_or_changed_archive_without_network(self):
         configuration, _, _, _, driver, _ = self._files()
-        stock = driver.parent.parent / 'driver-dedb8ab.zip'
+        stock = driver.parent.parent / 'driver-0ce091e.zip'
         stock.unlink()
         with patch.object(vr_driver.urllib.request, 'urlopen') as network:
             with self.assertRaisesRegex(runner.Blocked, 'not prepared'):
@@ -139,7 +139,7 @@ class VRQualificationInputsTests(unittest.TestCase):
 
     def test_ordinary_vr_cache_only_keeps_verified_downloads(self):
         configuration, _, _, _, driver, _ = self._files()
-        stock = driver.parent.parent / 'driver-dedb8ab.zip'
+        stock = driver.parent.parent / 'driver-0ce091e.zip'
         original = stock.read_bytes()
         stock.unlink()
         with patch.object(vr_driver.urllib.request, 'urlopen', return_value=io.BytesIO(b'changed')):

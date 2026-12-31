@@ -52,9 +52,12 @@ capabilities used by each scenario.
 
 ## VR adapter
 
-The adapter builds a credited fork of the [SkyrimVR Devkit source](https://github.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/tree/dedb8ab33fc46b25ecee191f882951c064422505)
+The adapter builds a credited fork of the [SkyrimVR Devkit source](https://github.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/tree/0ce091e25dc908c62867c9f27f12d623a9485f4b)
 with [ar-zadeh's emulator](https://github.com/ar-zadeh/VR-Emulator-Driver)
-as its upstream lineage. It uses the [Valve OpenVR driver header](https://github.com/ValveSoftware/openvr/blob/v1.26.7/headers/openvr_driver.h).
+as its upstream lineage. The [repository license](https://github.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/blob/0ce091e25dc908c62867c9f27f12d623a9485f4b/LICENSE.txt)
+is BSD-3-Clause. Keep both notices in `licenses/virtual-vr/`. No AHK frontend
+or stock DLL is shipped. The adapter replaces both device frame handlers,
+so the upstream desktop input loop is never started. It uses the [Valve OpenVR driver header](https://github.com/ValveSoftware/openvr/blob/v1.26.7/headers/openvr_driver.h).
 `build_driver.py` verifies individual source files, adds the Autotest protocol,
 builds the DLL, and checks its receipt. The upstream binary is never substituted
 for the adapter. See `docs/driver-protocol.md` for ownership, button masks,
@@ -135,7 +138,7 @@ outside that comparison.
    under `providerAPIs` in `se-dependencies.json` with the listed filenames.
 4. Check the wait helper inputs against `docs/se-wait.md`. For the virtual
    driver, cache the upstream archive from `driver.archive` in
-   `dependencies/driver-dedb8ab.zip` under the external runtime. The driver
+   `dependencies/driver-0ce091e.zip` under the external runtime. The driver
    builder separately fills `dependencies/driver-source-files` on its first
    online build. Use `--offline` on subsequent builds to require that cache.
 

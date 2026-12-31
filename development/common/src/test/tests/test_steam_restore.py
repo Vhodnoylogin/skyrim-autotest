@@ -135,7 +135,7 @@ class SteamRestoreTests(unittest.TestCase):
         steam.prepare(self.session); self.launcher.assert_not_called()
 
     def intermediate_archive(self):
-        archive=self.root/'dependencies/driver-dedb8ab.zip';archive.parent.mkdir()
+        archive=self.root/'dependencies/driver-0ce091e.zip';archive.parent.mkdir()
         with zipfile.ZipFile(archive,'w') as z:z.writestr('null/bin/win64/driver_null.dll',b'upstream-intermediate')
         self.driver.write_bytes(b'upstream-intermediate');self.session.state.pop('driverManifest')
         self.session.state.update(owned=[],launchIntents={})

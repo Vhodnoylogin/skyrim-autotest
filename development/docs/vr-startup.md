@@ -59,7 +59,7 @@ Use a clean runtime if desired. Qualification records `bundledDriverSha256` and
 `fileAdapterSha256` and checks the files again before SKSE dispatch.
 
 For standalone full-cycle qualification, put the pinned upstream null-driver ZIP in
-`<autotest-runtime>/dependencies/driver-dedb8ab.zip` alongside the
+`<autotest-runtime>/dependencies/driver-0ce091e.zip` alongside the
 `driver-build` directory. The ZIP supplies SteamVR's stock driver
 resources. Use the `driver.archive` URL and `driver.archiveSha256` from
 [`dependencies.json`](../tools/build/dependencies.json), or an existing matching copy.
