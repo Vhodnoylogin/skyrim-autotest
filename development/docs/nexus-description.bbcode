@@ -28,7 +28,7 @@ Autotest waits for MO2 to finish downloading and writing files before it closes 
 
 Choose one Autotest core for each MO2 instance. Both editions use [url=https://www.nexusmods.com/skyrimspecialedition/mods/194799]MO2 API Bridge[/url] to prepare the test profile and [url=https://www.nexusmods.com/skyrimspecialedition/mods/181326]DevBench 1.44.0 or later[/url] to send commands and read game state. Enable DevBench in your test profile.
 
-[b]Install the main [url=https://www.nexusmods.com/skyrimspecialedition/mods/194799?tab=files]MO2 API Bridge 2.6.5 or later[/url] file before Autotest 0.7.0.[/b] It reports active downloads so Autotest can wait for MO2 to finish writing files before closing the test instance. Add the matching Research package only if you want your agent to check saved profiles for compatibility.
+[b]Install the main [url=https://www.nexusmods.com/skyrimspecialedition/mods/194799?tab=files]MO2 API Bridge 2.6.5 or later[/url] file before Autotest 0.9.0.[/b] It reports active downloads so Autotest can wait for MO2 to finish writing files before closing the test instance. Add the matching Research package only if you want your agent to check saved profiles for compatibility.
 
 [list]
 [*][b]SE / AE[/b] — Use [url=https://www.nexusmods.com/skyrimspecialedition/mods/30379]SKSE64[/url] with its scripts and the [url=https://www.nexusmods.com/skyrimspecialedition/mods/32444]Address Library[/url] matching your executable. Tested on Steam 1.7.104.0 with SKSE64 2.3.1.
@@ -54,7 +54,7 @@ Choose one Autotest core for each MO2 instance. Both editions use [url=https://w
 [*]Back up your saves. In MO2, register the matching loader as [b]SKSE[/b]. Enable DevBench and your mod in the test profile.
 [*]Download [b]Skyrim Autotest - SE AE[/b] or [b]Skyrim Autotest - VR[/b] for this MO2 instance. Install and enable only the matching core. Replace the entire previous installation when upgrading.
 [*]For physics tests, install [b]Skyrim Autotest Physics[/b] separately in MO2. Choose the Geometry, Havok, CBPC or FSMP observers you need. Disable earlier copies. CBPC and FSMP require compatible engines.
-[*]For shared testing, extract [b]Skyrim Launch Queue (Dashboard)[/b] outside MO2 and the game. Follow [b]INSTALL.md[/b] as the MO2 user. When upgrading a shared PC, update Bridge first, then every Autotest core, then the queue. Update all cores to 0.7.0 before installing Queue 0.6.0.
+[*]For shared testing, extract [b]Skyrim Launch Queue (Dashboard)[/b] outside MO2 and the game. Follow [b]INSTALL.md[/b] as the MO2 user. When upgrading a shared PC, update Bridge first, then every Autotest core, then the queue. Update all cores to 0.9.0 before installing Queue 0.6.0.
 [*]Right-click the installed core in MO2 and choose [b]Open in Explorer[/b]. In [b]SKSE\SkyrimAutotest\START-HERE.md[/b], copy the local MCP configuration for your agent. Set the Python and run.py paths, test profile and a private work folder outside MO2, the game and Git. Close MO2.
 [*]The [b]VR core[/b] includes the virtual headset and controller driver. Use the default virtual input mode with a calibrated test profile. Ask your agent to check [b]installation.vrFileDriver[/b] in [b]autotest_guide[/b]. It should report [b]ready=true[/b] and [b]source=bundled[/b]. No compiler or separate driver download is needed.
 [/list]
@@ -74,11 +74,11 @@ Briefly tell me what’s connected, where the files will go and what’s missing
 
 [size=4][color=#D0B17A][b]Credits & source[/b][/color][/size]
 
-Extend your tests with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.7.0/development/docs/plugin-api.md]plugin SDK[/url] or check saved MO2 profiles with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.7.0/development/docs/profile-compatibility.md]Bridge Research API[/url].
+Extend your tests with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.9.0/development/docs/plugin-api.md]plugin SDK[/url] or check saved MO2 profiles with the [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.9.0/development/docs/profile-compatibility.md]Bridge Research API[/url].
 
 Thanks to the DevBench, MO2, SKSE, Root Builder and CommonLibSSE-NG teams, DubiousDuo, ar-zadeh, Valve and the mod authors who provided the interfaces used here.
 
-[url=https://github.com/Vhodnoylogin/skyrim-autotest]Skyrim Autotest on GitHub[/url]  •  [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.7.0/development/docs/ownership.md]Credits and licenses[/url]
+[url=https://github.com/Vhodnoylogin/skyrim-autotest]Skyrim Autotest on GitHub[/url]  •  [url=https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.9.0/development/docs/ownership.md]Credits and licenses[/url]
 [b]Development and AI use[/b]
 OpenAI Codex generated much of the Python and C++ code, test scenarios, build scripts and documentation under the author’s direction. The author defined the workflows and provided feedback from hands-on VR tests. Generative AI also produced the page text and marionette cover. The cover illustrates automated control and is not a game screenshot.
 
