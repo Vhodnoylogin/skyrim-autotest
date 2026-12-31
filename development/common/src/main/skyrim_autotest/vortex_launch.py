@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 
-from . import native, queue_client, transport, vortex_inspect
+from . import __version__, process_exit, vortex_scenario, native, queue_client, transport, vortex_inspect
 from .connection import _documents
 from .api_contract import require_devbench_release
 
@@ -74,7 +74,7 @@ def check_order(mods, expected):
         raise ValueError('Missing or duplicated runtime plugin')
 
 
-def observe(folder, game, edition, port, nonce, expected):
+def observe(folder, game, edition, port, nonce, expected, steps=None):
     deadline=time.monotonic()+180
     spawned=wait_json(folder/'spawned.json',deadline)
     if spawned['nonce']!=nonce or type(spawned['pid']) is not int or spawned['pid']<=0:
@@ -117,6 +117,30 @@ def observe(folder, game, edition, port, nonce, expected):
             raise ValueError('Game exited during verification')
         check_order(mods,expected)
         publish(folder/'ready.json',dict(process=ident,version=version,port=port,mods=mods))
+        if steps:
+            def tool(route,**params):
+                if (not native.alive(ident) or transport.request(port,'api/health',timeout=2).get('pid')!=ident['pid']
+                        or not native.alive(ident)):
+                    raise RuntimeError('Game identity changed before '+route)
+                return transport.request(port,'api/tool/'+route,params)
+            with process_exit.capture(ident) as handle:
+                if handle.snapshot()['status']!='running':
+                    raise RuntimeError('Could not retain game identity')
+                report=vortex_scenario.execute(steps,tool)
+                publish(folder/'scenario-result.json',report)
+                tool('console',action='exec',command='qqq')
+                limit=time.monotonic()+60
+                while True:
+                    status=handle.snapshot()
+                    if status['status']!='running':
+                        break
+                    if time.monotonic()>=limit:
+                        raise TimeoutError('Game exit unconfirmed')
+                    time.sleep(.5)
+                publish(folder/'exit.json',status)
+                if status['status']!='exited' or status['exitCode']!=0:
+                    raise RuntimeError('Clean game exit not confirmed')
+                return report['passed']
         print('DevBench ready. Exit through the game menu when finished.',flush=True)
         while native.alive(ident):
             time.sleep(1)
@@ -125,6 +149,7 @@ def observe(folder, game, edition, port, nonce, expected):
 
 
 def run(args):
+    steps=vortex_scenario.read(args.scenario) if getattr(args,'scenario',None) else None
     folder=args.session.resolve()
     game=args.game.resolve(strict=True)
     edition=args.edition
@@ -147,7 +172,7 @@ def run(args):
         publish(folder/'private-ticket.json',dict(token=token))
         def call(action,**kwargs):
             return api.short_call(api.DEFAULT_DB,action,token=token,**kwargs)
-        call('request',edition=edition,requester='Skyrim Autotest Vortex',build='0.8.0')
+        call('request',edition=edition,requester='Skyrim Autotest Vortex',build=__version__)
     try:
         if api:
             while time.monotonic()<deadline-65:
@@ -168,7 +193,7 @@ def run(args):
             raise ValueError('Profile changed')
         publish(folder/'grant.json',dict(nonce=message['nonce'],expires=int(time.time()*1000)+60000))
         issued=True
-        observe(folder,game,edition,args.port or (8921 if edition=='vr' else 8920),message['nonce'],before['explicitPlugins'])
+        passed=observe(folder,game,edition,args.port or (8921 if edition=='vr' else 8920),message['nonce'],before['explicitPlugins'],steps)
         if before!=confirm_profile(initial,edition,game,args.profile):
             raise ValueError('Inspect changed profile before releasing the ticket')
         issued=False
@@ -180,7 +205,9 @@ def run(args):
                 raise RuntimeError('Release pending. Check private-ticket.json')
         elif api:
             print('Manual recovery required. Keep private-ticket.json.',flush=True)
-    publish(folder/'finished.json',dict(verified=True))
+    publish(folder/'finished.json',dict(verified=True,scenarioPassed=passed))
+    if passed is False:
+        raise ValueError('Scenario assertion failed')
 
 
 def main(argv):
@@ -191,5 +218,6 @@ def main(argv):
     parser.add_argument('--profile',required=True)
     parser.add_argument('--edition',choices=('se','vr'),required=True)
     parser.add_argument('--port',type=int)
+    parser.add_argument('--scenario',type=Path,help='Disposable QASmoke inspect plan with automatic exit')
     run(parser.parse_args(argv))
     return 0

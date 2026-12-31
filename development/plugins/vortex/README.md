@@ -43,9 +43,24 @@ Use --port for non-default DevBench ports. Wait for ready.json before using
 DevBench. The client checks loader parent, game path, PID, edition and
 version. It checks every explicit plugin against the full and light runtime lists, preserving order within each index space. Additional implicit files are outside this check. Exit through the game menu. Keep the console open until finished.json.
 
-This preview does not create a profile, deploy mods, drive managed scenarios,
+This preview does not create a profile, deploy mods, run arbitrary scenarios,
 or roll back a changed deployment. A changed INI, new save, lost startup
 receipt or process mismatch can require manual recovery. The session may
 contain the private queue token. Do not share it. Check game and manager
 state and restore changes before releasing an acquired ticket with the
 documented Launch Queue recovery procedure. Do not launch twice.
+
+## Disposable QASmoke checks (development preview)
+
+Add --scenario smoke.json only for an unattended, dedicated test profile. The
+client loads QASmoke from the startup menu, checks scene, state or mods, saves
+scenario-result.json and requests qqq after the checks. A failed assertion
+remains a failure even after a normal exit. Inspect exit.json and finished.json.
+On a startup prompt or an uncertain process identity, recover manually. There
+is no automatic deployment rollback. This path has only been tested offline.
+
+```json
+{"schemaVersion":1,"requireSaveCustody":true,"cell":"QASmoke","steps":[
+  {"name":"Loaded","tool":"inspect","args":{"kind":"scene"},"assert":[{"path":"playerLoaded","equals":true}]}
+]}
+```

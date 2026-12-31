@@ -66,7 +66,7 @@ test('export and verify both games through the Autotest CLI',async t=>{
 
 const {launch}=require('../main/launch');
 for (const game of ['skyrimse','skyrimvr']) test('Vortex launch handshake '+game,async t=>{
-    const root=await fs.mkdtemp(path.join(process.env.TEMP,'launch-'));
+    const root=await fs.realpath(await fs.mkdtemp(path.join(process.env.TEMP,'launch-')));
     t.after(()=>fs.rm(root,{recursive:true}));
     const expected={root,game,instance:'test',profile:'a'};
     const profile={id:'a',gameId:game,name:'Autotest - disposable',features:{local_game_settings:true,local_saves:true}};
