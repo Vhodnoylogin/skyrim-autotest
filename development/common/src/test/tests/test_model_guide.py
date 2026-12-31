@@ -34,10 +34,9 @@ class ModelGuideTests(unittest.TestCase):
     def test_public_editions_advertise_only_runnable_modes(self):
         for edition in ('se', 'vr'):
             guide = self.read_guide(roles=(edition,))
-            self.assertEqual(guide['modes'], ['script', 'agent', 'assist'])
+            self.assertEqual(guide['modes'], ['script', 'agent'])
             self.assertEqual(guide['deferredModes'], [])
-            self.assertEqual(guide['assist']['defaultActions'], ['inspect-scene'])
-            self.assertEqual(guide['assist']['command'], 'polygon')
+            self.assertNotIn('assist', guide)
             self.assertEqual(guide['agentSetup']['manifest'], 'dependencies.json')
             requirement = guide['agentSetup']['devbench']
             self.assertEqual(requirement['minimumVersion'], '1.44.0')

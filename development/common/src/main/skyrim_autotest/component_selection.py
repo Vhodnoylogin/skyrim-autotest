@@ -10,7 +10,7 @@ EDITIONS = ('se', 'vr')
 # Developer builds contain both implementations. Public packages ship only the selected one.
 HAS_SE = Path(__file__).with_name('se_gameplay.py').is_file()
 HAS_VR = Path(__file__).with_name('vr_controller.py').is_file()
-MODES = ('script', 'agent', 'assist')
+MODES = ('script', 'agent')
 OPTIONAL = (*EDITIONS, 'semi-test')
 SCHEMA = 'skyrim-autotest-component-selection/1'
 _SHA = re.compile(r'[0-9a-f]{64}\Z')

@@ -142,8 +142,8 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.9.0",
-    "completedOn": ""
+    "targetRelease": "next",
+    "completedOn": "2026-12-31"
   },
   {
     "id": "nexus-dp-readiness",

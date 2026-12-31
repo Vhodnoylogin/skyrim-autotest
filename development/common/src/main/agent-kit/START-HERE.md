@@ -102,9 +102,7 @@ Source/offline tests do not establish live acceptance of a new game/provider bui
 
 For an autonomous agent, see “Live agent” in `docs/nexus.md` and
 “Read the plugin from a live agent” in `docs/plugin-api.md`.
-For a player and an agent sharing a session, read docs/player-dialogue.md.
-Use connect --mode assist with an exact agent binding and the Polygon commands.
-Speech Broker is optional. Test offline WAV I/O before selecting audio devices.
+
 
 For a qualified producer's already collected native14 diagnostics, use the
 private VRIK test runner from vrik/tests/autotest with

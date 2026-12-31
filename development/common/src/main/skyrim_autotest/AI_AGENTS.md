@@ -16,7 +16,7 @@ launches until the developer asks for more.
 
 ## When the developer requests a test
 
-Use script for fixed steps, agent for a feedback loop or assist for player dialogue.
+Use script for fixed steps, agent for a feedback loop.
 Use autotest_check to prepare and validate a scenario. Neither guide nor check
 reserves a turn. A checkId is valid only on this connection.
 Start only a requested test. Call autotest_start with the checkId and poll

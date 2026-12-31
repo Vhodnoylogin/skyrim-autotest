@@ -147,22 +147,6 @@ def prepare_session(value, directory, options):
         return
     # A finite scenario's native mutation grants do not carry into a live agent session.
     value.pop('native_session', None)
-    if options.mode == 'assist':
-        agent = dict(binding=dict(provider=options.provider or 'local', agentId=options.agent,
-                                  conversationId=options.conversation),
-                     textSourceId='player.text', voiceSourceId='player.voice')
-        hold = dict(channelConfig=str(directory / 'channel.json'), sourceId='operator.actions',
-                    maximumSeconds=options.seconds, allowedTools=['inspect'], agentInput=agent)
-        if options.se_move_hold or options.vr_move_policy:
-            hold['allowedTools'].append('platform')
-            if options.se_move_hold:
-                hold['seMoveHold'] = True
-            else:
-                if 'vr_hardware' in value:
-                    raise ValueError('VR move holds require a virtual VR test driver')
-                hold['vrMoveHold'] = read_json(external_path(options.vr_move_policy, 'VR movement policy'))
-        value['interactive_session'] = hold
-        return
     allowed = ['inspect', 'menu', 'platform', 'input', 'papyrus']
     if value.get('video_capture'):
         from .video import TOOLS as video_tools
@@ -183,23 +167,11 @@ def main(argv, configuration=None):
     parser.add_argument('--runtime', type=Path, help='External runs and dependency directory for this edition')
     parser.add_argument('--calibration', type=Path, help='Existing calibrated virtual SkyrimPrefs.ini for a new VR test profile')
     parser.add_argument('--edition', choices=component_selection.EDITIONS)
-    parser.add_argument('--mode', choices=component_selection.MODES, default='script',
-                        help='Run a script, connect an agent or pair a player with an agent')
-    parser.add_argument('--provider', help='Assist agent provider (default: local)')
-    parser.add_argument('--agent', help='Exact agent ID for assist')
-    parser.add_argument('--conversation', help='Exact conversation ID for assist')
-    movement = parser.add_mutually_exclusive_group()
-    movement.add_argument('--se-move-hold', action='store_true', help='Enable preconfigured SE motion for assist')
-    movement.add_argument('--vr-move-policy', type=Path, help='Explicit pinned virtual VR motion policy for assist')
+    parser.add_argument('--mode', default='script', metavar='{script,agent}')
     parser.add_argument('--seconds', type=int, default=900)
     args, rest = parser.parse_known_args(argv)
-    if args.mode == 'assist':
-        from .command_bus import binding_value
-        if not args.agent or not args.conversation:
-            raise ValueError('Player assistance needs --agent and --conversation')
-        binding_value(dict(provider=args.provider or 'local', agentId=args.agent, conversationId=args.conversation))
-    elif any((args.agent, args.provider, args.conversation, args.se_move_hold, args.vr_move_policy)):
-        raise ValueError('Only assist accepts player binding and movement options')
+    if args.mode not in component_selection.MODES:
+        raise ValueError('Unsupported mode. Use script for prepared steps or agent for live decisions.')
     if rest:
         parser.error('unrecognized arguments: ' + ' '.join(rest))
     try:

@@ -121,12 +121,7 @@ was restored. Any independent review or delivery to a chat belongs to the
 operator or their chosen orchestration. For a Polygon-managed installation,
 follow its scheduling and reporting procedure.
 
-Choose script for a fixed plan, agent for live decisions, or assist when the
-player asks for a conversation. Follow docs/player-dialogue.md for Polygon.
-Text works without audio. Only use explicit audio devices at the player's
-request. For optional speech read speech-broker-v1 in dependencies.json and
-follow the matching Speech Broker AudioLab guide. Reuse verified local files.
-Keep a separate finish-interactive command available even during voice turns.
+Choose script for a fixed plan or agent for live decisions.
 
 Conclude with actual behavior exercised, observed results, missing coverage,
 tooling limits, evidence paths and restoration. A technically healthy startup

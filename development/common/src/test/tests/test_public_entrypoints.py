@@ -69,33 +69,10 @@ class PortableSetup(ExternalFiles):
             self.assertEqual(Path(channel[key]).parent, self.settings)
             self.assertTrue(Path(channel[key]).is_file())
 
-    def test_assist_is_explicit_and_bounded_without_any_audio_defaults(self):
-        with patch.object(component_selection, 'selected', return_value=('se',)):
-            with patch.object(connection, 'discover', side_effect=AssertionError('MO2 discovery')):
-                self.assertEqual(cli.main(['connect', *self.options, '--mode', 'assist']), 2)
-                self.assertEqual(cli.main(['connect', *self.options, '--mode', 'script', '--agent', 'a']), 2)
-                self.assertEqual(cli.main(['polygon']), 0)
-                self.assertFalse(self.settings.exists())
-            args = ['connect', *self.options, '--mode', 'assist', '--agent', 'model', '--conversation', 'chat']
-            self.assertEqual(cli.main(args), 0)
-            base = read_json(self.settings / 'config.json')
-            hold = base['interactive_session']
-            self.assertEqual(hold['allowedTools'], ['inspect'])
-            self.assertEqual(hold['agentInput'], dict(binding=dict(agentId='model', conversationId='chat',
-                                                                    provider='local'),
-                                                     textSourceId='player.text', voiceSourceId='player.voice'))
-            self.assertNotIn('native_session', base)
-            self.assertNotIn('manageCommandEndpoint', hold)
-            self.assertTrue(Path(command_bus.load_config(hold['channelConfig'])['database']).is_file())
-            self.assertEqual(config.configure(base)['interactive_session'], hold)
-            with self.assertRaisesRegex(config.ConfigurationError, 'semi-test'):
-                config.configure(dict(base, interactive_session=dict(hold, ownerScene={})))
-            with redirect_stdout(StringIO()) as output:
-                self.assertEqual(cli.main(['--help']), 0)
-            message = ''.join(output.getvalue().split())
-            self.assertIn('finish-interactive', message)
-            self.assertNotIn('owner-speech', message)
-            self.assertIn('polygon', message)
+    def test_retired_assist_before_discovery(self):
+        with patch.object(connection, 'discover', side_effect=AssertionError('MO2 discovery')):
+            for edition in ('se', 'vr'):
+                self.assertEqual(cli.main(['connect', '--edition', edition, '--mode', 'assist']), 2)
 
     def test_no_ambiguous_provider_selection(self):
         (self.mo2 / 'profiles/Test Stand/modlist.txt').write_text('-Provider\n', encoding='utf-8')
