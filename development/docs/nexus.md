@@ -1,4 +1,4 @@
-# Skyrim Autotest 0.7.0 | Agent setup
+# Skyrim Autotest | Agent setup
 
 Skyrim Autotest gives a coding agent a local API for launching Skyrim through a test profile, operating controls, reading the world and collecting evidence. Start by connecting the agent to the installed tools. Later, describe the behavior you want to check in your own words or provide a scenario.
 
@@ -60,7 +60,7 @@ Dashboard and Skyrim Launch Queue are one product. Both editions look for it in 
 
 Use the Dashboard guide for manual reservations and recovery on a shared stand. Dashboard needs no open viewer.
 
-For an upgrade, update MO2 API Bridge first, then each Autotest core, then Launch Queue. Finish outstanding runs and recovery before switching versions. Follow the maintenance steps in the Queue archive's `INSTALL.md`. The installer preserves a compatible older installation. Update every core to 0.7.0 before installing Queue 0.6.0. Autotest 0.6.4 rejects that queue. The new core also works with Queue 0.5.1 through 0.5.5 or without a queue.
+For an upgrade, update MO2 API Bridge first, then each Autotest core, then Launch Queue. Finish outstanding runs and recovery before switching versions. Follow the maintenance steps in the Queue archive's `INSTALL.md`. The installer preserves a compatible older installation. Update every core to 0.7.0 or later before installing Queue 0.6.0. Autotest 0.6.4 rejects that queue. The new core also works with Queue 0.5.1 through 0.5.5 or without a queue.
 
 For compatible sessions the queue can keep a portable MO2 instance open and switch to the requested profile. Two manual VR sessions can also share a running headset service if the executable, runtime and driver mode match. Finish the game and verify restoration first. Read `reuse` on the next grant before starting another process. See `INSTALL.md` in the separate Queue archive for the handoff commands and exclusions.
 

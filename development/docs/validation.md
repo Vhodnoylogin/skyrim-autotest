@@ -798,3 +798,7 @@ SE used libx264. Its MP4 SHA-256 was
 `eb13ad23c98f02d011e178a62989b191d4ec02243364918ecff9b1178c904be2`.
 These runs qualify short captures only. WGC frame counts cannot establish
 engine FPS or headset display timing.
+
+## Paired core releases from 0.9.0
+
+Build SE/AE and VR from the same component manifest. Test both final ZIPs through Launch Queue before uploading either. Publish both under one version, including single-edition fixes. Check both Nexus hashes and internal versions. Physics and Launch Queue retain their own versions.

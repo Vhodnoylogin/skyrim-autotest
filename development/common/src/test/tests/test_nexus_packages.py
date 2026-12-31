@@ -18,6 +18,24 @@ class Packages(unittest.TestCase):
         from tools.build import nexus_fomod
         self.fomod = nexus_fomod
 
+    def test_one_release_requires_both_matching_cores(self):
+        from tools.build import build_nexus as build
+        with tempfile.TemporaryDirectory() as tmp:
+            def write(suffix, role, version=build.VERSION, digest='a'*64):
+                with build.ZipFile(Path(tmp) / f'Skyrim-Autotest-{suffix}-{build.VERSION}.zip', 'w') as z:
+                    z.writestr(build.PREFIX + build.FILENAME, json.dumps(
+                        dict(roles=[role], componentManifestSha256=digest)))
+                    z.writestr(build.PREFIX + 'skyrim_autotest/__init__.py', f'__version__ = "{version}"')
+            write('SE-AE', 'se')
+            with self.assertRaisesRegex(ValueError, 'Missing'):
+                build.verify_core_pair(Path(tmp))
+            for args in [('se',), ('vr', '0.0.0'), ('vr', build.VERSION, 'b'*64)]:
+                write('VR', *args)
+                with self.assertRaises(ValueError):
+                    build.verify_core_pair(Path(tmp))
+            write('VR', 'vr')
+            build.verify_core_pair(Path(tmp))
+
     def expand(self, files, edition, observers=()):
         doc = ET.fromstring(files['fomod/ModuleConfig.xml'])
         chosen = list(doc.findall('./requiredInstallFiles/folder'))

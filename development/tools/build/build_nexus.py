@@ -208,6 +208,23 @@ def _write(output, name, files):
     return sha(archive)
 
 
+def verify_core_pair(staged):
+    """Publish both editions together, including when only one edition changed."""
+    manifests = set()
+    for edition, suffix in (('se', 'SE-AE'), ('vr', 'VR')):
+        archive = staged / f'Skyrim-Autotest-{suffix}-{VERSION}.zip'
+        if not archive.is_file():
+            raise ValueError('Missing release core: ' + archive.name)
+        with ZipFile(archive) as bundle:
+            marker = json.loads(bundle.read(PREFIX + FILENAME))
+            source = bundle.read(PREFIX + 'skyrim_autotest/__init__.py').decode()
+            if marker.get('roles') != [edition] or f'__version__ = "{VERSION}"' not in source.splitlines():
+                raise ValueError('Wrong edition or internal version: ' + archive.name)
+            manifests.add(marker['componentManifestSha256'])
+    if len(manifests) != 1:
+        raise ValueError('Core archives came from different component builds')
+
+
 def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, world_dir, vr_runtime, devbench_api_cache):
     output = components._fresh(output)
     notices = {'licenses/devbench/' + name: data for name, data in devbench_api.notices(devbench_api_cache).items()}
@@ -227,6 +244,7 @@ def build(distribution, manifest_sha256, output, *, se_wait_dir, observers, worl
             suffix = 'SE-AE' if edition == 'se' else 'VR'
             name = f'Skyrim-Autotest-{suffix}-{VERSION}.zip'
             hashes[name] = _write(staged, name, payload)
+        verify_core_pair(staged)
         physics = f'Skyrim-Autotest-Physics-{PHYSICS_VERSION}.zip'
         hashes[physics] = _write(staged, physics, fomod.physics(observers, PHYSICS_VERSION) | notices)
         (staged / queue_name).write_bytes(queue)
