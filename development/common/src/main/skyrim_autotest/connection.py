@@ -107,7 +107,10 @@ def _bind(value, name, folder):
     edition = value['game_edition']
     mo2 = Path(value['mo2'])
     selected = editions.target(value)
-    if not (Path(value['bridge_token']).parent / '__init__.py').is_file():
+    bridge = Path(value['bridge_token']).parent
+    native = (bridge == mo2 / 'plugins/mo2aibridge' and bridge.is_dir()
+              and (bridge.parent / 'mo2aibridge-native.dll').is_file())
+    if not native and not (bridge / '__init__.py').is_file():
         raise ValueError('Install MO2 API Bridge and enable it before launch')
     mods = Path(value['mods'])
     active = installation.active_mods(value, name)

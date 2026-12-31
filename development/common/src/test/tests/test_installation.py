@@ -116,6 +116,30 @@ class InstalledTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not belong'):
             installation.profiles(dict(self.values,mods=str(self.root)), 'Other', self.f)
 
+    def test_native_and_legacy_bridge_layouts(self):
+        self.profile('Other')
+        bridge = self.mo/'plugins/mo2aibridge'
+        native = bridge.parent/'mo2aibridge-native.dll'
+        (bridge/'__init__.py').unlink()
+        native.touch()
+        self.assertEqual(connection.describe('se', self.f)['status'], 'discovered')
+        for edition in ('se', 'vr'):
+            cfg = dict(mo2=str(self.mo), mods=str(self.mods), game_edition=edition,
+                       bridge_token=str(bridge/'mo2aibridge-token-8930.txt'))
+            with patch.object(installation, 'active_mods', side_effect=ValueError('profile check')):
+                with self.assertRaisesRegex(ValueError, 'profile check'):
+                    connection._bind(cfg, 'Other', self.f)
+                with self.assertRaisesRegex(ValueError, 'Bridge'):
+                    connection._bind(dict(cfg, bridge_token=str(self.root/'token')), 'Other', self.f)
+        bridge.rmdir()
+        self.assertIn('Bridge', connection.describe('se', self.f)['reason'])
+        bridge.mkdir()
+        native.unlink()
+        native.mkdir()
+        self.assertIn('Bridge', connection.describe('se', self.f)['reason'])
+        (bridge/'__init__.py').touch()
+        self.assertEqual(connection.describe('se', self.f)['status'], 'discovered')
+
     def test_missing_bridge_and_wrong_provider_are_actionable(self):
         self.profile('Other')
         (self.mo/'plugins/mo2aibridge/__init__.py').unlink()
