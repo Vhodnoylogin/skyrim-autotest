@@ -189,6 +189,36 @@
     ],
     "targetRelease": "0.9.0",
     "completedOn": "",
-    "progress": "Discovery matrix includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. Earlier runtimes still require live validation with matching SKSE and Address Library."
+    "progress": "Discovery matrix includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. Earlier runtimes still require live validation with matching SKSE and Address Library. On 2026-12-31 the packaged SE 0.9.0 DLL accepted synthetic SKSEPlugin_Query calls for 1.5.97, 1.6.640, 1.6.1170 and 1.6.1179, rejecting VR and editor inputs. This does not exercise SKSEPlugin_Load."
+  },
+  {
+    "id": "video-package",
+    "goal": "Package and qualify the standalone Video recorder on both editions",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-122214-2c49da",
+      "20261231-122734-143a62"
+    ]
+  },
+  {
+    "id": "riften-package",
+    "goal": "Qualify the paired Riften archive using the released core on both editions",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-123926-1c441d",
+      "20261231-123305-ad2160"
+    ]
   }
 ]
