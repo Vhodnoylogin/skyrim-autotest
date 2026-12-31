@@ -141,6 +141,8 @@ def check_profile(configuration, profile, extension_plan):
     pins = preflight_pins(configuration, edition, extension_plan, {'dlls': installed})
     root_builder = {'mode': 'copy' if root else 'passive' if passive else 'legacy-backup' if original_openvr else 'none',
                     'stockOpenVrSha256': sha(original_openvr) if original_openvr else None}
+    if configuration.get('bridge_environment'):
+        root_builder['mode'] = 'bridge'
     if passive and 'officialContent' in passive:
         root_builder['officialContent'] = passive['officialContent']
     return {'scope': 'profile-files-only', 'profile': profile, 'edition': edition, 'sourcePath': str(source),

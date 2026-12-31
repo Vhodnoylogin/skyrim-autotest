@@ -840,8 +840,9 @@ class Session:
             from . import root_builder_passive
             root_builder_passive.before_setup_writes(self, info['rootBuilderPassive'])
         # Snapshot any Root Builder target including targets from disabled OCU.
-        targets = {P.game / 'openvr_api.dll'} if vr and not info.get('rootBuilder') else set()
-        for mod in (P.mods.iterdir() if vr and not info.get('rootBuilder') else ()):
+        local_root = vr and not info.get('rootBuilder') and not P.value.get('bridge_environment')
+        targets = {P.game / 'openvr_api.dll'} if local_root else set()
+        for mod in (P.mods.iterdir() if local_root else ()):
             root = mod / 'Root'
             if root.is_dir():
                 for file in root.rglob('*'):
@@ -954,7 +955,7 @@ class Session:
             from .owned_saves import prepare_required_mapping_probe
             prepare_required_mapping_probe(self,test_profile/'saves')
         if vr:
-            from .root_builder import steamvr_modlist
+            from .steamvr_profile import steamvr_modlist
             modlist = test_profile / 'modlist.txt'
             modlist.write_text(steamvr_modlist(modlist.read_text(encoding='utf-8-sig')), encoding='utf-8')
         if P.value.get('copied_profile_mods') is not None:
@@ -997,8 +998,9 @@ class Session:
         runtime = Path(info['runtime'])
         driver = runtime / 'drivers/null'
         # Disable autobuild's redirect case: registered SKSE is already game-root based.
-        self.write(P.game / 'openvr_api.dll',
-                   checked_payload(info['stockOpenVR'], info['stockOpenVRHash'], 'Stock OpenVR hash mismatch'))
+        if not P.value.get('bridge_environment'):
+            self.write(P.game / 'openvr_api.dll',
+                       checked_payload(info['stockOpenVR'], info['stockOpenVRHash'], 'Stock OpenVR hash mismatch'))
         driver_evidence = _stage_driver(self, driver, manifest, driver_archive)
         if manifest is not None:
             from . import hardware
@@ -1151,6 +1153,9 @@ class Session:
         if self.state.get('rootBuilderPassive'):
             from . import root_builder_passive
             root_builder_passive.verify_boot(self, bridge_identity)
+        if self.state['configuration'].get('bridge_environment'):
+            from . import bridge_environment
+            bridge_environment.prepare(self, bridge_identity, manager, token)
         requires_vfs = launch_vfs.required(self.state['configuration'])
         if requires_vfs:
             try:

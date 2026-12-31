@@ -294,6 +294,9 @@ def stop_owned_processes(session):
             continue
         owned = [p['identity'] for p in session.state['owned'] if p['role'] == role and native.alive(p['identity'])]
         if role == 'mo2':
+            if session.state.get('environmentLease'):
+                from . import bridge_environment
+                bridge_environment.restore(session)
             from . import mo2_shutdown
             for ident in owned:
                 mo2_shutdown.close(session, ident)

@@ -242,6 +242,10 @@ def _authorize_send(session, original, token, reservation, deadline, *,
             raise Refused('Owned shutdown began before SKSE dispatch')
         gate = 'bridge-target'
         proof, capabilities = _refresh_target(state, original, token, reservation, deadline, request=request, native=native)
+        if state['configuration'].get('bridge_environment'):
+            from . import bridge_environment
+            gate = 'bridge-environment'
+            bridge_environment.verify(state, token, request, min(3, _remaining(deadline)))
         gate = 'bridge-vfs'
         needs_vfs = launch_vfs.required(state['configuration'])
         if needs_vfs != (dispatch.get('prelaunchVfsRequired') is True):

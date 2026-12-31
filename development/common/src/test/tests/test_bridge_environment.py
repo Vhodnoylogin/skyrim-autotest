@@ -1,0 +1,152 @@
+"""Exercise the launcher side of the native Bridge environment protocol."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from skyrim_autotest import bridge_environment as env, profile_inputs
+
+
+class EnvironmentTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        token = Path(tmp.name) / 'token'
+        token.write_text('private')
+        self.cfg = dict(bridge_environment=env.SCHEMA, game_edition='se', bridge_port=8930,
+                        bridge_token=str(token), mo2=tmp.name)
+        self.manager = dict(pid=123, birth=5)
+        self.bridge = dict(instanceId='i', serverBootId='b', mo2Pid=123,
+                           capabilities=dict(environment=env.SCHEMA))
+        self.state = dict(configuration=self.cfg, owned=[], testProfileName='Test', preflight=dict(profile='Base'))
+        self.saved = []
+        self.session = SimpleNamespace(state=self.state, save=lambda: self.saved.append(str(self.state)))
+        self.row = dict(schema=env.SCHEMA, instanceId='i', serverBootId='b', profile='Test',
+                        state='idle', ready=False, leaseId=None)
+        self.posts = []
+        self.pending = self.lose = False
+        self.enterContext(patch.object(env.native, 'identity', return_value=self.manager))
+        self.enterContext(patch.object(env.transport, 'request', self.request))
+
+    def request(self, port, route, body=None, *, token, timeout):
+        self.assertEqual((port, token), (8930, 'private'))
+        if route == 'environment':
+            return self.row.copy()
+        if route == 'operations?id=b%3A' + '1'*32:
+            return self.op
+        self.assertIn(body['operationId'], self.saved[-1])
+        self.assertEqual((body['expectedInstance'], body['expectedServerBootId'], body['expectedProfile']),
+                         ('i', 'b', 'Test'))
+        self.posts.append(route)
+        if route == 'environment/prepare':
+            self.assertEqual(body['sourceProfile'], 'Base')
+            self.row.update(runtime=body['runtime'], sourceProfile='Base', leaseId=body['leaseId'],
+                            state='prepared', ready=True)
+        else:
+            self.assertEqual(route, 'environment/restore')
+            self.assertEqual(body['leaseId'], self.row['leaseId'])
+            self.row.update(state='restored')
+        if self.lose:
+            raise TimeoutError
+        self.op = dict(route='/'+route, operationId=body['operationId'], id='b:' + '1'*32, terminal=True,
+                       state='succeeded', httpStatus=200, serverBootId='b', result=dict(self.row, applied=True))
+        return dict(self.row, applied=True, operation=dict(self.op, terminal=not self.pending))
+
+    def prepare(self):
+        env.prepare(self.session, self.bridge, self.manager, 'private')
+
+    def test_round_trip(self):
+        self.prepare()
+        env.verify(self.state, 'private', self.request, 1)
+        env.restore(self.session)
+        env.restore(self.session)
+        self.assertEqual(self.posts, ['environment/prepare', 'environment/restore'])
+        self.assertNotIn('private', str(self.saved))
+
+    def test_pending_virtual(self):
+        self.cfg['game_edition'] = 'vr'
+        self.pending = True
+        self.prepare()
+        self.assertEqual(self.row['runtime'], 'vr-virtual')
+        env.restore(self.session)
+
+    def test_hardware(self):
+        self.cfg.update(game_edition='vr', vr_hardware={})
+        self.prepare()
+        self.assertEqual(self.row['runtime'], 'vr-hardware')
+
+    def test_lost_replies(self):
+        self.lose = True
+        with self.assertRaises(TimeoutError):
+            self.prepare()
+        with self.assertRaises(TimeoutError):
+            env.restore(self.session)
+        env.restore(self.session)
+        self.assertEqual(len(self.posts), 2)
+        self.assertEqual(self.state['environmentLease']['state'], 'restored')
+
+    def test_foreign(self):
+        self.prepare()
+        for key in ('profile','sourceProfile','instanceId','serverBootId','schema','leaseId','runtime','ready','state'):
+            with self.subTest(key=key), patch.dict(self.row, {key:'foreign'}):
+                with self.assertRaises(env.Blocked):
+                    env.verify(self.state, 'private', self.request, 1)
+                with self.assertRaises(env.Blocked):
+                    env.restore(self.session)
+        self.assertEqual(len(self.posts), 1)
+
+    def test_no_capability(self):
+        self.bridge['capabilities'].clear()
+        with self.assertRaises(env.Blocked):
+            self.prepare()
+        self.assertFalse(self.posts)
+
+    def test_already_occupied(self):
+        self.row.update(leaseId='elsewhere', state='prepared', ready=True)
+        with self.assertRaises(env.Blocked):
+            self.prepare()
+        self.assertFalse(self.posts)
+
+    def test_active_game(self):
+        self.prepare()
+        self.state['owned'].append(dict(role='game', identity={}))
+        with patch.object(env.native, 'alive', return_value=True), self.assertRaises(env.Blocked):
+            env.restore(self.session)
+        self.assertEqual(len(self.posts), 1)
+
+    def test_no_local_backup_required(self):
+        for edition in ('se', 'vr'):
+            self.assertEqual(profile_inputs.root_builder_files(self.cfg, None, edition), (None,)*4)
+
+    def test_manager_closed_only_after_restore(self):
+        from skyrim_autotest import game_shutdown, mo2_shutdown
+        self.state['owned'] = [dict(role='mo2', identity=self.manager)]
+        self.session.guard_shutdown = self.session.discover = lambda: None
+        self.prepare()
+        with patch.object(env.native, 'alive', return_value=True), patch.object(mo2_shutdown, 'close') as close:
+            with patch.dict(self.row, profile='SomeoneElse'), self.assertRaises(env.Blocked):
+                game_shutdown.stop_owned_processes(self.session)
+            close.assert_not_called()
+            close.side_effect = lambda *_: self.assertEqual(self.row['state'], 'restored')
+            game_shutdown.stop_owned_processes(self.session)
+            close.assert_called_once_with(self.session, self.manager)
+
+    def test_unconfirmed_restore_not_replayed(self):
+        self.prepare()
+        with patch.object(env.transport, 'request', side_effect=[self.row, TimeoutError]), self.assertRaises(TimeoutError):
+            env.restore(self.session)
+        with self.assertRaisesRegex(env.Blocked, 'refusing replay'):
+            env.restore(self.session)
+        self.assertEqual(self.posts, ['environment/prepare'])
+
+    def test_foreign_operation_receipt(self):
+        def unrelated(*args, **kwargs):
+            result = self.request(*args, **kwargs)
+            if 'operation' in result:
+                result['operation']['operationId'] = 'other'
+            return result
+        with patch.object(env.transport, 'request', unrelated), self.assertRaises(env.Blocked):
+            self.prepare()
+        env.restore(self.session)
+        self.assertEqual(self.row['state'], 'restored')

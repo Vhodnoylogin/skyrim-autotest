@@ -95,7 +95,7 @@ PATH_KEYS = {"runtime", "mo2", "mo2_exe", "mo2_ini", "game", "mods", "profiles",
 REQUIRED = {"runtime", "mo2", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs"}
 CONFIG_KEYS = PATH_KEYS | {
     'allow_background_physical_vr', 'allow_owned_save_load', 'allow_steam_client_restart',
-    'boundary_collection', 'bridge_port', 'collected_files', 'controller_start_positions_metres',
+    'boundary_collection', 'bridge_environment', 'bridge_port', 'collected_files', 'controller_start_positions_metres',
     'copied_profile_mods', 'crash_capture', 'devbench_runtime_files', 'engine_hit_witness', 'extra_files',
     'fixture_actor_allowlist', 'fixture_actor_base_allowlist', 'game_edition', 'inspect_dependencies',
     'interactive_session', 'inventory_movie', 'native_runtime_fixtures', 'native_session',
@@ -288,6 +288,11 @@ def configure(value, base=None, *, discover_installed=False):
                 selected['edition'] != 'se' or result.get('se_new_game_ui') is not True or
                 result.get('se_fixture_anchor') != 'qasmoke-west-navmesh-v1'):
             raise ConfigurationError('se_fixture_transition requires the explicit native SE New Game and QASmoke anchor recipe')
+    if 'bridge_environment' in result:
+        from .bridge_environment import SCHEMA as environment_schema
+        if result['bridge_environment'] != environment_schema or any(
+                key in result for key in ('root_builder', 'root_builder_data', 'root_builder_passive')):
+            raise ConfigurationError('Bridge environment requires its own schema and exclusive control of deployment')
     if 'root_builder' in result:
         from .root_builder import configuration
         result['root_builder'] = _validated(configuration, result['root_builder'], label='Invalid Root Builder policy: ', errors=_POLICY_ERRORS)
@@ -385,6 +390,10 @@ def configure(value, base=None, *, discover_installed=False):
             path = Path(result[key]).expanduser()
             result[key] = str((base / path).resolve())
     mo2 = Path(result["mo2"])
+    if discover_installed:
+        from .bridge_environment import installed
+        if installed(mo2) != bool(result.get('bridge_environment')):
+            raise ConfigurationError('MO2 Bridge deployment changed. Run connect again for this instance.')
     result.setdefault("mo2_exe", str(mo2 / "ModOrganizer.exe"))
     result.setdefault("mo2_ini", str(mo2 / "ModOrganizer.ini"))
     result.setdefault("fixture_dir", None)

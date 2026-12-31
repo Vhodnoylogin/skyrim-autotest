@@ -190,5 +190,14 @@
     "targetRelease": "0.9.0",
     "completedOn": "",
     "progress": "Discovery matrix includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. Earlier runtimes still require live validation with matching SKSE and Address Library."
+  },
+  {
+    "id": "bridge-environment",
+    "goal": "Delegate Root Builder, RootDNA and File Watchdog integration to native MO2 API Bridge. Launch against a verified environment without requiring a root manager.",
+    "requestedOn": "2026-12-31",
+    "gameVersions": ["SE/AE", "VR"],
+    "targetRelease": "",
+    "completedOn": "",
+    "progress": "Client integration in progress. Verify native prepare and restore, managed launch, recovery and preservation of the source profile."
   }
 ]

@@ -44,6 +44,21 @@ class EditionTests(unittest.TestCase):
         self.assertEqual(config.P.required_mods, ['DevBench'])
         self.assertNotIn('openvr_paths', config.P.value)
 
+    def test_bridge_environment_owns_deferred_loader_and_root(self):
+        (config.P.game / 'skse64_loader.exe').unlink()
+        (config.P.mo2 / 'plugins/rootbuilder').mkdir(parents=True)
+        (config.P.mo2 / 'plugins/mo2aibridge-native.dll').touch()
+        value = dict(self.value, bridge_environment='mo2-environment/1')
+        config.configure(value, discover_installed=True)
+        info = self.preflight()
+        self.assertIsNone(info['rootBuilder'])
+        self.assertIsNone(info['rootBuilderPassive'])
+        self.assertIsNone(info['rootBuilderData'])
+        with self.assertRaisesRegex(config.ConfigurationError, 'connect again'):
+            config.configure(self.value, discover_installed=True)
+        with self.assertRaisesRegex(config.ConfigurationError, 'exclusive'):
+            config.configure(dict(value, root_builder_passive={}))
+
     def test_staged_devbench_and_hit_witness_must_pin_the_same_image(self):
         witness_pin = 'a' * 64
         value = dict(self.value, engine_hit_witness={'devbenchSha256': witness_pin})

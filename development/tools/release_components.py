@@ -25,7 +25,7 @@ PARTS = (COMMON, *component_selection.OPTIONAL)
 _MODULES = {
     'common': '''
         __init__ __main__ actor_domain actor_inspection actor_scene admission_receipts agent_action
-        agent_api agent_tools api_contract bootstrap boundary_collection bridge_status bridge_vfs
+        agent_api agent_tools api_contract bootstrap boundary_collection bridge_environment bridge_status bridge_vfs
         capture_artifact capture_events cli
         collected_fault collection command_bus command_bus_http command_bus_mcp command_endpoint
         component_selection config connection copied_profile crash_capture process_names queue_client devbench_startup
@@ -46,7 +46,7 @@ _MODULES = {
         queue queue_manager queue_handoff read_batch readiness_reads readiness_state reference_state
         restart_budget rollback root_builder run_inputs run_outcomes run_review runner runner_monitor runtime_items
         save_custody save_mapping save_protection scenario_evidence scenarios
-        semantic_companion session_guard setup skse_logs skse_log_win32 startup_ui startup_world steam_restore
+        semantic_companion session_guard setup skse_logs skse_log_win32 startup_ui startup_world steam_restore steamvr_profile
         storage subject_reads subject_shutdown test_extension test_plan transport vfs_compare video visual_freeze
         dialogue owner_attach owner_reply_artifact owner_text polygon speech_broker windows_fault
     '''.split(),

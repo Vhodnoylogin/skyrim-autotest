@@ -139,6 +139,24 @@ SE `inventory_movie` pins the expected Inventory SWF with a single lowercase
 game and the logical URL of the active Inventory movie during native input.
 See the [native Inventory contract](devbench-136-inventory-menu.md).
 
+### Native MO2 Bridge environment (development)
+
+Reconnect after switching Bridge implementations. With the native DLL,
+`connect` selects `bridge_environment: "mo2-environment/1"`. The launcher
+requires the matching live capability and a confirmed prepared environment
+before starting SteamVR or SKSE. A ready installation needs no root manager.
+Leave deployment, link ownership and generated-output routing to Bridge.
+Do not combine RootDNA with Root Builder. The executor never installs a
+manager, adopts a file or builds a new RootDNA definition.
+
+The lease belongs to one MO2 process, server boot and temporary profile.
+After the game and loader exit, Autotest requests restoration before closing
+MO2 or switching profiles. If confirmation is missing, keep the original
+instance open for recovery. An unverified response cannot authorize another
+deployment. Reconnecting does not replace recovery of an outstanding run.
+
+### Existing Python Bridge installations
+
 Optional `root_builder` and `root_builder_data` select the explicitly pinned VR
 Root Builder copy-mode lifecycle. The loader may be absent in the physical game
 root before MO2 autobuild, but its exact enabled source bundle must be present.

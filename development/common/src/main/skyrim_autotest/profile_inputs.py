@@ -27,7 +27,7 @@ def launch_files(configuration, profile, selected):
     ini = Path(configuration['mo2_ini'])
     required = {'missing_mo2': Path(configuration['mo2_exe']), 'missing_mo2_ini': ini,
                 'missing_game': game / selected['executable'], 'missing_modlist': source / 'modlist.txt'}
-    if not configuration.get('root_builder'):
+    if not configuration.get('root_builder') and not configuration.get('bridge_environment'):
         required['missing_loader'] = game / selected['loader']
     for code, path in required.items():
         if not path.is_file():
@@ -52,7 +52,7 @@ def selected_mods(configuration, modlist):
     if not required <= effective:
         raise Blocked('Copied-profile composition excludes required mods: ' + str(sorted(required - effective)))
     if configuration.get('game_edition', 'vr') == 'vr':
-        from .root_builder import is_opencomposite
+        from .steamvr_profile import is_opencomposite
         disabled = {name for name in enabled if is_opencomposite(name)}
         conflict = disabled & (effective if composition is not None else required)
         if conflict:
@@ -92,6 +92,8 @@ def root_builder_files(configuration, source, edition, *, require_idle=True):
     """Use the same Root Builder verifier for offline and live preflight."""
     root_contract = passive_contract = original = data = None
     mo2 = Path(configuration['mo2'])
+    if configuration.get('bridge_environment'):
+        return None, None, None, None
     if configuration.get('root_builder'):
         from . import root_builder
         try:

@@ -67,6 +67,15 @@ class InstalledTests(unittest.TestCase):
         self.assertEqual(pin['sha256'], sha256(self.marker.read_bytes()).hexdigest())
         self.assertEqual(before, {i:i.read_bytes() for i in self.mo.rglob('*') if i.is_file()})
 
+    def test_native_environment_defers_manager_detection(self):
+        self.profile('Other')
+        (self.mo/'plugins/mo2aibridge/__init__.py').unlink()
+        (self.mo/'plugins/mo2aibridge-native.dll').touch()
+        (self.mo/'plugins/rootbuilder').mkdir()
+        cfg, _, _ = connection.discover(self.mo, 'se', None, None, folder=self.f)
+        self.assertEqual(cfg['bridge_environment'], 'mo2-environment/1')
+        self.assertNotIn('root_builder_passive', cfg)
+
     def test_no_guess_between_profiles(self):
         for n in ('Profile1','Profile2'):
             self.profile(n)

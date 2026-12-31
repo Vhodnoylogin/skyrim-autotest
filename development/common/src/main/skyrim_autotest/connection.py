@@ -107,7 +107,10 @@ def _bind(value, name, folder):
     edition = value['game_edition']
     mo2 = Path(value['mo2'])
     selected = editions.target(value)
-    if not (Path(value['bridge_token']).parent / '__init__.py').is_file():
+    from . import bridge_environment
+    if bridge_environment.installed(mo2):
+        value['bridge_environment'] = bridge_environment.SCHEMA
+    elif not (Path(value['bridge_token']).parent / '__init__.py').is_file():
         raise ValueError('Install MO2 API Bridge and enable it before launch')
     mods = Path(value['mods'])
     active = installation.active_mods(value, name)
@@ -116,7 +119,7 @@ def _bind(value, name, folder):
     game = Path(value['game'])
     if not game.is_absolute():
         raise ValueError('MO2 must specify an absolute game path')
-    if (mo2 / 'plugins/rootbuilder').is_dir():
+    if not value.get('bridge_environment') and (mo2 / 'plugins/rootbuilder').is_dir():
         if edition == 'se':
             from . import root_builder_passive
             value['root_builder_passive'] = root_builder_passive.discover(mo2, game)
