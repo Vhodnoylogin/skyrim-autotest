@@ -841,7 +841,7 @@ class Session:
             root_builder_passive.before_setup_writes(self, info['rootBuilderPassive'])
         # Snapshot any Root Builder target including targets from disabled OCU.
         targets = {P.game / 'openvr_api.dll'} if vr and not info.get('rootBuilder') else set()
-        for mod in ([] if info.get('rootBuilder') or info.get('rootBuilderPassive') else P.mods.iterdir()):
+        for mod in (P.mods.iterdir() if vr and not info.get('rootBuilder') else ()):
             root = mod / 'Root'
             if root.is_dir():
                 for file in root.rglob('*'):
