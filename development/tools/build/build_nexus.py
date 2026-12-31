@@ -91,6 +91,9 @@ def _vr_driver_files(runtime_dir):
     prefix = 'skyrim_autotest/' + vr_driver.DIRECTORY + '/'
     output = {prefix + name: data for name, data in files.items()}
     output['licenses/virtual-vr/Valve-OpenVR.txt'] = license_text
+    output['licenses/virtual-vr/Devkit-BSD-3-Clause.txt'] = vr_driver.read_pinned(
+        Path(runtime_dir) / 'dependencies/driver-source-files', 'LICENSE.txt',
+        manifest['sourceFileHashes']['LICENSE.txt'])
     return output
 
 

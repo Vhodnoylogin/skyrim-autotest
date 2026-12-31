@@ -117,10 +117,20 @@ class Packages(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unexpected VR adapter'):
                 nexus._vr_driver_files(root)
             with patch.dict(vr_driver.BUILD, dllSha256=runner.sha(binary)):
-                files = nexus._vr_driver_files(root)
+                notice = root / 'dependencies/driver-source-files/LICENSE.txt'
+                notice.parent.mkdir()
+                notice.write_bytes(b'wrong notice')
+                with self.assertRaises(vr_driver.Blocked):
+                    nexus._vr_driver_files(root)
+                notice.write_bytes(b'BSD')
+                sdk['files']['LICENSE.txt'] = runner.sha(notice)
+                path.write_text(json.dumps(receipt))
+                with patch.object(vr_driver, 'source_inputs', return_value=({}, sdk)):
+                    files = nexus._vr_driver_files(root)
                 directory = 'skyrim_autotest/' + vr_driver.DIRECTORY + '/'
                 self.assertEqual(files, {directory + vr_driver.DLL: binary.read_bytes(),
                                          **{directory + name: raw for name, raw in settings.items()},
+                                         'licenses/virtual-vr/Devkit-BSD-3-Clause.txt': b'BSD',
                                          'licenses/virtual-vr/Valve-OpenVR.txt': b'notice'})
                 self.fomod.validate({nexus.PREFIX + k: raw for k, raw in files.items()})
                 for name, raw in settings.items():

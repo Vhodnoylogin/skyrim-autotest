@@ -28,22 +28,22 @@ RESOURCES = {
 # These pins are part of the executor source proof. Never trust an adjacent
 # manifest or a cache override to select the binary in an installed core.
 BUILD = {
-    'dllSha256': '21b2b49dd137ccdc9bed2631bde0243a64e47f29cddc5d322b4e701457fe9413',
+    'dllSha256': '111b19e74d370f23945316fc650b06f1e60d77252001b0a084b2e3bf7d0d6201',
     'protocolVersion': 2,
-    'commit': 'dedb8ab33fc46b25ecee191f882951c064422505',
+    'commit': '0ce091e25dc908c62867c9f27f12d623a9485f4b',
     'sdkHeaderSha256': '2d0f91ea9bfe0ef1a60d0010f7a8fb8b4ce8bed759803c135ce4f185bdf4a9ab',
     'ownProtocolSha256': 'b6230e0f6bcd93cfaa6b8048dbddb6a874d887c033425cd69733e5545d931218',
     'protocolV2Sha256': 'd7fe73422fb3930c7b241933b1cf08132732fbcf7bdb04851cc75e7345496a13',
-    'sourceCatalogueSha256': '0693f0a69a1b072ccd427127eaa855b9aa4c18677f5156d4456a96cb67ea30df',
+    'sourceCatalogueSha256': '4d0aefcf0f046048865343064080317b41c8871a22e3af6dc9c3ba43995acd08',
     'buildScriptSha256': '2edc59f2c1f69ce5eba82f3c1701e17bf8826ca79aa70a2889b7beb41d6e3af8',
 }
 INPUTS = {'autotest_protocol.h': 'ownProtocolSha256', 'driver_protocol_v2.h': 'protocolV2Sha256',
           'driver_sources.json': 'sourceCatalogueSha256', 'build_driver.py': 'buildScriptSha256'}
 
-ARCHIVE = 'dependencies/driver-dedb8ab.zip'
+ARCHIVE = 'dependencies/driver-0ce091e.zip'
 ARCHIVE_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/{BUILD['commit']}/null%20driver.zip"
-ARCHIVE_SHA256 = '4a4015b710e0b764f4d61ad642e3e3dbba59e5100749e43e7853e1f4e6fe41bd'
-STOCK_DLL_SHA256 = '798a148e3579bb790070d1800b0c753d814acdf46c010984f6c81969fd71b939'
+ARCHIVE_SHA256 = '6945d28eabb4b25c2a42fde7abb9e52ecf6b76923d2f35965e0e06922e91b889'
+STOCK_DLL_SHA256 = '0f094e689107e1ff6b7b3c355930630e6beef4931c7077e87944c597e91704fc'
 ARCHIVE_LIMIT = 64 * 1024 * 1024
 
 
