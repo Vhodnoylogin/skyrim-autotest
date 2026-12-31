@@ -149,12 +149,10 @@ def start(backend,before_launch=None):
     if not isinstance(inventory, list) or not inventory or any(row['name'].lower() in GAME_NAMES for row in inventory):
         raise ValueError('Complete idle game inventory unavailable before restart dispatch')
     context = prior['context']
-    body = {'binary': 'SKSE', 'wait': False,
-            'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes',
-            'expectedServerBootId': context['serverBootId'], 'expectedInstance': context['instanceId'],
-            'expectedProfile': context['profile']}
     correlation = launch_receipts.reserve(state['id'], bridge['session'], prior['manager'], state['testProfileName'])
-    body.update(launch_receipts.fields(correlation))
+    if any(context[k] != correlation[k] for k in ('serverBootId','instanceId','profile')):
+        raise ValueError('Restart target changed before reservation')
+    body = launch_receipts.run_body(state, correlation)
     timeout = min(30, b.remaining())
     with s.lock:
         at = time.time()

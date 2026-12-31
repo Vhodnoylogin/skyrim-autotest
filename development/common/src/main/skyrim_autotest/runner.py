@@ -1175,12 +1175,8 @@ class Session:
             except (RuntimeError, OSError, ValueError) as error:
                 raise Blocked('SteamVR startup admission: ' + str(error)) from error
         self.phase('start-skse', 180)
-        launch_body = {'binary': 'SKSE', 'wait': False,
-            'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes',
-            'expectedServerBootId': bridge_identity['serverBootId'], 'expectedInstance': bridge_identity['instanceId'],
-            'expectedProfile': self.state['testProfileName']}
         correlation = launch_receipts.reserve(self.state['id'], bridge_identity, manager, self.state['testProfileName'])
-        launch_body.update(launch_receipts.fields(correlation))
+        launch_body = launch_receipts.run_body(self.state, correlation)
         profile_check = (lambda: root_builder.verify_prelaunch_profile(self)) if self.state.get('rootBuilder') else None
         def send_launch(timeout):
             deadline = time.monotonic() + max(0, self.state['deadline'] - time.time())

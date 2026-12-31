@@ -16,7 +16,7 @@ class EnvironmentTests(unittest.TestCase):
         token.write_text('private')
         self.cfg = dict(bridge_environment=env.SCHEMA, game_edition='se', bridge_port=8930,
                         bridge_token=str(token), mo2=tmp.name)
-        self.manager = dict(pid=123, birth=5)
+        self.manager = dict(pid=123, birth=5, path=r'D:\MO2\ModOrganizer.exe')
         self.bridge = dict(instanceId='i', serverBootId='b', mo2Pid=123,
                            capabilities=dict(environment=env.SCHEMA))
         self.state = dict(configuration=self.cfg, owned=[], testProfileName='Test', preflight=dict(profile='Base'))
@@ -96,6 +96,26 @@ class EnvironmentTests(unittest.TestCase):
         env.restore(self.session)
         self.assertEqual(self.posts, ['environment/prepare', 'environment/restore'])
         self.assertNotIn('private', str(self.saved))
+
+    def test_bound_launch_and_restart(self):
+        from skyrim_autotest import launch_receipts as receipts
+        def reserve():
+            return receipts.reserve('run', self.bridge, self.manager, 'Test')
+        with self.assertRaises(receipts.DispatchNotSent):
+            receipts.run_body(self.state, reserve())
+        self.prepare()
+        lease = self.state['environmentLease']
+        first, second = [receipts.run_body(self.state, reserve()) for _ in range(2)]
+        self.assertNotEqual(first['operationId'], second['operationId'])
+        for body in (first, second):
+            self.assertEqual(body['leaseId'], lease['leaseId'])
+            self.assertFalse({'args', 'cwd'} & body.keys())
+        for key in ('instanceId', 'serverBootId', 'profile', 'manager'):
+            with self.assertRaises(receipts.DispatchNotSent):
+                receipts.run_body(self.state, dict(reserve(), **{key: 'other'}))
+        env.restore(self.session)
+        with self.assertRaises(receipts.DispatchNotSent):
+            receipts.run_body(self.state, reserve())
 
     def test_pending_virtual(self):
         self.cfg['game_edition'] = 'vr'
