@@ -7,7 +7,7 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "2026-12-30"
   },
   {
@@ -17,7 +17,7 @@
     "gameVersions": [
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": ""
   },
   {
@@ -27,7 +27,7 @@
     "gameVersions": [
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "2026-12-30"
   },
   {
@@ -37,7 +37,7 @@
     "gameVersions": [
       "SE/AE 1.7.104.0"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "2026-12-31"
   },
   {
@@ -47,7 +47,7 @@
     "gameVersions": [
       "SE/AE 1.7.104.0"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "2026-12-31"
   },
   {
@@ -57,7 +57,7 @@
     "gameVersions": [
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "2026-12-31",
     "evidence": [
       "20261231-015535-13eca3",
@@ -72,7 +72,7 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "2026-12-31"
   },
   {
@@ -83,7 +83,7 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "2026-12-31",
     "evidence": [
       "dev/vortex 03f9859",
@@ -98,7 +98,7 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "2026-12-31",
     "evidence": [
       "Vortex 2.9.1, vxprobe31, associateNXM=false in renderer, unchanged NXM handler, both Skyrim configurations unchanged, queue closed"
@@ -112,7 +112,7 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "2026-12-31",
     "evidence": [
       "vxse03 SkyrimSE.exe PID 42752, 154 deployed files, DevBench 1.44.0, Main Menu, exit 0, settings and NXM verified, ticket closed",
@@ -130,7 +130,7 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": "",
     "progress": "Live Vortex 2.9.1 API launch through SKSE confirmed on separate SE and VR copies. Both sessions loaded QASmoke via an external test harness using the extension API and the Autotest observer. Managed Vortex scenarios and automatic rollback remain open."
   },
@@ -142,7 +142,7 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.8.0",
+    "targetRelease": "0.9.0",
     "completedOn": ""
   },
   {

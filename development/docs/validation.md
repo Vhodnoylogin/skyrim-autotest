@@ -781,7 +781,7 @@ cover the actual UTF-8 failure, modal arrival, unknown choices, unrelated cell
 text/no loaded player, and safe display-text degradation versus unavailable
 identity. All150 executor tests pass. This is not a live Body acceptance result.
 
-## Optional video recorder 0.1.0 on the 0.8.0 candidate
+## Optional video recorder 0.1.0 on the 0.9.0 candidate
 
 Both trials used the same recorder ZIP
 `5810b2899449a0a9411d0877058f8635d1f5f7fa20156d6ea00daf765a8c058f`

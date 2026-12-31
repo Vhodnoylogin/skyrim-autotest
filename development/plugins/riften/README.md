@@ -53,7 +53,7 @@ world on every system. Close the game between passes.
 
 ## Development checks, 2026-12-31
 
-DevBench 1.44.0 and Autotest 0.8.0 candidate on fresh profiles with the
+DevBench 1.44.0 and Autotest 0.9.0 candidate on fresh profiles with the
 physics observers enabled. Test DLL SHA-256
 `f8acd9ce8a3918907e3ac2eb4a1f36b7f65fefbd81ab3b090d552607e1187174`.
 The initial direct arrival encountered a Survival prompt and an access
