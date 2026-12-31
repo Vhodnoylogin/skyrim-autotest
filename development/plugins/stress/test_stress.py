@@ -15,11 +15,16 @@ class StressTest(unittest.TestCase):
 
     def test_measurement(self):
         steps={}
+        clocks={}
         for n in (0,1):
             steps[f'Census cheese {n}']=dict(truncated=False,returned=n,count=n,
-                refs=[dict(formId='0xFF000123',baseForm='0x00064B33')]*n)
+                refs=[dict(formId='0xFF000123',base=dict(formId='0x00064B33'))]*n)
+            for label,t in [('Start',0),('End',5)]:
+                key=f'{label} cheese {n}'
+                steps[key]=dict(frame=t*60)
+                clocks[key]=t*10**9
             steps[f'Draws cheese {n}']=dict(hooksReplaced=False,frames=300,seconds=5,fps=60,frameMs=16.67)
-        self.assertEqual(summarize(steps)[1]['created'],1)
-        steps['Census cheese 1']['refs'][0]['baseForm']='0x00000007'
+        self.assertEqual(summarize(steps,clocks)[1]['created'],1)
+        steps['Census cheese 1']['refs'][0]['base']['formId']='0x00000007'
         with self.assertRaises(ValueError):
-            summarize(steps)
+            summarize(steps,clocks)

@@ -31,7 +31,9 @@ def scenario(edition, kind, batch=4, rounds=3):
         add('Settle '+label,'wait',ms=2000)
         add('Census '+label,'inspect',{'truncated':False},kind='refs',radius=1200,limit=1024)
         add('Reset '+label,'inspect',kind='draws',reset=True)
+        add('Start '+label,'inspect',{'playerLoaded':True},kind='state')
         add('Measure '+label,'wait',ms=5000)
+        add('End '+label,'inspect',{'playerLoaded':True},kind='state')
         add('Draws '+label,'inspect',kind='draws')
     return plan
 

@@ -8,4 +8,4 @@ Use vr for a virtual headset and actors for chicken NPCs. Run one scenario per d
 
 Each round adds the requested number of actors or wheels to the previous population. The default measures 0, 4, 8 and 12 additions in separate five-second windows. Start small. A maximum of 128 additions and 10 rounds bounds the workload. Results describe this room and hardware only. This is not a crash threshold.
 
-After a clean exit, run python analyze.py RUN_DIRECTORY. The report rejects missing references, partial samples and intercepted draw counters. Keep the raw run directory for troubleshooting.
+After a clean exit, run python analyze.py RUN_DIRECTORY. The report rejects missing references, partial samples and interrupted measurement windows. The engine rate uses the change in DevBench frame numbers divided by the time between the midpoints of the two state requests. This approximates engine cadence. Present FPS is omitted when hooks have been replaced. Keep the raw run directory for troubleshooting.
