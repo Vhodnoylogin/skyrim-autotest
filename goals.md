@@ -144,5 +144,23 @@
     ],
     "targetRelease": "0.8.0",
     "completedOn": ""
+  },
+  {
+    "id": "nexus-dp-readiness",
+    "goal": "Prepare Skyrim Autotest (Nexus 194830) for Donation Points opt-in without enrolling the account.",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "",
+    "completedOn": "",
+    "progress": "Reviewed local 0.7.0 SE/AE, VR, Physics and Queue 0.6.0 packages. VR includes the Valve notice. Devkit dedb8ab33fc46b25ecee191f882951c064422505 predates the root BSD license file. Later BSD revision 0ce091e25dc908c62867c9f27f12d623a9485f4b changes driver sources. Confirm coverage of shipped code and settings before relying on the later license. See development/docs/ownership.md.",
+    "acceptance": [
+      "Match Nexus files to release hashes. Record original authorship, commercial license or explicit DP permission for each redistributed component and page asset. Distinguish external prerequisites.",
+      "Resolve uncovered rights through documented permission, a licensed revision or replacement. Preserve attribution, notices and applicable source and rebuild access. Retest any changed archives.",
+      "Verify page credits and permissions against the evidence and review eligibility in Mod Rewards. Leave enrollment to the owner."
+    ],
+    "rules": "https://help.nexusmods.com/article/68-donation-points-system-terms-of-service"
   }
 ]
