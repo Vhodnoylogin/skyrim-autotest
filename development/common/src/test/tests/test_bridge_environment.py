@@ -33,6 +33,8 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual((port, token), (8930, 'private'))
         if route == 'environment':
             return self.row.copy()
+        if route.startswith('environment?saves='):
+            return self.row.copy()
         if route == 'operations?id=b%3A' + '1'*32:
             return self.op
         self.assertIn(body['operationId'], self.saved[-1])
@@ -45,6 +47,12 @@ class EnvironmentTests(unittest.TestCase):
                 self.assertEqual(body['vfsPins'], [])
                 self.row.update(originalProfile=self.row['profile'], testProfile=body['testProfile'],
                                 profile=body['testProfile'], evidence=dict(profileReady=True, vfsReady=True))
+                if 'ownedSaves' in body:
+                    self.data = dict(body['ownedSaves'], localDirectory='D:/Profiles/'+body['testProfile']+'/saves',
+                        probeVerified=True, pairs=[], checkpointLaunchOperationId=None,
+                        mapping=dict(marker='a'*32, nonce='b'*32, sha256=env.sha256(b'b'*32).hexdigest(),
+                                     preparedBeforeLaunch=True))
+                    self.row['evidence']['profile'] = dict(ownedSaves=self.data)
                 if 'vrCalibration' in body:
                     self.row['evidence']['profile'] = dict(vrCalibration=dict(body['vrCalibration'],
                         sourceVerified=True, preferencesVerified=True, heightOffset='-1.250',
@@ -58,8 +66,13 @@ class EnvironmentTests(unittest.TestCase):
                         sourceVerified=True, copyVerified=True, localDirectory=r'D:\Profiles\Test\saves'))
             self.row.update(runtime=body['runtime'], sourceProfile=body['sourceProfile'], leaseId=body['leaseId'],
                             state='prepared', ready=True)
+        elif route == 'environment/checkpoint':
+            self.data.update(pairs=body['pairs'], checkpointLaunchOperationId=body['launchOperationId'])
+            self.row.update(state='prepared', ready=True)
         else:
             self.assertEqual(route, 'environment/restore')
+            if hasattr(self, 'data'):
+                self.data.update(archiveVerified=True, archiveDirectory='D:/Results' if self.data['pairs'] else None)
             self.assertEqual(body['leaseId'], self.row['leaseId'])
             self.row.update(state='restored')
             if 'originalProfile' in self.row:
@@ -161,6 +174,46 @@ class EnvironmentTests(unittest.TestCase):
         env.restore(self.session)
         with patch.dict(evidence, stagedPlugins=before):
             self.assertFalse(env._matches(self.row, self.state['environmentLease'], 'restored'))
+
+    def start_owned(self):
+        self.row.update(profile='Original')
+        run = '20261231-190102-c11a0b'
+        self.state.update(id=run, testProfileName='Autotest-'+run)
+        self.bridge.update(profilesPath='D:/Profiles')
+        self.bridge['capabilities'].update(environmentScope=env.SCOPE, environmentOwnedSaves='lease-save-pairs/1')
+        env.prepare(self.session, self.bridge, self.manager, 'private', original_profile='Original',
+                    owned_saves=dict(mode='devbench-files', devbenchSha256='d'*64))
+        self.row.update(state='awaitingCheckpoint', ready=False, recoveryRequired=False)
+        self.data.update(launchOperationId='run1', complete=True, candidates=[])
+
+    def test_empty_checkpoint(self):
+        self.start_owned()
+        with patch.dict(self.data, complete=False), self.assertRaises(env.Blocked):
+            env.checkpoint(self.session, 'private', 'run1', [])
+        with self.assertRaises(env.Blocked):
+            env.checkpoint(self.session, 'private', 'other', [])
+        self.assertEqual(len(self.posts), 1)
+        env.checkpoint(self.session, 'private', 'run1', [])
+        env.restore(self.session)
+        self.assertIsNone(self.state['environmentLease']['archiveDirectory'])
+
+    def test_owned_restart_lost_checkpoint(self):
+        self.start_owned()
+        pairs = [dict(saveStem='Autotest_20261231_190102_c11a0b_Trial', essSha256='c'*64,
+                      skseSha256='d'*64, essBytes=200, skseBytes=50)]
+        self.data.update(candidates=pairs)
+        with self.assertRaises(env.Blocked):
+            env.checkpoint(self.session, 'private', 'run1', [])
+        self.lose = True
+        env.checkpoint(self.session, 'private', 'run1', pairs)
+        env.checkpoint(self.session, 'private', 'run1', pairs)
+        self.assertEqual(self.posts.count('environment/checkpoint'), 1)
+        self.lose = False
+        self.row.update(state='awaitingCheckpoint', ready=False)
+        self.data.update(launchOperationId='run2')
+        env.checkpoint(self.session, 'private', 'run2', pairs)
+        env.restore(self.session)
+        self.assertEqual(self.state['environmentLease']['archiveDirectory'], 'D:/Results')
 
     def test_save_pair(self):
         self.row.update(profile='Original')

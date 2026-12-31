@@ -25,7 +25,7 @@ PARTS = (COMMON, *component_selection.OPTIONAL)
 _MODULES = {
     'common': '''
         __init__ __main__ actor_domain actor_inspection actor_scene admission_receipts agent_action
-        agent_api agent_tools api_contract bootstrap boundary_collection bridge_environment bridge_status bridge_vfs
+        agent_api agent_tools api_contract bootstrap boundary_collection bridge_environment bridge_save_receipts bridge_status bridge_vfs
         capture_artifact capture_events cli
         collected_fault collection command_bus command_bus_http command_bus_mcp command_endpoint
         component_selection config connection copied_profile crash_capture process_names queue_client devbench_startup

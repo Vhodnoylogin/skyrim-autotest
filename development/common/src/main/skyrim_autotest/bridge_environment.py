@@ -1,4 +1,5 @@
 """Delegate deployment to the exact MO2 process used for the managed run."""
+from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 import re
@@ -6,7 +7,7 @@ import time
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from . import native, transport
+from . import bridge_save_receipts as saves, native, transport
 from .session_guard import Blocked
 
 SCHEMA = 'mo2-environment/1'
@@ -29,9 +30,11 @@ def _unavailable(row):
     return f'Bridge refused preparation ({code}). Coordinate environment restoration with the owner before retrying.'
 
 
-def _read(cfg, lease, token, request, timeout=ENVIRONMENT_TIMEOUT, *, source=None):
+def _read(cfg, lease, token, request, timeout=ENVIRONMENT_TIMEOUT, *, source=None, launch=None):
     _require(native.identity(lease['manager']['pid']) == lease['manager'], 'manager process changed')
     route = 'environment' if source is None else 'environment?' + urlencode({'sourceProfile': source})
+    if launch is not None:
+        route = 'environment?' + urlencode(dict(saves=lease['leaseId'], launchOperationId=launch))
     row = request(cfg['bridge_port'], route, token=token, timeout=timeout)
     _require(isinstance(row, dict) and row.get('schema') == SCHEMA and all(
         row.get(k) == lease[k] for k in ('instanceId', 'serverBootId'))
@@ -80,15 +83,11 @@ def _selection_matches(evidence, lease):
                     for k in ('enabledMods', 'enabledPlugins')))
 
 
-def _digest(value):
-    return isinstance(value, str) and bool(re.fullmatch('[0-9a-f]{64}', value))
-
-
 def _resource(item, plugin=False):
     fields = {'resourceId', 'sha256', 'destination'} if plugin else {'resourceId', 'sourceSha256'}
     _require(isinstance(item, dict) and set(item) == fields and all(isinstance(v, str) for v in item.values())
              and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', item['resourceId'])
-             and not item['resourceId'].endswith('.') and _digest(item['sha256' if plugin else 'sourceSha256']),
+             and not item['resourceId'].endswith('.') and saves.digest(item['sha256' if plugin else 'sourceSha256']),
              'invalid registered resource')
     if plugin:
         _require(re.fullmatch(r'SKSE/Plugins/[^/\\:\x00-\x1f]+[.](?i:dll)', item['destination']),
@@ -108,8 +107,8 @@ def _resources_match(evidence, lease, state):
         if not (_confirmed(row, lease['vrCalibration'], ('sourceVerified', 'preferencesVerified'))
                 and isinstance(row.get('heightOffset'), str)
                 and re.fullmatch(r'[+-]?[0-9]{1,3}(?:\.[0-9]{1,8})?', row['heightOffset'])
-                and type(row.get('beforePresent')) is bool and _digest(row.get('preparedSha256'))
-                and _digest(row.get('beforeSha256'))
+                and type(row.get('beforePresent')) is bool and saves.digest(row.get('preparedSha256'))
+                and saves.digest(row.get('beforeSha256'))
                 and (row['beforePresent'] or row['beforeSha256'] == sha256(b'').hexdigest())):
             return False
     if 'stagedPlugins' not in lease:
@@ -133,6 +132,7 @@ def _matches(row, lease, state):
     keys = ('profileRestored',) if state == 'restored' else ('profileReady', 'vfsReady')
     return (isinstance(evidence, dict) and all(evidence.get(k) is True for k in keys)
             and _resources_match(evidence, lease, state)
+            and ('ownedSaves' not in lease or saves.receipt(evidence, lease, state) is not None)
             and ('copiedProfileMods' not in lease or _selection_matches(evidence, lease))
             and ('saveFixture' not in lease or _pair_matches(evidence, lease)))
 
@@ -144,13 +144,15 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
     key = action + 'Operation'
     _require(key not in lease, 'unconfirmed previous ' + action + ', refusing replay')
     lease[key] = uuid4().hex
+    if action == 'checkpoint':
+        session.state['environmentLease']['checkpointOperation'] = lease[key]
     body = dict(operationId=lease[key], expectedInstance=lease['instanceId'],
                 expectedServerBootId=lease['serverBootId'], expectedProfile=expected_profile,
                 leaseId=lease['leaseId'], iUnderstandTheRisk='yes-I-read-the-docs-and-accept-irreversible-changes')
     if action == 'prepare':
         body.update(runtime=lease['runtime'], sourceProfile=lease['sourceProfile'])
-        if options:
-            body.update(options)
+    if options:
+        body.update(options)
     session.save()  # Persist intent before transport, never store the credential.
     response = transport.request(port, route, body, token=token, timeout=ENVIRONMENT_TIMEOUT)
     op = response.get('operation') if isinstance(response, dict) else None
@@ -177,14 +179,18 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
         raise Blocked('MO2 environment: ' + _unavailable(result))
     _require(op.get('state') == 'succeeded' and op.get('httpStatus') == 200
              and _matches(result, lease, target) and result.get('applied') is True, action + ' not confirmed')
+    if 'ownedSaves' in lease and action == 'prepare':
+        lease['mapping'] = deepcopy(result['evidence']['profile']['ownedSaves']['mapping'])
     row = _read(cfg, lease, token, transport.request)
     _require(_matches(row, lease, target), action + ' readback mismatch')
+    if 'ownedSaves' in lease and target == 'restored':
+        lease['archiveDirectory'] = row['evidence']['profile']['ownedSaves']['archiveDirectory']
     lease['state'] = target
     session.save()
 
 
 def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=(), order_sha256=None,
-            save_fixture=None, copied_profile_mods=None, vr_calibration=None, staged_plugins=None):
+            save_fixture=None, copied_profile_mods=None, vr_calibration=None, staged_plugins=None, owned_saves=None):
     state = session.state
     cfg = state['configuration']
     _require(bridge.get('capabilities', {}).get('environment') == SCHEMA
@@ -206,6 +212,21 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
             options['orderSha256'] = order_sha256
     else:
         _require(not vfs_pins and order_sha256 is None, 'pins require profile delegation')
+    if owned_saves is not None:
+        _require(original_profile is not None and save_fixture is None
+                 and bridge['capabilities'].get('environmentOwnedSaves') == 'lease-save-pairs/1'
+                 and isinstance(owned_saves, dict) and set(owned_saves) == {'mode','devbenchSha256'}
+                 and owned_saves['mode'] == 'devbench-files' and saves.digest(owned_saves['devbenchSha256'])
+                 and isinstance(state.get('id'), str) and lease['profile'] == 'Autotest-' + state['id'],
+                 'owned save contract unavailable')
+        lease.update(runId=state['id'], pairs=[], ownedSaves=dict(owned_saves))
+        options['ownedSaves'] = dict(owned_saves)
+    if save_fixture is not None or owned_saves is not None:
+        root = bridge.get('profilesPath')
+        _require(isinstance(root, str) and PureWindowsPath(root).is_absolute()
+                 and PureWindowsPath(lease['profile']).name == lease['profile']
+                 and lease['profile'] not in ('', '..'), 'invalid profile directory')
+        lease['saveDirectory'] = str(PureWindowsPath(root) / lease['profile'] / 'saves')
     if save_fixture is not None:
         _require(original_profile is not None and
                  bridge['capabilities'].get('environmentSaveFixture') == 'source-profile-pair/1',
@@ -215,11 +236,6 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
                  and re.fullmatch('[A-Za-z0-9_-]+', save_fixture['saveStem'])
                  and all(re.fullmatch('[0-9a-f]{64}', save_fixture[k]) for k in ('essSha256', 'skseSha256')),
                  'invalid save pair request')
-        root = bridge.get('profilesPath')
-        _require(isinstance(root, str) and PureWindowsPath(root).is_absolute()
-                 and PureWindowsPath(lease['profile']).name == lease['profile']
-                 and lease['profile'] not in ('', '..'), 'invalid profile directory')
-        lease['saveDirectory'] = str(PureWindowsPath(root) / lease['profile'] / 'saves')
         lease['saveFixture'] = dict(save_fixture)
         options['saveFixture'] = dict(save_fixture)
     caps = bridge['capabilities']
@@ -300,6 +316,8 @@ def restore(session):
     _require(token, 'missing token')
     row = _after_exit(cfg, lease, token, transport.request, 30.)
     if _matches(row, lease, 'restored'):
+        if 'ownedSaves' in lease:
+            lease['archiveDirectory'] = row['evidence']['profile']['ownedSaves']['archiveDirectory']
         lease['state'] = 'restored'
         session.save()
         return
@@ -307,3 +325,52 @@ def restore(session):
                and row.get('ready') is False and row.get('recoveryRequired') is True)
     _require(partial or _matches(row, lease, 'prepared'), 'cannot confirm deployment ownership for recovery')
     _change(session, lease, token, 'restore', 'restored', row['profile'])
+
+
+def save_candidates(session, token, launch_operation_id, *, after_exit=False):
+    """Return only a complete snapshot. The caller must associate candidates with game events."""
+    state = session.state
+    lease = state['environmentLease']
+    _require('ownedSaves' in lease and lease['state'] == 'prepared' and lease['runId'] == state['id']
+             and isinstance(launch_operation_id, str) and launch_operation_id, 'invalid save launch')
+    row = _read(state['configuration'], lease, token, transport.request, launch=launch_operation_id)
+    phases = ('awaitingCheckpoint',) if after_exit else ('running','restoring','awaitingCheckpoint')
+    _require(_bound(row, lease) and row['profile'] == lease['profile'] and row.get('state') in phases
+             and row.get('ready') is False and row.get('recoveryRequired') is False,
+             'save snapshot outside expected launch')
+    data = saves.receipt(row.get('evidence'), lease, row['state'])
+    _require(data and data.get('launchOperationId') == launch_operation_id and data.get('complete') is True
+             and saves.valid_pairs(data.get('candidates'), lease['runId']), 'incomplete or unrelated save snapshot')
+    return deepcopy(data['candidates'])
+
+
+def checkpoint(session, token, launch_operation_id, pairs):
+    """Checkpoint only confirmed pairs. Reconcile uncertain delivery by GET alone."""
+    state = session.state
+    lease = state['environmentLease']
+    cfg = state['configuration']
+    _require('ownedSaves' in lease and lease['state'] == 'prepared' and state['id'] == lease['runId']
+             and saves.valid_pairs(pairs, lease['runId']) and isinstance(launch_operation_id, str)
+             and launch_operation_id, 'invalid checkpoint')
+    options = dict(launchOperationId=launch_operation_id, pairs=deepcopy(pairs))
+    pending = lease.get('pendingCheckpoint')
+    expected = dict(lease, checkpointLaunchOperationId=launch_operation_id, pairs=options['pairs'])
+    expected.pop('checkpointOperation', None)
+    if pending is not None:
+        _require(pending == options, 'different checkpoint pending')
+    elif lease.get('checkpointLaunchOperationId') == launch_operation_id:
+        _require(lease['pairs'] == pairs, 'checkpoint already committed with different pairs')
+    else:
+        observed = save_candidates(session, token, launch_operation_id, after_exit=True)
+        _require(observed == pairs, 'game and Bridge save lists differ')
+        lease['pendingCheckpoint'] = options
+        session.save()
+        try:
+            _change(session, expected, token, 'checkpoint', 'prepared', lease['profile'], options)
+        except OSError:
+            pass
+    row = _read(cfg, lease, token, transport.request)
+    _require(_matches(row, expected, 'prepared'), 'checkpoint not confirmed')
+    lease.update(checkpointLaunchOperationId=launch_operation_id, pairs=options['pairs'])
+    lease.pop('pendingCheckpoint', None)
+    session.save()
