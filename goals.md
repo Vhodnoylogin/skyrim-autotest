@@ -155,7 +155,7 @@
     ],
     "targetRelease": "",
     "completedOn": "2026-12-31",
-    "progress": "Verified AI disclosure, credits and licenses. Rebuilt the VR adapter against BSD-3-Clause 0ce091e. Queued VR runs passed 31 and 47 checks. One separate pre-SKSE timeout is tracked under vr-room-startup. Replaced 871634 with 872348 (0.7.0-r2) and confirmed Opt Out and 100% in Nexus Mod Rewards for 194830. See development/docs/ownership.md.",
+    "progress": "Verified AI disclosure, credits and licenses. Rebuilt the VR adapter against BSD-3-Clause 0ce091e. Queued VR runs passed 31 and 47 checks. One separate pre-SKSE timeout is tracked under vr-room-startup. Replaced 871634 with 872348 (superseded by VR 0.8.0 file 872616) and confirmed Opt Out and 100% in Nexus Mod Rewards for 194830. See development/docs/ownership.md.",
     "acceptance": [
       "Match Nexus files to release hashes. Record original authorship, commercial license or explicit DP permission for each redistributed component and page asset. Distinguish external prerequisites.",
       "Resolve uncovered rights through documented permission, a licensed revision or replacement. Preserve attribution, notices and applicable source and rebuild access. Retest any changed archives.",
@@ -177,5 +177,18 @@
       "Distinguish a pending calibration scene, a reconnect, a definitively finished scene and an already calibrated runtime. Keep ambiguous cases blocked.",
       "Verify multiple cold starts and process custody through Launch Queue. Do not change owner calibration or physical headset settings."
     ]
+  },
+  {
+    "id": "se-runtime-capabilities",
+    "goal": "Load on compatible SE/AE runtimes and gate only the operations requiring specific engine bindings",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE 1.5.x",
+      "AE 1.6.x",
+      "SE/AE 1.7.x"
+    ],
+    "targetRelease": "0.9.0",
+    "completedOn": "",
+    "progress": "Discovery matrix includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. Earlier runtimes still require live validation with matching SKSE and Address Library."
   }
 ]

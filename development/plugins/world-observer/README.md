@@ -14,6 +14,12 @@ The native test executable accepts `--schemas`. Each build records the
 canonical input schema digest for comparison with `world_state.BUILDS`
 before packaging. A successful contract test does not verify a game build.
 
+The 0.9.0 candidate builds 0.4.0-se with CommonLibSSE-NG. Use SKSE and Address
+Library matching the executable. References, nodes and actors use the shared
+reader. SKEE and OBody are advertised only on 1.7.104.0. Check capabilities
+and individual results. The historical SE104 build option selects the flat
+source set, not the detected version. Older builds still need live tests.
+
 The 0.7.0 tree builds the SE reader `0.3.2-se104` and VR reader `0.2.7`.
 Both use the pinned DevBench 1.44.0 API and share lifecycle and snapshot code.
 Follow the [rebuild guide](../../docs/native-dependencies.md) for exact inputs.

@@ -3,6 +3,7 @@ import argparse
 import configparser
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 
@@ -53,8 +54,19 @@ def describe(edition, folder, mo2=None, profile=None):
         for item in value.get('test_extensions', []):
             record = read_json(Path(item['path']))
             report['plugins'].append(dict(id=record['id'], version=record['version'], manifest=item['path']))
-        if not report['versionMatches']:
-            raise ValueError('Executable does not match the tested runtime. Verify compatibility before launch.')
+        if edition == 'se':
+            # The observed build is evidence, not a minimum version. A live
+            # provider must still admit each requested operation.
+            if not isinstance(version, str) or not re.fullmatch(r'1\.(?:[5-9]|[1-9][0-9]+)\.[0-9]+\.[0-9]+', version):
+                raise ValueError('Cannot identify a flat Skyrim SE/AE runtime')
+            from .se_wait import RUNTIME
+            report['unavailableFeatures'] = [] if version == RUNTIME else [
+                'se.directPump', 'se.camera', 'se.look', 'se.locomotion',
+                'se.photography', 'se.waitGuard', 'world.skee', 'world.obody']
+            if not report['versionMatches']:
+                report['runtimeWarning'] = 'Untested SE/AE runtime. Verify SKSE, Address Library and DevBench for this executable.'
+        elif not report['versionMatches']:
+            raise ValueError('Executable does not match the tested VR runtime.')
         report['status'] = 'discovered'
     except (OSError, ValueError, KeyError, StopIteration, TypeError, Blocked, configparser.Error) as error:
         report['reason'] = str(error) or 'Incomplete installation metadata'

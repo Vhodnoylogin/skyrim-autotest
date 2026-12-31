@@ -76,6 +76,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* load)
     if (!load) {
         return false;
     }
+    if (autotest::observation::UnanchoredFlat(load)) return true;
     const auto anchors = autotest::observation::AnchoredRuntime(load);
     if (!provider.Initialize(load, anchors.se, anchors.vr)) {
         return false;

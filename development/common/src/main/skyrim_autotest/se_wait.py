@@ -10,7 +10,7 @@ import time
 RUNTIME = '1.7.104.0'
 DLL = 'AutotestSEWait.dll'
 DESTINATION = 'SKSE/Plugins/' + DLL
-SHA256 = '324bcbed43085aba82ffb993a51ec0621ac8f5781b840bb82b07fcd325d34461'
+SHA256 = '24b3086e0816d87bf2571d31a5a295b853f6652714fda65b3fa1c0702868e5f1'
 _PROTOCOL = 1
 
 # Page in native/wait/WaitScope.h. Aligned uint32 writes, one writer per field.

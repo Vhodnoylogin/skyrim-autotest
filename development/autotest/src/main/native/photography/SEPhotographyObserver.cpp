@@ -585,7 +585,7 @@ SKSE_EXPORT constinit SKSE::PluginDeclaration SKSEPlugin_Version({
     .Name = "AutotestSEPhotographyObserver",
     .Author = "Skyrim Autotest",
     .StructCompatibility = SKSE::StructCompatibility::Dependent,
-    .RuntimeCompatibility = {autotest::observation::se::Runtime}
+    .RuntimeCompatibility = SKSE::VersionIndependence::AddressLibrary
 });
 
 SKSEPluginQuery(const SKSE::QueryInterface* skse, SKSE::PluginInfo* pluginInfo)

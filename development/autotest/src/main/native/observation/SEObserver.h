@@ -8,7 +8,7 @@ inline constexpr auto Runtime = SKSE::RUNTIME_SSE_1_7_104;
 
 inline bool Supports(const SKSE::QueryInterface* skse)
 {
-    return skse && !skse->IsEditor() && skse->RuntimeVersion() == Runtime;
+    return skse && !skse->IsEditor() && skse->RuntimeVersion().major() == 1 && skse->RuntimeVersion().minor() >= 5;
 }
 
 inline bool Query(const SKSE::QueryInterface* skse, SKSE::PluginInfo* info, const SKSE::PluginDeclaration& version)
@@ -25,7 +25,11 @@ inline bool Query(const SKSE::QueryInterface* skse, SKSE::PluginInfo* info, cons
 template <class Initialize>
 bool Load(const SKSE::LoadInterface* load, void (*listener)(SKSE::MessagingInterface::Message*), Initialize initialize)
 {
-    if (!Supports(load) || REL::Module::IsVR() || REL::Module::get().version() != Runtime || !initialize(load)) {
+    if (!Supports(load)) return false;
+    // Direct pump and existing-handle offsets are specific to this image.
+    // On other flat runtimes do not register the optional tool or touch its hooks.
+    if (load->RuntimeVersion() != Runtime) return true;
+    if (REL::Module::IsVR() || REL::Module::get().version() != Runtime || !initialize(load)) {
         return false;
     }
     const auto* messaging = SKSE::GetMessagingInterface();

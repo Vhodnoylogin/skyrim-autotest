@@ -4,15 +4,24 @@
 #include "OBodyObservation.h"
 
 namespace observer::world {
-const char* const Version = "0.3.2-se104";
+const char* const Version = "0.4.0-se";
 static observer::RootObservation roots;
+static REL::Version runtime;
+static bool ProviderABI() { return runtime == SKSE::RUNTIME_SSE_1_7_104; }
+static bool Flat(const SKSE::QueryInterface* api) {
+    if (!api || api->IsEditor()) return false;
+    const auto v = api->RuntimeVersion();
+    return v.major() == 1 && v.minor() >= 5;
+}
 
 void Prepare(std::uint32_t message) {
+    if (!ProviderABI()) return;
     observer::skee::NegotiateProvider();
     if (message == SKSE::MessagingInterface::kPostPostLoad) observer::obody::Initialize();
 }
 
 void WorldChanged(std::uint32_t message, bool initial) {
+    if (!ProviderABI()) return;
     observer::obody::WorldChanged(generation.load(), loading.load(),
         initial ? "initialWorldObserved" : std::to_string(message));
 }
@@ -21,12 +30,16 @@ InitialScene StartScene(RE::PlayerCharacter* player, RE::TESObjectCELL*) {
     return {player->Get3D(false) != nullptr, false};
 }
 
+static json Unsupported() {
+    return {{"status","unavailable"},{"reason","Provider ABI not qualified on this runtime"}};
+}
+
 json Capabilities() {
     return {{"schemaVersion",1},{"ok",true},{"observerVersion",Version},{"sessionId",session},
-        {"readOnly",true},{"phase","skse_main_thread_task"},{"runtime","SkyrimSE1.7.104.0"},
-        {"domains",{{"references",true},{"nodes",true},{"actors",true},{"skee",true},{"obody",true},
+        {"readOnly",true},{"phase","skse_main_thread_task"},{"runtime","SkyrimSE" + runtime.string(".")},
+        {"domains",{{"references",true},{"nodes",true},{"actors",true},{"skee",ProviderABI()},{"obody",ProviderABI()},
                     {"actorState",false},{"vrPicking",false},{"physics",false},{"cbpc",false},{"render",false}}},
-        {"skee",observer::skee::ProviderStatus()},{"obody",observer::obody::Capabilities()},
+        {"skee",ProviderABI() ? observer::skee::ProviderStatus() : Unsupported()},{"obody",ProviderABI() ? observer::obody::Capabilities() : Unsupported()},
         {"nativeQualification","new actor/root/SKEE/OBody domains require separate game qualification"},
         {"bounds",{{"refs",16},{"nodes",64},{"requestBytes",16384},{"pendingTasks",4},{"timeoutMs",{100,3000}}}},
         {"producerFrameAvailable",false},{"producerFrameReason","No frame relocation qualified for this SE subset"},
@@ -77,6 +90,13 @@ bool ReadDomains(const Query& request, std::uint64_t gen, std::int64_t deadline,
     if (!request.skeeRefs.empty()) {
         out["skee"] = json::array();
         for (const auto id : request.skeeRefs) {
+            if (!ProviderABI()) {
+                auto row = Unsupported();
+                row["form"] = Hex(id);
+                out["skee"].push_back(row);
+                complete = false;
+                continue;
+            }
             const auto ref = Ref(id);
             const auto actor = ref && !ref->IsDeleted() ? ref->As<RE::Actor>() : nullptr;
             auto value = observer::skee::Observe(actor, request.morphs,
@@ -88,7 +108,7 @@ bool ReadDomains(const Query& request, std::uint64_t gen, std::int64_t deadline,
         }
     }
     if (!request.obody.is_null()) {
-        out["obody"] = observer::obody::Snapshot(request.obody,
+        out["obody"] = !ProviderABI() ? Unsupported() : observer::obody::Snapshot(request.obody,
             [gen,deadline] { return generation.load()==gen && !loading.load() && Now()<deadline; });
         if (out["obody"].value("status",std::string("unavailable")) != "available" ||
             out["obody"].value("quality",std::string("partial")) != "complete") complete = false;
@@ -104,21 +124,22 @@ bool ReadDomains(const Query& request, std::uint64_t gen, std::int64_t deadline,
 
 extern "C" __declspec(dllexport) constinit SKSE::PluginVersionData SKSEPlugin_Version = [] {
     SKSE::PluginVersionData value{};
-    value.PluginVersion({0,3,2,0});
+    value.PluginVersion({0,4,0,0});
     value.PluginName("SkyrimWorldObserver");
     value.AuthorName("Vhodnoylogin");
     value.UsesAddressLibrary();
     value.UsesUpdatedStructs();
-    value.MinimumRequiredXSEVersion({2,3,1,0});
-    value.CompatibleVersions({SKSE::RUNTIME_SSE_1_7_104});
+
     return value;
 }();
 extern "C" __declspec(dllexport) bool SKSEPlugin_Query(const SKSE::QueryInterface* skse,SKSE::PluginInfo* info) {
     if (!skse || !info) return false;
-    info->infoVersion=SKSE::PluginInfo::kVersion; info->name="SkyrimWorldObserver"; info->version=0x00030200;
-    return !skse->IsEditor() && skse->RuntimeVersion()==SKSE::RUNTIME_SSE_1_7_104;
+    info->infoVersion=SKSE::PluginInfo::kVersion; info->name="SkyrimWorldObserver"; info->version=0x00040000;
+    return observer::world::Flat(skse);
 }
 extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface* skse) {
-    if (!skse || skse->IsEditor() || skse->RuntimeVersion()!=SKSE::RUNTIME_SSE_1_7_104) return false;
+    if (!observer::world::Flat(skse)) return false;
+    observer::world::runtime = skse->RuntimeVersion();
+    if (REL::Module::IsVR() || REL::Module::get().version() != observer::world::runtime) return false;
     return observer::world::Load(skse);
 }

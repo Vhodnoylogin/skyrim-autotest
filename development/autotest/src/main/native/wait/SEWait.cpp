@@ -103,13 +103,17 @@ SKSE_EXPORT constinit SKSE::PluginDeclaration SKSEPlugin_Version({
     .Name = "AutotestSEWait",
     .Author = "Skyrim Autotest",
     .StructCompatibility = SKSE::StructCompatibility::Dependent,
-    .RuntimeCompatibility = {SKSE::RUNTIME_SSE_1_7_104}
+    .RuntimeCompatibility = SKSE::VersionIndependence::AddressLibrary
 });
 
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
     using namespace autotest::se_wait;
-    if (!load || load->IsEditor() || load->RuntimeVersion() != SKSE::RUNTIME_SSE_1_7_104) return false;
+    if (!load || load->IsEditor()) return false;
+    const auto runtime = load->RuntimeVersion();
+    if (runtime.major() != 1 || runtime.minor() < 5) return false;
+    if (runtime != SKSE::RUNTIME_SSE_1_7_104) return true;  // no timer or shared page
+    if (REL::Module::IsVR() || REL::Module::get().version() != runtime) return false;
     SKSE::Init(load, SKSE::InitInfo{.log = false});
     auto* messages = SKSE::GetMessagingInterface();
     if (!messages || !(page = createPage())) return false;

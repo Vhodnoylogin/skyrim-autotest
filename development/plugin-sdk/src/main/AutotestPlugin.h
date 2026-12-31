@@ -131,6 +131,7 @@ struct Host {
     }
     static bool Load(const SKSE::LoadInterface* load)
     {
+        if (config::se && autotest::observation::UnanchoredFlat(load)) return true;
         const auto anchors=observation::AnchoredRuntime(load);
         if (!(anchors.se && config::se) && !(anchors.vr && config::vr)) return false;
         if constexpr (config::requiresCore) {

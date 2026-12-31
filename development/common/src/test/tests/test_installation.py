@@ -16,7 +16,7 @@ class InstalledTests(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.mo = self.root / 'portable'
         self.mo.mkdir()
-        self.f = self.mo / 'data/mods/Тест 1/SKSE/SkyrimAutotest'
+        self.f = self.mo / 'data/mods/Р СћР ВµРЎРѓРЎвЂљ 1/SKSE/SkyrimAutotest'
         self.f.mkdir(parents=True)
         self.mods = self.f.parents[2]
         self.values = dict(game_edition='se', mods=str(self.mods), profiles=str(self.mo / 'data/profiles'))
@@ -50,14 +50,14 @@ class InstalledTests(unittest.TestCase):
 
     def test_unique_enabled_profile_and_physical_winner(self):
         self.profile('Other', False)
-        self.profile('Стенд')
+        self.profile('Р РЋРЎвЂљР ВµР Р…Р Т‘')
         before = {i:i.read_bytes() for i in self.mo.rglob('*') if i.is_file()}
         self.assertEqual(installation.locate(self.f), self.mo)
         report = connection.describe('se', self.f)
         self.assertEqual(report['status'], 'discovered', report)
         self.assertFalse(report['launchChecked'])
-        self.assertEqual(report['enabledProfiles'], ['Стенд'])
-        self.assertEqual(report['profile'], 'Стенд')
+        self.assertEqual(report['enabledProfiles'], ['Р РЋРЎвЂљР ВµР Р…Р Т‘'])
+        self.assertEqual(report['profile'], 'Р РЋРЎвЂљР ВµР Р…Р Т‘')
         self.assertEqual(report['plugins'], [])
         config, name, _ = connection.discover(self.mo, 'se', None, None, folder=self.f)
         self.assertEqual(name, report['profile'])
@@ -91,9 +91,25 @@ class InstalledTests(unittest.TestCase):
             installed_plugins.discover(self.values, [self.folder,'Second'], application=self.f)
         self.assertNotIn('vfs_pins', self.values)
 
+    def test_flat_versions_report_limits_without_blocking_discovery(self):
+        self.profile('Other')
+        for version in ('1.5.97.0', '1.6.640.0', '1.6.1170.0', '1.6.1179.0', '1.7.99.0', '1.7.104.0'):
+            with self.subTest(version=version), patch.object(installation, 'game_version', return_value=version):
+                result = connection.describe('se', self.f)
+                self.assertEqual(result['status'], 'discovered', result)
+                self.assertFalse(result['launchChecked'])
+                tested = version == '1.7.104.0'
+                self.assertEqual(result['versionMatches'], tested)
+                self.assertEqual('runtimeWarning' in result, not tested)
+                self.assertEqual('se.camera' in result['unavailableFeatures'], not tested)
+                self.assertNotIn('world.references', result['unavailableFeatures'])
+        for value in ('1.4.15.0', '1.6', 'bad', ''):
+            with patch.object(installation, 'game_version', return_value=value):
+                self.assertEqual(connection.describe('se', self.f)['status'], 'blocked')
+
     def test_unknown_runtime_or_mismatched_mod_root(self):
         self.profile('Other')
-        self.patch(installation, 'game_version', lambda _: '1.5.97.0')
+        self.patch(installation, 'game_version', lambda _: None)
         result = connection.describe('se', self.f)
         self.assertFalse(result['versionMatches'])
         self.assertEqual(result['status'], 'blocked')

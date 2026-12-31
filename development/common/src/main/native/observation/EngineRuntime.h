@@ -9,6 +9,15 @@ inline bool ExactSEThreadRuntime(REL::Version loader, bool editor, bool vr, REL:
     return !editor && !vr && loader == SKSE::RUNTIME_SSE_1_7_104 && executable == SKSE::RUNTIME_SSE_1_7_104;
 }
 
+// A valid flat loader without a qualified direct pump can load an inert
+// observer. Never claim a valid anchor or register an unsupported action.
+inline bool UnanchoredFlat(const SKSE::LoadInterface* load)
+{
+    if (!load || load->IsEditor()) return false;
+    const auto v = load->RuntimeVersion();
+    return v.major() == 1 && v.minor() >= 5 && v != SKSE::RUNTIME_SSE_1_7_104;
+}
+
 struct EngineAnchors {
     bool se = false;
     bool vr = false;

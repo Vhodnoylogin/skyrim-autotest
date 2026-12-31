@@ -588,6 +588,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
 
 SKSEPluginLoad(const SKSE::LoadInterface* load)
 {
+    if (autotest::observation::UnanchoredFlat(load)) return true;
     const auto anchors = autotest::observation::AnchoredRuntime(load);
     if ((!anchors.se && !anchors.vr) || !provider.Initialize(load, anchors.se, anchors.vr)) {
         return false;
