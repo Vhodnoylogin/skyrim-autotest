@@ -40,7 +40,7 @@ class EnvironmentTests(unittest.TestCase):
                          ('i', 'b', self.row['profile']))
         self.posts.append(route)
         if route == 'environment/prepare':
-            self.assertEqual(body['sourceProfile'], 'Base')
+            self.assertEqual(body['sourceProfile'], self.state['preflight']['profile'])
             if 'testProfile' in body:
                 self.assertEqual(body['vfsPins'], [])
                 self.row.update(originalProfile=self.row['profile'], testProfile=body['testProfile'],
@@ -48,7 +48,7 @@ class EnvironmentTests(unittest.TestCase):
                 if 'saveFixture' in body:
                     self.row['evidence']['profile'] = dict(saveFixture=dict(body['saveFixture'],
                         sourceVerified=True, copyVerified=True, localDirectory=r'D:\Profiles\Test\saves'))
-            self.row.update(runtime=body['runtime'], sourceProfile='Base', leaseId=body['leaseId'],
+            self.row.update(runtime=body['runtime'], sourceProfile=body['sourceProfile'], leaseId=body['leaseId'],
                             state='prepared', ready=True)
         else:
             self.assertEqual(route, 'environment/restore')
@@ -76,6 +76,45 @@ class EnvironmentTests(unittest.TestCase):
                 env.verify(self.state, 'private', self.request, 1)
         env.restore(self.session)
         self.assertEqual(self.row['profile'], 'Original')
+
+    def test_reduced_profile(self):
+        self.row.update(profile='Original')
+        self.state['preflight']['profile'] = 'Base +'
+        self.bridge['capabilities'].update(environmentScope=env.SCOPE,
+            environmentSourceOrder='profile-order/1', environmentCopiedProfileMods='se-reduction/1')
+        hashes = dict.fromkeys(('modlist.txt','plugins.txt','loadorder.txt'), 'a'*64)
+        policy = dict(enabledMods=['Trial'], enabledPlugins=['Trial.esp'], reason='minimal')
+        def request(port, route, body=None, **kwargs):
+            if route == 'environment?sourceProfile=Base+%2B':
+                return dict(self.row, sourceOrder=dict(profile='Base +', orderSha256=hashes,
+                                                       primaryPlugins=['Skyrim.esm']))
+            if route == 'environment/prepare':
+                self.assertEqual(body['orderSha256'], hashes)
+                self.assertEqual(body['copiedProfileMods'], policy)
+                self.assertEqual(body['sourceProfile'], 'Base +')
+                reply = self.request(port, route, body, **kwargs)
+                profile = dict(activationVerified=True, additionalPrimaryPlugins=['Skyrim.esm'],
+                    copiedProfileMods=dict(sourceHashes=hashes, projectedHashes=hashes,
+                        enabledMods=['Trial'], enabledPlugins=['Trial.esp']))
+                self.row['evidence']['profile'] = profile
+                reply['operation']['result']['evidence']['profile'] = profile
+                return reply
+            return self.request(port, route, body, **kwargs)
+        with patch.object(env.transport, 'request', request):
+            def prepare(pins=None):
+                env.prepare(self.session, self.bridge, self.manager, 'private', original_profile='Original',
+                            copied_profile_mods=policy, order_sha256=pins)
+            with self.assertRaises(env.Blocked):
+                prepare({})
+            self.assertFalse(self.posts)
+            prepare()
+            profile = self.row['evidence']['profile']
+            for bad in (dict(activationVerified=False), dict(additionalPrimaryPlugins=['Foreign.esp'])):
+                with patch.dict(profile, bad), self.assertRaises(env.Blocked):
+                    env.verify(self.state, 'private', request, 1)
+            with patch.dict(profile['copiedProfileMods'], enabledMods=[]), self.assertRaises(env.Blocked):
+                env.verify(self.state, 'private', request, 1)
+            env.restore(self.session)
 
     def test_save_pair(self):
         self.row.update(profile='Original')

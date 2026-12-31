@@ -28,9 +28,10 @@ def _unavailable(row):
     return f'Bridge refused preparation ({code}). Coordinate environment restoration with the owner before retrying.'
 
 
-def _read(cfg, lease, token, request, timeout=ENVIRONMENT_TIMEOUT):
+def _read(cfg, lease, token, request, timeout=ENVIRONMENT_TIMEOUT, *, source=None):
     _require(native.identity(lease['manager']['pid']) == lease['manager'], 'manager process changed')
-    row = request(cfg['bridge_port'], 'environment', token=token, timeout=timeout)
+    route = 'environment' if source is None else 'environment?' + urlencode({'sourceProfile': source})
+    row = request(cfg['bridge_port'], route, token=token, timeout=timeout)
     _require(isinstance(row, dict) and row.get('schema') == SCHEMA and all(
         row.get(k) == lease[k] for k in ('instanceId', 'serverBootId'))
         and row.get('profile') in (lease['profile'], lease.get('originalProfile', lease['profile'])),
@@ -54,6 +55,30 @@ def _pair_matches(evidence, lease):
             and all(pair.get(k) == v for k, v in lease['saveFixture'].items()))
 
 
+def _hashes(value):
+    return (isinstance(value, dict) and set(value) == {'modlist.txt', 'plugins.txt', 'loadorder.txt'}
+            and all(isinstance(v, str) and re.fullmatch('[0-9a-f]{64}', v) for v in value.values()))
+
+
+def _names(value):
+    return isinstance(value, list) and all(isinstance(v, str) and v for v in value) and len(set(value)) == len(value)
+
+
+def _selection_matches(evidence, lease):
+    profile = evidence.get('profile')
+    if not isinstance(profile, dict) or profile.get('activationVerified') is not True:
+        return False
+    extra = profile.get('additionalPrimaryPlugins')
+    actual = profile.get('copiedProfileMods')
+    requested = lease['copiedProfileMods']
+    return (_names(extra) and set(extra) <= set(lease['primaryPlugins'])
+            and not set(extra).intersection(requested['enabledPlugins'])
+            and isinstance(actual, dict) and actual.get('sourceHashes') == lease['orderSha256']
+            and _hashes(actual.get('projectedHashes'))
+            and all(_names(actual.get(k)) and set(actual[k]) == set(requested[k])
+                    for k in ('enabledMods', 'enabledPlugins')))
+
+
 def _matches(row, lease, state):
     profile = lease.get('originalProfile', lease['profile']) if state == 'restored' else lease['profile']
     if not (_bound(row, lease) and row.get('state') == state and row.get('ready') is True
@@ -64,6 +89,7 @@ def _matches(row, lease, state):
     evidence = row.get('evidence')
     keys = ('profileRestored',) if state == 'restored' else ('profileReady', 'vfsReady')
     return (isinstance(evidence, dict) and all(evidence.get(k) is True for k in keys)
+            and ('copiedProfileMods' not in lease or _selection_matches(evidence, lease))
             and ('saveFixture' not in lease or _pair_matches(evidence, lease)))
 
 
@@ -114,7 +140,7 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
 
 
 def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=(), order_sha256=None,
-            save_fixture=None):
+            save_fixture=None, copied_profile_mods=None):
     state = session.state
     cfg = state['configuration']
     _require(bridge.get('capabilities', {}).get('environment') == SCHEMA
@@ -152,11 +178,30 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
         lease['saveDirectory'] = str(PureWindowsPath(root) / lease['profile'] / 'saves')
         lease['saveFixture'] = dict(save_fixture)
         options['saveFixture'] = dict(save_fixture)
-    row = _read(cfg, lease, token, transport.request)
+    source = None
+    if copied_profile_mods is not None:
+        from .copied_profile import validate
+        caps = bridge['capabilities']
+        _require(original_profile is not None and runtime == 'se'
+                 and caps.get('environmentSourceOrder') == 'profile-order/1'
+                 and caps.get('environmentCopiedProfileMods') == 'se-reduction/1',
+                 'profile reduction unavailable')
+        source = lease['sourceProfile']
+        options['copiedProfileMods'] = validate(copied_profile_mods)
+    row = _read(cfg, lease, token, transport.request, source=source)
     _require(row['profile'] == lease.get('originalProfile', lease['profile']), 'initial profile changed')
     _require((row.get('state') == 'idle' and row.get('leaseId') is None)
              or (row.get('state') == 'restored' and row.get('ready') is True),
              _unavailable(row) if row.get('state') == 'blocked' else 'deployment unavailable')
+    if source is not None:
+        order = row.get('sourceOrder')
+        _require(isinstance(order, dict) and order.get('profile') == source
+                 and _hashes(order.get('orderSha256')) and _names(order.get('primaryPlugins'))
+                 and (order_sha256 is None or order_sha256 == order['orderSha256']),
+                 'source order missing or changed')
+        options['orderSha256'] = order['orderSha256']
+        lease.update(copiedProfileMods=options['copiedProfileMods'], orderSha256=order['orderSha256'],
+                     primaryPlugins=order['primaryPlugins'])
     state['environmentLease'] = lease
     _change(session, lease, token, 'prepare', 'prepared', row['profile'], options)
 
