@@ -147,20 +147,35 @@
   },
   {
     "id": "nexus-dp-readiness",
-    "goal": "Prepare Skyrim Autotest (Nexus 194830) for Donation Points opt-in without enrolling the account.",
+    "goal": "Verify Donation Points eligibility for Skyrim Autotest (Nexus 194830), update the VR archive and opt in once cleared.",
     "requestedOn": "2026-12-31",
     "gameVersions": [
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
     "targetRelease": "",
-    "completedOn": "",
-    "progress": "2026-12-31: All four Nexus SHA-256 links match, ZIP CRCs pass. Verified AI-Generated Content and AI Media, updated and checked public disclosure, description and credits. Opt-in remains off. Devkit Nexus 191452 excludes DP, credited fork permission does not address DP and later BSD sources differ. Confirm rights for the pinned GitHub driver and settings or replace and retest. See development/docs/ownership.md.",
+    "completedOn": "2026-12-31",
+    "progress": "Verified AI disclosure, credits and licenses. Rebuilt the VR adapter against BSD-3-Clause 0ce091e. Queued VR runs passed 31 and 47 checks. One separate pre-SKSE timeout is tracked under vr-room-startup. Replaced 871634 with 872348 (0.7.0-r2) and confirmed Opt Out and 100% in Nexus Mod Rewards for 194830. See development/docs/ownership.md.",
     "acceptance": [
       "Match Nexus files to release hashes. Record original authorship, commercial license or explicit DP permission for each redistributed component and page asset. Distinguish external prerequisites.",
       "Resolve uncovered rights through documented permission, a licensed revision or replacement. Preserve attribution, notices and applicable source and rebuild access. Retest any changed archives.",
       "Verify eligibility in Mod Rewards and opt in only once all rights are established."
     ],
     "rules": "https://help.nexusmods.com/article/68-donation-points-system-terms-of-service"
+  },
+  {
+    "id": "vr-room-startup",
+    "goal": "Avoid unnecessary Room Setup waits during cold virtual VR startup while preventing a later SteamVR scene launch from displacing Skyrim.",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "VR 1.4.15"
+    ],
+    "targetRelease": "",
+    "completedOn": "",
+    "progress": "20261231-040925-49f1cb: vrmonitor launched Room Setup after calibration state 201. PID 38348 called VR_Shutdown 124 ms after connection. No reconnect before the 90 s deadline. SKSE was never dispatched. The earlier VR13b launch lost the game to late Room Setup.",
+    "acceptance": [
+      "Distinguish a pending calibration scene, a reconnect, a definitively finished scene and an already calibrated runtime. Keep ambiguous cases blocked.",
+      "Verify multiple cold starts and process custody through Launch Queue. Do not change owner calibration or physical headset settings."
+    ]
   }
 ]
