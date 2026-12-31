@@ -38,3 +38,23 @@ settings for the virtual headset. The archive preserves the Valve OpenVR
 license in `licenses/virtual-vr/Valve-OpenVR.txt` and the credits in
 `dependencies.json`. Keep the notices with the binary. The standalone source
 kit keeps external build inputs in the configured runtime directory.
+
+## Nexus Donation Points review, 2026-12-31
+
+[Current downloads](https://www.nexusmods.com/skyrimspecialedition/mods/194830?tab=files)
+matched the Nexus VirusTotal SHA-256 links and passed ZIP CRC checks.
+
+- 871632 Skyrim-Autotest-SE-AE-0.7.0.zip `0978299209118cfbc22cf184716086cecd023afaf1a8b8f1afe534e2257decf3`
+- 871634 Skyrim-Autotest-VR-0.7.0.zip `fb34eca764d9597f64d2023c7dc8abbe00c70ff118d152200fb93e1d32e33de7`
+- 871636 Skyrim-Autotest-Physics-0.7.0.zip `41de5db528feca98437e8e68c7d5ee8e337444aee115d9f399a77230adcccc13`
+- 871637 Skyrim-Launch-Queue-0.6.0.zip `cd84906daec90fd0e9fcad9e3fd9b9d649766a7c418a31e61f6baceb1b3c7117`
+
+Scope: published v0.7.0 and Queue 0.6.0 only. See the [Nexus rules](https://help.nexusmods.com/article/68-donation-points-system-terms-of-service).
+
+- Queue and original Python, protocols and utilities: MIT. No Python runtime included.
+- Both cores: MIT world reader, DevBench 1.44.0 API sources and LGPL-3.0-or-later texts. DevBench itself, SKSE, Address Library, MO2, Bridge, Root Builder, external speech tools and models are separate.
+- World reader notices cover CommonLib, fmt, rapidcsv, spdlog, nlohmann/json and edition-specific hde64, OpenVR, DirectXTK/Math, Xbyak, SimpleIni and OBody API. Retain the MIT, BSD and other upstream notices as shipped.
+- SE wait helper and Physics (CBPC, FSMP, Geometry, Havok): preserve CommonLib and FSMP GPL terms and exceptions, DevBench API terms, Bullet notice and CLAW attribution. The engines themselves are external. Keep [source and build instructions](https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.7.0/development/docs/native-dependencies.md) and [SDK pins](https://github.com/Vhodnoylogin/skyrim-autotest/blob/v0.7.0/development/tools/native/sdk-lock.json) accessible alongside binaries. GPL exceptions do not waive corresponding source obligations.
+- Page: AI-Generated Content and AI Media. Codex contribution and promotional illustration disclosed. Dividers reference the same author's Body Pouches VR page (194796).
+
+**Hold opt-in.** The VR adapter uses GitHub Devkit dedb8ab33fc46b25ecee191f882951c064422505 and two files from that revision's null driver.zip. The Nexus AHK frontend is absent. The [Devkit Nexus permissions](https://www.nexusmods.com/skyrimspecialedition/mods/191452) disallow DP for its assets. The author reply above authorizes a credited fork but does not mention DP. The [later BSD tree](https://github.com/DubiousDuo/VR-Emulator-Driver---SkyrimVR-Devkit/tree/0ce091e25dc908c62867c9f27f12d623a9485f4b) adds LICENSE.txt and changes three compiled C++ files and the driver ZIP. Do not assume identical coverage or treat Nexus terms as overriding an independent license. Confirm commercial or DP rights for the exact inputs, or replace them with verified licensed inputs and requalify the package before enrollment.
