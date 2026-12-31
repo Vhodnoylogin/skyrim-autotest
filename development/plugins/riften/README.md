@@ -28,9 +28,8 @@ the arrival location before setting up the starting view.
 
 ## Run
 
-Build this directory with the Autotest plugin SDK and DevBench 1.44 headers.
-Use plugin.py prepare with the DLL and the matching edition. Append both
-test_extensions and staged_plugins from config-fragment.json to the external
+Extract the ZIP outside the game and MO2. In Riften run python configure.py --edition se (or vr). Append both
+test_extensions and staged_plugins from the printed JSON to the external
 script configuration. Keep the DLL and manifest at their pinned paths.
 Use a disposable profile with the matching core. VR needs Realm of Lorkhan
 and support for its plugin format. Do not enable video or other probes.
