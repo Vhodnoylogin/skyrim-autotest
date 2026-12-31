@@ -1,5 +1,5 @@
 """Delegate deployment to the exact MO2 process used for the managed run."""
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import time
 from urllib.parse import urlencode
@@ -45,6 +45,15 @@ def _bound(row, lease):
              and row.get('testProfile') == lease['profile'])))
 
 
+def _pair_matches(evidence, lease):
+    profile = evidence.get('profile')
+    pair = profile.get('saveFixture') if isinstance(profile, dict) else None
+    return (isinstance(pair, dict) and pair.get('sourceVerified') is True
+            and pair.get('copyVerified') is True and isinstance(pair.get('localDirectory'), str)
+            and PureWindowsPath(pair['localDirectory']) == PureWindowsPath(lease['saveDirectory'])
+            and all(pair.get(k) == v for k, v in lease['saveFixture'].items()))
+
+
 def _matches(row, lease, state):
     profile = lease.get('originalProfile', lease['profile']) if state == 'restored' else lease['profile']
     if not (_bound(row, lease) and row.get('state') == state and row.get('ready') is True
@@ -54,7 +63,8 @@ def _matches(row, lease, state):
         return True
     evidence = row.get('evidence')
     keys = ('profileRestored',) if state == 'restored' else ('profileReady', 'vfsReady')
-    return isinstance(evidence, dict) and all(evidence.get(k) is True for k in keys)
+    return (isinstance(evidence, dict) and all(evidence.get(k) is True for k in keys)
+            and ('saveFixture' not in lease or _pair_matches(evidence, lease)))
 
 
 def _change(session, lease, token, action, target, expected_profile, options=None):
@@ -103,7 +113,8 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
     session.save()
 
 
-def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=(), order_sha256=None):
+def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=(), order_sha256=None,
+            save_fixture=None):
     state = session.state
     cfg = state['configuration']
     _require(bridge.get('capabilities', {}).get('environment') == SCHEMA
@@ -125,6 +136,22 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
             options['orderSha256'] = order_sha256
     else:
         _require(not vfs_pins and order_sha256 is None, 'pins require profile delegation')
+    if save_fixture is not None:
+        _require(original_profile is not None and
+                 bridge['capabilities'].get('environmentSaveFixture') == 'source-profile-pair/1',
+                 'source profile save pair unavailable')
+        _require(isinstance(save_fixture, dict) and set(save_fixture) == {'saveStem', 'essSha256', 'skseSha256'}
+                 and all(isinstance(v, str) for v in save_fixture.values())
+                 and re.fullmatch('[A-Za-z0-9_-]+', save_fixture['saveStem'])
+                 and all(re.fullmatch('[0-9a-f]{64}', save_fixture[k]) for k in ('essSha256', 'skseSha256')),
+                 'invalid save pair request')
+        root = bridge.get('profilesPath')
+        _require(isinstance(root, str) and PureWindowsPath(root).is_absolute()
+                 and PureWindowsPath(lease['profile']).name == lease['profile']
+                 and lease['profile'] not in ('', '..'), 'invalid profile directory')
+        lease['saveDirectory'] = str(PureWindowsPath(root) / lease['profile'] / 'saves')
+        lease['saveFixture'] = dict(save_fixture)
+        options['saveFixture'] = dict(save_fixture)
     row = _read(cfg, lease, token, transport.request)
     _require(row['profile'] == lease.get('originalProfile', lease['profile']), 'initial profile changed')
     _require((row.get('state') == 'idle' and row.get('leaseId') is None)

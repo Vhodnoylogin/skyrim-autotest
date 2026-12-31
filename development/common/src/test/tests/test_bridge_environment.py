@@ -45,6 +45,9 @@ class EnvironmentTests(unittest.TestCase):
                 self.assertEqual(body['vfsPins'], [])
                 self.row.update(originalProfile=self.row['profile'], testProfile=body['testProfile'],
                                 profile=body['testProfile'], evidence=dict(profileReady=True, vfsReady=True))
+                if 'saveFixture' in body:
+                    self.row['evidence']['profile'] = dict(saveFixture=dict(body['saveFixture'],
+                        sourceVerified=True, copyVerified=True, localDirectory=r'D:\Profiles\Test\saves'))
             self.row.update(runtime=body['runtime'], sourceProfile='Base', leaseId=body['leaseId'],
                             state='prepared', ready=True)
         else:
@@ -52,8 +55,8 @@ class EnvironmentTests(unittest.TestCase):
             self.assertEqual(body['leaseId'], self.row['leaseId'])
             self.row.update(state='restored')
             if 'originalProfile' in self.row:
-                self.row.update(profile=self.row['originalProfile'], ready=True, recoveryRequired=False,
-                                evidence=dict(profileRestored=True))
+                self.row.update(profile=self.row['originalProfile'], ready=True, recoveryRequired=False)
+                self.row['evidence'].update(profileRestored=True)
         if self.lose:
             raise TimeoutError
         self.op = dict(route='/'+route, operationId=body['operationId'], id='b:' + '1'*32, terminal=True,
@@ -73,6 +76,32 @@ class EnvironmentTests(unittest.TestCase):
                 env.verify(self.state, 'private', self.request, 1)
         env.restore(self.session)
         self.assertEqual(self.row['profile'], 'Original')
+
+    def test_save_pair(self):
+        self.row.update(profile='Original')
+        self.bridge.update(profilesPath='D:/Profiles')
+        caps = self.bridge['capabilities']
+        caps.update(environmentScope=env.SCOPE)
+        pins = dict(saveStem='Trial', essSha256='a'*64, skseSha256='b'*64)
+        def prepare(pair):
+            env.prepare(self.session, self.bridge, self.manager, 'private',
+                        original_profile='Original', save_fixture=pair)
+        with self.assertRaises(env.Blocked):
+            prepare(pins)
+        caps.update(environmentSaveFixture='source-profile-pair/1')
+        for invalid in (dict(pins, saveStem='../Trial'), dict(pins, path='other'), dict(pins, essSha256='')):
+            with self.assertRaises(env.Blocked):
+                prepare(invalid)
+        self.assertFalse(self.posts)
+        prepare(pins)
+        pair = self.row['evidence']['profile']['saveFixture']
+        for key in pair:
+            with patch.dict(pair, {key:'other'}), self.assertRaises(env.Blocked):
+                env.verify(self.state, 'private', self.request, 1)
+        env.verify(self.state, 'private', self.request, 1)
+        env.restore(self.session)
+        with patch.dict(pair, copyVerified=False):
+            self.assertFalse(env._matches(self.row, self.state['environmentLease'], 'restored'))
 
     def test_partial_rollback(self):
         self.row.update(profile='Original')
