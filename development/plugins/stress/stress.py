@@ -27,9 +27,9 @@ def scenario(edition, kind, batch=4, rounds=3):
     for i in range(rounds+1):
         label=f'{kind} {batch*i}'
         if i:
-            add('Create '+label,'console',command=f'player.placeatme {FORMS[kind]} {batch}')
+            add('Create '+label,'console',action='exec',capture=True,command=f'player.placeatme {FORMS[kind]} {batch}')
         add('Settle '+label,'wait',ms=2000)
-        add('Census '+label,'inspect',{'truncated':False},kind='refs',radius=1200,limit=1024)
+        add('Census '+label,'inspect',{'truncated':False},kind='refs',limit=1024,**(dict(radius=0,formType='Actor') if kind=='actors' else dict(radius=1200)))
         add('Reset '+label,'inspect',kind='draws',reset=True)
         add('Start '+label,'inspect',{'playerLoaded':True},kind='state')
         add('Measure '+label,'wait',ms=5000)

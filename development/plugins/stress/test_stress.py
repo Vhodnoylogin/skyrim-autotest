@@ -11,6 +11,9 @@ class StressTest(unittest.TestCase):
             for kind in ('cheese','actors'):
                 steps=scenario(edition,kind)['steps']
                 self.assertEqual(sum(s['name'].startswith('Create ') for s in steps),3)
+                census=next(step['args'] for step in steps if step['name'].startswith('Census'))
+                if kind=='actors':
+                    self.assertEqual((census['radius'],census['formType']),(0,'Actor'))
                 self.assertEqual(len(steps),len({s['name'] for s in steps}))
 
     def test_measurement(self):
