@@ -136,6 +136,9 @@ def start(backend,before_launch=None):
     if native.alive(before):raise ValueError('Exact owned game did not stop; no relaunch')
     s.observe_game_exit('before-owned-restart-launch')
     settle_owned_loaders(b)
+    if state.get('environmentLease'):
+        from . import bridge_environment
+        bridge_environment.verify(state, token, request, b.remaining())
     if before_launch is not None:
         bridge_ready()
         b.remaining()

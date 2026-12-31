@@ -97,6 +97,39 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(self.posts, ['environment/prepare', 'environment/restore'])
         self.assertNotIn('private', str(self.saved))
 
+    def pending_return(self):
+        return dict(self.row, state='restoring', ready=False, recoveryRequired=False,
+                    reason='deploymentReturnPending')
+
+    def test_return_before_restart_and_shutdown(self):
+        self.prepare()
+        pending = self.pending_return()
+        replies = [pending, self.row.copy(), pending, self.row.copy()]
+        def poll(*args, **kwargs):
+            return replies.pop(0) if replies else self.request(*args, **kwargs)
+        with patch.object(env.time, 'sleep') as pause, patch.object(env.transport, 'request', poll):
+            env.verify(self.state, 'private', poll, 5)
+            env.restore(self.session)
+        self.assertEqual(pause.call_count, 2)
+        self.assertEqual(self.posts, ['environment/prepare', 'environment/restore'])
+
+    def test_pending_return_must_match(self):
+        self.prepare()
+        for key in ('leaseId', 'profile', 'serverBootId', 'instanceId', 'reason', 'ready', 'recoveryRequired'):
+            with patch.dict(self.row, self.pending_return()), patch.dict(self.row, {key:'other'}), \
+                    patch.object(env.time, 'sleep') as pause, self.assertRaises(env.Blocked):
+                env.restore(self.session)
+            pause.assert_not_called()
+        self.assertEqual(self.posts, ['environment/prepare'])
+
+    def test_pending_return_deadline(self):
+        self.prepare()
+        with patch.dict(self.row, self.pending_return()), patch.object(env.time, 'sleep'), \
+                patch.object(env.time, 'monotonic', side_effect=[0, 0, .1, 1]), \
+                self.assertRaisesRegex(env.Blocked, 'timed out'):
+            env.verify(self.state, 'private', self.request, 1)
+        self.assertEqual(self.posts, ['environment/prepare'])
+
     def test_bound_launch_and_restart(self):
         from skyrim_autotest import launch_receipts as receipts
         def reserve():

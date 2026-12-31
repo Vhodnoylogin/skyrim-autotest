@@ -134,11 +134,28 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
     _change(session, lease, token, 'prepare', 'prepared', row['profile'], options)
 
 
+def _after_exit(cfg, lease, token, request, timeout):
+    deadline = time.monotonic() + min(timeout, 30.)
+    while True:
+        remaining = deadline - time.monotonic()
+        _require(remaining > 0, 'deployment return timed out')
+        row = _read(cfg, lease, token, request, min(remaining, ENVIRONMENT_TIMEOUT))
+        remaining = deadline - time.monotonic()
+        _require(remaining > 0, 'deployment return timed out')
+        if row.get('state') != 'restoring':
+            return row
+        _require(_bound(row, lease) and row['profile'] == lease['profile']
+                 and row.get('reason') == 'deploymentReturnPending'
+                 and row.get('ready') is False and row.get('recoveryRequired') is False,
+                 'unconfirmed deployment return')
+        time.sleep(min(.5, remaining))
+
+
 def verify(state, token, request, timeout):
     lease = state.get('environmentLease')
     _require(lease and lease['state'] == 'prepared' and lease['profile'] == state['testProfileName'],
              'no prepared lease')
-    row = _read(state['configuration'], lease, token, request, timeout)
+    row = _after_exit(state['configuration'], lease, token, request, timeout)
     _require(_matches(row, lease, 'prepared'), 'deployment changed before launch')
 
 
@@ -152,7 +169,7 @@ def restore(session):
     cfg = state['configuration']
     token = Path(cfg['bridge_token']).read_text().strip()
     _require(token, 'missing token')
-    row = _read(cfg, lease, token, transport.request)
+    row = _after_exit(cfg, lease, token, transport.request, 30.)
     if _matches(row, lease, 'restored'):
         lease['state'] = 'restored'
         session.save()
