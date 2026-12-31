@@ -245,7 +245,8 @@ def _authorize_send(session, original, token, reservation, deadline, *,
         if state['configuration'].get('bridge_environment'):
             from . import bridge_environment
             gate = 'bridge-environment'
-            bridge_environment.verify(state, token, request, min(3, _remaining(deadline)))
+            bridge_environment.verify(state, token, request, min(bridge_environment.ENVIRONMENT_TIMEOUT, _remaining(deadline)))
+            _remaining(deadline)
         gate = 'bridge-vfs'
         needs_vfs = launch_vfs.required(state['configuration'])
         if needs_vfs != (dispatch.get('prelaunchVfsRequired') is True):

@@ -10,6 +10,7 @@ from .session_guard import Blocked
 
 SCHEMA = 'mo2-environment/1'
 SCOPE = 'profile-vfs-deployment/1'
+ENVIRONMENT_TIMEOUT = 15
 
 
 def installed(mo2):
@@ -27,7 +28,7 @@ def _unavailable(row):
     return f'Bridge refused preparation ({code}). Coordinate environment restoration with the owner before retrying.'
 
 
-def _read(cfg, lease, token, request, timeout=4):
+def _read(cfg, lease, token, request, timeout=ENVIRONMENT_TIMEOUT):
     _require(native.identity(lease['manager']['pid']) == lease['manager'], 'manager process changed')
     row = request(cfg['bridge_port'], 'environment', token=token, timeout=timeout)
     _require(isinstance(row, dict) and row.get('schema') == SCHEMA and all(
@@ -71,7 +72,7 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
         if options:
             body.update(options)
     session.save()  # Persist intent before transport, never store the credential.
-    response = transport.request(port, route, body, token=token, timeout=10)
+    response = transport.request(port, route, body, token=token, timeout=ENVIRONMENT_TIMEOUT)
     op = response.get('operation') if isinstance(response, dict) else None
     deadline = time.monotonic() + 20
     identifier = op.get('id') if isinstance(op, dict) else None
