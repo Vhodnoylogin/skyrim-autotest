@@ -33,7 +33,7 @@ class StartupMarkerTests(unittest.TestCase):
         path = self.root / (name + '.source')
         path.write_bytes(raw)
         snap = snapshot_log(path, self.root / name)
-        row = dict(name=name, kind='skse-log', fresh=True, mtime=path.stat().st_mtime,
+        row = dict(name=name, kind='skse-log', fresh=True, mtime=self.launch + 2,
                    bytes=len(raw), sha256=snap['prefixSha256'], snapshot=snap)
         self.manifest.append(row)
         path.unlink()

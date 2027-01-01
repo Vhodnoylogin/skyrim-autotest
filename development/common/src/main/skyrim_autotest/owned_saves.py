@@ -179,6 +179,12 @@ def verify_mo2_save_mapping(backend, target, observed):
     import configparser
     from . import save_mapping
     state=backend.s.state
+    if state.get('environmentLease', {}).get('ownedSaves'):
+        probe = state['environmentLease']['mapping']
+        expected = Path(state['configuration']['skse_logs']).parent / save_mapping.ALIAS
+        receipt = save_mapping.read_probe(backend, probe['marker'], probe['nonce'], expected)
+        backend.s.log('owned-save-virtual-mapping-verified', nativeReceipt=receipt, basis='Bridge and DevBench')
+        return
     settings=configparser.ConfigParser(interpolation=None)
     settings.read(target.parent/'settings.ini',encoding='utf-8-sig')
     if not all(settings.getboolean('General',key,fallback=False) for key in ('LocalSaves','LocalSettings')):
@@ -237,6 +243,8 @@ def _owned_directory(state):
     if (not state['testProfileName'].startswith('Autotest-') or profile.resolve() != expected or
             profile.name == state['preflight']['profile']):
         raise ValueError('Save scope is not the owned disposable profile')
+    if state.get('environmentLease', {}).get('ownedSaves'):
+        return profile / 'saves'
     regular_tree(profile)
     target = profile / 'saves'
     if Path(state['ownedSaveDirectory']).resolve() != target.resolve() or not target.is_dir():
@@ -324,11 +332,25 @@ def saved(backend, tag):
     return _saved_pair(backend.s.state, directory(backend), tag)
 
 
+def _bridge_pairs(state):
+    from types import SimpleNamespace
+    from . import bridge_environment as env
+    lease = state['environmentLease']
+    if lease.get('checkpointLaunchOperationId') == lease['launchOperationId']:
+        rows = lease['pairs']
+    else:
+        token = Path(state['configuration']['bridge_token']).read_text().strip()
+        rows = env.save_candidates(SimpleNamespace(state=state), token, lease['launchOperationId'])
+    return {row['saveStem']:{ext:dict(sha256=row[ext+'Sha256'], bytes=row[ext+'Bytes'])
+                             for ext in ('ess','skse')} for row in rows}
+
+
 def _saved_pair(state, target, tag):
     record = state.get('ownedSaves', {}).get(tag)
     if not record or record.get('completed') is not True:
         raise ValueError('No completed attempt-owned save for this tag')
-    actual = pair(target, record['stem'])
+    actual = (_bridge_pairs(state).get(record['stem']) if state.get('environmentLease', {}).get('ownedSaves')
+              else pair(target, record['stem']))
     if actual is None or actual != record['files']:
         raise ValueError('Completed owned save changed or is still being written')
     return record
@@ -415,7 +437,8 @@ def perform(backend, req, restart_prepare=None):
         if tag in records or len(records) >= 8:
             raise ValueError('Owned save tag already used or limit8 reached; no replay')
         marker = 'Autotest_' + state['id'].replace('-', '_') + '_' + tag.replace('-', '_')
-        if any(target.glob(marker + '*')):
+        delegated = bool(state.get('environmentLease', {}).get('ownedSaves'))
+        if (any(stem.startswith(marker) for stem in _bridge_pairs(state)) if delegated else any(target.glob(marker + '*'))):
             raise ValueError('Attempt-owned save name already exists')
         scene, menus = _scene_and_menus(b)
         cell = _ready_cell(scene, menus)
@@ -457,10 +480,21 @@ def perform(backend, req, restart_prepare=None):
 
         while True:
             watch_save()
-            matches = [p for p in target.glob(marker + '*.ess')
+            if delegated:
+                from .bridge_environment import IncompleteSnapshot
+                try:
+                    candidates = _bridge_pairs(state)
+                except IncompleteSnapshot:
+                    b.pause(.25)
+                    continue
+                paths = [target / (stem + '.ess') for stem in candidates]
+            else:
+                paths = target.glob(marker + '*.ess')
+            matches = [p for p in paths
                        if p.stem == marker or p.stem.startswith(marker + '_')]
             if len(matches) > 1: raise ValueError('Ambiguous attempt-owned save stem')
-            current = pair(target, matches[0].stem) if matches else None
+            current = ((candidates[matches[0].stem] if delegated else pair(target, matches[0].stem))
+                       if matches else None)
             if saved_event is not None and current is not None:
                 stable = stable if current == last and stable is not None else time.monotonic()
                 if time.monotonic() - stable >= 1:
@@ -468,7 +502,7 @@ def perform(backend, req, restart_prepare=None):
                             source['game'] != state.get('game') or source['worldGeneration'] != state.get('ownedWorldGeneration')):
                         raise ValueError('World changed while saving')
                     watch_save()
-                    if pair(target, matches[0].stem) != current:
+                    if (_bridge_pairs(state).get(matches[0].stem) if delegated else pair(target, matches[0].stem)) != current:
                         raise ValueError('Owned save pair changed during final world confirmation')
                     record.update(stem=matches[0].stem, completed=True, files=current, saveEvent=copy.deepcopy(saved_event),
                                   eventCursor=events.cursor,
@@ -522,7 +556,7 @@ def perform(backend, req, restart_prepare=None):
         from .game_restart import start
         marker = None
         listener_cursor = 0
-        if se_restart:
+        if se_restart and not state.get('environmentLease', {}).get('ownedSaves'):
             ess = record['files']['ess']
             marker = _copy_probe(target, record['stem'], ess['sha256'], ess['bytes']).stem
         if restart_prepare is None:start(b)
@@ -530,7 +564,10 @@ def perform(backend, req, restart_prepare=None):
         if se:
             from .startup_ui import listener_baseline
             _, listener_cursor = listener_baseline(BoundSession(b), state['seStartupAdmission']['cursor'], deadline=b.end)
-            _verify_restart_save_mapping(b, _owned_directory(state), marker)
+            if state.get('environmentLease', {}).get('ownedSaves'):
+                verify_mo2_save_mapping(b, _owned_directory(state), '__MO_Saves')
+            else:
+                _verify_restart_save_mapping(b, _owned_directory(state), marker)
             _saved_pair(state, target, tag)
         else:
             from .bootstrap import prepare_startup_screen

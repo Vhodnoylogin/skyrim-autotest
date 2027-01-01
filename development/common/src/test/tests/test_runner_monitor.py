@@ -138,15 +138,16 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(monitor.observed_at(self.root,self.state),(0,None))
 
     def test_latest_input_checkpoint_recovers_between_heartbeats_without_hiding_health(self):
-        old=monitor.snapshot(self.state);old['at']=time.time()-1
+        now=time.time()
+        old=monitor.snapshot(self.state);old['at']=now-2
         old['recovery']['hardwareFrame']=hardware.neutral();self.write_pulse(old)
-        new=copy.deepcopy(old);new['at']=time.time();new['recovery']['hardwareFrame']['right']['controller']['pressed']=4
+        new=copy.deepcopy(old);new['at']=now-1;new['recovery']['hardwareFrame']['right']['controller']['pressed']=4
         runner.atomic_json(self.root/'input-state.json',new)
         recovered=copy.deepcopy(self.state);monitor.restore(self.root,recovered)
         self.assertEqual(recovered['hardwareFrame']['right']['controller']['pressed'],4)
         self.assertEqual(monitor.observed_at(self.root,self.state)[0],old['at'])
         # A later heartbeat release is newer than the input checkpoint.
-        old['at']=time.time();self.write_pulse(old)
+        old['at']=now;self.write_pulse(old)
         recovered=copy.deepcopy(self.state);monitor.restore(self.root,recovered)
         self.assertEqual(recovered['hardwareFrame']['right']['controller']['pressed'],0)
 

@@ -102,6 +102,27 @@ def _confirmed(actual, expected, flags):
 
 
 def _resources_match(evidence, lease, state):
+    profile = evidence.get('profile')
+    if 'screenshots' in lease:
+        row = profile.get('screenshots') if isinstance(profile, dict) else None
+        if not (_confirmed(row, lease['screenshots'], ('preferencesVerified', 'defaultBaseNameVerified', 'originalsVerified'))
+                and type(row.get('initialIndex')) is int and type(row.get('protectedFiles')) is int
+                and row['protectedFiles'] >= 0 and row.get('protectionActive') is (state != 'restored')):
+            return False
+    if 'activationHandStartupFixture' in lease:
+        row = profile.get('activationHandStartupFixture') if isinstance(profile, dict) else None
+        if not (_confirmed(row, {'setting':'bActivateWithBothWands:VRInput'},
+                           ('value','preferencesVerified','sourceVerified'))
+                and isinstance(row.get('files'), list) and len(row['files']) == 2):
+            return False
+        for item, name in zip(row['files'], ('skyrim.ini', 'skyrimprefs.ini')):
+            if not (isinstance(item, dict) and item.get('name') == name
+                    and type(item.get('sourcePresent')) is bool and saves.digest(item.get('sourceSha256'))
+                    and saves.digest(item.get('preparedSha256'))
+                    and (item['sourcePresent'] or item['sourceSha256'] == sha256(b'').hexdigest())):
+                return False
+        if 'handReceipt' in lease and lease['handReceipt'] != row:
+            return False
     if 'vrCalibration' in lease:
         profile = evidence.get('profile')
         row = profile.get('vrCalibration') if isinstance(profile, dict) else None
@@ -130,6 +151,10 @@ def _matches(row, lease, state):
     if 'originalProfile' not in lease:
         return True
     evidence = row.get('evidence')
+    if state == 'prepared':
+        vfs = evidence.get('vfs') if isinstance(evidence, dict) else None
+        if not isinstance(vfs, dict) or type(vfs.get('mismatches')) is not int or vfs['mismatches'] != 0:
+            return False
     keys = ('profileRestored',) if state == 'restored' else ('profileReady', 'vfsReady')
     return (isinstance(evidence, dict) and all(evidence.get(k) is True for k in keys)
             and _resources_match(evidence, lease, state)
@@ -172,14 +197,25 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
         response = op = transport.request(port, 'operations?' + urlencode({'id': identifier}),
                                           token=token, timeout=3)
     result = op.get('result')
+    if op.get('state') in ('refused', 'failed') and isinstance(result, dict):
+        detail = str(result.get('error', ''))[:400].replace(token, '[redacted]')
+        lease['lastFailure'] = dict(operationId=op['operationId'], id=identifier, state=op['state'],
+                                    error=' '.join(detail.splitlines()))
+        session.save()
     if action == 'prepare' and op.get('state') == 'refused' and isinstance(result, dict) and result.get('applied') is False:
         if ('originalProfile' not in lease and 'recoveryRequired' not in result) or (result.get('recoveryRequired') is False
                 and result.get('ready') is False and result.get('state') == 'blocked'):
             lease['refused'] = True
             session.save()
-        raise Blocked('MO2 environment: ' + _unavailable(result))
+        raise Blocked('MO2 environment: ' + _unavailable(result) + ' ' + lease['lastFailure']['error'])
+    if op.get('state') in ('refused', 'failed') and lease.get('lastFailure'):
+        raise Blocked(action + ' not confirmed: ' + lease['lastFailure']['error'])
     _require(op.get('state') == 'succeeded' and op.get('httpStatus') == 200
              and _matches(result, lease, target) and result.get('applied') is True, action + ' not confirmed')
+    if action == 'prepare' and 'screenshots' in lease:
+        lease['screenshots']['protectedFiles'] = result['evidence']['profile']['screenshots']['protectedFiles']
+    if action == 'prepare' and 'activationHandStartupFixture' in lease:
+        lease['handReceipt'] = deepcopy(result['evidence']['profile']['activationHandStartupFixture'])
     if 'ownedSaves' in lease and action == 'prepare':
         lease['mapping'] = deepcopy(result['evidence']['profile']['ownedSaves']['mapping'])
     row = _read(cfg, lease, token, transport.request)
@@ -191,7 +227,8 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
 
 
 def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=(), order_sha256=None,
-            save_fixture=None, copied_profile_mods=None, vr_calibration=None, staged_plugins=None, owned_saves=None):
+            save_fixture=None, copied_profile_mods=None, vr_calibration=None, staged_plugins=None, owned_saves=None,
+            screenshots=None, activation_hand_startup_fixture=False):
     state = session.state
     cfg = state['configuration']
     _require(bridge.get('capabilities', {}).get('environment') == SCHEMA
@@ -240,6 +277,17 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
         lease['saveFixture'] = dict(save_fixture)
         options['saveFixture'] = dict(save_fixture)
     caps = bridge['capabilities']
+    if screenshots is not None:
+        _require(original_profile is not None and screenshots == {'mode':'native'}
+                 and caps.get('environmentScreenshots') == 'profile-counter/1', 'native screenshots unavailable')
+        options['screenshots'] = dict(screenshots)
+        lease['screenshots'] = dict(screenshots, initialIndex=100000 + int(sha256(
+            lease['profile'].removeprefix('Autotest-').encode()).hexdigest()[:6], 16))
+    if activation_hand_startup_fixture is not False:
+        _require(original_profile is not None and activation_hand_startup_fixture is True
+                 and runtime == 'vr-virtual' and caps.get('environmentActivationHand') == 'virtual-vr-wands/1',
+                 'virtual activation hand unavailable')
+        options['activationHandStartupFixture'] = lease['activationHandStartupFixture'] = True
     if vr_calibration is not None:
         _require(original_profile is not None and runtime == 'vr-virtual'
                  and caps.get('environmentVrCalibration') == 'registered-preferences/1',
@@ -315,6 +363,9 @@ def restore(session):
     cfg = state['configuration']
     token = Path(cfg['bridge_token']).read_text().strip()
     _require(token, 'missing token')
+    if lease.get('ownedSaves') and lease.get('launchOperationId'):
+        from .bridge_run import checkpoint_after_exit
+        checkpoint_after_exit(session, token)
     row = _after_exit(cfg, lease, token, transport.request, 30.)
     if _matches(row, lease, 'restored'):
         if 'ownedSaves' in lease:
@@ -326,6 +377,10 @@ def restore(session):
                and row.get('ready') is False and row.get('recoveryRequired') is True)
     _require(partial or _matches(row, lease, 'prepared'), 'cannot confirm deployment ownership for recovery')
     _change(session, lease, token, 'restore', 'restored', row['profile'])
+
+
+class IncompleteSnapshot(Blocked):
+    """An identified save snapshot is not yet stable."""
 
 
 def save_candidates(session, token, launch_operation_id, *, after_exit=False):
@@ -340,6 +395,8 @@ def save_candidates(session, token, launch_operation_id, *, after_exit=False):
              and row.get('ready') is False and row.get('recoveryRequired') is False,
              'save snapshot outside expected launch')
     data = saves.receipt(row.get('evidence'), lease, row['state'])
+    if data and data.get('launchOperationId') == launch_operation_id and data.get('complete') is False:
+        raise IncompleteSnapshot('Save snapshot not stable')
     _require(data and data.get('launchOperationId') == launch_operation_id and data.get('complete') is True
              and saves.valid_pairs(data.get('candidates'), lease['runId']), 'incomplete or unrelated save snapshot')
     return deepcopy(data['candidates'])

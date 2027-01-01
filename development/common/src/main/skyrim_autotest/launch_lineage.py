@@ -312,6 +312,8 @@ def record(session, launch, bridge, manager, *, native, restart=False, cleanup=F
             update(state, launchLineage=value)
         else:
             state['launchLineage'] = value
+        if correlation and state.get('environmentLease', {}).get('ownedSaves'):
+            state['environmentLease']['launchOperationId'] = correlation['operationId']
         session.save()
     session.log('launch-lineage-recorded', loader=loader, key=key, context=context)
     return copy.deepcopy(value)

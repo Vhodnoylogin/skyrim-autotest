@@ -155,6 +155,20 @@ MO2 or switching profiles. If confirmation is missing, keep the original
 instance open for recovery. An unverified response cannot authorize another
 deployment. Reconnecting does not replace recovery of an outstanding run.
 
+Native acceptance checklist
+
+1. Reconnect each test edition and verify the selected instance, original
+   profile and server boot. Require a scoped lease for the temporary copy.
+2. Verify VFS pins before launch. A mismatched pin must prevent launch.
+   Source fixtures must be in the donor profile. Calibration and temporary
+   plugins require matching registered Bridge resources.
+3. Test native screenshots and virtual VR hand startup only with the matching
+   capabilities. For owned saves use devbench-files, verify visibility in
+   game and reconcile the complete set of pairs after each exit.
+4. Wait for deployment return, checkpoint before restart, then verify the
+   archive, original profile and guarded exit. Preserve an unresolved lease
+   for recovery. Confirm the original saves and installation after cleanup.
+
 ### Existing Python Bridge installations
 
 Optional `root_builder` and `root_builder_data` select the explicitly pinned VR

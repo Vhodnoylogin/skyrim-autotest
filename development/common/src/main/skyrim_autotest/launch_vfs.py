@@ -26,6 +26,8 @@ def _staged_dll(path):
 
 
 def required(configuration):
+    if configuration.get('bridge_environment') and 'plugin_order_pins' not in configuration:
+        return False  # Bound prepare and /run both verify the requested VFS through Bridge.
     return ('plugin_order_pins' in configuration or bool(configuration.get('vfs_pins')) or any(
         _staged_dll(PureWindowsPath(entry['destination'])) for entry in configuration.get('staged_plugins', ())))
 
@@ -89,7 +91,7 @@ def configured_plan(configuration):
 def plan(state):
     """Reconstruct the VFS pins and require the retained receipts for staged inputs."""
     entries, staged = _plans(state['configuration'])
-    if not staged:
+    if not staged or state.get('bridgeOwnsProfile'):
         return entries
     written = state.get('stagedPlugins')
     if not isinstance(written, list):

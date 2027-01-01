@@ -137,7 +137,8 @@ def start(backend,before_launch=None):
     s.observe_game_exit('before-owned-restart-launch')
     settle_owned_loaders(b)
     if state.get('environmentLease'):
-        from . import bridge_environment
+        from . import bridge_environment, bridge_run
+        bridge_run.checkpoint_after_exit(s, token, b.remaining())
         bridge_environment.verify(state, token, request, b.remaining())
     if before_launch is not None:
         bridge_ready()

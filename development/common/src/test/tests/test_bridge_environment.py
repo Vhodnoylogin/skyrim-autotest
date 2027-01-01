@@ -47,6 +47,18 @@ class EnvironmentTests(unittest.TestCase):
                 self.assertEqual(body['vfsPins'], [])
                 self.row.update(originalProfile=self.row['profile'], testProfile=body['testProfile'],
                                 profile=body['testProfile'], evidence=dict(profileReady=True, vfsReady=True))
+                self.row['evidence']['vfs'] = {'mismatches':0}
+                if 'screenshots' in body:
+                    self.screen = dict(mode='native', preferencesVerified=True, originalsVerified=True,
+                                       defaultBaseNameVerified=True, protectedFiles=3, protectionActive=True,
+                                       initialIndex=100000 + int(env.sha256(self.state['id'].encode()).hexdigest()[:6], 16))
+                    self.row['evidence']['profile'] = dict(screenshots=self.screen)
+                if 'activationHandStartupFixture' in body:
+                    self.hand = dict(setting='bActivateWithBothWands:VRInput', value=True, preferencesVerified=True,
+                                     sourceVerified=True, files=[dict(name=name, sourcePresent=False,
+                                     sourceSha256=env.sha256(b'').hexdigest(), preparedSha256='c'*64)
+                                     for name in ('skyrim.ini','skyrimprefs.ini')])
+                    self.row['evidence'].setdefault('profile', {})['activationHandStartupFixture'] = self.hand
                 if 'ownedSaves' in body:
                     self.data = dict(body['ownedSaves'], localDirectory='D:/Profiles/'+body['testProfile']+'/saves',
                         probeVerified=True, pairs=[], checkpointLaunchOperationId=None,
@@ -71,6 +83,8 @@ class EnvironmentTests(unittest.TestCase):
             self.row.update(state='prepared', ready=True)
         else:
             self.assertEqual(route, 'environment/restore')
+            if hasattr(self, 'screen'):
+                self.screen['protectionActive'] = False
             if hasattr(self, 'data'):
                 self.data.update(archiveVerified=True, archiveDirectory='D:/Results' if self.data['pairs'] else None)
             self.assertEqual(body['leaseId'], self.row['leaseId'])
@@ -185,6 +199,49 @@ class EnvironmentTests(unittest.TestCase):
                     owned_saves=dict(mode='devbench-files', devbenchSha256='d'*64))
         self.row.update(state='awaitingCheckpoint', ready=False, recoveryRequired=False)
         self.data.update(launchOperationId='run1', complete=True, candidates=[])
+
+    def test_runner_virtual_options(self):
+        from skyrim_autotest import bridge_run
+        self.row.update(profile='Original')
+        run = '20261231-190102-c11a0b'
+        self.state.update(id=run, testProfileName='Autotest-'+run,
+                          scenario=dict(activationHandStartupFixture=True,
+                                        steps=[dict(tool='capture', args=dict(kind='native'))]))
+        self.bridge['capabilities'].update(environmentScope=env.SCOPE,
+            environmentScreenshots='profile-counter/1', environmentActivationHand='virtual-vr-wands/1')
+        def start():
+            bridge_run.prepare(self.session, self.bridge, self.manager, 'private', 'Original')
+        with self.assertRaises(env.Blocked):
+            start()
+        self.cfg.update(game_edition='vr', vr_hardware={})
+        with self.assertRaises(env.Blocked):
+            start()
+        self.assertFalse(self.posts)
+        del self.cfg['vr_hardware']
+        start()
+        self.assertEqual(self.state['nativeScreenshotIndex'], self.screen['initialIndex'])
+        env.verify(self.state, 'private', self.request, 1)
+        for row, key in ((self.screen,'protectedFiles'), (self.screen,'protectionActive'),
+                         (self.screen,'initialIndex'), (self.hand,'value'), (self.hand,'files'),
+                         (self.row['evidence']['vfs'],'mismatches')):
+            with patch.dict(row, {key:99}), self.assertRaises(env.Blocked):
+                env.verify(self.state, 'private', self.request, 1)
+        env.restore(self.session)
+        self.assertFalse(self.screen['protectionActive'])
+
+    def test_checkpoint_after_return(self):
+        from skyrim_autotest import bridge_run
+        self.start_owned()
+        lease = self.state['environmentLease']
+        lease['launchOperationId'] = 'run1'
+        with patch.object(env.time, 'sleep'), patch.object(env, '_read', side_effect=[
+                self.pending_return(), self.row, self.row, self.row,
+                TimeoutError(), TimeoutError()]):
+            with self.assertRaises(TimeoutError):
+                bridge_run.checkpoint_after_exit(self.session, 'private')
+        bridge_run.checkpoint_after_exit(self.session, 'private')
+        self.assertEqual(self.posts.count('environment/checkpoint'), 1)
+        env.restore(self.session)
 
     def test_empty_checkpoint(self):
         self.start_owned()

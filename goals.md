@@ -198,7 +198,7 @@
     "gameVersions": ["SE/AE", "VR"],
     "targetRelease": "",
     "completedOn": "",
-    "progress": "The client can request native preparation and restoration. Local profile handling and VFS checks remain until Bridge confirms the complete environment.",
+    "progress": "Native runner delegates profile activation, VFS pins, deployment, checkpoints and restoration to Bridge. Local preflight and explicit plugin-order checks remain. Full game acceptance pending.",
     "acceptance": [
       "Bridge owns MO2 profiles, deployment, VFS checks and restoration. Launch Queue owns scheduling. Autotest consumes the readiness receipt for the requested session without inspecting manager internals or duplicating checks.",
       "Identify the running game and runtime. Support current versions and restrict only operations missing required capabilities. Report the reason for each unavailable operation.",

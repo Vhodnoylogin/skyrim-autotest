@@ -269,7 +269,14 @@ def configure(value, base=None, *, discover_installed=False):
             raise ConfigurationError('Virtual calibration requires the VR target')
         from . import virtual_calibration
         try:
-            virtual_calibration.read(result)
+            if result.get('bridge_environment'):
+                spec = result['vr_virtual_calibration']
+                if (not isinstance(spec, dict) or set(spec) not in ({'source','sha256'}, {'resourceId','sha256'})
+                        or not isinstance(spec.get('sha256'), str) or not re.fullmatch('[0-9a-f]{64}', spec['sha256'])
+                        or 'vr_hardware' in result):
+                    raise ValueError('Bridge VR calibration requires a registered SHA-256 and virtual VR')
+            else:
+                virtual_calibration.read(result)
         except (OSError, ValueError) as error:
             raise ConfigurationError(str(error)) from error
     if 'vr_grip_fixture_transition' in result:
@@ -452,7 +459,7 @@ def configure(value, base=None, *, discover_installed=False):
             result['vfs_pins'] = launch_vfs.steamvr_pins(result.get('vfs_pins', []))
         if 'plugin_order_pins' in result:
             result['plugin_order_pins'] = plugin_order.policy(result['plugin_order_pins'])
-        if launch_vfs.required(result):
+        if launch_vfs.required(result) or result.get("bridge_environment"):
             launch_vfs.configured_plan(result)
     except ValueError as error:
         raise ConfigurationError(str(error)) from error

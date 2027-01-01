@@ -129,6 +129,12 @@ def close(session, ident, *, restart=False):
     config = state['configuration']
     info = state.get('preflight', {})
     profile = info.get('originalBridgeProfile') if restart else state.get('testProfileName')
+    if not restart and state.get('bridgeOwnsProfile'):
+        lease = state.get('environmentLease')
+        profile = state.get('bridgeOriginalProfile')
+        _require(profile and (lease is None or (lease.get('originalProfile') == profile
+                 and (lease.get('state') == 'restored' or lease.get('refused') is True))),
+                 'Bridge has not confirmed the original profile')
     bound = info.get('bridgeSession') if restart else state.get('mo2DownloadSession')
 
     def verify_owner():

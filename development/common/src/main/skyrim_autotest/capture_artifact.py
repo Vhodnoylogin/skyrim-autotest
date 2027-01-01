@@ -20,11 +20,14 @@ def uses_native(args):
     return args.get('kind') == 'native' or (args.get('kind', 'auto') == 'auto' and args.get('allowNative') is True)
 
 
+def requested(scenario):
+    return any(step.get('tool') == 'capture' and uses_native(step.get('args', {}))
+               for section in ('steps', 'postSteps') for step in scenario.get(section, ()))
+
+
 def prepare_screenshots(session, profile, set_ini):
     """Use a fresh counter in the disposable MO2 profile, never in the player's files."""
-    scenario = session.state['scenario']
-    if not any(step.get('tool') == 'capture' and uses_native(step.get('args', {}))
-               for section in ('steps', 'postSteps') for step in scenario.get(section, ())):
+    if not requested(session.state['scenario']):
         return
     for ini in profile.glob('*.ini'):
         if ini.name.lower() not in ('skyrim.ini', 'skyrimprefs.ini', 'skyrimvr.ini', 'skyrimcustom.ini', 'initweaks.ini'):
@@ -85,6 +88,11 @@ def guard_native(session, args):
     root = Path(session.state['configuration']['game']).resolve(strict=True)
     args = {'cleanup': True, 'outDir': str(session.dir.resolve() / 'native-captures'), **args}
     validate_native(args, session.state['configuration'])
+    lease = session.state.get('environmentLease', {})
+    if 'screenshots' in lease:
+        if lease['state'] != 'prepared' or lease['screenshots']['initialIndex'] != session.state['nativeScreenshotIndex']:
+            raise ValueError('Bridge screenshot protection unavailable')
+        return args
     if getattr(session, '_screenshot_locks', None) is None:
         session._screenshot_locks, count = protect_sources(root)
         session.log('native-capture-guard', protectedFiles=count, until='owned game exit')

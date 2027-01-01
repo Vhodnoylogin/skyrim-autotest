@@ -18,12 +18,12 @@ def valid_pairs(pairs, run_id):
             return False
         stem = pair['saveStem']
         if (not isinstance(stem, str) or not stem.startswith(prefix) or not stem[len(prefix):]
-                or re.search(r'[\\/:\x00-\x1f]', stem) or stem.casefold() in seen):
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,160}', stem) or stem.casefold() in seen):
             return False
         seen.add(stem.casefold())
         for ext in ('ess', 'skse'):
             size = pair[ext + 'Bytes']
-            if type(size) is not int or size <= 0 or not digest(pair[ext + 'Sha256']):
+            if type(size) is not int or not 0 < size <= 256 * 1024**2 or not digest(pair[ext + 'Sha256']):
                 return False
     return True
 

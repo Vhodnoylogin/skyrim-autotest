@@ -47,6 +47,7 @@ class EditionTests(unittest.TestCase):
     def test_bridge_environment_owns_deferred_loader_and_root(self):
         (config.P.game / 'skse64_loader.exe').unlink()
         (config.P.mo2 / 'plugins/rootbuilder').mkdir(parents=True)
+        (config.P.mo2 / 'plugins/mo2aibridge').mkdir(exist_ok=True)
         (config.P.mo2 / 'plugins/mo2aibridge-native.dll').touch()
         value = dict(self.value, bridge_environment='mo2-environment/1')
         config.configure(value, discover_installed=True)
@@ -297,6 +298,22 @@ class EditionTests(unittest.TestCase):
         with self.assertRaisesRegex(runner.Blocked, 'Registered SKSE'): self.preflight()
         for change in ({'reuse_test_profile': True}, {'root_builder_data': str(self.root / 'VR')}):
             with self.assertRaises(config.ConfigurationError): config.configure(dict(self.value, **change))
+
+    def test_native_setup_reserves_name_without_copying_or_selecting_profile(self):
+        value = dict(self.value, bridge_environment='mo2-environment/1')
+        runner.configure(value)
+        directory = runner.RUNS / 'native-setup'
+        directory.mkdir(parents=True)
+        state = dict(id='20261231-190102-c11a0b', runner=None, snapshots=[], owned=[], launchIntents={},
+                     checks=[], preflight=self.preflight(), configuration=config.P.snapshot(), scenario={},
+                     driverBackend='none', inputBackend='devbench', restored=False)
+        session = runner.Session(directory, state)
+        original = config.P.mo2_ini.read_bytes()
+        session.setup()
+        self.assertTrue(state['bridgeOwnsProfile'])
+        self.assertFalse(Path(state['testProfile']).exists())
+        self.assertEqual(config.P.mo2_ini.read_bytes(), original)
+        self.assertFalse(state['snapshots'])
 
     def test_se_setup_restores_and_archives_without_vr_write_or_driver_download(self):
         from skyrim_autotest import save_protection
