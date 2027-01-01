@@ -86,7 +86,11 @@ class EnvironmentTests(unittest.TestCase):
             if hasattr(self, 'screen'):
                 self.screen['protectionActive'] = False
             if hasattr(self, 'data'):
-                self.data.update(archiveVerified=True, archiveDirectory='D:/Results' if self.data['pairs'] else None)
+                if self.data['pairs']:
+                    self.assertEqual(body['saveReceipt'], {k:self.data[k] for k in ('pairs','checkpointLaunchOperationId')})
+                else:
+                    self.assertNotIn('saveReceipt', body)
+                self.data.update(clientReceiptAccepted=bool(self.data['pairs']))
             self.assertEqual(body['leaseId'], self.row['leaseId'])
             self.row.update(state='restored')
             if 'originalProfile' in self.row:
@@ -213,7 +217,7 @@ class EnvironmentTests(unittest.TestCase):
         run = '20261231-190102-c11a0b'
         self.state.update(id=run, testProfileName='Autotest-'+run)
         self.bridge.update(profilesPath='D:/Profiles')
-        self.bridge['capabilities'].update(environmentScope=env.SCOPE, environmentOwnedSaves='lease-save-pairs/1')
+        self.bridge['capabilities'].update(environmentScope=env.SCOPE, environmentOwnedSaves='client-save-pairs/2')
         env.prepare(self.session, self.bridge, self.manager, 'private', original_profile='Original',
                     owned_saves=dict(mode='devbench-files', devbenchSha256='d'*64))
         self.row.update(state='awaitingCheckpoint', ready=False, recoveryRequired=False)
@@ -271,7 +275,7 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(len(self.posts), 1)
         env.checkpoint(self.session, 'private', 'run1', [])
         env.restore(self.session)
-        self.assertIsNone(self.state['environmentLease']['archiveDirectory'])
+        self.assertFalse(self.state['environmentLease']['clientReceiptAccepted'])
 
     def test_owned_restart_lost_checkpoint(self):
         self.start_owned()
@@ -288,8 +292,17 @@ class EnvironmentTests(unittest.TestCase):
         self.row.update(state='awaitingCheckpoint', ready=False)
         self.data.update(launchOperationId='run2')
         env.checkpoint(self.session, 'private', 'run2', pairs)
-        env.restore(self.session)
-        self.assertEqual(self.state['environmentLease']['archiveDirectory'], 'D:/Results')
+        with patch.object(env.saves, 'collect', side_effect=OSError), self.assertRaises(OSError):
+            env.restore(self.session)
+        self.assertNotIn('environment/restore', self.posts)
+        with patch.object(env.saves, 'collect', return_value=dict(checkpointLaunchOperationId='run2', pairs=pairs)), \
+                patch.object(env.saves, 'confirm'):
+            self.lose = True
+            with self.assertRaises(TimeoutError):
+                env.restore(self.session)
+            env.restore(self.session)
+        self.assertEqual(self.posts.count('environment/restore'), 1)
+        self.assertTrue(self.state['environmentLease']['clientReceiptAccepted'])
 
     def test_save_pair(self):
         self.row.update(profile='Original')

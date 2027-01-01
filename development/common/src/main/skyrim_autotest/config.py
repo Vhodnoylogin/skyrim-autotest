@@ -398,8 +398,9 @@ def configure(value, base=None, *, discover_installed=False):
             result[key] = str((base / path).resolve())
     mo2 = Path(result["mo2"])
     if discover_installed:
-        from .bridge_environment import installed
-        if installed(mo2) != bool(result.get('bridge_environment')):
+        from .bridge_environment import installed, runtime as bridge_runtime
+        if (installed(mo2) != bool(result.get('bridge_environment'))
+                or result.get('bridge_environment') and Path(result['bridge_token']).parent != bridge_runtime(mo2)):
             raise ConfigurationError('MO2 Bridge deployment changed. Run connect again for this instance.')
     result.setdefault("mo2_exe", str(mo2 / "ModOrganizer.exe"))
     result.setdefault("mo2_ini", str(mo2 / "ModOrganizer.ini"))

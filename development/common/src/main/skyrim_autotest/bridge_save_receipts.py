@@ -1,10 +1,12 @@
-"""Validate save receipts and collect verified results after Bridge returns the profile."""
+"""Collect owned game results before Bridge releases the temporary profile."""
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 import re
 import time
 
 from .semantic_companion import json_equal
+
+CONTRACT = 'client-save-pairs/2'
 
 
 def digest(value):
@@ -50,15 +52,8 @@ def receipt(evidence, lease, state):
             or data['checkpointLaunchOperationId'] != lease.get('checkpointLaunchOperationId')
             or not valid_pairs(data.get('pairs'), lease['runId']) or data['pairs'] != lease['pairs']):
         return None
-    if state == 'restored':
-        directory = data.get('archiveDirectory')
-        if data.get('archiveVerified') is not True or 'archiveDirectory' not in data:
-            return None
-        if data['pairs']:
-            if not isinstance(directory, str) or not PureWindowsPath(directory).is_absolute():
-                return None
-        elif directory is not None:
-            return None
+    if state == 'restored' and data.get('clientReceiptAccepted') is not bool(lease['pairs']):
+        return None
     return data
 
 
@@ -78,23 +73,23 @@ def completed_pairs(state):
     return sorted(result, key=lambda row: row['saveStem'])
 
 
-def _archive_receipt(state):
+def _archive_receipt(state, *, prepared=False):
     lease = state['environmentLease']
     pairs = completed_pairs(state)
-    if (not pairs or not lease.get('ownedSaves') or lease.get('state') != 'restored'
+    if (not pairs or not lease.get('ownedSaves') or lease.get('state') != ('prepared' if prepared else 'restored')
             or not re.fullmatch('[0-9a-f]{32}', lease['leaseId']) or lease.get('runId') != state['id']
             or not lease.get('launchOperationId') or lease.get('pendingCheckpoint') is not None
             or lease.get('checkpointLaunchOperationId') != lease['launchOperationId']
             or not valid_pairs(lease.get('pairs'), state['id'])
             or not json_equal(sorted(lease['pairs'], key=lambda p: p['saveStem']), pairs)
-            or lease.get('archiveVerified') is not True):
+            or not prepared and lease.get('clientReceiptAccepted') is not True):
         raise ValueError('Missing confirmed final Bridge save archive')
     return dict(leaseId=lease['leaseId'], checkpointLaunchOperationId=lease['launchOperationId'],
-                directory='bridge-saves', pairs=pairs)
+                directory='saves', pairs=pairs)
 
 
 def collect(session):
-    """Keep a portable copy, never move or remove the server's originals."""
+    """Persist a verified portable copy before authorizing profile removal."""
     from . import owned_saves, save_custody
     from tempfile import TemporaryDirectory
     from shutil import copyfileobj
@@ -104,10 +99,12 @@ def collect(session):
     lease = state.get('environmentLease', {})
     if not lease.get('ownedSaves') or not (state.get('ownedSaves') or lease.get('pairs')):
         return
-    proof = _archive_receipt(state)
-    source = Path(state['configuration']['mo2']) / 'plugins/data/MO2ApIBridge/environment-results' / lease['leaseId']
+    proof = _archive_receipt(state, prepared=True)
+    source = Path(state['configuration']['profiles']) / ('Autotest-' + state['id']) / 'saves'
     deadline = time.monotonic() + 60
-    if (not source.is_absolute() or source != Path(lease['archiveDirectory'])
+    if (not source.is_absolute() or source != Path(lease['saveDirectory'])
+            or source.resolve() != source or session.dir.resolve() != session.dir
+            or session.dir.is_relative_to(Path(state['configuration']['mo2']))
             or save_custody._root_info(source, deadline) is None
             or save_custody._root_info(session.dir, deadline) is None):
         raise ValueError('Bridge archive is unavailable or outside this lease')
@@ -124,15 +121,34 @@ def collect(session):
                             raise ValueError('Bridge archive size changed')
                         with (stage / name).open('xb') as output:
                             copyfileobj(stream, output, 1024 * 1024)
+                            output.flush()
+                            os.fsync(output.fileno())
                 if not _matches_files(stage, pair):
                     raise ValueError('Bridge archive bytes differ from the confirmed save pair')
             stage.rename(destination)
+    _check_copy(destination, proof, deadline)
+    state['bridgeSaveArchive'] = proof
+    session.save()
+    return dict(checkpointLaunchOperationId=lease['checkpointLaunchOperationId'], pairs=lease['pairs'])
+
+
+def _check_copy(destination, proof, deadline):
+    from . import save_custody
     if (save_custody._root_info(destination, deadline) is None
             or len(list(destination.iterdir())) != 2 * len(proof['pairs'])
             or not all(_matches_files(destination, p) for p in proof['pairs'])):
         raise ValueError('Incomplete or changed local save evidence')
-    state['bridgeSaveArchive'] = proof
-    session.save()
+
+
+def confirm(session):
+    """Also check the retained copy after an uncertain restore response."""
+    lease = session.state['environmentLease']
+    if not lease.get('pairs'):
+        return
+    proof = _archive_receipt(session.state, prepared=True)
+    if not json_equal(proof, session.state.get('bridgeSaveArchive')):
+        raise ValueError('No verified client copy for this restore')
+    _check_copy(session.dir / proof['directory'], proof, time.monotonic() + 60)
 
 
 def _matches_files(folder, pair):

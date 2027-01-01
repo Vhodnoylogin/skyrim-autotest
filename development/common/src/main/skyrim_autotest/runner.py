@@ -1650,10 +1650,7 @@ class Session:
             verify_original_saves(self)
         steam_restore.reopen(self)
         profile = self.state.get('testProfile')
-        if self.state.get('bridgeOwnsProfile'):
-            from . import bridge_save_receipts
-            bridge_save_receipts.collect(self)
-        elif self.state.get('reusableProfile'):
+        if not self.state.get('bridgeOwnsProfile') and self.state.get('reusableProfile'):
             from . import profile_cache
             value = self.state['reusableProfile']
             profile_cache.release(ROOT, P.profiles, value['key'], value['name'],
@@ -1755,7 +1752,7 @@ class Session:
         if self.state.get('environmentLease'):
             lease = self.state['environmentLease']
             result['bridgeEnvironment'] = {k:lease[k] for k in (
-                'leaseId','state','runtime','lastFailure','archiveDirectory','checkpointLaunchOperationId',
+                'leaseId','state','runtime','lastFailure','clientReceiptAccepted','checkpointLaunchOperationId',
                 'screenshots','handReceipt','refused') if k in lease}
         if outcomes is not None:
             result['outcomes'] = outcomes

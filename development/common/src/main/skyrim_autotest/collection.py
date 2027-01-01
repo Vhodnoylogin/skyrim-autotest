@@ -124,7 +124,8 @@ def collect(session, segment=None):
                 copy(steam/name, name, 'steamvr-log')
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exception:
             error('SteamVR log metadata', exception)
-    copy(P.mo2/'plugins/mo2aibridge/mo2aibridge.log', 'mo2aibridge.log', 'bridge-log')
+    from .bridge_environment import runtime as bridge_runtime
+    copy(bridge_runtime(P.mo2) / 'mo2aibridge.log', 'mo2aibridge.log', 'bridge-log')
     if segment is None and 'boundaryCollection' in session.state:
         from .boundary_collection import finalize
         finalize(session)

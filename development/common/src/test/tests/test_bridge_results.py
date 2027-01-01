@@ -15,7 +15,7 @@ class SaveArchiveTests(unittest.TestCase):
         directory.mkdir()
         mo2 = Path(root) / 'MO2'
         run = '20270102-003119-538aaf'
-        self.source = mo2 / 'plugins/data/MO2ApIBridge/environment-results' / ('a' * 32)
+        self.source = mo2 / 'profiles' / ('Autotest-' + run) / 'saves'
         self.source.mkdir(parents=True)
         stem = 'Autotest_' + run.replace('-', '_') + '_first'
         self.ess = self.source / (stem + '.ess')
@@ -25,16 +25,19 @@ class SaveArchiveTests(unittest.TestCase):
             files[ext] = dict(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
         self.record = dict(stem=stem, completed=True, ownedByAttempt=True, files=files)
         self.state = dict(id=run, ownedSaves={'first': self.record},
-                          configuration=dict(mo2=str(mo2), bridge_environment='mo2-environment/1'))
+                          configuration=dict(mo2=str(mo2), profiles=str(mo2 / 'profiles'), bridge_environment='mo2-environment/1'))
         self.lease = self.state['environmentLease'] = dict(
-            leaseId='a' * 32, state='restored', runId=run, launchOperationId='launch',
-            archiveDirectory=str(self.source), archiveVerified=True, ownedSaves={'mode': 'devbench-files'},
+            leaseId='a' * 32, state='prepared', runId=run, launchOperationId='launch',
+            saveDirectory=str(self.source), ownedSaves={'mode': 'devbench-files'},
             checkpointLaunchOperationId='launch', pairs=receipts.completed_pairs(self.state))
         self.session = SimpleNamespace(dir=directory, state=self.state, save=lambda: None)
 
     def test_portable_proof_and_resumed_collection(self):
-        receipts.collect(self.session)
-        receipts.collect(self.session)
+        self.assertEqual(receipts.collect(self.session), receipts.collect(self.session))
+        receipts.confirm(self.session)
+        with self.assertRaises(ValueError):
+            receipts.archive_path(self.session.dir, self.state)
+        self.lease.update(state='restored', clientReceiptAccepted=True)
         folder = receipts.archive_path(self.session.dir, self.state)
         self.ess.rename(self.ess.with_suffix('.hidden'))
         self.assertEqual(owned_saves.archived_pair(folder, self.record['stem']), self.record['files'])
@@ -43,7 +46,7 @@ class SaveArchiveTests(unittest.TestCase):
             receipts.archive_path(self.session.dir, self.state)
 
     def test_foreign_unconfirmed_or_changed_pair_is_never_published(self):
-        for change in (dict(archiveVerified=False), dict(archiveDirectory=str(self.session.dir)),
+        for change in (dict(state='restored'), dict(saveDirectory=str(self.session.dir)),
                        dict(leaseId='../escape'), dict(pairs=[]), dict(checkpointLaunchOperationId='other')):
             with self.subTest(change=change), patch.dict(self.lease, change), self.assertRaises(ValueError):
                 receipts.collect(self.session)
@@ -52,10 +55,10 @@ class SaveArchiveTests(unittest.TestCase):
         self.ess.write_bytes(b'TESV_SAVEGAME2')
         with self.assertRaises(ValueError):
             receipts.collect(self.session)
-        self.assertFalse((self.session.dir / 'bridge-saves').exists())
+        self.assertFalse((self.session.dir / 'saves').exists())
 
     def test_never_replace_existing_results(self):
-        dest = self.session.dir / 'bridge-saves'
+        dest = self.session.dir / 'saves'
         dest.mkdir()
         sentinel = dest / 'keep.txt'
         sentinel.write_bytes(b'keep')

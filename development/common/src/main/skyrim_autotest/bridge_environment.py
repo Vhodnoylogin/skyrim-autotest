@@ -20,6 +20,35 @@ def installed(mo2):
     return (plugins / 'mo2aibridge').is_dir() and (plugins / 'mo2aibridge-native.dll').is_file()
 
 
+def runtime(mo2):
+    """Use the installed marker, even before the first start creates a token."""
+    from .storage import read_json
+    plugin = Path(mo2) / 'plugins/mo2aibridge'
+    marker = plugin / 'runtime-layout.json'
+    if not installed(mo2) or not (marker.exists() or marker.is_symlink()):
+        return plugin
+    if (marker.resolve() != marker or not marker.is_file() or marker.stat().st_size > 4096
+            or read_json(marker) != {'schema': 'mo2-bridge/runtime/1', 'directory': 'runtime/MO2ApIBridge'}):
+        raise ValueError('Unrecognized Bridge runtime layout')
+    return Path(mo2) / 'runtime/MO2ApIBridge'
+
+
+def connection_paths(mo2, paths, port):
+    from .storage import read_json
+    directory = runtime(mo2)
+    wanted = paths['bridge_port']
+    if not wanted:
+        config = directory / 'mo2aibridge-config.json'
+        if not config.exists():
+            config = Path(mo2) / 'plugins/mo2aibridge/mo2aibridge-config.json'
+        wanted = read_json(config).get('port', 8930) if config.exists() else 8930
+    actual = wanted if port is None else port
+    if any(type(number) is not int or not 1 <= number <= 65535 for number in (wanted, actual)):
+        raise ValueError('Invalid Bridge port')
+    suffix = '' if actual == wanted else '-' + str(actual)
+    paths.update(bridge_port=actual, bridge_token=str(directory / ('mo2aibridge-token' + suffix + '.txt')))
+
+
 def _require(ok, reason):
     if not ok:
         raise Blocked('MO2 environment: ' + reason)
@@ -229,8 +258,8 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
     row = _read(cfg, lease, token, transport.request)
     _require(_matches(row, lease, target), action + ' readback mismatch')
     if 'ownedSaves' in lease and target == 'restored':
-        lease['archiveDirectory'] = row['evidence']['profile']['ownedSaves']['archiveDirectory']
-        lease['archiveVerified'] = True
+        saves.confirm(session)
+        lease['clientReceiptAccepted'] = bool(lease['pairs'])
     lease['state'] = target
     session.save()
 
@@ -261,7 +290,7 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
         _require(not vfs_pins and order_sha256 is None, 'pins require profile delegation')
     if owned_saves is not None:
         _require(original_profile is not None and save_fixture is None
-                 and bridge['capabilities'].get('environmentOwnedSaves') == 'lease-save-pairs/1'
+                 and bridge['capabilities'].get('environmentOwnedSaves') == saves.CONTRACT
                  and isinstance(owned_saves, dict) and set(owned_saves) == {'mode','devbenchSha256'}
                  and owned_saves['mode'] == 'devbench-files' and saves.digest(owned_saves['devbenchSha256'])
                  and isinstance(state.get('id'), str) and lease['profile'] == 'Autotest-' + state['id'],
@@ -381,15 +410,20 @@ def restore(session):
     row = _after_exit(cfg, lease, token, transport.request, 30.)
     if _matches(row, lease, 'restored'):
         if 'ownedSaves' in lease:
-            lease['archiveDirectory'] = row['evidence']['profile']['ownedSaves']['archiveDirectory']
-            lease['archiveVerified'] = True
+            saves.confirm(session)
+            lease['clientReceiptAccepted'] = bool(lease['pairs'])
         lease['state'] = 'restored'
         session.save()
         return
     partial = (_bound(row, lease) and row.get('state') == 'blocked'
                and row.get('ready') is False and row.get('recoveryRequired') is True)
     _require(partial or _matches(row, lease, 'prepared'), 'cannot confirm deployment ownership for recovery')
-    _change(session, lease, token, 'restore', 'restored', row['profile'])
+    options = {}
+    if lease.get('pairs'):
+        _require(_matches(row, lease, 'prepared'), 'missing verified source for client save receipt')
+        options['saveReceipt'] = saves.collect(session)
+        _require(options['saveReceipt'], 'missing client save receipt')
+    _change(session, lease, token, 'restore', 'restored', row['profile'], options)
 
 
 class IncompleteSnapshot(Blocked):

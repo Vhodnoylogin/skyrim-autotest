@@ -149,6 +149,23 @@ class InstalledTests(unittest.TestCase):
         (bridge/'__init__.py').touch()
         self.assertEqual(connection.describe('se', self.f)['status'], 'discovered')
 
+    def test_separate_native_runtime_and_alternate_port(self):
+        self.profile('Other')
+        bridge = self.mo / 'plugins/mo2aibridge'
+        (bridge / '__init__.py').unlink()
+        (bridge.parent / 'mo2aibridge-native.dll').touch()
+        marker = bridge / 'runtime-layout.json'
+        marker.write_text(json.dumps({'schema':'mo2-bridge/runtime/1', 'directory':'runtime/MO2ApIBridge'}))
+        root = self.mo / 'runtime/MO2ApIBridge'
+        for port, suffix in ((None, ''), (8930, ''), (8932, '-8932')):
+            with patch.object(connection.profile_inputs, 'launch_files', side_effect=AssertionError):
+                cfg, *_ = connection.discover(self.mo, 'se', 'Other', port, folder=self.f)
+            self.assertEqual(Path(cfg['bridge_token']), root / ('mo2aibridge-token' + suffix + '.txt'))
+        self.assertFalse(root.exists())
+        marker.write_text(json.dumps({'schema':'mo2-bridge/runtime/1', 'directory':'../another'}))
+        with self.assertRaisesRegex(ValueError, 'runtime layout'):
+            connection.discover(self.mo, 'se', 'Other', None, folder=self.f)
+
     def test_missing_bridge_and_wrong_provider_are_actionable(self):
         self.profile('Other')
         (self.mo/'plugins/mo2aibridge/__init__.py').unlink()

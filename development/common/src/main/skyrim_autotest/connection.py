@@ -84,7 +84,9 @@ def _documents():
 
 
 def _layout(mo2, edition, port):
-    paths, selected = layout(mo2, port)
+    from . import bridge_environment
+    paths, selected = layout(mo2)
+    bridge_environment.connection_paths(mo2, paths, port)
     value = config.template(edition)
     if edition == 'se':
         value['se_shutdown'] = 'main-menu-v1'
@@ -109,7 +111,7 @@ def _bind(value, name, folder):
     selected = editions.target(value)
     from . import bridge_environment
     bridge = Path(value['bridge_token']).parent
-    if bridge == mo2 / 'plugins/mo2aibridge' and bridge_environment.installed(mo2):
+    if bridge == bridge_environment.runtime(mo2) and bridge_environment.installed(mo2):
         value['bridge_environment'] = bridge_environment.SCHEMA
     elif not (bridge / '__init__.py').is_file():
         raise ValueError('Install MO2 API Bridge and enable it before launch')
@@ -131,8 +133,9 @@ def _bind(value, name, folder):
             if policy:
                 value['root_builder'] = policy
                 value['root_builder_data'] = str(root_builder.cache_path(mo2, game))
-    profile_inputs.launch_files(dict(value, mo2_exe=str(mo2 / 'ModOrganizer.exe'),
-                                mo2_ini=str(mo2 / 'ModOrganizer.ini')), name, selected)
+    if not value.get('bridge_environment'):
+        profile_inputs.launch_files(dict(value, mo2_exe=str(mo2 / 'ModOrganizer.exe'),
+                                    mo2_ini=str(mo2 / 'ModOrganizer.ini')), name, selected)
     if edition == 'vr':
         from .vr_startup import prepare_process_custody
         value['vr_process_custody'] = prepare_process_custody(value['openvr_paths'])
