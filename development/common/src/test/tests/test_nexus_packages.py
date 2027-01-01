@@ -81,6 +81,12 @@ class Packages(unittest.TestCase):
                 self.assertFalse(any(key.startswith('historical') for key in provider))
                 bridge = next(row for row in data['required'] if row['id'] == 'mo2-api-bridge')
                 self.assertRegex(bridge['observedBuildSha256'], r'^[0-9a-f]{64}$')
+                from skyrim_autotest import bridge_environment, bridge_save_receipts
+                self.assertEqual(bridge['nativeEnvironment']['environment'], bridge_environment.SCHEMA)
+                self.assertEqual(bridge['nativeEnvironment']['environmentScope'], bridge_environment.SCOPE)
+                self.assertEqual(bridge['nativeOwnedSaves']['environmentOwnedSaves'], bridge_save_receipts.CONTRACT)
+                self.assertRegex(bridge['nativeReferenceCommit'], r'^[0-9a-f]{40}$')
+                self.assertRegex(bridge['legacyPython']['observedBuildSha256'], r'^[0-9a-f]{64}$')
                 self.assertEqual(bridge['ownedCloseCapabilities'], {
                     'guardedMO2Close': True, 'downloadActivity': 'mo2-download-state/1'})
                 self.assertEqual(data['launchQueue']['archive'], f'Skyrim-Launch-Queue-{QUEUE_VERSION}.zip')

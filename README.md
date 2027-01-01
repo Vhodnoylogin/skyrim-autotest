@@ -15,7 +15,9 @@ Install [DevBench 1.44.0 or later](https://www.nexusmods.com/skyrimspecialeditio
 | [Skyrim Autotest Physics 0.7.1](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.9.0/Skyrim-Autotest-Physics-0.7.1.zip) | Optional. Choose the same edition and any combination of Geometry, Havok, CBPC and FSMP observers. |
 | [Skyrim Launch Queue 0.6.0 (Dashboard)](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.9.0/Skyrim-Launch-Queue-0.6.0.zip) | Optional. Install once outside MO2 if multiple agents share a Windows account. |
 
-**Upgrading a shared test PC** — Finish outstanding runs and recovery. Install [MO2 API Bridge 2.6.5 or later](https://www.nexusmods.com/skyrimspecialedition/mods/194799) first, replace each Autotest core, then [upgrade Launch Queue](development/docs/launch-queue-install.md). Update all Autotest clients to 0.9.0 before installing Launch Queue 0.6.0. Autotest 0.6.4 rejects that queue.
+**Upgrading a shared test PC** — Finish outstanding runs and recovery. Install [MO2 API Bridge](https://www.nexusmods.com/skyrimspecialedition/mods/194799) first, replace each Autotest core, then [upgrade Launch Queue](development/docs/launch-queue-install.md). Update all Autotest clients to 0.9.0 before installing Launch Queue 0.6.0. Autotest 0.6.4 rejects that queue.
+
+**Development branch** — The native Bridge 3.0 path delegates profile creation, deployment, VFS checks, configuration protection and return to MO2. Reconnect after switching from Python and [register the resources for your tests](development/docs/nexus.md#native-mo2-api-bridge-30). Keep the Autotest runtime outside MO2 and the game. The working archives retain the previous package label until a release is selected. Check the source revision and archive digest.
 
 Use standalone Windows x64 CPython 3.11 or newer. A virtual environment launcher can give the guardian a different process ID and prevent startup. Follow the [MCP setup guide](development/docs/nexus.md#connect-an-agent-by-api) to register `run.py api` in your agent client.
 
@@ -223,13 +225,14 @@ hashes in the scenario, and point `fixture_dir` to their external directory.
 The following physical-input installation applies to **VR**; SE uses the separate
 path in [executor qualification](development/docs/executor-qualification.md).
 
-Install licensed Skyrim VR 1.4.15, SKSEVR 2.0.12, MO2, Root Builder and DevBench.
+Install licensed Skyrim VR 1.4.15, SKSEVR 2.0.12, MO2 and DevBench.
 Install MO2 API Bridge and register the SKSE loader in MO2 with the executable
 name `SKSE`. The qualified physical probe also requires VRIK and HIGGS and their
 ordinary dependencies. For data-only tests, use `required_mods: ["DevBench"]` plus
 the dependencies of the subject mod. These directory names are configurable.
-The runner currently expects exactly one stock `openvr_api.dll` in Root Builder's
-Backup tree, and refuses separately registered external SteamVR drivers.
+Virtual headset tests require the stock OpenVR API. Native Bridge verifies the
+active deployment. The legacy Root Builder route needs the stock
+`openvr_api.dll` in its Backup tree.
 
 The following commands use the standalone developer kit. Skip the build step when using the VR core installed through MO2.
 

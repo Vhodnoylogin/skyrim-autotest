@@ -72,12 +72,30 @@
       "sha256": null,
       "auditedInstalledTreeSha256": "b1c2ae18837b625016a125d7e8897d6f7b73016bef6d64ddd398c7643b898e9f",
       "treeHashRecipe": "skyrim_autotest.root_builder.plugin_fingerprint(installed plugins/rootbuilder directory); excludes generated __pycache__ and .pyc; this is an installed-tree identity, not an archive hash",
-      "supportedMode": "Explicit cold-owned VR copy-5.1.1 or portable SE se-passive-5.1.1. See docs/configuration.md."
+      "supportedMode": "Optional. Native Bridge manages deployment. Legacy Python Bridge uses explicit VR copy-5.1.1 or SE se-passive-5.1.1."
     },
     {
       "id": "mo2-api-bridge",
-      "testedInstalledVersion": "2.6.5",
-      "observedBuildSha256": "815b4f166fc15c02ff0f96383cec7fc9ca3b39a06915a25a01804a2993bf98f4",
+      "testedInstalledVersion": "3.0.0",
+      "observedBuildSha256": "627e19df13766d2debe8458f667cabd3eaa36ae0b2ab7ed1ed9efd9bbbcf454f",
+      "nativeReferenceCommit": "e48c3531da8d9d59552092689d05b851ae247cd1",
+      "nativeEnvironment": {
+        "environment": "mo2-environment/1",
+        "environmentScope": "profile-vfs-deployment/1",
+        "environmentRequirements": "profile-requirements/1",
+        "environmentConfigProtection": "source-mod-configs/1",
+        "environmentSourceOrder": "profile-order/1",
+        "environmentSourceDevBench": "source-devbench/1"
+      },
+      "nativeOwnedSaves": {
+        "environmentOriginalSaves": "original-saves/1",
+        "environmentProbeCheck": "physical-alias/1",
+        "environmentOwnedSaves": "client-save-pairs/2"
+      },
+      "legacyPython": {
+        "testedInstalledVersion": "2.6.5",
+        "observedBuildSha256": "815b4f166fc15c02ff0f96383cec7fc9ca3b39a06915a25a01804a2993bf98f4"
+      },
       "ownedCloseCapabilities": {
         "guardedMO2Close": true,
         "downloadActivity": "mo2-download-state/1"
@@ -89,7 +107,7 @@
         "sourceCommit": "10e52bcd50c1b112465ed66f8058319c53ac59fc",
         "testPackageSha256": "f514bb6cdf08f4f9723fc67d65ecda7da61c1f10f68fed7ab0681b0e56278a8c"
       },
-      "note": "Check GET /session for guarded close and download tracking. Earlier 2.6.5 builds may lack them or count empty transfers already paused before startup as current pauses. Use separate ports and tokens for each instance. Keep guarded targets, retained launch evidence and VFS batch verification enabled."
+      "note": "The native reference is a development build. Match live session capabilities and reconnect after changing Bridge. The Python route remains available separately. Check guarded close, download tracking and retained launch evidence. Use separate ports and tokens for each instance."
     },
     {
       "id": "steamvr",
