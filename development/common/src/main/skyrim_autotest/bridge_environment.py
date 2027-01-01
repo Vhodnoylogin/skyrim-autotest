@@ -16,7 +16,8 @@ ENVIRONMENT_TIMEOUT = 15
 
 
 def installed(mo2):
-    return (Path(mo2) / 'plugins/mo2aibridge-native.dll').is_file()
+    plugins = Path(mo2) / 'plugins'
+    return (plugins / 'mo2aibridge').is_dir() and (plugins / 'mo2aibridge-native.dll').is_file()
 
 
 def _require(ok, reason):

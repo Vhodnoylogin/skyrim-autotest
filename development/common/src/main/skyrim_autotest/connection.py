@@ -108,9 +108,10 @@ def _bind(value, name, folder):
     mo2 = Path(value['mo2'])
     selected = editions.target(value)
     from . import bridge_environment
-    if bridge_environment.installed(mo2):
+    bridge = Path(value['bridge_token']).parent
+    if bridge == mo2 / 'plugins/mo2aibridge' and bridge_environment.installed(mo2):
         value['bridge_environment'] = bridge_environment.SCHEMA
-    elif not (Path(value['bridge_token']).parent / '__init__.py').is_file():
+    elif not (bridge / '__init__.py').is_file():
         raise ValueError('Install MO2 API Bridge and enable it before launch')
     mods = Path(value['mods'])
     active = installation.active_mods(value, name)
