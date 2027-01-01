@@ -198,11 +198,25 @@
     "gameVersions": ["SE/AE", "VR"],
     "targetRelease": "",
     "completedOn": "",
-    "progress": "Native runner delegates profile activation, VFS pins, deployment, checkpoints and restoration to Bridge. Scripted SE and virtual VR smoke runs passed on 2027-01-02 with native Bridge 358ecf1. See development/docs/native-bridge-acceptance.md. Local preflight and explicit plugin-order checks remain. Agent runs, restart and owned saves still need live qualification.",
+    "progress": "SE and virtual VR smoke tests used 358ecf1 on 2027-01-02. Client 73760f3 delegates source selection, active mod and plugin requirements, VFS, configuration protection, physical save checks, staging and return to native Bridge. Autotest owns the archived run results. See development/docs/native-bridge-acceptance.md.",
     "acceptance": [
       "Bridge owns MO2 profiles, deployment, VFS checks and restoration. Launch Queue owns scheduling. Autotest consumes the readiness receipt for the requested session without inspecting manager internals or duplicating checks.",
       "Identify the running game and runtime. Support current versions and restrict only operations missing required capabilities. Report the reason for each unavailable operation.",
       "Run scripted and agent-driven tests and analyze results. Defer the semi-manual mode until Speech Broker is ready."
+    ]
+  },
+  {
+    "id": "bridge-gameplay-cycles",
+    "goal": "Verify same-process loading, a real game restart, owned save collection and live agent interaction with the full native Bridge contract in both editions.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": ["SE/AE 1.7.104.0", "VR 1.4.15"],
+    "targetRelease": "",
+    "completedOn": "",
+    "acceptance": [
+      "Run through the shared Launch Queue in disposable test profiles and preserve original saves, profiles and game roots.",
+      "Confirm the correct world and inventory after loading each save, prove process replacement on restart and verify the archived ESS and SKSE pairs.",
+      "Run the agent over the actual game connection, use observations to choose actions and confirm deduplication and graceful exit.",
+      "Keep generated results outside the installed packages and Overwrite."
     ]
   },
   {

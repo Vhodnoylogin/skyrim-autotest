@@ -34,3 +34,27 @@ The executor suite ran 2172 tests with three skips. Checkpoint replay,
 a lost response, registry receipts, screenshots and hand settings were
 exercised offline. The live scope excludes restarts, owned save/load,
 physical VR, agent control, and other games or runtime versions.
+
+## Follow-up with protected sources and client-owned results
+
+The smoke runs above predate the new guard and save protocols. They do not
+qualify the follow-up builds. On the development branch, 73760f3 moved
+source order, DevBench discovery, activation requirements, VFS evidence,
+configuration protection and physical save checks into the native contract.
+cf77a03 also binds the built-in world reader to the provider reported by
+Bridge. The executor suite at that point ran 2,184 tests with three skips.
+
+Generate each scenario with `python development/tools/bridge_scenario.py <se|vr> <script|agent>`.
+The test setup uses QASmoke in SE and a new game with Realm of Lorkhan at
+index 06 in virtual VR. Pin activated mods, plugins and providers from the
+fresh installation. Use the shared Launch Queue and separate runtime folders.
+The script needs owned saves enabled and the devbench-files mapping in VR.
+
+The two save tags carry one and two firewood items respectively. The first
+load must keep the process, the second must replace it, and the item count
+must change at each load. Review both loads at steps 5 and 7 with verify-load
+and compare the two VFS receipts with compare-vfs. The agent scenario ends
+its scripted part after the initial scene check. Request an observation,
+repeat its event ID, choose a follow-up from the observed world, then finish.
+Require one execution per event, a normal exit, original save integrity and
+restored profiles. Keep the live checks open until both editions pass.
