@@ -84,6 +84,9 @@ def _selection_matches(evidence, lease):
                     for k in ('enabledMods', 'enabledPlugins')))
 
 
+DEV_CONFIG = 'SKSE/Plugins/devbench/config.json'
+
+
 def _resource(item, plugin=False):
     fields = {'resourceId', 'sha256', 'destination'} if plugin else {'resourceId', 'sourceSha256'}
     _require(isinstance(item, dict) and set(item) == fields and all(isinstance(v, str) for v in item.values())
@@ -91,7 +94,7 @@ def _resource(item, plugin=False):
              and not item['resourceId'].endswith('.') and saves.digest(item['sha256' if plugin else 'sourceSha256']),
              'invalid registered resource')
     if plugin:
-        _require(re.fullmatch(r'SKSE/Plugins/[^/\\:\x00-\x1f]+[.](?i:dll)', item['destination']),
+        _require(item['destination'] == DEV_CONFIG or re.fullmatch(r'SKSE/Plugins/[^/\\:\x00-\x1f]+[.](?i:dll)', item['destination']),
                  'invalid registered plugin destination')
     return dict(item)
 
@@ -140,7 +143,10 @@ def _resources_match(evidence, lease, state):
     flags = (('removed', 'vfsRestored') if state == 'restored'
              else ('sourceVerified', 'copyVerified', 'vfsVerified'))
     return (isinstance(rows, list) and len(rows) == len(pins)
-            and all(_confirmed(row, pin, flags) for row, pin in zip(rows, pins)))
+            and all(_confirmed(row, pin, flags) and ('beforeSha256' not in row or
+                     (pin['destination'] == DEV_CONFIG and saves.digest(row['beforeSha256'])))
+                    for row, pin in zip(rows, pins))
+            and ('stagedBefore' not in lease or lease['stagedBefore'] == [row.get('beforeSha256') for row in rows]))
 
 
 def _matches(row, lease, state):
@@ -214,6 +220,8 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
              and _matches(result, lease, target) and result.get('applied') is True, action + ' not confirmed')
     if action == 'prepare' and 'screenshots' in lease:
         lease['screenshots']['protectedFiles'] = result['evidence']['profile']['screenshots']['protectedFiles']
+    if action == 'prepare' and 'stagedPlugins' in lease:
+        lease['stagedBefore'] = [row.get('beforeSha256') for row in result['evidence']['stagedPlugins']]
     if action == 'prepare' and 'activationHandStartupFixture' in lease:
         lease['handReceipt'] = deepcopy(result['evidence']['profile']['activationHandStartupFixture'])
     if 'ownedSaves' in lease and action == 'prepare':
@@ -298,6 +306,9 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
                  and caps.get('environmentStagedPlugins') == 'registered-overwrite/1',
                  'registered plugin staging unavailable')
         plugins = [_resource(item, True) for item in staged_plugins]
+        if any(p['destination'] == DEV_CONFIG for p in plugins):
+            _require(caps.get('environmentDevBenchConfig') == 'registered-json/1',
+                     'registered DevBench configuration unavailable')
         _require(len({p['destination'].casefold() for p in plugins}) == len(plugins),
                  'duplicate registered plugin destination')
         options['stagedPlugins'] = lease['stagedPlugins'] = plugins

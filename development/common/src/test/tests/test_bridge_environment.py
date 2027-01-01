@@ -173,6 +173,10 @@ class EnvironmentTests(unittest.TestCase):
             prepare()
         with patch.dict(plugins[0], destination='SKSE/Plugins/../other.dll'), self.assertRaises(env.Blocked):
             prepare()
+        plugins.append(dict(resourceId='Config', sha256='d'*64, destination=env.DEV_CONFIG))
+        with self.assertRaises(env.Blocked):
+            prepare()
+        caps['environmentDevBenchConfig'] = 'registered-json/1'
         self.assertFalse(self.posts)
         prepare()
         evidence = self.row['evidence']
@@ -182,6 +186,8 @@ class EnvironmentTests(unittest.TestCase):
             with patch.dict(height, {key:None}), self.assertRaises(env.Blocked):
                 env.verify(self.state, 'private', self.request, 1)
         with patch.dict(evidence, stagedPlugins=before[::-1]), self.assertRaises(env.Blocked):
+            env.verify(self.state, 'private', self.request, 1)
+        with patch.dict(before[-1], beforeSha256='a'*64), self.assertRaises(env.Blocked):
             env.verify(self.state, 'private', self.request, 1)
         with patch.dict(before[0], vfsVerified=False), self.assertRaises(env.Blocked):
             env.verify(self.state, 'private', self.request, 1)

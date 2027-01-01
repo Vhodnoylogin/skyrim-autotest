@@ -1,5 +1,6 @@
 """Translate managed scenario requirements to a single native Bridge lease."""
 import time
+from pathlib import PureWindowsPath
 
 from . import bridge_environment as env, capture_artifact, launch_vfs, save_mapping, transport
 from .session_guard import Blocked
@@ -14,7 +15,13 @@ def _resources(cfg, bridge, profile, token):
     inventory = row.get('resources', {})
     if (row.get('profile') != profile or row.get('instanceId') != bridge['instanceId']
             or row.get('serverBootId') != bridge['serverBootId']
-            or inventory.get('schema') != 'mo2-environment-resources/1' or inventory.get('state') != 'loaded'):
+            or inventory.get('schema') != 'mo2-environment-resources/1'):
+        raise Blocked('Unexpected Bridge resource registry identity')
+    if (inventory.get('state') == 'absent' and not calibration and len(staged) == 1
+            and staged[0]['destination'] == env.DEV_CONFIG):
+        # No staging authority. Bridge must verify the existing provider instead.
+        return None, None
+    if inventory.get('state') != 'loaded':
         raise Blocked('Bridge resource registry unavailable for selected profile')
 
     def select(kind, spec):
@@ -51,8 +58,14 @@ def prepare(session, bridge, manager, token, original):
     hashes = state['preflight'].get('profileHashes')
     if hashes and not env._hashes(hashes):
         raise Blocked('Bridge requires the complete three-file profile order')
+    pins = launch_vfs.configured_plan(cfg)
+    for item in cfg.get('staged_plugins', []):
+        if item['destination'] == env.DEV_CONFIG and not any(
+                pin['path'].casefold() == env.DEV_CONFIG.casefold() for pin in pins):
+            pins.append(dict(path=env.DEV_CONFIG, sha256=item['sha256'],
+                             real=str(PureWindowsPath(cfg['overwrite']) / env.DEV_CONFIG)))
     env.prepare(session, bridge, manager, token, original_profile=original,
-                vfs_pins=launch_vfs.configured_plan(cfg), order_sha256=hashes or None,
+                vfs_pins=pins, order_sha256=hashes or None,
                 copied_profile_mods=cfg.get('copied_profile_mods'), vr_calibration=calibration,
                 staged_plugins=staged, owned_saves=owned, save_fixture=fixture,
                 screenshots={'mode':'native'} if capture_artifact.requested(scenario) else None,

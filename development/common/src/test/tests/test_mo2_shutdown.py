@@ -64,6 +64,16 @@ class ManagerClose(unittest.TestCase):
                 stop.close(self.session, MANAGER)
             self.assertEqual(self.request.call_count, 1)
 
+    def test_native_close_before_prepare_and_after_restore_binds_original_profile(self):
+        self.state.update(bridgeOwnsProfile=True, bridgeOriginalProfile='Test', testProfileName='Autotest-copy')
+        for lease in (None, dict(originalProfile='Test', state='restored')):
+            self.request.side_effect = [self.live, self.ping, dict(requested=True)]
+            self.retained.snapshot.side_effect = [dict(status='running'), dict(status='exited')]
+            self.state['environmentLease'] = lease
+            stop.close(self.session, MANAGER)
+            self.assertEqual(self.request.call_args.args[2]['expectedProfile'], 'Test')
+            self.assertEqual(self.state['testProfileName'], 'Autotest-copy')
+
     def test_two_transfers_settling_and_exit_without_native_fallback(self):
         self.read.side_effect = [reading('busy'), reading('busy', 2), reading('settling', 3),
                                  reading('idle', 4), reading('idle', 4)]
