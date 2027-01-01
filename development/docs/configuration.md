@@ -155,6 +155,15 @@ MO2 or switching profiles. If confirmation is missing, keep the original
 instance open for recovery. An unverified response cannot authorize another
 deployment. Reconnecting does not replace recovery of an outstanding run.
 
+For native runs register the generated `prepared-devbench-config.json`
+in the Bridge resource registry as a `stagedPlugin` with the exact destination
+`SKSE/Plugins/devbench/config.json`. Pin the prepared file and, if occupied,
+the original Overwrite file using `beforeSha256`. Require
+`environmentDevBenchConfig=registered-json/1` even when the two hashes
+match. DevBench 1.44.0 can write missing defaults and change line endings
+when the game starts. A prelaunch VFS check alone cannot ensure restoration.
+Never send local registration paths in the HTTP request.
+
 Native acceptance checklist
 
 1. Reconnect each test edition and verify the selected instance, original

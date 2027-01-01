@@ -154,6 +154,19 @@ class EnvironmentTests(unittest.TestCase):
                 env.verify(self.state, 'private', request, 1)
             env.restore(self.session)
 
+    def test_devbench_writes_defaults_even_when_the_starting_bytes_match(self):
+        from skyrim_autotest import bridge_run
+        item = dict(destination=env.DEV_CONFIG, sha256='b'*64)
+        self.cfg['staged_plugins'] = [item]
+        registry = dict(schema='mo2-environment-resources/1', state='absent', entries=[])
+        row = dict(instanceId='i', serverBootId='b', profile='Original', resources=registry)
+        with patch.object(bridge_run.transport, 'request', return_value=row):
+            with self.assertRaises(env.Blocked):
+                bridge_run._resources(self.cfg, self.bridge, 'Original', 'private')
+            registry.update(state='loaded', entries=[dict(item, kind='stagedPlugin', resourceId='Config')])
+            self.assertEqual(bridge_run._resources(self.cfg, self.bridge, 'Original', 'private'),
+                             (None, [dict(item, resourceId='Config')]))
+
     def test_registered_resources(self):
         self.row.update(profile='Original')
         caps = self.bridge['capabilities']

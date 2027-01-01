@@ -17,12 +17,8 @@ def _resources(cfg, bridge, profile, token):
             or row.get('serverBootId') != bridge['serverBootId']
             or inventory.get('schema') != 'mo2-environment-resources/1'):
         raise Blocked('Unexpected Bridge resource registry identity')
-    if (inventory.get('state') == 'absent' and not calibration and len(staged) == 1
-            and staged[0]['destination'] == env.DEV_CONFIG):
-        # No staging authority. Bridge must verify the existing provider instead.
-        return None, None
     if inventory.get('state') != 'loaded':
-        raise Blocked('Bridge resource registry unavailable for selected profile')
+        raise Blocked('Register prepared-devbench-config.json and requested resources in Bridge environment-resources.json before launch')
 
     def select(kind, spec):
         matches = [r for r in inventory['entries'] if r['kind'] == kind and r['sha256'] == spec['sha256']
