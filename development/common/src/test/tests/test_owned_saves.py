@@ -97,6 +97,31 @@ class OwnedSaveTests(unittest.TestCase):
         self.assertEqual(result['save']['cell'], self.b.scene['cell'])
         self.assertEqual(len(result['save']['essSha256']),64)
         self.assertEqual(sum(tool=='game' and args['action']=='save' for tool,args in self.b.calls),1)
+
+    def test_bridge_gap_restarts_the_stability_window_including_the_last_read(self):
+        from skyrim_autotest.bridge_environment import IncompleteSnapshot
+        target = Path(self.b.s.state['ownedSaveDirectory'])
+        self.b.s.state['environmentLease'] = {'ownedSaves': {'mode': 'devbench-files'}}
+        pair = {'Autotest_unit_01_stocked_a': {k: {'sha256':'a'*64, 'bytes':10} for k in ('ess', 'skse')}}
+        gap = IncompleteSnapshot('incomplete co-save')
+        reads = iter([{}, pair, gap, pair, pair, gap, pair, pair])
+        pauses = []
+        self.b.pause = pauses.append
+        def observe(state):
+            row = next(reads, pair)
+            if row is gap:
+                raise gap
+            return row
+        replies = [{'headSeq':1,'events':[event(1,'saveGame')]}, *[{'headSeq':1,'events':[]}]*10]
+        with patch.object(owned_saves, 'directory', return_value=target), \
+             patch.object(owned_saves, '_bridge_pairs', side_effect=observe), \
+             patch('skyrim_autotest.transport.request', side_effect=replies), \
+             patch.object(owned_saves.time, 'monotonic', side_effect=[0,0,2,2,4,6,6,8]):
+            outcome = owned_saves.perform(self.b, self.request())
+        self.assertTrue(outcome['save']['completed'])
+        self.assertEqual(pauses, [.2, .25, .2, .25, .2])
+        self.assertEqual(sum(tool=='game' and args['action']=='save' for tool,args in self.b.calls), 1)
+
     def test_queued_save_without_event_never_claims_completion_or_retries(self):
         self.b.pause=lambda value:(_ for _ in ()).throw(TimeoutError('stop'))
         with patch('skyrim_autotest.transport.request',return_value={'headSeq':0,'events':[]}):

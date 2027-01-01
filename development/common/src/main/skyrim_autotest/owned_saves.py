@@ -353,6 +353,15 @@ def _bridge_pairs(state):
                              for ext in ('ess','skse')} for row in rows}
 
 
+def _writing_pairs(state):
+    """Only a pending save may wait for an incomplete observation."""
+    from .bridge_environment import IncompleteSnapshot
+    try:
+        return _bridge_pairs(state)
+    except IncompleteSnapshot:
+        return None
+
+
 def _saved_pair(state, target, tag):
     record = state.get('ownedSaves', {}).get(tag)
     if not record or record.get('completed') is not True:
@@ -489,10 +498,9 @@ def perform(backend, req, restart_prepare=None):
         while True:
             watch_save()
             if delegated:
-                from .bridge_environment import IncompleteSnapshot
-                try:
-                    candidates = _bridge_pairs(state)
-                except IncompleteSnapshot:
+                candidates = _writing_pairs(state)
+                if candidates is None:
+                    last = stable = None
                     b.pause(.25)
                     continue
                 paths = [target / (stem + '.ess') for stem in candidates]
@@ -510,7 +518,16 @@ def perform(backend, req, restart_prepare=None):
                             source['game'] != state.get('game') or source['worldGeneration'] != state.get('ownedWorldGeneration')):
                         raise ValueError('World changed while saving')
                     watch_save()
-                    if (_bridge_pairs(state).get(matches[0].stem) if delegated else pair(target, matches[0].stem)) != current:
+                    if delegated:
+                        final = _writing_pairs(state)
+                        if final is None:
+                            last = stable = None
+                            b.pause(.25)
+                            continue
+                        confirmed = final.get(matches[0].stem)
+                    else:
+                        confirmed = pair(target, matches[0].stem)
+                    if confirmed != current:
                         raise ValueError('Owned save pair changed during final world confirmation')
                     record.update(stem=matches[0].stem, completed=True, files=current, saveEvent=copy.deepcopy(saved_event),
                                   eventCursor=events.cursor,
