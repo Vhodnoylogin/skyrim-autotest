@@ -33,6 +33,11 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual((port, token), (8930, 'private'))
         if route == 'environment':
             return self.row.copy()
+        if route.startswith('environment?sourceProfile=Base&devbench=1'):
+            self.assertIn('expectedProfile=Original', route)
+            return dict(self.row, sourceOrder=dict(profile='Base', primaryPlugins=[],
+                orderSha256={k:'1'*64 for k in ('plugins.txt','loadorder.txt','modlist.txt')},
+                devbench=dict(sha256='a'*64, mod='Host', real='D:/Mods/Host/SKSE/Plugins/devbench.dll')))
         if route.startswith('environment?saves='):
             return self.row.copy()
         if route == 'operations?id=b%3A' + '1'*32:
@@ -44,10 +49,13 @@ class EnvironmentTests(unittest.TestCase):
         if route == 'environment/prepare':
             self.assertEqual(body['sourceProfile'], self.state['preflight']['profile'])
             if 'testProfile' in body:
-                self.assertEqual(body['vfsPins'], [])
+                if 'protectConfigs' not in body:
+                    self.assertEqual(body['vfsPins'], [])
                 self.row.update(originalProfile=self.row['profile'], testProfile=body['testProfile'],
                                 profile=body['testProfile'], evidence=dict(profileReady=True, vfsReady=True))
                 self.row['evidence']['vfs'] = {'mismatches':0}
+                if 'protectConfigs' in body:
+                    self.guarded(body)
                 if 'screenshots' in body:
                     self.screen = dict(mode='native', preferencesVerified=True, originalsVerified=True,
                                        defaultBaseNameVerified=True, protectedFiles=3, protectionActive=True,
@@ -96,6 +104,9 @@ class EnvironmentTests(unittest.TestCase):
             if 'originalProfile' in self.row:
                 self.row.update(profile=self.row['originalProfile'], ready=True, recoveryRequired=False)
                 self.row['evidence'].update(profileRestored=True)
+                if 'configProtection' in self.row['evidence']:
+                    self.row['evidence']['configProtection']['protectionActive'] = False
+                    self.row['evidence'].pop('requirements')
                 if hasattr(self, 'plugins'):
                     self.row['evidence']['stagedPlugins'] = [dict(p, removed=True, vfsRestored=True)
                                                              for p in self.plugins]
@@ -107,6 +118,64 @@ class EnvironmentTests(unittest.TestCase):
 
     def prepare(self):
         env.prepare(self.session, self.bridge, self.manager, 'private')
+
+    def managed(self):
+        self.cfg.update(profiles='D:/Profiles', mods='D:/Mods', overwrite='D:/Overwrite', required_mods=['Host'])
+        self.bridge['capabilities'].update(environmentScope=env.SCOPE, environmentSourceOrder='profile-order/1',
+            environmentRequirements='profile-requirements/1', environmentConfigProtection='source-mod-configs/1',
+            environmentSourceDevBench='source-devbench/1', environmentOriginalSaves='original-saves/1',
+            environmentStagedPlugins='registered-overwrite/1', environmentDevBenchConfig='registered-json/1')
+        item = dict(resourceId='Ready', kind='stagedPlugin', sha256='d'*64, destination=env.DEV_CONFIG,
+                    beforeSha256='b'*64)
+        self.row.update(profile='Original', resources=dict(schema='mo2-environment-resources/1',
+                                                          state='loaded', entries=[item]))
+        self.state.update(id='20261231-190102-c11a0b', scenario=dict(requireSaveCustody=True))
+
+    def guarded(self, body):
+        self.assertIn(dict(path='SKSE/Plugins/devbench.dll', sha256='a'*64,
+                           real=r'd:\mods\host\skse\plugins\devbench.dll'), body['vfsPins'])
+        self.assertEqual(body['requiredMods'], ['Host'])
+        self.assertTrue(body['protectConfigs'])
+        order = dict(modOrderSha256='3'*64, pluginOrderSha256='4'*64)
+        requirements = {k:body[k] for k in ('requiredMods','pluginOrder') if k in body}
+        proof = self.row['evidence']
+        proof.update(observedOrder=order, requirements=dict(requirements, verified=True, **order),
+                     configProtection=dict(files=3, bytes=124, sha256='b'*64, verified=True, protectionActive=True))
+        if body.get('originalSaves'):
+            roots = {k:dict(files=0,bytes=0,directories=0,state='absent',sha256='5'*64) for k in
+                     ('original-profile','source-profile','documents-saves','documents-mo2-alias')}
+            proof['originalSaves'] = dict(roots=roots, verified=True, sha256='c'*64)
+
+    def test_managed_source_custody_and_requirements(self):
+        from skyrim_autotest import bridge_run
+        self.managed()
+        self.cfg.update(plugin_order_pins=dict(active=['A.esp']),
+                        vfs_pins=[dict(path='A.esp', real='D:/Mods/Host/A.esp', sha256='1'*64)])
+        def prepare():
+            bridge_run.prepare(self.session, self.bridge, self.manager, 'private', 'Original')
+        for cap in ('environmentRequirements','environmentConfigProtection','environmentSourceDevBench',
+                    'environmentSourceOrder','environmentOriginalSaves'):
+            with patch.dict(self.bridge['capabilities'], {cap:None}), self.assertRaises(env.Blocked):
+                prepare()
+        self.assertFalse(self.posts)
+        with patch.dict(self.cfg, bridge_source_order={}), self.assertRaisesRegex(env.Blocked, 'order changed'):
+            prepare()
+        prepare()
+        self.assertEqual(self.plugins, [dict(resourceId='Ready', sha256='d'*64, destination=env.DEV_CONFIG)])
+        self.assertNotIn('staged_plugins', self.cfg)
+        proof = self.row['evidence']
+        self.assertEqual(proof['requirements']['pluginOrder'], dict(active=['A.esp'], inactive=[]))
+        for section, key, wrong in (('requirements','requiredMods',[]), ('requirements','verified',1),
+                                    ('requirements','pluginOrder',{}), ('observedOrder','pluginOrderSha256','8'*64),
+                                    ('configProtection','files',True), ('configProtection','bytes',25),
+                                    ('configProtection','protectionActive',False), ('originalSaves','roots',{}),
+                                    ('originalSaves','sha256','f'*64)):
+            with self.subTest(section=section, key=key), patch.dict(proof[section], {key:wrong}), self.assertRaises(env.Blocked):
+                env.verify(self.state, 'private', self.request, 1)
+        self.assertEqual(self.state['saveCustody']['status'], 'baseline-recorded')
+        env.restore(self.session)
+        self.assertEqual(self.state['saveCustody']['status'], 'unchanged')
+        self.assertFalse(self.state['environmentLease']['returnedConfigProtection']['protectionActive'])
 
     def test_delegated(self):
         self.row.update(profile='Original')
@@ -223,8 +292,26 @@ class EnvironmentTests(unittest.TestCase):
         self.row.update(state='awaitingCheckpoint', ready=False, recoveryRequired=False)
         self.data.update(launchOperationId='run1', complete=True, candidates=[])
 
+    def test_native_uses_only_one_registered_config_or_an_explicit_pin(self):
+        from skyrim_autotest import bridge_run
+        self.managed()
+        registry = self.row['resources']
+        for entries in ([], registry['entries'] * 2):
+            with patch.dict(registry, entries=entries), self.assertRaisesRegex(env.Blocked, 'Register one'):
+                bridge_run.prepare(self.session, self.bridge, self.manager, 'private', 'Original')
+        self.assertFalse(self.posts)
+        del self.row['resources']
+        self.cfg['vfs_pins'] = [dict(path=env.DEV_CONFIG, real='D:/Overwrite/'+env.DEV_CONFIG, sha256='c'*64)]
+        with self.assertRaisesRegex(env.Blocked, 'protected mod'):
+            bridge_run.prepare(self.session, self.bridge, self.manager, 'private', 'Original')
+        self.cfg['vfs_pins'] = [dict(path=env.DEV_CONFIG, real='D:/Mods/Host/'+env.DEV_CONFIG, sha256='c'*64)]
+        bridge_run.prepare(self.session, self.bridge, self.manager, 'private', 'Original')
+        self.assertNotIn('stagedPlugins', self.state['environmentLease'])
+        env.restore(self.session)
+
     def test_runner_virtual_options(self):
         from skyrim_autotest import bridge_run
+        self.managed()
         self.row.update(profile='Original')
         run = '20261231-190102-c11a0b'
         self.state.update(id=run, testProfileName='Autotest-'+run,

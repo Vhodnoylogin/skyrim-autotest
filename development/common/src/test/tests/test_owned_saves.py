@@ -505,6 +505,38 @@ class OwnedSaveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'DevBench.dll'):
             owned_saves.directory(self.b)
 
+    def test_native_physical_alias_check_is_bound_before_the_game_reads(self):
+        from skyrim_autotest import bridge_readiness, save_mapping
+        from skyrim_autotest.session_guard import Blocked
+        target, _ = self.vr_nonce_mapping('se', files=True)
+        token = target.parent / 'test-token'
+        token.write_text('dummy')
+        state = self.b.s.state
+        state.update(id='unit')
+        state['configuration'].update(bridge_port=9050, bridge_token=str(token),
+                                      bridge_environment='mo2-environment/1')
+        probe = state['ownedSaveMappingProbe']
+        probe['kind'] = save_mapping.BRIDGE_NONCE_MODE
+        manager = dict(pid=10, birth=3)
+        ticket = dict(profile=state['testProfileName'], instanceId='i', serverBootId='b', leaseId='lease')
+        state['environmentLease'] = dict(ticket, ownedSaves={'mode':'devbench-files'}, state='prepared',
+            saveDirectory=str(target), mapping=probe, launchOperationId='launch', manager=manager,
+            guards=dict(originalSaves=True))
+        row = dict(ticket, schema='mo2-environment/1', marker=probe['marker'], physicalProbeAbsent=True)
+        alias = Path(state['configuration']['skse_logs']).parent / save_mapping.ALIAS
+        alias.mkdir(parents=True)
+        (alias / ('Autotest_Map_' + probe['marker'] + '.probe')).touch()
+        with patch.object(bridge_readiness.native, 'identity', return_value=manager), \
+                patch.object(bridge_readiness.transport, 'request', return_value=row) as request:
+            for field in ('physicalProbeAbsent','profile','instanceId','serverBootId','leaseId','marker'):
+                with self.subTest(field=field), patch.dict(row, {field:False}), self.assertRaises(Blocked):
+                    owned_saves.directory(self.b)
+            self.assertEqual(self.b.calls, [])
+            self.assertEqual(owned_saves.directory(self.b), target)
+            self.assertIn('checkProbe=1', request.call_args.args[1])
+            self.assertNotIn(probe['nonce'], request.call_args.args[1])
+            self.assertEqual([t for t,_ in self.b.calls], ['game', 'files'])
+
     def test_vr_files_rejects_shadow_replies_and_endpoint_change_without_provider_fallback(self):
         from skyrim_autotest.session_guard import Blocked
         target, fields = self.vr_nonce_mapping(files=True)

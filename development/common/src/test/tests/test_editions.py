@@ -49,9 +49,14 @@ class EditionTests(unittest.TestCase):
         (config.P.mo2 / 'plugins/rootbuilder').mkdir(parents=True)
         (config.P.mo2 / 'plugins/mo2aibridge').mkdir(exist_ok=True)
         (config.P.mo2 / 'plugins/mo2aibridge-native.dll').touch()
-        value = dict(self.value, bridge_environment='mo2-environment/1')
+        value = dict(self.value, bridge_environment='mo2-environment/1',
+                     bridge_token=str(config.P.mo2 / 'plugins/mo2aibridge/mo2aibridge-token.txt'))
         config.configure(value, discover_installed=True)
-        info = self.preflight()
+        with patch('skyrim_autotest.profile_inputs.launch_files', side_effect=AssertionError), \
+                patch('skyrim_autotest.profile_inputs.local_preflight', side_effect=AssertionError), \
+                patch('skyrim_autotest.profile_inputs.root_builder_files', side_effect=AssertionError):
+            info = self.preflight()
+        self.assertEqual((info['dlls'], info['configHashes'], info['profileHashes']), ({},{},{}))
         self.assertIsNone(info['rootBuilder'])
         self.assertIsNone(info['rootBuilderPassive'])
         self.assertIsNone(info['rootBuilderData'])

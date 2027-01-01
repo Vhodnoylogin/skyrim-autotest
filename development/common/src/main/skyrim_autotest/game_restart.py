@@ -108,7 +108,7 @@ def start(backend,before_launch=None):
             raise ValueError('MO2 instance/profile changed before game restart')
         reply = request(port, 'session', token=token, timeout=min(3, b.remaining()))
         launch_lineage.require_dispatch_capabilities(reply)
-        if vfs_count:
+        if vfs_count and not state['configuration'].get('bridge_environment'):
             bridge_vfs.require_capability(reply.get('capabilities'), count=vfs_count)
         bridge = {'session': reply, 'ping': ping}
         return bridge, launch_lineage.restart_origin(state, ordinal, before, bridge, native=native)

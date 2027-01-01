@@ -40,6 +40,31 @@ def launch_files(configuration, profile, selected):
     return source, loader
 
 
+def local_preflight(configuration, source, qualification, sha):
+    """File-based admission for installations without native environment support."""
+    mods = Path(configuration['mods'])
+    composition = configuration.get('copied_profile_mods')
+    documents = order_documents(source, require_all=qualification or composition is not None)
+    enabled, required, effective = selected_mods(configuration, documents['modlist.txt'])
+    original_profile = qualification_locations(configuration, effective) if qualification else None
+    if composition is not None:
+        from .copied_profile import preview
+        preview(documents, composition)
+    # Fingerprint installed binaries, rather than the stale business index.
+    dlls = installed_dlls(mods, required, fingerprint=sha)
+    configs = {}
+    for mod in sorted(enabled):
+        root = (mods / mod).resolve()
+        if not root.is_relative_to(mods.resolve()):
+            raise Blocked('Enabled mod path escapes the configured mods directory')
+        for file in root.rglob('*'):
+            if file.is_file() and file.suffix.lower() in ('.ini', '.toml', '.json') and file.name.lower() != 'meta.ini':
+                if not file.resolve().is_relative_to(root):
+                    raise Blocked('Configuration symlink escapes its mod directory')
+                configs[str(file)] = sha(file)
+    return documents, dlls, configs, original_profile
+
+
 def selected_mods(configuration, modlist):
     enabled = {line[1:] for line in modlist.decode('utf-8-sig').splitlines() if line.startswith('+')}
     required = set(configuration['required_mods'])

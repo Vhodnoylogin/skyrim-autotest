@@ -118,7 +118,10 @@ def _bind(value, name, folder):
     mods = Path(value['mods'])
     active = installation.active_mods(value, name)
     from .installed_plugins import discover
-    value['required_mods'] = discover(value, active, require_devbench=True, application=folder)
+    # Offline discovery selects the installed client and its optional test exports.
+    # Only the live Bridge can name the active DevBench provider (including Overwrite).
+    managed = bool(value.get('bridge_environment'))
+    value['required_mods'] = discover(value, active, require_devbench=not managed, application=folder)
     game = Path(value['game'])
     if not game.is_absolute():
         raise ValueError('MO2 must specify an absolute game path')
@@ -139,6 +142,8 @@ def _bind(value, name, folder):
     if edition == 'vr':
         from .vr_startup import prepare_process_custody
         value['vr_process_custody'] = prepare_process_custody(value['openvr_paths'])
+    if managed:
+        return value, name, None
     # modlist is in winner-first order. A deployed override takes precedence over mods.
     layers = [Path(value['overwrite']), *(mods / mod for mod in active),
               Path(value['game']) / 'Data']

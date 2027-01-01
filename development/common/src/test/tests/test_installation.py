@@ -72,7 +72,12 @@ class InstalledTests(unittest.TestCase):
         (self.mo/'plugins/mo2aibridge/__init__.py').unlink()
         (self.mo/'plugins/mo2aibridge-native.dll').touch()
         (self.mo/'plugins/rootbuilder').mkdir()
-        cfg, _, _ = connection.discover(self.mo, 'se', None, None, folder=self.f)
+        config = self.mo / 'overwrite/SKSE/Plugins/devbench/config.json'
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('must not be read by the native client')
+        cfg, _, prepared = connection.discover(self.mo, 'se', None, None, folder=self.f)
+        self.assertIsNone(prepared)
+        self.assertEqual(cfg['required_mods'], [self.folder])
         self.assertEqual(cfg['bridge_environment'], 'mo2-environment/1')
         self.assertNotIn('root_builder_passive', cfg)
 

@@ -15,7 +15,7 @@ from .qualification_steps import (
 from .readiness_state import OFFICIAL_MENU_CONTRACT
 from .semantic_companion import json_equal
 from .scenarios import validate
-from .save_mapping import VR_NONCE_MODE
+from .save_mapping import BRIDGE_NONCE_MODE, VR_NONCE_MODE
 from .world_events import WORLD_CHANGES, lifecycle, load_complete, world_changes
 
 
@@ -48,6 +48,44 @@ def _tool(row, name, **args):
 
 def _kind(kind):
     return lambda row: row['kind'] == kind
+
+
+def _bridge_mapping(state, scoped, source, start, end):
+    """Bind the physical alias check and the game's actual read to the same launch."""
+    from . import bridge_environment, mapped_images, save_mapping
+    lease = state['environmentLease']
+    mapping = lease['mapping']
+    marker = 'Autotest_Map_' + mapping['marker']
+    window = [(line,row) for line,row in scoped if start < line < end]
+    completed, row = _one(window, _kind('owned-save-virtual-mapping-verified'), 'Bridge mapping confirmation')
+    listed, listing = _one(window, lambda r: _tool(r, 'game', action='list', filter=marker), 'Bridge alias listing')
+    expected = save_mapping.probe_request(mapping['marker'])
+    read, file = _one(window, lambda r: _tool(r, 'files', action='read', path=expected['path']), 'in-game probe read')
+    proof = row['nativeReceipt']
+    game = source['game']
+    lineage = (_restart_for_game(state, game) or state)['launchLineage']
+    owner = {k:lease[k] for k in ('instanceId','serverBootId','profile','leaseId')}
+    check = dict(owner, schema=bridge_environment.SCHEMA, marker=mapping['marker'], physicalProbeAbsent=True)
+    _require(listed < read < completed and listing['kind'] == file['kind'] == 'tool'
+             and row.get('marker') == marker and json_equal(row.get('game'), game)
+             and row.get('launchOperationId') == lineage['operation']['operationId']
+             and json_equal(game, lineage['certificate']['finalNative']['game'])
+             and json_equal(proof['game'], game) and proof['mode'] == save_mapping.FILES
+             and json_equal(proof['port'], source['port']) and json_equal(proof['physicalCheck'], check)
+             and json_equal(listing['args'], dict(action='list', filter=marker, limit=2))
+             and json_equal(file['args'], dict(action='read', **expected))
+             and json_equal(proof['read'], file['result']) and json_equal(proof['listing'], listing['result'])
+             and json_equal(state['ownedSaveMappingProbe'], dict(mapping, kind=BRIDGE_NONCE_MODE))
+             and mapping.get('preparedBeforeLaunch') is True
+             and save_mapping.TOKEN.fullmatch(mapping['nonce']) and save_mapping.TOKEN.fullmatch(mapping['marker'])
+             and hashlib.sha256(mapping['nonce'].encode('ascii')).hexdigest() == mapping['sha256'],
+             'Game, Bridge and physical alias did not confirm the same local save mapping')
+    owned_saves.save_listing(state, proof['listing'], None, alias_only=True)
+    save_mapping.validate_read(proof['read'], mapping['marker'], mapping['nonce'])
+    pin = lease['ownedSaves']['devbenchSha256']
+    _require(state['preflight']['sourceDevBench']['sha256'] == pin, 'Wrong provider for owned save mapping')
+    mapped_images.require_image('devbench.dll', pin, proof['modules']['devbench.dll'])
+    return completed, row
 
 
 def _declared(step, action):
@@ -153,7 +191,10 @@ def _journal(path, slots, dependencies=(), *, restarting=False, retain=None):
         if restarting:
             keep = keep or row['kind'] in _RESTART_MARKERS or _tool(row, 'console', action='exec')
         if selected is not None and _tool(row, 'game', action='list'):
-            keep = keep or restarting or 'checkPlugins' in row['args']
+            keep = keep or restarting or 'checkPlugins' in row['args'] or str(row['args'].get('filter')).startswith('Autotest_Map_')
+        if selected is not None:
+            keep = keep or row['kind'] == 'owned-save-virtual-mapping-verified' or (
+                _tool(row, 'files', action='read') and str(row['args'].get('path')).startswith('__MO_Saves/Autotest_Map_'))
         if dependency_kinds:
             keep = keep or row['kind'] in ('inspect-dependency-admission-started', 'inspect-dependencies-admitted',
                                           'inspect-dependency-observed') or (
@@ -315,6 +356,8 @@ def _save(directory, state, rows, scoped, slot, tag):
              'Owned save intent, original completion and final run state differ')
     from .bridge_save_receipts import archive_path
     saves = archive_path(directory, state)
+    if state['configuration'].get('bridge_environment'):
+        _bridge_mapping(state, scoped, source, 0, begin)
     for suffix in ('ess', 'skse'):
         _entries(saves / f'{stem}.{suffix}')
     files = owned_saves.archived_pair(saves, stem)
@@ -349,9 +392,11 @@ def _load(directory, state, rows, scoped, slot, tag, record, save_proof):
     game = transition['afterGame']
     intent, ordinal, destination = transition['loadIntent'], transition['ordinal'], record['cell']
     save_directory = state['ownedSaveDirectory']
-    default_mapping = state.get('ownedSaveMappingProbe', {}).get('kind') == VR_NONCE_MODE
-    _require(not default_mapping or state['gameEdition'] == 'vr' or state.get('bridgeSaveArchive'),
+    kind = state.get('ownedSaveMappingProbe', {}).get('kind')
+    _require(kind != VR_NONCE_MODE or state['gameEdition'] == 'vr',
              'Default native load mapping is specific to the guarded VR provider')
+    _require((kind == BRIDGE_NONCE_MODE) == bool(state['configuration'].get('bridge_environment')),
+             'Native environment and save mapping differ')
     request = owned_saves.load_request(state, record['stem'], se_restart=restarting and state['gameEdition'] == 'se')
     if request.get('requirePlugins'):
         listed, row = _one(scoped, lambda r: _tool(r, 'game', action='list') and 'checkPlugins' in r['args'],
@@ -387,6 +432,8 @@ def _load(directory, state, rows, scoped, slot, tag, record, save_proof):
              and json_equal(lifecycle['worldGeneration'], transition['worldGeneration']),
              'Original load step does not confirm the declared process and new ready world')
     guard, previous = _checkpoint(rows, scoped, begin, source, state)
+    if state['configuration'].get('bridge_environment'):
+        _bridge_mapping(state, scoped, source, 0, guard)
     _require(ordinal == (previous or 0) + 1, 'Load ordinal does not follow its source world')
     after = source
     restart_proof = {}
@@ -439,8 +486,8 @@ def verify(directory, section, index, readback_index=None):
                  'Archive lacks a final run state bound to the exact original scenario and game process')
         output.update(runId=run_id, edition=edition, scenarioSha256=scenario_hash)
         if state['configuration'].get('bridge_environment'):
-            _require(state.get('bridgeSaveArchive') and json_equal(state['bridgeSaveArchive'],
-                     result.get('bridgeSaveArchive')), 'Bridge save receipt differs from the final report')
+            from .bridge_save_receipts import verify_checkpoints
+            verify_checkpoints(state, result)
         validate(scenario, state.get('configuration'))
         tag, slots = _slots(directory, scenario, section, index, run_id, readback_index)
         _require('owned_saves.py' in state['executorHashes'], 'Run has no owned-save executor source pin')

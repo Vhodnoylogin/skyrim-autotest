@@ -8,7 +8,7 @@ from . import launch_lineage, launch_receipts, owned_saves, restart_budget
 from .world_events import WORLD_CHANGES
 from .editions import TARGETS
 from .qualification_run import _entries, _require
-from .save_archive import _kind, _lifecycle, _one, _restart_for_game, _tool
+from .save_archive import _bridge_mapping, _kind, _lifecycle, _one, _restart_for_game, _tool
 from .semantic_companion import json_equal
 
 
@@ -155,7 +155,11 @@ def _startup(scoped, state, history, baseline, admitted, target):
 def _se_mapping(directory, state, scoped, history, baseline, record, start, end, events):
     menu, native = _one(scoped, _kind('se-native-startup-admitted'), 'replacement SE Main Menu admission')
     listener, fresh = _one(scoped, _kind('startup-ui-listener-baseline'), 'replacement SE listener cursor')
-    mapping, mapped = _one(scoped, _kind('owned-se-restart-save-mapping-verified'), 'replacement SE owned mapping')
+    native_lease = state['configuration'].get('bridge_environment')
+    if native_lease:
+        mapping, mapped = _bridge_mapping(state, scoped, baseline, listener, end)
+    else:
+        mapping, mapped = _one(scoped, _kind('owned-se-restart-save-mapping-verified'), 'replacement SE owned mapping')
     marker = baseline['mappingMarker']
     listed, row = _one([(line, row) for line, row in scoped if listener < line < mapping],
                       lambda row: _tool(row, 'game', action='list', filter=marker), 'SE native mapping listing')
@@ -178,6 +182,8 @@ def _se_mapping(directory, state, scoped, history, baseline, record, start, end,
     _require(any(owned_saves.lifecycle(event) == 'dataLoaded' for event in starting)
              and menus and menus[-1] is True and end_menus[-1] is True,
              'Original replacement SE stream lacks dataLoaded or an open Main Menu')
+    if native_lease:
+        return
     reply = row['result']
     owned_saves.save_listing(state, reply, marker, detail=True)
     _require(row['kind'] == 'tool' and json_equal(row['args'], {'action': 'list', 'filter': marker, 'limit': 2, 'detail': True})
@@ -220,6 +226,8 @@ def verify_restart(directory, state, rows, scoped, slot, guard, intent, transiti
         _se_mapping(directory, state, scoped, history, baseline, record, start, target, events)
     else:
         line, ready = _one(scoped, _kind('owned-game-restart-task-ready'), 'replacement VR task admission')
+        if state['configuration'].get('bridge_environment'):
+            _bridge_mapping(state, scoped, baseline, line, target)
         _require(start < line < target and baseline['listenerCursor'] == 0 and 'mappingMarker' not in baseline
                  and json_equal(ready.get('beforeGame'), before) and json_equal(ready.get('afterGame'), game)
                  and json_equal(ready.get('health'), history['devbenchStartup']['healthSamples'][-1]),

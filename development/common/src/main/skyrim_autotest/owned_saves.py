@@ -145,13 +145,13 @@ def require_clean_save(row):
 
 def load_request(state, stem, *, fixture=False, se_restart=False):
     """A strict native load must use the engine folder. Never retry with a dir override."""
-    from .save_mapping import VR_NONCE_MODE as MODE
+    from .save_mapping import NATIVE_ALIASES
     request = {'action': 'load', 'name': stem}
     if supports(state, 'savePlugins'):
         request['requirePlugins'] = True
     elif state.get('devbenchFeatures', {}).get('savePlugins', False) is None:
         raise ValueError('Incomplete DevBench plugin checks; refusing an unchecked load')
-    elif not (fixture or se_restart or state.get('ownedSaveMappingProbe', {}).get('kind') == MODE):
+    elif not (fixture or se_restart or state.get('ownedSaveMappingProbe', {}).get('kind') in NATIVE_ALIASES):
         request['dir'] = state['ownedSaveDirectory']
     return request
 
@@ -183,7 +183,9 @@ def verify_mo2_save_mapping(backend, target, observed):
         probe = state['environmentLease']['mapping']
         expected = Path(state['configuration']['skse_logs']).parent / save_mapping.ALIAS
         receipt = save_mapping.read_probe(backend, probe['marker'], probe['nonce'], expected)
-        backend.s.log('owned-save-virtual-mapping-verified', nativeReceipt=receipt, basis='Bridge and DevBench')
+        backend.s.log('owned-save-virtual-mapping-verified', nativeReceipt=receipt, basis='Bridge and DevBench',
+                      marker='Autotest_Map_' + probe['marker'], game=state['game'],
+                      launchOperationId=state['environmentLease']['launchOperationId'])
         return
     settings=configparser.ConfigParser(interpolation=None)
     settings.read(target.parent/'settings.ini',encoding='utf-8-sig')
@@ -239,12 +241,18 @@ def _owned_directory(state):
     if state.get('configuration', {}).get('allow_owned_save_load') is not True:
         raise ValueError('Owned save/load is not enabled for this executor')
     profile = Path(state['testProfile'])
+    lease = state.get('environmentLease', {})
+    if state['configuration'].get('bridge_environment'):
+        target = Path(state['configuration']['profiles']) / ('Autotest-' + state['id']) / 'saves'
+        if (not lease.get('ownedSaves') or lease['state'] != 'prepared' or profile != target.parent
+                or lease['profile'] != state['testProfileName'] or profile.name != lease['profile']
+                or Path(lease['saveDirectory']) != target or Path(state['ownedSaveDirectory']) != target):
+            raise ValueError('Owned save directory differs from Bridge lease')
+        return target
     expected = Path(state['configuration']['profiles']).resolve() / state['testProfileName']
     if (not state['testProfileName'].startswith('Autotest-') or profile.resolve() != expected or
             profile.name == state['preflight']['profile']):
         raise ValueError('Save scope is not the owned disposable profile')
-    if state.get('environmentLease', {}).get('ownedSaves'):
-        return profile / 'saves'
     regular_tree(profile)
     target = profile / 'saves'
     if Path(state['ownedSaveDirectory']).resolve() != target.resolve() or not target.is_dir():
@@ -253,14 +261,14 @@ def _owned_directory(state):
 
 
 def directory(backend):
-    from .save_mapping import VR_NONCE_MODE
+    from .save_mapping import NATIVE_ALIASES
 
     target = _owned_directory(backend.s.state)
     observed = backend.pap('Utility', 'GetINIString', ['sLocalSavePath:General'])
     if isinstance(observed,str) and observed.casefold().replace('/','\\')=='__mo_saves\\':
         verify_mo2_save_mapping(backend,target,observed)
-    elif backend.s.state.get('ownedSaveMappingProbe', {}).get('kind') == VR_NONCE_MODE:
-        raise ValueError('VR nonce verification requires the native MO2 local-save alias')
+    elif backend.s.state.get('ownedSaveMappingProbe', {}).get('kind') in NATIVE_ALIASES:
+        raise ValueError('Nonce verification requires the native MO2 local-save alias')
     elif not isinstance(observed, str) or Path(observed).resolve() != target.resolve():
         raise ValueError('Native save path does not match owned disposable directory')
     return target
@@ -565,6 +573,7 @@ def perform(backend, req, restart_prepare=None):
             from .startup_ui import listener_baseline
             _, listener_cursor = listener_baseline(BoundSession(b), state['seStartupAdmission']['cursor'], deadline=b.end)
             if state.get('environmentLease', {}).get('ownedSaves'):
+                marker = 'Autotest_Map_' + state['environmentLease']['mapping']['marker']
                 verify_mo2_save_mapping(b, _owned_directory(state), '__MO_Saves')
             else:
                 _verify_restart_save_mapping(b, _owned_directory(state), marker)

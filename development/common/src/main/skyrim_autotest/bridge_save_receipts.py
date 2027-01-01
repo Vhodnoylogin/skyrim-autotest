@@ -168,3 +168,32 @@ def archive_path(directory, state):
     if PureWindowsPath(state.get('profileArchive', '')).name != 'test-profile':
         raise ValueError('Owned test profile was not archived')
     return directory / 'test-profile' / 'saves'
+
+
+def verify_checkpoints(state, result):
+    """Require a matching checkpoint for every distinct managed game launch."""
+    lease = state['environmentLease']
+    report = result['bridgeEnvironment']
+    proof = _archive_receipt(state)
+    launches = [state['launchLineage'], *(r['launchLineage'] for r in state.get('gameRestartHistory', []))]
+    history = lease.get('checkpoints')
+    if (not json_equal(proof, state.get('bridgeSaveArchive')) or not json_equal(proof, result.get('bridgeSaveArchive'))
+            or not isinstance(history, list) or len(history) != len(launches)
+            or not all(json_equal(lease[k], report.get(k)) for k in
+                       ('leaseId','state','clientReceiptAccepted','checkpointLaunchOperationId'))):
+        raise ValueError('Bridge save history differs from the confirmed launch count or final receipt')
+    events = {row['stem']:row for row in state['ownedSaves'].values()}
+    seen = set()
+    expected = []
+    for launch, checkpoint in zip(launches, history, strict=True):
+        game = launch['certificate']['finalNative']['game']
+        operation = launch['operation']['operationId']
+        expected.extend(pair for pair in proof['pairs'] if json_equal(events[pair['saveStem']]['sourceGame'], game))
+        pairs = checkpoint.get('pairs')
+        if (operation in seen or checkpoint.get('launchOperationId') != operation
+                or not valid_pairs(pairs, state['id'])
+                or not json_equal(sorted(pairs, key=lambda p:p['saveStem']), sorted(expected, key=lambda p:p['saveStem']))):
+            raise ValueError('Bridge checkpoint differs from saves completed by the admitted processes')
+        seen.add(operation)
+    if history[-1]['launchOperationId'] != lease['launchOperationId'] or not json_equal(history[-1]['pairs'], lease['pairs']):
+        raise ValueError('Client copy does not match the last checkpoint')

@@ -65,3 +65,18 @@ class SaveArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             receipts.collect(self.session)
         self.assertEqual(sentinel.read_bytes(), b'keep')
+
+    def test_distinct_checkpoints_follow_the_process_that_created_the_pair(self):
+        from copy import deepcopy
+        def launch(op, pid):
+            return dict(operation=dict(operationId=op), certificate=dict(finalNative=dict(game=dict(pid=pid))))
+        self.record['sourceGame'] = dict(pid=100)
+        self.state.update(launchLineage=launch('initial',100), gameRestartHistory=[dict(launchLineage=launch('launch',200))])
+        receipts.collect(self.session)
+        self.lease.update(state='restored',clientReceiptAccepted=True, checkpoints=[
+            dict(launchOperationId=op, pairs=deepcopy(self.lease['pairs'])) for op in ('initial', 'launch')])
+        result = dict(bridgeSaveArchive=self.state['bridgeSaveArchive'],bridgeEnvironment=deepcopy(self.lease))
+        receipts.verify_checkpoints(self.state, result)
+        for change in (dict(launchOperationId='launch'),dict(pairs=[])):
+            with patch.dict(self.lease['checkpoints'][0], change), self.assertRaises(ValueError):
+                receipts.verify_checkpoints(self.state,result)

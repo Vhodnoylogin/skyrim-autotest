@@ -521,7 +521,10 @@ def load_pinned_fixture(session, fixture, transition, *, startup_listener=False,
     if session.state.get('fixture') != fixture or not session.state.get('testProfile'):
         raise ValueError('Pinned fixture lacks an owned profile copy')
     profile = Path(session.state['testProfile'])
-    if probe_fixture:
+    if session.state.get('bridgeOwnsProfile'):
+        from .bridge_readiness import require_fixture
+        require_fixture(session.state, fixture)
+    elif probe_fixture:
         from .owned_saves import pair
         from .profile_cache import regular_tree
 

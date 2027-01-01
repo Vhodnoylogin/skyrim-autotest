@@ -267,7 +267,8 @@ def _assess(context):
     source_loader = (Path(cfg['mods']) / root_policy['loaderMod'] / 'Root' / selected['loader']
                      if root_policy else Path(cfg['game']) / selected['loader'])
     check('python', lambda: require(sys.version_info >= (3, 11), 'Python 3.11+ is required'), 'Install Python 3.11+ from python.org; rerun doctor.')
-    for key in ('game', 'mo2', 'mods', 'profiles', 'overwrite', 'skse_logs'):
+    managed = bool(cfg.get('bridge_environment'))
+    for key in (('game', 'mo2', 'skse_logs') if managed else ('game', 'mo2', 'mods', 'profiles', 'overwrite', 'skse_logs')):
         check('directory.' + key, lambda key=key: require(Path(cfg[key]).is_dir(), 'Declared directory does not exist: ' + cfg[key]),
               'Create or explicitly correct this external installation path; setup never guesses an instance.')
     token_path = Path(cfg['bridge_token'])
@@ -286,6 +287,8 @@ def _assess(context):
         check('file.bridge_token', lambda: require(token_path.is_file() and token_path.stat().st_size > 0, 'Declared token file is absent or empty'),
               'Let the separately installed MO2 Bridge provision its private token; borrowed/reuse mode requires the existing token. Do not put the token in the spec.')
     for name, path in [('game', Path(cfg['game']) / selected['executable']), ('skse', source_loader), ('mo2', Path(cfg['mo2_exe']))]:
+        if managed and name == 'skse':
+            continue
         check('executable.' + name, lambda path=path: _pe(path), 'Acquire the correct edition-specific x64 executable through its official source.')
     if root_policy:
         def root_source():
@@ -338,16 +341,23 @@ def _assess(context):
                     if not actual.is_absolute():
                         raise SetupError('MO2 setting ' + ini_key + ' must resolve to an explicit absolute path')
                     require(actual.resolve() == Path(cfg[key]), 'MO2 instance path mismatch: ' + ini_key)
-    check('mo2.instance', mo2_contract, 'Configure this declared MO2 instance and register one SKSE entry with the correct loader, exact game working directory and no arguments.')
-    for name in cfg['required_mods']:
-        check('required-mod.' + name, lambda name=name: require((Path(cfg['mods']) / name).is_dir(), 'Required mod directory is absent: ' + name),
-              'Acquire/install this edition-compatible mod separately under exclusive operator ownership; setup never activates it.')
+    if managed:
+        checks.append(dict(id='mo2.environment', status='deferred-to-owned-mo2-start', required=False,
+                           detail='Bridge will verify the active profile, SKSE registration, deployment and VFS.',
+                           action='Confirm the environment receipt before launch.'))
+    else:
+        check('mo2.instance', mo2_contract, 'Configure this declared MO2 instance and register one SKSE entry with the correct loader, exact game working directory and no arguments.')
+        for name in cfg['required_mods']:
+            check('required-mod.' + name, lambda name=name: require((Path(cfg['mods']) / name).is_dir(), 'Required mod directory is absent: ' + name),
+                  'Acquire/install this edition-compatible mod separately under exclusive operator ownership; setup never activates it.')
     deps = {item['id']: item for item in context['dependencies']}
     mandatory = CORE_DEPENDENCIES | (VR_DEPENDENCIES if selected['edition'] == 'vr' else set())
     for name in sorted(mandatory - deps.keys()):
         check('dependency.' + name, lambda name=name: require(False, 'No pinned acquisition declaration for ' + name),
               'Add the acquired artifact absolute path, actual SHA256 and official HTTPS source to dependencies; see dependencies.json.')
     expected = {'game': Path(cfg['game']) / selected['executable'], 'skse': source_loader, 'mo2': Path(cfg['mo2_exe'])}
+    if managed:
+        del expected['skse']  # The operator may pin a source artifact before deployment.
     for item in context['dependencies']:
         def artifact(item=item):
             path = _read_pin(item)

@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from . import bridge_save_receipts as saves, native, transport
+from . import bridge_readiness as readiness_checks, bridge_save_receipts as saves, native, transport
 from .session_guard import Blocked
 
 SCHEMA = 'mo2-environment/1'
@@ -192,6 +192,7 @@ def _matches(row, lease, state):
             return False
     keys = ('profileRestored',) if state == 'restored' else ('profileReady', 'vfsReady')
     return (isinstance(evidence, dict) and all(evidence.get(k) is True for k in keys)
+            and readiness_checks.matches(evidence, lease, state)
             and _resources_match(evidence, lease, state)
             and ('ownedSaves' not in lease or saves.receipt(evidence, lease, state) is not None)
             and ('copiedProfileMods' not in lease or _selection_matches(evidence, lease))
@@ -247,6 +248,9 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
         raise Blocked(action + ' not confirmed: ' + lease['lastFailure']['error'])
     _require(op.get('state') == 'succeeded' and op.get('httpStatus') == 200
              and _matches(result, lease, target) and result.get('applied') is True, action + ' not confirmed')
+    if action == 'prepare':
+        readiness_checks.remember(session.state, lease, result.get('evidence'), True)
+        session.save()
     if action == 'prepare' and 'screenshots' in lease:
         lease['screenshots']['protectedFiles'] = result['evidence']['profile']['screenshots']['protectedFiles']
     if action == 'prepare' and 'stagedPlugins' in lease:
@@ -257,6 +261,8 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
         lease['mapping'] = deepcopy(result['evidence']['profile']['ownedSaves']['mapping'])
     row = _read(cfg, lease, token, transport.request)
     _require(_matches(row, lease, target), action + ' readback mismatch')
+    if target == 'restored':
+        readiness_checks.remember(session.state, lease, row.get('evidence'), False)
     if 'ownedSaves' in lease and target == 'restored':
         saves.confirm(session)
         lease['clientReceiptAccepted'] = bool(lease['pairs'])
@@ -266,7 +272,7 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
 
 def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=(), order_sha256=None,
             save_fixture=None, copied_profile_mods=None, vr_calibration=None, staged_plugins=None, owned_saves=None,
-            screenshots=None, activation_hand_startup_fixture=False):
+            screenshots=None, activation_hand_startup_fixture=False, readiness=None):
     state = session.state
     cfg = state['configuration']
     _require(bridge.get('capabilities', {}).get('environment') == SCHEMA
@@ -343,6 +349,13 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
                  'duplicate registered plugin destination')
         options['stagedPlugins'] = lease['stagedPlugins'] = plugins
     source = None
+    if readiness is not None:
+        guards, row = readiness
+        _require(original_profile is not None and _hashes(order_sha256)
+                 and set(guards) <= {'requiredMods','pluginOrder','protectConfigs','originalSaves'}
+                 and guards.get('protectConfigs') is True, 'invalid readiness scope')
+        lease.update(guards=deepcopy(guards), orderSha256=order_sha256)
+        options.update(guards)
     if copied_profile_mods is not None:
         from .copied_profile import validate
         _require(original_profile is not None and runtime == 'se'
@@ -351,7 +364,8 @@ def prepare(session, bridge, manager, token, *, original_profile=None, vfs_pins=
                  'profile reduction unavailable')
         source = lease['sourceProfile']
         options['copiedProfileMods'] = validate(copied_profile_mods)
-    row = _read(cfg, lease, token, transport.request, source=source)
+    if readiness is None:
+        row = _read(cfg, lease, token, transport.request, source=source)
     _require(row['profile'] == lease.get('originalProfile', lease['profile']), 'initial profile changed')
     _require((row.get('state') == 'idle' and row.get('leaseId') is None)
              or (row.get('state') == 'restored' and row.get('ready') is True),
@@ -392,6 +406,7 @@ def verify(state, token, request, timeout):
              'no prepared lease')
     row = _after_exit(state['configuration'], lease, token, request, timeout)
     _require(_matches(row, lease, 'prepared'), 'deployment changed before launch')
+    return row
 
 
 def restore(session):
@@ -409,6 +424,7 @@ def restore(session):
         checkpoint_after_exit(session, token)
     row = _after_exit(cfg, lease, token, transport.request, 30.)
     if _matches(row, lease, 'restored'):
+        readiness_checks.remember(session.state, lease, row.get('evidence'), False)
         if 'ownedSaves' in lease:
             saves.confirm(session)
             lease['clientReceiptAccepted'] = bool(lease['pairs'])

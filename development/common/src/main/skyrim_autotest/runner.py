@@ -208,7 +208,12 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
         from . import vr_startup
 
         vr_startup.require_configuration(configuration)
-    source, loader_contract = profile_inputs.launch_files(configuration, profile, selected)
+    delegated = bool(configuration.get('bridge_environment'))
+    if delegated:
+        from .launch_target import profile_name
+        source, loader_contract = P.profiles / profile_name(profile), None
+    else:
+        source, loader_contract = profile_inputs.launch_files(configuration, profile, selected)
     check_staging_limits(configuration)
     if not configuration.get('bridge_environment'):
         verify_staged_sources(P.staged_plugins)
@@ -237,7 +242,7 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
                 or bridge_session.get('mo2Pid') != idle_mo2[0]['pid']
                 or Path(bridge_session.get('profilesPath', '')).resolve() != P.profiles.resolve()
                 or not bridge_session.get('serverBootId') or not bridge_session.get('instanceId')
-                or not bridge_profile or not (P.profiles / bridge_profile).is_dir()):
+                or not bridge_profile or not delegated and not (P.profiles / bridge_profile).is_dir()):
             raise Blocked('Idle MO2 Bridge instance identity mismatch')
         if not reuse and bridge_session.get('capabilities', {}).get('guardedMO2Close') is not True:
             raise Blocked('Idle MO2 restart requires a Bridge with download-aware close')
@@ -247,7 +252,8 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
             raise Blocked('Reusable profiles require native Bridge profile selection')
     vrpaths = runtime = config = vive_profile = None
     vr_custody = vr_startup_info = hw_route = None
-    root_contract, passive_contract, original, rbdata = profile_inputs.root_builder_files(configuration, source, selected['edition'])
+    root_contract, passive_contract, original, rbdata = ((None,) * 4 if delegated else
+        profile_inputs.root_builder_files(configuration, source, selected['edition']))
     if vr:
         vrpaths = P.openvr_paths
         try:
@@ -267,25 +273,8 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
             vive_profile = runtime / 'drivers/htc/resources/input/vive_controller_profile.json'
             if not vive_profile.is_file():
                 raise Blocked('The adapter requires the installed SteamVR Vive input profile', admission_code='steamvr')
-    composition = P.value.get('copied_profile_mods')
-    documents = profile_inputs.order_documents(source, require_all=qualification or composition is not None)
-    enabled, required, effective = profile_inputs.selected_mods(configuration, documents['modlist.txt'])
-    original_profile = profile_inputs.qualification_locations(configuration, effective) if qualification else None
-    if composition is not None and not configuration.get('bridge_environment'):
-        from .copied_profile import preview
-        preview(documents, composition)
-    # Fingerprint installed binaries, rather than the stale business index.
-    dlls = profile_inputs.installed_dlls(P.mods, required, fingerprint=sha)
-    configs = {}
-    for mod in sorted(enabled):
-        root = (P.mods / mod).resolve()
-        if not root.is_relative_to(P.mods.resolve()):
-            raise Blocked('Enabled mod path escapes the configured mods directory')
-        for file in root.rglob('*'):
-            if file.is_file() and file.suffix.lower() in ('.ini', '.toml', '.json') and file.name.lower() != 'meta.ini':
-                if not file.resolve().is_relative_to(root):
-                    raise Blocked('Configuration symlink escapes its mod directory')
-                configs[str(file)] = sha(file)
+    documents, dlls, configs, original_profile = ({}, {}, {}, None) if delegated else (
+        profile_inputs.local_preflight(configuration, source, qualification, sha))
     from . import steam_restore
     steam_client = steam_restore.preflight(P.snapshot())
     return {'profile': profile, 'gameEdition': selected['edition'], 'loaderContract': loader_contract, 'bridgeSession': bridge_session, 'originalBridgeProfile': bridge_profile,
@@ -823,7 +812,7 @@ class Session:
             self.phase('snapshot', 180)
             if not delegated:
                 profile_inputs.pinned_order_documents(source_profile, order_pins)
-        if self.state.get('scenario', {}).get('requireSaveCustody') is True:
+        if not delegated and self.state.get('scenario', {}).get('requireSaveCustody') is True:
             from .save_protection import begin as capture_original_saves
             capture_original_saves(self)
             self.phase('snapshot', 180)
@@ -1109,12 +1098,12 @@ class Session:
                 raise Blocked('This Skyrim VR startup attempt is already reserved; recover its state')
         elif 'seSkseDispatch' in self.state or 'game' in self.state['launchIntents']:
             raise Blocked('This Skyrim SE startup attempt is already reserved; recover its state')
-        if not vr or self.state['preflight'].get('loaderContract') is not None:
+        delegated = self.state.get('bridgeOwnsProfile', False)
+        if not delegated and (not vr or self.state['preflight'].get('loaderContract') is not None):
             from .editions import validate_mo2_loader
             contract = validate_mo2_loader(P.mo2_ini.read_text(encoding='utf-8-sig'), P.snapshot())
             if (not vr and self.state.get('borrowedMO2')) or contract != self.state['preflight'].get('loaderContract'):
                 raise Blocked('Registered SKSE loader changed or cannot be verified for this MO2 instance')
-        delegated = self.state.get('bridgeOwnsProfile', False)
         self.phase('start-mo2', 90)
         if self.state.get('borrowedMO2'):
             if not delegated:
@@ -1181,7 +1170,7 @@ class Session:
             from . import root_builder_passive
             root_builder_passive.verify_boot(self, bridge_identity)
         requires_vfs = launch_vfs.required(self.state['configuration'])
-        if requires_vfs:
+        if requires_vfs and not delegated:
             try:
                 bridge_vfs.require_capability(bridge_identity.get('capabilities'), count=len(launch_vfs.plan(self.state)))
             except ValueError as error:
@@ -1645,7 +1634,7 @@ class Session:
                 self.state['restoreErrors'].append({'path': 'root-builder-passive-view', 'error': str(error)})
                 self.save()
                 raise
-        if self.state.get('scenario', {}).get('requireSaveCustody') is True:
+        if not self.state.get('bridgeOwnsProfile') and self.state.get('scenario', {}).get('requireSaveCustody') is True:
             from .save_protection import finish as verify_original_saves
             verify_original_saves(self)
         steam_restore.reopen(self)
@@ -2156,7 +2145,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     restart_budget = restart_plan(scenario)
     admission.stage = 'fixture_pins'
     fixture = scenario.get('fixture')
-    if fixture:
+    if fixture and not requested_configuration.get('bridge_environment'):
         folder = P.fixture_dir or P.profiles / profile / 'saves'
         for ext in ('ess', 'skse'):
             file = folder / (fixture['saveStem'] + '.' + ext)
@@ -2233,7 +2222,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         if launch_notice is not None and admission.data['launchNotice'].get('target'):
             from . import launch_target
             require().check_target(launch_notice, launch_target.managed(P.value, profile, driver_backend), info)
-        if qualifying:
+        delegated_qualification = qualifying and bool(P.value.get('bridge_environment'))
+        if qualifying and not delegated_qualification:
             from .qualification_inputs import profile_input_sha256, profile_inputs_from_preflight
             from .qualification_modules import preflight_pins
 
@@ -2262,8 +2252,12 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         executor_sources.preserve(source, source_snapshot)
         state['executorHashes'] = source_catalogue
         if expected:
-            state['dispatchInputs'] = run_inputs.recorded(observed, expected)
-        if expected_profile:
+            fields = [k for k in expected if k != run_inputs.PROFILE_FIELD or not delegated_qualification]
+            state['dispatchInputs'] = run_inputs.recorded(observed, fields)
+        if delegated_qualification:
+            state['qualificationPending'] = dict(expected={run_inputs.PROFILE_FIELD: expected[run_inputs.PROFILE_FIELD]}
+                                                 if expected_profile else {})
+        elif expected_profile:
             state['qualificationProfileInputs'] = approved_profile
         if qualifying and selected['edition'] == 'vr':
             if 'bundledDriverSha256' in driver_inputs:

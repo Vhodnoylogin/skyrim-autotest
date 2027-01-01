@@ -2,16 +2,17 @@
 import time
 from pathlib import PureWindowsPath
 
-from . import bridge_environment as env, capture_artifact, launch_vfs, save_mapping, transport
+from . import bridge_environment as env, bridge_readiness, capture_artifact, save_mapping, transport
 from .session_guard import Blocked
 
 
-def _resources(cfg, bridge, profile, token):
+def _resources(cfg, bridge, profile, token, row=None):
     calibration = cfg.get('vr_virtual_calibration')
     staged = cfg.get('staged_plugins', [])
     if not calibration and not staged:
         return None, None
-    row = transport.request(cfg['bridge_port'], 'environment?resources=1', token=token, timeout=15)
+    if row is None:
+        row = transport.request(cfg['bridge_port'], 'environment?resources=1', token=token, timeout=15)
     inventory = row.get('resources', {})
     if (row.get('profile') != profile or row.get('instanceId') != bridge['instanceId']
             or row.get('serverBootId') != bridge['serverBootId']
@@ -39,6 +40,7 @@ def prepare(session, bridge, manager, token, original):
     cfg, scenario = state['configuration'], state['scenario']
     if not isinstance(original, str) or not original:
         raise Blocked('Missing original Bridge profile')
+    guards, row, pins = bridge_readiness.source(state, bridge, manager, original, token)
     fixture = scenario.get('fixture')
     owned = None
     if fixture:
@@ -50,23 +52,21 @@ def prepare(session, bridge, manager, token, original):
                  dict(mode='devbench-files', devbenchSha256=save_mapping._se_pin(state)['devbench.dll']))
         if not owned or owned.get('mode') != 'devbench-files':
             raise Blocked('Native Bridge owned saves require devbench-files')
-    calibration, staged = _resources(cfg, bridge, original, token)
-    hashes = state['preflight'].get('profileHashes')
-    if hashes and not env._hashes(hashes):
-        raise Blocked('Bridge requires the complete three-file profile order')
-    pins = launch_vfs.configured_plan(cfg)
-    for item in cfg.get('staged_plugins', []):
-        if item['destination'] == env.DEV_CONFIG and not any(
-                pin['path'].casefold() == env.DEV_CONFIG.casefold() for pin in pins):
-            pins.append(dict(path=env.DEV_CONFIG, sha256=item['sha256'],
-                             real=str(PureWindowsPath(cfg['overwrite']) / env.DEV_CONFIG)))
+        if owned['devbenchSha256'] != state['preflight']['sourceDevBench']['sha256']:
+            raise Blocked('Owned-save provider differs from Bridge source DevBench')
+    resources = cfg
+    if 'registeredDevBenchConfig' in state['preflight']:
+        resources = dict(cfg, staged_plugins=[*cfg.get('staged_plugins', ()), state['preflight']['registeredDevBenchConfig']])
+    calibration, staged = _resources(resources, bridge, original, token, row)
     env.prepare(session, bridge, manager, token, original_profile=original,
-                vfs_pins=pins, order_sha256=hashes or None,
+                vfs_pins=pins, order_sha256=state['preflight']['profileHashes'], readiness=(guards, row),
                 copied_profile_mods=cfg.get('copied_profile_mods'), vr_calibration=calibration,
                 staged_plugins=staged, owned_saves=owned, save_fixture=fixture,
                 screenshots={'mode':'native'} if capture_artifact.requested(scenario) else None,
                 activation_hand_startup_fixture=scenario.get('activationHandStartupFixture', False))
     lease = state['environmentLease']
+    state['profileOrderInputs']['verifiedCopyBeforePreparation'] = str(
+        PureWindowsPath(cfg['profiles']) / lease['profile'])
     if 'screenshots' in lease:
         state['nativeScreenshotIndex'] = lease['screenshots']['initialIndex']
     if 'handReceipt' in lease:
@@ -76,7 +76,7 @@ def prepare(session, bridge, manager, token, original):
     if 'saveDirectory' in lease:
         state['ownedSaveDirectory'] = lease['saveDirectory']
     if owned:
-        state['ownedSaveMappingProbe'] = dict(lease['mapping'], kind=save_mapping.VR_NONCE_MODE)
+        state['ownedSaveMappingProbe'] = dict(lease['mapping'], kind=save_mapping.BRIDGE_NONCE_MODE)
     session.save()
 
 

@@ -5,7 +5,7 @@ import re
 import time
 
 from .session_guard import Blocked
-from .save_mapping import ALIAS, FILES, VR_NONCE_MODE as MODE, _SHA256
+from .save_mapping import ALIAS, FILES, NATIVE_ALIASES, VR_NONCE_MODE as MODE, _SHA256
 from . import inspect_extension
 from .semantic_companion import json_equal
 
@@ -75,7 +75,7 @@ def read_native(backend, marker, nonce, expected_directory, game, port, modules)
 
 def qualify(session):
     """Reject a bad mapping after shared world readiness, before probe gameplay."""
-    if session.state.get('ownedSaveMappingProbe', {}).get('kind') != MODE:
+    if session.state.get('ownedSaveMappingProbe', {}).get('kind') not in NATIVE_ALIASES:
         return
     from .owned_saves import directory
     from .platform_client import PlatformClient

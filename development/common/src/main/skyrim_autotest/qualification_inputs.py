@@ -29,8 +29,14 @@ def verify_live_profile(state):
 
     approved = state['qualificationProfileInputs']
     configuration = state['configuration']
-    profile_inputs.pinned_order_documents(Path(approved['sourcePath']), approved['sourceHashes'])
-    dlls = profile_inputs.installed_dlls(Path(configuration['mods']), configuration['required_mods'], fingerprint=sha)
+    if configuration.get('bridge_environment'):
+        lease = state['environmentLease']
+        if lease.get('state') != 'prepared' or lease.get('orderSha256') != approved['sourceHashes']:
+            raise ValueError('Bridge did not confirm the requested qualification profile')
+        dlls = state['preflight']['dlls']
+    else:
+        profile_inputs.pinned_order_documents(Path(approved['sourcePath']), approved['sourceHashes'])
+        dlls = profile_inputs.installed_dlls(Path(configuration['mods']), configuration['required_mods'], fingerprint=sha)
     actual = profile_inputs_from_preflight(configuration, approved['edition'], state.get('testExtensionPlan', {}),
                                           {**state['preflight'], 'dlls': dlls})
     observed = profile_input_sha256(actual)
@@ -105,7 +111,11 @@ def check_files(configuration, proof):
     """Read operator inputs only. The selected profile and VFS still need preflight."""
     from . import runner
 
-    receipt = {**proof, 'stagedSourcesVerified': runner.verify_staged_sources(configuration['staged_plugins'])}
+    receipt = dict(proof)
+    if configuration.get('bridge_environment'):
+        receipt['stagedSources'] = 'pending-bridge-registration-check'
+    else:
+        receipt['stagedSourcesVerified'] = runner.verify_staged_sources(configuration['staged_plugins'])
     if proof['edition'] == 'vr':
         from . import vr_startup
 
@@ -126,6 +136,17 @@ def check_profile(configuration, profile, extension_plan):
 
     selected = target(configuration)
     edition = selected['edition']
+    if configuration.get('bridge_environment'):
+        from . import launch_vfs
+        from .launch_target import profile_name
+        from .bridge_environment import _hashes
+        order = configuration.get('bridge_source_order')
+        if not _hashes(order):
+            raise ValueError('Offline qualification needs bridge_source_order from Bridge sourceOrder.orderSha256')
+        approval = profile_inputs_from_preflight(configuration, edition, extension_plan, {
+            'profile': profile_name(profile), 'profileHashes': order,
+            'dlls': launch_vfs.module_pins(launch_vfs.configured_plan(configuration))})
+        return dict(approval, scope='approved-inputs-only', launchChecked=False)
     source, loader = profile_inputs.launch_files(configuration, profile, selected)
     documents = profile_inputs.order_documents(source, require_all=True)
     _, required, effective = profile_inputs.selected_mods(configuration, documents['modlist.txt'])
@@ -141,8 +162,6 @@ def check_profile(configuration, profile, extension_plan):
     pins = preflight_pins(configuration, edition, extension_plan, {'dlls': installed})
     root_builder = {'mode': 'copy' if root else 'passive' if passive else 'legacy-backup' if original_openvr else 'none',
                     'stockOpenVrSha256': sha(original_openvr) if original_openvr else None}
-    if configuration.get('bridge_environment'):
-        root_builder['mode'] = 'bridge'
     if passive and 'officialContent' in passive:
         root_builder['officialContent'] = passive['officialContent']
     return {'scope': 'profile-files-only', 'profile': profile, 'edition': edition, 'sourcePath': str(source),

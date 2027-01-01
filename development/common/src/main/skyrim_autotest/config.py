@@ -95,7 +95,7 @@ PATH_KEYS = {"runtime", "mo2", "mo2_exe", "mo2_ini", "game", "mods", "profiles",
 REQUIRED = {"runtime", "mo2", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs"}
 CONFIG_KEYS = PATH_KEYS | {
     'allow_background_physical_vr', 'allow_owned_save_load', 'allow_steam_client_restart',
-    'boundary_collection', 'bridge_environment', 'bridge_port', 'collected_files', 'controller_start_positions_metres',
+    'boundary_collection', 'bridge_environment', 'bridge_port', 'bridge_source_order', 'collected_files', 'controller_start_positions_metres',
     'copied_profile_mods', 'crash_capture', 'devbench_runtime_files', 'engine_hit_witness', 'extra_files',
     'fixture_actor_allowlist', 'fixture_actor_base_allowlist', 'game_edition', 'inspect_dependencies',
     'interactive_session', 'inventory_movie', 'native_runtime_fixtures', 'native_session',
@@ -295,6 +295,10 @@ def configure(value, base=None, *, discover_installed=False):
                 selected['edition'] != 'se' or result.get('se_new_game_ui') is not True or
                 result.get('se_fixture_anchor') != 'qasmoke-west-navmesh-v1'):
             raise ConfigurationError('se_fixture_transition requires the explicit native SE New Game and QASmoke anchor recipe')
+    if 'bridge_source_order' in result:
+        from .bridge_environment import _hashes
+        if not result.get('bridge_environment') or not _hashes(result['bridge_source_order']):
+            raise ConfigurationError('bridge_source_order needs the three native Bridge sourceOrder.orderSha256 values')
     if 'bridge_environment' in result:
         from .bridge_environment import SCHEMA as environment_schema
         if result['bridge_environment'] != environment_schema or any(
@@ -479,8 +483,9 @@ def configure(value, base=None, *, discover_installed=False):
     # config-check and the runner. Recovery uses an already frozen configuration.
     if discover_installed:
         check_staging_limits(result)
-        from .installed_plugins import discover
-        _validated(discover, result, mods, errors=(ValueError, OSError, RuntimeError))
+        if not result.get('bridge_environment'):
+            from .installed_plugins import discover
+            _validated(discover, result, mods, errors=(ValueError, OSError, RuntimeError))
     P.value = result
     return P.snapshot()
 

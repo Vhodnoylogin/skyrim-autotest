@@ -62,6 +62,10 @@ def pinned_owned_fixture(session):
     directory = Path(session.state.get('ownedSaveDirectory', ''))
     if not directory.is_absolute():
         raise ValueError('Owned fixture save directory unavailable')
+    if session.state.get('bridgeOwnsProfile'):
+        from .bridge_readiness import require_fixture
+        require_fixture(session.state, fixture)
+        return True
     try:
         verify(directory, fixture['saveStem'], fixture)
     except (OSError, ValueError) as error:

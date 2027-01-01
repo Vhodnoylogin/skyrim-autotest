@@ -143,6 +143,13 @@ def _original_saves(directory, state, result, deadline):
     if (summary.get('status') != 'unchanged' or not json_equal(summary, result.get('saveCustody'))
             or outcomes.get('originalSaves') != 'unchanged' or outcomes.get('runId') != state['id']):
         raise ValueError('Original save custody is not jointly verified unchanged')
+    if state.get('configuration', {}).get('bridge_environment'):
+        from .bridge_readiness import custody
+        lease = state.get('environmentLease', {})
+        if (lease.get('state') != 'restored' or lease.get('guards', {}).get('originalSaves') is not True
+                or not json_equal(custody(lease), summary)):
+            raise ValueError('Native Bridge original save evidence differs')
+        return summary
     before = _custody_receipt(directory, 'before', save_protection._BEFORE, summary, state['id'], deadline)
     final = _custody_receipt(directory, 'after', save_protection._AFTER, summary, state['id'], deadline)
     _scope(_snapshot(before['snapshot']), state)
