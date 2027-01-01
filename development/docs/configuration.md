@@ -632,12 +632,23 @@ waiting. The first live reuse candidate exposed an immediate-busy cleanup failur
 its independent guardian subsequently restored the original profile/files. That
 historical normal failure remains a failed qualification, not a retroactive pass.
 
-Candidate allow_owned_save_load (boolean, default off) enables only attempt-owned
-save/load actions. It sets absolute sLocalSavePath in the copied profile before
-launch and validates the loaded native setting before any save or load. Generated
-ESS/SKSE files stay in that disposable profile and its evidence archive. Require
-an exact live qualification of the opt-in configuration; it does not enable
-process restart or access to owner saves.
+`allow_owned_save_load` (boolean, default off) enables attempt-owned save/load
+actions. It grants no access to owner saves or permission to restart. With
+native Bridge, verify the mapping in the game and the pair through Bridge.
+The client copies verified ESS/SKSE pairs to the external run's `saves`
+directory before requesting restoration. The legacy path uses a private
+profile and its own mapping checks.
+
+An optional `owned_fixture_confirmation` specifies the full `bodyText`, an
+ordered `buttons` array of two different labels and the zero-based `index` to
+answer. It requires an explicit game edition and owned loading. In SE it
+applies during fixture or owned-save loading. In virtual VR it applies only
+after the ordered load events for a pair created by this run, while waiting
+for gameplay to resume. It never applies to headset sessions, new games or
+imported VR fixtures. Supply the exact localized strings including whitespace.
+The client rechecks both the pair and the dialog before one native answer,
+verifies closure in VR and still requires a stable world in the expected cell.
+An unknown choice remains blocked. A lost reply cannot trigger a second answer.
 
 Additional opt-in candidates are `native_runtime_fixtures:true` and
 `subject_state_bindings`. Read docs/runtime-fixtures.md and

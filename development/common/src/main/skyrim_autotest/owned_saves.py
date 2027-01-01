@@ -650,7 +650,15 @@ def perform(backend, req, restart_prepare=None):
                 observer_events.append(event)
         return batch
 
-    wait_gameplay_ready(proxy, destination['editorId'], False, deadline=b.end, lifecycle_poll=watch_settle)
+    # Only the ordered load events above admit a late VR prompt. Never install
+    # this callback for a new game, an imported fixture or routine gameplay.
+    def answer_owned_modal():
+        from .fixture_confirmation import confirm_pending_owned_load
+        return confirm_pending_owned_load(b, transition, record, after_load=True)
+
+    allow_prompt = not se and state['configuration'].get('owned_fixture_confirmation')
+    wait_gameplay_ready(proxy, destination['editorId'], False, deadline=b.end, lifecycle_poll=watch_settle,
+                        owned_modal=answer_owned_modal if allow_prompt else None)
     scene, menus = _scene_and_menus(b)
     if not _destination_matches(scene, menus, destination):
         raise ValueError('Owned load did not return to the saved gameplay cell')

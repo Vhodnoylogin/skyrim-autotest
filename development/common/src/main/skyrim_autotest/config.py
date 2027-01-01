@@ -257,8 +257,9 @@ def configure(value, base=None, *, discover_installed=False):
     if any('npcPersistenceRoster' in result.get(key, {}) for key in ('native_session', 'interactive_session')) and selected['edition'] != 'se':
         raise ConfigurationError('Generic NPC persistence requires the explicit SE target')
     if 'owned_fixture_confirmation' in result:
-        if selected['edition'] != 'se' or result.get('allow_owned_save_load') is not True:
-            raise ConfigurationError('Owned fixture confirmation requires explicit SE owned-save loading')
+        if (result.get('allow_owned_save_load') is not True
+                or value.get('game_edition') not in ('se', 'vr') or 'vr_hardware' in result):
+            raise ConfigurationError('Owned fixture confirmation requires explicit SE or virtual VR owned-save loading')
         from .fixture_confirmation import validate_policy
         result['owned_fixture_confirmation'] = _validated(validate_policy, result['owned_fixture_confirmation'])
     if 'se_shutdown' in result:

@@ -31,7 +31,7 @@ _MODULES = {
         component_selection config connection copied_profile crash_capture process_names queue_client devbench_startup
         startup_diagnostics startup_wait
         editions effect_archive effect_witness executor_sources exit_projection
-        fixture_actors fixture_anchor fixture_files fixture_request fixture_visibility
+        fixture_actors fixture_anchor fixture_confirmation fixture_files fixture_request fixture_visibility
         frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity world_events world_state
         inspect_dependencies inspect_extension inspect_series installation launch_target installed_plugins interactive
         interactive_artifacts interactive_bindings inventory_events launch_attempts launch_lineage
@@ -51,7 +51,7 @@ _MODULES = {
         dialogue owner_attach owner_reply_artifact owner_text polygon speech_broker windows_fault
     '''.split(),
     'se': '''
-        engine_hit_witness fixture_confirmation inventory_actions inventory_movie load_modal menu_crosshair
+        engine_hit_witness inventory_actions inventory_movie load_modal menu_crosshair
         menu_pick_comparison qualification_inventory
         qualification_se_look qualification_se_motion root_builder_passive se_camera se_combat_lane
         se_fixture_plan se_fixture_retirement se_gameplay se_look se_motion se_official_profile se_wait

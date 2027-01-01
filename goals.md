@@ -212,7 +212,7 @@
     "gameVersions": ["SE/AE 1.7.104.0", "VR 1.4.15"],
     "targetRelease": "",
     "completedOn": "",
-    "progress": "On 2027-01-02 the first SE save exposed a partial co-save read and a private plugins.txt rewrite. The failed attempt was recovered under its own reservation. With ca9be05 and Bridge e48c353 both pairs, first load and both checkpoints succeeded. The second process stopped at a blocking dialog. Restart and agent acceptance remain open.",
+    "progress": "SE 83e9ba3 and Bridge e48c353 passed the nine-step script, restart and live agent checks on 2027-01-02. VR wrote both pairs and refused the unrecognized VRIK first-run message after load. Added opt-in exact virtual VR confirmation during owned load settlement and retained the protected original INI. Recheck both editions from the same revision.",
     "acceptance": [
       "Run through the shared Launch Queue in disposable test profiles and preserve original saves, profiles and game roots.",
       "Confirm the correct world and inventory after loading each save, prove process replacement on restart and verify the archived ESS and SKSE pairs.",

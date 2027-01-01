@@ -392,6 +392,72 @@ class OwnedSaveTests(unittest.TestCase):
             self.assertTrue(transition['exactConfirmation']['acknowledged'])
             self.assertEqual(sum(c.args[1]['action']=='accept' for c in calls.call_args_list), 1)
 
+    def test_virtual_vr_postload_prompt_requires_an_exact_current_pair_and_observed_closure(self):
+        self.complete()
+        state = self.b.s.state
+        policy = dict(bodyText='First run\nSetup?', buttons=['Setup','Close'], index=1)
+        state['configuration'].update(game_edition='vr', owned_fixture_confirmation=policy)
+        modal = dict(bodyText=policy['bodyText'], buttons=policy['buttons'], messageBoxOpen=True, cancelIndex=-1)
+        native = [event(1,'preLoadGame'),event(2,'postLoadGame')]
+        def settle(*args, owned_modal, **kwargs):
+            with patch.object(self.b, 'call', side_effect=[
+                    modal, modal, dict(action='accept',queued=True,index=1),
+                    dict(messageBoxOpen=True,openMenus=['MessageBoxMenu']), self.b.menus]) as calls:
+                self.assertTrue(owned_modal())
+                self.assertEqual([c.args[1]['action'] for c in calls.call_args_list],
+                                 ['describe','describe','accept','list','list'])
+                self.assertEqual(calls.call_args_list[2].args[1]['index'], 1)
+        with patch('skyrim_autotest.transport.request',side_effect=[
+                {'headSeq':2,'events':native},{'headSeq':2,'events':[]}]), \
+             patch('skyrim_autotest.bootstrap.wait_gameplay_ready', side_effect=settle), \
+             patch('skyrim_autotest.platform.initialize_controllers'):
+            value=owned_saves.perform(self.b,self.request('load_game'))['lifecycle']
+        self.assertTrue(value['worldReady'])
+        self.assertTrue(state['ownedLoadTransition']['exactConfirmation']['closureObserved'])
+
+    def test_virtual_vr_postload_prompt_never_guesses_or_replays_a_lost_answer(self):
+        from skyrim_autotest.fixture_confirmation import confirm_pending_owned_load
+        self.complete()
+        state, tag = self.b.s.state, self.request()['saveTag']
+        record = state['ownedSaves'][tag]
+        policy = dict(bodyText='Welcome', buttons=['Configure','Close'], index=1)
+        cfg = state['configuration']
+        cfg.update(game_edition='vr', owned_fixture_confirmation=policy)
+        intent = dict(requestAttempted=True, acknowledged=True, game=state['game'], saveTag=tag,
+                      stem=record['stem'], files=record['files'], directory=state['ownedSaveDirectory'])
+        tr = state['ownedLoadTransition'] = dict(loadIntent=intent, completed=False, saveTag=tag)
+        modal = dict(bodyText='Welcome', buttons=policy['buttons'], messageBoxOpen=True, cancelIndex=-1)
+        def answer():
+            return confirm_pending_owned_load(self.b, tr, record, after_load=True)
+        with patch.object(self.b, 'call') as call:
+            with self.assertRaises(ValueError):
+                confirm_pending_owned_load(self.b, tr, record)
+            cfg['vr_hardware'] = {}
+            with self.assertRaises(ValueError):
+                answer()
+            del cfg['vr_hardware']
+            intent['acknowledged'] = False
+            with self.assertRaises(ValueError):
+                answer()
+            intent['acknowledged'] = True
+            call.assert_not_called()
+            call.side_effect = [dict(modal,bodyText='Another'),dict(modal,buttons=policy['buttons'][::-1]),
+                                dict(modal,cancelIndex=0),modal,dict(modal,buttons=['Setup','Close'])]
+            self.assertFalse(answer())
+            self.assertFalse(answer())
+            with self.assertRaisesRegex(ValueError,'cancel'):
+                answer()
+            with self.assertRaisesRegex(ValueError,'changed'):
+                answer()
+            self.assertNotIn('exactConfirmation', tr)
+            call.side_effect = [modal,modal,TimeoutError(),modal]
+            with self.assertRaises(TimeoutError):
+                answer()
+            with self.assertRaisesRegex(ValueError,'never replay'):
+                answer()
+            self.assertEqual(sum(c.args[1]['action']=='accept' for c in call.call_args_list),1)
+            self.assertFalse(tr['exactConfirmation']['acknowledged'])
+
     def test_se_restart_mapping_refuses_a_matching_marker_in_a_foreign_native_folder(self):
         state = self.b.s.state
         state['configuration']['skse_logs'] = str(Path(self.tmp.name) / 'documents' / 'SKSE')
