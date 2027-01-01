@@ -272,8 +272,10 @@ def _ensure(session, deadline, dependencies):
         raise ValueError('Inspect dependency module binding changed during its probe')
     backend.guard_world()
     backend.remaining()
-    if (context != _context(state, state.get('configuration', {}).get('inspect_dependencies')) or
-            not native.alive(game)):
+    # The original plan deliberately leaves the host digest to Bridge. Resolve
+    # the current declaration again so a changed binding still fails admission.
+    current = bound(state, state.get('configuration', {}).get('inspect_dependencies'))
+    if context != _context(state, current) or not native.alive(game):
         raise ValueError('Owned inspect dependency world changed during admission')
     result = {'context': context, 'providers': providers, 'modules': pinned_images}
     state['inspectDependencyAdmission'] = result

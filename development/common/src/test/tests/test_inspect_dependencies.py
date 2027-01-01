@@ -97,7 +97,7 @@ class InspectDependencyTests(unittest.TestCase):
         self.assertIs(backend, self.backend)
         self.assertEqual(game, self.session.state['game'])
         name = pin['basename'].casefold()
-        expected = {'devbench.dll': HOST_SHA, 'fixtureactorstate.dll': SUBJECT_SHA}
+        expected = {'devbench.dll': HOST_SHA, 'fixtureactorstate.dll': SUBJECT_SHA, 'skyrimworldobserver.dll': SUBJECT_SHA}
         self.assertEqual(pin['sha256'], expected[name])
         return {'path': 'C:/Synthetic/' + name, 'sha256': pin['sha256'], 'bytes': 128}
 
@@ -111,6 +111,45 @@ class InspectDependencyTests(unittest.TestCase):
         inspect_dependencies.validate_request(self.session, {'kind': PROVIDER, **REQUEST})
         with self.assertRaises((ValueError, RuntimeError)):
             inspect_dependencies.validate_request(self.session, {'kind': PROVIDER, **REQUEST, 'extra': False})
+
+    def _bridge_world(self):
+        from skyrim_autotest import world_state
+        schema = copy.deepcopy(SCHEMA)
+        schema['properties']['kind']['const'] = 'world_observer'
+        self.registry['extensions'] = [dict(kind='world_observer', descriptor=dict(inputSchema=schema, readOnly=True))]
+        entry = declaration()[PROVIDER]
+        entry.update(inputSchemaSha256=digest(schema), devbenchSource='bridge',
+                     modules={'skyrimworldobserver.dll':SUBJECT_SHA})
+        self.config.update(bridge_environment='mo2-environment/1', inspect_dependencies={'world_observer':entry})
+        host = dict(path=world_state.HOST, real='D:/Host/' + world_state.HOST, sha256=HOST_SHA)
+        self.session.state.update(preflight={'sourceDevBench':host}, scenario={'steps':[]})
+        def read(tool, args):
+            if args == {'kind':'extensions'}:
+                return self.registry
+            self.assertEqual(args, {'kind':'world_observer', **REQUEST})
+            if self.on_probe:
+                self.on_probe()
+            return dict(self.probe_reply, sessionId='world-1')
+        self.backend.call.side_effect = read
+        return host
+
+    def test_bridge_observer_resolves_both_sides_of_admission_without_mutating_the_plan(self):
+        self._bridge_world()
+        original = copy.deepcopy(self.config)
+        inspect_dependencies.ensure(self.session, self.deadline())
+        inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertEqual(self.backend.call.call_count, 2)
+        self.assertEqual(self.config, original)
+        admission = inspect_dependencies.validate_request(self.session, {'kind':'world_observer', **REQUEST})
+        self.assertEqual(admission['providers']['world_observer']['session'], 'world-1')
+        self.assertEqual(admission['modules']['devbench.dll']['sha256'], HOST_SHA)
+
+    def test_changed_bridge_host_during_observation_cannot_be_admitted(self):
+        host = self._bridge_world()
+        self.on_probe = lambda: host.update(sha256='c'*64)
+        with self.assertRaisesRegex(ValueError, 'world changed during admission'):
+            inspect_dependencies.ensure(self.session, self.deadline())
+        self.assertNotIn('inspectDependencyAdmission', self.session.state)
 
     def test_missing_registration_is_detected_before_probing_the_actor(self):
         self.registry['extensions'].clear()
