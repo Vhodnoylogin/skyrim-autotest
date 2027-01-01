@@ -67,7 +67,8 @@ class ManagerClose(unittest.TestCase):
     def test_two_transfers_settling_and_exit_without_native_fallback(self):
         self.read.side_effect = [reading('busy'), reading('busy', 2), reading('settling', 3),
                                  reading('idle', 4), reading('idle', 4)]
-        game_shutdown.stop_owned_processes(self.session)
+        with patch.object(stop, 'time', Mock(monotonic=Mock(return_value=1234.0))):
+            game_shutdown.stop_owned_processes(self.session)
         self.assertEqual(self.wait.call_count, 3)
         self.assertEqual(self.request.call_count, 3)
         port, route, body = self.request.call_args.args
