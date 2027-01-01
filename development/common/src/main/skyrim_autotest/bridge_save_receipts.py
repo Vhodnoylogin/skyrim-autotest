@@ -33,14 +33,18 @@ def valid_pairs(pairs, run_id):
     return True
 
 
-def receipt(evidence, lease, state):
+def receipt(evidence, lease, state, *, observation=False):
     profile = evidence.get('profile') if isinstance(evidence, dict) else None
     data = profile.get('ownedSaves') if isinstance(profile, dict) else None
     if not isinstance(data, dict):
         return None
     probe = data.get('mapping')
+    # During the two reads a writer may still hold the co-save. The server
+    # explicitly withholds probe verification in that transient response.
+    incomplete = (observation and data.get('complete') is False and data.get('candidates') == []
+                  and data.get('reason') == 'incompleteSaveObservation' and data.get('probeVerified') is False)
     if (not isinstance(probe, dict) or probe.get('preparedBeforeLaunch') is not True
-            or data.get('probeVerified') is not True
+            or (data.get('probeVerified') is not True and not incomplete)
             or any(not isinstance(probe.get(k), str) or not re.fullmatch('[0-9a-f]{32}', probe[k])
                    for k in ('nonce','marker'))
             or probe.get('sha256') != sha256(probe['nonce'].encode('ascii')).hexdigest()
@@ -73,9 +77,39 @@ def completed_pairs(state):
     return sorted(result, key=lambda row: row['saveStem'])
 
 
+def return_pairs(state, observed):
+    """Salvage one acknowledged save on failed-run recovery, never as a successful test."""
+    records = state.get('ownedSaves', {})
+    unfinished = [key for key, record in records.items() if record.get('completed') is not True]
+    if not unfinished:
+        return completed_pairs(state)
+    if (not state.get('manualRecovery') or state.get('result') != 'failed' or len(unfinished) != 1
+            or not valid_pairs(observed, state['id'])):
+        raise ValueError('Unconfirmed in-game save. Preserve the Bridge lease.')
+    tag, = unfinished
+    record = records[tag]
+    stem = 'Autotest_' + state['id'].replace('-', '_') + '_' + tag.replace('-', '_')
+    request = dict(action='save', name=stem)
+    lease = state['environmentLease']
+    launch = (state.get('gameRestartHistory') or [state])[-1]['launchLineage']
+    game = launch['certificate']['finalNative']['game']
+    if (not game or not lease.get('launchOperationId')
+            or launch['operation']['operationId'] != lease['launchOperationId']
+            or not json_equal(record.get('sourceGame'), game) or not json_equal(state.get('game'), game)
+            or record.get('completed') is not False or record.get('ownedByAttempt') is not True
+            or record.get('requestedStem') != stem or not json_equal(record.get('saveRequest'), request)
+            or not json_equal(record.get('saveAcknowledgement'), dict(request, queued=True))):
+        raise ValueError('Cannot associate an interrupted save with the certified launch and acknowledgement')
+    verified = completed_pairs(dict(state, ownedSaves={k:v for k,v in records.items() if k != tag}))
+    match = [p for p in observed if p['saveStem'] == stem]
+    if len(match) != 1:
+        raise ValueError('Recovery requires the exact acknowledged pair')
+    return sorted(verified + match, key=lambda row:row['saveStem'])
+
+
 def _archive_receipt(state, *, prepared=False):
     lease = state['environmentLease']
-    pairs = completed_pairs(state)
+    pairs = return_pairs(state, lease['pairs']) if prepared else completed_pairs(state)
     if (not pairs or not lease.get('ownedSaves') or lease.get('state') != ('prepared' if prepared else 'restored')
             or not re.fullmatch('[0-9a-f]{32}', lease['leaseId']) or lease.get('runId') != state['id']
             or not lease.get('launchOperationId') or lease.get('pendingCheckpoint') is not None
@@ -84,8 +118,9 @@ def _archive_receipt(state, *, prepared=False):
             or not json_equal(sorted(lease['pairs'], key=lambda p: p['saveStem']), pairs)
             or not prepared and lease.get('clientReceiptAccepted') is not True):
         raise ValueError('Missing confirmed final Bridge save archive')
+    interrupted = any(r.get('completed') is not True for r in state.get('ownedSaves', {}).values())
     return dict(leaseId=lease['leaseId'], checkpointLaunchOperationId=lease['launchOperationId'],
-                directory='saves', pairs=pairs)
+                directory='recovered-saves' if interrupted else 'saves', pairs=pairs)
 
 
 def collect(session):
@@ -127,7 +162,7 @@ def collect(session):
                     raise ValueError('Bridge archive bytes differ from the confirmed save pair')
             stage.rename(destination)
     _check_copy(destination, proof, deadline)
-    state['bridgeSaveArchive'] = proof
+    state['bridgeRecoveredSaves' if proof['directory'] == 'recovered-saves' else 'bridgeSaveArchive'] = proof
     session.save()
     return dict(checkpointLaunchOperationId=lease['checkpointLaunchOperationId'], pairs=lease['pairs'])
 
@@ -146,7 +181,8 @@ def confirm(session):
     if not lease.get('pairs'):
         return
     proof = _archive_receipt(session.state, prepared=True)
-    if not json_equal(proof, session.state.get('bridgeSaveArchive')):
+    key = 'bridgeRecoveredSaves' if proof['directory'] == 'recovered-saves' else 'bridgeSaveArchive'
+    if not json_equal(proof, session.state.get(key)):
         raise ValueError('No verified client copy for this restore')
     _check_copy(session.dir / proof['directory'], proof, time.monotonic() + 60)
 

@@ -357,6 +357,48 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(self.posts.count('environment/checkpoint'), 1)
         env.restore(self.session)
 
+    def test_bound_incomplete_cxx_observation_is_retryable_only_as_a_read(self):
+        self.start_owned()
+        lease = self.state['environmentLease']
+        with patch.dict(self.data, complete=False, candidates=[], probeVerified=False,
+                        reason='incompleteSaveObservation'):
+            with self.assertRaises(env.IncompleteSnapshot):
+                env.save_candidates(self.session, 'private', 'run1', after_exit=True)
+            self.assertIsNone(env.saves.receipt(self.row['evidence'], lease, 'awaitingCheckpoint'))
+            for wrong in (dict(complete=True), dict(candidates=[{}]), dict(probeVerified=0),
+                          dict(launchOperationId='other'), dict(reason='other'), dict(mapping={})):
+                with self.subTest(wrong=wrong), patch.dict(self.data, wrong), self.assertRaises(env.Blocked) as e:
+                    env.save_candidates(self.session, 'private', 'run1')
+                self.assertNotIsInstance(e.exception, env.IncompleteSnapshot)
+        self.assertEqual(env.save_candidates(self.session, 'private', 'run1'), [])
+        self.assertEqual(len(self.posts), 1)
+
+    def test_refused_checkpoint_records_terminal_receipt_without_committing_or_replaying(self):
+        self.start_owned()
+        lease = self.state['environmentLease']
+        def refuse(port, route, body=None, **kwargs):
+            if route != 'environment/checkpoint':
+                return self.request(port, route, body, **kwargs)
+            self.posts.append(route)
+            self.op = dict(route='/'+route, operationId=body['operationId'], id='b:'+'1'*32,
+                terminal=True, state='refused', httpStatus=200, serverBootId='b',
+                result=dict(applied=False, ready=False, recoveryRequired=False, error='private changed'))
+            return dict(serverBootId='b', operation=dict(self.op, terminal=False))
+        with patch.object(env.transport, 'request', refuse), patch.object(env.time, 'sleep'):
+            with self.assertRaisesRegex(env.Blocked, 'redacted.*changed'):
+                env.checkpoint(self.session, 'private', 'run1', [])
+            with self.assertRaises(env.Blocked):
+                env.checkpoint(self.session, 'private', 'run1', [])
+        self.assertEqual(self.posts.count('environment/checkpoint'), 1)
+        self.assertEqual(lease['lastFailure'], dict(action='checkpoint', operationId=lease['checkpointOperation'],
+            id=self.op['id'], state='refused', terminal=True, applied=False, ready=False, recoveryRequired=False,
+            error='[redacted] changed'))
+        self.assertTrue(any('pendingOperation' in s for s in self.saved))
+        self.assertIn('lastFailure', self.saved[-1])
+        self.assertNotIn('pendingOperation', lease)
+        self.assertIsNone(lease.get('checkpointLaunchOperationId'))
+        self.assertEqual(lease['pendingCheckpoint'], dict(launchOperationId='run1', pairs=[]))
+
     def test_empty_checkpoint(self):
         self.start_owned()
         with patch.dict(self.data, complete=False), self.assertRaises(env.Blocked):

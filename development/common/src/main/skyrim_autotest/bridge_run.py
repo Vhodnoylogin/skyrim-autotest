@@ -95,10 +95,6 @@ def checkpoint_after_exit(session, token, timeout=30):
     row = env._after_exit(state['configuration'], lease, token, transport.request, timeout)
     if not env._bound(row, lease) or row.get('state') != 'awaitingCheckpoint':
         raise Blocked('Bridge has not confirmed exit for owned saves')
-    try:
-        expected = env.saves.completed_pairs(state)
-    except ValueError as error:
-        raise Blocked(str(error)) from error
     while True:
         try:
             observed = env.save_candidates(session, token, launch, after_exit=True)
@@ -107,6 +103,10 @@ def checkpoint_after_exit(session, token, timeout=30):
             if time.monotonic() >= deadline:
                 raise Blocked('Save pairs did not stabilize before checkpoint')
             time.sleep(.25)
+    try:
+        expected = env.saves.return_pairs(state, observed)
+    except ValueError as error:
+        raise Blocked(str(error)) from error
     if sorted(observed, key=lambda r:r['saveStem']) != expected:
         raise Blocked('Bridge save set differs from completed game events')
     env.checkpoint(session, token, launch, observed)

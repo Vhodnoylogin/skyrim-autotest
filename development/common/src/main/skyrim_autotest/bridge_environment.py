@@ -206,8 +206,10 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
     key = action + 'Operation'
     _require(key not in lease, 'unconfirmed previous ' + action + ', refusing replay')
     lease[key] = uuid4().hex
-    if action == 'checkpoint':
-        session.state['environmentLease']['checkpointOperation'] = lease[key]
+    # Checkpoint validates a projected lease. Save the transport receipt on
+    # the actual lease without committing that projection ahead of the GET.
+    durable = session.state['environmentLease']
+    durable[key] = lease[key]
     body = dict(operationId=lease[key], expectedInstance=lease['instanceId'],
                 expectedServerBootId=lease['serverBootId'], expectedProfile=expected_profile,
                 leaseId=lease['leaseId'], iUnderstandTheRisk='yes-I-read-the-docs-and-accept-irreversible-changes')
@@ -229,23 +231,32 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
         if op.get('terminal') is True:
             break
         _require(op.get('terminal') is False and time.monotonic() < deadline, 'operation still uncertain')
+        if durable.get('pendingOperation', {}).get('id') != identifier:
+            durable['pendingOperation'] = dict(action=action, operationId=lease[key], id=identifier)
+            session.save()
         time.sleep(.2)
         response = op = transport.request(port, 'operations?' + urlencode({'id': identifier}),
                                           token=token, timeout=3)
     result = op.get('result')
+    if durable.get('pendingOperation', {}).get('operationId') == lease[key]:
+        durable.pop('pendingOperation')
     if op.get('state') in ('refused', 'failed') and isinstance(result, dict):
         detail = str(result.get('error', ''))[:400].replace(token, '[redacted]')
-        lease['lastFailure'] = dict(operationId=op['operationId'], id=identifier, state=op['state'],
-                                    error=' '.join(detail.splitlines()))
+        failure = dict(action=action, operationId=op['operationId'], id=identifier, state=op['state'],
+                       terminal=True, error=' '.join(detail.splitlines()))
+        for field in ('applied', 'ready', 'recoveryRequired'):
+            if type(result.get(field)) is bool:
+                failure[field] = result[field]
+        durable['lastFailure'] = failure
         session.save()
     if action == 'prepare' and op.get('state') == 'refused' and isinstance(result, dict) and result.get('applied') is False:
         if ('originalProfile' not in lease and 'recoveryRequired' not in result) or (result.get('recoveryRequired') is False
                 and result.get('ready') is False and result.get('state') == 'blocked'):
             lease['refused'] = True
             session.save()
-        raise Blocked('MO2 environment: ' + _unavailable(result) + ' ' + lease['lastFailure']['error'])
-    if op.get('state') in ('refused', 'failed') and lease.get('lastFailure'):
-        raise Blocked(action + ' not confirmed: ' + lease['lastFailure']['error'])
+        raise Blocked('MO2 environment: ' + _unavailable(result) + ' ' + failure['error'])
+    if op.get('state') in ('refused', 'failed') and isinstance(result, dict):
+        raise Blocked(action + ' not confirmed: ' + failure['error'])
     _require(op.get('state') == 'succeeded' and op.get('httpStatus') == 200
              and _matches(result, lease, target) and result.get('applied') is True, action + ' not confirmed')
     if action == 'prepare':
@@ -457,7 +468,7 @@ def save_candidates(session, token, launch_operation_id, *, after_exit=False):
     _require(_bound(row, lease) and row['profile'] == lease['profile'] and row.get('state') in phases
              and row.get('ready') is False and row.get('recoveryRequired') is False,
              'save snapshot outside expected launch')
-    data = saves.receipt(row.get('evidence'), lease, row['state'])
+    data = saves.receipt(row.get('evidence'), lease, row['state'], observation=True)
     if data and data.get('launchOperationId') == launch_operation_id and data.get('complete') is False:
         raise IncompleteSnapshot('Save snapshot not stable')
     _require(data and data.get('launchOperationId') == launch_operation_id and data.get('complete') is True

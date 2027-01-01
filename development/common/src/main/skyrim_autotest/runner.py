@@ -1736,7 +1736,7 @@ class Session:
             'seInventoryActions', 'vrDriverQualification', 'vrMotionAttempts', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
             'admissionId', 'dispatchInputs', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody',
             'preparedInputsAtDispatch', 'profileOrderInputs', 'qualificationProfileInputs', 'skseLogCleanup',
-            'bridgeSaveArchive')
+            'bridgeSaveArchive', 'bridgeRecoveredSaves')
             if key in self.state)
         if self.state.get('environmentLease'):
             lease = self.state['environmentLease']

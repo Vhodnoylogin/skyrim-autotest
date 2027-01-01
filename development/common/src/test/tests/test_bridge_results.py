@@ -57,6 +57,37 @@ class SaveArchiveTests(unittest.TestCase):
             receipts.collect(self.session)
         self.assertFalse((self.session.dir / 'saves').exists())
 
+    def test_interrupted_save_has_a_separate_recovery_copy_and_no_load_proof(self):
+        stem = self.record['stem']
+        game = dict(pid=111, birth=999)
+        request = dict(action='save', name=stem)
+        self.record.clear()
+        self.record.update(completed=False, ownedByAttempt=True, requestedStem=stem, sourceGame=game,
+                           saveRequest=request, saveAcknowledgement=dict(request, queued=True))
+        self.state.update(result='failed', game=game, launchLineage=dict(
+            operation=dict(operationId='launch'), certificate=dict(finalNative=dict(game=game))))
+        with self.assertRaises(ValueError):
+            receipts.collect(self.session)
+        self.state['manualRecovery'] = {'trigger':'recovery'}
+        for fields in [dict(sourceGame=dict(pid=2)), dict(ownedByAttempt=False), dict(saveAcknowledgement={}),
+                       dict(requestedStem='another'), dict(saveRequest={})]:
+            with patch.dict(self.record, fields), self.assertRaises(ValueError):
+                receipts.collect(self.session)
+        with patch.dict(self.lease, launchOperationId='other'), self.assertRaises(ValueError):
+            receipts.return_pairs(self.state, self.lease['pairs'])
+        with patch.dict(self.state, result='passed'), self.assertRaises(ValueError):
+            receipts.collect(self.session)
+        with self.assertRaises(ValueError):
+            receipts.return_pairs(self.state, [])
+        self.assertEqual(receipts.collect(self.session)['pairs'], self.lease['pairs'])
+        receipts.confirm(self.session)
+        self.assertEqual(self.state['bridgeRecoveredSaves']['directory'], 'recovered-saves')
+        self.assertNotIn('bridgeSaveArchive', self.state)
+        self.assertFalse(self.record['completed'])
+        self.lease.update(state='restored', clientReceiptAccepted=True)
+        with self.assertRaises(ValueError):
+            receipts.archive_path(self.session.dir, self.state)
+
     def test_never_replace_existing_results(self):
         dest = self.session.dir / 'saves'
         dest.mkdir()
