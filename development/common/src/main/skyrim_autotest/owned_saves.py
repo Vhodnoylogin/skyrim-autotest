@@ -656,9 +656,10 @@ def perform(backend, req, restart_prepare=None):
         from .fixture_confirmation import confirm_pending_owned_load
         return confirm_pending_owned_load(b, transition, record, after_load=True)
 
-    allow_prompt = not se and state['configuration'].get('owned_fixture_confirmation')
-    wait_gameplay_ready(proxy, destination['editorId'], False, deadline=b.end, lifecycle_poll=watch_settle,
-                        owned_modal=answer_owned_modal if allow_prompt else None)
+    readiness = dict(deadline=b.end, lifecycle_poll=watch_settle)
+    if not se and state['configuration'].get('owned_fixture_confirmation'):
+        readiness['owned_modal'] = answer_owned_modal
+    wait_gameplay_ready(proxy, destination['editorId'], False, **readiness)
     scene, menus = _scene_and_menus(b)
     if not _destination_matches(scene, menus, destination):
         raise ValueError('Owned load did not return to the saved gameplay cell')

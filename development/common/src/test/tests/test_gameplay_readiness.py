@@ -100,6 +100,32 @@ class ReadinessTests(unittest.TestCase):
         self.run_ready(session, clock, deadline=15)
         self.assertEqual(clock.now, 12)
 
+    def test_exact_owned_message_still_requires_eight_seconds_after_closure(self):
+        session, clock = Session(), Clock()
+        original = session.tool
+        seen = []
+        def tool(name, args, **kwargs):
+            result = original(name, args)
+            if name == 'menu' and clock.now >= 3 and not seen:
+                result['messageBoxOpen'] = True
+            return result
+        def answer():
+            seen.append(clock.now)
+            return True
+        session.tool = tool
+        with patch.object(bootstrap.time, 'monotonic', clock.monotonic), \
+             patch.object(bootstrap.time, 'sleep', clock.sleep):
+            bootstrap.wait_gameplay_ready(session, 'QASmoke', False, deadline=12, owned_modal=answer)
+        self.assertEqual(seen, [3])
+        self.assertEqual(clock.now, 11)
+
+    def test_unmatched_owned_prompt_preserves_unknown_dialog_refusal(self):
+        session = Session(dict(messageBoxOpen=True, openMenus=['MessageBoxMenu'],
+                               bodyText='Unexpected', buttons=['yes', 'no']))
+        with self.assertRaisesRegex(AssertionError, 'unclassified'):
+            bootstrap.wait_gameplay_ready(session, 'QASmoke', False, owned_modal=lambda: False)
+        self.assertFalse(any(a.get('action') == 'accept' for t, a in session.calls))
+
     def test_untargeted_readiness_restarts_when_observed_cell_changes(self):
         for first in ({'editorId': 'Helgen', 'formId': '0x00000001'},
                       {'editorId': 'RealmLorkhan', 'formId': '0x00000001'}):

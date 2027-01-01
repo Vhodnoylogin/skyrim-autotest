@@ -157,6 +157,7 @@ class OwnedSaveTests(unittest.TestCase):
         self.assertIn('old-tag',self.b.s.state['invalidatedReferenceTags'])
         common.assert_called_once()
         self.assertEqual(common.call_args.kwargs['deadline'],self.b.end)
+        self.assertNotIn('owned_modal', common.call_args.kwargs)
 
     def test_load_uses_the_bound_save_cell_after_an_executor_cell_transfer(self):
         state = self.b.s.state
