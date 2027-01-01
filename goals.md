@@ -198,7 +198,7 @@
     "gameVersions": ["SE/AE", "VR"],
     "targetRelease": "",
     "completedOn": "",
-    "progress": "Native runner delegates profile activation, VFS pins, deployment, checkpoints and restoration to Bridge. Local preflight and explicit plugin-order checks remain. Full game acceptance pending.",
+    "progress": "Native runner delegates profile activation, VFS pins, deployment, checkpoints and restoration to Bridge. Scripted SE and virtual VR smoke runs passed on 2027-01-02 with native Bridge 358ecf1. See development/docs/native-bridge-acceptance.md. Local preflight and explicit plugin-order checks remain. Agent runs, restart and owned saves still need live qualification.",
     "acceptance": [
       "Bridge owns MO2 profiles, deployment, VFS checks and restoration. Launch Queue owns scheduling. Autotest consumes the readiness receipt for the requested session without inspecting manager internals or duplicating checks.",
       "Identify the running game and runtime. Support current versions and restrict only operations missing required capabilities. Report the reason for each unavailable operation.",
