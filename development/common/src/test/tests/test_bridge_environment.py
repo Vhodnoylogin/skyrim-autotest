@@ -160,6 +160,10 @@ class EnvironmentTests(unittest.TestCase):
         self.assertFalse(self.posts)
         with patch.dict(self.cfg, bridge_source_order={}), self.assertRaisesRegex(env.Blocked, 'order changed'):
             prepare()
+        with patch.dict(self.cfg, inspect_dependencies={'observer': {'modules': {'DevBench.dll': '9'*64}}}), \
+                self.assertRaisesRegex(env.Blocked, 'inspect dependency pin'):
+            prepare()
+        self.assertFalse(self.posts)
         prepare()
         self.assertEqual(self.plugins, [dict(resourceId='Ready', sha256='d'*64, destination=env.DEV_CONFIG)])
         self.assertNotIn('staged_plugins', self.cfg)

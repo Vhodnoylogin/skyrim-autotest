@@ -109,7 +109,9 @@ def _load_spec(spec_path):
              'required_mods', 'dependencies', 'provider', 'destination_allowlist'})
     if type(value['schemaVersion']) is not int or value['schemaVersion'] != SCHEMA or value['game_edition'] not in ('se', 'vr'):
         raise SetupError('Setup requires schemaVersion 1 and explicit game_edition se or vr')
-    staged_rows = config.validate_staged_rows(value.get('staged_plugins', []))
+    extras = value.get('configuration', {})
+    managed = isinstance(extras, dict) and bool(extras.get('bridge_environment'))
+    staged_rows = config.validate_staged_rows(value.get('staged_plugins', []), managed=managed)
     paths = value['paths']
     required = (config.REQUIRED - {'openvr_paths'}) | {'mo2_exe', 'mo2_ini'}
     if value['game_edition'] == 'vr':
@@ -129,7 +131,6 @@ def _load_spec(spec_path):
     selected = target(value)
     if Path(normalized['mo2_exe']).name.casefold() != 'modorganizer.exe':
         raise SetupError('paths.mo2_exe must select ModOrganizer.exe explicitly')
-    extras = value.get('configuration', {})
     if not isinstance(extras, dict) or set(extras) & (config.PATH_KEYS | {'schemaVersion', 'game_edition', 'bridge_port', 'required_mods', 'staged_plugins'}):
         raise SetupError('configuration may contain only optional non-path runner settings')
     # All additional path-bearing fields must also use explicit absolute paths.
@@ -152,11 +153,16 @@ def _load_spec(spec_path):
         if destination not in allowed or destination.casefold() in destinations:
             raise SetupError('Staged destination is duplicate or outside destination_allowlist')
         destinations.add(destination.casefold())
+        if 'resourceId' in item:
+            plugins.append(dict(item))
+            continue
         source = _absolute(item['source'], f'staged_plugins[{index}].source')
-        _no_links(Path(normalized['overwrite']) / destination)
+        if not managed:
+            _no_links(Path(normalized['overwrite']) / destination)
         plugins.append(dict(source=str(source),
                             destination=destination, sha256=item['sha256']))
-    _no_links(Path(normalized['overwrite']) / PROVIDER_DESTINATION)
+    if not managed:
+        _no_links(Path(normalized['overwrite']) / PROVIDER_DESTINATION)
     dependencies = value['dependencies']
     if not isinstance(dependencies, list):
         raise SetupError('dependencies must be a list of pinned external artifacts')
@@ -387,6 +393,10 @@ def _assess(context):
         require(needed <= set(values), 'Missing declared native provider capabilities: ' + ', '.join(sorted(needed - set(values))))
     check('provider.capabilities', capabilities, 'Build/acquire the matching native provider; pin an edition-specific capability manifest for its exact DLL. Version strings do not establish native startup/menu support.')
     for item in cfg['staged_plugins']:
+        if managed:
+            checks.append(dict(id='staged.' + item['destination'], status='deferred-to-owned-mo2-start',
+                               required=False, detail='Bridge verifies the registered source and destination.'))
+            continue
         check('staged.' + item['destination'], lambda item=item: _read_pin({'path': item['source'], 'sha256': item['sha256']}),
               'Supply the exact immutable external staged source; runtime staging occurs only in a later separately admitted owned session.')
     if selected['edition'] == 'vr':

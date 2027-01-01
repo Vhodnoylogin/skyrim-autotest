@@ -86,6 +86,10 @@ def source(state, bridge, manager, original, token):
     _need(PureWindowsPath(host['real']) == folder / _PROVIDER, 'wrong source DevBench path')
     provider, = launch_vfs.normalize_pins([dict(path=_PROVIDER, sha256=host['sha256'], real=host['real'])])
     info['sourceDevBench'] = provider
+    for dependency in cfg.get('inspect_dependencies', {}).values():
+        for name, pin in dependency['modules'].items():
+            if name.casefold() == 'devbench.dll':
+                _need(pin == provider['sha256'], 'source DevBench conflicts with the inspect dependency pin')
     if not explicit:
         resources = row.get('resources') or {}
         entries = [r for r in resources.get('entries', []) if isinstance(r, dict)

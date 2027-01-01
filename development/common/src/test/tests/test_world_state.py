@@ -48,6 +48,39 @@ class WorldStateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     provider_plan.prepare(dict(cfg, game_edition='vr' if ed == 'se' else 'se'), self.scenario)
 
+    def test_native_agent_resolves_host_from_bridge_without_mutating_dispatch(self):
+        for ed in ('se', 'vr'):
+            cfg = dict(self.cfg, game_edition=ed, bridge_environment='mo2-environment/1',
+                       required_mods=['Core'], interactive_session={'enabled': True})
+            with self.subTest(ed=ed), patch.object(component_selection, 'selected', return_value=(ed,)), \
+                    patch.object(world_state, '_host', side_effect=AssertionError):
+                planned = provider_plan.prepare(cfg, dict(steps=[]))
+                self.assertEqual(provider_plan.prepare(planned, self.scenario), planned)
+                self.assertNotIn('vfs_pins', planned)
+                dependencies = planned['inspect_dependencies']
+                provider_plan.validate(planned, self.scenario, {})
+                inspect_dependencies.planned(self.scenario, planned)
+                before = deepcopy(planned)
+                source = dict(path=world_state.HOST, real=str(self.host), sha256=sha(self.host))
+                state = dict(configuration=planned, preflight={})
+                with self.assertRaisesRegex(ValueError, 'resolved Bridge'):
+                    inspect_dependencies.bound(state, dependencies)
+                state['preflight']['sourceDevBench'] = source
+                proof = inspect_dependencies.bound(state, dependencies)
+                self.assertEqual(proof['world_observer']['modules'],
+                                 {'devbench.dll':sha(self.host), world_state.DLL.lower():sha(self.reader)})
+                self.assertEqual(inspect_dependencies.policy(proof), proof)
+                self.assertEqual(planned, before)
+                with self.assertRaises(ValueError):
+                    inspect_dependencies.policy(dependencies)
+                with patch.dict(source, sha256='no digest'), self.assertRaises(ValueError):
+                    inspect_dependencies.bound(state, dependencies)
+                with patch.dict(dependencies['world_observer']['modules'], {'devbench.dll':'a'*64}), \
+                        self.assertRaises(ValueError):
+                    inspect_dependencies.bound(state, dependencies)
+                pinned = provider_plan.prepare(dict(cfg, vfs_pins=[source]), self.scenario)
+                self.assertEqual(pinned['inspect_dependencies'], proof)
+
     def test_refuse_different_schema_source_or_host(self):
         cfg = dict(self.cfg, game_edition='se')
         planned = provider_plan.prepare(cfg, self.scenario)

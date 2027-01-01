@@ -65,6 +65,18 @@ class EditionTests(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigurationError, 'exclusive'):
             config.configure(dict(value, root_builder_passive={}))
 
+    def test_registered_staging_only_for_bridge_and_no_local_path(self):
+        row = dict(resourceId='approved-reader', destination='SKSE/Plugins/Reader.dll', sha256='a'*64)
+        value = dict(self.value, bridge_environment='mo2-environment/1', staged_plugins=[row])
+        plan = config.configure(value)
+        self.assertEqual(config.configure(plan)['staged_plugins'], [row])
+        with self.assertRaises(config.ConfigurationError):
+            config.configure(dict(self.value, staged_plugins=[row]))
+        for extra in (dict(resourceId='..'), dict(source='some.dll'), dict(sha256='X'),
+                      dict(destination='SKSE/Plugins/../outside.dll'), dict(destination='SKSE/Plugins/other.json')):
+            with self.subTest(extra=extra), self.assertRaises(config.ConfigurationError):
+                config.configure(dict(value, staged_plugins=[dict(row, **extra)]))
+
     def test_staged_devbench_and_hit_witness_must_pin_the_same_image(self):
         witness_pin = 'a' * 64
         value = dict(self.value, engine_hit_witness={'devbenchSha256': witness_pin})

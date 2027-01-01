@@ -110,11 +110,12 @@ def prepare(configuration, scenario):
     if edition not in BUILDS or (components is not None and edition not in components):
         raise ValueError('The installed Autotest edition does not match this configuration')
     dependencies = configuration.get('inspect_dependencies', {})
+    managed = bool(configuration.get('bridge_environment'))
     if 'inspect_dependencies' in configuration:
-        dependencies = inspect_dependencies.policy(dependencies)
+        dependencies = inspect_dependencies.policy(dependencies, bridge_world=managed)
     declared = dependencies.get(KIND)
     target = _pin(configuration, DEST)
-    if target and not explicit and declared:
+    if target and not explicit and declared and 'devbenchSource' not in declared:
         return configuration  # Already managed by an explicitly pinned, checked setup.
     image, schema, version = BUILDS[edition]
     result = dict(configuration)
@@ -131,15 +132,18 @@ def prepare(configuration, scenario):
                 or not 0 < info.st_size <= 4 * 1024 * 1024 or sha(source) != image):
             raise ValueError('Changed or mismatched Autotest world reader')
         row = dict(destination=DEST, source=str(source), sha256=image)
-        result['staged_plugins'] = config.validate_staged_rows([*configuration.get('staged_plugins', ()), row])
+        result['staged_plugins'] = config.validate_staged_rows(
+            [*configuration.get('staged_plugins', ()), row], managed=managed)
         config.check_staging_limits(result)
     host = _pin(result, HOST)
-    if not host:
+    if not host and not managed:
         host = _host(configuration)
         result['vfs_pins'] = launch_vfs.normalize_pins([*configuration.get('vfs_pins', ()), host])
-    if host.get('absent') or not _pin(result, DEST):
+    if (host and host.get('absent')) or not _pin(result, DEST):
         raise ValueError('World checks need the active DevBench host and Autotest core')
-    pins = {'devbench.dll': host['sha256'], DLL.lower(): image}
+    pins = {DLL.lower(): image}
+    if host:
+        pins['devbench.dll'] = host['sha256']
     if declared:
         modules = {name.lower(): digest for name, digest in declared['modules'].items()}
         if declared['inputSchemaSha256'] != schema or not pins.items() <= modules.items():
@@ -149,7 +153,10 @@ def prepare(configuration, scenario):
                  'equals': {'schemaVersion': 1, 'ok': True, 'observerVersion': version, 'readOnly': True,
                             'phase': 'skse_main_thread_task', 'domains.references': True, 'domains.nodes': True}}
         declaration = dict(inputSchemaSha256=schema, modules=pins, probe=probe)
-        result['inspect_dependencies'] = inspect_dependencies.policy({**dependencies, KIND: declaration})
+        if not host:
+            declaration['devbenchSource'] = 'bridge'
+        result['inspect_dependencies'] = inspect_dependencies.policy({**dependencies, KIND: declaration},
+                                                                     bridge_world=managed)
     return result
 
 

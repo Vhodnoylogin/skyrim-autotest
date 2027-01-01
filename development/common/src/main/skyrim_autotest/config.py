@@ -40,7 +40,7 @@ def check_staging_limits(configuration):
                                sizeBytes=size, limitBytes=MAX_FILE_BYTES)
 
 
-def validate_staged_rows(plugins):
+def validate_staged_rows(plugins, *, managed=False):
     """Report malformed staging declarations before consulting the environment."""
     if not isinstance(plugins, list):
         raise _field_error('staged_plugins', 'invalid-type', 'must be an array')
@@ -49,6 +49,14 @@ def validate_staged_rows(plugins):
         row = f'staged_plugins[{index}]'
         if not isinstance(plugin, dict):
             raise _field_error(row, 'invalid-type', 'must be an object')
+        if managed and 'resourceId' in plugin:
+            from .bridge_environment import _resource
+            from .session_guard import Blocked
+            try:
+                _resource(plugin, plugin=True)
+            except Blocked as error:
+                raise _field_error(row, 'invalid-value', str(error)) from error
+            continue
         if plugin.keys() != fields:
             missing = sorted(fields - plugin.keys())
             unexpected = sorted({key if isinstance(key, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,63}', key)
@@ -140,7 +148,7 @@ def configure(value, base=None, *, discover_installed=False):
     unknown = set(value) - CONFIG_KEYS - set(legacy_adapters.features('CONFIG'))
     if unknown:
         raise ConfigurationError("Unknown configuration fields: " + ", ".join(sorted(unknown)))
-    plugins = validate_staged_rows(value.get('staged_plugins', []))
+    plugins = validate_staged_rows(value.get('staged_plugins', []), managed=bool(value.get('bridge_environment')))
     base = Path(base or Path.cwd()).resolve()
     result = dict(value)
     result['game_edition'] = selected['edition']
@@ -199,7 +207,9 @@ def configure(value, base=None, *, discover_installed=False):
         result['test_extensions'] = _validated(pin_paths, result['test_extensions'], base, errors=(ValueError, OSError, RuntimeError))
     if 'inspect_dependencies' in result:
         from .inspect_dependencies import policy as inspect_policy
-        result['inspect_dependencies'] = _validated(inspect_policy, result['inspect_dependencies'], errors=(TypeError, ValueError))
+        def inspect_inputs(declarations):
+            return inspect_policy(declarations, bridge_world=bool(result.get('bridge_environment')))
+        result['inspect_dependencies'] = _validated(inspect_inputs, result['inspect_dependencies'], errors=(TypeError, ValueError))
     if 'copied_profile_mods' in result:
         from .copied_profile import validate as validate_copied_profile
         if selected['edition'] != 'se' or result.get('reuse_test_profile'):
@@ -450,6 +460,9 @@ def configure(value, base=None, *, discover_installed=False):
                 for dependency in result.get('inspect_dependencies', {}).values()
                 for name, digest in dependency['modules'].items()):
             raise ConfigurationError('Staged DLL SHA-256 conflicts with an inspect dependency pin: ' + target.name)
+        if 'resourceId' in plugin:
+            normalized.append(dict(plugin))
+            continue
         try:
             source = str((base / Path(plugin['source']).expanduser()).resolve())
         except (OSError, RuntimeError, ValueError) as error:
