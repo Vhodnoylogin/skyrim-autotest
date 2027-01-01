@@ -163,6 +163,14 @@ receipt belongs to this instance, server boot, profile and lease. A missing
 capability blocks the affected operation. A native installation never falls
 back to local profile edits. A version string alone cannot qualify a build.
 
+For each native launch and restart, the prepared game version must agree
+with the Launch Queue target. The Bridge executable digest and size must
+remain stable. After two DevBench health observations, Autotest checks
+the file version at the owned process path and rechecks the PID and
+creation time. See `prelaunchGameVersion` and `gameVersionProof` in the run.
+These checks bind the requested build without imposing a fixed release list.
+Each operation can still require its own runtime or provider capability.
+
 Keep Autotest runtime data outside the installation, checkout, game and MO2
 trees. Each run owns its results under `<runtime>/runs/<runId>/`. With
 the new portable Bridge layout, Bridge reads its own service configuration

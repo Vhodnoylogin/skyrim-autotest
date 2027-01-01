@@ -251,7 +251,7 @@ def _authorize_send(session, original, token, reservation, deadline, *,
         restart, dispatch = _reserved_dispatch(state, reservation)
         if dispatch.get('outcome') != 'unknown' or 'prelaunchTarget' in dispatch:
             raise Refused('Bridge launch authorization already used or closed; never replay')
-    proof = vfs = vfs_refusal = room = hardware = profile = reason = None
+    proof = vfs = vfs_refusal = room = hardware = profile = reason = version = None
     gate = 'ownership'
     try:
         if state.get('phase', '').startswith('stop-and-restore'):
@@ -260,10 +260,12 @@ def _authorize_send(session, original, token, reservation, deadline, *,
         proof, capabilities = _refresh_target(state, original, token, reservation, deadline, request=request, native=native)
         environment = None
         if state['configuration'].get('bridge_environment'):
-            from . import bridge_environment
+            from . import bridge_environment, bridge_readiness
             gate = 'bridge-environment'
             environment = bridge_environment.verify(state, token, request,
                 min(bridge_environment.ENVIRONMENT_TIMEOUT, _remaining(deadline)))
+            gate = 'game-version'
+            version = bridge_readiness.game_target(state)
             _remaining(deadline)
         gate = 'bridge-vfs'
         needs_vfs = launch_vfs.required(state['configuration'])
@@ -314,6 +316,8 @@ def _authorize_send(session, original, token, reservation, deadline, *,
             dispatch.update(outcome='not-sent', reason=reason, predispatchRefusal=gate)
         if proof is not None:
             dispatch['prelaunchTarget'] = proof
+        if version is not None:
+            dispatch['prelaunchGameVersion'] = version
         if vfs is not None:
             dispatch['prelaunchVfs'] = vfs
         if vfs_refusal is not None:

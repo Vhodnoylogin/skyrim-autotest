@@ -139,7 +139,8 @@ class EnvironmentTests(unittest.TestCase):
         order = dict(modOrderSha256='3'*64, pluginOrderSha256='4'*64)
         requirements = {k:body[k] for k in ('requiredMods','pluginOrder') if k in body}
         proof = self.row['evidence']
-        proof.update(observedOrder=order, requirements=dict(requirements, verified=True, **order),
+        proof.update(gameVersion='1.7.104.0', game=dict(sha256='5'*64, size=300),
+                     observedOrder=order, requirements=dict(requirements, verified=True, **order),
                      configProtection=dict(files=3, bytes=124, sha256='b'*64, verified=True, protectionActive=True))
         if body.get('originalSaves'):
             roots = {k:dict(files=0,bytes=0,directories=0,state='absent',sha256='5'*64) for k in
@@ -169,6 +170,9 @@ class EnvironmentTests(unittest.TestCase):
         self.assertNotIn('staged_plugins', self.cfg)
         proof = self.row['evidence']
         self.assertEqual(proof['requirements']['pluginOrder'], dict(active=['A.esp'], inactive=[]))
+        for change in [dict(gameVersion='1.6.1170.0'), dict(game=dict(sha256='1'*64, size=300)), dict(game=None)]:
+            with self.subTest(change=change), patch.dict(proof, change), self.assertRaises(env.Blocked):
+                env.verify(self.state, 'private', self.request, 1)
         for section, key, wrong in (('requirements','requiredMods',[]), ('requirements','verified',1),
                                     ('requirements','pluginOrder',{}), ('observedOrder','pluginOrderSha256','8'*64),
                                     ('configProtection','files',True), ('configProtection','bytes',25),

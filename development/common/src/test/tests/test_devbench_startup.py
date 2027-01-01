@@ -67,6 +67,45 @@ class AdmissionTests(unittest.TestCase):
         self.health['frame'] = 16
         self.assertEqual(admission.poll()['game'], self.game)
 
+    def test_native_runtime_matches_queued_prepared_and_live_game_without_pinning_one_build(self):
+        from skyrim_autotest import bridge_readiness, launch_target
+        state = self.session.state
+        state['configuration'] = dict(bridge_environment='mo2-environment/1', game_edition='vr',
+                                      game=state['launchIntents']['game']['directory'])
+        target = dict(edition='vr',game=self.game['path'],gameVersion='1.4.15.0')
+        state['launchNotice'] = dict(target=target)
+        lease = state['environmentLease'] = dict(gameVersion='1.4.15',game=dict(sha256='a'*64,size=300))
+        def start():
+            admission = self.admission()
+            self.assertIsNone(admission.poll())
+            self.health['frame'] += 1
+            return admission.poll()
+        with patch.object(launch_target,'game_version',return_value='1.4.15.0') as read:
+            verified = start()['evidence']['gameVersionProof']
+            self.assertEqual((verified['fileVersion'],verified['pid'],verified['birth']),
+                             (target['gameVersion'],self.game['pid'],self.game['birth']))
+            self.assertEqual(verified['image'],lease['game'])
+            for invalid in (None, True, '1.4', '1.4.15.1', '1.4.15.0x'):
+                with self.subTest(invalid=invalid), self.assertRaises(bridge_readiness.Blocked):
+                    read.return_value = invalid
+                    start()
+            read.return_value = '1.4.15.0'
+            with patch.dict(target,game='D:/other/SkyrimVR.exe'), self.assertRaises(bridge_readiness.Blocked):
+                start()
+            with patch.dict(lease,game=dict(sha256='a'*64,size=True)), self.assertRaises(bridge_readiness.Blocked):
+                start()
+            for version in ('1.5.97.0','1.6.1179.0','1.7.104.0'):
+                with self.subTest(version=version):
+                    self.selected.update(edition='se',executable='SkyrimSE.exe')
+                    self.health.update(vr=False,exe='SkyrimSE.exe')
+                    state['configuration']['game_edition'] = 'se'
+                    path = state['configuration']['game'] + r'\SkyrimSE.exe'
+                    state['owned'][0]['identity']['path'] = path
+                    target.update(edition='se',game=path,gameVersion=version)
+                    lease.update(gameVersion=version)
+                    read.return_value = version
+                    self.assertEqual(start()['evidence']['gameVersionProof']['fileVersion'],version)
+
     def test_static_frames_from_two_runtime_sources_do_not_cross_qualify(self):
         other = self.write('other.json', {'port': 8922})
         def read(port, route, **kwargs):

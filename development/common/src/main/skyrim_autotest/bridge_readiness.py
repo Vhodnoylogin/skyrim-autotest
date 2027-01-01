@@ -1,6 +1,7 @@
 """Bind native manager receipts to one source profile and one environment lease."""
 from copy import deepcopy
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
+import re
 from urllib.parse import urlencode
 
 from . import launch_vfs, native, plugin_order, transport
@@ -147,6 +148,38 @@ def _counts(data, keys):
             and all(type(data.get(k)) is int and data[k] >= 0 for k in keys))
 
 
+def _version(value):
+    # MO2 can omit the last zero component of the Windows file version.
+    _need(isinstance(value, str) and re.fullmatch(r'[0-9]{1,5}(?:\.[0-9]{1,5}){2,3}', value),
+          'missing or invalid game version')
+    parts = tuple(map(int, value.split('.')))
+    return parts if len(parts) == 4 else (*parts, 0)
+
+
+def game_target(state, game=None):
+    """Bind a native launch to the queued game without a list of supported builds."""
+    from . import launch_target
+    cfg, lease = state['configuration'], state['environmentLease']
+    edition = cfg['game_edition']
+    image = PureWindowsPath(cfg['game']) / launch_target.GAME[edition]
+    version = _version(lease.get('gameVersion'))
+    pin = lease.get('game')
+    _need(_counts(pin, ('size',)) and pin['size'] > 0, 'missing executable receipt')
+    proof = dict(preparedGameVersion=lease['gameVersion'], image=deepcopy(pin))
+    if 'launchNotice' in state:
+        target = state['launchNotice'].get('target')
+        _need(isinstance(target, dict) and target.get('edition') == edition and
+              isinstance(target.get('game'), str) and PureWindowsPath(target['game']) == image and
+              _version(target.get('gameVersion')) == version, 'queued game and prepared game differ')
+        proof['queuedGameVersion'] = target['gameVersion']
+    if game is not None:
+        _need(PureWindowsPath(game['path']) == image, 'running executable differs from prepared game')
+        observed = launch_target.game_version(Path(game['path']))
+        _need(_version(observed) == version, 'running game file version differs from prepared game')
+        proof.update(fileVersion=observed, pid=game['pid'], birth=game['birth'])
+    return proof
+
+
 def _originals(data, lease):
     labels = {'source-profile', 'documents-saves', 'documents-mo2-alias'}
     if lease['sourceProfile'] != lease['originalProfile']:
@@ -164,6 +197,8 @@ def matches(evidence, lease, state):
     options = lease['guards']
     prepared = state == 'prepared'
     if prepared:
+        if any(key in lease and not json_equal(lease[key], evidence.get(key)) for key in ('game', 'gameVersion')):
+            return False
         requirements = evidence.get('requirements')
         order = evidence.get('observedOrder')
         if not (isinstance(requirements, dict) and requirements.get('verified') is True
@@ -189,7 +224,7 @@ def remember(state, lease, evidence, prepared):
     if prepared:
         lease['requirements'] = deepcopy(evidence['requirements'])
         lease['configProtection'] = deepcopy(evidence['configProtection'])
-        for key in ('launcher', 'loader', 'gameVersion', 'profileOrder'):
+        for key in ('launcher', 'loader', 'game', 'gameVersion', 'profileOrder'):
             if key in evidence:
                 lease[key] = deepcopy(evidence[key])
         state['preflight']['loaderContract'] = lease.get('launcher')
