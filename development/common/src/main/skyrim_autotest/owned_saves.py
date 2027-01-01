@@ -551,7 +551,10 @@ def perform(backend, req, restart_prepare=None):
         load = load_request(state, record['stem'])
         check_load(state, load, b.call)
     load_settings = None
-    if se and not restarting:
+    if se:
+        # Papyrus cannot be relied on while a native dialog blocks the new
+        # process at Main Menu. Read GMSTs in the running source world. The
+        # destination must still present the exact text and buttons twice.
         from . import load_modal
         load_settings = load_modal.prepare(b)
     _saved_pair(state, target, tag)
@@ -633,8 +636,6 @@ def perform(backend, req, restart_prepare=None):
             from .fixture_confirmation import confirm_pending_owned_load
             if not confirm_pending_owned_load(b, transition, record):
                 from . import load_modal
-                if load_settings is None:
-                    load_settings = load_modal.prepare(b)
                 load_modal.handle(b, transition, load_settings)
         b.pause(.2)
     from .bootstrap import wait_gameplay_ready

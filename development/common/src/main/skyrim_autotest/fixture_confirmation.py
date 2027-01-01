@@ -129,9 +129,8 @@ def confirm_pending_owned_load(backend, transition, record):
     if previous is not None:
         raise ValueError('Owned save confirmation already attempted; never replay')
     from pathlib import Path
-    from .owned_saves import pair
-    if pair(Path(intent['directory']), intent['stem']) != intent['files']:
-        raise ValueError('Owned save pair changed before exact confirmation')
+    from .owned_saves import _saved_pair
+    _saved_pair(state, Path(intent['directory']), intent['saveTag'])
     fresh = backend.call('menu', {'action': 'describe'})
     if fresh != descriptor or type(fresh.get('cancelIndex')) is not int:
         raise ValueError('Owned save confirmation changed before answer')

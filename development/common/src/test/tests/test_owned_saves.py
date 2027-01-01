@@ -295,6 +295,13 @@ class OwnedSaveTests(unittest.TestCase):
         startup.assert_called_once();ready.assert_called_once()
 
     def test_se_restart_load_uses_native_listener_cursor_without_pregame_papyrus(self):
+        self._se_restart(False)
+
+    def test_se_restart_uses_source_gmsts_for_double_checked_native_menu(self):
+        self._se_restart(True)
+
+    def _se_restart(self, modal):
+        from skyrim_autotest import load_modal
         self.complete()
         self.b.s.state['configuration']['game_edition'] = 'se'
         target = Path(self.b.s.state['ownedSaveDirectory'])
@@ -303,8 +310,22 @@ class OwnedSaveTests(unittest.TestCase):
             return str(target)
         self.b.pap = pap
         execute = self.b.call
+        settings = {key:key for key in load_modal.KEYS}
+        settings.update(sLoadVanillaSaveWithMods='Creations?', sYes='Yes', sNo='No')
+        def prepare(backend):
+            self.assertEqual(backend.s.state['game']['pid'], 17)
+            return settings
+        replies = []
         def call(tool, args):
             result = execute(tool, args)
+            if tool == 'menu' and modal and self.b.s.state['game']['pid']==18:
+                replies.append(args['action'])
+                if args['action'] == 'list' and 'accept' not in replies:
+                    return {'messageBoxOpen':True}
+                if args['action'] == 'describe':
+                    return dict(messageBoxOpen=True, bodyText='Creations?', buttons=['Yes','No'], cancelIndex=-1)
+                if args['action'] == 'accept':
+                    return dict(queued=True, action='accept', index=0)
             if tool == 'game' and args['action'] == 'list':
                 self.assertNotIn('dir', args)
                 self.assertTrue((target / (args['filter'] + '.ess')).is_file())
@@ -320,13 +341,16 @@ class OwnedSaveTests(unittest.TestCase):
         native_startup = [event(1, 'dataLoaded'),
                           {'seq': 2, 'topic': 'menu', 'data': {'name': 'Main Menu', 'opening': True}},
                           *[{'seq': seq, 'topic': 'input', 'data': {}} for seq in range(3, 6)]]
-        lifecycle = [event(6, 'preLoadGame'), event(7, 'postLoadGame')]
+        offset = int(modal)
+        lifecycle = [event(6+offset, 'preLoadGame'), event(7+offset, 'postLoadGame')]
+        opening = [{'headSeq':6,'events':[{'seq':6, 'topic':'menu',
+                    'data':{'name':'MessageBoxMenu','opening':True}}]}] if modal else []
         with patch('skyrim_autotest.game_restart.start', side_effect=restart), \
              patch('skyrim_autotest.startup_ui.listener_baseline', return_value=({}, 5)) as baseline, \
-             patch('skyrim_autotest.load_modal.prepare') as gmst, \
+             patch('skyrim_autotest.load_modal.prepare', side_effect=prepare) as gmst, \
              patch('skyrim_autotest.bootstrap.prepare_startup_screen') as startup, \
              patch('skyrim_autotest.transport.request', side_effect=[{'headSeq': 5, 'events': native_startup},
-                 {'headSeq': 7, 'events': lifecycle}, {'headSeq': 7, 'events': []}]), \
+                 *opening, {'headSeq': 7+offset, 'events': lifecycle}, {'headSeq': 7+offset, 'events': []}]), \
              patch('skyrim_autotest.bootstrap.wait_gameplay_ready', return_value=({'playerLoaded': True}, {})), \
              patch('skyrim_autotest.platform.initialize_controllers'):
             value = owned_saves.perform(self.b, self.request('restart_game'))['lifecycle']
@@ -338,8 +362,35 @@ class OwnedSaveTests(unittest.TestCase):
         commands = [args for tool, args in self.b.calls if tool == 'game']
         self.assertEqual([args['action'] for args in commands], ['save', 'list', 'load'])
         self.assertNotIn('dir', commands[-1])
-        gmst.assert_not_called()
+        gmst.assert_called_once_with(self.b)
+        if modal:
+            self.assertEqual(replies[:4], ['list','describe','describe','accept'])
+            self.assertEqual(replies.count('accept'), 1)
         startup.assert_not_called()
+
+    def test_exact_confirmation_rechecks_the_live_bridge_pair_without_opening_profile_files(self):
+        from skyrim_autotest.fixture_confirmation import confirm_pending_owned_load
+        self.complete()
+        state = self.b.s.state
+        tag = self.request()['saveTag']
+        record = state['ownedSaves'][tag]
+        state['environmentLease'] = {'ownedSaves': {'mode':'devbench-files'}}
+        policy = dict(bodyText='Load?', buttons=['Yes','No'], index=0)
+        state['configuration'].update(game_edition='se', owned_fixture_confirmation=policy)
+        intent = dict(requestAttempted=True, acknowledged=True, game=state['game'], saveTag=tag,
+                      stem=record['stem'], files=record['files'], directory=state['ownedSaveDirectory'])
+        transition = state['ownedLoadTransition'] = dict(loadIntent=intent, completed=False, saveTag=tag)
+        dialog = dict(bodyText='Load?', buttons=['Yes','No'], messageBoxOpen=True, cancelIndex=-1)
+        with patch.object(owned_saves, 'pair', side_effect=AssertionError('local read')), \
+             patch.object(owned_saves, '_bridge_pairs', side_effect=[{}, {record['stem']:record['files']}]), \
+             patch.object(self.b, 'call', side_effect=[dialog,dialog,dialog,
+                 dict(action='accept', queued=True, index=0), {}]) as calls:
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                confirm_pending_owned_load(self.b, transition, record)
+            self.assertNotIn('exactConfirmation', transition)
+            self.assertTrue(confirm_pending_owned_load(self.b, transition, record))
+            self.assertTrue(transition['exactConfirmation']['acknowledged'])
+            self.assertEqual(sum(c.args[1]['action']=='accept' for c in calls.call_args_list), 1)
 
     def test_se_restart_mapping_refuses_a_matching_marker_in_a_foreign_native_folder(self):
         state = self.b.s.state

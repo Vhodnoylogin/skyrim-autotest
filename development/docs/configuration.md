@@ -202,6 +202,22 @@ sizes and SHA-256 again, and sends a receipt for that exact checkpoint before
 Bridge may remove the temporary profile. An unresolved pair requires recovery.
 No game results belong in the Bridge installation or shared Overwrite.
 
+An incomplete ESS or SKSE observation resets the stability timer. The
+executor waits within the existing deadline and reads again without sending
+a second save request. A missing event still fails the test. During explicit
+recovery of a failed run, an interrupted pair can be preserved in
+`recovered-saves/` if its exact name, acknowledgement, launch identity and
+the complete Bridge inventory match. This evidence cannot qualify a load.
+Keep the lease open when the game or the file set cannot be identified.
+Check the saved operation ID and terminal refusal details before recovery.
+Missing confirmation is never permission to repeat a mutation.
+
+For a managed SE restart the original live world supplies the localized
+load-confirmation settings. After restart the Papyrus VM may be paused
+at Main Menu. The executor matches the full text, button order and cancel
+index twice against the native menu in the new process. Only the ordered
+load events and the observed destination world can confirm completion.
+
 Native acceptance checklist
 
 1. Reconnect each test edition and verify the selected instance, original

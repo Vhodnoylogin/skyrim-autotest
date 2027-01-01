@@ -212,6 +212,7 @@
     "gameVersions": ["SE/AE 1.7.104.0", "VR 1.4.15"],
     "targetRelease": "",
     "completedOn": "",
+    "progress": "On 2027-01-02 the first SE save exposed a partial co-save read and a private plugins.txt rewrite. The failed attempt was recovered under its own reservation. With ca9be05 and Bridge e48c353 both pairs, first load and both checkpoints succeeded. The second process stopped at a blocking dialog. Restart and agent acceptance remain open.",
     "acceptance": [
       "Run through the shared Launch Queue in disposable test profiles and preserve original saves, profiles and game roots.",
       "Confirm the correct world and inventory after loading each save, prove process replacement on restart and verify the archived ESS and SKSE pairs.",
