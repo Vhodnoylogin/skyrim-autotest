@@ -1650,7 +1650,10 @@ class Session:
             verify_original_saves(self)
         steam_restore.reopen(self)
         profile = self.state.get('testProfile')
-        if self.state.get('reusableProfile'):
+        if self.state.get('bridgeOwnsProfile'):
+            from . import bridge_save_receipts
+            bridge_save_receipts.collect(self)
+        elif self.state.get('reusableProfile'):
             from . import profile_cache
             value = self.state['reusableProfile']
             profile_cache.release(ROOT, P.profiles, value['key'], value['name'],
@@ -1746,7 +1749,8 @@ class Session:
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
             'seInventoryActions', 'vrDriverQualification', 'vrMotionAttempts', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
             'admissionId', 'dispatchInputs', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody',
-            'preparedInputsAtDispatch', 'profileOrderInputs', 'qualificationProfileInputs', 'skseLogCleanup')
+            'preparedInputsAtDispatch', 'profileOrderInputs', 'qualificationProfileInputs', 'skseLogCleanup',
+            'bridgeSaveArchive')
             if key in self.state)
         if self.state.get('environmentLease'):
             lease = self.state['environmentLease']

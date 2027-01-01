@@ -87,6 +87,9 @@ def start(backend,before_launch=None):
     selected = target(state['configuration'])
     se = selected['edition'] == 'se'
     candidates = [Path(path) for path in state['configuration'].get('devbench_runtime_files', [])]
+    if not candidates and state['configuration'].get('bridge_environment'):
+        from .editions import runtime_candidates
+        candidates = runtime_candidates(state['configuration'])
     if not candidates:
         raise ValueError('Restart requires explicit DevBench runtime paths')
     for process in native.processes():

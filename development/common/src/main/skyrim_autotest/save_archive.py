@@ -313,8 +313,8 @@ def _save(directory, state, rows, scoped, slot, tag):
              and re.fullmatch(r'[A-Za-z0-9_-]{1,160}', stem)
              and (stem == requested or stem.startswith(requested + '_')),
              'Owned save intent, original completion and final run state differ')
-    _require(ntpath.basename(state['profileArchive']) == 'test-profile', 'Owned test profile was not archived')
-    saves = directory / 'test-profile' / 'saves'
+    from .bridge_save_receipts import archive_path
+    saves = archive_path(directory, state)
     for suffix in ('ess', 'skse'):
         _entries(saves / f'{stem}.{suffix}')
     files = owned_saves.archived_pair(saves, stem)
@@ -350,7 +350,7 @@ def _load(directory, state, rows, scoped, slot, tag, record, save_proof):
     intent, ordinal, destination = transition['loadIntent'], transition['ordinal'], record['cell']
     save_directory = state['ownedSaveDirectory']
     default_mapping = state.get('ownedSaveMappingProbe', {}).get('kind') == VR_NONCE_MODE
-    _require(not default_mapping or state['gameEdition'] == 'vr',
+    _require(not default_mapping or state['gameEdition'] == 'vr' or state.get('bridgeSaveArchive'),
              'Default native load mapping is specific to the guarded VR provider')
     request = owned_saves.load_request(state, record['stem'], se_restart=restarting and state['gameEdition'] == 'se')
     if request.get('requirePlugins'):
@@ -438,6 +438,9 @@ def verify(directory, section, index, readback_index=None):
                  and json_equal(scenario, state['scenario']) and scenario_hash == state['scenarioHash'],
                  'Archive lacks a final run state bound to the exact original scenario and game process')
         output.update(runId=run_id, edition=edition, scenarioSha256=scenario_hash)
+        if state['configuration'].get('bridge_environment'):
+            _require(state.get('bridgeSaveArchive') and json_equal(state['bridgeSaveArchive'],
+                     result.get('bridgeSaveArchive')), 'Bridge save receipt differs from the final report')
         validate(scenario, state.get('configuration'))
         tag, slots = _slots(directory, scenario, section, index, run_id, readback_index)
         _require('owned_saves.py' in state['executorHashes'], 'Run has no owned-save executor source pin')

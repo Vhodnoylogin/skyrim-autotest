@@ -95,15 +95,10 @@ def checkpoint_after_exit(session, token, timeout=30):
     row = env._after_exit(state['configuration'], lease, token, transport.request, timeout)
     if not env._bound(row, lease) or row.get('state') != 'awaitingCheckpoint':
         raise Blocked('Bridge has not confirmed exit for owned saves')
-    expected = []
-    for record in state.get('ownedSaves', {}).values():
-        if record.get('completed') is not True:
-            raise Blocked('Unconfirmed in-game save; preserve the Bridge lease')
-        pair = {'saveStem':record['stem']}
-        for ext in ('ess','skse'):
-            file = record['files'][ext]
-            pair.update({ext+'Bytes':file['bytes'], ext+'Sha256':file['sha256']})
-        expected.append(pair)
+    try:
+        expected = env.saves.completed_pairs(state)
+    except ValueError as error:
+        raise Blocked(str(error)) from error
     while True:
         try:
             observed = env.save_candidates(session, token, launch, after_exit=True)
@@ -112,6 +107,6 @@ def checkpoint_after_exit(session, token, timeout=30):
             if time.monotonic() >= deadline:
                 raise Blocked('Save pairs did not stabilize before checkpoint')
             time.sleep(.25)
-    if sorted(observed, key=lambda r:r['saveStem']) != sorted(expected, key=lambda r:r['saveStem']):
+    if sorted(observed, key=lambda r:r['saveStem']) != expected:
         raise Blocked('Bridge save set differs from completed game events')
     env.checkpoint(session, token, launch, observed)

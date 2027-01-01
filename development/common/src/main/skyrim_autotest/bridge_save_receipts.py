@@ -1,7 +1,10 @@
-"""Validate Bridge save receipts without opening profile or save files."""
+"""Validate save receipts and collect verified results after Bridge returns the profile."""
 from hashlib import sha256
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 import re
+import time
+
+from .semantic_companion import json_equal
 
 
 def digest(value):
@@ -57,3 +60,95 @@ def receipt(evidence, lease, state):
         elif directory is not None:
             return None
     return data
+
+
+def completed_pairs(state):
+    """Only completed game events can authorize a Bridge checkpoint."""
+    result = []
+    for record in state.get('ownedSaves', {}).values():
+        if record.get('completed') is not True or record.get('ownedByAttempt') is not True:
+            raise ValueError('Unconfirmed in-game save. Preserve the Bridge lease.')
+        pair = {'saveStem': record['stem']}
+        for ext in ('ess', 'skse'):
+            file = record['files'][ext]
+            pair.update({ext + 'Bytes': file['bytes'], ext + 'Sha256': file['sha256']})
+        result.append(pair)
+    if not valid_pairs(result, state['id']):
+        raise ValueError('Invalid completed save set')
+    return sorted(result, key=lambda row: row['saveStem'])
+
+
+def _archive_receipt(state):
+    lease = state['environmentLease']
+    pairs = completed_pairs(state)
+    if (not pairs or not lease.get('ownedSaves') or lease.get('state') != 'restored'
+            or not re.fullmatch('[0-9a-f]{32}', lease['leaseId']) or lease.get('runId') != state['id']
+            or not lease.get('launchOperationId') or lease.get('pendingCheckpoint') is not None
+            or lease.get('checkpointLaunchOperationId') != lease['launchOperationId']
+            or not valid_pairs(lease.get('pairs'), state['id'])
+            or not json_equal(sorted(lease['pairs'], key=lambda p: p['saveStem']), pairs)
+            or lease.get('archiveVerified') is not True):
+        raise ValueError('Missing confirmed final Bridge save archive')
+    return dict(leaseId=lease['leaseId'], checkpointLaunchOperationId=lease['launchOperationId'],
+                directory='bridge-saves', pairs=pairs)
+
+
+def collect(session):
+    """Keep a portable copy, never move or remove the server's originals."""
+    from . import owned_saves, save_custody
+    from tempfile import TemporaryDirectory
+    from shutil import copyfileobj
+    import os
+
+    state = session.state
+    lease = state.get('environmentLease', {})
+    if not lease.get('ownedSaves') or not (state.get('ownedSaves') or lease.get('pairs')):
+        return
+    proof = _archive_receipt(state)
+    source = Path(state['configuration']['mo2']) / 'plugins/data/MO2ApIBridge/environment-results' / lease['leaseId']
+    deadline = time.monotonic() + 60
+    if (not source.is_absolute() or source != Path(lease['archiveDirectory'])
+            or save_custody._root_info(source, deadline) is None
+            or save_custody._root_info(session.dir, deadline) is None):
+        raise ValueError('Bridge archive is unavailable or outside this lease')
+    destination = session.dir / proof['directory']
+    if not os.path.lexists(destination):
+        with TemporaryDirectory(dir=session.dir) as tmp:
+            stage = Path(tmp) / 'pairs'
+            stage.mkdir()
+            for pair in proof['pairs']:
+                for ext in ('ess', 'skse'):
+                    name = pair['saveStem'] + '.' + ext
+                    with owned_saves._open_save(source / name, share_read=True) as stream:
+                        if os.fstat(stream.fileno()).st_size != pair[ext + 'Bytes']:
+                            raise ValueError('Bridge archive size changed')
+                        with (stage / name).open('xb') as output:
+                            copyfileobj(stream, output, 1024 * 1024)
+                if not _matches_files(stage, pair):
+                    raise ValueError('Bridge archive bytes differ from the confirmed save pair')
+            stage.rename(destination)
+    if (save_custody._root_info(destination, deadline) is None
+            or len(list(destination.iterdir())) != 2 * len(proof['pairs'])
+            or not all(_matches_files(destination, p) for p in proof['pairs'])):
+        raise ValueError('Incomplete or changed local save evidence')
+    state['bridgeSaveArchive'] = proof
+    session.save()
+
+
+def _matches_files(folder, pair):
+    from .owned_saves import archived_pair
+    files = archived_pair(folder, pair['saveStem'])
+    return all(files[ext] == dict(sha256=pair[ext + 'Sha256'], bytes=pair[ext + 'Bytes'])
+               for ext in ('ess', 'skse'))
+
+
+def archive_path(directory, state):
+    """Serialized absolute paths are provenance only. Read below the run directory."""
+    if state.get('configuration', {}).get('bridge_environment'):
+        proof = _archive_receipt(state)
+        if not json_equal(state.get('bridgeSaveArchive'), proof):
+            raise ValueError('Bridge checkpoint differs from the saved archive inventory')
+        return directory / proof['directory']
+    if PureWindowsPath(state.get('profileArchive', '')).name != 'test-profile':
+        raise ValueError('Owned test profile was not archived')
+    return directory / 'test-profile' / 'saves'

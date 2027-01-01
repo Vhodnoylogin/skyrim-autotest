@@ -230,6 +230,7 @@ def _change(session, lease, token, action, target, expected_profile, options=Non
     _require(_matches(row, lease, target), action + ' readback mismatch')
     if 'ownedSaves' in lease and target == 'restored':
         lease['archiveDirectory'] = row['evidence']['profile']['ownedSaves']['archiveDirectory']
+        lease['archiveVerified'] = True
     lease['state'] = target
     session.save()
 
@@ -381,6 +382,7 @@ def restore(session):
     if _matches(row, lease, 'restored'):
         if 'ownedSaves' in lease:
             lease['archiveDirectory'] = row['evidence']['profile']['ownedSaves']['archiveDirectory']
+            lease['archiveVerified'] = True
         lease['state'] = 'restored'
         session.save()
         return
@@ -440,6 +442,8 @@ def checkpoint(session, token, launch_operation_id, pairs):
             pass
     row = _read(cfg, lease, token, transport.request)
     _require(_matches(row, expected, 'prepared'), 'checkpoint not confirmed')
+    if lease.get('checkpointLaunchOperationId') != launch_operation_id:
+        lease.setdefault('checkpoints', []).append(dict(operationId=lease['checkpointOperation'], **options))
     lease.update(checkpointLaunchOperationId=launch_operation_id, pairs=options['pairs'])
     lease.pop('pendingCheckpoint', None)
     session.save()
