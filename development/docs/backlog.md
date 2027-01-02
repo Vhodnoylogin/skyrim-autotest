@@ -2,12 +2,19 @@
 
 ## Launch Queue 0.8.0 - block only conflicting resources
 
-Requested 2027-01-02. Track under [queue-resources](../../goals.md).
+Track administrative admission, conflicting resources and Vortex under
+[queue-admin, queue-resources and queue-vortex-observer](../../goals.md).
 Queue 0.7.0 requires an empty process list at acquisition and return.
 An unrelated VR session currently blocks even a background SE test.
 The separate [0.8.0 branch](https://github.com/Vhodnoylogin/Skyrim-Autotest/blob/bde7e786bf891e9bc90326a5420b1b1204f4199e/development/docs/queue-target.md)
 schedules requests against declared resources. Bridge owns the technical
 checks in the following end-to-end requirements.
+
+The Bridge team independently repeated the isolated test against host
+`51b61fbc` using the same broker and game probe. Each of the three modes
+completed two launches and two checkpoints, recovered six lost HTTP
+responses, returned the save pair and released the ticket. These were
+stand-in processes. Live Vortex admission and simultaneous VR play remain open.
 
 - Derive requirements from the target and actual operations. A background
   SE/AE run with no shared input, focus, deployment or performance claims
