@@ -426,7 +426,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-174313-107b33 verified main menu visibility, DevBench loads and inventory markers. VR 20270102-175423-4f7891 verified native selection and confirmation of New Game into RealmLorkhan. Built native enumeration, load by name, latest-save validation, menu return and quit in both editions. In-game verification of the new actions pending.",
+    "progress": "SE 20270102-185537-9b5dda passed native New, enumeration of two pairs, older save selection, refusal of stale Continue, inventory proof, return and quit (exit 0). A timing error in the external process check required reconciliation after exit. Two pairs verified and all settings restored. Repeat restart and Continue on both editions. VR 20270102-175423-4f7891 entered RealmLorkhan from New.",
     "completedOn": ""
   },
   {
@@ -439,7 +439,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Both game masters contain the MQ101 stage 0 quick-start condition. Implemented a guarded in-memory MQQuickstart selector, provider detection, explicit restore and quest/control observations. Live testing pending. A matching record alone does not qualify the transition.",
+    "progress": "SE 20270102-185537-9b5dda detected vanilla, set MQQuickstart to selector 3 before New, reached the editor, restored selector 0 and observed MQ101 stage 1000 and player controls in HelgenKeep01. Quest completion flag was false. Verify alternate paths and VR.",
     "completedOn": ""
   },
   {
@@ -452,7 +452,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "C++ adapter reads player race, sex, weight, name, head parts and face data. Added separate completion, confirmation and naming operations for stock and RaceMenu layouts. Added editor controls, race selection and bounded built-in slider and preset dispatch. Compiled and tested range and stale-observation guards. Live comparison still open.",
+    "progress": "SE vanilla 20270102-185537-9b5dda exposed 10 races and 47 controls. Confirmed a named character and verified sex, race and weight unchanged after confirmation. Stock sex control uses sliderID -1. Explicit edits and extended editor trials pending.",
     "completedOn": ""
   },
   {
@@ -478,7 +478,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "C++ implementation separates exact MESG candidates, record owner and winning override, callback module and unknown initiator or movie provider. Added the observed Scaleform filename and a separate correlation for a pending editor confirmation. Neither a file name nor a matching label proves the initiating script. Live provenance cases pending.",
+    "progress": "SE 20270102-185537-9b5dda identified vanilla Helgen choice MESG 000947D2 and Skyrim.esm as owner and final provider. The name prompt reported the initiating Autotest action, MessageBox.swf and the engine callback separately. No script inferred. Stale choice rejected. More origins and VR pending.",
     "completedOn": ""
   },
   {

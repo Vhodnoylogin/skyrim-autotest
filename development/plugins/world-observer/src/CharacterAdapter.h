@@ -47,6 +47,12 @@ inline double number(const Value& v) {
     return v.IsNumber()?v.GetNumber():std::numeric_limits<double>::quiet_NaN();
 }
 inline bool index(double n) { return n>=0 && n<65536 && n==std::floor(n); }
+// The stock RaceSex menu reserves -1 for the built-in sex switch.
+// A missing or negative ID on any other slider stays unavailable.
+inline constexpr bool builtInSwitch(std::string_view kind,double id) {
+    return kind=="sex" && id==-1.0;
+}
+static_assert(builtInSwitch("sex",-1) && !builtInSwitch("sex",-2) && !builtInSwitch("weight",-1));
 inline Observation selection;
 inline Sample controls(const Editor& editor,RE::UI* ui,RE::IMenu* menu,Action action,const json& args,
                        const Epoch& epoch,Deadline end,RE::TESNPC* base,RE::TESRace* race) {
@@ -77,12 +83,13 @@ inline Sample controls(const Editor& editor,RE::UI* ui,RE::IMenu* menu,Action ac
             const auto id=number(member(item,"sliderID"));
             const auto pos=number(member(item,"position"));
             const Range range{number(member(item,"sliderMin")),number(member(item,"sliderMax")),number(member(item,"interval"))};
-            const bool ok=kind!="unsupported" && index(id) && range.valid() && std::isfinite(pos) && active;
+            const bool sliderIdValid=index(id) || builtInSwitch(kind,id);
+            const bool ok=kind!="unsupported" && sliderIdValid && range.valid() && std::isfinite(pos) && active;
             json row={{"index",sliders.size()},{"label",label},{"kind",kind},{"available",ok},
                       {"callback",callback},{"reason",ok?json(nullptr):json(!active?"disabled":kind=="unsupported"?
                          "unknownCallback":"invalidControlData")}};
             if (std::isfinite(pos)) row["value"]=pos;
-            if (index(id)) row["sliderId"]=static_cast<int>(id);
+            if (sliderIdValid) row["sliderId"]=static_cast<int>(id);
             if (range.valid()) row.update({{"min",range.minimum},{"max",range.maximum},{"step",range.step}});
             sliders.push_back(std::move(row));
         }
