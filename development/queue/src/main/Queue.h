@@ -55,6 +55,8 @@ public:
     Scheduler& operator=(const Scheduler&)=delete;
     std::string dispatch(const launch::Peer& peer,std::string_view input);
     Json call(const launch::Peer& peer,const Json& input);
+    // Broker-local input only. No IPC command accepts process observations.
+    bool recordVortex(const Observation& sample);
 private:
     struct Store;
     std::unique_ptr<Store> db_;

@@ -42,6 +42,8 @@ int broker(const Layout& paths,WindowsHost& source) {
     requirePrepared(paths);
     Scheduler scheduler(paths.db(),source);
     bool quit=false;
+    ULONGLONG nextSample=0;
+    bool observerOk=true;
     const auto server=launch::self();
     launch::serve(launch::productionChannel(),[&](const launch::Peer& peer,std::string_view input){
         if (samePath(server.image,peer.image)) {
@@ -66,12 +68,20 @@ int broker(const Layout& paths,WindowsHost& source) {
             } catch (...) { /* strict dispatch below */ }
         }
         return scheduler.dispatch(peer,input);
-    },[&]{return quit;});
+    },[&]{
+        if(!quit && GetTickCount64()>=nextSample) {
+            nextSample=GetTickCount64()+2000;
+            const bool ok=scheduler.recordVortex(source.observeVortex());
+            if(ok!=observerOk) std::cerr<<(ok?"Vortex observation resumed\n":"Incomplete Vortex observation\n");
+            observerOk=ok;
+        }
+        return quit;
+    });
     return 0;
 }
 
 constexpr const char* help=R"(Skyrim Launch Queue 0.8.0
-  version | hello | list | history [legacy|events] [before] | dashboard
+  version | hello | list | history [legacy|events|vortex] [before] | dashboard
   new-ticket <absolute private file>
   request | permit | bind | offer <ticket file>    payload JSON on stdin
   status | acquire | heartbeat | cancel | retract <ticket file>

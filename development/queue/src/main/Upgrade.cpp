@@ -105,7 +105,12 @@ Json changeNative(const Layout& layout,Provider& provider,bool back) {
     // Only the exclusion policy changes. Check every row against the backup.
     Connection saved(backup,SQLITE_OPEN_READONLY);
     nativeDrained(saved,from);
-    for(auto table:{"tickets","events","legacy","permits","sqlite_sequence"}) {
+    std::vector<std::string> tables{"tickets","events","legacy","permits","sqlite_sequence"};
+    const auto hasObservations="SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='vortex_observations'";
+    const auto observed=scalar(db,hasObservations);
+    require(observed==scalar(saved,hasObservations),"nativeBackupMismatch");
+    if(observed=="1") tables.emplace_back("vortex_observations");
+    for(const auto& table:tables) {
         const auto query=std::string("SELECT * FROM ")+table+" ORDER BY rowid";
         Statement a(db,query.c_str()),b(saved,query.c_str());
         const int columns=sqlite3_column_count(a.stmt);

@@ -671,6 +671,19 @@
     "completedOn": "2027-01-02"
   },
   {
+    "id": "queue-vortex-observer",
+    "product": "Queue",
+    "goal": "Record Vortex process lifetimes as observed by Queue, keep Electron children separate and distinguish registered binaries from verified profile or game sessions. Require live Bridge evidence before permitting launches or deployment handoff.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.8.0",
+    "progress": "Added history vortex with PID, creation FILETIME, image, initial parent evidence, matching targets and sample times. Offline checks cover child grouping, incomplete samples, PID reuse, concurrent installations, restart, pagination and preservation across rollback. Bridge 3.1.0 has no live profile, reservation or launch API. Treat unverified deployments as blockers and keep credentials and command lines out of observations.",
+    "completedOn": ""
+  },
+  {
     "id": "queue-resources",
     "product": "Queue",
     "goal": "Acquire only resources the requested run needs. Allow a background Skyrim SE/AE test during an unrelated SteamVR game when their resources are disjoint. Report the specific conflicting resource, protect shared roots, manual sessions, input and benchmarks, and check fair scheduling and crash recovery.",
@@ -680,7 +693,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 87 resource and 106 provider assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
+    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 110 resource and 106 provider assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
     "completedOn": ""
   },
   {

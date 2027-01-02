@@ -28,8 +28,9 @@ Display format(const Json& status) {
     for(const auto& row:processes) {
         const auto id=row.value("identity",Json::object());
         const auto pid=id.value("pid",row.value("pid",0u));
+        const auto label=row.value("processRole",row.value("target",""));
         result.lines.push_back({launch::wide(field(row,"kind"))+L"  #"+std::to_wstring(pid),
-            row.value("idle",false)?L"Idle":L"Occupied",launch::wide(row.value("target","")),
+            row.value("idle",false)?L"Idle":L"Occupied",launch::wide(label),
             launch::wide(row.value("reason","")),launch::wide(row.value("profile",""))});
     }
     if(result.lines.empty()) result.lines.push_back({L"No pending tickets",L"",L"",L"",L""});

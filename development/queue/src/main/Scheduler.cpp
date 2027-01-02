@@ -2,6 +2,7 @@
 #include "Store.h"
 #include "Resources.h"
 #include <algorithm>
+#include <set>
 
 namespace queue {
 namespace {
@@ -124,6 +125,53 @@ Scheduler::Scheduler(const std::filesystem::path& db,Provider& source,std::funct
     :db_(std::make_unique<Store>(db)),source_(source),clock_(std::move(clock)) {}
 Scheduler::~Scheduler()=default;
 
+bool Scheduler::recordVortex(const Observation& sample) {
+    if(!sample.fresh(clock_())) return false;
+    try {
+        const auto tick=std::to_string(sample.at);
+        std::set<std::string> seen;
+        if(sample.rows.empty()) {
+            sql::Statement any(db_->db,"SELECT 1 FROM vortex_observations WHERE missing_since IS NULL LIMIT 1");
+            if(!any.next()) return true;
+        }
+        sql::Transaction tx(db_->db);
+        for(const auto& row:sample.rows) {
+            const auto& id=row.at("identity");
+            require(row.at("kind")=="vortex" && number(id,"pid")==number(row,"pid") &&
+                    decimal(id,"creationTimeText")<=sample.at,"invalidVortexSample");
+            fields(id,{"pid","creationTimeText","path"});
+            field(id,"path",32767);
+            const auto key=id.dump();
+            require(seen.insert(key).second,"duplicateProcess");
+            Json detail{{"parentPid",row.at("parentPid")},{"processRole",row.at("processRole")},
+                        {"registeredTargets",row.at("registeredTargets")}};
+            if(row.contains("parentCreationTimeText")) detail["parentCreationTimeText"]=row.at("parentCreationTimeText");
+            sql::Statement add(db_->db,
+                "INSERT OR IGNORE INTO vortex_observations(identity,detail,first_seen,last_seen) VALUES(?,?,?,?)",
+                {key,detail.dump(),tick,tick});
+            add.next();
+            // A disappearing Electron parent does not turn an already recorded
+            // child into an independent manager session.
+            sql::Statement update(db_->db,
+                "UPDATE vortex_observations SET last_seen=?,missing_since=NULL WHERE identity=? AND CAST(last_seen AS INTEGER)<CAST(? AS INTEGER)",
+                {tick,key,tick});
+            update.next();
+        }
+        std::vector<std::string> absent;
+        {
+            sql::Statement rows(db_->db,"SELECT identity FROM vortex_observations WHERE missing_since IS NULL AND CAST(last_seen AS INTEGER)<CAST(? AS INTEGER)",{tick});
+            while(rows.next()) if(!seen.contains(rows.text(0))) absent.push_back(rows.text(0));
+        }
+        for(const auto& old:absent) {
+            sql::Statement missing(db_->db,"UPDATE vortex_observations SET missing_since=? WHERE identity=?",{tick,old});
+            missing.next();
+        }
+        tx.commit();
+        return true;
+    } catch(...) {return false;}
+}
+
+
 std::string Scheduler::dispatch(const launch::Peer& peer,std::string_view input) {
     try {
         require(input.size()<=launch::requestLimit,"requestLimit");
@@ -179,6 +227,7 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         result["heartbeatSeconds"]=lifetime/second;
         result["maxWaiting"]=capacity;
         result["resourcePolicy"]="operation-scope/1";
+        result["vortexObservations"]="process-history/1";
         result["access"]={"interactive","background","benchmark"};
         return result;
     }
@@ -187,6 +236,26 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         const auto previous=message.at("before");
         require(previous.is_number_integer() && previous>=0 && previous<=INT64_MAX,"historyCursor");
         const auto source=field(message,"source");
+        if(source=="vortex") {
+            sql::Statement rows(db_->db,
+                "SELECT seq,identity,detail,first_seen,last_seen,COALESCE(missing_since,'') "
+                "FROM vortex_observations WHERE seq<? ORDER BY seq DESC LIMIT 50",
+                {previous==0?std::to_string(INT64_MAX):previous.dump()});
+            result["rows"]=Json::array();
+            result["source"]="vortex";
+            std::size_t bytes=512;
+            while(rows.next()) {
+                auto row=parse(rows.text(2));
+                row.update({{"sequence",std::stoull(rows.text(0))},{"identity",parse(rows.text(1))},
+                            {"firstObserved",rows.text(3)},{"lastObserved",rows.text(4)},
+                            {"firstAbsent",rows.text(5).empty()?Json(nullptr):Json(rows.text(5))},
+                            {"profile",nullptr},{"instanceId",nullptr},{"serverBootId",nullptr},{"launchVerified",false}});
+                bytes+=row.dump().size()+1;
+                if(bytes>=launch::responseLimit) break;
+                result["rows"].push_back(std::move(row));
+            }
+            return result;
+        }
         require(source=="legacy" || source=="events","historySource");
         const bool archive=source=="legacy";
         sql::Statement rows(db_->db,archive?

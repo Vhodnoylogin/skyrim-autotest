@@ -95,6 +95,8 @@ void verify(const Path& sample) {
         refused([&]{changeNative(paths,host,true);},"nativeNotDrained");
         n.exec("UPDATE tickets SET state='closed'");
         n.exec("INSERT INTO events(id,ticks,event) VALUES('prior','1','closed')");
+        n.exec("INSERT INTO vortex_observations(identity,detail,first_seen,last_seen,missing_since) "
+               "VALUES('{}','{}','12','13','14')");
     }
     host.active=true;
     refused([&]{changeNative(paths,host,true);},"hostNotQuiescent");
@@ -114,6 +116,8 @@ void verify(const Path& sample) {
     refused([&]{changeNative(paths,host,false);},"wrongNativeStore");
     {
         sql::Connection n(paths.db());
+        sql::Statement recorded(n,"SELECT last_seen FROM vortex_observations");
+        require(recorded.next() && recorded.text(0)=="13" && !recorded.next(),"vortexHistoryLost");
         sql::Statement history(n,"SELECT id FROM events ORDER BY seq");
         require(history.next() && history.text(0)=="prior" && history.next() &&
                 history.text(0)=="added" && !history.next(),"historyChanged");

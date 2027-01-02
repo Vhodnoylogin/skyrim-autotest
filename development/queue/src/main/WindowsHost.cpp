@@ -37,7 +37,7 @@ const std::map<std::wstring,std::string> known{
     {L"skyrimse.exe","game"},{L"skyrimvr.exe","game"},
     {L"skse64_loader.exe","loader"},{L"sksevr_loader.exe","loader"}};
 
-std::map<DWORD,std::wstring> enumerate() {
+std::map<DWORD,std::wstring> enumerate(std::map<DWORD,DWORD>* parents=nullptr) {
     Snapshot snapshot(TH32CS_SNAPPROCESS);
     PROCESSENTRY32W entry{};entry.dwSize=sizeof(entry);
     require(Process32FirstW(snapshot.handle,&entry)!=0,"hostUnavailable");
@@ -46,6 +46,7 @@ std::map<DWORD,std::wstring> enumerate() {
     do {
         system|=entry.th32ProcessID==4;
         auto name=lower(entry.szExeFile);
+        if(parents && name==L"vortex.exe") parents->emplace(entry.th32ProcessID,entry.th32ParentProcessID);
         if(steam.contains(name) || known.contains(name)) processes.emplace(entry.th32ProcessID,std::move(name));
     } while(Process32NextW(snapshot.handle,&entry));
     require(GetLastError()==ERROR_NO_MORE_FILES && system,"incompleteProcessView");
@@ -197,11 +198,63 @@ void WindowsHost::validateTarget(const Json& spec) {
 Json WindowsHost::resources(const Json& spec) {
     return physicalResources(select(spec));
 }
+void annotateVortex(Json& rows,const std::vector<Target>& targets) {
+    for (auto& row:rows) {
+        if(row.at("kind")!="vortex" || !row.contains("identity")) continue;
+        const auto& id=row.at("identity");
+        const auto image=launch::wide(field(id,"path",32767));
+        // Matching a binary is not evidence of the selected game or profile.
+        auto& matches=row["registeredTargets"]=Json::array();
+        for (const auto& t:targets)
+            if(t.provider=="vortex" && samePath(t.manager,image)) matches.push_back(t.id);
+        row["processRole"]="rootCandidate";
+        for(const auto& parent:rows) {
+            if(parent.at("kind")!="vortex" || row.at("parentPid")!=parent.at("pid")) continue;
+            row["processRole"]="unresolved";
+            if(parent.contains("identity")) {
+                const auto& owner=parent.at("identity");
+                if(decimal(owner,"creationTimeText")<decimal(id,"creationTimeText") &&
+                   samePath(launch::wide(field(owner,"path",32767)),image)) {
+                    row["processRole"]="child";
+                    row["parentCreationTimeText"]=owner.at("creationTimeText");
+                }
+            }
+            break;
+        }
+    }
+}
+
+// Lightweight observation for the broker's idle tick. Never contact a manager,
+// inspect arguments, or treat a remembered process as launch authority.
+Observation WindowsHost::observeVortex() const {
+    Observation result{false,now()};
+    try {
+        std::map<DWORD,DWORD> parents;
+        enumerate(&parents);
+        for(const auto& [pid,parent]:parents) {
+            const auto p=launch::identity(pid);
+            require(lower(p.image.filename().native())==L"vortex.exe","processChanged");
+            result.rows.push_back({{"kind","vortex"},{"pid",pid},{"parentPid",parent},{"identity",identity(p)}});
+        }
+        if(!parents.empty()) {
+            std::map<DWORD,DWORD> after;
+            enumerate(&after);
+            if(parents!=after) return result;
+            for(const auto& row:result.rows)
+                if(identity(launch::identity(number(row,"pid")))!=row.at("identity")) return result;
+        }
+        annotateVortex(result.rows,targets_);
+        result.complete=true;
+    } catch(...) {result.complete=false;}
+    return result;
+}
+
 Observation WindowsHost::scan() {return inventory(true);}
 Observation WindowsHost::inventory(bool detailed,const std::string& own) {
     Observation result{false,now()};
     try {
-        const auto inventory=enumerate();
+        std::map<DWORD,DWORD> parents;
+        const auto inventory=enumerate(&parents);
         for(const auto& [pid,name]:inventory) {
             const auto kind=steam.contains(name)?std::string("steamvr"):known.at(name);
             Json row{{"kind",kind},{"pid",pid},{"idle",false},{"reason","unverifiedProcess"}};
@@ -214,7 +267,10 @@ Observation WindowsHost::inventory(bool detailed,const std::string& own) {
                         row["verifiedRuntime"]=true;
                         row["reason"]="steamVrInUse";
                     }
-                } else if (kind=="vortex") row["reason"]="vortexBridgeUnavailable";
+                } else if (kind=="vortex") {
+                    row["parentPid"]=parents.at(pid);
+                    row["reason"]="vortexBridgeUnavailable";
+                }
                 else if (kind=="mo2") {
                     for(const auto& t:targets_) if(t.provider=="mo2" && samePath(t.manager,p.image)) {
                         if (detailed || own!=t.id) row=Bridge(t,p).status();
@@ -243,6 +299,7 @@ Observation WindowsHost::inventory(bool detailed,const std::string& own) {
                 }
             }
         }
+        annotateVortex(result.rows,targets_);
         if (detailed) classifySteam(result.rows,targets_);
         result.complete=inventory==enumerate();
     } catch (...) {result.complete=false;}

@@ -85,6 +85,12 @@ struct Scheduler::Store {
             "CREATE TABLE legacy(seq INTEGER PRIMARY KEY,id TEXT NOT NULL UNIQUE,requester TEXT,build TEXT,edition TEXT);"
             "PRAGMA application_id=1397836849;");
         if(fresh) db.exec(createReservations);
+        // Optional diagnostic history. It is independent of ticket ownership and
+        // remains readable after a drained downgrade and subsequent upgrade.
+        db.exec("CREATE TABLE IF NOT EXISTS vortex_observations("
+                "seq INTEGER PRIMARY KEY, identity TEXT NOT NULL UNIQUE, detail TEXT NOT NULL,"
+                "first_seen TEXT NOT NULL,last_seen TEXT NOT NULL,missing_since TEXT);"
+                "CREATE INDEX IF NOT EXISTS vortex_open ON vortex_observations(missing_since);");
         {
             sql::Statement slots(db,"SELECT r.edition,t.body FROM reservations r LEFT JOIN tickets t ON "
                                     "t.id=r.ticket AND t.state IN ('acquired','returning','recovery')");

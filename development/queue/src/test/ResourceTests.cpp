@@ -1,6 +1,9 @@
 #include "Resources.h"
 #include "WindowsHost.h"
 #include <iostream>
+#include <algorithm>
+#include <chrono>
+#include <thread>
 
 namespace {
 using namespace queue;
@@ -57,6 +60,59 @@ struct Host final:Provider {
         return {{"manager",target},{"game",identity(e=="se"?se:vr)},{"launchKey",e+field(bind,"operationId")}};
     }
 };
+void vortexHistory(const fs::path& db) {
+    Host host;
+    auto broker=std::make_unique<Scheduler>(db,host,[&]{return host.time;});
+    auto peer=launch::self();
+    Json history{{"protocol",launch::protocol},{"version",launch::version},{"op","history"},{"source","vortex"},{"before",0}};
+    const std::vector<Target> targets{{"vortex-se","se","vortex","D:/Vortex/Vortex.exe","D:/SE/SkyrimSE.exe",{},0,0},
+                                      {"vortex-vr","vr","vortex","D:/Vortex/Vortex.exe","D:/VR/SkyrimVR.exe",{},0,0}};
+    auto sample=[&](Json rows) {
+        annotateVortex(rows,targets);
+        return Observation{true,host.time,rows};
+    };
+    auto record=[&](unsigned pid,unsigned parent,Tick born,std::string path) {
+        return Json{{"kind","vortex"},{"pid",pid},{"parentPid",parent},
+                    {"identity",{{"pid",pid},{"path",path},{"creationTimeText",std::to_string(born)}}}};
+    };
+    const auto root=record(41,3,host.time-300,"D:\\Vortex\\Vortex.exe");
+    const auto child=record(42,41,host.time-200,"D:\\Vortex\\vortex.EXE");
+    const auto separate=record(55,3,host.time-100,"D:\\Other\\Vortex.exe");
+    const auto first=sample(Json::array({root,child,separate}));
+    CHECK(first.rows[0]["registeredTargets"].size()==2 && first.rows[0]["processRole"]=="rootCandidate");
+    CHECK(first.rows[1]["processRole"]=="child" && first.rows[1]["parentCreationTimeText"]==root["identity"]["creationTimeText"]);
+    CHECK(first.rows[2]["registeredTargets"].empty());
+    CHECK(broker->recordVortex(first));
+    CHECK(broker->recordVortex(first));
+    auto query=[&](){return broker->call(peer,history).at("rows");};
+    auto rows=query();
+    CHECK(rows.size()==3 && rows[0].at("firstAbsent")==nullptr && rows[1].at("processRole")=="child");
+    for(const auto& r:rows) {
+        CHECK(!r.at("launchVerified").get<bool>() && r.at("serverBootId").is_null() && r.at("profile").is_null());
+        CHECK(r.at("firstObserved")==std::to_string(host.time));
+    }
+    host.time+=6*second;
+    CHECK(!broker->recordVortex(first) && !broker->recordVortex({false,host.time,Json::array()}));
+    CHECK(query()==rows);
+    auto replacement=record(41,3,host.time-1,"D:\\Vortex\\Vortex.exe");
+    auto other=sample(Json::array({child,replacement}));
+    CHECK(other.rows[0]["processRole"]=="unresolved");
+    CHECK(broker->recordVortex(other));
+    rows=query();
+    CHECK(rows.size()==4 && !rows[3].at("firstAbsent").is_null() && rows[0].at("firstAbsent").is_null());
+    CHECK(rows[2].at("processRole")=="child" && rows[2].at("lastObserved")==std::to_string(host.time));
+    broker.reset();
+    broker=std::make_unique<Scheduler>(db,host,[&]{return host.time;});
+    CHECK(query()==rows);
+    host.time+=second;
+    CHECK(broker->recordVortex(sample(Json::array())));
+    rows=query();
+    CHECK(rows[0].at("firstAbsent")==std::to_string(host.time));
+    history["before"]=rows[1].at("sequence");
+    CHECK(query().size()==2);
+    history["rows"]=first.rows;
+    CHECK(broker->call(peer,history).at("ok")==false);
+}
 void examine(const fs::path& db) {
     Host host;
     auto broker=std::make_unique<Scheduler>(db,host,[&]{return host.time;});
@@ -206,20 +262,64 @@ void physical(const fs::path& root) {
     CHECK(resources::overlap(spec(se),spec(vr),true)=="bridgePort");
 }
 }
+// Opt-in during an independently managed Vortex test. The sensor owns no
+// tickets and launches nothing. Its entire database is local to this check.
 int wmain(int argc,wchar_t** argv) {
     try {
+        if(argc==3 && std::wstring_view(argv[1])==L"--watch-vortex") {
+            using namespace std::chrono_literals;
+            const fs::path image=argv[2];
+            CHECK(image.is_absolute() && fs::is_regular_file(image));
+            WindowsHost sensor({{"observed","se","vortex",image,image.parent_path()/"SkyrimSE.exe",{},0,0}});
+            const auto db=fs::current_path()/"vortex-observations.sqlite3";
+            CHECK(!fs::exists(db));
+            Scheduler recorder(db,sensor);
+            const Json history{{"protocol",launch::protocol},{"version",launch::version},
+                               {"op","history"},{"source","vortex"},{"before",0}};
+            const auto end=std::chrono::steady_clock::now()+180s;
+            bool started=false,ended=false;
+            unsigned empty=0;
+            for(;std::chrono::steady_clock::now()<end;std::this_thread::sleep_for(500ms)) {
+                auto snap=sensor.observeVortex();
+                if(!snap.complete) {empty=0;continue;}
+                for(const auto& row:snap.rows)
+                    CHECK(row.at("registeredTargets")==Json::array({"observed"}));
+                CHECK(recorder.recordVortex(snap));
+                if(!snap.rows.empty()) {
+                    started=true; empty=0;
+                    const auto status=sensor.scan();
+                    if(status.fresh(now())) {
+                        CHECK(std::any_of(status.rows.begin(),status.rows.end(),[](const Json& row){
+                            return row.at("kind")=="vortex" && row.at("reason")=="vortexBridgeUnavailable";
+                        }));
+                    }
+                } else if(started && ++empty>=6) {ended=true;break;}
+            }
+            auto result=recorder.call(launch::self(),history);
+            std::cout<<result.dump()<<'\n';
+            CHECK(started && ended);
+            unsigned roots=0,children=0;
+            for(const auto& row:result.at("rows")) {
+                CHECK(!row.at("firstAbsent").is_null() && !row.at("launchVerified").get<bool>());
+                if(row.at("processRole")=="rootCandidate") ++roots;
+                else if(row.at("processRole")=="child") ++children;
+            }
+            CHECK(roots>=1 && children>=1);
+            return 0;
+        }
         if (argc==3) {
             Target a{"se","se","mo2",fs::path(argv[1])/"MO2.exe",fs::path(argv[1])/"Game.exe",{},1,1};
             Target b{"vr","vr","mo2",fs::path(argv[2])/"MO2.exe",fs::path(argv[2])/"Game.exe",{},2,2};
-            const auto first=physicalResources(a),second=physicalResources(b);
-            CHECK(first.at("keys").at("manager")==second.at("keys").at("manager"));
-            CHECK(first.at("parents")==second.at("parents"));
+            const auto first=physicalResources(a),alias=physicalResources(b);
+            CHECK(first.at("keys").at("manager")==alias.at("keys").at("manager"));
+            CHECK(first.at("parents")==alias.at("parents"));
             std::cout<<"Verified physical alias and ancestors\n";
             return 0;
         }
         CHECK(argc==1);
         const auto dir=fs::current_path()/("resources-"+launch::randomId());
         CHECK(fs::create_directory(dir));
+        vortexHistory(dir/"vortex.sqlite3");
         examine(dir/"test.sqlite3");
         physical(dir);
         CHECK(dir.parent_path()==fs::current_path() && dir.filename().native().starts_with(L"resources-"));

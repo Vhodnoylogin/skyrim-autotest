@@ -40,6 +40,28 @@ Unknown ownership and incomplete observations prevent a fresh grant.
 Vortex currently blocks new grants while present. Its own Bridge will be
 needed before Queue can prove deployment, running game or handoff for it.
 
+### Observing Vortex
+
+Run `SkyrimLaunchQueue.exe history vortex` to see the last 50 process
+observations, newest first. Pass the last returned `sequence` as the
+next argument to continue. The native broker samples Windows processes
+approximately every two seconds between requests, even with the Dashboard
+closed. It stores a single row per Vortex image path, PID and exact process
+creation time. All times are decimal strings in Windows FILETIME ticks.
+`firstObserved`, `lastObserved` and `firstAbsent` describe complete samples.
+A short process may escape observation. A null `firstAbsent` does not prove
+the process is still alive. Consult `list` for current blockers.
+
+The Dashboard and `list` distinguish `rootCandidate`, a probable main
+process, from a `child` with an older matching Vortex parent, or
+`unresolved` when parent identity is uncertain. History retains the initial
+classification and matching configured `registeredTargets`. Multiple games
+can use the same Vortex binary. A matching path cannot identify the active
+game, instance, profile or launch. These remain unverified. Queue never
+reads Vortex command arguments or treats a saved Bridge report as a live
+reservation. Vortex observations stay in the local queue database through
+a drained downgrade and upgrade. They do not grant rights or start games.
+
 MO2 requires native API Bridge capabilities `observerAccess`,
 `operationLookup`, `launchBinding`, `launchStatus` and `environmentReservation`.
 Handoff also checks `downloadActivity`. The observer only reads the local
