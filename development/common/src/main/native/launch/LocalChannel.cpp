@@ -143,6 +143,21 @@ std::string randomId() {
     return id;
 }
 
+std::string sha256(std::string_view data) {
+    need(data.size()<=ULONG_MAX,"digestInput");
+    std::array<unsigned char,32> bytes{};
+    const auto status=BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,
+        reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())),static_cast<ULONG>(data.size()),
+        bytes.data(),static_cast<ULONG>(bytes.size()));
+    need(status==0,"digestUnavailable");
+    std::string out;
+    for(auto b:bytes) {
+        constexpr char hex[]="0123456789abcdef";
+        out+=hex[b>>4]; out+=hex[b&15];
+    }
+    return out;
+}
+
 static std::wstring pipeName(const std::wstring& endpoint) {
     need(!endpoint.empty() && endpoint.size()<=200 &&
          endpoint.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")==endpoint.npos,

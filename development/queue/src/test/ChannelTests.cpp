@@ -18,6 +18,7 @@ void refused(Op op) {
 void run() {
     const auto path=L"Queue.Test."+launch::wide(launch::randomId());
     const auto peer=launch::self();
+    check(launch::sha256("abc")=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256");
     check(!peer.birth.empty() && peer.pid==GetCurrentProcessId(),"process identity");
     check(launch::utf8(launch::wide("Тест и ёж"))=="Тест и ёж","utf");
     check(path!=launch::productionChannel(),"fixture isolation");

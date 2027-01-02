@@ -23,6 +23,7 @@ Peer self();
 std::string utf8(std::wstring_view text);
 std::wstring wide(std::string_view text);
 std::string randomId();
+std::string sha256(std::string_view data);
 std::wstring productionChannel();
 std::filesystem::path installedServer();
 
