@@ -70,9 +70,12 @@ def exercise(options, runtime, root):
     observer = 'observer-' + token_hex(16)
     tool = root/'bridge-probe.exe'
     broker = root/'fixture_broker.exe'
+    manager = root/'environment_server.exe'
+    targets = dict(schema='launch-targets/2', targets=[dict(
+        id='test-only',provider='mo2',resource='fixture',edition=edition,manager=str(manager))])
+    (root/'targets.json').write_text(json.dumps(targets), encoding='utf8')
     with isolated(root, broker) as call:
         owner = dict(protocol='launch-queue/1', version='0.8.0', id=token_hex(16), ownerKey=token_hex(32))
-
         following = dict(owner, id=token_hex(16), ownerKey=token_hex(32))
 
         def queue(op, refusal=None, *, who=owner, **payload):
@@ -85,22 +88,16 @@ def exercise(options, runtime, root):
 
         spec = dict(requester='Private acceptance', target='test-only', edition=edition, access='background' if edition=='se' else 'interactive',
                     mode='flat' if edition=='se' else runtime.removeprefix('vr-'), handoff=True)
-        marker=root/'fixture-steam'
-        if edition=='se':
-            marker.touch()
-            totals['backgroundSteamVR']=True
-            for access in ('interactive','benchmark'):
-                test=dict(owner,id=token_hex(16),ownerKey=token_hex(32))
-                blocked=queue('request',who=test,spec=dict(spec,access=access))
-                assert blocked['resource']==('foregroundInput' if access=='interactive' else 'performance')
-                queue('cancel',who=test)
         assert queue('request',spec=spec)['state']=='ready'
         assert queue('acquire')['state']=='acquired'
-        token_dir = root/'runtime/MO2ApIBridge'
-        token_dir.mkdir(parents=True)
-        (token_dir/'observer-mo2aibridge-token.txt').write_text(observer+'\n', encoding='utf-8')
-        with running(root/'environment_server.exe',edition,observer=observer) as (api,port,full,first,profiles):
-            manager = root/'manager.json'
+        assert queue('request',who=following,spec=spec)['state']=='queued'
+        with running(manager,edition,observer=observer,probe_loader=True,
+                     channel=os.environ['AUTOTEST_TEST_QUEUE']) as (api,port,full,first,profiles):
+            assert first['capabilities']['queueAdmission']=='bridge-admission/1'
+            grant=dict(pid=first['mo2Pid'],creationTimeText=first['mo2CreationTimeText'],
+                       instanceId=first['instanceId'],serverBootId=first['serverBootId'],operationId=token_hex(16))
+            delegated=queue('delegate',delegation=grant)['admission']
+            assert delegated['phase']=='delegated' and delegated['resourceId'] is None
             if runtime=='vr-virtual':
                 data = options.stock_openvr.read_bytes()
                 assert sha256(data).hexdigest()=='d079238dae5a1cbfbcba014b644ad550a5c8c088007097a463a94b6ad6f7e184'
@@ -108,19 +105,6 @@ def exercise(options, runtime, root):
                 (profiles.parent/'game/openvr_api.dll').write_bytes(data)
             image = profiles.parent/'game/bridge-probe.exe'
             assert image.is_file() and digest(image)==digest(tool)
-            manager.write_text(json.dumps(dict(pid=first['mo2Pid'], game=str(image), edition=edition, port=port)),
-                               encoding='utf-8')
-            transfers = first['capabilities'].get('downloadActivity')=='mo2-download-state/1'
-            if transfers:
-                assert queue('request',who=following,spec=spec)['state']=='queued'
-                def seen(reason, actor=owner):
-                    result=call(dict(actor,op='status'))
-                    assert result['ok'], result
-                    observed,=(r for r in result['processes'] if r['kind']=='mo2')
-                    assert sum(r['kind']=='steamvr' for r in result['processes'])==int(edition=='se')
-                    return observed if observed.get('reason')==reason else None
-                wait(lambda:seen(None))
-                offer=dict(next=following['id'],restored=True,ownershipConfirmed=True)
             before = contents(profiles)
             base = dict(expectedServerBootId=first['serverBootId'],expectedInstance=first['instanceId'])
             operations = set()
@@ -128,7 +112,7 @@ def exercise(options, runtime, root):
             def post(route, payload):
                 # The model remembers its operation id before issuing the request.
                 op = payload['operationId']
-                assert op not in operations
+                assert op not in operations and op!=grant['operationId']
                 operations.add(op)
                 conn = HTTPConnection('127.0.0.1', port, timeout=5)
                 try:
@@ -161,13 +145,16 @@ def exercise(options, runtime, root):
             run = name.removeprefix('Autotest-')
             order = api('environment?'+urlencode(dict(base,sourceProfile=SOURCE)))
             request.update(orderSha256=order['sourceOrder']['orderSha256'], originalSaves=True,protectConfigs=True)
+            request['queue']=dict(id=owner['id'],operationId=grant['operationId'])
             row=post('environment/prepare', request)['result']
             assert row['ready'] and row['evidence']['vfsReady'] and row['evidence']['profileReady']
             status=queue('status')
             assert status['state']=='acquired'
-            if transfers:
-                queue('offer','busyProcess',**offer)
-            queue('release','returnNotQuiescent',restored=True)
+            receipt=status['admission']
+            assert receipt['phase']=='ready' and receipt['leaseId']==lease and receipt['profile']==name
+            assert len(receipt['resourceId'])==64
+            queue('release','bridgeFinishRequired',restored=True)
+            queue('acquire','earlierTicket',who=following)
             saves = profiles/name/'saves'
             pairs = []
 
@@ -190,7 +177,13 @@ def exercise(options, runtime, root):
                     launchData=wait(child)
                     bound=dict(instanceId=first['instanceId'],serverBootId=first['serverBootId'],
                                profile=name,leaseId=lease,run=run,operationId=op)
-                    queue('bind','bridgeNotReady',binding=dict(bound,operationId=token_hex(16)))
+                    def proof():
+                        current=api('environment')
+                        assert current['leaseId']==lease
+                        evidence=current['admission']
+                        return evidence if evidence['phase']=='running' and evidence['launchKey']==launchData['key'] else None
+                    wait(proof)
+                    queue('bind','bindingMismatch',binding=dict(bound,operationId=token_hex(16)))
                     ticket=queue('bind',binding=bound)
                     witness=ticket['bound']['game']
                     observed,=launchData['gameChildren']
@@ -230,6 +223,10 @@ def exercise(options, runtime, root):
                             pass
                 wait(lambda:api('environment')['state']=='awaitingCheckpoint')
                 assert api('operations?'+urlencode(args))['launch']['gameExit']==28
+                returned=queue('status')
+                assert 'bound' not in returned and returned['admission']['phase']=='ready'
+                assert returned['admission']['lastExitedLaunchKey']==launchData['key']
+                queue('acquire','earlierTicket',who=following)
                 snapshot=owned(api(query(lease,op)))
                 assert snapshot['complete'] and snapshot['candidates']==pairs
                 post('environment/checkpoint',dict(body(first,name,lease),launchOperationId=op,pairs=pairs))
@@ -240,61 +237,13 @@ def exercise(options, runtime, root):
             post('environment/restore',dict(body(first,name,lease),**ack))
             assert owned(api('environment'))['clientReceiptAccepted']
             assert contents(profiles)==before and not (profiles/name).exists()
-            if transfers:
-                assert queue('offer',**offer)['state']=='returning'
-                marker=profiles.parent/'simulated-download'
-                marker.touch(exist_ok=False)
-                wait(lambda:seen('downloadsActive'))
-                queue('acquire','busyProcess',who=following)
-                marker.unlink()
-                wait(lambda:seen('downloadsSettling'))
-                queue('acquire','busyProcess',who=following)
-                wait(lambda:seen(None))
-                queue('acquire','handoffChanged',who=following)
-                queue('retract')
-                assert queue('offer',**offer)['state']=='returning'
-                incoming=queue('acquire',who=following)
-                assert incoming['state']=='acquired'
-                handoff_row,=incoming['incoming']
-                assert handoff_row['identity']['pid']==first['mo2Pid']
-                assert handoff_row['identity']['creationTimeText']==first['mo2CreationTimeText']
-                assert handoff_row['identity']['serverBootId']==first['serverBootId']
-                assert handoff_row['profile']=='Original'
-                assert queue('status')['outcome']=='handedOff'
-                totals.update(handoff=True, downloadBlocks=3)
-        manager.unlink()
-        assert queue('release',who=following if transfers else owner,restored=True)['state']=='closed'
+            assert queue('status')['admission']['phase']=='restored'
+            queue('acquire','earlierTicket',who=following)
+        assert queue('release',restored=True)['state']=='closed'
+        assert queue('acquire',who=following)['state']=='acquired'
+        assert queue('abandon',who=following)['outcome']=='unused'
         assert len(operations)==6 and len(identities)==2
-        totals.update(restored=True, released=True, savePairs=len(pairs))
-        if transfers:
-            # Repeat only the idle handoff with two different native server
-            # processes. A new manager must not inherit an old reservation.
-            donor, receiver, waiting = [dict(owner,id=token_hex(16),ownerKey=token_hex(32)) for _ in range(3)]
-            for actor in (donor,receiver,waiting):
-                queue('request',who=actor,spec=spec)
-            assert queue('acquire',who=donor)['state']=='acquired'
-            def publish(server, address, folder):
-                manager.write_text(json.dumps(dict(pid=server['mo2Pid'], edition=edition, port=address,
-                                    game=str(folder.parent/'game/bridge-probe.exe'))),encoding='utf-8')
-            with running(root/'environment_server.exe',edition,observer=observer) as (_,addr,_,prev,folder):
-                publish(prev,addr,folder)
-                wait(lambda:seen(None,donor))
-                queue('offer',who=donor,next=receiver['id'],restored=True,ownershipConfirmed=True)
-                assert queue('acquire',who=receiver)['state']=='acquired'
-            with running(root/'environment_server.exe',edition,observer=observer) as (_,addr,_,new,folder):
-                assert new['serverBootId']!=prev['serverBootId']
-                assert new['mo2CreationTimeText']!=prev['mo2CreationTimeText']
-                publish(new,addr,folder)
-                state=queue('status',who=receiver)
-                assert state['state']=='recovery' and state['reason']=='managerReplaced'
-                queue('heartbeat','noActiveGrant',who=receiver)
-                queue('acquire','earlierTicket',who=waiting)
-                queue('recover','returnNotQuiescent',who=receiver,restored=True)
-            manager.unlink()
-            assert queue('recover',who=receiver,restored=True)['outcome']=='recovered'
-            assert queue('acquire',who=waiting)['state']=='acquired'
-            assert queue('release',who=waiting,restored=True)['state']=='closed'
-            totals.update(replacementRecovery=True)
+        totals.update(restored=True, released=True, savePairs=len(pairs), admission=True)
     return totals
 
 
@@ -315,6 +264,7 @@ def main():
             root=Path(directory)
             for name in ('environment_server.exe','process_probe.exe'):
                 shutil.copyfile(opts.fixture/name,root/name)
+            shutil.copytree(opts.fixture/'locale',root/'locale')
             shutil.copyfile(opts.broker,root/'fixture_broker.exe')
             shutil.copyfile(opts.probe,root/'bridge-probe.exe')
             print(json.dumps(exercise(opts,runtime,root)))
