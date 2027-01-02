@@ -495,7 +495,7 @@ def verify(directory, section, index, readback_index=None):
         if restarting:
             _require({'game_restart.py', 'launch_lineage.py', 'devbench_startup.py', 'restart_budget.py'} <=
                      state['executorHashes'].keys(), 'Archive has no source catalogue for the owned restart contract')
-        source = _archived_source_proof(directory, state['executorHashes'])
+        source = _archived_source_proof(directory, state['executorHashes'], edition)
         dependencies = state['configuration'].get('inspect_dependencies', {}) if readback_index is not None else {}
         if readback_index is not None:
             _require(slots[2]['declared'].get('args', {}).get('kind') in dependencies,

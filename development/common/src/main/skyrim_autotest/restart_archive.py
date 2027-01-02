@@ -38,6 +38,22 @@ def _vfs_checks(scoped, state, dispatch, target, target_line, launch_line, expir
                              'fileCount': len(proof['entries'])}}
 
 
+def _game_version(state, dispatch, startup, game):
+    """Check the post-reservation version proof without consulting the current installation."""
+    lease = state.get('environmentLease', {})
+    if 'game' not in lease and 'prelaunchGameVersion' not in dispatch and 'gameVersionProof' not in startup:
+        return
+    from . import bridge_readiness
+    _require(state['configuration'].get('bridge_environment') and lease.get('game'),
+             'Replacement game version has no native Bridge receipt')
+    expected = bridge_readiness.game_target(state)
+    observed = startup.get('gameVersionProof')
+    _require(json_equal(dispatch.get('prelaunchGameVersion'), expected) and type(observed) is dict
+             and bridge_readiness._version(observed.get('fileVersion')) == bridge_readiness._version(expected['preparedGameVersion'])
+             and json_equal(observed, dict(expected, pid=game['pid'], birth=game['birth'], fileVersion=observed['fileVersion'])),
+             'Replacement game version differs from the queued game, Bridge receipt or certified process')
+
+
 def _bridge(scoped, state, history, before, game, stop, intent):
     reserved_line, reserved = _one(scoped, _kind('owned-game-restart-dispatch-reserved'), 'restart reservation')
     launch_line, launch = _one(scoped, _kind('owned-game-restart-launch'), 'replacement Bridge launch reply')
@@ -56,7 +72,8 @@ def _bridge(scoped, state, history, before, game, stop, intent):
     boot = context['serverBootId']
     config = launch_lineage._configuration(state)
     reservation = {key: value for key, value in dispatch.items()
-                   if key not in ('operationRecordId', 'prelaunchTarget', 'prelaunchVfs')}
+                   if key not in ('operationRecordId', 'prelaunchTarget', 'prelaunchVfs', 'prelaunchGameVersion')}
+    _game_version(state, dispatch, history['devbenchStartup'], game)
     _require(stop < exit_line < reserved_line < launch_line < record_line < admit_line < intent
              and json_equal(exit_call['args'], {'action': 'exec', 'command': 'qqq'})
              and dispatch['outcome'] in ('response-observed', 'operation-readback')

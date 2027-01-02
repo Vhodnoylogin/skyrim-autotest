@@ -149,7 +149,8 @@ class SnapshotArchiveTests(unittest.TestCase):
         source_root = self.directory / 'executor-source'
         source_root.mkdir()
         catalogue = {}
-        for name in ('runner.py', 'se_motion.py', 'scenarios.py', 'scenario_evidence.py', 'test_extension.py', 'inspect_extension.py',
+        platform = 'vr_driver.py' if edition == 'vr' else 'se_motion.py'
+        for name in ('runner.py', platform, 'scenarios.py', 'scenario_evidence.py', 'test_extension.py', 'inspect_extension.py',
                      'inspect_series.py'):
             source = Path(scenarios.__file__).with_name(name).read_bytes()
             (source_root / name).write_bytes(source)
