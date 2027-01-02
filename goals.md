@@ -783,7 +783,7 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
-    "progress": "Nexus 207361 is unpublished. Physics 0.7.1 moved to Old on the hub. Its copy on 194830 remains archived. Keep the three Python prototypes off Nexus. Publish only after approval.",
+    "progress": "Nexus 207361 remains unpublished. The cover uses the core artwork and a distinct Plugin Hub label. Save Inspector 0.1.0 is Main Primary (875109), with manual download, the C++ SDK, usage instructions and a changelog. Nexus reported Safe to use for the matching ZIP. Physics 0.7.1 is in Old with a compatibility warning. Its copy on 194830 remains archived. Video, Riften and Stress prototypes stay off Nexus. Publication requires approval.",
     "completedOn": ""
   },
   {

@@ -7,7 +7,7 @@ import re
 import subprocess
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2] / 'products/plugins/save-inspector'
 EXE = 'AutotestSaveInspector.exe'
 
 

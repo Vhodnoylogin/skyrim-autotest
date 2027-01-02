@@ -159,7 +159,10 @@ closed, with no installed Autotest core. An in-game caller requires its own test
   gate-market, market-Dragonsreach, homes-Jorrvaskr; Winterhold approach-center,
   center-bridge, ruins-outskirts. Verify paths in game. 0.3.0 compares runs
   and segments. 0.4.0 expands Stress. Telemetry levels belong to core.
-- [Nexus add-on hub](https://www.nexusmods.com/skyrimspecialedition/mods/207361) is a draft. Physics 0.7.1 is in Old on the hub and archived on the core page. Keep the old Video, Riften and Stress prototypes offline. Preserve
+- [Nexus add-on hub](https://www.nexusmods.com/skyrimspecialedition/mods/207361) is a draft.
+  Its primary file is Save Inspector 0.1.0 (standalone CLI and SDK).
+  Physics 0.7.1 is in Old on the hub and archived on the core page.
+  Keep the old Video, Riften and Stress prototypes offline. Preserve
   update paths and links, review each package independently. Core LICENSE
   already says MIT. Changing page permissions does not relicense dependencies.
   Keep the hub unpublished pending approval.
