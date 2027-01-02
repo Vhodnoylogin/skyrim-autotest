@@ -3,7 +3,7 @@
 **Development preview** · [In-game C++ actions for 0.10.0](development/docs/native-actions.md) ·
 [Game adapters](development/core/README.md) · [Queue 0.7.0](development/docs/queue-target.md) ·
 [Checks and remaining work](development/docs/native-preview-acceptance.md) ·
-[Goals](goals.md). The native work is unpublished. The installation instructions
+[Concepts](concepts.md) · [Goals](goals.md). The native work is unpublished. The installation instructions
 below apply to the released packages.
 
 **Current release · Skyrim Autotest 0.9.0 and Launch Queue 0.6.0** · Windows x64 · [Release notes](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.9.0) · [SHA-256 checksums](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.9.0/SHA256SUMS.txt)
