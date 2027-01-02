@@ -680,20 +680,20 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "Agreed bridge-admission/1 for a local C++ client and broker. Independent branch. Isolated fixtures only. Do not infer a physical check from a reservation or hold a game directory locked for a whole run.",
+    "progress": "Implemented local bridge-admission/1. Queue schedules declared conflicts, checks exact peers and records verified returns. Native Queue with isolated Bridge 02cf2a2e passed six game-probe launches and checkpoints across SE and both VR modes, 18 lost POST responses recovered via GET, three restores and handoffs. Live qualification pending. The shared pool remains on 0.7.0.",
     "completedOn": ""
   },
   {
     "id": "queue-vortex-observer",
     "product": "Queue",
-    "goal": "Record Vortex process lifetimes as observed by Queue, keep Electron children separate and distinguish registered binaries from verified profile or game sessions. Require live Bridge evidence before permitting launches or deployment handoff.",
+    "goal": "Register Vortex targets, retain archived observations, and require a live Bridge admission before accepting a game or deployment handoff. Delegate process and profile evidence to Bridge.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "Historical prototype d9f18f3, before the change to administrative Queue. Added history vortex with PID, creation FILETIME, image, initial parent evidence, matching targets and sample times. A private Windows process pair (atq08sensor01) recorded the parent and child with exact creation times and subsequent absence, with no verified launch or profile. Live Vortex integration remains pending. Offline checks cover child grouping, incomplete samples, PID reuse, concurrent installations, restart, pagination and preservation across rollback. Bridge 3.1.0 has no live profile, reservation or launch API. Treat unverified deployments as blockers and keep credentials and command lines out of observations.",
+    "progress": "The current Queue registers Vortex targets and retains archived observations only. Bridge owns new technical evidence. A target is insufficient for live Vortex admission. Historical prototype d9f18f3, before the change to administrative Queue. Added history vortex with PID, creation FILETIME, image, initial parent evidence, matching targets and sample times. A private Windows process pair (atq08sensor01) recorded the parent and child with exact creation times and subsequent absence, with no verified launch or profile. Live Vortex integration remains pending. Offline checks cover child grouping, incomplete samples, PID reuse, concurrent installations, restart, pagination and preservation across rollback. Bridge 3.1.0 has no live profile, reservation or launch API. Treat unverified deployments as blockers and keep credentials and command lines out of observations.",
     "completedOn": ""
   },
   {
@@ -706,7 +706,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "Historical prototype d9f18f3, before the change to administrative Queue. C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 110 resource, 106 provider and 124 queue assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. In two virtual VR sessions the 0.8.0 library recognized 12 real SteamVR processes each. Background SE filtered only the registered runtime. Both full snapshots retained MO2 and Skyrim as conflicts. The same PIDs and creation times with an unmatched root blocked SE. Foreground and benchmark checks stayed blocked on the isolated runtime rows. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
+    "progress": "The new administrative broker uses declared conflicts, opaque Bridge claims and FIFO among contenders. Technical checks and detecting manual use belong to Bridge. Concurrent headset play remains unverified. Historical prototype d9f18f3, before the change to administrative Queue. C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 110 resource, 106 provider and 124 queue assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. In two virtual VR sessions the 0.8.0 library recognized 12 real SteamVR processes each. Background SE filtered only the registered runtime. Both full snapshots retained MO2 and Skyrim as conflicts. The same PIDs and creation times with an unmatched root blocked SE. Foreground and benchmark checks stayed blocked on the isolated runtime rows. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
     "completedOn": ""
   },
   {

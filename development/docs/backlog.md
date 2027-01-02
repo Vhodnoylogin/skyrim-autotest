@@ -5,6 +5,9 @@
 Requested 2027-01-02. Track under [queue-resources](../../goals.md).
 Queue 0.7.0 requires an empty process list at acquisition and return.
 An unrelated VR session currently blocks even a background SE test.
+The 0.8.0 candidate schedules logical requests only. Bridge owns the technical
+observations in the following end-to-end requirements. Archived process
+records never confer access. Stand-in tests cover the administrative path.
 
 - Derive requirements from the target and actual operations. A background
   SE/AE run with no shared input, focus, deployment or performance claims
