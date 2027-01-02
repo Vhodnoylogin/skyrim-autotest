@@ -36,10 +36,6 @@ void check(Connection& db,int version) {
     if(scalar(db,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='routes'")=="1")
         require(scalar(db,"SELECT COUNT(*) FROM routes")=="0","pendingHandoff");
 }
-void quiescent(Provider& source) {
-    auto observed=source.scan();
-    require(observed.fresh(now()) && observed.rows.empty(),"hostNotQuiescent");
-}
 void nativeDrained(Connection& db,int version=2) {
     require(scalar(db,"PRAGMA application_id")=="1397836849" && scalar(db,"PRAGMA user_version")==std::to_string(version) &&
             scalar(db,"PRAGMA quick_check")=="ok","wrongNativeStore");
@@ -91,11 +87,10 @@ void requirePrepared(const Layout& layout,int version) {
     compare(old,current,true);
 }
 
-Json changeNative(const Layout& layout,Provider& provider,bool back) {
+Json changeNative(const Layout& layout,bool back) {
     Exclusive lock(layout.runtime);
     const int from=back?2:1,to=back?1:2;
     requirePrepared(layout,from);
-    quiescent(provider);
     Connection db(layout.db(),SQLITE_OPEN_READWRITE);
     nativeDrained(db,from);
     const auto backup=layout.runtime/((back?"before-0.7-return-":"before-0.8-upgrade-")+launch::randomId()+".sqlite3");
@@ -132,15 +127,13 @@ Json changeNative(const Layout& layout,Provider& provider,bool back) {
         db.exec(createReservations);
     }
     nativeDrained(db,to);
-    quiescent(provider);
     tx.commit();
     requirePrepared(layout,to);
     return {{"ok",true},{"active",back?"0.7.0":"0.8.0"},{"backup",launch::utf8(backup.filename().native())}};
 }
 
-Json transition(const Layout& layout,Provider& provider,bool rollback) {
+Json transition(const Layout& layout,bool rollback) {
     Exclusive only(layout.runtime);
-    quiescent(provider);
     fs::create_directories(layout.legacy.parent_path());
     auto path=layout.legacy;
     path+=L".session";
@@ -170,7 +163,7 @@ Json transition(const Layout& layout,Provider& provider,bool rollback) {
     const auto count=compare(old,backup,false);
     if(!fs::exists(layout.db())) {
         require(!rollback,"missingNativeStore");
-        Scheduler initialize(layout.db(),provider);
+        Scheduler initialize(layout.db(),{});
     }
     Connection current(layout.db(),SQLITE_OPEN_READWRITE);
     nativeDrained(current);
@@ -184,7 +177,6 @@ Json transition(const Layout& layout,Provider& provider,bool rollback) {
         }
     }
     compare(old,current,true);
-    quiescent(provider);
     tx.commit();
     // Mark the prior board incompatible last. 0.6 refuses this schema even
     // after a broker crash. Rollback requires a drained, stopped 0.7 broker.

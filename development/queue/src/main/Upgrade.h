@@ -20,7 +20,7 @@ public:
 private:
     void* lock_;
 };
-Json transition(const Layout&,Provider&,bool rollback);
-Json changeNative(const Layout&,Provider&,bool back);
+Json transition(const Layout&,bool rollback);
+Json changeNative(const Layout&,bool back);
 void requirePrepared(const Layout&,int version=2);
 } // namespace queue

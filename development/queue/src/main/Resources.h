@@ -1,15 +1,15 @@
 #pragma once
 #include "Queue.h"
-#include <vector>
 
-namespace queue::resources {
+namespace queue {
+std::string contents(const std::filesystem::path& path);
+Targets targets(const Json& config);
+bool samePath(const std::filesystem::path& left,const std::filesystem::path& right);
+namespace resources {
 using Tickets=std::vector<Json>;
 std::string access(const Json& spec);
-bool background(const Json& spec);
-void validate(const Json& spec);
-// An empty result means no overlap. Compare client-independent resource IDs.
-std::string overlap(const Json& first,const Json& otherTicket,bool requireIsolation);
-Json relevant(const Json& ticket,const Observation& snapshot,const Tickets& pending);
-Json conflict(const Json& ticket,const Tickets& pending,const Observation& snapshot,Tick now);
+Json declaration(const Json& spec,const Targets& registry);
+Json conflict(const Json& ticket,const Tickets& pending);
 const Json* nextContender(const Json& donor,const Tickets& pending);
-} // namespace queue::resources
+}
+} // namespace queue

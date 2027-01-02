@@ -1,5 +1,5 @@
 #pragma once
-#include "Queue.h"
+#include "Admission.h"
 #include <winsqlite/winsqlite3.h>
 #include <vector>
 
@@ -100,7 +100,13 @@ struct Scheduler::Store {
             require(!missing.next(),"missingReservation");
         }
         // A broker restart does not prove that the client or the game exited.
-        db.exec("UPDATE tickets SET state='recovery' WHERE state IN ('acquired','returning')");
+        for(auto& ticket:owners()) {
+            require(ticket.contains("registration"),"drainPreviousPrototype");
+            if(ticket.at("state")=="recovery") continue;
+            interrupt(ticket,"brokerRestarted");
+            save(ticket,now(),"brokerRestarted");
+        }
+        for(const auto& item:pending()) require(item.contains("registration"),"drainPreviousPrototype");
         tx.commit();
     }
 
@@ -113,6 +119,12 @@ struct Scheduler::Store {
         sql::Statement st(db,"SELECT seq,id,state,body FROM tickets WHERE id=? AND owner=?",
                           {id,launch::sha256(owner)});
         return st.next() ? row(st) : Json(nullptr);
+    }
+    // Only the transport-authenticated Bridge path may use a public ticket ID.
+    Json delegated(const std::string& id) {
+        sql::Statement st(db,"SELECT seq,id,state,body FROM tickets WHERE id=?",{id});
+        require(st.next(),"admissionUnavailable");
+        return row(st);
     }
     std::vector<Json> owners() {
         sql::Statement st(db,"SELECT seq,id,state,body FROM reservations JOIN tickets ON id=ticket ORDER BY seq");

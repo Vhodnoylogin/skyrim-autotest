@@ -32,7 +32,7 @@ struct DashboardView {
         SendMessageW(label,WM_SETFONT,reinterpret_cast<WPARAM>(title),TRUE);
         SendMessageW(table,WM_SETFONT,reinterpret_cast<WPARAM>(normal),TRUE);
         ListView_SetExtendedListViewStyle(table,LVS_EX_DOUBLEBUFFER|LVS_EX_FULLROWSELECT|LVS_EX_LABELTIP);
-        const wchar_t* headers[]={L"Owner / process",L"State",L"Target",L"Reason",L"Age / profile"};
+        const wchar_t* headers[]={L"Requester",L"State",L"Target",L"Reason",L"Age"};
         constexpr int widths[]={230,130,238,216,180};
         for(int col=0;col<5;++col) {
             LVCOLUMNW item{};

@@ -6,39 +6,16 @@
 
 namespace queue {
 namespace {
-constexpr Tick lifetime=120*second;
 constexpr std::size_t capacity=128;
-Json envelope(bool ok=true) {
-    return {{"protocol",launch::protocol},{"version",launch::version},{"ok",ok}};
-}
-Json reject(const char* code) {
-    auto r=envelope(false);r["error"]=code;return r;
-}
 bool owned(const Json& ticket) {
     return ticket.at("state")=="acquired" || ticket.at("state")=="returning";
 }
-bool expired(const Json& ticket,Tick now) {
-    const auto last=decimal(ticket,"heartbeat");
-    return now<last || now-last>lifetime;
-}
-Json publicTicket(const Json& ticket) {
-    auto out=ticket;
-    for(auto key:{"nonce","session","binding","bound","incoming","offered","closedLaunches","managerIdentity"}) out.erase(key);
+Json publicTicket(const Json& t) {
+    Json out{{"id",t.at("id")},{"state",t.at("state")},{"sequence",t.at("sequence")},{"spec",t.at("spec")},
+             {"provider",t.at("registration").at("provider")},{"declared",t.at("registration").at("resource")}};
+    for(auto k:{"reason","created","heartbeat","granted","next"}) if(t.contains(k)) out[k]=t.at(k);
+    if(t.contains("admission")) out["phase"]=t.at("admission").at("phase");
     return out;
-}
-void verifyResources(const Json& ticket,Provider& source) {
-    const auto& spec=ticket.at("spec");
-    source.validateTarget(spec);
-    require(ticket.at("resources")==source.resources(spec),"resourcesChanged");
-}
-void verifyActive(const resources::Tickets& tickets,Provider& source) {
-    for (const auto& owner:tickets)
-        if (owner.at("state")!="queued") verifyResources(owner,source);
-}
-void checkBinding(const Json& binding) {
-    fields(binding,{"instanceId","serverBootId","leaseId","operationId","profile","run"});
-    for(auto name:{"instanceId","serverBootId","operationId","profile","run"}) field(binding,name);
-    key(binding,"leaseId");
 }
 bool compatible(const Json& a,const Json& b) {
     if(resources::access(a)!=resources::access(b)) return false;
@@ -46,71 +23,16 @@ bool compatible(const Json& a,const Json& b) {
     for(auto name:{"target","edition","mode"}) if (a.at(name)!=b.at(name)) return false;
     return true;
 }
-bool inherited(const Json& ticket,const Json& row) {
-    if(!ticket.contains("incoming")) return false;
-    return std::any_of(ticket.at("incoming").begin(),ticket.at("incoming").end(),[&](const Json& previous){
-        return previous.at("kind")==row.at("kind") && previous.at("identity")==row.at("identity");
-    });
-}
-bool managerChanged(const Json& ticket,const Json& row) {
-    return ticket.contains("managerIdentity") && row.at("kind")=="mo2" &&
-           row.contains("target") && row.at("target")==ticket.at("spec").at("target") &&
-           row.contains("identity") && row.at("identity").contains("serverBootId") &&
-           row.at("identity")!=ticket.at("managerIdentity");
-}
-void rememberManager(Json& ticket,const Json& rows) {
-    for(const auto& row:rows) if(row.at("kind")=="mo2") {
-        require(!managerChanged(ticket,row),"managerReplaced");
-        ticket["managerIdentity"]=row.at("identity");
-        return;
-    }
-    throw Refusal("missingManager");
-}
-void verifyOrigin(const Json& ticket,const Json& row) {
-    require(row.at("target")==ticket.at("spec").at("target"),"targetMismatch");
-    require(!managerChanged(ticket,row),"managerReplaced");
-    require(inherited(ticket,row) || decimal(row.at("identity"),"creationTimeText")>=decimal(ticket,"granted"),
-            "preexistingProcess");
-}
-Json handoff(const Json& from,const Json& to,Provider& source,const std::function<Tick()>& clock,
-             const resources::Tickets& pending) {
-    require(compatible(from.at("spec"),to.at("spec")),"incompatibleTickets");
-    verifyActive(pending,source);
-    verifyResources(to,source);
-    auto snap=source.scan();
-    snap.rows=resources::relevant(from,snap,pending);
-    require(snap.fresh(clock()) && !snap.rows.empty(),"handoffUnavailable");
-    unsigned managers=0;
-    for (const auto& row:snap.rows) {
-        require(row.at("idle")==true,"busyProcess");
-        if(row.at("kind")=="mo2") {
-            require(++managers==1,"extraManager");
-            field(row,"profile");
-            field(row.at("identity"),"instanceId");
-            field(row.at("identity"),"serverBootId");
-        } else {
-            require(row.at("kind")=="steamvr" && row.at("mode")==from.at("spec").at("mode") &&
-                    from.at("spec").at("edition")=="vr","unexpectedProcess");
-        }
-        verifyOrigin(from,row);
-    }
-    const auto secondScan=source.scan();
-    require(secondScan.fresh(clock()) && snap.fresh(clock()) && snap.rows==resources::relevant(from,secondScan,pending),"handoffChanged");
-    return snap.rows;
-}
-
-Json view(const Json& ticket,bool full,const std::vector<Json>& pending,const Observation& snap,Tick tick) {
+Json view(const Json& ticket,bool full,const std::vector<Json>& pending,Tick tick) {
     auto out=full?ticket:publicTicket(ticket);
-    out.erase("nonce");
-    out.erase("closedLaunches");
-    out.erase("resources");
+    for(auto k:{"registration","nonce","closedLaunches","revoked","gameProof"}) out.erase(k);
     if (ticket.at("state")=="queued" && !pending.empty()) {
         auto offer=std::find_if(pending.begin(),pending.end(),[&](const auto& other) {
             return other.at("state")=="returning" && other.value("next","")==field(ticket,"id");
         });
         if (offer!=pending.end()) out["offerFrom"]=offer->at("id");
         else {
-            auto check=resources::conflict(ticket,pending,snap,tick);
+            auto check=resources::conflict(ticket,pending);
             if(check.empty()) out["state"]="ready";
             else out.update(check);
         }
@@ -121,56 +43,34 @@ Json view(const Json& ticket,bool full,const std::vector<Json>& pending,const Ob
 }
 }
 
-Scheduler::Scheduler(const std::filesystem::path& db,Provider& source,std::function<Tick()> clock)
-    :db_(std::make_unique<Store>(db)),source_(source),clock_(std::move(clock)) {}
+Scheduler::Scheduler(const std::filesystem::path& db,Targets targets,std::function<Tick()> clock,PeerLookup identify)
+    :db_(std::make_unique<Store>(db)),targets_(std::move(targets)),clock_(std::move(clock)),identify_(std::move(identify)) {}
 Scheduler::~Scheduler()=default;
 
-bool Scheduler::recordVortex(const Observation& sample) {
-    if(!sample.fresh(clock_())) return false;
-    try {
-        const auto tick=std::to_string(sample.at);
-        std::set<std::string> seen;
-        if(sample.rows.empty()) {
-            sql::Statement any(db_->db,"SELECT 1 FROM vortex_observations WHERE missing_since IS NULL LIMIT 1");
-            if(!any.next()) return true;
+void Scheduler::maintain() {
+    sql::Transaction tx(db_->db);
+    const auto tick=clock_();
+    for(auto& item:db_->owners()) {
+        if(!owned(item)) continue;
+        const char* reason=nullptr;
+        if(expired(decimal(item,"heartbeat"),tick)) reason="heartbeatExpired";
+        else if(!settled(item) || item.at("state")=="returning") {
+            if(expired(decimal(item,"bridgeHeartbeat"),tick)) reason="bridgeExpired";
+            else {
+                // Validate only the exact delegated IPC peer. No process survey.
+                bool alive=false;
+                try {alive=sameManager(item,identify_(number(item.at("delegation"),"pid")));}
+                catch(...) {}
+                if(!alive) reason="bridgeDisconnected";
+            }
         }
-        sql::Transaction tx(db_->db);
-        for(const auto& row:sample.rows) {
-            const auto& id=row.at("identity");
-            require(row.at("kind")=="vortex" && number(id,"pid")==number(row,"pid") &&
-                    decimal(id,"creationTimeText")<=sample.at,"invalidVortexSample");
-            fields(id,{"pid","creationTimeText","path"});
-            field(id,"path",32767);
-            const auto key=id.dump();
-            require(seen.insert(key).second,"duplicateProcess");
-            Json detail{{"parentPid",row.at("parentPid")},{"processRole",row.at("processRole")},
-                        {"registeredTargets",row.at("registeredTargets")}};
-            if(row.contains("parentCreationTimeText")) detail["parentCreationTimeText"]=row.at("parentCreationTimeText");
-            sql::Statement add(db_->db,
-                "INSERT OR IGNORE INTO vortex_observations(identity,detail,first_seen,last_seen) VALUES(?,?,?,?)",
-                {key,detail.dump(),tick,tick});
-            add.next();
-            // A disappearing Electron parent does not turn an already recorded
-            // child into an independent manager session.
-            sql::Statement update(db_->db,
-                "UPDATE vortex_observations SET last_seen=?,missing_since=NULL WHERE identity=? AND CAST(last_seen AS INTEGER)<CAST(? AS INTEGER)",
-                {tick,key,tick});
-            update.next();
+        if(reason) {
+            interrupt(item,reason);
+            db_->save(item,tick,reason);
         }
-        std::vector<std::string> absent;
-        {
-            sql::Statement rows(db_->db,"SELECT identity FROM vortex_observations WHERE missing_since IS NULL AND CAST(last_seen AS INTEGER)<CAST(? AS INTEGER)",{tick});
-            while(rows.next()) if(!seen.contains(rows.text(0))) absent.push_back(rows.text(0));
-        }
-        for(const auto& old:absent) {
-            sql::Statement missing(db_->db,"UPDATE vortex_observations SET missing_since=? WHERE identity=?",{tick,old});
-            missing.next();
-        }
-        tx.commit();
-        return true;
-    } catch(...) {return false;}
+    }
+    tx.commit();
 }
-
 
 std::string Scheduler::dispatch(const launch::Peer& peer,std::string_view input) {
     try {
@@ -185,18 +85,7 @@ Json Scheduler::call(const launch::Peer& peer,const Json& message) {
     try {
         require(message.is_object() && message.value("protocol","")==launch::protocol &&
                 message.value("version","")==launch::version,"versionMismatch");
-        {
-            sql::Transaction maintenance(db_->db);
-            const auto tick=clock_();
-            for (auto& item:db_->owners()) {
-                if(!owned(item) || !expired(item,tick)) continue;
-                item["state"]="recovery";
-                item["reason"]="heartbeatExpired";
-                item.erase("offered");item.erase("next");
-                db_->save(item,tick,"heartbeatExpired");
-            }
-            maintenance.commit();
-        }
+        maintain();
         sql::Transaction transaction(db_->db);
         auto result=change(peer,message);
         transaction.commit();
@@ -210,24 +99,14 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     const auto op=field(message,"op");
     const auto tick=clock_();
     Json result=envelope();
-    // Only a positively identified replacement of the same installation is
-    // conclusive. A timeout, stale scan or ordinary manager exit proves less.
-    const auto reconcile=[&](Json& ticket,const Observation& snap) {
-        if(!owned(ticket) || !snap.fresh(clock_())) return;
-        for(const auto& row:snap.rows) if(managerChanged(ticket,row)) {
-            ticket["state"]="recovery";
-            ticket["reason"]="managerReplaced";
-            ticket.erase("offered"); ticket.erase("next");
-            db_->save(ticket,clock_(),"managerReplaced");
-            break;
-        }
-    };
+    if(op.starts_with("bridge")) return bridge(peer,message,tick);
     if (op=="hello") {
         fields(message,{"op","protocol","version"});
         result["heartbeatSeconds"]=lifetime/second;
         result["maxWaiting"]=capacity;
-        result["resourcePolicy"]="operation-scope/1";
-        result["vortexObservations"]="process-history/1";
+        result["resourcePolicy"]="declared-resources/1";
+        result["bridgeAdmission"]=admissionSchema;
+        result["vortexObservations"]="archived-history/1";
         result["access"]={"interactive","background","benchmark"};
         return result;
     }
@@ -272,13 +151,8 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     if (op=="list") {
         fields(message,{"op","protocol","version"});
         auto tickets=db_->pending();
-        const auto snap=source_.scan();
-        for (auto& ticket:tickets) reconcile(ticket,snap);
-        const auto at=clock_();
         result["tickets"]=Json::array();
-        for(const auto& t:tickets) result["tickets"].push_back(view(t,false,tickets,snap,at));
-        result["processes"]=snap.rows;
-        result["complete"]=snap.fresh(at);
+        for(const auto& t:tickets) result["tickets"].push_back(view(t,false,tickets,tick));
         return result;
     }
     if (op=="authorize") {
@@ -293,7 +167,9 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
             active=true;
             if (!item.contains("bound") || item.at("binding").at("run")!=run) continue;
             matchingRun=true;
-            if (item.at("bound").at("game")!=caller) continue;
+            const auto& game=item.at("bound").at("game");
+            if (game.at("pid")!=caller.at("pid") || game.at("creationTimeText")!=caller.at("creationTimeText") ||
+                !samePath(launch::wide(field(game,"path",32767)),peer.image)) continue;
             require(!bound,"ambiguousGrant");
             bound=&item;
         }
@@ -308,10 +184,9 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         require(message.at("index").is_number_integer() && message.at("index")>=0 && message.at("index")<64 &&
                 message.at("modifies").is_boolean() && message.at("generation").is_number_unsigned(),"invalidAction");
         if (ticket.contains("nonce")) require(ticket.at("nonce")==nonce && ticket.at("session")==session,"sessionChanged");
-        verifyActive(pending,source_);
-        require(source_.prove(ticket,ticket.at("binding"),pending)==proof,"launchChanged");
+        require(ticket.at("admission").at("phase")=="running","bridgeNotReady");
         const auto checked=clock_();
-        require(!expired(ticket,checked),"heartbeatExpired");
+        require(!expired(decimal(ticket,"heartbeat"),checked),"heartbeatExpired");
         if(message.at("modifies")==true) db_->consume(ticket,message,checked);
         if(!ticket.contains("nonce")) {
             ticket.update({{"nonce",nonce},{"session",session}});
@@ -327,11 +202,10 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     if (op=="request") {
         fields(message,{"op","protocol","version","id","ownerKey","spec"});
         const auto& spec=message.at("spec");
-        resources::validate(spec);
-        source_.validateTarget(spec);
+        const auto registration=resources::declaration(spec,targets_);
         if (t.is_null()) {
             require(db_->pending().size()<capacity,"queueFull");
-            db_->insert(id,owner,{{"spec",spec},{"resources",source_.resources(spec)},{"created",std::to_string(tick)},{"closedLaunches",Json::array()}});
+            db_->insert(id,owner,{{"spec",spec},{"registration",registration},{"created",std::to_string(tick)},{"closedLaunches",Json::array()}});
             db_->log(id,tick,"requested");
             t=db_->lookup(id,owner);
         } else require(t.at("spec")==spec,"ticketConflict");
@@ -343,50 +217,40 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     if (op=="request" || op=="status") {
         if(op=="status") simple();
         auto list=db_->pending();
-        const auto snapshot=source_.scan();
-        for (auto& item:list) {
-            reconcile(item,snapshot);
-            if(item.at("id")==id) t=item;
-        }
-        result["ticket"]=view(t,true,list,snapshot,clock_());
-        result["processes"]=snapshot.rows;
-        result["complete"]=snapshot.fresh(clock_());
+        result["ticket"]=view(t,true,list,clock_());
         return result;
     }
     if(op=="acquire") {
         simple();
+        require(resources::declaration(t.at("spec"),targets_)==t.at("registration"),"registrationChanged");
         if(state=="acquired") {
-            verifyResources(t,source_);
-            reconcile(t,source_.scan());
-            result["ticket"]=view(t,true,{}, {},tick);
+            result["ticket"]=view(t,true,{},tick);
             return result;
         }
         require(state=="queued","ticketNotWaiting");
         auto list=db_->pending();
-        require(!list.empty(),"queueChanged");
-        verifyResources(t,source_);
         auto offered=std::find_if(list.begin(),list.end(),[&](const auto& donor){
             return donor.at("state")=="returning" && donor.value("next","")==id;
         });
-        if (offered==list.end()) {
-            verifyActive(list,source_);
-            const auto snapshot=source_.scan();
-            const auto check=resources::conflict(t,list,snapshot,clock_());
-            if (!check.empty()) {
-                auto refusal=reject(check.at("blocker").get_ref<const std::string&>().c_str());
-                refusal.update(check);
-                return refusal;
-            }
-        } else {
+        if(offered!=list.end()) {
             auto& donor=*offered;
             const auto* next=resources::nextContender(donor,list);
-            require(next && next->at("id")==id,"nonAdjacent");
-            const auto witness=handoff(donor,t,source_,clock_,list);
-            require(!expired(donor,clock_()) && donor.at("offered")==witness,"handoffChanged");
+            require(next && next->at("id")==id && compatible(donor.at("spec"),t.at("spec")) &&
+                    donor.at("registration")==t.at("registration"),"nonAdjacent");
+            require(donor.contains("transfer") && decimal(donor,"transfer")<=tick &&
+                    tick-decimal(donor,"transfer")<=5*second,"bridgeHandoffRequired");
+            t["incoming"]=donor.at("delegation");
             donor["state"]="closed"; donor["outcome"]="handedOff";
-            db_->save(donor,clock_(),"handedOff");
-            t["incoming"]=witness;
-            rememberManager(t,witness);
+            db_->save(donor,tick,"handedOff");
+            list.erase(offered);
+        }
+        const auto check=resources::conflict(t,list);
+        if(!check.empty()) {
+            auto refusal=reject("earlierTicket");
+            refusal.update(check);
+            // Rolling the transaction back is mandatory if a donor was closed.
+            require(!t.contains("incoming"),"handoffConflict");
+            return refusal;
         }
         const auto start=std::to_string(clock_());
         t.update({{"state","acquired"},{"granted",start},{"heartbeat",start}});
@@ -399,50 +263,30 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         simple();
         require(owned(t),"noActiveGrant");
         t["heartbeat"]=std::to_string(tick); update("");
+    } else if(op=="delegate" || op=="reconcile") {
+        fields(message,{"op","protocol","version","id","ownerKey","delegation"});
+        const auto& d=message.at("delegation");
+        for(const auto& other:db_->owners()) {
+            if(other.at("id")==id || !other.contains("delegation")) continue;
+            const auto& old=other.at("delegation");
+            require(d.at("pid")!=old.at("pid") || d.at("creationTimeText")!=old.at("creationTimeText"),
+                    "managerAlreadyDelegated");
+        }
+        delegate(t,d,tick,identify_,op=="reconcile");
+        update(op);
     } else if(op=="bind") {
         fields(message,{"op","protocol","version","id","ownerKey","binding"});
-        require(state=="acquired","noActiveGrant");
-        const auto& binding=message.at("binding");
-        checkBinding(binding);
-        const auto owners=db_->owners();
-        verifyActive(owners,source_);
-        const auto proof=source_.prove(t,binding,owners);
-        for(const auto& other:owners)
-            if(other.at("id")!=id && other.contains("bound"))
-                require(other.at("bound").at("game")!=proof.at("game"),"gameAlreadyBound");
-        verifyOrigin(t,proof.at("manager"));
-        require(decimal(proof.at("game"),"creationTimeText")>=decimal(t,"granted"),"preexistingGame");
-        require(!expired(t,clock_()),"heartbeatExpired");
-        if(t.contains("bound") && t.at("binding")==binding)
-            require(t.at("bound")==proof,"changedProof");
-        else {
-            if(t.contains("bound")) {
-                const auto& old=t.at("binding");
-                for(auto name:{"instanceId","serverBootId","leaseId","profile","run"})
-                    require(old.at(name)==binding.at(name),"changedLease");
-                require(old.at("operationId")!=binding.at("operationId") &&
-                        t.at("bound").at("manager")==proof.at("manager") &&
-                        t.at("bound").at("game")!=proof.at("game"),"changedProof");
-                t["closedLaunches"].push_back(t.at("bound").at("launchKey"));
-            }
-            const auto& seen=t.at("closedLaunches");
-            require(seen.size()<128 && std::find(seen.begin(),seen.end(),proof.at("launchKey"))==seen.end(),"replayedLaunch");
-            t["binding"]=binding;t["bound"]=proof;
-            t["managerIdentity"]=proof.at("manager").at("identity");
-            t.erase("nonce");t.erase("session");
-            update("launchBound");
-        }
+        const bool existing=t.contains("bound");
+        bindGame(t,message.at("binding"));
+        if(!existing) update("launchBound");
     } else if(op=="permit") {
         fields(message,{"op","protocol","version","id","ownerKey","command"});
         require(state=="acquired" && t.contains("bound"),"noBoundLaunch");
         const auto& command=message.at("command");
         require(command.at("run")==t.at("binding").at("run") && command.at("session").is_string(),"wrongRun");
         if(t.contains("session")) require(t.at("session")==command.at("session"),"sessionChanged");
-        const auto owners=db_->owners();
-        verifyActive(owners,source_);
-        require(source_.prove(t,t.at("binding"),owners)==t.at("bound"),"launchChanged");
         const auto checked=clock_();
-        require(!expired(t,checked),"heartbeatExpired");
+        require(t.at("admission").at("phase")=="running" && !expired(decimal(t,"heartbeat"),checked),"bridgeNotReady");
         db_->issue(t,field(command,"id"),launch::sha256(command.dump()),checked);
     } else if(op=="offer") {
         fields(message,{"op","protocol","version","id","ownerKey","next","restored","ownershipConfirmed"});
@@ -451,28 +295,33 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         const auto list=db_->pending();
         const auto* next=resources::nextContender(t,list);
         require(next && next->at("id")==message.at("next"),"nonAdjacent");
-        t["offered"]=handoff(t,*next,source_,clock_,list);
-        rememberManager(t,t.at("offered"));
-        require(!expired(t,clock_()),"heartbeatExpired");
-        t.update({{"state","returning"},{"next",message.at("next")}});
+        require(compatible(t.at("spec"),next->at("spec")) && t.at("registration")==next->at("registration"),
+                "incompatibleTickets");
+        require(t.contains("delegation") && settled(t),"bridgeFinishRequired");
+        require(sameManager(t,identify_(number(t.at("delegation"),"pid"))),"wrongManager");
+        t.update({{"state","returning"},{"next",message.at("next")},{"bridgeHeartbeat",std::to_string(tick)}});
         update("offered");
     } else if(op=="retract") {
         simple(); require(state=="returning","noOffer");
-        t.erase("next");t.erase("offered"); t["state"]="acquired"; update("retracted");
+        t.erase("next");t.erase("transfer"); t["state"]="acquired"; update("retracted");
+    } else if(op=="abandon") {
+        simple();
+        require(state=="acquired" || state=="recovery","notReturnable");
+        require(!t.contains("admission") || t.at("admission").at("resourceId").is_null(),"claimAlreadyGranted");
+        // No Bridge claim has committed. A late claim will see a closed ticket.
+        t["state"]="closed"; t["outcome"]="unused"; update("unused");
     } else if(op=="release" || op=="recover") {
         fields(message,{"op","protocol","version","id","ownerKey","restored"});
         require(message.at("restored")==true,"restorationRequired");
         const bool recovery=op=="recover";
         if(state!="closed") {
-            require(recovery?state=="recovery":owned(t),"notReturnable");
-            const auto snap=source_.scan();
-            require(snap.fresh(clock_()) && resources::relevant(t,snap,db_->owners()).empty(),"returnNotQuiescent");
+            require(recovery?state=="recovery":state=="acquired","notReturnable");
+            require(t.contains("admission") && settled(t),"bridgeFinishRequired");
             t["state"]="closed";t["outcome"]=recovery?"recovered":"released";
-            t.erase("next");t.erase("offered");
             update(field(t,"outcome"));
         }
     } else throw Refusal("unknownOperation");
-    result["ticket"]=view(t,true,{}, {},clock_());
+    result["ticket"]=view(t,true,{},clock_());
     return result;
 }
 } // namespace queue

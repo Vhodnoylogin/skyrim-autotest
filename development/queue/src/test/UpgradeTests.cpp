@@ -4,15 +4,6 @@
 
 namespace {
 using namespace queue;
-struct Empty final : Provider {
-    bool active=false;
-    Observation scan() override {
-        return {true,now(),active?Json::array({"busy"}):Json::array()};
-    }
-    Json proof(const Json&,const Json&) override {throw Refusal("unused");}
-    void validateTarget(const Json&) override {}
-};
-
 template<class Fun> void refused(Fun f,const char* code) {
     try {f();} catch(const Refusal& r) {if(std::string(r.what())==code)return;throw;}
     throw Refusal("unexpectedAcceptance");
@@ -38,17 +29,13 @@ void nativeCopy(const Layout& input) {
         snapshot(input.legacy,paths.legacy);
         snapshot(input.db(),paths.db());
         snapshot(input.backup(),paths.backup());
-        Empty host;
-        host.active=true;
-        refused([&]{changeNative(paths,host,false);},"hostNotQuiescent");
-        host.active=false;
-        require(changeNative(paths,host,false).at("active")=="0.8.0","upgrade");
+        require(changeNative(paths,false).at("active")=="0.8.0","upgrade");
         {
-            Scheduler scheduler(paths.db(),host);
+            Scheduler scheduler(paths.db(),{});
             Json list{{"protocol",launch::protocol},{"version",launch::version},{"op","list"}};
             require(scheduler.call(launch::self(),list).at("tickets").empty(),"notDrained");
         }
-        require(changeNative(paths,host,true).at("active")=="0.7.0","downgrade");
+        require(changeNative(paths,true).at("active")=="0.7.0","downgrade");
         requirePrepared(paths,1);
         sql::Connection db(paths.db(),SQLITE_OPEN_READONLY);
         sql::Statement counts(db,"SELECT (SELECT COUNT(*) FROM tickets),(SELECT COUNT(*) FROM events),"
@@ -70,38 +57,31 @@ void verify(const Path& sample) {
     const Path root=fs::current_path()/("transition-"+launch::randomId());
     require(fs::create_directory(root),"testRoot");
     Layout paths{root/"board.sqlite3",root};
-    Empty host;
     if(!sample.empty()) {
         // Only the copy under this newly created directory can be migrated.
         snapshot(sample,paths.legacy);
-        auto report=transition(paths,host,false);
-        const auto back=transition(paths,host,true);
+        auto report=transition(paths,false);
+        const auto back=transition(paths,true);
         require(report.at("imported")==back.at("imported"),"changedHistory");
         std::cout<<report.at("imported")<<" closed entries copied and rolled back\n";
         require(root.parent_path()==fs::current_path() && root.filename().native().starts_with(L"transition-"),"cleanupRoot");
         fs::remove_all(root);
         return;
     }
-    auto forward=[&]{return transition(paths,host,false);};
-    auto back=[&]{return transition(paths,host,true);};
-    host.active=true;
-    refused(forward,"hostNotQuiescent");
-    host.active=false;
+    auto forward=[&]{return transition(paths,false);};
+    auto back=[&]{return transition(paths,true);};
     require(forward().at("imported")==0,"newInstall");
     requirePrepared(paths);
     {
         sql::Connection n(paths.db());
         n.exec("INSERT INTO tickets(id,state,body,owner) VALUES('prior','queued','{}','test')");
-        refused([&]{changeNative(paths,host,true);},"nativeNotDrained");
+        refused([&]{changeNative(paths,true);},"nativeNotDrained");
         n.exec("UPDATE tickets SET state='closed'");
         n.exec("INSERT INTO events(id,ticks,event) VALUES('prior','1','closed')");
         n.exec("INSERT INTO vortex_observations(identity,detail,first_seen,last_seen,missing_since) "
                "VALUES('{}','{}','12','13','14')");
     }
-    host.active=true;
-    refused([&]{changeNative(paths,host,true);},"hostNotQuiescent");
-    host.active=false;
-    auto v7=changeNative(paths,host,true);
+    auto v7=changeNative(paths,true);
     require(v7.at("active")=="0.7.0" && fs::is_regular_file(root/field(v7,"backup")),"revertedNative");
     refused([&]{requirePrepared(paths);},"wrongNativeStore");
     requirePrepared(paths,1);
@@ -110,10 +90,10 @@ void verify(const Path& sample) {
         previous.exec("INSERT INTO tickets(id,state,body,owner) VALUES('added','closed','{}','test')");
         previous.exec("INSERT INTO events(id,ticks,event) VALUES('added','2','closed')");
     }
-    auto v8=changeNative(paths,host,false);
+    auto v8=changeNative(paths,false);
     require(v8.at("active")=="0.8.0" && fs::is_regular_file(root/field(v8,"backup")),"upgradedNative");
     requirePrepared(paths);
-    refused([&]{changeNative(paths,host,false);},"wrongNativeStore");
+    refused([&]{changeNative(paths,false);},"wrongNativeStore");
     {
         sql::Connection n(paths.db());
         sql::Statement recorded(n,"SELECT last_seen FROM vortex_observations");

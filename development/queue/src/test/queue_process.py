@@ -37,6 +37,9 @@ def exercise(exe, root):
         with ThreadPoolExecutor(max_workers=8) as workers:
             return list(workers.map(lambda owner:send(dict(owner,op=op,**data)),clients))
 
+    config = {'schema':'launch-targets/2','targets':[
+        dict(id='test-only',provider='mo2',resource='fixture',edition='se',manager=str(exe))]}
+    (root/'targets.json').write_text(json.dumps(config),encoding='utf8')
     with broker():
         assert send(dict(shared,op='hello',version='0.6.0'))['error']=='versionMismatch'
         responses=parallel('request',tickets,spec=spec)
@@ -61,12 +64,14 @@ def exercise(exe, root):
         assert send(dict(order[0],op='status'))['ticket']['state']=='recovery'
         assert send(dict(order[1],op='acquire'))['error']=='earlierTicket'
         assert send(dict(order[0],op='release',restored=True))['error']=='notReturnable'
-        assert send(dict(order[0],op='recover',restored=True))['ticket']['outcome']=='recovered'
+        assert send(dict(order[0],op='recover',restored=True))['error']=='bridgeFinishRequired'
+        assert send(dict(order[0],op='abandon'))['ticket']['outcome']=='unused'
         assert send(dict(order[1],op='acquire'))['ticket']['state']=='acquired'
-        assert send(dict(order[1],op='release',restored=True))['ticket']['outcome']=='released'
+        assert send(dict(order[1],op='release',restored=True))['error']=='bridgeFinishRequired'
+        assert send(dict(order[1],op='abandon'))['ticket']['outcome']=='unused'
         assert send(dict(shared,op='list'))['tickets']==[]
         history=send(dict(shared,op='history',before=0,source='events'))
-        assert len(history['rows'])==34, len(history['rows'])
+        assert len(history['rows'])==35, len(history['rows'])
         assert all(ticket['ownerKey'] not in json.dumps(history) for ticket in tickets)
     db=root/'fixture.sqlite3'
     raw=db.read_bytes()

@@ -1,5 +1,5 @@
 #include "Client.h"
-#include "WindowsHost.h"
+#include "Resources.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <algorithm>
@@ -37,13 +37,12 @@ int send(const Json& reply) {
     std::cout<<reply.dump()<<'\n';
     return reply.at("ok")==true?0:2;
 }
-int broker(const Layout& paths,WindowsHost& source) {
+int broker(const Layout& paths,Targets source) {
     Exclusive lock(paths.runtime);
     requirePrepared(paths);
-    Scheduler scheduler(paths.db(),source);
+    Scheduler scheduler(paths.db(),std::move(source));
     bool quit=false;
     ULONGLONG nextSample=0;
-    bool observerOk=true;
     const auto server=launch::self();
     launch::serve(launch::productionChannel(),[&](const launch::Peer& peer,std::string_view input){
         if (samePath(server.image,peer.image)) {
@@ -54,11 +53,7 @@ int broker(const Layout& paths,WindowsHost& source) {
                     require(msg.at("protocol")==launch::protocol && msg.at("version")==launch::version,"versionMismatch");
                     msg["op"]="list";
                     auto status=scheduler.call(peer,msg);
-                    const auto& rows=status.at("processes");
-                    if (status.at("ok")==true && status.at("tickets").empty() && status.at("complete")==true &&
-                        std::all_of(rows.begin(),rows.end(),[](const auto& row){
-                            return row.at("kind")=="steamvr" && row.value("verifiedRuntime",false);
-                        })) {
+                    if(status.at("ok")==true && status.at("tickets").empty()) {
                         quit=true;
                         return Json{{"ok",true},{"protocol",launch::protocol},{"version",launch::version}}.dump();
                     }
@@ -71,9 +66,7 @@ int broker(const Layout& paths,WindowsHost& source) {
     },[&]{
         if(!quit && GetTickCount64()>=nextSample) {
             nextSample=GetTickCount64()+2000;
-            const bool ok=scheduler.recordVortex(source.observeVortex());
-            if(ok!=observerOk) std::cerr<<(ok?"Vortex observation resumed\n":"Incomplete Vortex observation\n");
-            observerOk=ok;
+            scheduler.maintain();
         }
         return quit;
     });
@@ -83,8 +76,8 @@ int broker(const Layout& paths,WindowsHost& source) {
 constexpr const char* help=R"(Skyrim Launch Queue 0.8.0
   version | hello | list | history [legacy|events|vortex] [before] | dashboard
   new-ticket <absolute private file>
-  request | permit | bind | offer <ticket file>    payload JSON on stdin
-  status | acquire | heartbeat | cancel | retract <ticket file>
+  request | delegate | reconcile | permit | bind | offer <ticket file>    payload JSON on stdin
+  status | acquire | heartbeat | cancel | abandon | retract <ticket file>
   release | recover <ticket file> --restored
   rpc                                               complete JSON on stdin
   serve | stop
@@ -105,11 +98,10 @@ int run(int argc,wchar_t** argv) {
     const bool native=cmd=="upgrade-native" || cmd=="revert-native";
     if(cmd=="serve" || cmd=="migrate" || cmd=="rollback" || native) {
         const auto paths=installed();
-        WindowsHost source(targets(parse(contents(paths.runtime/"targets.json"))));
-        if(cmd=="serve" && argc==2) return broker(paths,source);
+        if(cmd=="serve" && argc==2) return broker(paths,targets(parse(contents(paths.runtime/"targets.json"))));
         require(cmd!="serve" && argc==3 && std::wstring_view(argv[2])==L"--drained","drainRequired");
-        if(native) return send(changeNative(paths,source,cmd=="revert-native"));
-        return send(transition(paths,source,cmd=="rollback"));
+        if(native) return send(changeNative(paths,cmd=="revert-native"));
+        return send(transition(paths,cmd=="rollback"));
     }
     if((cmd=="hello" || cmd=="list" || cmd=="stop") && argc==2) return send(publicCall(cmd));
     if(cmd=="history" && argc<=4) {
@@ -121,8 +113,8 @@ int run(int argc,wchar_t** argv) {
         require(message.at("protocol")==launch::protocol && message.at("version")==launch::version,"versionMismatch");
         return send(local(message));
     }
-    const std::set<std::string> simple{"status","acquire","heartbeat","cancel","retract"};
-    const std::set<std::string> payload{"request","permit","bind","offer"};
+    const std::set<std::string> simple{"status","acquire","heartbeat","cancel","abandon","retract"};
+    const std::set<std::string> payload{"request","permit","bind","offer","delegate","reconcile"};
     if(argc<3 || (!simple.contains(cmd) && !payload.contains(cmd) && cmd!="release" && cmd!="recover"))
         throw Refusal("unknownCommand");
     auto message=ticketCredentials(argv[2]);
@@ -137,7 +129,8 @@ int run(int argc,wchar_t** argv) {
             if(cmd=="offer") {
                 fields(input,{"next","restored","ownershipConfirmed"});
                 message.update(input);
-            } else message[cmd=="request"?"spec":cmd=="bind"?"binding":"command"]=std::move(input);
+            } else if(cmd=="delegate" || cmd=="reconcile") message["delegation"]=std::move(input);
+            else message[cmd=="request"?"spec":cmd=="bind"?"binding":"command"]=std::move(input);
         }
     }
     return send(local(std::move(message)));

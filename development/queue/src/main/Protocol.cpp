@@ -14,10 +14,6 @@ Tick now() {
     return (Tick(ft.dwHighDateTime)<<32) | ft.dwLowDateTime;
 }
 
-bool Observation::fresh(Tick tick) const {
-    return complete && rows.is_array() && at>0 && tick>=at && tick-at<=5*second;
-}
-
 void fields(const Json& j,std::initializer_list<std::string_view> names) {
     require(j.is_object() && j.size()==names.size(),"wrongFields");
     for (auto name:names) require(j.contains(name),"wrongFields");

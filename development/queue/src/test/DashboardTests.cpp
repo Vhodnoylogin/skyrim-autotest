@@ -35,20 +35,19 @@ void run() {
         require(!IsWindowVisible(window.parent),"visibleTest");
     };
     check(nullptr);
-    Json page{{"ok",true},{"complete",true},{"tickets",Json::array()},{"processes",Json::array()}};
+    Json page{{"ok",true},{"tickets",Json::array()}};
     check(page);
     Json request{{"sequence",1},{"ageMs",61000},{"state","acquired"},
                  {"spec",{{"target","vr-test"},{"mode","virtual"},{"requester","Тест VR"}}}};
     page["tickets"].push_back(request);
-    page["processes"].push_back({{"kind","mo2"},{"pid",234},{"target","vr-test"},
-                                 {"profile","Пример профиля"},{"reason","environmentReserved"}});
-    page["processes"].push_back({{"kind","vortex"},{"pid",345},{"reason","vortexBridgeUnavailable"}});
+    page["tickets"][0]["phase"]="claimed";
     check(page);
-    require(cell(ui.table,0,0)==L"#1  Тест VR" && cell(ui.table,1,4)==L"Пример профиля","unicode");
-    page["complete"]=false;
+    require(cell(ui.table,0,0)==L"#1  Тест VR" && cell(ui.table,0,3)==L"Bridge / claimed","unicode");
     page["tickets"][0]["state"]="recovery";
     page["tickets"][0]["reason"]="heartbeatExpired";
-    page["processes"].erase(0);
+    check(page);
+    require(cell(ui.table,0,3)==L"heartbeatExpired","changed phase");
+    page["tickets"].clear();
     check(page);
     check(page);
     check(nullptr);

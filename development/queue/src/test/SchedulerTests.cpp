@@ -1,177 +1,152 @@
-#include "Queue.h"
-#include <iostream>
+#include "Harness.h"
 
 namespace {
-using namespace queue;
-int count=0;
-void test(bool ok,int line) {
-    if(!ok) throw std::runtime_error("assertion "+std::to_string(line));
-    ++count;
-}
-#define CHECK(x) test((x),__LINE__)
-struct Fixture final : Provider {
-    Tick clock=134001234567891231;
-    bool complete=true, stale=false, drift=false;
-    int reads=0;
-    Json processes=Json::array();
-    Json host{{"kind","mo2"},{"target","local"},{"idle",true},{"profile","Original"},
-              {"identity",{{"pid",1200},{"creationTimeText","134001234567891233"},{"instanceId","instance"},{"serverBootId","boot"}}}};
-    launch::Peer player{2100,"134001234567891239",L"D:\\Sample\\Test.exe"};
-    Json evidence{{"manager",host},{"game",identity(player)},{"launchKey","boot:p1"}};
-    Observation scan() override {
-        ++reads;
-        auto result=Observation{complete,stale?clock-6*second:clock,processes};
-        if(drift && !processes.empty()) processes.at(0)["profile"]="Changed";
-        return result;
-    }
-    void validateTarget(const Json& spec) override {
-        require(spec.at("target")=="local","unknownTarget");
-    }
-    Json proof(const Json&,const Json& b) override {
-        require(b.at("serverBootId")=="boot","changedBoot");
-        return evidence;
-    }
-};
-struct Call {
-    std::string id=launch::randomId(),secret=launch::randomId()+launch::randomId();
-    Json spec{{"requester","Тест"},{"edition","vr"},{"mode","virtual"},{"target","local"},{"handoff",true}};
-    Json msg(std::string op,Json payload=Json::object()) const {
-        Json j{{"protocol",launch::protocol},{"version",launch::version},{"op",op},{"id",id},{"ownerKey",secret}};
-        j.update(payload);
-        if(op=="request") j["spec"]=spec;
-        return j;
-    }
-};
-void run() {
-    Fixture f;
-    Call a,b,c;
-    const auto path=std::filesystem::current_path()/("queue-"+launch::randomId()+".sqlite3");
-    auto broker=std::make_unique<Scheduler>(path,f,[&]{return f.clock;});
-    auto peer=launch::self();
-    auto rpc=[&](Json j) {
-        auto result=parse(broker->dispatch(peer,j.dump()));
-        CHECK(result.dump().find(a.secret)==std::string::npos);
-        return result;
-    };
-    auto good=[&](Json j) {
-        auto result=rpc(j);
-        if(!result.at("ok").get<bool>()) throw std::runtime_error(j.at("op").get<std::string>()+" "+result.dump());
-        return result;
-    };
-    auto refused=[&](Json j,const char* code) {
-        auto r=rpc(j);
-        if(r.at("ok")!=false || r.at("error")!=code) throw std::runtime_error(std::string(code)+" "+r.dump());
-        ++count;
-    };
-    const Json list{{"op","list"},{"protocol",launch::protocol},{"version",launch::version}};
-    const Json restored{{"restored",true}};
-    auto wrong=a.msg("request");wrong["version"]="0.6.0";
-    refused(wrong,"versionMismatch");
-    CHECK(good(list)["tickets"].empty());
-    CHECK(parse(broker->dispatch(peer,R"({"op":"x","op":"y"})"))["error"]=="duplicateKey");
-    auto ticket=good(a.msg("request")).at("ticket");
-    CHECK(ticket["state"]=="ready" && ticket["sequence"]==1);
-    CHECK(good(a.msg("request")).at("ticket")==ticket);
-    wrong=a.msg("request");wrong["spec"]["requester"]="different";refused(wrong,"ticketConflict");
-    wrong=a.msg("status");wrong["ownerKey"]=b.secret;refused(wrong,"ticketUnavailable");
-    good(b.msg("request"));good(c.msg("request"));
-    refused(b.msg("acquire"),"earlierTicket");
-    f.processes=Json::array({Json{{"kind","vortex"}}});
-    refused(a.msg("acquire"),"processesPresent");
-    f.processes.clear(); f.complete=false;
-    refused(a.msg("acquire"),"unknownHost");
-    f.complete=true; f.stale=true;
-    refused(a.msg("acquire"),"unknownHost");
-    f.stale=false;
-    good(a.msg("acquire"));good(a.msg("acquire"));
-    refused(a.msg("cancel"),"cannotCancel");
-    refused(b.msg("acquire"),"earlierTicket");
-    refused(a.msg("release",{{"restored",false}}),"restorationRequired");
-    auto binding=Json{{"profile","Autotest-run"},{"leaseId",launch::randomId()},{"instanceId","instance"},
-                      {"serverBootId","boot"},{"operationId","operation"},{"run","run"}};
-    good(a.msg("bind",{{"binding",binding}}));
-    const Json command{{"id","A"},{"session","one"},{"run","run"},{"steps",Json::array({1,2})}};
+using namespace sample;
+
+void cycle() {
+    Harness f;
+    Test t,b;
+    CHECK(f.command(request("hello")).at("bridgeAdmission")==admissionSchema);
+    auto old=t.msg("request");old["version"]="0.7.0"; f.command(old,"versionMismatch");
+    CHECK(parse(f.broker->dispatch(f.user,R"({"op":"x","op":"y"})")).at("error")=="duplicateKey");
+    auto ticket=f.own(t,"request").at("ticket");
+    CHECK(ticket.at("state")=="ready" && ticket.at("sequence")==1);
+    CHECK(f.own(t,"request").at("ticket")==ticket);
+    auto wrong=t.msg("request");wrong["spec"]["requester"]="other";
+    f.command(wrong,"ticketConflict");
+    f.own(t,"status","ticketUnavailable",{{"ownerKey",b.owner}});
+    wrong=t.msg("delegate");wrong["delegation"]["creationTimeText"]=std::to_string(f.clock+1);
+    f.command(wrong,"invalidPeerBirth");
+    f.acquire(t);
+    f.own(t,"release","bridgeFinishRequired");
+    f.own(t,"cancel","cannotCancel");
+    f.own(t,"bind","bridgeNotReady");
+    f.start(t);
+    CHECK(f.signal(t,"Check")["resourceId"]==nullptr);
+    f.own(t,"delegate","alreadyDelegated");
+    f.signal(t,"Ready","claimRequired");
+    f.signal(t,"Finish","claimRequired");
+    f.signal(t,"Claim");
+    f.signal(t,"Claim","claimNotPending");
+    f.own(t,"abandon","claimAlreadyGranted");
+    f.own(t,"release","bridgeFinishRequired");
+    CHECK(f.signal(t,"Check")["phase"]=="claimed");
+    f.signal(t,"Game","bridgeNotReady");
+    f.signal(t,"Ready");
+    f.signal(t,"Ready","claimRequired");
+    CHECK(f.signal(t,"Check")["phase"]=="ready");
+    f.game(t);
+    f.own(t,"bind","bridgeNotReady");
+    f.signal(t,"Game");
+    f.signal(t,"Finish","gameStillBound");
+    auto live=f.signal(t,"Check");
+    CHECK(live["phase"]=="running" && live["launchKey"]==t.launchKey && live["leaseId"]==t.lease);
+    f.signal(t,"Game","bridgeNotReady");
+    f.own(t,"release","bridgeFinishRequired");
+    auto bind=t.binding();bind["operationId"]=t.op;
+    f.own(t,"bind","bindingMismatch",{{"binding",bind}});
+    const Json script{{"id","A"},{"session","one"},{"run","run"},{"steps",Json::array({1,2})}};
     Json permit{{"protocol",launch::protocol},{"version",launch::version},{"op","authorize"},
-        {"nonce",launch::randomId()},{"commandId","A"},{"digest",launch::sha256(command.dump())},
+        {"nonce",launch::randomId()},{"commandId","A"},{"digest",launch::sha256(script.dump())},
         {"run","run"},{"session","one"},{"generation",1u},{"index",0},{"modifies",false}};
-    refused(permit,"wrongGameProcess");
-    peer=f.player;
-    CHECK(good(permit)["permit"]["request"]==permit);
-    wrong=permit;wrong["nonce"]=launch::randomId();refused(wrong,"sessionChanged");
-    permit["modifies"]=true;refused(permit,"writeNotPermitted");
-    good(a.msg("permit",{{"command",command}}));
-    wrong=permit;wrong["digest"]=launch::sha256("other");refused(wrong,"writeNotPermitted");
-    good(permit);refused(permit,"permissionConsumed");
-    good(a.msg("permit",{{"command",command}}));refused(permit,"permissionConsumed");
-    wrong=command;wrong["steps"][0]=9;refused(a.msg("permit",{{"command",wrong}}),"commandConflict");
-    permit["index"]=1;good(permit);
-    f.evidence["launchKey"]="boot:p2";refused(permit,"launchChanged");
-    binding["operationId"]="operation2";
-    refused(a.msg("bind",{{"binding",binding}}),"changedProof");
-    ++peer.pid;
-    f.evidence["game"]=identity(peer);
-    good(a.msg("bind",{{"binding",binding}}));
-    refused(permit,"writeNotPermitted");
-    CHECK(good(list).dump().find("leaseId")==std::string::npos);
-    f.processes=Json::array({f.host});
-    refused(a.msg("release",restored),"returnNotQuiescent");
-    auto offer=a.msg("offer",{{"restored",true},{"next",b.id},{"ownershipConfirmed",true}});
-    wrong=offer;wrong["next"]=c.id;refused(wrong,"nonAdjacent");
-    f.processes[0]["idle"]=false;
-    refused(offer,"busyProcess");
-    f.processes[0]["idle"]=true;f.drift=true;refused(offer,"handoffChanged");f.drift=false;
-    good(offer);f.processes[0]["profile"]="Other";refused(b.msg("acquire"),"handoffChanged");
-    good(a.msg("retract"));good(offer);
-    CHECK(good(b.msg("acquire"))["ticket"]["incoming"]==f.processes);
-    CHECK(good(a.msg("status"))["ticket"]["outcome"]=="handedOff");
-    f.clock+=119*second;
-    good(b.msg("heartbeat"));
-    f.clock+=121*second;
-    refused(b.msg("heartbeat"),"noActiveGrant");
-    CHECK(good(b.msg("status"))["ticket"]["state"]=="recovery");
-    refused(c.msg("acquire"),"earlierTicket");
-    refused(b.msg("recover",restored),"returnNotQuiescent");
-    f.processes.clear();
-    good(b.msg("recover",restored));
-    good(c.msg("acquire"));
-    broker.reset();
-    broker=std::make_unique<Scheduler>(path,f,[&]{return f.clock;});
-    CHECK(good(c.msg("status"))["ticket"]["state"]=="recovery");
-    refused(c.msg("release",restored),"notReturnable");
-    good(c.msg("recover",restored));
-    Call d;
-    good(d.msg("request")); good(d.msg("cancel"));good(d.msg("cancel"));
-    CHECK(good(list)["tickets"].empty());
-    // The replacement is younger than the grant but cannot inherit it. A
-    // fresh boot remains a different manager even with the original PID.
-    Call first,next,third;
-    good(first.msg("request"));good(next.msg("request"));good(third.msg("request"));
-    good(first.msg("acquire"));
-    f.host["identity"]["creationTimeText"]=std::to_string(++f.clock);
-    f.processes=Json::array({f.host});
-    good(first.msg("offer",{{"restored",true},{"next",next.id},{"ownershipConfirmed",true}}));
-    good(next.msg("acquire"));
-    f.processes[0]["identity"]["serverBootId"]="new-boot";
-    f.stale=true;
-    CHECK(good(next.msg("status"))["ticket"]["state"]=="acquired");
-    f.stale=false;
-    f.evidence["manager"]=f.processes[0];
-    refused(next.msg("bind",{{"binding",binding}}),"managerReplaced");
-    refused(next.msg("offer",{{"restored",true},{"next",third.id},{"ownershipConfirmed",true}}),"managerReplaced");
-    const auto changed=good(list)["tickets"][0];
-    CHECK(changed.at("state")=="recovery" && changed.at("reason")=="managerReplaced");
-    CHECK(!changed.contains("managerIdentity"));
-    refused(next.msg("heartbeat"),"noActiveGrant");
-    refused(third.msg("acquire"),"earlierTicket");
-    refused(next.msg("recover",restored),"returnNotQuiescent");
-    f.processes.clear();
-    good(next.msg("recover",restored));
-    good(third.msg("acquire"));good(third.msg("release",restored));
-    broker.reset();
-    CHECK(std::filesystem::remove(path));
+    auto issue=[&](const char* why=nullptr){f.own(t,"permit",why,{{"command",script}});};
+    issue("noBoundLaunch");
+    f.call(t.player,permit,"wrongRun");
+    f.own(t,"bind"); f.own(t,"bind");
+    f.command(permit,"wrongGameProcess");
+    auto other=t.player; other.image=L"D:\\Elsewhere\\Game.exe"; f.call(other,permit,"wrongGameProcess");
+    other=t.player; other.birth="1";f.call(other,permit,"wrongGameProcess");
+    CHECK(f.call(t.player,permit)["permit"]["request"]==permit);
+    wrong=permit;wrong["nonce"]=launch::randomId();f.call(t.player,wrong,"sessionChanged");
+    permit["modifies"]=true;
+    f.call(t.player,permit,"writeNotPermitted");
+    issue();
+    wrong=permit;wrong["digest"]=launch::sha256("other");f.call(t.player,wrong,"writeNotPermitted");
+    f.call(t.player,permit);f.call(t.player,permit,"permissionConsumed");
+    issue();f.call(t.player,permit,"permissionConsumed");
+    wrong=script;wrong["steps"][0]=9;f.own(t,"permit","commandConflict",{{"command",wrong}});
+    permit["index"]=1;f.call(t.player,permit);
+    f.signal(t,"Exited","wrongLaunch",{{"launchKey","other"}});
+    const auto exit=f.signal(t,"Exited");
+    CHECK(exit.at("phase")=="ready" && exit.at("launchKey").is_null() && exit.at("lastExitedLaunchKey")==t.launchKey);
+    CHECK(f.signal(t,"Check")==exit);
+    f.signal(t,"Exited","wrongLaunch");
+    f.call(t.player,permit,"wrongRun");
+    f.signal(t,"Game","replayedLaunch");
+    const auto former=t;
+    f.game(t);
+    f.signal(t,"Game","replayedLaunch",{{"game",identity(former.player)},{"loaderBirth",std::to_string(former.loaderBirth)}});
+    f.signal(t,"Game","replayedLaunch",{{"launchKey",former.launchKey}});
+    f.signal(t,"Game","replayedLaunch",{{"binding",former.binding()}});
+    f.signal(t,"Game");f.own(t,"bind");
+    f.call(former.player,permit,"wrongGameProcess");
+    f.call(t.player,permit,"writeNotPermitted");
+    issue();
+    f.clock+=61*second;f.call(t.player,permit,"permissionExpired");
+    f.signal(t,"Exited");
+    f.signal(t,"Finish","invalidOutcome",{{"outcome","unchecked"}});
+    const auto restored=f.signal(t,"Finish");
+    CHECK(restored["phase"]=="restored" && f.signal(t,"Check")==restored);
+    f.signal(t,"Ready","noActiveAdmission");
+    f.signal(t,"Finish","noActiveAdmission");
+    f.own(t,"release","restorationRequired",{{"restored",false}});
+    f.own(t,"release");f.own(t,"release");
+    CHECK(f.signal(t,"Check")["state"]=="closed");
+    CHECK(f.command(request("list"))["tickets"].empty());
+}
+
+void recovery() {
+    Harness f;
+    Test t,b;
+    f.running(t);
+    f.own(b,"request");
+    f.restart();
+    CHECK(f.own(t,"status")["ticket"]["reason"]=="brokerRestarted");
+    CHECK(f.signal(t,"Check")["phase"]=="recovery");
+    f.own(t,"heartbeat","noActiveGrant");
+    f.own(t,"recover","bridgeFinishRequired");
+    f.own(t,"release","notReturnable");
+    f.own(b,"acquire","earlierTicket");
+    f.signal(t,"Ready","recoveryRequired");
+    f.signal(t,"Finish","gameStillBound");
+    f.signal(t,"Exited"); f.signal(t,"Finish");
+    CHECK(f.own(t,"recover")["ticket"]["outcome"]=="recovered");
+    f.claimed(b);
+    const auto lost=b;
+    f.peers.erase(b.manager.pid);
+    CHECK(f.own(b,"status")["ticket"]["reason"]=="bridgeDisconnected");
+    f.own(b,"recover","bridgeFinishRequired");
+    b.manager.birth=std::to_string(++f.clock);
+    f.peers.emplace(b.manager.pid,b.manager);
+    f.signal(b,"Check","admissionUnavailable");
+    f.own(b,"reconcile","recoveryIdentity");
+    b.op=launch::randomId();b.boot=launch::randomId();
+    f.own(b,"reconcile");
+    f.call(lost.manager,lost.bridge("Finish"),"admissionUnavailable");
+    f.signal(b,"Ready","recoveryRequired");
+    f.signal(b,"Check","resourceChanged",{{"resourceId",t.resource}});
+    f.signal(b,"Finish",nullptr,{{"outcome","persistent"}});
+    f.own(b,"recover");
+    Test x;
+    f.claimed(x);
+    f.clock+=65*second;f.own(x,"heartbeat");
+    f.clock+=56*second;
+    CHECK(f.own(x,"status")["ticket"]["reason"]=="bridgeExpired");
+    f.signal(x,"Finish"); f.own(x,"recover");
+    Test y;
+    f.claimed(y);
+    f.clock+=65*second;f.signal(y,"Check");
+    f.clock+=56*second;
+    CHECK(f.own(y,"status")["ticket"]["reason"]=="heartbeatExpired");
+    f.signal(y,"Finish");f.own(y,"recover");
+    Test z;
+    f.claimed(z);
+    CHECK(f.signal(z,"Finish",nullptr,{{"outcome","recovery"}})["state"]=="recovery");
+    f.own(z,"recover","bridgeFinishRequired");
+    f.signal(z,"Finish");f.own(z,"recover");
 }
 }
 int main() {
-    try {run();std::cout<<count<<" queue assertions passed\n";}
+    try {cycle();recovery();std::cout<<sample::count<<" administrative lifecycle assertions passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -1,132 +1,96 @@
 #include "Resources.h"
-#include <algorithm>
+#include <windows.h>
+#include <fstream>
 
-namespace queue::resources {
-namespace {
-bool held(const Json& t) {
-    const auto& state=t.at("state");
-    return state=="acquired" || state=="returning" || state=="recovery";
+namespace queue {
+namespace fs=std::filesystem;
+std::string contents(const fs::path& path) {
+    std::ifstream stream(path,std::ios::binary|std::ios::ate);
+    const auto size=stream.tellg();
+    require(size>0 && size<=1024*1024,"configUnavailable");
+    std::string data(static_cast<std::size_t>(size),'\0');
+    stream.seekg(0);
+    require(stream.read(data.data(),size).good() && stream.peek()==EOF,"configChanged");
+    return data;
 }
-const Json& claims(const Json& t) {
-    static const Json missing=Json::object();
-    return t.contains("resources")?t.at("resources"):missing;
+bool samePath(const fs::path& left,const fs::path& right) {
+    if(!left.is_absolute() || !right.is_absolute()) return false;
+    return CompareStringOrdinal(left.lexically_normal().c_str(),-1,right.lexically_normal().c_str(),-1,TRUE)==CSTR_EQUAL;
 }
-std::string physical(const Json& a,const Json& b) {
-    if (!a.contains("keys") || !b.contains("keys")) return {};
-    for (const auto& [name,id]:a.at("keys").items()) {
-        for (const auto& other:b.at("keys"))
-            if (id==other) return name;
-        if (b.contains("parents") && b.at("parents").contains(id.get<std::string>())) return name;
+
+Targets targets(const Json& config) {
+    fields(config,{"schema","targets"});
+    const auto& rows=config.at("targets");
+    require(config.at("schema")=="launch-targets/2" && rows.is_array() && !rows.empty() && rows.size()<=32,
+            "invalidConfiguration");
+    Targets result;
+    for(const auto& row:rows) {
+        fields(row,{"id","edition","provider","manager","resource"});
+        Target t{field(row,"id",64),field(row,"edition"),field(row,"provider"),
+                 field(row,"resource",64),launch::wide(field(row,"manager",2048))};
+        require(t.edition=="se" || t.edition=="vr","wrongEdition");
+        require(t.provider=="mo2" || t.provider=="vortex","unknownProvider");
+        // Only compare the configured IPC peer name. Never resolve a game path.
+        t.manager.make_preferred();
+        const auto& path=t.manager.native();
+        require(t.manager.is_absolute() && t.manager.root_name().native().size()==2 && t.manager.has_filename() &&
+                t.manager.lexically_normal().native()==path && path.find(L':',2)==path.npos,"absoluteLocalPathRequired");
+        require(t.resource.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789._-")==t.resource.npos,
+                "invalidResource");
+        for(const auto& prior:result) require(prior.id!=t.id,"ambiguousTarget");
+        result.push_back(std::move(t));
     }
-    return {};
+    return result;
 }
-// A path alone cannot associate a foreign manager or game with a live grant.
-bool belongsTo(const Json& row,const Json& owner,const Observation& snap) {
-    if (!owner.contains("managerIdentity") || !row.contains("identity")) return false;
-    const auto& manager=owner.at("managerIdentity");
-    const auto& target=owner.at("spec").at("target");
-    const auto sameManager=[&](const Json& r) {
-        return r.at("kind")=="mo2" && r.contains("target") && r.at("target")==target &&
-               r.contains("identity") && r.at("identity")==manager;
-    };
-    if (sameManager(row)) return true;
-    if (row.at("kind")!="game" || !owner.contains("bound") ||
-        row.at("identity")!=owner.at("bound").at("game")) return false;
-    return std::any_of(snap.rows.begin(),snap.rows.end(),sameManager);
-}
-std::string processResource(const Json& spec,const Json& row) {
-    const auto kind=field(row,"kind");
-    if(access(spec)=="benchmark") return "performance";
-    if(kind=="steamvr") {
-        if(background(spec)) return "unverifiedSteamVR";
-        return spec.at("edition")=="vr"?"steamVR":"foregroundInput";
-    }
-    if(kind=="mo2") return row.contains("target")?"manager":"unverifiedManager";
-    if(kind=="vortex") return "unverifiedDeployment";
-    if(kind=="loader" || kind=="game") return "gameRoot";
-    return "unknownProcess";
-}
-}
+
+namespace resources {
 std::string access(const Json& spec) { return spec.value("access","interactive"); }
-bool background(const Json& spec) {
-    return spec.at("edition")=="se" && spec.at("mode")=="flat" && access(spec)=="background";
-}
-void validate(const Json& spec) {
+Json declaration(const Json& spec,const Targets& registry) {
     if(spec.contains("access")) {
         fields(spec,{"requester","target","edition","mode","handoff","access"});
         field(spec,"access",32);
     } else fields(spec,{"requester","target","edition","mode","handoff"});
     field(spec,"requester",96);
-    field(spec,"target",64);
-    const auto edition=field(spec,"edition"),mode=field(spec,"mode");
+    const auto id=field(spec,"target",64),edition=field(spec,"edition"),mode=field(spec,"mode");
     require((edition=="se" && mode=="flat") || (edition=="vr" && (mode=="virtual" || mode=="hardware")),"badTarget");
     require(spec.at("handoff").is_boolean(),"badHandoff");
-    require(background(spec) || access(spec)=="interactive" || access(spec)=="benchmark","badAccess");
+    require((edition=="se" && access(spec)=="background") || access(spec)=="interactive" ||
+            access(spec)=="benchmark","badAccess");
+    for(const auto& target:registry) if(target.id==id && target.edition==edition)
+        return {{"manager",launch::utf8(target.manager.native())},{"provider",target.provider},{"resource",target.resource}};
+    throw Refusal("unknownTarget");
 }
-std::string overlap(const Json& first,const Json& otherTicket,bool requireIsolation) {
+
+namespace {
+std::string overlap(const Json& first,const Json& other) {
     const auto& a=first.at("spec");
-    const auto& b=otherTicket.at("spec");
+    const auto& b=other.at("spec");
     if (access(a)=="benchmark" || access(b)=="benchmark") return "performance";
-    if (a.at("target")==b.at("target")) return "manager";
-    if (a.at("edition")==b.at("edition")) return a.at("edition")=="vr"?"steamVR":"gameSession";
-    if (!background(a) && !background(b)) return "foregroundInput";
-    const auto& one=claims(first);
-    const auto& two=claims(otherTicket);
-    if (auto resource=physical(one,two);!resource.empty()) return resource;
-    if (auto resource=physical(two,one);!resource.empty()) return resource;
-    if (requireIsolation && (!one.value("isolated",false) || !two.value("isolated",false))) return "unverifiedStorage";
+    const auto& one=first.at("registration");
+    const auto& two=other.at("registration");
+    if (one.at("resource")==two.at("resource")) return "declaredResource";
+    if (a.at("target")==b.at("target") ||
+        samePath(launch::wide(field(one,"manager",2048)),launch::wide(field(two,"manager",2048)))) return "manager";
+    if (a.at("edition")==b.at("edition")) return "gameSession";
+    if (access(a)!="background" && access(b)!="background") return "foregroundInput";
     return {};
 }
-
-Json relevant(const Json& ticket,const Observation& snapshot,const Tickets& pending) {
-    Json rows=Json::array();
-    for (const auto& row:snapshot.rows) {
-        if (row.at("kind")=="steamvr" && row.value("verifiedRuntime",false) && background(ticket.at("spec"))) continue;
-        if (row.contains("resourceTarget")) {
-            const auto target=field(row,"resourceTarget");
-            if (snapshot.resources.contains(target)) {
-                const auto other=std::find_if(pending.begin(),pending.end(),[&](const auto& item){
-                    return held(item) && item.at("spec").at("target")==target && item.at("id")!=ticket.at("id");
-                });
-                if (other!=pending.end() && claims(*other)==snapshot.resources.at(target) &&
-                    overlap(ticket,*other,true).empty() && belongsTo(row,*other,snapshot)) continue;
-            }
-        }
-        rows.push_back(row);
-    }
-    return rows;
 }
-
 const Json* nextContender(const Json& donor,const Tickets& pending) {
     for (const auto& item:pending)
-        if (item.at("state")=="queued" && !overlap(donor,item,false).empty()) return &item;
+        if (item.at("state")=="queued" && !overlap(donor,item).empty()) return &item;
     return nullptr;
 }
-
-Json conflict(const Json& ticket,const Tickets& pending,const Observation& snapshot,Tick tick) {
-    // A waiting foreground or benchmark ticket cannot use a busy manual
-    // runtime. It preserves its place for the moment the runtime exits.
-    const bool manualVr=background(ticket.at("spec")) && std::any_of(snapshot.rows.begin(),snapshot.rows.end(),
-        [](const Json& row){return row.at("kind")=="steamvr" && row.value("verifiedRuntime",false);});
-    for (const auto& other:pending) {
-        if (other.at("id")==ticket.at("id")) continue;
-        if (!held(other) && (other.at("sequence")>ticket.at("sequence") ||
-            (manualVr && !background(other.at("spec"))))) continue;
-        auto blocked=overlap(ticket,other,held(other));
-        // Keep the short startup phase ordered. Before bind there is no
-        // process proof with which the next manager can verify its peer.
-        if (blocked.empty() && other.at("state")=="acquired" && !other.contains("bound"))
-            blocked="managerStartup";
-        if (!blocked.empty()) return {{"blocker","earlierTicket"},{"resource",blocked},{"blockingTicket",other.at("id")}};
+Json conflict(const Json& ticket,const Tickets& pending) {
+    // FIFO only among contenders for a declared slot. A Bridge may subsequently
+    // identify a shared resource even when the administrative labels differ.
+    for(const auto& other:pending) {
+        if(other.at("id")==ticket.at("id")) continue;
+        if(other.at("state")=="queued" && other.at("sequence")>ticket.at("sequence")) continue;
+        const auto reason=overlap(ticket,other);
+        if(!reason.empty()) return {{"blocker","earlierTicket"},{"resource",reason},{"blockingTicket",other.at("id")}};
     }
-    if (!snapshot.fresh(tick)) return {{"blocker","unknownHost"},{"resource","processView"}};
-    const auto rows=relevant(ticket,snapshot,pending);
-    if (rows.empty()) return Json::object();
-    const auto& first=rows.front();
-    Json result={{"blocker","processesPresent"},{"resource",processResource(ticket.at("spec"),first)},
-                 {"kind",first.at("kind")}};
-    if(first.contains("identity")) result["blockingPid"]=first.at("identity").at("pid");
-    else if(first.contains("pid")) result["blockingPid"]=first.at("pid");
-    return result;
+    return Json::object();
 }
-} // namespace queue::resources
+}
+} // namespace queue
