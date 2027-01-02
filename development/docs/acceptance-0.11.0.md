@@ -98,3 +98,34 @@ Autotest game DLL. Use the stock VR editor for unattended restart.
 The local `acceptance.json` has SHA-256 `0c9d5954f4e3a2e2428b5f2ce83429b28c0f9733fac81e60a0c02ad2d5a00ac1`. It records source
 hashes, setup choices, observations and evidence hashes. Keep private run
 files and save pairs outside published archives.
+
+## Build verification after the source move
+
+The [reorganized tree](source-tree.md) at `aadceb469ccd6311d24c65599b2cb7e2802585d9` passed the following
+offline checks using the development build tools.
+
+* Core and transport passed 334 portable checks and 23 DevBench checks.
+* The SE build passed five CTest cases and the VR build passed one.
+  The private VR driver protocol test also passed.
+* Queue 0.7.0 passed six CTest cases and the 16-client contention test.
+  The shared installation remained unchanged.
+* Independent extraction verified all three manifests. Repacking the same
+  binaries reproduced the ZIP files byte for byte. The action schema matched
+  the earlier game build.
+
+| Local build | Files | SHA-256 after the move |
+|---|---:|---|
+| Skyrim-Autotest-SE-AE-0.11.0.zip | 16 | `3815baf09aec74b298164933bb1b4d370e5ab39add5dca1864ffc77eff16afe3` |
+| Skyrim-Autotest-VR-0.11.0.zip | 23 | `f073cf97424d9f5887ca032157a8395e49bfa821742bdf4690f508f4fd166bd9` |
+| Skyrim-Launch-Queue-0.7.0.zip | 6 | `4079c04b926a2fcfbca9c046cc5fe02aeb8ecde70d471c536c5893e47a560a9b` |
+
+Compared with the archives at the top of this page, each ZIP differs in
+its executable or game DLL and the corresponding manifest. The remaining
+files match exactly. These local rebuilds have no in-game qualification.
+Keep the previous test results bound to the original archive hashes.
+
+The separate [Save Inspector](../products/plugins/save-inspector/START-HERE.md)
+0.1.0 ZIP matched the file supplied to the unpublished Nexus hub. Two
+standalone clients, an EXE and a test DLL, linked the extracted SDK and
+read synthetic co-saves. The EXE and the CLI reported the same error and
+offset on truncated input. The game DLLs do not depend on this add-on.

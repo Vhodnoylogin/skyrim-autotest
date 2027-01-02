@@ -9,7 +9,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "The development tree now contains docs, tools and products. Native SE, VR, Queue and virtual driver builds and independent extraction passed on the 0.10.0 baseline. Driver and VR ZIP matched the previous bytes. The fresh SE and Queue builds have distinct hashes and are not replacements for the tested archives.",
+    "progress": "The development tree separates docs, tools and products. The baseline 0.10.0 VR archive and external driver matched their originals. The combined 0.11.0 tree at aadceb4 passed native builds, independent extraction and repeat packaging. Its SE and VR DLLs and the Queue 0.7.0 EXE have new hashes. The in-game record covers the original 4eddb7b packages only. See development/docs/acceptance-0.11.0.md.",
     "completedOn": "2027-01-02"
   },
   {
@@ -541,7 +541,7 @@
     ],
     "targetRelease": "0.11.0",
     "coreRelease": "0.11.0",
-    "progress": "Save Inspector 0.1.0 for the 0.11.0 cycle includes a standalone C++ CLI and reusable static library SDK. Verified ZIP 1728ba06defaff9a2ab3ffce797f2e1e818ec96bd12d9dd07eac9be8b51c2ddd with 151 CLI tests, independent parsing of 30 SE and 17 VR co-saves and comparison of 23 pairs. Rebuilt the extracted SDK. No in-game dependency and no mod-specific decoding.",
+    "progress": "Save Inspector 0.1.0 for the 0.11.0 cycle includes a standalone C++ CLI and reusable static library SDK. Verified ZIP 1728ba06defaff9a2ab3ffce797f2e1e818ec96bd12d9dd07eac9be8b51c2ddd with 151 CLI tests, independent parsing of 30 SE and 17 VR co-saves and comparison of 23 pairs. The combined build reproduced the ZIP. An independent EXE and a test DLL both used the extracted SDK. No in-game dependency or mod-specific decoding.",
     "completedOn": "2027-01-02"
   },
   {
@@ -715,16 +715,29 @@
     "completedOn": "2027-01-02"
   },
   {
-    "id": "queue-vortex-observer",
+    "id": "queue-admin",
     "product": "Queue",
-    "goal": "Record Vortex process lifetimes as observed by Queue, keep Electron children separate and distinguish registered binaries from verified profile or game sessions. Require live Bridge evidence before permitting launches or deployment handoff.",
+    "goal": "Keep Queue administrative. Schedule declared resources, delegate a specific ticket to a local Bridge instance, enforce rights and wait for verified return. Bridge owns technical inspection, availability and integrity of the requested deployment.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "Added history vortex with PID, creation FILETIME, image, initial parent evidence, matching targets and sample times. A private Windows process pair (atq08sensor01) recorded the parent and child with exact creation times and subsequent absence, with no verified launch or profile. Live Vortex integration remains pending. Offline checks cover child grouping, incomplete samples, PID reuse, concurrent installations, restart, pagination and preservation across rollback. Bridge 3.1.0 has no live profile, reservation or launch API. Treat unverified deployments as blockers and keep credentials and command lines out of observations.",
+    "progress": "Implemented local bridge-admission/1. Queue schedules declared conflicts, checks exact peers and records verified returns. Native Queue with isolated Bridge 02cf2a2e passed six game-probe launches and checkpoints across SE and both VR modes, 18 lost POST responses recovered via GET, three verified save-pair transfers to the client and three closed tickets. Rebuilt in the new source layout and repeated with private broker c743d528. Live qualification pending. The shared pool remains on 0.7.0.",
+    "completedOn": ""
+  },
+  {
+    "id": "queue-vortex-observer",
+    "product": "Queue",
+    "goal": "Register Vortex targets, retain archived observations, and require a live Bridge admission before accepting a game or deployment handoff. Delegate process and profile evidence to Bridge.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.8.0",
+    "progress": "The current Queue registers Vortex targets and retains archived observations only. Bridge owns new technical evidence. A target is insufficient for live Vortex admission. Historical prototype d9f18f3, before the change to administrative Queue. Added history vortex with PID, creation FILETIME, image, initial parent evidence, matching targets and sample times. A private Windows process pair (atq08sensor01) recorded the parent and child with exact creation times and subsequent absence, with no verified launch or profile. Live Vortex integration remains pending. Offline checks cover child grouping, incomplete samples, PID reuse, concurrent installations, restart, pagination and preservation across rollback. Bridge 3.1.0 has no live profile, reservation or launch API. Treat unverified deployments as blockers and keep credentials and command lines out of observations.",
     "completedOn": ""
   },
   {
@@ -737,7 +750,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 110 resource, 106 provider and 124 queue assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. In two virtual VR sessions the 0.8.0 library recognized 12 real SteamVR processes each. Background SE filtered only the registered runtime. Both full snapshots retained MO2 and Skyrim as conflicts. The same PIDs and creation times with an unmatched root blocked SE. Foreground and benchmark checks stayed blocked on the isolated runtime rows. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
+    "progress": "The new administrative broker uses declared conflicts, opaque Bridge claims and FIFO among contenders. Technical checks and detecting manual use belong to Bridge. Concurrent headset play remains unverified. Historical prototype d9f18f3, before the change to administrative Queue. C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 110 resource, 106 provider and 124 queue assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. In two virtual VR sessions the 0.8.0 library recognized 12 real SteamVR processes each. Background SE filtered only the registered runtime. Both full snapshots retained MO2 and Skyrim as conflicts. The same PIDs and creation times with an unmatched root blocked SE. Foreground and benchmark checks stayed blocked on the isolated runtime rows. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
     "completedOn": ""
   },
   {
