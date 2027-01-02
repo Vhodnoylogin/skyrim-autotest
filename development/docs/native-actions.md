@@ -202,7 +202,10 @@ dialogue or MCM target. Read the new topics, page or option state afterwards.
 closed. No choice may be inferred from a translated label alone.
 
 For MCM, open the journal first and then the configuration panel. Verify
-each transition separately. Close the panel before closing the journal.
+each transition separately using `ui.list` on `mcm.mods`. Its
+`context.panelState` must reach `open` or `closed` before the next action.
+During a fade, wait and read again. SkyUI VR can leave the container
+visible at zero panel opacity. Close the panel before closing the journal.
 Check `enabled`. Empty cells, headings, hidden or disabled options and
 unknown option types or flags cannot be selected. A successful selection
 does not change a setting unless activation was explicitly requested.

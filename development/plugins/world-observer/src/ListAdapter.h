@@ -26,8 +26,27 @@ inline bool pathMatches(const std::string& name,const std::string& path) {
     return path.empty()?!target(name,path).path.empty():
         target(name,{}).path.empty() && validPath(path);
 }
-inline bool panelVisible(RE::GFxMovieView* movie) {
-    return truth(get(movie,"_root.ConfigPanelFader._visible"));
+// SkyUI VR can keep the fader visible at frame 1 while the panel itself
+// has zero opacity. Neither a populated list nor that flag proves it is open.
+enum class Panel { absent, closed, open, changing, unknown };
+constexpr Panel presentation(bool fader, bool visible, double alpha) {
+    if (!fader || !visible || alpha==0) return Panel::closed;
+    if (alpha==100) return Panel::open;
+    return alpha>0 && alpha<100 ? Panel::changing : Panel::unknown;
+}
+static_assert(presentation(false,true,0)==Panel::closed &&
+    presentation(true,true,0)==Panel::closed && presentation(true,false,100)==Panel::closed &&
+    presentation(true,true,50)==Panel::changing && presentation(true,true,100)==Panel::open &&
+    presentation(true,true,-1)==Panel::unknown);
+inline Panel panelState(RE::GFxMovieView* movie) {
+    const auto view=get(movie,panel);
+    const auto fader=get(movie,"_root.ConfigPanelFader");
+    if (!view.IsObject() && !fader.IsObject()) return Panel::absent;
+    const auto outer=member(fader,"_visible");
+    const auto inner=member(view,"_visible");
+    const auto alpha=member(view,"_alpha");
+    if (!outer.IsBool() || !inner.IsBool() || !alpha.IsNumber()) return Panel::unknown;
+    return presentation(outer.GetBool(),inner.GetBool(),alpha.GetNumber());
 }
 inline bool usable(const Value& item) {
     auto enabled=member(item,"enabled");
@@ -82,7 +101,10 @@ inline json context(const TargetList& t,RE::GFxMovieView* movie) {
         info["state"]=simple(get(movie,std::string(conversation)+".eMenuState"));
         info["acceptingInput"]=truth(get(movie,std::string(conversation)+".bAllowProgress"));
     } else if (t.mcm) {
-        info["visible"]=panelVisible(movie);
+        const auto state=panelState(movie);
+        info["visible"]=state==Panel::open;
+        info["panelState"]=state==Panel::open?"open":state==Panel::closed?"closed":
+            state==Panel::changing?"changing":state==Panel::absent?"absent":"unknown";
         info["state"]=simple(get(movie,std::string(panel)+"._state"));
         for (const char* list:{"_modList","_subList"}) {
             auto active=get(movie,std::string(panel)+"."+list+".listState.activeEntry");
@@ -168,15 +190,20 @@ inline Sample toggle(RE::UI* ui,Action action,const json& args,const Epoch& epoc
     if (action==Action::journal) {
         auto* queue=RE::UIMessageQueue::GetSingleton();
         if (ui->IsMenuOpen(journal)!=expected || !queue || (open && !ready) ||
-            (!open && (!menu || !foreground(ui,menu.get()) || !menu->uiMovie || panelVisible(menu->uiMovie.get()))))
+            (!open && (!menu || !foreground(ui,menu.get()) || !menu->uiMovie)))
             return Sample::failed("journalStateChanged");
+        if (!open) {
+            const auto state=panelState(menu->uiMovie.get());
+            if (state!=Panel::absent && state!=Panel::closed) return Sample::failed("journalStateChanged");
+        }
         queue->AddMessage(journal,open?RE::UI_MESSAGE_TYPE::kShow:RE::UI_MESSAGE_TYPE::kHide,nullptr);
     } else {
         if (!menu || !foreground(ui,menu.get()) || !menu->uiMovie) return Sample::failed("journalNotOpen");
         auto* movie=menu->uiMovie.get();
-        if (!get(movie,panel).IsObject() || !get(movie,"_root.ConfigPanelFader").IsObject())
-            return Sample::failed("mcmNotInstalledOrReady");
-        if (panelVisible(movie)!=expected || !before(epoch,end)) return Sample::failed("mcmStateChanged");
+        const auto state=panelState(movie);
+        if (state==Panel::absent || state==Panel::unknown) return Sample::failed("mcmNotInstalledOrReady");
+        if (state!=(expected?Panel::open:Panel::closed) || !before(epoch,end))
+            return Sample::failed("mcmStateChanged");
         Value result;
         if (!movie->Invoke((std::string(root)+(open?".ConfigPanelOpen":".ConfigPanelClose")).c_str(),&result,nullptr,0))
             return Sample::failed("mcmDispatchUnknown",true);

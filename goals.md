@@ -439,7 +439,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-192712-06e1bd and virtual VR 20270102-201059-ca2162 used MQQuickstart 3 for New, restored it to 0 in the editor, observed HelgenKeep01, stage 1000 and enabled controls. The quest completion flag stayed false. VR MQ101 is supplied by SkyrimVR.esm. Corrected the VR control map offsets and independently compared all four flags with the game's Papyrus functions at start and after both loads. Alternate route still due.",
+    "progress": "SE 20270102-192712-06e1bd and virtual VR 20270102-201059-ca2162 used MQQuickstart 3 and restored 0, entered HelgenKeep01 at stage 1000. Completion flag still false. VR uses SkyrimVR.esm and edition-specific ControlMap offsets. In 20270102-203309-488b95 verified Realm of Lorkhan provider, ordinary New without skip, RealmLorkhan, player controls cross-checked by Papyrus at start and after both loads, confirmed Continue and restored both saves. Alternate SE still due.",
     "completedOn": ""
   },
   {
@@ -465,7 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-195742-3cfe0d passed SKSE Menu Framework open, stale refusal and close, HUD notification, known Papyrus prompt and SkyUI MCM checks. Read pages and 20 rows on General, rejected non-interactive rows and selected a toggle without changing settings. Observed Hulda in WhiterunBanneredMare, refused a stale choice, activated a localized topic, verified the transition, returning choices and dismissal. VR pending.",
+    "progress": "SE 20270102-202407-e9898e passed the framework, Papyrus, notification, MCM and live NPC selection including stale observations. Virtual VR 20270102-203032-3d3cab dismissed the first journal tutorial and exposed a visible fader over a transparent panel. The MCM check failed, Windows recorded an exit fault in skee64.dll and restoration passed. Check panel opacity and refuse input during fades. Repeat both editions.",
     "completedOn": ""
   },
   {
@@ -478,7 +478,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-195742-3cfe0d separated Skyrim.esm record 000947D2, character confirmation, callback ownership, Papyrus and unknown initiators. Virtual VR 20270102-201424-348c50 exposed a tutorial above the prompt, refused a covered button, then crashed in the fixture's legacy callback after the tutorial closed. Restored VR, Bridge and MO2 under the original ticket. Fix the test fixture with typed callback ID 51421, trigger it explicitly and repeat.",
+    "progress": "SE 20270102-202407-e9898e verified Skyrim.esm 000947D2, editor confirmation, Papyrus, the typed test callback from ATMessageSource.dll and a second message without that callback. VR 20270102-201424-348c50 refused a covered button but failed in the old test callback. The revised fixture uses 51421 and only an explicit event. Verify in VR after journal fixes.",
     "completedOn": ""
   },
   {
