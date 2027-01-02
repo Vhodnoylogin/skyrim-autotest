@@ -45,6 +45,11 @@ action measured. Check its effect separately in the game.
   Inspect SkyUI through the journal, select a mod and a page, refuse a
   heading, then highlight a toggle without activating it. Compare all
   option values before and after the selection. Close the panel and journal.
+  For a first-run journal tutorial, verify its movie and top layer, reject
+  a stale dismissal and confirm the current tutorial has gone. The VR
+  fader can be visible over a transparent panel. Confirm that the closed
+  panel refuses a second close and its cached rows cannot be acted on.
+  Wait for the selected page to finish repopulating after each transition.
 * Test the conversation list with an identified actor in the same loaded
   cell. Select a non-transactional topic, observe progression and end the
   conversation. Do not infer success just from the selected index.
@@ -67,3 +72,30 @@ Repeat the ordinary profile runs without it.
 Keep raw observations and save pairs in the private run directory. Verify
 the selected profile, original saves, mod configuration, deployment, VR
 settings and queue release after the test, including failed attempts.
+
+## RaceMenu VR 2 exit diagnostic
+
+This optional configuration has a reproducible exit failure on the tested
+virtual headset. The base package was RaceMenu SE 0.4.20.0. RaceMenu VR 2
+0.1.125 supplied `SKSE/Plugins/skee64.dll` (SHA-256
+`b70b7d6272b04322ff546ece9d73abea27e9b7250ba6945de45499141bc8a350`).
+The older `skeevr.dll` and an overriding loose VR editor movie were absent.
+Menu Mouse Fix 1.7.1 was present. No files in those packages were modified.
+
+In development run `20270102-204030-e1d6bf`, the editor exposed 10 races
+and 194 controls. Race, sex, preset, weight and name matched after closing
+and after loading the earlier save. Framework, notification, prompt and
+MCM checks succeeded. The process then failed on desktop exit. Windows
+reported `0xC0000005` at `skee64.dll+0x5D5455` (PID 46516), also observed
+in two earlier trials (31604 and 37216).
+
+Control run `20270102-204648-d84a91` excluded the Autotest game plugin,
+the prompt fixture and SKSE Menu Framework. Bridge verified the absence
+of `SkyrimWorldObserver.dll` and the hash above. DevBench had no Autotest
+tool. The same exit fault occurred in PID 32772 after selecting Quit at
+the initial main menu without starting a game. The external virtual
+driver and other VR dependencies were still in use. This isolates the
+failure from the need to run Autotest actions. It does not identify a
+specific source defect. Neither trial qualifies this add-on for unattended
+restart. Keep the stock editor and the optional configuration separate
+when reporting results.

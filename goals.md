@@ -452,7 +452,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Vanilla SE 20270102-192712-06e1bd and virtual VR 20270102-201059-ca2162 each exposed 10 races and 47 sliders. Confirmed Redguard, sex, head preset, weight 40, name and appearance through loads and restart. RaceMenu on SE and VR exposed 10 races and 194 controls including unsupported callbacks. VR extended case stopped later on an unrelated first-journal tutorial. Repeat extended route.",
+    "progress": "Stock SE 20270102-192712-06e1bd and VR 20270102-201059-ca2162 exposed 10 races and 47 sliders. Verified Redguard female, head preset, weight 40, name and appearance through restart. SE RaceMenu and virtual VR RaceMenu VR 2 exposed 10 races and 194 controls, with unsupported callbacks marked. VR 20270102-204030-e1d6bf verified the edits again after a load, but exit failed. Reproduced the exact Windows fault in skee64.dll 0.1.125 directly from Main Menu with no Autotest DLL loaded in control run 20270102-204648-d84a91. See development/docs/interaction-tests.md. Use the stock VR editor for restart testing.",
     "completedOn": ""
   },
   {
@@ -465,7 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-202407-e9898e passed framework, Papyrus, notification, MCM and NPC selection. VR 20270102-203032-3d3cab exposed a transparent panel with visible fader. 20270102-203632-d38f28 detected it closed, refused a repeated close, opened SkyUI and selected General. The page was still updating with no rows. Recheck after the Papyrus refresh and refuse stale or busy selections. Windows recorded two faults at exit in skee64.dll+5D5455. Both trials restored, neither counted as a pass.",
+    "progress": "SE 20270102-202407-e9898e passed five UI checks and an actual NPC conversation. VR 20270102-204030-e1d6bf and 20270102-204320-c6962f passed all five checks, including stale tutorial refusal, a hidden MCM panel, an initially empty SkyUI page and selection among 20 General rows with no setting changed. RaceMenu VR 2 failed at exit. The stock editor exited normally twice, but Queue refused one scene read after a process change. Repeat the full route for NPC coverage.",
     "completedOn": ""
   },
   {
@@ -478,7 +478,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-202407-e9898e verified Skyrim.esm 000947D2, editor confirmation, Papyrus, the typed test callback from ATMessageSource.dll and a second message without that callback. VR 20270102-201424-348c50 refused a covered button but failed in the old test callback. The revised fixture uses 51421 and only an explicit event. Verify in VR after journal fixes.",
+    "progress": "SE 20270102-202407-e9898e and VR 20270102-204030-e1d6bf isolated Skyrim.esm 000947D2, the editor confirmation, Papyrus and known callback ATMessageSource.dll followed by a box without a callback. The optional fixture uses 51421 and only an explicit event. VR 20270102-203309-488b95 also reported the Realm of Lorkhan override of the same message. The caller stays unknown when evidence only identifies a resource or callback.",
     "completedOn": ""
   },
   {
