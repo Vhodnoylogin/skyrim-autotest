@@ -170,6 +170,8 @@ def bundle(files, version, component):
         require(not name.lower().endswith(('.py', '.pyw', '.pyc', '.pdb', '.cmd', '.bat', '.ps1', '.sqlite3', '.log')),
                 'Developer output in payload')
         require((name in allowed) == data.startswith(b'MZ'), 'Unlisted binary')
+        if name.lower().endswith('.md'):
+            require('\ufffd' not in data.decode('utf-8'), f'Invalid guide text in {name}')
         if name.endswith('.json'):
             json.loads(data)
     inventory = {n: sha256(b).hexdigest() for n, b in files.items()}

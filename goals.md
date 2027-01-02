@@ -333,7 +333,7 @@
   },
   {
     "id": "launcher-contract",
-    "progress": "Isolated 7d09da5 tests recovered 18 lost replies by GET and blocked three changed boots. Real SE and virtual VR passed preparation, launch, observation, checkpoint, restart and restore on 2027-01-02. SE rejoined an interrupted client under the original boot and lease. Live manager replacement and deliberate loss of POST responses are still unverified.",
+    "progress": "7d09da5 and the release builds passed 18 lost-reply checks across three simulated lifecycle modes. Real SE and virtual VR each reconciled discarded replies to checkpoint, second launch and restore. After each lease was returned a new MO2 process triggered managerReplaced. Both tickets required explicit verified recovery. Earlier interrupted-client recovery used a matching live boot and lease.",
     "product": "Autotest",
     "goal": "Agree on a manager-neutral lifecycle with Bridge. Test discovery, preparation, launch, observation, checkpoint, restoration, boot changes and crash recovery. Isolate MO2 specifics and keep Vortex deployment outside Autotest.",
     "requestedOn": "2027-01-02",
@@ -847,7 +847,8 @@
       "SE/AE 1.7.104.0"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02",
+    "progress": "Run 20270102-160609-d01d90 with Autotest 6251193, Queue c999995 and Bridge 7d09da5 verified the two preinstalled SKSE files, 7 VFS checks, two save pairs and loads, both action modes and exits 0. Reconciled three discarded responses by GET. Restarting the idle test manager forced recovery. Restored the entire station and closed the ticket."
   },
   {
     "id": "plain-root-vr",
@@ -858,7 +859,8 @@
       "VR 1.4.15"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "",
+    "progress": "Run 20270102-160919-9d8f5b with 6251193 passed both loads, a restart, live agent decisions, three discarded replies and a manager replacement. The test instance and virtual driver were restored. Repeat with corrected packaged documentation and confirm shared VR and scheduler rollback."
   },
   {
     "id": "queue-rc",

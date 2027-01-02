@@ -12,7 +12,8 @@ a DevBench extension, so there is no standalone Autotest launcher.
    in the manager and Launch Queue 0.7.0 once per account outside MO2.
    Follow the Queue archive's START-HERE.md to configure targets and start the broker.
 2. Install the SKSE loader and scripts for your game and the corresponding
-   Address Library. Install [DevBench 1.46.0](https://www.nexusmods.com/skyrimspecialedition/mods/181326)
+   Address Library. Register the loader in MO2 under the title `SKSE`.
+   Install [DevBench 1.46.0](https://www.nexusmods.com/skyrimspecialedition/mods/181326)
    separately. Use the x64 Microsoft Visual C++ runtime. Check that DevBench
    is reachable locally and registered in the game you control.
 3. Disable the previous Autotest core and any other copy of SkyrimWorldObserver.dll.
@@ -118,15 +119,16 @@ outside MO2 before sending requests.
 
 | Phase | Interface | Evidence required |
 | --- | --- | --- |
-| Discovery | GET `/session?include=ping`, GET `/environment?sourceProfile=…&devbench=1` | Instance, boot, selected profile, source order and provider |
+| Discovery | GET `/session?include=ping`, GET `/environment?sourceProfile={encoded-source-profile}&devbench=1` | Instance, boot, selected profile, source order and provider |
 | Prepare | POST `/environment/prepare` | Temporary profile, lease, ready state, VFS pins and original protection |
 | Start | POST `/run` with SKSE, then GET `/operations` | Matching operation and run, exited loader, one related live game with exact creation time |
 | Bind | Queue `bind`, DevBench `autotest` catalogue | Fresh session and generation, matching game edition and version |
-| Observe | GET `/environment?saves=…&launchOperationId=…` | Complete, stable, independently verified pairs only |
+| Observe | GET `/environment?saves={leaseId}&launchOperationId={launchOperationId}` | Complete, stable, independently verified pairs only |
 | Checkpoint | POST `/environment/checkpoint` at `awaitingCheckpoint` | All pairs, current launch ID, prepared state before restarting |
 | Return | POST `/environment/restore` with save receipt when required | Accepted receipt, restored profile and original data, then Queue release |
 
-Supply all identity fields from the current Bridge API. Capability checks
+Replace placeholders in braces with actual values. URL-encode the source
+profile name as UTF-8. Supply all identity fields from the current Bridge API. Capability checks
 include `environmentScope=profile-vfs-deployment/1`, `launchBinding=lease-process/1`,
 `operationLookup=route-operation/1`, `launchStatus=bound-launch/1`,
 `environmentReservation=manager-reservation/1` and observer access. The
