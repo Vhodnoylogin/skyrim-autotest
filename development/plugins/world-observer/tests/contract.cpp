@@ -1,4 +1,5 @@
 #include "WorldSchema.h"
+#include "SaveIdentity.h"
 #include "PhysicsCache.h"
 #include "NativeLockValidation.h"
 #include <iostream>
@@ -7,6 +8,24 @@ using observer::json;
 void Require(bool v) { if(!v) throw std::runtime_error("Contract check failed"); }
 template<class F> void Reject(F fn) { bool rejected=false; try { fn(); } catch(const std::exception&) { rejected=true; } Require(rejected); }
 int main(int argc, char** argv) {
+    {
+        using namespace observer::world::save_menu;
+        std::string prefix="TESV_SAVEGAME";
+        prefix.resize(27);
+        prefix[13]=111; prefix[17]=12; prefix[21]=1; prefix[25]=13;
+        Require(headerNumber(prefix,1000)==1);
+        Require(!headerNumber(prefix,100) && !headerNumber(prefix.substr(0,26),1000));
+        prefix[22]=1;
+        Require(headerNumber(prefix,1000)==257);
+        prefix[17]=0;
+        Require(!headerNumber(prefix,1000));
+        prefix[17]=12; prefix[0]='?';
+        Require(!headerNumber(prefix,1000));
+        const std::uint32_t files[]{1,2},display[]{2,1},duplicates[]{1,1},filtered[]{2};
+        Require(visibleIndex(files,display,1)==1 && visibleIndex(files,display,2)==0);
+        Require(!visibleIndex(files,duplicates,1) && !visibleIndex(duplicates,display,1));
+        Require(!visibleIndex(files,filtered,1) && visibleIndex(files,filtered,2)==0);
+    }
     const auto se = observer::InputSchema(observer::Edition::se);
     const auto vr = observer::InputSchema(observer::Edition::vr);
     if (argc == 2 && std::string(argv[1]) == "--schemas") {

@@ -452,7 +452,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Vanilla SE 20270102-192712-06e1bd exposed 10 races and 47 controls. Rejected stale input, selected Redguard, changed sex, head preset and weight (40) with the editor controls. Compared appearance after naming and confirmation, after explicit load and after cold Continue. RaceMenu and VR trials pending.",
+    "progress": "Vanilla SE 20270102-192712-06e1bd exposed 10 races and 47 controls. SE RaceMenu 0.5.0.0 b6 in 20270102-194222-a4fd0e exposed 10 races and 194 controls including unsupported callbacks. Both rejected stale input, selected Redguard, changed sex, head preset and weight (40) and verified appearance after naming and explicit load. Vanilla also matched across cold Continue. VR pending.",
     "completedOn": ""
   },
   {
@@ -478,7 +478,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-192712-06e1bd identified the Helgen choice MESG 000947D2 and Skyrim.esm as owner and final provider. Name prompt linked to the explicit editor action. Loading warning showed an engine callback without any guessed author. Controlled Papyrus Debug.MessageBox in 20270102-193031-4acc67 showed no record or inferred sender. Need direct SKSE and VR cases.",
+    "progress": "SE 20270102-194733-f002c2 identified the Helgen MESG 000947D2 from Skyrim.esm, separated the requested name confirmation from its SkyrimSE.exe callback and reported no inferred script for the controlled Papyrus prompt. Separate ATMessageSource.dll fixture supplied its own button callback, then acknowledged the choice with an unattributed prompt. No guessed initiators. VR checks pending.",
     "completedOn": ""
   },
   {

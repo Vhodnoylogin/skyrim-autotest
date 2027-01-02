@@ -229,7 +229,11 @@ To load an older save after a fresh start, use `menu.openLoad` from `Main`.
 Read `menu.saves.browser.state`. In `CharacterSelection` choose
 `menu.showAllSaves` once. Wait for `SaveLoad`, `browser.ready` and a
 `menuIndex` for the desired file. The file list is sorted by modification
-time. The displayed list can have another order. Pass the exact `name`
+time. The displayed list can have another order. The adapter
+matches the number from the fixed Skyrim ESS header with `fileNum` in
+the movie. A number shared by multiple files or rows has no `menuIndex`.
+Unrecognised headers also prevent this match. Do not guess a row from
+a shortened button label. Pass the exact `name`
 without the extension to `menu.selectLoad`, wait for `SaveLoadConfirm`
 and confirm the same name with `menu.load` within 30 seconds. In a
 playable world, `menu.load` takes the name directly. To resume the newest
