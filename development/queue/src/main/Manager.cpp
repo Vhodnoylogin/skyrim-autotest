@@ -99,10 +99,23 @@ Json managerStatus(const Target& target,const launch::Peer& peer,const Json& ses
     if(ping.at("programsActive")!=false) return block("programsActive");
     if(ping.at("dialogsActive")!=false) return block("dialogsActive");
     if(ping.at("researchActive")!=false) return block("researchActive");
-    if(!ping.contains("downloadActivity")) return block("downloadsUnknown");
+    if(!ping.contains("downloadActivity") || features.value("downloadActivity","")!="mo2-download-state/1")
+        return block("downloadsUnknown");
     const auto& d=ping.at("downloadActivity");
-    if(!d.is_object() || d.value("state","")!="idle" || !d.contains("closeBlocked") || d.at("closeBlocked")!=false)
-        return block("downloadsActive");
+    if(!d.is_object() || d.value("schema","")!="mo2-download-state/1") return block("downloadsUnknown");
+    if (d.value("state","")!="idle" || !d.contains("closeBlocked") || d.at("closeBlocked")!=false) {
+        if(d.value("state","")=="settling") return block("downloadsSettling");
+        return block(d.value("state","")=="busy"?"downloadsActive":"downloadsUnknown");
+    }
+    same(owner,d,{"instanceId","serverBootId"});
+    const auto tick=GetTickCount64();
+    require(number(d,"pid")==peer.pid && d.at("birth").is_number_integer() &&
+            d.at("birth").dump()==peer.birth && d.at("updatedTickMs").is_number_integer() &&
+            d.at("updatedTickMs")>0 && d.at("seq").is_number_integer() && d.at("seq")>0,
+            "unknownDownloadState");
+    auto seen=d.at("updatedTickMs").get<std::uint64_t>();
+    if (tick<seen || tick-seen>5000) return block("downloadsStale");
+    row["downloadEpoch"]=d.at("seq");
     row["idle"]=true;
     return row;
 }
