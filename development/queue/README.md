@@ -1,12 +1,20 @@
 # Skyrim Launch Queue 0.7.0
 
-Private development build for Windows x64. No production cutover has been
-approved. Keep the installed scheduler and its clients together until the
-whole group can move. Running `version` and `check-config` is safe offline.
+Windows x64 · Autotest 0.10.0 · MO2 API Bridge 3.0.0 · protocol `launch-queue/1`
+
+Use this component once per Windows account. The broker, CLI and Dashboard
+are modes of `SkyrimLaunchQueue.exe`. They do not require Python, a browser,
+an administrator account or a Windows service. The Dashboard is a viewer.
+Opening it does not start the broker.
+
+### Upgrading from 0.6.0
+
+Upgrade the scheduler and all callers together. The old Python client and
+the 0.7.0 protocol cannot be mixed. Preserve the previous installation and
+its board for rollback. Run `version` and `check-config` before switching.
 
 ## Roles
 
-One executable contains the broker, JSON client and read-only Dashboard.
 The broker serializes all tickets across both editions. Only the broker
 writes the queue journal. The caller owns manager startup, Bridge requests,
 testing and restoration. No Queue command launches, closes or modifies a
@@ -24,7 +32,7 @@ restricted token from the manager's runtime. Keep it out of arguments,
 diagnostic logs and the game. The model uses its own authorized Bridge client
 to perform manager operations.
 
-## Installation and cutover rehearsal
+## Installation and rollback
 
 1. For the coordinated switch, first drain every existing ticket, cancel
    outstanding transfers and finish restoring environments. Check the old
@@ -54,6 +62,25 @@ to perform manager operations.
    `rollback --drained`. The native archive stays in the data directory.
    A changed legacy history after rollback requires a new reviewed snapshot.
    No two scheduler versions may run for the same pool.
+
+### First use in PowerShell
+
+After step 3, from an idle account, use one terminal for the broker.
+
+```powershell
+$queue = Join-Path $env:LOCALAPPDATA 'Skyrim Launch Queue\SkyrimLaunchQueue.exe'
+$targets = Join-Path $env:LOCALAPPDATA 'Skyrim Launch Queue Data\targets.json'
+& $queue check-config $targets
+if ($LASTEXITCODE -ne 0) { throw 'Review targets.json' }
+& $queue migrate --drained
+if ($LASTEXITCODE -ne 0) { throw 'Inspect migration result before starting' }
+& $queue serve
+```
+
+On later starts run only `serve` at that location. In another terminal run
+`hello`, `list` or `dashboard`. Preserve a separate absolute ticket path for
+each test. If the broker stops, use the retained ticket to inspect recovery
+before scheduling new work. Never remove a board or key to unblock a run.
 
 ## Caller protocol
 
@@ -89,7 +116,7 @@ another product's source code.
 {"run":"20270102-120000-abc123","instanceId":"manager-instance","serverBootId":"manager-boot","leaseId":"00000000000000000000000000000000","operationId":"current-launch","profile":"Autotest-20270102-120000-abc123"}
 ```
 
-5. For a script containing a write, first send its full, unchanged Autotest
+5. For a script or agent command containing a write, first send its full, unchanged Autotest
    JSON command to `permit <file>`. An approval lasts 60 seconds and covers
    that launch, command digest and increasing step indices only. A read
    still requires a bound launch. On restart bind the new operation, keeping
@@ -116,3 +143,18 @@ download sequence and all relevant idle signals must still match. Transfer of
 a VR runtime additionally requires that same manager and verified VR paths,
 roles and driver set. Use `retract <file>` if the offer is stale or declined.
 After successful transfer the previous owner must leave the manager alone.
+
+## Diagnosing a wait
+
+| Result | Next check |
+| --- | --- |
+| `earlierTicket` | Watch the same request. The preceding owner may be restoring or recovering. |
+| `processesPresent` | Inspect the processes and their owners. Leave manual sessions untouched. |
+| `unknownHost` | Wait for a complete current observation. Do not start another manager. |
+| `noBoundLaunch` | Check the current Bridge operation and live child before binding. |
+| `versionMismatch` | Check the installed client and broker versions before submitting work. |
+| Recovery after restart or replacement | Reconcile saved identities and environment evidence. Never repeat a launch to reconstruct a response. |
+
+The product does not implement concurrent grants or Vortex deployment.
+Keep target definitions, tickets, journals and results outside the program
+directory. See `LICENSE` and `licenses/nlohmann-json/LICENSE.MIT` in the archive.
