@@ -11,7 +11,7 @@ using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
 
-enum class Action { scene, pose, node, menu, count, add };
+enum class Action { scene, pose, node, menu, count, add, snapshot };
 enum class ArgumentType { text, flag, quantity };
 
 struct Argument {

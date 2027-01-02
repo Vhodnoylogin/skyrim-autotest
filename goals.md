@@ -426,6 +426,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "SE 20270102-174313-107b33 observed Main Menu twice, verified two named DevBench loads across restart and inventory markers 1 and 2. Entry via coc QASmoke does not qualify New Game or Continue.",
     "completedOn": ""
   },
   {
@@ -462,6 +463,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "First C++ ui.snapshot implementation. Live SE 1.7.104.0 run 20270102-174313-107b33 observed the menu stack in script and agent mode. This is visibility only. Control discovery, interaction and provenance remain open.",
     "completedOn": ""
   },
   {

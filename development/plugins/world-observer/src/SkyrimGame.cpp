@@ -110,6 +110,23 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
     if (Clock::now()>=end) return Sample::failed("deadline");
     const auto ui=RE::UI::GetSingleton();
     if (!ui) return Sample::failed("uiUnavailable");
+    if (action==Action::snapshot) {
+        json names=json::array();
+        if (ui->menuStack.size()>128) return Sample::failed("menuStackLimit");
+        for (const auto& window:ui->menuStack) {
+            if (!window) return Sample::failed("menuStackChanged");
+            const char* name=nullptr;
+            for (const auto& entry:ui->menuMap) {
+                if (entry.second.menu.get()!=window.get()) continue;
+                if (name) return Sample::failed("ambiguousMenuName");
+                name=entry.first.c_str();
+            }
+            if (!name || !*name) return Sample::failed("unregisteredMenu");
+            names.push_back(name);
+        }
+        return {json{{"menus",std::move(names)},{"paused",ui->GameIsPaused()},
+                     {"modal",ui->IsModalMenuOpen()}},nullptr};
+    }
     if (action==Action::menu) {
         const auto name=args.at("name").get<std::string>();
         return {json{{"name",name},{"open",ui->IsMenuOpen(name)},{"paused",ui->GameIsPaused()}},nullptr};

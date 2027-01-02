@@ -18,6 +18,7 @@ constexpr Description entries[] {
     {Action::menu,"ui.menu","Observed menu visibility and pause state",menu},
     {Action::count,"inventory.count","Number of copies of an item held by the player",item},
     {Action::add,"inventory.add","Add a bounded quantity in an owned test session and remeasure",add,true},
+    {Action::snapshot,"ui.snapshot","Open menu names in stack order, pause and modal state",{}},
 };
 
 Json fields(const Description& action) {
@@ -81,6 +82,11 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
     const Json count{{"type","integer"},{"minimum",0},{"maximum",INT32_MAX},{"unit","items"}};
     switch(action) {
     case Action::scene: props["ready"]={{"type","boolean"}};break;
+    case Action::snapshot:
+        props["menus"]={{"type","array"},{"minItems",0},{"maxItems",128},{"items",{{"type","string"},{"minLength",1},{"maxLength",256}}}};
+        props["modal"]={{"type","boolean"}};
+        props["paused"]={{"type","boolean"}};
+        break;
     case Action::menu:
         props["open"]={{"type","boolean"}};
         props["paused"]={{"type","boolean"}};
@@ -116,10 +122,12 @@ bool conforms(const Json& j,const Json& definition) {
         return true;
     }
     if(type=="array") {
-        if(!j.is_array() || j.size()!=definition.at("minItems").get<std::size_t>()) return false;
+        if(!j.is_array() || j.size()<definition.at("minItems").get<std::size_t>() || j.size()>definition.at("maxItems").get<std::size_t>()) return false;
         for(const auto& element:j) if(!conforms(element,definition.at("items"))) return false;
         return true;
     }
+    if(type=="string") return j.is_string() && !j.get_ref<const std::string&>().empty() &&
+        j.get_ref<const std::string&>().size()<=definition.at("maxLength").get<std::size_t>();
     if(type=="boolean") return j.is_boolean();
     if(type=="number") return j.is_number();
     if(type=="integer") return j.is_number_integer() && j>=definition.at("minimum") && j<=definition.at("maximum");

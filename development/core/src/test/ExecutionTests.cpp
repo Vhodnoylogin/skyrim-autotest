@@ -79,6 +79,16 @@ void run() {
     CHECK(cat["actions"][5]["args"]["properties"]["quantity"]["maximum"]==100);
     CHECK(cat["actions"][1]["result"]["properties"]["position"]["unit"]=="tile");
     CHECK(cat["actions"][1]["result"]["properties"]["anglesRadians"]["unit"]=="radians");
+    Json snapshot={{"menus",Json::array()},{"modal",false},{"paused",false}};
+    CHECK(describe("ui.snapshot").id==Action::snapshot);
+    CHECK(resultMatches(Action::snapshot,{},snapshot));
+    snapshot["menus"]={"HUD Menu","Custom Dialog"};
+    CHECK(resultMatches(Action::snapshot,{},snapshot));
+    snapshot["menus"].push_back(3);
+    CHECK(!resultMatches(Action::snapshot,{},snapshot));
+    snapshot["menus"]=Json::array();
+    for(int i=0;i<129;++i) snapshot["menus"].push_back("test");
+    CHECK(!resultMatches(Action::snapshot,{},snapshot));
     CHECK(!resultMatches(Action::menu,{},{{"open",true}}));
     CHECK(!resultMatches(Action::pose,{},{{"position",{0,0}},{"scale",1},{"anglesRadians",{1,2,3}}}));
     CHECK(resultMatches(Action::pose,{},{{"position",{0,0,0}},{"scale",1},{"anglesRadians",{1,2,3}}}));

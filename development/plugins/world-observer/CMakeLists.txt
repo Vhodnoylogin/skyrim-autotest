@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(SkyrimWorldObserver VERSION 0.10.0 LANGUAGES CXX)
+project(SkyrimWorldObserver VERSION 0.11.0 LANGUAGES CXX)
 if(WIN32)
   enable_language(RC)
 endif()
