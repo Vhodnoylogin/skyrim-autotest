@@ -18,7 +18,8 @@
       "VR 1.4.15"
     ],
     "targetRelease": "0.9.0",
-    "completedOn": ""
+    "completedOn": "",
+    "progress": "Three VR 1.4.15.0 processes reached the game on 2027-01-02. One stalled at in-game calibration after SKSE succeeded. Two completed the restart scenario. This does not rule out the historic pre-window hang."
   },
   {
     "id": "video-vr",
@@ -174,7 +175,7 @@
     ],
     "targetRelease": "",
     "completedOn": "",
-    "progress": "20261231-040925-49f1cb: vrmonitor launched Room Setup after calibration state 201. PID 38348 called VR_Shutdown 124 ms after connection. No reconnect before the 90 s deadline. SKSE was never dispatched. The earlier VR13b launch lost the game to late Room Setup.",
+    "progress": "20261231-040925-49f1cb: vrmonitor launched Room Setup after calibration state 201. PID 38348 called VR_Shutdown 124 ms after connection. No reconnect before the 90 s deadline. SKSE was never dispatched. The earlier VR13b launch lost the game to late Room Setup. 2027-01-02: the two cold virtual starts observed Room Setup before SKSE. The later in-game CalibrationOptionMenu required a controller press in VRPlayroom01. Two menu transitions then passed. This does not establish readiness without Room Setup.",
     "acceptance": [
       "Distinguish a pending calibration scene, a reconnect, a definitively finished scene and an already calibrated runtime. Keep ambiguous cases blocked.",
       "Verify multiple cold starts and process custody through Launch Queue. Do not change owner calibration or physical headset settings."
@@ -192,7 +193,7 @@
     "originalTargetRelease": "0.9.0",
     "targetRelease": "0.10.0",
     "completedOn": "",
-    "progress": "Discovery matrix includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. Earlier runtimes still require live validation with matching SKSE and Address Library."
+    "progress": "Discovery includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. All six native actions passed on 1.7.104.0 in run 20270102-145657-2af0ab. Earlier versions still require live checks with matching SKSE and Address Library."
   },
   {
     "id": "bridge-environment",
@@ -319,7 +320,7 @@
   },
   {
     "id": "devbench146-compat",
-    "progress": "DevBench v1.46.0 (797b52b14e94bd6a39a9efb8cfea410bbed757eb) include/DevBenchAPI.h and .cpp match the 1.44 SDK byte for byte. Runtime checks pending.",
+    "progress": "DevBench v1.46.0 (797b52b14e94bd6a39a9efb8cfea410bbed757eb) SDK header and implementation matched 1.44. Both games exposed the registered Autotest tool, health and native actions before and after restart. Bridge verified the registered config and restored both originals, including the SE defaults rewrite. This test does not change minimum requirements.",
     "product": "Autotest",
     "goal": "Compare 1.44 and 1.46 API, extensions, settings writes and health. Qualify on both editions before changing minimum requirements.",
     "requestedOn": "2027-01-02",
@@ -328,11 +329,11 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02"
   },
   {
     "id": "launcher-contract",
-    "progress": "On 2027-01-02 the Bridge 7d09da5 isolated HTTP host passed six launches across SE, VR hardware and VR virtual contracts with stand-in processes. All 18 lost responses were reconciled by GET. Three replacement boots held the ticket in recovery. Live launch and caller crash recovery remain open.",
+    "progress": "Isolated 7d09da5 tests recovered 18 lost replies by GET and blocked three changed boots. Real SE and virtual VR passed preparation, launch, observation, checkpoint, restart and restore on 2027-01-02. SE rejoined an interrupted client under the original boot and lease. Live manager replacement and deliberate loss of POST responses are still unverified.",
     "product": "Autotest",
     "goal": "Agree on a manager-neutral lifecycle with Bridge. Test discovery, preparation, launch, observation, checkpoint, restoration, boot changes and crash recovery. Isolate MO2 specifics and keep Vortex deployment outside Autotest.",
     "requestedOn": "2027-01-02",
@@ -345,7 +346,7 @@
   },
   {
     "id": "native-cycle",
-    "progress": "On 2027-01-02 both 0.10.0 DLLs compiled with six typed actions, shared agent and script validation, per-command deadlines and receipts. Injected Game and Authority adapters verified in separate C++ processes. In-game action, menu, save and restart qualification remains open.",
+    "progress": "The 0.10.0 C++ DLLs ran the same six actions in SE 1.7.104.0 and virtual VR 1.4.15.0. Both modes, compact responses, raw receipts, permission checks, duplicate commands and stale generations passed. The external test client called Bridge for two launches per edition and used DevBench for startup, saves, loads and exit. The packages contain no Python or Autotest EXE. See development/docs/native-live-acceptance.md.",
     "product": "Autotest",
     "goal": "Build an in-game C++ core, game and transport adapters, action catalogue, JSON scenarios, deadlines and receipts. The model uses Bridge directly for preparation, launch, restart, recovery and post-exit operations. No Autotest EXE or mandatory Python in this path.",
     "requestedOn": "2027-01-02",
@@ -354,11 +355,11 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02"
   },
   {
     "id": "paired-bridge",
-    "progress": "Agreed on direct model calls to Bridge 3.0.0. An isolated C++ server from 7d09da5 and synthetic save pairs passed. No real game, installed Queue transition, or publication for the native previews.",
+    "progress": "On 2027-01-02 Autotest 2365215, Queue 29227a0, Bridge + Research 7d09da5 and DevBench 1.46.0 passed SE 20270102-145657-2af0ab and virtual VR 20270102-150618-6fb9c3. Four exits with code 0, four verified loads and checkpoints, eight save files, two restored test stands. The initial SE trial rejoined its own session. Qualification is limited to these packages and Root Builder profiles. Publication remains a separate owner decision.",
     "product": "Autotest",
     "goal": "Jointly qualify exact Autotest SE/VR and Bridge + Research 3.0.0 packages. Verify restart, owned saves, agent, menu, VFS and recovery. Coordinate publication only after owner approval.",
     "requestedOn": "2027-01-02",
@@ -367,7 +368,7 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02"
   },
   {
     "id": "manager-matrix",
@@ -379,7 +380,8 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "",
+    "progress": "Bridge 7d09da5 passed live SE passive and virtual VR copy with Root Builder 5.1.1 on 2027-01-02. No live RootDNA, File Watchdog or manager-free qualification in this series."
   },
   {
     "id": "game-menu",
@@ -588,7 +590,7 @@
   },
   {
     "id": "queue-native",
-    "progress": "One C++ executable for broker, CLI and Dashboard. On 2027-01-02 six CTest groups passed, including six updates to hidden Win32 controls. Migration and rollback on a separate snapshot preserved all 2299 closed tickets. Vortex detection blocks unsafe grants until its Bridge exists. No cutover or live acceptance.",
+    "progress": "C++ broker, CLI and Dashboard passed the six offline test groups, including mixed manager observations. On 2027-01-02 the shared host migrated from 0.6.0, closed six grants, bound six game processes and rolled back to the original 27 files and 2299 closed entries. MO2 live ownership and permits passed. Vortex remains observation-only and was not run on these stands.",
     "product": "Queue",
     "goal": "Develop C++ Queue 0.7.0 alongside Autotest 0.10.0. One native executable for scheduling, CLI and Dashboard. Observe MO2 and Vortex concurrently, require matching protocol versions, drain tickets and preserve history and recovery.",
     "requestedOn": "2027-01-02",
@@ -597,17 +599,17 @@
       "VR"
     ],
     "targetRelease": "0.7.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02"
   },
   {
     "id": "game-adapter-boundary",
-    "progress": "On 2027-01-02 development/core built separately with C++20 and JSON only. 76 checks passed against a substitute game, including unit-aware measurements, late permission and uncertain mutation. The separate portable DevBench endpoint passed 23 checks including an interrupted reply. SkyrimGame and Queue authority are injected. Both game adapters built. Live Skyrim execution is pending. A second Bethesda product remains under bethesda-shared-core.",
+    "progress": "76 C++20 portable checks against a non-Skyrim game and 23 DevBench adapter checks ran without a game SDK. On 2027-01-02 real SE and VR adapters handled the shared catalogue, script and agent requests. Native game calls, engine units and thread dispatch stay in the Skyrim adapter. A second game is still tracked under bethesda-shared-core.",
     "product": "Autotest",
     "requestedOn": "2027-01-02",
     "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Future Bethesda games"],
     "targetRelease": "0.10.0",
     "goal": "All access to game functions from the new core crosses an injected game adapter. Isolate extender, transport and engine types. Build the core without a game SDK and run the same script and agent calls against a substitute game and Skyrim.",
-    "completedOn": "",
+    "completedOn": "2027-01-02",
     "acceptance": [
       "Core has no dependency on SKSE, CommonLib, DevBench, a launcher, Windows or a specific edition.",
       "Game-specific units, capabilities, identity, version restrictions and thread dispatch stay in adapters.",

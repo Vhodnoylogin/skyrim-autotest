@@ -1,5 +1,8 @@
 # Native preview verification · 2027-01-02
 
+This page records the offline stage. For subsequent tests on the shared host,
+see [live SE and VR acceptance and rollback](native-live-acceptance.md).
+
 Private builds only. Autotest `236521500065319dbeeb25897348a5a15690867f`
 on dev/action-catalog, Queue `29227a041a24c9c16f8dadce38f50f0854f45d11`
 on dev/native-queue and Bridge `7d09da59a76c33fba22dc03568c7ed130d28113a`
@@ -52,7 +55,7 @@ on release_3.0.0. Production installations and the live Queue are unchanged.
   the expected version and parsed the three-target example. Repackaging
   with the independent portable build produced the same five output files.
 
-## Remaining acceptance
+## Checks planned after the offline stage
 
 1. Coordinate an idle window and a single Queue cutover with a tested
    rollback. Keep the previous files, backups and download state. Never
