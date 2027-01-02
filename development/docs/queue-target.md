@@ -1,6 +1,6 @@
 # Launch Queue target architecture
 
-Develop 0.7.0 in C++ alongside Autotest 0.10.0. Use isolated fixtures for development.
+Queue 0.7.0 is the installed baseline. Develop 0.8.0 on isolated fixtures.
 For live acceptance, drain the shared scheduler, switch the entire pool
 for a coordinated window and return it after verification.
 
@@ -34,22 +34,40 @@ An observed replacement boot moves that ticket to recovery. An unknown
 observation blocks transfer without asserting a boot change.
 A manual session always wins. Do not force-close processes to clear a queue.
 
-## Migration and 0.8.0
+## Resource scheduling in 0.8.0
 
-0.6.0 clients pin Python source hashes and import the API. There is no cross-version
-compatibility commitment. Ship matched clients and broker with a protocol handshake.
-Refuse mismatches without bypassing scheduling. Drain existing tickets before switching.
-Use one executable for broker, CLI and Dashboard modes where feasible. Rehearse
-with a copied database and recorded traces. Require quiescence, verified backup,
-single-writer switch, history and ordering checks, rollback drill and refusal of
-incompatible clients. Never operate two live schedulers for one resource pool.
-Keep global serialization until these checks pass.
+Classify an operation from the registered target and the requested access mode.
+Resolve each physical directory through Windows directory handles. Hold IDs for
+game, manager, both Bridge ports and the optional complete set of data, profile,
+mod, output, Documents and save locations. Detect aliases and containment in both
+directions. Keep paths and reservation evidence out of public ticket data.
 
-0.8.0 adds all-or-nothing claims on canonical physical game root, deployment
-and profile stores, saves, manager, SteamVR, foreground input and performance
-isolation. Group aliases and shared roots across managers. Permit concurrency
-only for proven disjoint claims or compatible reads. Preserve FIFO for each
-contested resource and cap bypass of older requests. Benchmark claims exclude
-other load generators. Test collisions, manager restart, stale snapshots,
-simultaneous grants, lost responses, blocked downloads, handoff, manual VR,
-recovery and starvation with simulated providers before live acceptance.
+A waiting request reserves no files. An older eligible contender retains FIFO
+priority. Only an independently eligible background flat test can pass a
+foreground request blocked by manual SteamVR. Once the runtime exits, that
+exception disappears, including between a ready observation and acquisition.
+No bypass is possible for overlapping active, returning or recovery grants.
+A performance test is exclusive with respect to monitored work.
+
+The per-edition unique reservation and ticket change commit together. At
+startup, verify both directions of the reservation relationship and require
+recovery for all previous owners. Validate identity and deployment evidence
+again at binding, permission and action authorization. Do not infer manager
+ownership from a path or game ownership from an image name. Preserve the
+original game identity and manager boot until an explicit verified rebind.
+
+Manual SteamVR remains visible to the Dashboard. Filter only registered
+runtime images from a background SE operation. Never transfer that runtime
+as part of an SE handoff. Check foreground process ownership while the
+runtime is present. There is no focus guarantee at manager launch. Measure
+focus, controller continuity and restoration with a willing operator before
+claiming live headset coexistence.
+
+See [the operator guide](../queue/README.md) for the request, registration
+and reversible 0.7.0 migration. Both native binaries and callers must agree
+on the same version. Retain one active broker per resource pool.
+
+The portable and Windows fixtures exercise nested stores, transfers, loss of
+responses, simultaneous grants, history, download activity and recovery. The
+Bridge model uses stand-in game processes and synthetic SteamVR rows. It
+cannot establish the behavior of a real headset or prove absence of stutter.

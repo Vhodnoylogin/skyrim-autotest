@@ -680,7 +680,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "C++ development build. Added explicit background SE, interactive and benchmark access, independent grants with physical storage checks, per-resource waiting, verified SteamVR filtering and reversible native storage transition. All 7 CTest suites passed including 74 resource assertions. Private pipe test passed with 16 clients. Real headset focus, controller continuity and live game acceptance remain open. Installed 0.7.0 unchanged.",
+    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 87 resource and 106 provider assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Shared 0.7.0 unchanged.",
     "completedOn": ""
   },
   {

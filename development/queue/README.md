@@ -1,27 +1,42 @@
-# Skyrim Launch Queue 0.7.0
+# Skyrim Launch Queue 0.8.0
 
-Windows x64 · Autotest 0.10.0 · MO2 API Bridge 3.0.0 · protocol `launch-queue/1`
+Windows x64 · Autotest built for Queue 0.8.0 · MO2 API Bridge 3.0.x · protocol `launch-queue/1`
 
 Use this component once per Windows account. The broker, CLI and Dashboard
 are modes of `SkyrimLaunchQueue.exe`. They do not require Python, a browser,
 an administrator account or a Windows service. The Dashboard is a viewer.
 Opening it does not start the broker.
 
-### Upgrading from 0.6.0
+### Upgrading from Queue 0.7.0
 
-Upgrade the scheduler and all callers together. The old Python client and
-the 0.7.0 protocol cannot be mixed. Preserve the previous installation and
-its board for rollback. Run `version` and `check-config` before switching.
+Use matching callers, including the in-game adapter. Versioned requests and
+the private broker connection change together. A released Autotest build for
+Queue 0.7.0 cannot participate in a Queue 0.8.0 run.
+
+1. Finish all work, including recoveries and handoffs. Check the existing
+   board, run `stop` and wait for the old broker to exit. Keep the old files.
+2. With managers, games and SteamVR closed, stage the new program at the
+   same location. Check `version` and `check-config <targets.json>`.
+3. Run `upgrade-native --drained` once. The command checks for exclusive use
+   and creates a new SQLite backup in the data directory. It compares the
+   tickets, events, legacy history, permits and sequence numbers before
+   switching to per-edition reservations. Retain the named backup.
+4. Run `serve`, check `hello` for version 0.8.0 and policy `operation-scope/1`,
+   then check `list`. Only one broker may use this pool.
+5. To return to 0.7.0, drain and stop again, run `revert-native --drained`
+   with **0.8.0** and verify success before putting back the old binaries.
+   The downgrade preserves closed history and makes its own backup.
+   Do not use the legacy 0.6 migration commands for this switch.
 
 ## Roles
 
-The broker serializes all tickets across both editions. Only the broker
+The broker serializes requests and reserves the resources each test needs. Only the broker
 writes the queue journal. The caller owns manager startup, Bridge requests,
 testing and restoration. No Queue command launches, closes or modifies a
 manager, a game, SteamVR or a mod profile.
 
 The Windows provider observes MO2, Vortex, Skyrim, SKSE loaders and SteamVR.
-Unknown, changing, manual and unrelated processes prevent a fresh grant.
+Unknown ownership and incomplete observations prevent a fresh grant.
 Vortex currently blocks new grants while present. Its own Bridge will be
 needed before Queue can prove deployment, running game or handoff for it.
 
@@ -32,7 +47,7 @@ restricted token from the manager's runtime. Keep it out of arguments,
 diagnostic logs and the game. The model uses its own authorized Bridge client
 to perform manager operations.
 
-## Installation and rollback
+## New installation or migration from 0.6.0
 
 1. For the coordinated switch, first drain every existing ticket, cancel
    outstanding transfers and finish restoring environments. Check the old
@@ -82,6 +97,58 @@ On later starts run only `serve` at that location. In another terminal run
 each test. If the broker stops, use the retained ticket to inspect recovery
 before scheduling new work. Never remove a board or key to unblock a run.
 
+## Choosing an access mode
+
+A background SE request can look like this.
+
+```json
+{"requester":"Scene checks","target":"se-test","edition":"se","mode":"flat","access":"background","handoff":false}
+```
+
+| Access | When to use it | What waits |
+| --- | --- | --- |
+| `interactive` (default) | Foreground, manual input or any VR test | A busy VR runtime or another foreground session |
+| `background` | Flat SE only, through an API with no simulated desktop input or focus requests | Conflicting storage, games, unverified processes or ownership |
+| `benchmark` | Timings or GPU/CPU load measurements | Other monitored work, including SteamVR |
+
+The broker recognizes SteamVR by its registered paths and observed process
+identities. Set `steamVR` on a VR target even when the test uses flat SE.
+The Dashboard still lists the running processes. An unrelated headset session
+stays under its owner's control. Waiting interactive tests keep their order
+when the runtime exits. While it is active, an eligible background SE ticket
+may pass a waiting foreground test. An existing grant always retains its
+resources until verified release, recovery or transfer.
+
+A grant makes no promises about Windows focus, audio mixing or GPU headroom.
+Bridge starts MO2 applications through the normal launcher. The broker cannot
+prevent focus changes on startup. If SteamVR is present, binding or authorizing
+a background game requires known foreground ownership outside that MO2 and
+Skyrim process. The caller must avoid desktop input, pause on a focus conflict
+and preserve the same ticket. Never close the other application to resolve it.
+
+### Two managed sessions
+
+Manual SteamVR alongside background SE does not need a second Queue ticket.
+Concurrent *managed* SE and VR work also requires separate, verified storage.
+In each MO2 target an operator can register the following `storage` object.
+
+```json
+{"profiles":"D:/Example/MO2 SE Test/profiles","mods":"D:/Example/MO2 SE Test/mods","overwrite":"D:/Example/MO2 SE Test/overwrite","documents":"D:/Example/Documents/My Games/Skyrim Special Edition","saves":"D:/Example/Documents/My Games/Skyrim Special Edition/Saves"}
+```
+
+All five paths must exist. Use the actual Documents and saves roots, including
+any redirection. Bridge reports the profile, mod and overwrite paths. Operators
+supply Documents and saves. The broker checks directory identities and their
+ancestors, the manager and game roots, Data and both ports. A shared folder,
+junction alias or nested folder across targets is a conflict. Paths belong
+only in the broker configuration. Never add storage overrides to requests.
+
+Only one grant per edition is possible. The second manager waits until the
+first has a bound launch. A different manager boot, a replaced child or an
+unverified loader cannot inherit an exemption. Missing storage information
+disables concurrent managed use. Keep database files and all five paths
+stable until the last owner finishes.
+
 ## Caller protocol
 
 Commands return one JSON object with success exit code 0 or a refusal with
@@ -107,7 +174,7 @@ another product's source code.
    confirmed replacement of the manager bound to a launch or handoff
    requires recovery. A different boot cannot inherit the grant. Stale
    observations block transfer without claiming a manager change. The
-   next ticket cannot bypass the recovery.
+   next ticket cannot bypass recovery on a conflicting resource.
 4. The caller prepares and launches through Bridge. Once exactly one related
    game is alive and the loader has exited, send the following fields to
    `bind <file>` using the current receipt. Replace every example value.
@@ -155,6 +222,6 @@ After successful transfer the previous owner must leave the manager alone.
 | `versionMismatch` | Check the installed client and broker versions before submitting work. |
 | Recovery after restart or replacement | Reconcile saved identities and environment evidence. Never repeat a launch to reconstruct a response. |
 
-The product does not implement concurrent grants or Vortex deployment.
+Vortex deployment requires a separate provider and is currently unavailable.
 Keep target definitions, tickets, journals and results outside the program
 directory. See `LICENSE` and `licenses/nlohmann-json/LICENSE.MIT` in the archive.

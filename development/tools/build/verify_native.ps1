@@ -3,8 +3,9 @@
 # and only in version and check-config modes. The game DLLs are never loaded.
 param(
     [Parameter(Mandatory)] [string] $Packages,
-    [Parameter(Mandatory)] [string] $SeBuild,
-    [Parameter(Mandatory)] [string] $VrBuild,
+    [switch] $QueueOnly,
+    [string] $SeBuild,
+    [string] $VrBuild,
     [Parameter(Mandatory)] [string] $QueueBuild,
     [Parameter(Mandatory)] [string] $Scratch
 )
@@ -49,8 +50,13 @@ $null = New-Item -ItemType Directory -Path $folder
 $summary = [ordered]@{}
 try {
     $targets = [ordered]@{se=$SeBuild; vr=$VrBuild; queue=$QueueBuild}
-    $names = @{se='Skyrim-Autotest-SE-AE-0.10.0.zip'; vr='Skyrim-Autotest-VR-0.10.0.zip'; queue='Skyrim-Launch-Queue-0.7.0.zip'}
-    Assert-PackageCondition ($report.packages.Count -eq 3 -and $sums.Count -eq 3) 'Expected three packages'
+    $names = @{se='Skyrim-Autotest-SE-AE-0.10.0.zip'; vr='Skyrim-Autotest-VR-0.10.0.zip'; queue='Skyrim-Launch-Queue-0.8.0.zip'}
+    if ($QueueOnly) {
+        $targets = [ordered]@{queue=$QueueBuild}
+    } else {
+        Assert-PackageCondition ($SeBuild -and $VrBuild) 'Provide both game builds or use -QueueOnly'
+    }
+    Assert-PackageCondition ($report.packages.Count -eq $targets.Count -and @($sums).Count -eq $targets.Count) 'Unexpected packages'
     $schemas = @()
     foreach ($part in $targets.Keys) {
         $name = $names[$part]
@@ -69,9 +75,9 @@ try {
             $body = $utf8.GetString([IO.File]::ReadAllBytes($doc.FullName))
             Assert-PackageCondition (!$body.Contains([char]0xfffd)) "Invalid text in $($doc.Name)"
         }
-        $expected = if ($queue) { '0.7.0' } else { '0.10.0' }
+        $expected = if ($queue) { '0.8.0' } else { '0.10.0' }
         Assert-PackageCondition ($index.component -ceq $part -and $index.version -ceq $expected) 'Wrong package identity'
-        Assert-PackageCondition ($index.schema -ceq 'autotest-native-package/1' -and $index.queueVersion -ceq '0.7.0' -and $index.queueProtocol -ceq 'launch-queue/1') 'Incorrect Queue requirements'
+        Assert-PackageCondition ($index.schema -ceq 'autotest-native-package/1' -and $index.queueVersion -ceq '0.8.0' -and $index.queueProtocol -ceq 'launch-queue/1') 'Incorrect Queue requirements'
         if (!$queue) {
             Assert-PackageCondition ($index.actionsProtocol -ceq 'autotest-actions/1' -and $index.bridgeVersion -ceq '3.0.0' -and $index.devBenchReference -ceq '1.46.0') 'Incorrect game adapter requirements'
         }
@@ -108,8 +114,10 @@ try {
         }
         $summary[$part] = @{version=$expected; files=$files.Count; sha256=$hash; binarySha256=Get-PackageHash $binary}
     }
-    Assert-PackageCondition ($schemas.Count -eq 2 -and $schemas[0] -ceq $schemas[1]) 'Inconsistent command schemas'
-    $summary.schemaSha256 = $schemas[0]
+    if (!$QueueOnly) {
+        Assert-PackageCondition ($schemas.Count -eq 2 -and $schemas[0] -ceq $schemas[1]) 'Inconsistent command schemas'
+        $summary.schemaSha256 = $schemas[0]
+    }
     $summary | ConvertTo-Json -Depth 4
 } finally {
     $resolved = (Resolve-Path -LiteralPath $folder).Path

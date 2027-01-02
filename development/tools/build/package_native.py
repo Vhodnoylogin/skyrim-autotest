@@ -197,18 +197,25 @@ def bundle(files, version, component):
 def build(args):
     revisions = {'autotest': git_tree(ROOT), 'queue': git_tree(args.queue_source)}
     require(not any(args.output.is_relative_to(r) for r in (ROOT, args.queue_source)), 'Output inside repository')
-    program = args.core_build / 'Release/autotest_core_tests.exe'
-    result = subprocess.check_output([program], text=True).strip()
-    require('portable assertions passed' in result, 'Core tests did not pass')
-    transport = subprocess.check_output([program.with_name('transport_tests.exe')], text=True).strip()
-    require('DevBench adapter assertions passed' in transport, 'Transport tests did not pass')
-    schema = json.loads(subprocess.check_output([program, '--schema']))
-    require(schema['properties']['protocol']['const'] == 'autotest-actions/1', 'Wrong action protocol')
-    license_text = pinned(args.vr_build / '_deps/nlohmann_json-src/LICENSE.MIT', JSON_LICENSE)
+    targets = [('queue', f'Skyrim-Launch-Queue-{QUEUE}.zip')]
+    tests = {}
+    if not args.queue_only:
+        targets[:0] = [('se', f'Skyrim-Autotest-SE-AE-{AUTOTEST}.zip'),
+                       ('vr', f'Skyrim-Autotest-VR-{AUTOTEST}.zip')]
+        program = args.core_build / 'Release/autotest_core_tests.exe'
+        result = subprocess.check_output([program], text=True).strip()
+        require('portable assertions passed' in result, 'Core tests did not pass')
+        transport = subprocess.check_output([program.with_name('transport_tests.exe')], text=True).strip()
+        require('DevBench adapter assertions passed' in transport, 'Transport tests did not pass')
+        schema = json.loads(subprocess.check_output([program, '--schema']))
+        require(schema['properties']['protocol']['const'] == 'autotest-actions/1', 'Wrong action protocol')
+        tests.update(coreTests=result, transportTests=transport)
+        license_path = args.vr_build / '_deps/nlohmann_json-src/LICENSE.MIT'
+    else:
+        license_path = Path(manifest(args.queue_build)['include']).parent / 'LICENSE.MIT'
+    license_text = pinned(license_path, JSON_LICENSE)
     reports, binaries = {}, {}
-    for tag, path in (('se', f'Skyrim-Autotest-SE-AE-{AUTOTEST}.zip'),
-                      ('vr', f'Skyrim-Autotest-VR-{AUTOTEST}.zip'),
-                      ('queue', f'Skyrim-Launch-Queue-{QUEUE}.zip')):
+    for tag, path in targets:
         if tag == 'queue':
             files, deps = broker_payload(args, license_text)
             version = QUEUE
@@ -222,7 +229,7 @@ def build(args):
         binaries[path] = data
     require(revisions == {'autotest': git_tree(ROOT), 'queue': git_tree(args.queue_source)}, 'Source revision changed')
     args.output.mkdir(parents=True, exist_ok=False)
-    report = {'revisions': revisions, 'packages': reports, 'coreTests': result, 'transportTests': transport,
+    report = {'revisions': revisions, 'packages': reports, **tests,
               'stage': 'build', 'qualification': 'external-by-archive-sha256'}
     binaries['build.json'] = encode(report)
     binaries['SHA256SUMS.txt'] = ''.join(f"{r['sha256']}  {n}\n" for n, r in reports.items()).encode()
@@ -235,7 +242,13 @@ def build(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ('se-build', 'vr-build', 'queue-source', 'queue-build', 'core-build',
-                   'devbench-api-cache', 'vr-runtime', 'output'):
-        parser.add_argument('--' + option, required=True, type=lambda s: Path(s).resolve())
-    build(parser.parse_args())
+    parser.add_argument('--queue-only', action='store_true',
+                        help='Package Queue for isolated acceptance without rebuilding the game clients')
+    game_paths = ('se-build', 'vr-build', 'core-build', 'devbench-api-cache', 'vr-runtime')
+    for option in ('queue-source', 'queue-build', 'output', *game_paths):
+        parser.add_argument('--' + option, required=option not in game_paths, type=lambda s: Path(s).resolve())
+    options = parser.parse_args()
+    for key in game_paths:
+        if bool(getattr(options, key.replace('-', '_'))) == options.queue_only:
+            parser.error(f'--{key} belongs only in a full build')
+    build(options)
