@@ -6,7 +6,11 @@ main and develop require explicit release approval. Requalify changed archives.
 
 ## First delivery: 0.10.0 with Queue 0.7.0 and MO2 API Bridge + Research 3.0.0
 
-Agreed with Bridge. Reference commits are Autotest 8a3b60d and Bridge e48c353.
+The [integrated candidate](native-rc-acceptance.md) uses Autotest `30efcc5`,
+Queue `c999995` and Bridge `7d09da5`. The previous shared installation was
+restored after testing. Publication and permanent cutover are pending.
+
+Initial reference commits were Autotest 8a3b60d and Bridge e48c353.
 [Previous acceptance](native-bridge-acceptance.md) covers the old client and DevBench
 1.44.0. Develop Queue 0.7.0 in parallel. Keep the live 0.6.0 installation
 until a coordinated, quiescent cutover. Vortex is independent.

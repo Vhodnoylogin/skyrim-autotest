@@ -9,7 +9,7 @@
 The Windows x64 core runs in Skyrim through SKSE and DevBench.
 A controller uses MO2 API Bridge 3.0.0 and Launch Queue 0.7.0 to manage
 the session. The game, scheduler and Dashboard need no Python installation.
-Use the matching packages together. See [test coverage](development/docs/native-live-acceptance.md)
+Use the matching packages together. See [test coverage](development/docs/native-rc-acceptance.md)
 for the exact builds checked. Only download a release once it is published.
 
 ## Previous generation

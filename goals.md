@@ -193,7 +193,8 @@
     "originalTargetRelease": "0.9.0",
     "targetRelease": "0.10.0",
     "completedOn": "",
-    "progress": "The actual 30efcc5 SE DLL accepted isolated SKSEPlugin_Query inputs for 1.5.97, 1.6.640, 1.6.1170 and 1.7.104 and rejected VR, editor and null inputs. Only 1.7.104 has live game evidence. Older runtimes still need matching game, SKSE and Address Library checks."
+    "progress": "The actual 30efcc5 SE DLL accepted isolated SKSEPlugin_Query inputs for 1.5.97, 1.6.640, 1.6.1170 and 1.7.104 and rejected VR, editor and null inputs. Only 1.7.104 has live game evidence. Older runtimes still need matching game, SKSE and Address Library checks.",
+    "product": "Autotest"
   },
   {
     "id": "bridge-environment",
@@ -333,7 +334,7 @@
   },
   {
     "id": "launcher-contract",
-    "progress": "7d09da5 and the release builds passed 18 lost-reply checks across three simulated lifecycle modes. Real SE and virtual VR each reconciled discarded replies to checkpoint, second launch and restore. After each lease was returned a new MO2 process triggered managerReplaced. Both tickets required explicit verified recovery. Earlier interrupted-client recovery used a matching live boot and lease.",
+    "progress": "Bridge 7d09da5 recovered 18 deliberately lost responses across three isolated lifecycle modes. Live SE and virtual VR each reconciled discarded replies to checkpoint, second launch and restore via GET. Starting a new MO2 process after the lease returned invalidated the old grant. Both tickets required recovery. The previous live test also rejoined an interrupted client on the same boot. Vortex deployment is a separate provider.",
     "product": "Autotest",
     "goal": "Agree on a manager-neutral lifecycle with Bridge. Test discovery, preparation, launch, observation, checkpoint, restoration, boot changes and crash recovery. Isolate MO2 specifics and keep Vortex deployment outside Autotest.",
     "requestedOn": "2027-01-02",
@@ -342,7 +343,7 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02"
   },
   {
     "id": "native-cycle",
@@ -380,8 +381,8 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": "",
-    "progress": "The first native builds ran all three configurations on both editions. Repeating with the final 30efcc5 ZIPs. VR 20270102-161321-397dc1 passed with preinstalled SKSEVR and no root plugins. VR 20270102-161605-9399c8 passed with four RootDNA links and two verified Watchdog sorts of five files each."
+    "completedOn": "2027-01-02",
+    "progress": "Six live cycles with the same 30efcc5, c999995 and 7d09da5 archives. Verified preinstalled SKSE without any root plugin, Root Builder 5.1.1 separately and RootDNA 1.2 with File Watchdog 4.3.1 separately on both editions. All 12 game exits zero, 12 loads and 24 files verified, 69 VFS checks. See development/docs/native-rc-acceptance.md."
   },
   {
     "id": "rootdna-fw-se",
@@ -859,8 +860,8 @@
       "VR 1.4.15"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": "",
-    "progress": "20270102-161321-397dc1, final archive 30efcc5. 17 preinstalled SKSEVR files, 16 VFS checks and protected settings verified. Both modes, saves, restart, two loads and exits 0 passed. Three discarded responses were reconciled, a new MO2 process required recovery. Driver, station, 110 game files, three shaders and original deployment records restored. Shared Queue rollback follows SE."
+    "completedOn": "2027-01-02",
+    "progress": "Final 30efcc5 run 20270102-161321-397dc1 with 17 archive-verified SKSEVR files and 16 VFS checks. Both modes, two loads, two exits 0, three recovered responses and manager replacement passed. Restored the driver, profiles, 110 shared root files, three shaders, deployment records and Queue 0.6.0."
   },
   {
     "id": "queue-rc",
@@ -872,7 +873,8 @@
       "VR"
     ],
     "targetRelease": "0.7.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02",
+    "progress": "Native 0.7.0 c999995 ZIP 41f31b52. Passed 6 CTest groups including the hidden Dashboard, 16 concurrent clients, isolated restart recovery, live process binding and two manager-replacement recoveries on the final pair. Verified all 10 closed tickets including preliminary runs and maintenance. Returned the 27 original files and 2299 matching history entries."
   },
   {
     "id": "autotest-rc",
@@ -884,6 +886,7 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02",
+    "progress": "Autotest 30efcc5 SE/AE 63a00c21 and VR 03887018 passed two identical packaging passes, independent extraction, exact version, schema and guide checks. Six live cycles ran both modes with Queue c999995, Bridge 7d09da5 and DevBench 1.46.0. Release copy and migration notes staged. No publication. Older SE games and physical VR have separate scope."
   }
 ]
