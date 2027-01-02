@@ -141,6 +141,24 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         result["maxWaiting"]=capacity;
         return result;
     }
+    if (op=="history") {
+        fields(message,{"op","protocol","version","before","source"});
+        const auto previous=message.at("before");
+        require(previous.is_number_integer() && previous>=0 && previous<=INT64_MAX,"historyCursor");
+        const auto source=field(message,"source");
+        require(source=="legacy" || source=="events","historySource");
+        const bool archive=source=="legacy";
+        sql::Statement rows(db_->db,archive?
+           "SELECT seq,id,requester,edition FROM legacy WHERE seq<? ORDER BY seq DESC LIMIT 50":
+           "SELECT seq,id,event,ticks FROM events WHERE seq<? ORDER BY seq DESC LIMIT 50",
+           {previous==0?std::to_string(INT64_MAX):previous.dump()});
+        result["rows"]=Json::array();
+        while(rows.next()) {
+            result["rows"].push_back({{"sequence",std::stoull(rows.text(0))},{"id",rows.text(1).substr(0,256)},
+                {archive?"requester":"event",rows.text(2)},{archive?"edition":"ticks",rows.text(3)}});
+        }
+        return result;
+    }
     if (op=="list") {
         fields(message,{"op","protocol","version"});
         const auto tickets=db_->pending();
