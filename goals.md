@@ -384,6 +384,38 @@
     "progress": "Bridge 7d09da5 passed live SE passive and virtual VR copy with Root Builder 5.1.1 on 2027-01-02. No live RootDNA, File Watchdog or manager-free qualification in this series."
   },
   {
+    "id": "rootdna-fw-se",
+    "product": "Autotest",
+    "goal": "Run the native scenario and agent on SE/AE 1.7.104.0 with RootDNA and File Watchdog together, Root Builder absent from test MO2. Verify actual deployment, VFS, Watchdog routing, save and restart, original settings and queue restoration.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE 1.7.104.0"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "",
+    "progress": "Window agreed with Bridge 7d09da5. Queue 0.7.0 and Autotest 2365215 prepared offline. Live test pending. Shared host in use before queue migration. No installation changes.",
+    "archivesSha256": {
+      "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
+      "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"
+    }
+  },
+  {
+    "id": "rootdna-fw-vr",
+    "product": "Autotest",
+    "goal": "Run the native scenario and agent on VR 1.4.15 with RootDNA and File Watchdog together, Root Builder absent from test MO2. Verify actual deployment, VFS, Watchdog routing, save and restart, original settings and queue restoration.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "",
+    "progress": "Window agreed with Bridge 7d09da5. Queue 0.7.0 and Autotest 2365215 prepared offline. Live test pending. Shared host in use before queue migration. No installation changes.",
+    "archivesSha256": {
+      "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
+      "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"
+    }
+  },
+  {
     "id": "game-menu",
     "product": "Autotest",
     "goal": "List saves, continue, select, load, start new, return to menu and quit with transition evidence.",
