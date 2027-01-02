@@ -29,7 +29,7 @@ source set, not the detected version. Older builds still need live tests.
 
 The 0.7.0 tree builds the SE reader `0.3.2-se104` and VR reader `0.2.7`.
 Both use the pinned DevBench 1.44.0 API and share lifecycle and snapshot code.
-Follow the [rebuild guide](../../docs/native-dependencies.md) for exact inputs.
+Follow the [rebuild guide](../../../../docs/native-dependencies.md) for exact inputs.
 Earlier in-game checks below describe the stated builds only.
 
 ### Earlier capability changes
@@ -38,12 +38,12 @@ The **0.3.1-se104 source candidate** adds direct read-only SKEE aggregates,
 zero-preserving morph presence/key observations, bounded OBody native callback
 receipts and assignment reads, plus sampled NPC sex/race/weight and 3D-root
 identity. These new domains are **not game-qualified**. See
-[SE observations](docs/se-observations.md), [SKEE](docs/skee-observation.md),
-[OBody](docs/obody-observation.md) and [CBPC limitations](docs/cbpc-observation.md).
+[SE observations](../../../../docs/skyrim/se-observations.md), [SKEE](../../../../docs/skyrim/skee-observation.md),
+[OBody](../../../../docs/skyrim/obody-observation.md) and [CBPC limitations](../../../../docs/skyrim/cbpc-observation.md).
 It is not a replacement for the earlier exact build's retained qualification.
 
 The separate **0.3.0-se104** variant supports Skyrim SE1.7.104.0 reference and
-node observations using the modern SDK. See [SE build and contract](docs/se104.md).
+node observations using the modern SDK. See [SE build and contract](../../../../docs/skyrim/se104.md).
 It excludes VR picking, actor inventory state, physics and rendered images.
 The original VR0.2.6 target and its dependencies remain separate.
 The exact SE104 build completed a real14-check reference/node and actor-consumer
@@ -58,7 +58,7 @@ are retained; a reference1 may have effective scale1.03 without a failed mutatio
 It uses noInit inventory reads, bounds returned entries to256 and
 reports unavailable for nonactors/oversize inventory. Map construction still
 depends on the engine inventory size. Fixed-duration passive physics captures
-are described in [physics](docs/physics.md). These additions require separate
+are described in [physics](../../../../docs/skyrim/physics.md). These additions require separate
 live qualification before replacing any verified installed build.
 
 A read-only Skyrim observer with separate VR and exact SE104 targets. One DevBench request copies
@@ -85,7 +85,7 @@ downloaded sources and DLL/build outputs belong outside Git.
 ## VR build
 
 ```powershell
-python tools/build.py --build-dir <external-build-directory>
+python ../../../../tools/skyrim/build.py --build-dir <external-build-directory>
 ```
 
 The build tool discovers Visual Studio's bundled CMake if needed. For a verified
@@ -98,11 +98,11 @@ in `<build-dir>/Release` and the installable DLL is `SkyrimWorldObserver.dll`.
 For an offline VR build, pass `--source-archive-cache` pointing to the five
 `<name>-<tag>.tar.gz` archives from [dependencies.json](dependencies.json).
 Both editions accept `--devbench-api-cache` with `DevBenchAPI.h`, `DevBenchAPI.cpp`,
-`COPYING` and `COPYING.LESSER` from the same [DevBench pin](../../tools/build/dependencies.json).
+`COPYING` and `COPYING.LESSER` from the same [DevBench pin](../../../../tools/build/dependencies.json).
 The SE builder also accepts `--provider-api-cache` containing the two exact files
 from [se-dependencies.json](se-dependencies.json). Build in a new directory
 to keep earlier CMake overrides and binary outputs out of the receipt.
-See [native dependencies](../../docs/native-dependencies.md) for the full setup.
+See [native dependencies](../../../../docs/native-dependencies.md) for the full setup.
 Run `python -B -m unittest discover -s tests` to exercise the Python tools.
 Pass the verified DLL to the Autotest package build. The console trace client
 below is for internal protocol diagnostics and writes only to the requested file.
@@ -120,7 +120,7 @@ stored in this repository.
 ```
 
 POST this to `/api/tool/inspect`; use `action:"capabilities"` for discovery.
-Alternatively `python tools/observe.py --runtime <runtime.json> --query examples/player.json`
+Alternatively `python ../../../../tools/skyrim/observe.py --runtime <runtime.json> --query ../../../../docs/skyrim/examples/player.json`
 prints one snapshot. Add `--output <outside-repo.jsonl> --duration 5 --interval .2`
 for a bounded trace. Recording never overwrites a file, reports missed scheduling
 intervals and refuses mixed game sessions. It is sampled telemetry, not proof of
@@ -128,12 +128,12 @@ unobserved transitions between samples.
 
 ## Contract and limits
 
-[docs/contract.md](docs/contract.md) describes bounds and quality. Reads are
+[docs/contract.md](../../../../docs/skyrim/contract.md) describes bounds and quality. Reads are
 consistent within one main-thread task; **physics and renderer are not frozen or
 synchronized**. Raw addresses are not exported. Scene transforms are engine units
 and must not be confused with OpenVR metres. Version0.2.0 adds optional
 read-locked rigid-body velocities/status and passive Havok contact callbacks;
-see [docs/physics.md](docs/physics.md). Contacts identify their callback phase
+see [docs/physics.md](../../../../docs/skyrim/physics.md). Contacts identify their callback phase
 and do not prove final solver acceptance or absence of collisions. Render pixels
 remain unavailable. No synthetic interaction or arbitrary script/memory access exists.
 
@@ -155,4 +155,4 @@ invalid identifiers, timeout cancellation, stale generations, transform data,
 physics subscription leases/epochs, contact-ring gaps and native lock validation.
 `python -m unittest discover -s tests -p "test_*.py"` checks trace safety and loss
 accounting. Compilation does not replace the separate live qualification reported
-in the project journal; see [docs/validation.md](docs/validation.md).
+in the project journal; see [docs/validation.md](../../../../docs/skyrim/validation.md).

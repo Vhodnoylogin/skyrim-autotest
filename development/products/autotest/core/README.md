@@ -4,7 +4,7 @@ This C++20 static library has one third-party dependency, nlohmann JSON.
 Build it on its own without a game SDK, an extender or an installed Queue.
 
 ```text
-cmake -S development/core -B <outside-build> -DAUTOTEST_JSON_INCLUDE=<json-3.11.3-include>
+cmake -S development/products/autotest/core -B <outside-build> -DAUTOTEST_JSON_INCLUDE=<json-3.11.3-include>
 cmake --build <outside-build> --config Release
 ctest --test-dir <outside-build> -C Release --output-on-failure
 ```
@@ -13,7 +13,7 @@ The optional Windows target enabled by `-DAUTOTEST_PROCESS_TESTS=ON` is a
 developer fixture for the isolated Bridge host. The test binaries do not
 belong in either game archive. `autotest_core_tests --schema` emits the
 same action input schema registered with the game transport. Consult the
-[caller contract](../docs/native-actions.md) for end-to-end usage.
+[caller contract](../../../docs/native-actions.md) for end-to-end usage.
 
 ## Porting to another game
 
@@ -36,9 +36,9 @@ same action input schema registered with the game transport. Consult the
   [DevBench adapter](../adapters/devbench/DevBenchEndpoint.h) handles tool
   registration, C callbacks and one reply per call. It builds against a
   substitute host without any extender headers. In Skyrim,
-  [ActionTool.cpp](../plugins/world-observer/src/ActionTool.cpp) connects it
+  [ActionTool.cpp](../adapters/skyrim/src/ActionTool.cpp) connects it
   to the host, and
-  [SkyrimGame.cpp](../plugins/world-observer/src/SkyrimGame.cpp) owns game
+  [SkyrimGame.cpp](../adapters/skyrim/src/SkyrimGame.cpp) owns game
   calls. The model handles manager requests outside the process.
 
 The substitute game in `src/test/ExecutionTests.cpp` uses its own IDs and

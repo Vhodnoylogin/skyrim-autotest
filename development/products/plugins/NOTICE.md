@@ -5,7 +5,7 @@ The CBPC event window and FSMP observation code adapt work from CLAW revision
 `development/claw` include `test/cpp/vr_cbpc_events`, `test/cpp/fsmp_step_witness`,
 `test/cpp/fsmp_pair_contact` and `src/cpp/stock-fsmp/FsmpOwnership.h`.
 The FSMP build includes the ownership header, route pins and public plugin
-declarations from the CLAW revision pinned in development/tools/native/sdk-lock.json.
+declarations from the CLAW revision pinned in development/products/plugins/sdk/sdk-lock.json.
 These are build inputs. The runtime does not require CLAW.
 
 The external headers and binaries retain their respective upstream terms. See

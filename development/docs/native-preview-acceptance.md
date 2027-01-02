@@ -77,6 +77,9 @@ on release_3.0.0. Production installations and the live Queue are unchanged.
 
 ## Reproducing the offline checks
 
+Commands below use the current source layout. The recorded results above
+belong to the commits named in the report.
+
 Use clean source trees for Autotest and Queue until they are combined in a
 release candidate. Both must have identical Git objects for the launch
 channel. The worktrees can differ in CMake checkout line endings. Each
@@ -93,12 +96,12 @@ Use the multi-header nlohmann_json 3.11.3 include directory.
 Replace angle-bracket arguments with absolute local paths.
 
 ```text
-cmake -S development/core -B <core> -A x64 -DAUTOTEST_JSON_INCLUDE=<json-include> -DAUTOTEST_PROCESS_TESTS=ON
+cmake -S development/products/autotest/core -B <core> -A x64 -DAUTOTEST_JSON_INCLUDE=<json-include> -DAUTOTEST_PROCESS_TESTS=ON
 cmake --build <core> --config Release --parallel 1
 ctest --test-dir <core> -C Release --output-on-failure
-python -I -B <queue-root>/development/queue/tools/build.py --build-dir <queue-build> --json-include <json-include>
-python -I -B development/plugins/world-observer/tools/build_se.py --build-dir <se-build> --devbench-api-cache <api> --sdk-manifest <sdk> --provider-api-cache <provider-api>
-python -I -B development/plugins/world-observer/tools/build.py --build-dir <vr-build> --devbench-api-cache <api> --source-archive-cache <pinned-sources>
+python -I -B <queue-root>/development/tools/build/build_queue.py --build-dir <queue-build> --json-include <json-include>
+python -I -B development/tools/skyrim/build_se.py --build-dir <se-build> --devbench-api-cache <api> --sdk-manifest <sdk> --provider-api-cache <provider-api>
+python -I -B development/tools/skyrim/build.py --build-dir <vr-build> --devbench-api-cache <api> --source-archive-cache <pinned-sources>
 ```
 
 Build the core again with `AUTOTEST_PROCESS_TESTS=OFF` to verify the
@@ -113,7 +116,7 @@ production database. The scratch directory must already exist. The Qt
 location supplies dependencies on PATH and is never launched.
 
 ```text
-python -I -B development/core/src/test/bridge_process.py --bridge-tests <bridge-root>/development/src/test/native --fixture <model-host> --probe <core>/Release/bridge-probe.exe --broker <queue-build>/Release/fixture_broker.exe --qt <directory-with-Qt-and-dlls> --scratch <scratch> --stock-openvr <verified-original-file>
+python -I -B development/products/autotest/core/src/test/bridge_process.py --bridge-tests <bridge-root>/development/src/test/native --fixture <model-host> --probe <core>/Release/bridge-probe.exe --broker <queue-build>/Release/fixture_broker.exe --qt <directory-with-Qt-and-dlls> --scratch <scratch> --stock-openvr <verified-original-file>
 ```
 
 The optional last argument enables the vr-virtual contract by copying a
@@ -127,7 +130,7 @@ transport callback and Queue authority. Only private test channels work.
 ### Package and check
 
 ```text
-python -I -B development/tools/build/package_native.py --se-build <se-build> --vr-build <vr-build> --queue-source <queue-root> --queue-build <queue-build> --core-build <core> --devbench-api-cache <api> --vr-runtime <approved-driver-build> --output <new-output>
+python -B development/tools/build/package_native.py --se-build <se-build> --vr-build <vr-build> --queue-source <queue-root> --queue-build <queue-build> --core-build <core> --devbench-api-cache <api> --vr-runtime <approved-driver-build> --output <new-output>
 pwsh -NoProfile -File development/tools/build/verify_native.ps1 -Packages <new-output> -SeBuild <se-build> -VrBuild <vr-build> -QueueBuild <queue-build> -Scratch <scratch>
 ```
 

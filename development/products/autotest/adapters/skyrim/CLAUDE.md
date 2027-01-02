@@ -1,6 +1,6 @@
 # Skyrim World Observer: development contract
 
-Read README.md and docs/contract.md before edits. This directory contains
+Read README.md and ../../../../docs/skyrim/contract.md before edits. This directory contains
 Autotest's internal world-state provider and diagnostic client. Fetch dependencies into an external build/cache directory
 using pinned dependencies.json; never commit external programs, SDKs, downloaded
 headers, game data, credentials, logs or builds.

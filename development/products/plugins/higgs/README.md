@@ -5,36 +5,11 @@ It has no dependency on Body Slots, VRIF, a particular inventory mod or PLANCK.
 It registers callbacks once per process and issues no grab, equip or input commands.
 It is separate from the two Skyrim Autotest cores.
 
-## Build and attach
+## Status
 
-Use a VS x64 developer shell at the repository root. Follow
-[the plugin SDK instructions](../../docs/plugin-api.md) for the CommonLib and
-DevBench toolchain. Append the following directories to the toolchain's
-`includes` list.
-
-1. The absolute path to `development/plugins/higgs/src/main/compat`.
-2. A local include directory containing only the original
-   `higgsinterface001.h` from HIGGS. The tested header SHA-256 is
-   `badada73592dca2f1f339e0ea1c25a2e0618ffadafd8078c56290a75727e4158`.
-   Other HIGGS source directories contain competing RE declarations.
-
-Provide paths to your toolchain file, the HIGGS DLL selected by MO2 and two
-new output directories. Use the release matching your edition and profile.
-
-```powershell
-$project = 'development/plugins/higgs'
-$sdk = 'development/plugin-sdk/plugin.py'
-python -IB $sdk build $project --toolchain $toolchain --output $build --test
-python -IB $sdk prepare $project --edition vr --dll "$build/AutotestHiggs.dll" --module $higgsDll --output $fragment
-```
-
-Append the generated `test_extensions` and `staged_plugins` entries to your
-VR test configuration. Alternatively install the observer as a separate
-MO2 mod and use its pinned manifest without staging a second DLL. Confirm
-the winners for both `SKSE/Plugins/higgs_vr.dll` and
-`SKSE/Plugins/AutotestHiggs.dll`. Run `config-check`, then a managed
-`run --requester NAME` through the shared Launch Queue. Use an isolated
-test profile and a new world. The observer does not install HIGGS.
+This source is kept for the HIGGS integration. The previous Python builder
+and scenario runner were retired. Consult the [earlier SDK contract](../../../docs/history/plugin-api.md)
+for the original callback layout. A new release needs native adapter tests.
 
 ## Sample an interaction
 

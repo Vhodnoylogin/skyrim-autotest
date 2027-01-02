@@ -52,7 +52,7 @@ installation on the other.
 See the [six release-candidate checks](native-rc-acceptance.md) for exact
 ZIP hashes and limitations. Tested with [MO2 API Bridge 3.0.0](https://www.nexusmods.com/skyrimspecialedition/mods/194799),
 [DevBench 1.46.0](https://www.nexusmods.com/skyrimspecialedition/mods/181326)
-and the [native Queue](../queue/README.md). The [Autotest page](https://www.nexusmods.com/skyrimspecialedition/mods/194830)
+and the [native Queue](../products/queue/README.md). The [Autotest page](https://www.nexusmods.com/skyrimspecialedition/mods/194830)
 hosts the game and Queue downloads. See the [earlier live test log](native-live-acceptance.md)
 for historical builds.
 Use the SHA-256 list and acceptance record corresponding to the exact ZIPs.

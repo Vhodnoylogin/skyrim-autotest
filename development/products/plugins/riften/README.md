@@ -1,4 +1,7 @@
-# Riften camera benchmark 0.1.0
+# Riften camera route reference
+
+Native observation source for a future benchmark. The measurements below
+belong to the previous runner. They do not qualify a native route package.
 
 A single 30-second free camera pass in a fresh disposable game. The player stays at the north gate. This measures a camera path, not character pathfinding.
 
@@ -25,31 +28,6 @@ the arrival location before setting up the starting view.
 | RiftenPlazaGeneralMarker06 | 00063F19 | 172574, -96911, 11128 |
 | RiftenKeepFast | 000CD854 | 174301, -99854, 11475 |
 
-
-## Run
-
-Build this directory with the Autotest plugin SDK and DevBench 1.44 headers.
-Use plugin.py prepare with the DLL and the matching edition. Append both
-test_extensions and staged_plugins from config-fragment.json to the external
-script configuration. Keep the DLL and manifest at their pinned paths.
-Use a disposable profile with the matching core. VR needs Realm of Lorkhan
-and support for its plugin format. Do not enable video or other probes.
-
-Generate a scenario with python route.py --edition se (or vr). Save stdout
-as UTF-8 JSON. If a new SE game prompts for Survival Mode, review the
-localized menu describe response and pass --decline-survival PATH only if
-the second button means No. The generated scenario checks the full message
-and both labels. The test sets noon and clear weather in the temporary world.
-Run the script using the normal Autotest API and Launch Queue.
-
-Run python report.py RUN_DIRECTORY after restoration. Compare clean passes
-only within the same runtime, mod order, graphics settings and camera FOV.
-SE uses the probe clock. VR uses the monotonic timestamp at the first input
-dispatch for each distinct BSGraphics frame. Both exclude the clamped endpoint.
-Present covers a slightly larger window between the two draws calls. If any
-hook was replaced, the report omits Present. Reject interrupted passes even
-when the scenario itself passed. Fixed waits do not guarantee a stable
-world on every system. Close the game between passes.
 
 ## Development checks, 2026-12-31
 
@@ -99,7 +77,7 @@ Rebuilt DLL SHA-256
 
 | VR run | Frame range | Samples | Native gaps | Probe gaps within route | Median ms | p95 ms | p99 ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 20261231-015535-13eca3 | 2022–3043 | 1022 | 0 | 173 | 29.408 | 30.365 | 30.949 |
-| 20261231-020231-44fba1 | 2062–3083 | 1022 | 0 | 126 | 29.407 | 30.479 | 32.264 |
+| 20261231-015535-13eca3 | 2022â€“3043 | 1022 | 0 | 173 | 29.408 | 30.365 | 30.949 |
+| 20261231-020231-44fba1 | 2062â€“3083 | 1022 | 0 | 126 | 29.407 | 30.479 | 32.264 |
 
 Both 27-step VR runs exited normally through Launch Queue 0.6.0. Original saves were unchanged. Root Builder returned the original OpenComposite deployment.
