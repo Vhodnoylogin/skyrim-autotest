@@ -393,7 +393,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "2027-01-02",
-    "progress": "20270102-153958-4cd769 with Autotest 2365215, Bridge 7d09da5 and Queue 29227a0. 2 RootDNA links, 7 VFS checks, both loads and agent checks passed, two verified Watchdog sorts and exits 0. Settings and Queue 0.6.0 restored. See development/docs/native-live-acceptance.md.",
+    "progress": "Requalified 30efcc5 with 7d09da5 and c999995 in 20270102-162409-b74c24. Two SKSE64 hard links, 7 VFS checks and 6 protected files. Two Watchdog files sorted after each of two clean exits. Both saves and both modes verified. Original profiles, settings, root files and Overwrite returned.",
     "archivesSha256": {
       "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
       "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"
@@ -848,7 +848,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "2027-01-02",
-    "progress": "Run 20270102-160609-d01d90 with Autotest 6251193, Queue c999995 and Bridge 7d09da5 verified the two preinstalled SKSE files, 7 VFS checks, two save pairs and loads, both action modes and exits 0. Reconciled three discarded responses by GET. Restarting the idle test manager forced recovery. Restored the entire station and closed the ticket."
+    "progress": "Final 30efcc5 run 20270102-162123-832d43 with Queue c999995 and Bridge 7d09da5. Verified two preinstalled SKSE64 files, 7 VFS checks, two save pairs, both loads, both modes, exits 0 and complete return. GET reconciled three discarded replies. Manager replacement required recovery. The previous 6251193 test preceded an installation guide correction."
   },
   {
     "id": "plain-root-vr",

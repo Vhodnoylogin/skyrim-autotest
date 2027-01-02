@@ -1,5 +1,8 @@
 # Skyrim Launch Queue 0.6.0 (Dashboard)
 
+> Use this guide only with the 0.6.0 scheduler. For the native 0.7.0
+> broker, CLI, Dashboard and rollback procedure see [Queue](../queue/README.md).
+
 Dashboard coordinates access to Skyrim, SteamVR and MO2 when multiple agents share one Windows account. It owns the launch queue, including reservations, recovery and the optional viewer. Install it once for the whole machine's test account. Run as the MO2 user, with access to the host process list. A grant coordinates access only. It does not authorize a test.
 
 ## 1. Discover or install once
