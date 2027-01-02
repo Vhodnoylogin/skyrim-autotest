@@ -1,5 +1,18 @@
 [
   {
+    "id": "product-layout",
+    "product": "Repository",
+    "goal": "Separate product code and tests from tools and documentation. Remove retired launchers, packagers, patch scripts and Polygon while preserving native modules, driver checks and historical evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "progress": "The development tree now contains docs, tools and products. Native SE, VR, Queue and virtual driver builds and independent extraction passed on the 0.10.0 baseline. Driver and VR ZIP matched the previous bytes. The fresh SE and Queue builds have distinct hashes and are not replacements for the tested archives.",
+    "completedOn": "2027-01-02"
+  },
+  {
     "id": "cbpc",
     "goal": "Prevent busy message queues from starving physics samples",
     "requestedOn": "2026-12-30",

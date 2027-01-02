@@ -5,7 +5,7 @@ from pathlib import Path
 import urllib.request
 
 TOOLS = Path(__file__).resolve().parents[1]
-LOCK = TOOLS / 'build/dependencies.json' if (TOOLS / 'build').is_dir() else TOOLS.parent / 'dependencies.json'
+LOCK = TOOLS / 'build/dependencies.json'
 FILES = ('DevBenchAPI.h', 'DevBenchAPI.cpp', 'COPYING', 'COPYING.LESSER')
 LIMIT = 1024 * 1024
 

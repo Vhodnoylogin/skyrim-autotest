@@ -2,7 +2,7 @@
 
 The installed 0.7.0 broker uses the original global process gate and observer
 API. The independent 0.8.0 candidate works with administrative reservations.
-See the [CLI and operator guide](../queue/README.md).
+See the [CLI and operator guide](../products/queue/README.md).
 
 ## Division of responsibility
 

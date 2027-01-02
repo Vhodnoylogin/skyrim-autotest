@@ -1,6 +1,6 @@
 # Launch Queue setup
 
-Use the [0.8.0 operator guide](../queue/README.md) for the development
+Use the [0.8.0 operator guide](../products/queue/README.md) for the development
 candidate. The [admission contract](queue-target.md) defines the roles of
 Bridge, clients and the broker. Keep a shared pool on one matching version.
 

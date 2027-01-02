@@ -33,7 +33,7 @@ until a coordinated, quiescent cutover. Vortex is independent.
    recovery and post-exit verification. Queue coordinates access only.
    The first [native API](native-actions.md) now covers scene, reference pose,
    node transforms, menu state and player inventory. It calls game APIs via
-   [Game](../core/README.md) on the game thread. Compare observations with
+   [Game](../products/autotest/core/README.md) on the game thread. Compare observations with
    the previous implementation during live qualification. Preserve permission
    checks and deny unknown actions.
 4. Extend the native path through session ownership, typed action registry,

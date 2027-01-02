@@ -1,17 +1,16 @@
 # Ownership, upstream scope and credits
 
-Our code: standalone executor, independent guardian, scenario/order handling,
-physical file-frame client/protocol and driver transformation/build recipe.
-World-state observation is maintained in this repository under
-`development/plugins/world-observer`, including its MIT license, build recipes
-and original history. MO2 API Bridge is a separate project by this owner.
+This project maintains the native action library, game and transport adapters,
+the launch scheduler and its local channel, plus the virtual driver protocol
+and transformation recipe. The [Skyrim adapter](../products/autotest/adapters/skyrim)
+retains the world observer's MIT license and original history. Its build recipes
+are under [tools/skyrim](../tools/skyrim). MO2 API Bridge is a separate project by this owner.
 MO2, Root Builder, Skyrim VR, SKSEVR, SteamVR/OpenVR, DevBench, VRIK and HIGGS
 are independently maintained third-party dependencies/test subjects.
 
 The automation backend is derived at build time from DubiousDuo's Devkit driver
-fork of ar-zadeh's original VR Emulator Driver. It is one emulator implementation,
-not a second driver called after the original. The Devkit AHK frontend is an
-optional external control interface; this executor does not require it.
+fork of ar-zadeh's original VR Emulator Driver. The adapted driver runs by itself.
+The upstream AHK frontend is an optional external interface.
 
 On 2026-10-04, the Devkit author (DubiousDodo on Nexus; DubiousDuo on GitHub)
 explained that a full automation API is outside the project's scope and allowed
