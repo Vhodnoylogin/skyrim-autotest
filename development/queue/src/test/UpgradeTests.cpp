@@ -18,6 +18,53 @@ template<class Fun> void refused(Fun f,const char* code) {
     throw Refusal("unexpectedAcceptance");
 }
 
+void snapshot(const Path& sample,const Path& output) {
+    sql::Connection source(sample,SQLITE_OPEN_READONLY);
+    require(!std::filesystem::exists(output),"sampleExists");
+    sql::Connection target(output);
+    auto backup=sqlite3_backup_init(target.db,"main",source.db,"main");
+    require(backup!=nullptr,"sampleUnavailable");
+    const int done=sqlite3_backup_step(backup,-1);
+    const int rc=sqlite3_backup_finish(backup);
+    require(done==SQLITE_DONE && rc==SQLITE_OK,"sampleCopy");
+}
+
+void nativeCopy(const Layout& input) {
+    namespace fs=std::filesystem;
+    const Path root=fs::current_path()/("transition-"+launch::randomId());
+    require(fs::create_directory(root),"testRoot");
+    const Layout paths{root/"legacy.sqlite3",root};
+    try {
+        snapshot(input.legacy,paths.legacy);
+        snapshot(input.db(),paths.db());
+        snapshot(input.backup(),paths.backup());
+        Empty host;
+        host.active=true;
+        refused([&]{changeNative(paths,host,false);},"hostNotQuiescent");
+        host.active=false;
+        require(changeNative(paths,host,false).at("active")=="0.8.0","upgrade");
+        {
+            Scheduler scheduler(paths.db(),host);
+            Json list{{"protocol",launch::protocol},{"version",launch::version},{"op","list"}};
+            require(scheduler.call(launch::self(),list).at("tickets").empty(),"notDrained");
+        }
+        require(changeNative(paths,host,true).at("active")=="0.7.0","downgrade");
+        requirePrepared(paths,1);
+        sql::Connection db(paths.db(),SQLITE_OPEN_READONLY);
+        sql::Statement counts(db,"SELECT (SELECT COUNT(*) FROM tickets),(SELECT COUNT(*) FROM events),"
+                                 "(SELECT COUNT(*) FROM permits),(SELECT COUNT(*) FROM legacy)");
+        require(counts.next(),"noHistory");
+        std::cout<<counts.text(0)<<" tickets, "<<counts.text(1)<<" events, "
+                 <<counts.text(2)<<" permits, "<<counts.text(3)<<" legacy entries\n";
+    } catch (...) {
+        require(root.parent_path()==fs::current_path() && root.filename().native().starts_with(L"transition-"),"cleanupRoot");
+        fs::remove_all(root);
+        throw;
+    }
+    require(root.parent_path()==fs::current_path() && root.filename().native().starts_with(L"transition-"),"cleanupRoot");
+    fs::remove_all(root);
+}
+
 void verify(const Path& sample) {
     namespace fs=std::filesystem;
     const Path root=fs::current_path()/("transition-"+launch::randomId());
@@ -26,15 +73,7 @@ void verify(const Path& sample) {
     Empty host;
     if(!sample.empty()) {
         // Only the copy under this newly created directory can be migrated.
-        sql::Connection source(sample,SQLITE_OPEN_READONLY);
-        {
-            sql::Connection target(paths.legacy);
-            auto backup=sqlite3_backup_init(target.db,"main",source.db,"main");
-            require(backup!=nullptr,"sampleUnavailable");
-            int done=sqlite3_backup_step(backup,-1);
-            int rc=sqlite3_backup_finish(backup);
-            require(done==SQLITE_DONE && rc==SQLITE_OK,"sampleCopy");
-        }
+        snapshot(sample,paths.legacy);
         auto report=transition(paths,host,false);
         const auto back=transition(paths,host,true);
         require(report.at("imported")==back.at("imported"),"changedHistory");
@@ -122,6 +161,14 @@ void verify(const Path& sample) {
 }
 }
 int wmain(int argc,wchar_t** argv) {
-    try {verify(argc==2?Path(argv[1]):Path{}); std::cout<<"Migration, exclusive ownership and rollback passed\n";}
+    try {
+        if (argc==4 && std::wstring_view(argv[1])==L"--native-snapshot")
+            nativeCopy({argv[2],argv[3]});
+        else {
+            require(argc==1 || argc==2,"arguments");
+            verify(argc==2?Path(argv[1]):Path{});
+        }
+        std::cout<<"Migration, exclusive ownership and rollback passed\n";
+    }
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -71,3 +71,17 @@ The portable and Windows fixtures exercise nested stores, transfers, loss of
 responses, simultaneous grants, history, download activity and recovery. The
 Bridge model uses stand-in game processes and synthetic SteamVR rows. It
 cannot establish the behavior of a real headset or prove absence of stutter.
+
+## Offline acceptance
+
+Run CTest in a private build directory. The optional test
+`upgrade_tests.exe --native-snapshot <legacy-board> <native-data-directory>`
+opens three existing sources read-only and runs the upgrade, scheduler check
+and downgrade only on SQLite copies in its current scratch directory. Run it
+on a drained board. Never post a journal or ticket credentials in a report.
+
+For a Queue-only test artifact, build with `development/queue/tools/build.py`,
+then use `development/tools/build/package_native.py --queue-only` with
+`--queue-source`, `--queue-build` and a fresh `--output`. Verify with
+`verify_native.ps1 -QueueOnly -Packages <output> -QueueBuild <build> -Scratch <private-dir>`.
+The standalone archive contains no game client or game qualification.
