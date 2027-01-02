@@ -1,0 +1,32 @@
+{
+  "schema": "launch-targets/1",
+  "targets": [
+    {
+      "provider": "mo2",
+      "edition": "se",
+      "id": "se-test",
+      "manager": "D:/Example/MO2 SE Test/ModOrganizer.exe",
+      "game": "D:/Example/Skyrim Special Edition/SkyrimSE.exe",
+      "port": 8938,
+      "wanted": 8938,
+      "steamVR": null
+    },
+    {
+      "provider": "mo2",
+      "edition": "vr",
+      "id": "vr-test",
+      "manager": "D:/Example/MO2 VR Test/ModOrganizer.exe",
+      "game": "D:/Example/SkyrimVR/SkyrimVR.exe",
+      "port": 8937,
+      "wanted": 8937,
+      "steamVR": "D:/Example/SteamVR"
+    },
+    {
+      "provider": "vortex",
+      "edition": "se",
+      "id": "vortex-se",
+      "manager": "D:/Example/Vortex/Vortex.exe",
+      "game": "D:/Example/Skyrim Special Edition/SkyrimSE.exe"
+    }
+  ]
+}
