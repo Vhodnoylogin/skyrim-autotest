@@ -1,6 +1,9 @@
 #include "WorldRuntime.h"
 #include "SkyrimGame.h"
 #include "MainMenuAdapter.h"
+#include "SaveMenuAdapter.h"
+#include "CharacterAdapter.h"
+#include "FrameworkAdapter.h"
 #include <future>
 #include <memory>
 
@@ -111,7 +114,13 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
     if (Clock::now()>=end) return Sample::failed("deadline");
     const auto ui=RE::UI::GetSingleton();
     if (!ui) return Sample::failed("uiUnavailable");
-    if (action==Action::mainMenu || action==Action::selectNew || action==Action::confirmNew)
+    if (action==Action::framework || action==Action::frameworkToggle) return framework::execute(action,args,expected,end);
+    if (action==Action::dialog || action==Action::answer) return dialog::execute(ui,action,args,expected,end);
+    if (action==Action::surface) return ui_support::inspect(ui,args,end);
+    if (action==Action::intro) return intro::inspect(ui);
+    if (action==Action::resetIntro) return intro::restore();
+    if (action==Action::mainMenu || action==Action::selectNew || action==Action::confirmNew ||
+        action==Action::selectQuit || action==Action::confirmQuit || action==Action::skipIntro)
         return main_menu::execute(ui,action,expected,end);
     if (action==Action::snapshot) {
         json names=json::array();
@@ -135,6 +144,10 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
         return {json{{"name",name},{"open",ui->IsMenuOpen(name)},{"paused",ui->GameIsPaused()}},nullptr};
     }
     const auto player=RE::PlayerCharacter::GetSingleton();
+    if (action==Action::character || action==Action::finishEditor || action==Action::showName ||
+        action==Action::nameEditor) return character::execute(ui,player,action,args,expected,end);
+    if (action==Action::listSaves || action==Action::loadSave || action==Action::resumeLatest || action==Action::toMenu)
+        return save_menu::execute(action,args,ui,expected,end,ready(player,ui));
     if (action==Action::scene) {
         // Alternative starts can omit NewGame. Establish the initial generation
         // exactly once, invalidate the stale request, then require a fresh read.
@@ -167,11 +180,14 @@ Json SkyrimGame::identity() const {
             {"itemSyntax","nonzero 0x runtime FormID of an inventory item"},
             {"frameAvailable",Target==Edition::vr},{"menuNames","exact names registered with the game's UI"}};
 }
-std::string SkyrimGame::unavailable(Action) const {
+std::string SkyrimGame::unavailable(Action action) const {
+    if ((action==Action::dialog || action==Action::answer) && !dialog::supported()) return "messageBoxApiUnavailable";
     if (!SKSE::GetTaskInterface()) return "gameTaskQueueUnavailable";
+    if (action==Action::framework || action==Action::frameworkToggle) return framework::Api{}.missing();
     return {};
 }
 void SkyrimGame::check(Action, const Json& args) const {
+    if (args.contains("path") && !ui_support::validPath(args.at("path").get<std::string>())) throw std::invalid_argument("invalidUiPath");
     if (args.contains("ref")) (void)reference(args.at("ref"));
     if (args.contains("item")) (void)Form(args.at("item"));
 }
@@ -183,8 +199,9 @@ Sample SkyrimGame::perform(Action action,Json args,Epoch expected,Deadline end) 
     auto job=std::make_shared<Task>();
     if (waiting.fetch_add(1)>=4) return Sample::failed("taskCapacity");
     auto future=job->result.get_future();
-    if (action==Action::add || action==Action::selectNew || action==Action::confirmNew) end=std::min(end,Clock::now()+500ms);
-    tasks->AddTask([job,action,args=std::move(args),expected=std::move(expected),end] {
+    const bool modifies=describe(action).modifies;
+    if (modifies) end=std::min(end,Clock::now()+500ms);
+    tasks->AddTask([job,action,modifies,args=std::move(args),expected=std::move(expected),end] {
         if (job->claimed.exchange(true)) return;
         try {
             auto sample=onMain(action,args,expected,end);
@@ -194,11 +211,11 @@ Sample SkyrimGame::perform(Action action,Json args,Epoch expected,Deadline end) 
             }
             job->result.set_value(std::move(sample));
         } catch (...) {
-            job->result.set_value(Sample::failed("gameTaskFailed",(action==Action::add || action==Action::selectNew || action==Action::confirmNew)));
+            job->result.set_value(Sample::failed("gameTaskFailed",modifies));
         }
     });
     if (future.wait_until(end)==std::future_status::ready) return future.get();
     const bool started=job->claimed.exchange(true);
-    return Sample::failed(started?"taskResultUnknown":"expiredBeforeStart",started && (action==Action::add || action==Action::selectNew || action==Action::confirmNew));
+    return Sample::failed(started?"taskResultUnknown":"expiredBeforeStart",started && modifies);
 }
 }  // namespace observer::world

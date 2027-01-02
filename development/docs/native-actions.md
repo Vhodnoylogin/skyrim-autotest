@@ -1,7 +1,7 @@
-# Skyrim Autotest 0.10.0 for Windows x64
+# Skyrim Autotest 0.11.0 for Windows x64
 
 Run a sequence of in-game checks or let your model choose the next action
-from live observations. Both modes use the same six actions. The plugin is
+from live observations. Both modes share one catalogue of actions. The plugin is
 a DevBench extension, so there is no standalone Autotest launcher.
 
 ## Install or upgrade
@@ -104,9 +104,8 @@ benchmarks, physics control and speech are outside these packages.
    in recovery and preserve all originals. Do not bypass Bridge by editing
    the profile or deployment files.
 
-Menu navigation, new game, save and load are not among the six native
-actions below. Use DevBench's `menu` and `game` tools
-for those steps and verify actual game state. A successful save request
+Use the menu actions below to start and load. To create a save use the
+DevBench `game` tool. A successful save request
 requires both a newly listed save in game and a complete pair at Bridge.
 After loading, verify an independent marker such as an inventory count. Bridge handles the process and
 environment, not the act of saving inside the game.
@@ -155,6 +154,40 @@ belong to the Skyrim adapter.
 | `ui.menu` | `name` | Exact menu name, open and paused flags |
 | `inventory.count` | `item` | Player item count |
 | `inventory.add` | `item`, `quantity` | Measured before, added and final counts for 1–100 items |
+| `ui.snapshot` | `{}` | Menu stack, pause and modal state |
+| `ui.inspect` | `name`, optional `path` | One Scaleform node, members and truncation flag, starting at `_root` |
+| `ui.dialog` | `{}` | Active message, ordered buttons and a short-lived observation ID |
+| `ui.answer` | `observation`, `index` | Dispatch of one zero-based choice on that exact message |
+| `ui.framework` | `{}` | Optional SKSE Menu Framework main window and input state |
+| `ui.frameworkOpen` | `expected`, `open` | Set its main window from the observed Boolean to the desired Boolean |
+| `menu.inspect` | `{}` | State, entries, selected row and New Game or Quit selection |
+| `menu.selectNew`, `menu.confirmNew` | `{}` each | Select New Game then separately confirm the selected action |
+| `menu.saves` | `{}` | Up to 256 visible ESS files, newest first, with byte sizes and native file timestamps as decimal strings |
+| `menu.load`, `menu.continue` | `name` | Load an exact stem. Continue also requires a unique newest match |
+| `menu.return` | `{}` | Request return from a playable world |
+| `menu.selectQuit`, `menu.confirmQuit` | `{}` each | Select and confirm desktop exit |
+| `intro.inspect` | `{}` | Detected startup provider, MQ101 stage, selector and player controls |
+| `intro.skip`, `intro.restore` | `{}` each | Select the stock quick start on New Game confirmation, then restore the owned selector |
+| `character.inspect` | `{}` | Player race, sex, name, weight, face data, editor and naming state |
+| `character.finish`, `character.showName` | `{}` each | Request completion, then expose a missing name field after confirmation |
+| `character.name` | `name` | Submit a verified name through the editor |
+
+Each change requires an explicit permit. A dispatched request can complete
+later. Re-read the catalogue after a load, check the new generation and
+verify scene, inventory marker, quest and controls as appropriate. Wait for
+`MainConfirm` with the correct selection before confirming. For a vanilla
+skip use `intro.skip` in place of `menu.confirmNew`. Never apply that
+selector to an alternate start. A quick start changes the initial quest
+state. Use a disposable test character.
+
+Use `ui.dialog` again if the box, generation or buttons change. Only the
+latest observation can authorize a choice for up to 30 seconds. Check the
+full text and labels. An exact record match identifies a candidate. The
+initiator can remain unknown even when the callback module or winning
+plugin is known. For character creation require `finishPrompt`, answer the
+identified confirmation, check `nameReady`, submit the name and compare
+the actual player data after the editor closes. Re-observe after changing
+the framework window. Its public interface exposes no general widget tree.
 
 Use `player` or a nonzero runtime reference such as `0x00000014` for
 `ref`. For `item` use a nonzero runtime inventory base FormID. Confirm the
@@ -214,6 +247,6 @@ catalogue and check the new scene before deciding on another command.
 
 The input schema ships as `actions.schema.json`. Limits apply to UTF-8
 bytes as well as argument shapes. Up to 64 steps share one 10–30000 ms
-deadline, default 5000 ms. Inventory mutation dispatch is limited to 500 ms.
+deadline, default 5000 ms. Mutation dispatch is limited to 500 ms.
 IDs use 1–128 ASCII letters, digits, dots, underscores or hyphens. The
 process accepts up to 16384 distinct admitted command IDs.

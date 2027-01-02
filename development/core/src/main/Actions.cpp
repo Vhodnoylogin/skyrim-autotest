@@ -11,6 +11,11 @@ constexpr Argument node[]{{"ref",Type::text},{"name",Type::text},{"firstPerson",
 constexpr Argument menu[]{{"name",Type::text}};
 constexpr Argument item[]{{"item",Type::text}};
 constexpr Argument add[]{{"item",Type::text},{"quantity",Type::quantity}};
+constexpr Argument load[]{{"name",Type::stem}};
+constexpr Argument nameField[]{{"name",Type::text}};
+constexpr Argument answer[]{{"observation",Type::text},{"index",Type::index}};
+constexpr Argument surface[]{{"name",Type::text},{"path",Type::path,false}};
+constexpr Argument toggle[]{{"open",Type::flag},{"expected",Type::flag}};
 constexpr Description entries[] {
     {Action::scene,"inspect.scene","Current player, world, readiness and cell",{}},
     {Action::pose,"object.pose","Reference position, orientation in radians, scale, cell and world",pose},
@@ -21,6 +26,24 @@ constexpr Description entries[] {
     {Action::mainMenu,"menu.inspect","Read the current main-menu state and available entries",{}},
     {Action::selectNew,"menu.selectNew","Select the enabled New Game entry and request confirmation",{},true},
     {Action::confirmNew,"menu.confirmNew","Accept only an observed New Game confirmation",{},true},
+    {Action::selectQuit,"menu.selectQuit","Select the enabled desktop quit entry",{},true},
+    {Action::confirmQuit,"menu.confirmQuit","Accept only a desktop quit confirmation",{},true},
+    {Action::listSaves,"menu.saves","List visible saves newest first with size and modification time",{}},
+    {Action::loadSave,"menu.load","Request a named save visible in the active game",load,true},
+    {Action::resumeLatest,"menu.continue","Load the newest save only if its observed name still matches",load,true},
+    {Action::toMenu,"menu.return","Ask the current playable world to return to the main menu",{},true},
+    {Action::intro,"intro.inspect","Start provider, quest state, editor and gameplay controls",{}},
+    {Action::skipIntro,"intro.skip","Confirm New Game using the built-in vanilla quick start",{},true},
+    {Action::resetIntro,"intro.restore","Restore the test quick-start selector after reaching the editor",{},true},
+    {Action::character,"character.inspect","Read player identity, appearance and editor state",{}},
+    {Action::finishEditor,"character.finish","Open the current editor's finish confirmation",{},true},
+    {Action::showName,"character.showName","Open the naming field after the editor confirmation",{},true},
+    {Action::nameEditor,"character.name","Set and submit the name at the verified naming step",nameField,true},
+    {Action::dialog,"ui.dialog","Read the current message box with observed origin evidence",{}},
+    {Action::answer,"ui.answer","Choose a button on the same observed message box",answer,true},
+    {Action::surface,"ui.inspect","Read a bounded UI node in an open menu",surface},
+    {Action::framework,"ui.framework","Inspect the optional native menu framework",{}},
+    {Action::frameworkToggle,"ui.frameworkOpen","Set the framework window if its observed state matches",toggle,true},
     {Action::snapshot,"ui.snapshot","Open menu names in stack order, pause and modal state",{}},
 };
 
@@ -30,6 +53,9 @@ Json fields(const Description& action) {
         if (p.required) required.push_back(p.name);
         switch (p.type) {
         case Type::text: props[p.name] = {{"type","string"},{"minLength",1},{"maxLength",128},{"maxBytes",128}}; break;
+        case Type::index: props[p.name] = {{"type","integer"},{"minimum",0},{"maximum",255},{"unit","zero-based"}}; break;
+        case Type::stem: props[p.name] = {{"type","string"},{"minLength",1},{"maxLength",255},{"maxBytes",255},{"pattern",R"(^[^\\/:*?"<>|\x00-\x1f\x7f]+$)"}}; break;
+        case Type::path: props[p.name] = {{"type","string"},{"minLength",1},{"maxLength",512},{"maxBytes",512}}; break;
         case Type::flag: props[p.name] = {{"type","boolean"}}; break;
         case Type::quantity: props[p.name] = {{"type","integer"},{"minimum",1},{"maximum",100},{"unit","items"}}; break;
         }
@@ -45,6 +71,11 @@ const Description& describe(std::string_view name) {
     throw std::invalid_argument("unknownAction");
 }
 
+const Description& describe(Action id) {
+    for (const auto& d : entries) if (id==d.id) return d;
+    throw std::invalid_argument("unknownAction");
+}
+
 void validate(const Description& d, const Json& args) {
     if (!args.is_object()) throw std::invalid_argument("invalidArguments");
     std::size_t seen = 0;
@@ -57,11 +88,16 @@ void validate(const Description& d, const Json& args) {
         const auto& value = args.at(p.name);
         bool good = false;
         switch (p.type) {
+        case Type::index: good = value.is_number_integer() && value>=0 && value<=255; break;
+        case Type::stem:
+        case Type::path:
         case Type::text:
             if (value.is_string()) {
                 const auto& s = value.get_ref<const std::string&>();
-                good = !s.empty() && s.size() <= 128 &&
+                good = !s.empty() && s.size() <= (p.type==Type::stem?255u:p.type==Type::path?512u:128u) &&
                     std::none_of(s.begin(),s.end(),[](unsigned char c){ return c < 32 || c == 127; });
+                if (good && p.type==Type::stem)
+                    good=s.find_first_of("\\/:*?\"<>|")==s.npos && s.back()!='.' && s.back()!=' ';
             }
             break;
         case Type::flag: good = value.is_boolean(); break;
@@ -83,7 +119,53 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
         return Json{{"type","object"},{"properties",std::move(fields)},{"required",std::move(required)}};
     };
     const Json count{{"type","integer"},{"minimum",0},{"maximum",INT32_MAX},{"unit","items"}};
+    const Json flag{{"type","boolean"}};
+    const Json word{{"type","string"},{"minLength",1},{"maxLength",512}};
     switch(action) {
+    case Action::listSaves:
+        props["saves"]={{"type","array"},{"minItems",0},{"maxItems",256},
+            {"items",shape({{"name",word},{"bytes",word},{"modified",word}})}};
+        props["truncated"]=flag;
+        break;
+    case Action::intro:
+        props["provider"]=word;
+        props["stage"]=count;
+        props["movement"]=props["looking"]=props["creator"]=props["completed"]=flag;
+        break;
+    case Action::character:
+        props["race"]=word;
+        props["editor"]=word;
+        props["sex"]={{"type","integer"},{"minimum",0},{"maximum",1}};
+        props["weight"]={{"type","number"},{"unit","percent"}};
+        props["open"]=flag;
+        break;
+    case Action::dialog:
+        props["open"]=flag;
+        break;
+    case Action::surface:
+        props["name"]=props["path"]=props["kind"]=word;
+        props["truncated"]=flag;
+        break;
+    case Action::framework:
+    case Action::frameworkToggle:
+        props["open"]=flag;
+        props["apiVersion"]=count;
+        break;
+    case Action::resetIntro:
+        props["restored"]=flag;
+        break;
+    case Action::skipIntro:
+    case Action::selectQuit:
+    case Action::confirmQuit:
+    case Action::toMenu:
+    case Action::loadSave:
+    case Action::resumeLatest:
+    case Action::finishEditor:
+    case Action::showName:
+    case Action::nameEditor:
+    case Action::answer:
+        props["dispatched"]=flag;
+        break;
     case Action::scene: props["ready"]={{"type","boolean"}};break;
     case Action::mainMenu: {
         Json text{{"type","string"},{"minLength",1},{"maxLength",256}};
@@ -152,7 +234,16 @@ bool conforms(const Json& j,const Json& definition) {
 
 bool resultMatches(Action action,const Json& args,const Json& value) {
     if(!conforms(value,resultSchema(action,""))) return false;
-    if(action==Action::selectNew || action==Action::confirmNew) return value.at("dispatched").get<bool>();
+    if (action==Action::dialog && value.at("open")==true) {
+        if (!value.contains("body") || !value.at("body").is_string() || !value.contains("buttons") ||
+            !value.at("buttons").is_array() || value.at("buttons").empty() || value.at("buttons").size()>256 ||
+            !value.contains("observation") || !value.at("observation").is_string() || value.at("observation").empty()) return false;
+        for (const auto& label:value.at("buttons")) if (!label.is_string()) return false;
+    }
+    if (action==Action::resetIntro) return value.at("restored")==true;
+    if (action==Action::frameworkToggle) return value.at("open")==args.at("open");
+    if (action==Action::character) return value.at("weight")>=0 && value.at("weight")<=100;
+    if (value.contains("dispatched") && describe(action).modifies) return value.at("dispatched")==true;
     if(action!=Action::add) return true;
     return value.at("added")==args.at("quantity") &&
            value.at("count").get<std::int64_t>()-value.at("before").get<std::int64_t>()==

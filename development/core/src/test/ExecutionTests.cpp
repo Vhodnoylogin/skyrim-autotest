@@ -1,4 +1,5 @@
 #include <autotest/Execution.h>
+#include <autotest/Observation.h>
 #include <atomic>
 #include <iostream>
 #include <future>
@@ -62,6 +63,42 @@ Json command(std::string id,std::initializer_list<Json> steps,std::string op="sc
             {"generation",42},{"run","test"},{"steps",std::vector<Json>(steps)}};
 }
 void run() {
+    Observation observation;
+    auto t=Clock::now();
+    const Epoch expected{"test",2};
+    const auto id=observation.record("dialog",expected,{{"button","yes"}},t);
+    CHECK(!observation.consume(id,expected,{{"button","no"}},t));
+    CHECK(!observation.consume(id,expected,{{"button","yes"}},t));
+    auto stamp=observation.record("dialog",expected,7,t);
+    CHECK(!observation.consume(stamp,{"test",3},7,t));
+    stamp=observation.record("dialog",expected,7,t);
+    CHECK(!observation.consume(stamp,expected,7,t+std::chrono::seconds(30)));
+    auto replacement=observation.record("dialog",expected,7,t);
+    CHECK(!observation.consume(stamp,expected,7,t));
+    CHECK(observation.consume(replacement,expected,7,t));
+    CHECK(!observation.consume(replacement,expected,7,t));
+    CHECK(resultMatches(Action::dialog,{},{{"open",false}}));
+    CHECK(!resultMatches(Action::dialog,{},{{"open",true}}));
+    CHECK(!resultMatches(Action::dialog,{},{{"open",true},{"observation","a"},{"body","?"},{"buttons",{1}}}));
+    CHECK(resultMatches(Action::dialog,{},{{"open",true},{"observation","a"},{"body","?"},{"buttons",{"Yes","No"}}}));
+    CHECK(!resultMatches(Action::frameworkToggle,{{"open",true}},{{"open",false},{"apiVersion",1}}));
+    CHECK(!resultMatches(Action::resetIntro,{},{{"restored",false}}));
+    CHECK(resultMatches(Action::listSaves,{},{{"truncated",false},{"saves",Json::array()}}));
+    auto valid=[](std::string_view name,const Json& args) {
+        try { validate(describe(name),args); return true; } catch(const std::invalid_argument&) { return false; }
+    };
+    CHECK(valid("menu.load",{{"name","Test_01"}}));
+    for(auto bad:{"../load","path\\foo","C:bar","test. ","save*","a.","","a\nb"})
+        CHECK(!valid("menu.continue",{{"name",bad}}));
+    CHECK(valid("ui.answer",{{"observation","same"},{"index",0}}));
+    for (auto i:Json::array({-1,0.1,true,256,"2"})) CHECK(!valid("ui.answer",{{"observation","same"},{"index",i}}));
+    CHECK(!valid("ui.frameworkOpen",{{"open",true}}));
+    CHECK(valid("ui.frameworkOpen",{{"open",true},{"expected",false}}));
+    for(const auto& description:actions()) {
+        CHECK(&describe(description.name)==&description);
+        CHECK(&describe(description.id)==&description);
+        CHECK(!resultSchema(description.id,"test").at("required").empty());
+    }
     Sandbox game;
     Permission owner;
     Execution host(game,owner);

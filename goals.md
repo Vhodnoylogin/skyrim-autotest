@@ -426,7 +426,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-174313-107b33 observed Main Menu twice, verified two named DevBench loads across restart and inventory markers 1 and 2. Entry via coc QASmoke does not qualify New Game or Continue. VR 20270102-175423-4f7891 with Bridge 3.0.1 and Queue 0.7.0 verified menu.inspect, menu.selectNew, menu.confirmNew and entry into RealmLorkhan. A later inventory read was refused with waitForLoaderExit. VR restart not verified on this build.",
+    "progress": "SE 20270102-174313-107b33 verified main menu visibility, DevBench loads and inventory markers. VR 20270102-175423-4f7891 verified native selection and confirmation of New Game into RealmLorkhan. Built native enumeration, load by name, latest-save validation, menu return and quit in both editions. In-game verification of the new actions pending.",
     "completedOn": ""
   },
   {
@@ -439,6 +439,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "Both game masters contain the MQ101 stage 0 quick-start condition. Implemented a guarded in-memory MQQuickstart selector, provider detection, explicit restore and quest/control observations. Live testing pending. A matching record alone does not qualify the transition.",
     "completedOn": ""
   },
   {
@@ -451,6 +452,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "C++ adapter reads player race, sex, weight, name, head parts and face data. Added separate completion, confirmation and naming operations for stock and RaceMenu layouts. Selection and live comparison still open.",
     "completedOn": ""
   },
   {
@@ -463,7 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "First C++ ui.snapshot implementation. Live SE 1.7.104.0 run 20270102-174313-107b33 observed the menu stack in script and agent mode. Verified the VR stack too. VR Main Menu can be modal itself. Only an overlay above it should block menu activation. This is visibility only. Control discovery, interaction and provenance remain open.",
+    "progress": "Live SE 20270102-174313-107b33 and VR 20270102-175423-4f7891 observed menu stacks. Both builds now support bounded Scaleform inspection, message buttons with fresh observations and optional SKSE Menu Framework main-window discovery and toggle. Portable observation tests passed. Live verification, HUD and dialogue work pending.",
     "completedOn": ""
   },
   {
@@ -476,6 +478,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "C++ implementation separates exact MESG candidates, record owner and winning override, callback module and unknown initiator or movie provider. Ambiguous origin never grants permission to answer. Live provenance cases pending.",
     "completedOn": ""
   },
   {
