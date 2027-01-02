@@ -465,7 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Live SE 20270102-174313-107b33 and VR 20270102-175423-4f7891 observed menu stacks. Both builds now support bounded Scaleform inspection, message buttons with fresh observations and optional SKSE Menu Framework main-window discovery and toggle. Portable observation tests passed. Live verification, HUD and dialogue work pending.",
+    "progress": "Live SE 20270102-174313-107b33 and VR 20270102-175423-4f7891 observed menu stacks. Both builds now support bounded Scaleform inspection, message buttons with fresh observations and optional SKSE Menu Framework main-window discovery and toggle. Added observed list selection for conversations and SkyUI, journal and MCM controls, sampled HUD history and unresolved layer reporting. Portable tests cover observation expiry, replacements, HUD repeats and world changes. Live interaction checks pending.",
     "completedOn": ""
   },
   {

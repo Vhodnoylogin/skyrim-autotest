@@ -154,7 +154,12 @@ belong to the Skyrim adapter.
 | `ui.menu` | `name` | Exact menu name, open and paused flags |
 | `inventory.count` | `item` | Player item count |
 | `inventory.add` | `item`, `quantity` | Measured before, added and final counts for 1–100 items |
-| `ui.snapshot` | `{}` | Menu stack, pause and modal state |
+| `ui.snapshot` | `{}` | Registered names, all layers, pause, modal state and completeness |
+| `ui.list` | `name`, optional `path` | Observed rows, selection, context and permitted interactions |
+| `ui.choose` | Same target, `observation`, `index`, optional `activate` | Select a verified row and optionally request activation |
+| `dialogue.leave` | `name` set to `dialogue`, `observation` | Ask to exit the same NPC conversation |
+| `ui.journal`, `ui.mcm` | `expected`, `open` | Request the journal or its SkyUI configuration panel to open or close |
+| `ui.notifications` | `{}` | Visible HUD messages, queued count and sampled history |
 | `ui.inspect` | `name`, optional `path` | One Scaleform node, members and truncation flag, starting at `_root` |
 | `ui.dialog` | `{}` | Active message, ordered buttons and a short-lived observation ID |
 | `ui.answer` | `observation`, `index` | Dispatch of one zero-based choice on that exact message |
@@ -174,6 +179,31 @@ belong to the Skyrim adapter.
 | `character.slider` | `observation`, `index`, `value` | Set a supported slider within its measured range and step |
 | `character.finish`, `character.showName` | `{}` each | Request completion, then expose a missing name field after confirmation |
 | `character.name` | `name` | Submit a verified name through the editor |
+
+Check `ui.snapshot.layers` even if a menu has no unique registered name.
+Such layers have a null name, an explanation and their stack index. When
+`complete` is false, avoid decisions based on the absence of a named menu.
+`ui.inspect` reads only paths under `_root`. No script or callback is
+accepted as an argument.
+
+Read `ui.list` with `name` set to `dialogue`, `inventory`, `mcm.mods`,
+`mcm.pages` or `mcm.options`. For a different list use the exact menu name
+and its Scaleform `path`. A fresh observation is valid for at most 30 seconds
+and one selection. Check the speaker, requested row and available actions
+before passing the same target, observation and zero-based index to
+`ui.choose`. Selection alone is the default. Activation requires a supported
+dialogue or MCM target. Read the new topics, page or option state afterwards.
+`dialogue.leave` likewise needs a fresh list. Check that the conversation
+closed. No choice may be inferred from a translated label alone.
+
+For MCM, open the journal first and then the configuration panel. Verify
+each transition separately. Close the panel before closing the journal.
+Unsupported movies and disabled controls can refuse interaction.
+
+Poll `ui.notifications` while the HUD is visible. The latest 64 observed
+occurrences are kept per world generation. An unchanged visible message is
+counted once. Short messages between polls can be missed. `evicted` signals
+that earlier records have left the history.
 
 Read `character.controls` again after every choice. A change can rebuild
 the entire list. Use the zero-based index in that response. A preset is

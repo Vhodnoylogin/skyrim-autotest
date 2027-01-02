@@ -18,6 +18,9 @@ constexpr Argument answer[]{{"observation",Type::text},{"index",Type::index}};
 constexpr Argument pick[]{{"observation",Type::text},{"index",Type::row}};
 constexpr Argument slider[]{{"observation",Type::text},{"index",Type::row},{"value",Type::numeric}};
 constexpr Argument surface[]{{"name",Type::text},{"path",Type::path,false}};
+constexpr Argument choose[]{{"name",Type::text},{"path",Type::path,false},{"observation",Type::text},
+                            {"index",Type::row},{"activate",Type::flag,false}};
+constexpr Argument leave[]{{"name",Type::text},{"observation",Type::text}};
 constexpr Argument toggle[]{{"open",Type::flag},{"expected",Type::flag}};
 constexpr Description entries[] {
     {Action::scene,"inspect.scene","Current player, world, readiness and cell",{}},
@@ -48,6 +51,12 @@ constexpr Description entries[] {
     {Action::dialog,"ui.dialog","Read the current message box with observed origin evidence",{}},
     {Action::answer,"ui.answer","Choose a button on the same observed message box",answer,true},
     {Action::surface,"ui.inspect","Read a bounded UI node in an open menu",surface},
+    {Action::list,"ui.list","Inspect dialogue, inventory, mcm.mods, mcm.pages, mcm.options or a named movie list",surface},
+    {Action::choose,"ui.choose","Select an observed list entry and optionally activate a supported choice",choose,true},
+    {Action::leaveDialogue,"dialogue.leave","Request exit from the same observed conversation",leave,true},
+    {Action::journal,"ui.journal","Open or close the journal from its observed state",toggle,true},
+    {Action::mcm,"ui.mcm","Open or close the SkyUI configuration panel inside the journal",toggle,true},
+    {Action::notifications,"ui.notifications","Sample HUD messages and the history of observed occurrences in this world",{}},
     {Action::framework,"ui.framework","Inspect the optional native menu framework",{}},
     {Action::frameworkToggle,"ui.frameworkOpen","Set the framework window if its observed state matches",toggle,true},
     {Action::snapshot,"ui.snapshot","Open menu names in stack order, pause and modal state",{}},
@@ -159,6 +168,21 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
     case Action::dialog:
         props["open"]=flag;
         break;
+    case Action::list:
+        props["name"]=props["menu"]=props["path"]=props["observation"]=word;
+        props["canActivate"]=props["canSelect"]=flag;
+        props["entries"]={{"type","array"},{"minItems",0},{"maxItems",1024},
+            {"items",shape({{"index",count},{"enabled",flag}})}};
+        break;
+    case Action::notifications: {
+        const Json message{{"type","string"},{"minLength",1},{"maxLength",4096}};
+        props["shown"]={{"type","array"},{"minItems",0},{"maxItems",64},{"items",message}};
+        props["history"]={{"type","array"},{"minItems",0},{"maxItems",64},
+            {"items",shape({{"id",word},{"text",message},{"observedNs",{{"type","integer"},{"minimum",0},{"maximum",INT64_MAX}}}})}};
+        props["sampled"]=props["evicted"]=flag;
+        props["queued"]=count;
+        break;
+    }
     case Action::surface:
         props["name"]=props["path"]=props["kind"]=word;
         props["truncated"]=flag;
@@ -177,6 +201,12 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
     case Action::toMenu:
     case Action::loadSave:
     case Action::resumeLatest:
+    case Action::choose:
+        props["selectionVerified"]=props["activationRequested"]=props["dispatched"]=flag;
+        break;
+    case Action::leaveDialogue:
+    case Action::journal:
+    case Action::mcm:
     case Action::race:
     case Action::slider:
     case Action::finishEditor:
@@ -259,6 +289,8 @@ bool resultMatches(Action action,const Json& args,const Json& value) {
             !value.contains("observation") || !value.at("observation").is_string() || value.at("observation").empty()) return false;
         for (const auto& label:value.at("buttons")) if (!label.is_string()) return false;
     }
+    if (action==Action::choose) return value.at("dispatched")==true && value.at("selectionVerified")==true &&
+        value.at("activationRequested")==args.value("activate",false);
     if (action==Action::resetIntro) return value.at("restored")==true;
     if (action==Action::frameworkToggle) return value.at("open")==args.at("open");
     if (action==Action::character) return value.at("weight")>=0 && value.at("weight")<=100;

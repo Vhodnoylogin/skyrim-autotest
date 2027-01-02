@@ -1,6 +1,7 @@
 #include <autotest/Execution.h>
 #include <autotest/Observation.h>
 #include <autotest/Range.h>
+#include <autotest/NotificationHistory.h>
 #include <atomic>
 #include <iostream>
 #include <future>
@@ -73,6 +74,17 @@ void run() {
     Observation observation;
     auto t=Clock::now();
     const Epoch expected{"test",2};
+    NotificationHistory messages;
+    auto sample=messages.observe(expected,{"First","First"},1);
+    CHECK(sample["history"].size()==2 && sample["history"][0]["id"]!=sample["history"][1]["id"]);
+    CHECK(messages.observe(expected,{"First"},2)["history"].size()==2);
+    CHECK(messages.observe(expected,{},3)["history"].size()==2);
+    CHECK(messages.observe(expected,{"First"},4)["history"].size()==3);
+    for(int n=0;n<70;++n) sample=messages.observe(expected,{std::to_string(n)},5+n);
+    CHECK(sample["evicted"]==true && sample["history"].size()==64 && sample["history"][0]["text"]=="6");
+    sample["queued"]=0;
+    CHECK(resultMatches(Action::notifications,{},sample));
+    CHECK(messages.observe({"test",3},{"New"},99)["history"].size()==1);
     const auto id=observation.record("dialog",expected,{{"button","yes"}},t);
     CHECK(!observation.consume(id,expected,{{"button","no"}},t));
     CHECK(!observation.consume(id,expected,{{"button","yes"}},t));

@@ -4,6 +4,8 @@
 #include "SaveMenuAdapter.h"
 #include "CharacterAdapter.h"
 #include "FrameworkAdapter.h"
+#include "ListAdapter.h"
+#include "NotificationAdapter.h"
 #include <future>
 #include <memory>
 
@@ -123,27 +125,41 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
         action==Action::selectQuit || action==Action::confirmQuit || action==Action::skipIntro)
         return main_menu::execute(ui,action,expected,end);
     if (action==Action::snapshot) {
-        json names=json::array();
+        json names=json::array(),layers=json::array();
         if (ui->menuStack.size()>128) return Sample::failed("menuStackLimit");
+        bool complete=true;
         for (const auto& window:ui->menuStack) {
             if (!window) return Sample::failed("menuStackChanged");
             const char* name=nullptr;
+            bool ambiguous=false;
             for (const auto& entry:ui->menuMap) {
                 if (entry.second.menu.get()!=window.get()) continue;
-                if (name) return Sample::failed("ambiguousMenuName");
+                if (name) { ambiguous=true; break; }
                 name=entry.first.c_str();
             }
-            if (!name || !*name) return Sample::failed("unregisteredMenu");
-            names.push_back(name);
+            json layer={{"index",layers.size()},{"name",nullptr},{"modal",window->Modal()},
+                        {"movie",static_cast<bool>(window->uiMovie)}};
+            if (!ambiguous && name && *name && ui_support::utf8(name)) {
+                names.push_back(name);
+                layer["name"]=name;
+            } else {
+                complete=false;
+                layer["reason"]=ambiguous?"ambiguousMenuName":"unresolvedMenuName";
+            }
+            layers.push_back(std::move(layer));
         }
-        return {json{{"menus",std::move(names)},{"paused",ui->GameIsPaused()},
-                     {"modal",ui->IsModalMenuOpen()}},nullptr};
+        return {json{{"menus",std::move(names)},{"layers",std::move(layers)},{"complete",complete},
+                     {"paused",ui->GameIsPaused()},{"modal",ui->IsModalMenuOpen()}},nullptr};
     }
     if (action==Action::menu) {
         const auto name=args.at("name").get<std::string>();
         return {json{{"name",name},{"open",ui->IsMenuOpen(name)},{"paused",ui->GameIsPaused()}},nullptr};
     }
     const auto player=RE::PlayerCharacter::GetSingleton();
+    if (action==Action::notifications) return notifications::observe(ui,expected,end);
+    if (action==Action::list || action==Action::choose || action==Action::leaveDialogue)
+        return lists::execute(ui,action,args,expected,end);
+    if (action==Action::journal || action==Action::mcm) return lists::toggle(ui,action,args,expected,end,ready(player,ui));
     if (action==Action::editorControls || action==Action::race || action==Action::slider ||
         action==Action::character || action==Action::finishEditor || action==Action::showName ||
         action==Action::nameEditor) return character::execute(ui,player,action,args,expected,end);
@@ -187,7 +203,10 @@ std::string SkyrimGame::unavailable(Action action) const {
     if (action==Action::framework || action==Action::frameworkToggle) return framework::Api{}.missing();
     return {};
 }
-void SkyrimGame::check(Action, const Json& args) const {
+void SkyrimGame::check(Action action, const Json& args) const {
+    if ((action==Action::list || action==Action::choose) &&
+        !lists::pathMatches(args.at("name"),args.value("path",std::string{}))) throw std::invalid_argument("invalidListPath");
+    if (action==Action::leaveDialogue && args.at("name")!="dialogue") throw std::invalid_argument("notDialogue");
     if (args.contains("path") && !ui_support::validPath(args.at("path").get<std::string>())) throw std::invalid_argument("invalidUiPath");
     if (args.contains("ref")) (void)reference(args.at("ref"));
     if (args.contains("item")) (void)Form(args.at("item"));

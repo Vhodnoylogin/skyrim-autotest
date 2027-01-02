@@ -15,7 +15,8 @@ enum class Action {
     scene, pose, node, menu, count, add, snapshot, mainMenu, selectNew, confirmNew,
     selectQuit, confirmQuit, listSaves, loadSave, resumeLatest, toMenu,
     intro, skipIntro, resetIntro, character, editorControls, race, slider, finishEditor, showName, nameEditor,
-    dialog, answer, surface, framework, frameworkToggle
+    dialog, answer, surface, framework, frameworkToggle,
+    list, choose, leaveDialogue, journal, mcm, notifications
 };
 enum class ArgumentType { text, flag, quantity, index, row, numeric, stem, path };
 
