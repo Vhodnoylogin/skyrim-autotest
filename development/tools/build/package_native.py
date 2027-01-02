@@ -14,11 +14,11 @@ import pefile
 
 DEV = Path(__file__).resolve().parents[2]
 ROOT = DEV.parent
-PLUGIN = DEV / 'plugins/world-observer'
-CHANNEL = Path('common/src/main/native/launch')
+PLUGIN = DEV / 'products/autotest/adapters/skyrim'
+CHANNEL = Path('products/shared/launch')
 sys.path.insert(0, str(DEV))
 from tools.native import devbench_api
-from tools.build.build_nexus import _vr_driver_files
+from tools.vr import vr_driver
 
 AUTOTEST = '0.10.0'
 QUEUE = '0.7.0'
@@ -28,6 +28,28 @@ META = 'SKSE/SkyrimAutotest/'
 JSON_LICENSE = '86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14'
 COMMON = {'COPYING.txt': '72d2f09334f8b87dded94a833ba7da05e5280e77a037ca23b251f96eae4cf719',
           'EXCEPTIONS.md': 'd3a3ec90e21ae118d3653d0834a2f6d1e6d32b773cc185023824992ad4bdcfce'}
+
+
+def _vr_driver_files(runtime_dir):
+    """Package only the approved x64 adapter and its two exact configuration files."""
+    if runtime_dir is None:
+        raise ValueError('Use --vr-runtime with the approved external native build')
+    try:
+        manifest, dll = vr_driver.external_payload(runtime_dir)
+    except vr_driver.Blocked as exc:
+        raise ValueError('Unexpected VR adapter build or source catalogue') from exc
+    if manifest['dllSha256'] != vr_driver.BUILD['dllSha256']:
+        raise ValueError('Unexpected VR adapter digest')
+    with ZipFile(io.BytesIO(vr_driver.stock_archive(runtime_dir))) as archive:
+        files = {vr_driver.DLL: dll, **vr_driver.settings(archive)}
+        license_text = archive.read('null/VALVE-OPENVR-LICENSE.txt')
+    prefix = 'skyrim_autotest/' + vr_driver.DIRECTORY + '/'
+    output = {prefix + name: data for name, data in files.items()}
+    output['licenses/virtual-vr/Valve-OpenVR.txt'] = license_text
+    output['licenses/virtual-vr/Devkit-BSD-3-Clause.txt'] = vr_driver.read_pinned(
+        Path(runtime_dir) / 'dependencies/driver-source-files', 'LICENSE.txt',
+        manifest['sourceFileHashes']['LICENSE.txt'])
+    return output
 
 
 def require(ok, why):
@@ -88,10 +110,10 @@ def game_payload(args, edition, schema, license_text):
     record = manifest(directory)
     require(record['edition'] == edition and record['schemaVersion'] == 1, 'Wrong build folder')
     check_tree(record['devbenchApi'], [])
-    shared = under(DEV / 'core/src/main', DEV / 'adapters/launch', DEV / CHANNEL) + [DEV / 'core/CMakeLists.txt']
-    shared.append(DEV / 'adapters/devbench/DevBenchEndpoint.h')
+    shared = under(DEV / 'products/autotest/core/src/main', DEV / 'products/autotest/adapters/launch', DEV / CHANNEL) + [DEV / 'products/autotest/core/CMakeLists.txt']
+    shared.append(DEV / 'products/autotest/adapters/devbench/DevBenchEndpoint.h')
     native = under(PLUGIN / 'src')
-    host = DEV / 'common/src/main/native/observation/DevBenchHost.h'
+    host = DEV / 'products/autotest/adapters/devbench/DevBenchHost.h'
     licenses = {'licenses/world/LICENSE': (PLUGIN / 'LICENSE').read_bytes(),
                 'licenses/world/common.txt': (PLUGIN / 'notices/common.txt').read_bytes(),
                 f'licenses/world/{edition}.txt': (PLUGIN / f'notices/{edition}.txt').read_bytes(),
@@ -119,7 +141,7 @@ def game_payload(args, edition, schema, license_text):
         extra.update(_vr_driver_files(args.vr_runtime))
         extra['driver-protocol.md'] = (DEV / 'docs/driver-protocol.md').read_bytes()
         for name in ('autotest_protocol.h', 'driver_protocol_v2.h', 'driver_sources.json'):
-            extra['skyrim_autotest/' + name] = (DEV / 'common/src/main/skyrim_autotest' / name).read_bytes()
+            extra['skyrim_autotest/' + name] = (vr_driver.PACKAGE / name).read_bytes()
     data = pinned(directory / 'Release' / DLL, digest)
     files = {'START-HERE.md': (DEV / 'docs/native-actions.md').read_bytes(),
              'actions.schema.json': schema, 'LICENSE': (ROOT / 'LICENSE').read_bytes(),
@@ -130,7 +152,7 @@ def game_payload(args, edition, schema, license_text):
 def broker_payload(args, license_text):
     stage = args.queue_build
     source = args.queue_source / 'development'
-    folder = source / 'queue'
+    folder = source / 'products/queue'
     record = manifest(stage)
     require(record['schema'] == 'native-queue-build/1' and record['product']['version'] == QUEUE, 'Queue build')
     check_tree(record['sourceFiles'], under(folder / 'src', source / CHANNEL) +
