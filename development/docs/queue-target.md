@@ -97,7 +97,8 @@ ticket. An explicit `recovery` outcome blocks further use.
 The private Windows broker and Bridge 3.1.0 test host `02cf2a2e` exercised SE,
 VR hardware mode and virtual VR mode with stand-in processes. Each mode ran
 two process bindings, scripted and agent commands, two checkpoints, client
-save collection, restoration and transfer. The controller recovered 18 lost
+save collection, restoration and release. A subsequent ticket acquired only
+after release. A live manager transfer was outside this test. The controller recovered 18 lost
 HTTP responses through GET without repeating a POST. These checks do not
 establish behavior with real games, Vortex or physical VR. The live pool
 remains on 0.7.0.

@@ -693,7 +693,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "Implemented local bridge-admission/1. Queue schedules declared conflicts, checks exact peers and records verified returns. Native Queue with isolated Bridge 02cf2a2e passed six game-probe launches and checkpoints across SE and both VR modes, 18 lost POST responses recovered via GET, three restores and handoffs. Live qualification pending. The shared pool remains on 0.7.0.",
+    "progress": "Implemented local bridge-admission/1. Queue schedules declared conflicts, checks exact peers and records verified returns. Native Queue with isolated Bridge 02cf2a2e passed six game-probe launches and checkpoints across SE and both VR modes, 18 lost POST responses recovered via GET, three verified save-pair transfers to the client and three closed tickets. Rebuilt in the new source layout and repeated with private broker c743d528. Live qualification pending. The shared pool remains on 0.7.0.",
     "completedOn": ""
   },
   {
