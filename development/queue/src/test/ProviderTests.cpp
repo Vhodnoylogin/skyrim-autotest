@@ -19,6 +19,32 @@ template<typename F> void denied(F f) {
 }
 
 void run() {
+    const Json flat{{"provider","mo2"},{"edition","se"},{"id","se-test"},
+        {"manager","D:/Private/ModOrganizer.exe"},{"game","D:/Private/game/SkyrimSE.exe"},
+        {"port",8970},{"wanted",8970},{"steamVR",nullptr}};
+    const Json vr{{"provider","mo2"},{"edition","vr"},{"id","vr-test"},
+        {"manager","D:/Private/VR/ModOrganizer.exe"},{"game","D:/Private/game/SkyrimVR.exe"},
+        {"port",8971},{"wanted",8970},{"steamVR","D:/Private/SteamVR"}};
+    const Json vortex{{"provider","vortex"},{"edition","vr"},{"id","vortex-test"},
+        {"manager","D:/Private/Vortex.exe"},{"game","D:/Private/game/SkyrimVR.exe"}};
+    const Json config{{"schema","launch-targets/1"},{"targets",Json::array({flat,vr,vortex})}};
+    auto parsed=targets(config);
+    CHECK(parsed.size()==3 && parsed[0].manager.native()==L"D:\\Private\\ModOrganizer.exe");
+    CHECK(parsed[1].port==8971 && parsed[1].wanted==8970 && parsed[2].provider=="vortex");
+    for(auto path:{"test/ModOrganizer.exe","D:ModOrganizer.exe","D:/a/../ModOrganizer.exe",
+                   "D:/a/./ModOrganizer.exe","C:/bad:alias/ModOrganizer.exe","D:/a/skyrim.exe",
+                   "//local/share/ModOrganizer.exe","d:/private/vr/modorganizer.exe"}) {
+        auto altered=config;
+        altered["targets"][0]["manager"]=path;
+        denied([&]{targets(altered);});
+    }
+    for(auto change: {Json{{"steamVR","D:/Private/SteamVR"}}, Json{{"id","vr-test"}},
+                Json{{"port",0}},Json{{"wanted",65536}},Json{{"provider","unverified"}},
+                Json{{"unexpected",true}},Json{{"game","D:/Private/game/SkyrimVR.exe"}}}) {
+        auto altered=config;
+        altered["targets"][0].update(change);
+        denied([&]{targets(altered);});
+    }
     Target t{"Test","se","mo2",L"D:\\Private\\ModOrganizer.exe",L"D:\\Private\\game\\SkyrimSE.exe",{},8970,8970};
     const launch::Peer manager{1200,"134001234567891231",t.manager}, game{200,"134001234567891239",t.game};
     Json download{{"schema","mo2-download-state/1"},{"instanceId","i"},{"serverBootId","b"},

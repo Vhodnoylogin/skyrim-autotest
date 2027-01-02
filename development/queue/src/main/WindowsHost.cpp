@@ -67,7 +67,10 @@ std::set<std::string> drivers(DWORD pid) {
 
 fs::path absolute(const Json& j,std::string_view name) {
     fs::path p=launch::wide(field(j,name,2048));
-    require(p.is_absolute() && p.root_name().native().size()==2 && p.lexically_normal().make_preferred()==p.make_preferred(),
+    p.make_preferred();
+    const auto& nameText=p.native();
+    require(p.is_absolute() && p.root_name().native().size()==2 && p.lexically_normal().native()==nameText &&
+            nameText.find(L':',2)==std::wstring::npos,
             "absoluteLocalPathRequired");
     return p;
 }
@@ -145,7 +148,10 @@ std::vector<Target> targets(const Json& config) {
             require(lower(t.manager.filename().native())==L"modorganizer.exe","wrongManager");
             t.port=number(row,"port");t.wanted=number(row,"wanted");
             require(t.port<=65535 && t.wanted<=65535,"invalidPort");
-            if(!row.at("steamVR").is_null()) t.steamVr=absolute(row,"steamVR");
+            if(!row.at("steamVR").is_null()) {
+                require(t.edition=="vr","wrongEdition");
+                t.steamVr=absolute(row,"steamVR");
+            }
         } else {
             fields(row,{"id","edition","provider","manager","game"});
             require(t.provider=="vortex" && lower(t.manager.filename().native())==L"vortex.exe","unknownProvider");
