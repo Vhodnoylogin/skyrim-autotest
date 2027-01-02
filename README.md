@@ -1,8 +1,15 @@
 # Skyrim Autotest
 
+## Autotest 0.11.0 in development
+
+The [action guide](development/docs/native-actions.md) covers the main menu,
+the character editor, dialogs, notifications and SkyUI in this branch.
+See the [test procedure and limits](development/docs/interaction-tests.md)
+before using a development build. The test controller still uses Queue 0.7.0.
+
 ## Autotest 0.10.0 and Launch Queue 0.7.0
 
-[Install and run actions](development/docs/native-actions.md) |
+[Install and run actions at 0.10.0](https://github.com/Vhodnoylogin/Skyrim-Autotest/blob/947010578cdd527e57bc255ee949c67b12e5ebd9/development/docs/native-actions.md) |
 [Migration and release notes](development/docs/release-0.10.0.md) |
 [Game adapters](development/core/README.md) | [Concepts](concepts.md) | [Goals](goals.md)
 
