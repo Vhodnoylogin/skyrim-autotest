@@ -4,16 +4,17 @@
 Versions are targets. Ship SE/AE and VR together with the same number. Publication,
 main and develop require explicit release approval. Requalify changed archives.
 
-## First delivery: 0.10.0 with Queue 0.7.0 and MO2 API Bridge + Research 3.0.0
+## Released baseline for 0.10.0 with Queue 0.7.0 and MO2 API Bridge + Research 3.0.0
 
-The [integrated candidate](native-rc-acceptance.md) uses Autotest `30efcc5`,
-Queue `c999995` and Bridge `7d09da5`. The previous shared installation was
-restored after testing. Publication and permanent cutover are pending.
+The [integrated tests](native-rc-acceptance.md) used Autotest `30efcc5`,
+Queue `c999995` and Bridge `7d09da5`. The released Autotest tag is
+`v0.10.0` at `9470105`. The shared queue runs 0.7.0. Keep the 0.8.0
+resource and Vortex observation work isolated until its own cutover.
 
 Initial reference commits were Autotest 8a3b60d and Bridge e48c353.
 [Previous acceptance](native-bridge-acceptance.md) covers the old client and DevBench
-1.44.0. Develop Queue 0.7.0 in parallel. Keep the live 0.6.0 installation
-until a coordinated, quiescent cutover. Vortex is independent.
+1.44.0. The original development and release checklist follows. Vortex
+requires its own live Bridge contract.
 
 1. Freeze a baseline. DevBench 1.46.0 from Nexus 181326 is installed separately on
    SE Test and VR Test in Skyrim Autotest SE/VR and their Observers variants.
