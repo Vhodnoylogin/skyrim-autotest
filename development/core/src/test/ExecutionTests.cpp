@@ -49,7 +49,9 @@ public:
 class Permission final : public Authority {
 public:
     bool allow=true;
-    std::string deny(const Epoch&,const Json& command,std::size_t index,bool,Deadline) override {
+    bool delay=false;
+    std::string deny(const Epoch&,const Json& command,std::size_t index,bool,Deadline end) override {
+        if(delay) std::this_thread::sleep_until(end+std::chrono::milliseconds(1));
         return allow && command.at("run")=="test" && index<command.at("steps").size() ? "" : "noOwner";
     }
 };
@@ -67,6 +69,12 @@ void run() {
     auto invalid=[&](std::string text){return Json::parse(host.exchange(text)).at("ok")==false;};
     Json cat=send({{"protocol",protocol},{"operation","catalog"}});
     CHECK(cat["ok"]==true && cat["actions"].size()==actions().size());
+    const auto input=schema();
+    CHECK(input.at("maxBytes")==cat["limits"]["inputBytes"]);
+    CHECK(input.at("oneOf").size()==4 && input["oneOf"][0]["maxProperties"]==2);
+    CHECK(input["oneOf"][1]["properties"]["generation"]==false);
+    CHECK(input["oneOf"][3]["properties"]["steps"]["maxItems"]==1);
+    CHECK(input["properties"]["steps"]["items"]["oneOf"].size()==actions().size());
     CHECK(cat["game"]["distanceUnit"]=="tile" && cat["actions"][2]["reason"]=="missingSkeleton");
     CHECK(cat["actions"][5]["args"]["properties"]["quantity"]["maximum"]==100);
     CHECK(cat["actions"][1]["result"]["properties"]["position"]["unit"]=="tile");
@@ -143,12 +151,35 @@ void run() {
     game.resume=true;
     CHECK(busy.get()["ok"]==true);
     game.hang=false;
+    // A slow authorizer must never turn a deadline into a delayed write.
+    owner.delay=true;
+    const auto priorCalls=game.calls;
+    auto late=command("late",{write});
+    late["timeoutMs"]=20;
+    auto denied=send(late);
+    CHECK(denied.at("error")=="deadline" && game.calls==priorCalls && game.items==4);
+    owner.delay=false;
+    CHECK(send(late)==denied && game.calls==priorCalls && game.items==4);
+    // Simulate the other side of the boundary, when a game accepted a
+    // task before its deadline but confirmation arrived after it.
+    game.hang=true;
+    game.resume=false;
+    late["id"]="lateResult";
+    auto expired=send(late);
+    CHECK(expired.at("error")=="deadline" && expired["results"][0]["uncertain"]==true);
+    CHECK(send(late)==expired && game.items==6);
+    game.hang=false;
     for (int i=0;i<20;++i) CHECK(send(command("d"+std::to_string(i),{read}))["ok"]==true);
-    CHECK(send(script)["error"]=="receiptExpired" && game.items==4);
+    CHECK(send(script)["error"]=="receiptExpired" && game.items==6);
 }
 }
 
-int main() {
+int main(int argc,char** argv) {
+    if (argc==2 && std::string_view(argv[1])=="--schema") {
+        std::cout<<schema().dump()<<'\n';
+        return 0;
+    }
+    if (argc!=1) return 2;
     try { run(); std::cout << tests << " portable assertions passed\n"; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

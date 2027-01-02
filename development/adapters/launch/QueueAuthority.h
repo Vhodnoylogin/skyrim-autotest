@@ -1,8 +1,9 @@
 #pragma once
-#include <autotest/Game.h>
+#include <autotest/Execution.h>
 #include <LocalChannel.h>
 
 namespace autotest::adapters {
+static_assert(maxInput + 1024 <= launch::requestLimit, "Allow for the Queue permit envelope");
 // The game has no manager token, owner key, database or configuration paths.
 class QueueAuthority final : public Authority {
 public:

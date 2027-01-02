@@ -101,7 +101,8 @@ Json Execution::catalogue() const {
     }
     return {{"protocol",protocol},{"version",version},{"ok",true},{"session",epoch.session},
             {"generation",epoch.generation},{"game",adapter},{"actions",std::move(list)},
-            {"limits",{{"steps",64},{"history",retained},{"commands",maxCommands},{"timeoutMs",30000}}}};
+            {"limits",{{"steps",64},{"history",retained},{"commands",maxCommands},{"timeoutMs",30000},
+                       {"inputBytes",maxInput},{"outputBytes",maxOutput}}}};
 }
 
 Json Execution::execute(const Json& input, Deadline start) {

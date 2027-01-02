@@ -7,7 +7,8 @@
 namespace autotest {
 inline constexpr char protocol[] = "autotest-actions/1";
 inline constexpr char version[] = "0.10.0";
-inline constexpr std::size_t maxInput = 64 * 1024;
+// Reserve space for the caller's envelope when a transport countersigns a command.
+inline constexpr std::size_t maxInput = 60 * 1024;
 inline constexpr std::size_t maxOutput = 1024 * 1024;
 
 Json parse(std::string_view input);

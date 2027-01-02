@@ -144,12 +144,28 @@ Json schema() {
                 {"args",fields(d)}, {"expect",{{"type","object"},{"minProperties",1}}}
             }}});
     }
+    const Json identifier{{"type","string"},{"minLength",1},{"maxLength",128},{"pattern","^[a-zA-Z0-9_.-]+$"}};
+    Json cases=Json::array();
+    for (std::string_view op:{"catalog","receipt","script","agent"}) {
+        Json mode{{"properties",{{"operation",{{"const",op}}}}}};
+        if (op=="catalog") {
+            mode["maxProperties"]=2;
+        } else if (op=="receipt") {
+            mode["required"]={"session","run","id"};
+            for (auto name:{"steps","generation","timeoutMs"}) mode["properties"][name]=false;
+        } else {
+            mode["required"]={"session","generation","run","id","steps"};
+            if (op=="agent") mode["properties"]["steps"]={{"maxItems",1}};
+        }
+        cases.push_back(std::move(mode));
+    }
     return {{"type","object"},{"required",{"protocol","operation"}},{"additionalProperties",false},
+        {"oneOf",std::move(cases)},{"maxBytes",maxInput},
         {"properties",{
             {"protocol",{{"type","string"},{"const",protocol}}},
             {"operation",{{"type","string"},{"enum",{"catalog","script","agent","receipt"}}}},
-            {"session",{{"type","string"}}},{"generation",{{"type","integer"},{"minimum",0}}},
-            {"run",{{"type","string"}}},{"id",{{"type","string"}}},
+            {"session",identifier},{"generation",{{"type","integer"},{"minimum",0},{"maximum",UINT64_MAX}}},
+            {"run",identifier},{"id",identifier},
             {"timeoutMs",{{"type","integer"},{"minimum",10},{"maximum",30000}}},
             {"detail",{{"type","string"},{"enum",{"compact","raw"}}}},
             {"steps",{{"type","array"},{"minItems",1},{"maxItems",64},{"items",{{"oneOf",alternatives}}}}}
