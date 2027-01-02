@@ -5,6 +5,9 @@
 Requested 2027-01-02. Track under [queue-resources](../../goals.md).
 Queue 0.7.0 requires an empty process list at acquisition and return.
 An unrelated VR session currently blocks even a background SE test.
+The separate [0.8.0 branch](https://github.com/Vhodnoylogin/Skyrim-Autotest/blob/bde7e786bf891e9bc90326a5420b1b1204f4199e/development/docs/queue-target.md)
+schedules requests against declared resources. Bridge owns the technical
+checks in the following end-to-end requirements.
 
 - Derive requirements from the target and actual operations. A background
   SE/AE run with no shared input, focus, deployment or performance claims
@@ -19,6 +22,7 @@ An unrelated VR session currently blocks even a background SE test.
   proceeds. Test a VR session starting and ending during an SE run.
 
 See [Queue design](queue-target.md) for fairness and recovery.
+
 ## Offline SKSE co-save inventory
 
 Implemented as [Save Inspector](../products/plugins/save-inspector/START-HERE.md) and the [C++ SDK](../products/plugins/save-inspector/SDK.md) for the 0.11.0 cycle. Read a verified copy of a .skse file
@@ -75,20 +79,15 @@ checks actor uniqueness, persistence and the state limit, and defines the
 route, logging thresholds, negative controls and expected appearances.
 Autotest supplies reusable evidence. No diagnostic changes the input files.
 
-## Remove the legacy `assist` mode in the first version after 0.7.0
+## Retired control modes
 
-Keep `assist` available throughout 0.7.0. In the next version, remove it from
-the CLI, API, configuration, examples and guides. Give callers using the old
-mode a clear migration message. Document when to choose `script` for prepared
-steps or `agent` for an interactive run. Preserve shared code those modes need.
-
-Verify that both editions reject `assist` before reserving a launch slot,
-that existing `script` and `agent` sessions still work, and that the separate
-voice control work does not reintroduce the retired mode.
+The Python runtime, Polygon and the former Dashboard are no longer built.
+The native catalogue covers scripted and agent requests. Use the same action
+schema in both modes. Future text assistance must keep the user in control.
 
 ## Run test scenarios through Vortex
 
-**Planned. No release date assigned.** [Requested on Nexus](https://www.nexusmods.com/skyrimspecialedition/mods/194830?tab=posts&comment_id=182821875).
+**Planned.** [Requested on Nexus](https://www.nexusmods.com/skyrimspecialedition/mods/194830?tab=posts&comment_id=182821875).
 
 A mod author who uses Vortex should be able to run an Autotest scenario through
 the same local API without installing MO2. Downloading the ZIP through the
@@ -112,9 +111,9 @@ and active downloads. Check the existing MO2 workflow for regressions.
 
 ## Benchmark scenarios as a separate plugin
 
-**Planned. No release date assigned.** [Requested on Nexus](https://www.nexusmods.com/skyrimspecialedition/mods/194830?tab=posts&comment_id=182822481).
+**Planned.** [Requested on Nexus](https://www.nexusmods.com/skyrimspecialedition/mods/194830?tab=posts&comment_id=182822481).
 
-Use the test plugin SDK and the existing agent API to offer repeatable
+Follow the [paired release plan](release-roadmap.md). Use native actions to offer repeatable
 measurement scenarios. Keep benchmark content and measurement overhead
 out of ordinary Autotest runs.
 

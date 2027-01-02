@@ -9,7 +9,7 @@ main and develop require explicit release approval. Requalify changed archives.
 The [integrated tests](native-rc-acceptance.md) used Autotest `30efcc5`,
 Queue `c999995` and Bridge `7d09da5`. The released Autotest tag is
 `v0.10.0` at `9470105`. The shared queue runs 0.7.0. Keep the 0.8.0
-resource and Vortex observation work isolated until its own cutover.
+administrative broker and its Bridge admission work isolated until a coordinated cutover.
 
 Initial reference commits were Autotest 8a3b60d and Bridge e48c353.
 [Previous acceptance](native-bridge-acceptance.md) covers the old client and DevBench
@@ -34,7 +34,7 @@ requires its own live Bridge contract.
    recovery and post-exit verification. Queue coordinates access only.
    The first [native API](native-actions.md) now covers scene, reference pose,
    node transforms, menu state and player inventory. It calls game APIs via
-   [Game](../core/README.md) on the game thread. Compare observations with
+   [Game](../products/autotest/core/README.md) on the game thread. Compare observations with
    the previous implementation during live qualification. Preserve permission
    checks and deny unknown actions.
 4. Extend the native path through session ownership, typed action registry,
