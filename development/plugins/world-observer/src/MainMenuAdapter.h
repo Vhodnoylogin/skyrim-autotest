@@ -41,7 +41,9 @@ inline Sample execute(RE::UI* ui,Action action,const Epoch& epoch,Deadline end) 
     const bool quit=action==Action::selectQuit || action==Action::confirmQuit;
     const json newEntry={{"text","$NEW"},{"index",1},{"disabled",false}};
     const json quitEntry={{"text","$QUIT"},{"index",Target==Edition::vr?7:9},{"disabled",false}};
-    const auto& target=quit?quitEntry:newEntry;
+    const bool resume=action==Action::selectContinue || action==Action::resumeLatest;
+    const json continueEntry={{"text","$CONTINUE"},{"index",0},{"disabled",false}};
+    const auto& target=quit?quitEntry:(resume?continueEntry:newEntry);
     int position=-1;
     const auto length=list.GetArraySize();
     for (std::uint32_t i=0;i<length;++i) {
@@ -56,7 +58,7 @@ inline Sample execute(RE::UI* ui,Action action,const Epoch& epoch,Deadline end) 
     const auto current=entry(read("MainList.selectedEntry"));
     if (state()!=before || list.GetArraySize()!=length) return Sample::failed("mainMenuChanged");
     if (action==Action::mainMenu)
-        return {json{{"state",before},{"entries",std::move(rows)},{"newSelected",current==newEntry},{"quitSelected",current==quitEntry},{"selected",current}},nullptr};
+        return {json{{"state",before},{"entries",std::move(rows)},{"newSelected",current==newEntry},{"quitSelected",current==quitEntry},{"continueSelected",current==continueEntry},{"selected",current}},nullptr};
     auto safe=[&] {
         // VR's main menu may itself be modal. Only overlays above it can intercept input.
         bool found=false;
@@ -69,15 +71,16 @@ inline Sample execute(RE::UI* ui,Action action,const Epoch& epoch,Deadline end) 
             !ui->IsMenuOpen("MessageBoxMenu") && !ui->IsMenuOpen("Loading Menu") &&
             state()==before;
     };
-    if (position<0 || !safe()) return Sample::failed(quit?"quitUnavailable":"newGameUnavailable");
+    if (position<0 || !safe()) return Sample::failed(quit?"quitUnavailable":resume?"continueUnavailable":"newGameUnavailable");
     Value result;
-    if ((action==Action::selectNew || action==Action::selectQuit) && before=="Main") {
+    if ((action==Action::selectNew || action==Action::selectQuit || action==Action::selectContinue) && before=="Main") {
         if (!movie->SetVariable(path("MainList.selectedIndex").c_str(),Value(double(position))) ||
             !selected() || !safe()) return Sample::failed("selectionNotConfirmed",true);
         Value arg(0.0);
         if (!movie->Invoke(path("MainList.onItemPress").c_str(),&result,&arg,1))
             return Sample::failed("selectionOutcomeUnknown",true);
-    } else if ((action==Action::confirmNew || action==Action::confirmQuit || action==Action::skipIntro)
+    } else if ((action==Action::confirmNew || action==Action::confirmQuit ||
+                action==Action::resumeLatest || action==Action::skipIntro)
                && before=="MainConfirm" && current==target && selected()) {
         if (action==Action::skipIntro && !intro::arm()) return Sample::failed("vanillaQuickStartUnavailable");
         if (!movie->Invoke(path("onAcceptPress").c_str(),&result,nullptr,0))

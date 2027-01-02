@@ -1,5 +1,6 @@
 #pragma once
 #include "WorldRuntime.h"
+#include "MainMenuAdapter.h"
 #include "autotest/Game.h"
 #include <filesystem>
 #include <algorithm>
@@ -99,9 +100,21 @@ inline Sample execute(Action action,const json& args,RE::UI* ui,const Epoch& epo
     const auto& name=args.at("name").get_ref<const std::string&>();
     if (std::count_if(saves.begin(),saves.end(),[&](const Save& s){return s.name==name;})!=1)
         return Sample::failed("saveNotFound");
-    if (action==Action::resumeLatest &&
+    const bool resume=action==Action::selectContinue || action==Action::resumeLatest;
+    if (resume &&
         (saves.front().name!=name || result.value.at("latestAmbiguous")==true))
         return Sample::failed("latestSaveChangedOrAmbiguous");
+    // On a cold start the VM can accept Game.LoadGame and remain in the
+    // main menu. Use the real Continue item and re-check the observed save
+    // on both sides of the game's own confirmation. Never auto-retry a load.
+    if (resume && (action==Action::selectContinue || ui->IsMenuOpen("Main Menu"))) {
+        auto reply=main_menu::execute(ui,action,epoch,end);
+        if (reply.error.empty()) {
+            reply.value["name"]=name;
+            reply.value["function"]=action==Action::selectContinue?"selectContinue":"confirmContinue";
+        }
+        return reply;
+    }
     return dispatch(&name,epoch,end);
 }
 }

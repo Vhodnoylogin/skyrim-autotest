@@ -36,7 +36,8 @@ constexpr Description entries[] {
     {Action::confirmQuit,"menu.confirmQuit","Accept only a desktop quit confirmation",{},true},
     {Action::listSaves,"menu.saves","List visible saves newest first with size and modification time",{}},
     {Action::loadSave,"menu.load","Request a named save visible in the active game",load,true},
-    {Action::resumeLatest,"menu.continue","Load the newest save only if its observed name still matches",load,true},
+    {Action::selectContinue,"menu.selectContinue","Select Continue only for the unique newest observed save",load,true},
+    {Action::resumeLatest,"menu.continue","Confirm Continue at the main menu or load the newest save in play",load,true},
     {Action::toMenu,"menu.return","Ask the current playable world to return to the main menu",{},true},
     {Action::intro,"intro.inspect","Start provider, quest state, editor and gameplay controls",{}},
     {Action::skipIntro,"intro.skip","Confirm New Game using the built-in vanilla quick start",{},true},
@@ -196,6 +197,7 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
         props["restored"]=flag;
         break;
     case Action::loadSave:
+    case Action::selectContinue:
     case Action::resumeLatest:
         props["name"]=word;
         props["dispatched"]=flag;
@@ -225,7 +227,7 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
         auto entry=shape({{"text",text},{"disabled",{{"type","boolean"}}},{"index",count}});
         props["state"]=text;
         props["entries"]={{"type","array"},{"minItems",1},{"maxItems",32},{"items",entry}};
-        props["newSelected"]={{"type","boolean"}};
+        props["newSelected"]=props["quitSelected"]=props["continueSelected"]=flag;
         break;
     }
     case Action::selectNew:
@@ -305,7 +307,7 @@ bool resultMatches(Action action,const Json& args,const Json& value) {
             !value.contains("observation") || !value.at("observation").is_string() || value.at("observation").empty()) return false;
         for (const auto& label:value.at("buttons")) if (!label.is_string()) return false;
     }
-    if (action==Action::loadSave || action==Action::resumeLatest)
+    if (action==Action::loadSave || action==Action::selectContinue || action==Action::resumeLatest)
         return value.at("dispatched")==true && value.at("name")==args.at("name");
     if (action==Action::choose) return value.at("dispatched")==true && value.at("selectionVerified")==true &&
         value.at("entry").at("enabled")==true && value.at("entry").at("index")==args.at("index") &&

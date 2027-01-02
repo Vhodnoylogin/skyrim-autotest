@@ -111,7 +111,7 @@ void run() {
         CHECK(resultMatches(a,{},{{"dispatched",true}}));
         CHECK(!resultMatches(a,{},{{"dispatched",false}}));
     }
-    for(auto a:{Action::loadSave,Action::resumeLatest}) {
+    for(auto a:{Action::loadSave,Action::selectContinue,Action::resumeLatest}) {
         const Json args{{"name","SaveA"}};
         CHECK(resultMatches(a,args,{{"name","SaveA"},{"dispatched",true}}));
         CHECK(!resultMatches(a,args,{{"name","SaveB"},{"dispatched",true}}));
@@ -131,7 +131,8 @@ void run() {
     };
     CHECK(valid("menu.load",{{"name","Test_01"}}));
     for(auto bad:{"../load","path\\foo","C:bar","test. ","save*","a.","","a\nb"})
-        CHECK(!valid("menu.continue",{{"name",bad}}));
+        for (auto command:{"menu.selectContinue","menu.continue","menu.load"})
+            CHECK(!valid(command,{{"name",bad}}));
     CHECK(valid("ui.answer",{{"observation","same"},{"index",0}}));
     for (auto i:Json::array({-1,0.1,true,256,"2"})) CHECK(!valid("ui.answer",{{"observation","same"},{"index",i}}));
     CHECK(!valid("ui.frameworkOpen",{{"open",true}}));
@@ -162,7 +163,7 @@ void run() {
     CHECK(!describe("menu.inspect").modifies);
     CHECK(!resultMatches(Action::selectNew,{},{{"dispatched",false}}));
     CHECK(resultMatches(Action::confirmNew,{},{{"dispatched",true}}));
-    Json current={{"state","Main"},{"newSelected",true},
+    Json current={{"state","Main"},{"newSelected",true},{"quitSelected",false},{"continueSelected",false},
                   {"entries",Json::array({{{"text","$NEW"},{"index",1},{"disabled",false}}})}};
     CHECK(resultMatches(Action::mainMenu,{},current));
     current["entries"][0]["disabled"]=0;
