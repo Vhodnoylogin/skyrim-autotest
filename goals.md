@@ -426,7 +426,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-185537-9b5dda passed native New, enumeration of two pairs, older save selection, refusal of stale Continue, inventory proof, return and quit (exit 0). A timing error in the external process check required reconciliation after exit. Two pairs verified and all settings restored. Repeat restart and Continue on both editions. VR 20270102-175423-4f7891 entered RealmLorkhan from New.",
+    "progress": "SE 20270102-192712-06e1bd with 3f0ae6d passed a real New, two listed save pairs, stale Continue refusal, explicit older save in the world, Main Menu return and quit. Fresh game PID 40644 after PID 48008 selected the real Continue prompt and loaded the latest save. Verified counts 1 and 2, new generations, both exits 0. Replaces the failed cold Game.LoadGame of 20270102-191900-22c61d. Named cold load and VR pending.",
     "completedOn": ""
   },
   {
@@ -452,7 +452,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE vanilla 20270102-185537-9b5dda exposed 10 races and 47 controls. Confirmed a named character and verified sex, race and weight unchanged after confirmation. Stock sex control uses sliderID -1. Explicit edits and extended editor trials pending.",
+    "progress": "Vanilla SE 20270102-192712-06e1bd exposed 10 races and 47 controls. Rejected stale input, selected Redguard, changed sex, head preset and weight (40) with the editor controls. Compared appearance after naming and confirmation, after explicit load and after cold Continue. RaceMenu and VR trials pending.",
     "completedOn": ""
   },
   {
@@ -685,6 +685,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
+    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 87 resource and 106 provider assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
     "completedOn": ""
   },
   {
