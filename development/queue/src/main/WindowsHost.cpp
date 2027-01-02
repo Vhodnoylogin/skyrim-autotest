@@ -1,4 +1,5 @@
 #include "WindowsHost.h"
+#include "Resources.h"
 #include <windows.h>
 #include <tlhelp32.h>
 #include <algorithm>
@@ -144,7 +145,13 @@ std::vector<Target> targets(const Json& config) {
         t.manager=absolute(row,"manager");
         require(lower(t.game.filename().native())==(t.edition=="se"?L"skyrimse.exe":L"skyrimvr.exe"),"wrongImage");
         if(t.provider=="mo2") {
-            fields(row,{"id","edition","provider","manager","game","port","wanted","steamVR"});
+            if (row.contains("storage")) {
+                fields(row,{"id","edition","provider","manager","game","port","wanted","steamVR","storage"});
+                const auto& storage=row.at("storage");
+                fields(storage,{"profiles","mods","overwrite","documents","saves"});
+                for (auto name:{"profiles","mods","overwrite","documents","saves"})
+                    t.storage[name]=absolute(storage,name);
+            } else fields(row,{"id","edition","provider","manager","game","port","wanted","steamVR"});
             require(lower(t.manager.filename().native())==L"modorganizer.exe","wrongManager");
             t.port=number(row,"port");t.wanted=number(row,"wanted");
             require(t.port<=65535 && t.wanted<=65535,"invalidPort");
@@ -173,7 +180,11 @@ void WindowsHost::validateTarget(const Json& spec) {
     require(fs::is_regular_file(t.manager) && fs::is_regular_file(t.game),"missingInstallation");
     require(t.provider=="mo2","vortexBridgeUnavailable");
 }
-Observation WindowsHost::scan() {
+Json WindowsHost::resources(const Json& spec) {
+    return physicalResources(select(spec));
+}
+Observation WindowsHost::scan() {return inventory(true);}
+Observation WindowsHost::inventory(bool detailed,const std::string& own) {
     Observation result{false,now()};
     try {
         const auto inventory=enumerate();
@@ -184,38 +195,90 @@ Observation WindowsHost::scan() {
                 const auto p=launch::identity(pid);
                 require(lower(p.image.filename().native())==name,"processChanged");
                 row["identity"]=identity(p);
-                if(kind=="mo2") {
-                    for(const auto& t:targets_) if(t.provider=="mo2" && samePath(t.manager,p.image)) {
-                        row=Bridge(t,p).status();
+                if (kind=="steamvr") {
+                    for (const auto& t:targets_) if (!t.steamVr.empty() && samePath(p.image,t.steamVr/steam.at(name))) {
+                        row["verifiedRuntime"]=true;
+                        row["reason"]="steamVrInUse";
                         break;
                     }
-                } else if(kind=="vortex") row["reason"]="vortexBridgeUnavailable";
-                else if(kind!="steamvr") row["reason"]="activeGameOrLoader";
+                } else if (kind=="vortex") row["reason"]="vortexBridgeUnavailable";
+                else if (kind=="mo2") {
+                    for(const auto& t:targets_) if(t.provider=="mo2" && samePath(t.manager,p.image)) {
+                        if (detailed || own!=t.id) row=Bridge(t,p).status();
+                        else row["target"]=t.id;
+                        if (!t.storage.empty()) {
+                            result.resources[t.id]=physicalResources(t);
+                            row["resourceTarget"]=t.id;
+                        }
+                        break;
+                    }
+                } else if(kind=="game" || kind=="loader") row["reason"]="activeGameOrLoader";
             } catch (const Refusal& e) {row["reason"]=e.what();}
             catch (...) {row["reason"]="unavailable";}
             result.rows.push_back(std::move(row));
         }
-        classifySteam(result.rows,targets_);
+        // Only a verified running manager can associate a second game with
+        // its storage. An arbitrary program name proves no such association.
+        for (auto& row:result.rows) {
+            if (!row.contains("identity") || (row.at("kind")!="game" && row.at("kind")!="loader")) continue;
+            const fs::path image=launch::wide(field(row.at("identity"),"path",32767));
+            for (const auto& t:targets_) if (result.resources.contains(t.id)) {
+                const auto loader=t.game.parent_path()/(t.edition=="se"?L"skse64_loader.exe":L"sksevr_loader.exe");
+                if (samePath(t.game,image) || samePath(loader,image)) {
+                    if(row.contains("resourceTarget")) {row.erase("resourceTarget");break;}
+                    row["resourceTarget"]=t.id;
+                }
+            }
+        }
+        if (detailed) classifySteam(result.rows,targets_);
         result.complete=inventory==enumerate();
     } catch (...) {result.complete=false;}
     return result;
 }
 
 Json WindowsHost::proof(const Json& spec,const Json& binding) {
+    return prove(Json{{"spec",spec},{"id","standalone"},{"resources",resources(spec)}},binding,{});
+}
+Json WindowsHost::prove(const Json& ticket,const Json& binding,const std::vector<Json>& pending) {
+    const auto& spec=ticket.at("spec");
     const auto& t=select(spec);
     require(t.provider=="mo2","unsupportedManager");
-    const auto snapshot=enumerate();
-    std::uint32_t manager=0,game=0;
-    for(const auto& [pid,name]:snapshot) {
-        if(name==L"modorganizer.exe") {require(!manager,"extraManager");manager=pid;}
-        else if (name==lower(t.game.filename().native())) {require(!game,"extraGame");game=pid;}
-        else if(name==L"skse64_loader.exe" || name==L"sksevr_loader.exe") throw Refusal("waitForLoaderExit");
-        else require(t.edition=="vr" && steam.contains(name) && name!=L"steamvr_room_setup.exe" &&
-                     name!=L"vrstartup.exe","unrelatedProcess");
-    }
-    require(manager && game,"missingProcess");
-    auto proof=Bridge(t,launch::identity(manager)).proof(binding);
-    require(proof.at("game")==identity(launch::identity(game)) && snapshot==enumerate(),"processesChanged");
+    auto capture=[&] {
+        const auto snapshot=inventory(false,t.id);
+        require(snapshot.fresh(now()),"processesChanged");
+        const auto rows=resources::relevant(ticket,snapshot,pending);
+        Json pair=Json::object();
+        for(const auto& row:rows) {
+            if (row.at("kind")=="mo2") {
+                require(!pair.contains("manager"),"extraManager");
+                require(row.value("target","")==t.id,"invalidManager");
+                pair["manager"]=row.at("identity");
+            } else if (row.at("kind")=="game") {
+                require(!pair.contains("game"),"extraGame");
+                require(samePath(launch::wide(field(row.at("identity"),"path",32767)),t.game),"gameChanged");
+                pair["game"]=row.at("identity");
+            } else if (row.at("kind")=="loader") throw Refusal("waitForLoaderExit");
+            else {
+                require(t.edition=="vr" && row.at("kind")=="steamvr" &&
+                        row.value("verifiedRuntime",false),"unrelatedProcess");
+                const auto name=lower(fs::path(launch::wide(field(row.at("identity"),"path",32767))).filename().native());
+                require(name!=L"vrstartup.exe" && name!=L"steamvr_room_setup.exe","unrelatedProcess");
+                pair["runtime"].push_back(row.at("identity"));
+            }
+        }
+        require(pair.contains("manager") && pair.contains("game"),"missingProcess");
+        if (resources::background(spec) && std::any_of(snapshot.rows.begin(),snapshot.rows.end(),
+                [](const Json& row){return row.at("kind")=="steamvr";})) {
+            DWORD foreground=0;
+            GetWindowThreadProcessId(GetForegroundWindow(),&foreground);
+            require(foreground && foreground!=number(pair.at("manager"),"pid") &&
+                    foreground!=number(pair.at("game"),"pid"),"foregroundInput");
+        }
+        return pair;
+    };
+    const auto before=capture();
+    auto proof=Bridge(t,launch::identity(number(before.at("manager"),"pid"))).proof(binding);
+    require(proof.at("game")==before.at("game") && before==capture(),"processesChanged");
     return proof;
 }
 } // namespace queue

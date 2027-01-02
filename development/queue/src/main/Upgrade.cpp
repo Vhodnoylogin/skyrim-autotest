@@ -40,13 +40,14 @@ void quiescent(Provider& source) {
     auto observed=source.scan();
     require(observed.fresh(now()) && observed.rows.empty(),"hostNotQuiescent");
 }
-void nativeDrained(Connection& db) {
-    require(scalar(db,"PRAGMA application_id")=="1397836849" && scalar(db,"PRAGMA user_version")=="1" &&
+void nativeDrained(Connection& db,int version=2) {
+    require(scalar(db,"PRAGMA application_id")=="1397836849" && scalar(db,"PRAGMA user_version")==std::to_string(version) &&
             scalar(db,"PRAGMA quick_check")=="ok","wrongNativeStore");
     require(scalar(db,"SELECT COUNT(*) FROM tickets WHERE state!='closed'")=="0","nativeNotDrained");
+    if (version==2) require(scalar(db,"SELECT COUNT(*) FROM reservations")=="0","nativeNotDrained");
 }
 
-void copyBoard(const Path& path,Connection& source) {
+void copyBoard(const Path& path,Connection& source,int nativeVersion=0) {
     // No overwrite. An earlier failed transition may leave a verified snapshot.
     if(fs::exists(path)) return;
     auto staging=path.parent_path()/("staging-"+launch::randomId()+".sqlite3");
@@ -57,7 +58,8 @@ void copyBoard(const Path& path,Connection& source) {
         const int done=sqlite3_backup_step(backup,-1);
         const int finished=sqlite3_backup_finish(backup);
         require(done==SQLITE_DONE && finished==SQLITE_OK,"backupFailed");
-        check(target,1);
+        if(nativeVersion) nativeDrained(target,nativeVersion);
+        else check(target,1);
     }
     require(MoveFileExW(staging.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH)!=0,"backupConflict");
 }
@@ -77,16 +79,58 @@ std::size_t compare(Connection& one,Connection& two,bool native) {
 }
 } // namespace
 
-void requirePrepared(const Layout& layout) {
+void requirePrepared(const Layout& layout,int version) {
     Connection old(layout.legacy,SQLITE_OPEN_READONLY);
     check(old,disabled);
     Connection audit(layout.backup(),SQLITE_OPEN_READONLY);
     check(audit,1);
     Connection current(layout.db(),SQLITE_OPEN_READONLY);
     require(scalar(current,"PRAGMA application_id")=="1397836849" &&
-            scalar(current,"PRAGMA user_version")=="1","wrongNativeStore");
+            scalar(current,"PRAGMA user_version")==std::to_string(version),"wrongNativeStore");
     compare(old,audit,false);
     compare(old,current,true);
+}
+
+Json changeNative(const Layout& layout,Provider& provider,bool back) {
+    Exclusive lock(layout.runtime);
+    const int from=back?2:1,to=back?1:2;
+    requirePrepared(layout,from);
+    quiescent(provider);
+    Connection db(layout.db(),SQLITE_OPEN_READWRITE);
+    nativeDrained(db,from);
+    const auto backup=layout.runtime/((back?"before-0.7-return-":"before-0.8-upgrade-")+launch::randomId()+".sqlite3");
+    copyBoard(backup,db,from);
+    sql::Transaction tx(db);
+    nativeDrained(db,from);
+    // Only the exclusion policy changes. Check every row against the backup.
+    Connection saved(backup,SQLITE_OPEN_READONLY);
+    nativeDrained(saved,from);
+    for(auto table:{"tickets","events","legacy","permits","sqlite_sequence"}) {
+        const auto query=std::string("SELECT * FROM ")+table+" ORDER BY rowid";
+        Statement a(db,query.c_str()),b(saved,query.c_str());
+        const int columns=sqlite3_column_count(a.stmt);
+        require(columns==sqlite3_column_count(b.stmt),"nativeBackupMismatch");
+        while(a.next()) {
+            require(b.next(),"nativeBackupMismatch");
+            for(int i=0;i<columns;++i)
+                require(sqlite3_column_type(a.stmt,i)==sqlite3_column_type(b.stmt,i) &&
+                        (sqlite3_column_type(a.stmt,i)==SQLITE_NULL || a.text(i)==b.text(i)),
+                        "nativeBackupMismatch");
+        }
+        require(!b.next(),"nativeBackupMismatch");
+    }
+    if(back) {
+        db.exec("DROP TABLE reservations; CREATE UNIQUE INDEX grant_one ON tickets((1)) "
+                "WHERE state IN ('acquired','returning','recovery'); PRAGMA user_version=1;");
+    } else {
+        db.exec("DROP INDEX grant_one");
+        db.exec(createReservations);
+    }
+    nativeDrained(db,to);
+    quiescent(provider);
+    tx.commit();
+    requirePrepared(layout,to);
+    return {{"ok",true},{"active",back?"0.7.0":"0.8.0"},{"backup",launch::utf8(backup.filename().native())}};
 }
 
 Json transition(const Layout& layout,Provider& provider,bool rollback) {
@@ -143,6 +187,6 @@ Json transition(const Layout& layout,Provider& provider,bool rollback) {
     old.exec("COMMIT");
     if (!rollback) requirePrepared(layout);
     else check(old,1);
-    return {{"ok",true},{"imported",count},{"active",rollback?"0.6.0":"0.7.0"}};
+    return {{"ok",true},{"imported",count},{"active",rollback?"0.6.0":"0.8.0"}};
 }
 } // namespace queue

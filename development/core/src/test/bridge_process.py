@@ -71,7 +71,7 @@ def exercise(options, runtime, root):
     tool = root/'bridge-probe.exe'
     broker = root/'fixture_broker.exe'
     with isolated(root, broker) as call:
-        owner = dict(protocol='launch-queue/1', version='0.7.0', id=token_hex(16), ownerKey=token_hex(32))
+        owner = dict(protocol='launch-queue/1', version='0.8.0', id=token_hex(16), ownerKey=token_hex(32))
 
         following = dict(owner, id=token_hex(16), ownerKey=token_hex(32))
 
@@ -83,7 +83,7 @@ def exercise(options, runtime, root):
                 assert value['ok'], value
             return value.get('ticket')
 
-        spec = dict(requester='Private acceptance', target='test-only', edition=edition,
+        spec = dict(requester='Private acceptance', target='test-only', edition=edition, access='background' if edition=='se' else 'interactive',
                     mode='flat' if edition=='se' else runtime.removeprefix('vr-'), handoff=True)
         assert queue('request',spec=spec)['state']=='ready'
         assert queue('acquire')['state']=='acquired'

@@ -11,16 +11,18 @@ Display format(const Json& status) {
     const auto& tickets=status.at("tickets");
     const auto& processes=status.at("processes");
     require(tickets.is_array() && processes.is_array(),"dashboardData");
-    result.title=status.at("complete")==true?L"Launch Queue   /   0.7.0":L"Incomplete process view. Grants blocked.";
+    result.title=status.at("complete")==true?L"Launch Queue   /   0.8.0":L"Incomplete process view. Grants blocked.";
     result.title+=L"      "+std::to_wstring(tickets.size())+L" tickets     "+std::to_wstring(processes.size())+L" processes";
     for(const auto& row:tickets) {
         const auto& spec=row.at("spec");
         const auto age=row.at("ageMs").get<std::uint64_t>()/1000;
         auto reason=row.value("reason",row.value("blocker",""));
+        if (row.contains("resource")) reason+=" / "+field(row,"resource");
+        if (row.contains("blockingPid")) reason+=" #"+std::to_string(number(row,"blockingPid"));
         if (row.contains("offerFrom")) reason="Handoff offered";
         result.lines.push_back({L"#"+std::to_wstring(row.at("sequence").get<std::uint64_t>())+L"  "+
             launch::wide(field(spec,"requester")),launch::wide(field(row,"state")),
-            launch::wide(field(spec,"target")+" / "+field(spec,"mode")),launch::wide(reason),
+            launch::wide(field(spec,"target")+" / "+field(spec,"mode")+" / "+spec.value("access","interactive")),launch::wide(reason),
             std::to_wstring(age/60)+L"m "+std::to_wstring(age%60)+L"s"});
     }
     for(const auto& row:processes) {

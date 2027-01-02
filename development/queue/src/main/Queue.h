@@ -2,6 +2,7 @@
 #include <LocalChannel.h>
 #include <nlohmann/json.hpp>
 #include <memory>
+#include <vector>
 #include <stdexcept>
 
 namespace queue {
@@ -23,10 +24,13 @@ Tick now();
 struct Observation {
     bool complete=false;
     Tick at=0;
-    // Empty means no associated processes. Unknown or unsupported active
-    // providers are blockers, including an unbound manager or Vortex.
+    // Keep the complete inventory, including unrelated processes, for the
+    // dashboard. Scheduling uses the conflicts for the requested operation.
     Json rows=Json::array();
     bool fresh(Tick tick) const;
+    // Physical reservations are broker-private. Never accept them from a client.
+    Json resources=Json::object();
+
 };
 
 class Provider {
@@ -34,8 +38,13 @@ public:
     virtual ~Provider()=default;
     virtual Observation scan()=0;
     virtual void validateTarget(const Json& spec)=0;
+    // No affirmative isolation proof means no simultaneous manager grants.
+    virtual Json resources(const Json&) { return Json::object(); }
     // Return only verified, bound process evidence. Never pass credentials.
     virtual Json proof(const Json& spec,const Json& binding)=0;
+    virtual Json prove(const Json& ticket,const Json& binding,const std::vector<Json>&) {
+        return proof(ticket.at("spec"),binding);
+    }
 };
 
 class Scheduler {

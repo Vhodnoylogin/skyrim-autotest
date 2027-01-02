@@ -21,7 +21,7 @@ from tools.native import devbench_api
 from tools.build.build_nexus import _vr_driver_files
 
 AUTOTEST = '0.10.0'
-QUEUE = '0.7.0'
+QUEUE = '0.8.0'
 DLL = 'SkyrimWorldObserver.dll'
 EXE = 'SkyrimLaunchQueue.exe'
 META = 'SKSE/SkyrimAutotest/'

@@ -55,6 +55,11 @@ struct Transaction {
 };
 } // namespace sql
 
+// Retain a database-enforced exclusion per edition even across target aliases.
+inline constexpr const char* createReservations=
+    "CREATE TABLE reservations(edition TEXT PRIMARY KEY CHECK(edition IN ('se','vr')),"
+    "ticket TEXT UNIQUE NOT NULL); PRAGMA user_version=2;";
+
 // Only the serial broker opens this database. Authentication material never
 // appears in a ticket, status row or event. It is supplied on stdin by the owner.
 struct Scheduler::Store {
@@ -66,7 +71,7 @@ struct Scheduler::Store {
         if(fresh) {
             sql::Statement tables(db,"SELECT COUNT(*) FROM sqlite_master");
             require(tables.next() && tables.text(0)=="0","foreignDatabase");
-        } else require(tag.text(0)=="1397836849" && ver.text(0)=="1","foreignDatabase");
+        } else require(tag.text(0)=="1397836849" && ver.text(0)=="2","foreignDatabase");
         tag.next();ver.next();
         db.exec("PRAGMA synchronous=FULL");
         sql::Transaction tx(db);
@@ -74,12 +79,20 @@ struct Scheduler::Store {
             "CREATE TABLE tickets(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,"
             "owner TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','acquired','returning','recovery','closed')),"
             "body TEXT NOT NULL);"
-            "CREATE UNIQUE INDEX grant_one ON tickets((1)) WHERE state IN ('acquired','returning','recovery');"
             "CREATE TABLE events(seq INTEGER PRIMARY KEY,id TEXT NOT NULL,ticks TEXT NOT NULL,event TEXT NOT NULL);"
             "CREATE TABLE permits(ticket TEXT,launch TEXT,command TEXT,digest TEXT,issued TEXT,lastStep INTEGER,"
             "PRIMARY KEY(ticket,launch,command));"
             "CREATE TABLE legacy(seq INTEGER PRIMARY KEY,id TEXT NOT NULL UNIQUE,requester TEXT,build TEXT,edition TEXT);"
-            "PRAGMA application_id=1397836849; PRAGMA user_version=1;");
+            "PRAGMA application_id=1397836849;");
+        if(fresh) db.exec(createReservations);
+        {
+            sql::Statement slots(db,"SELECT r.edition,t.body FROM reservations r LEFT JOIN tickets t ON "
+                                    "t.id=r.ticket AND t.state IN ('acquired','returning','recovery')");
+            while(slots.next()) require(parse(slots.text(1)).at("spec").at("edition")==slots.text(0),"invalidReservation");
+            sql::Statement missing(db,"SELECT 1 FROM tickets WHERE state IN ('acquired','returning','recovery') "
+                                      "AND id NOT IN (SELECT ticket FROM reservations) LIMIT 1");
+            require(!missing.next(),"missingReservation");
+        }
         // A broker restart does not prove that the client or the game exited.
         db.exec("UPDATE tickets SET state='recovery' WHERE state IN ('acquired','returning')");
         tx.commit();
@@ -95,6 +108,12 @@ struct Scheduler::Store {
                           {id,launch::sha256(owner)});
         return st.next() ? row(st) : Json(nullptr);
     }
+    std::vector<Json> owners() {
+        sql::Statement st(db,"SELECT seq,id,state,body FROM reservations JOIN tickets ON id=ticket ORDER BY seq");
+        std::vector<Json> list;
+        while(st.next()) list.push_back(row(st));
+        return list;
+    }
     std::vector<Json> pending(std::size_t limit=128) {
         sql::Statement st(db,"SELECT seq,id,state,body FROM tickets WHERE state!='closed' ORDER BY seq LIMIT ?",
                           {std::to_string(limit)});
@@ -109,6 +128,13 @@ struct Scheduler::Store {
     }
     void save(Json row,Tick tick,const std::string& event) {
         const auto id=field(row,"id"), state=field(row,"state");
+        if (state=="closed") {
+            sql::Statement release(db,"DELETE FROM reservations WHERE ticket=?",{id});
+            release.next();
+        } else if (event=="acquired") {
+            sql::Statement reserve(db,"INSERT INTO reservations VALUES(?,?)",{field(row.at("spec"),"edition"),id});
+            reserve.next();
+        }
         row.erase("id");row.erase("sequence");row.erase("state");
         sql::Statement st(db,"UPDATE tickets SET state=?,body=? WHERE id=?",{state,row.dump(),id});
         st.next();

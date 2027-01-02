@@ -21,5 +21,6 @@ private:
     void* lock_;
 };
 Json transition(const Layout&,Provider&,bool rollback);
-void requirePrepared(const Layout&);
+Json changeNative(const Layout&,Provider&,bool back);
+void requirePrepared(const Layout&,int version=2);
 } // namespace queue

@@ -1,13 +1,16 @@
 #pragma once
 #include "Queue.h"
 #include <vector>
+#include <map>
 
 namespace queue {
 struct Target {
     std::string id,edition,provider;
     std::filesystem::path manager,game,steamVr;
     unsigned port=0,wanted=0;
+    std::map<std::string,std::filesystem::path> storage;
 };
+Json physicalResources(const Target& target);
 bool samePath(const std::filesystem::path& left,const std::filesystem::path& right);
 Json managerStatus(const Target& target,const launch::Peer& peer,const Json& observation);
 Json checkLaunch(const Target& target,const Json& binding,const Json& manager,const Json& record,

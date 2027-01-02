@@ -87,6 +87,14 @@ Json managerStatus(const Target& target,const launch::Peer& peer,const Json& ses
             features.at("environmentReservation")=="manager-reservation/1","bridgeCapabilities");
     const auto& ping=session.at("ping");
     require(ping.at("ok")==true && ping.at("game")==expectedEdition(target),"wrongGame");
+    if (!target.storage.empty()) {
+        auto check=[&](const char* slot,const Json& data,const char* name) {
+            require(samePath(target.storage.at(slot),launch::wide(field(data,name,2048))),"managerStorageChanged");
+        };
+        check("profiles",session,"profilesPath");
+        check("mods",ping,"modsPath");
+        check("overwrite",ping,"overwrite");
+    }
     auto owner=identity(peer);
     owner.update({{"instanceId",field(session,"instanceId")},{"serverBootId",field(session,"serverBootId")}});
     Json row{{"kind","mo2"},{"identity",owner},{"target",target.id},{"profile",field(ping,"profile",256)},
@@ -158,7 +166,7 @@ Json Bridge::read(const std::wstring& route) const {
     const auto began=std::chrono::steady_clock::now();
     require(launch::identity(manager_.pid)==manager_,"managerChanged");
     verifyPort(target_.port,manager_.pid);
-    Http client(WinHttpOpen(L"SkyrimLaunchQueue/0.7.0",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
+    Http client(WinHttpOpen(L"SkyrimLaunchQueue/0.8.0",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
     require(WinHttpSetTimeouts(client.value,500,800,1300,1500)!=FALSE,"timeoutSetup");
     Http server(WinHttpConnect(client.value,L"127.0.0.1",static_cast<INTERNET_PORT>(target_.port),0));
     Http request(WinHttpOpenRequest(server.value,L"GET",route.c_str(),nullptr,WINHTTP_NO_REFERER,

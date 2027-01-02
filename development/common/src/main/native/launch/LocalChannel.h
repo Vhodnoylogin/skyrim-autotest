@@ -8,7 +8,7 @@
 
 namespace launch {
 inline constexpr char protocol[]="launch-queue/1";
-inline constexpr char version[]="0.7.0";
+inline constexpr char version[]="0.8.0";
 inline constexpr std::size_t requestLimit=65536, responseLimit=262144;
 using End = std::chrono::steady_clock::time_point;
 

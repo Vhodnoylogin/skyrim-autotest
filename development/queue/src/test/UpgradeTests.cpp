@@ -50,6 +50,35 @@ void verify(const Path& sample) {
     host.active=false;
     require(forward().at("imported")==0,"newInstall");
     requirePrepared(paths);
+    {
+        sql::Connection n(paths.db());
+        n.exec("INSERT INTO tickets(id,state,body,owner) VALUES('prior','queued','{}','test')");
+        refused([&]{changeNative(paths,host,true);},"nativeNotDrained");
+        n.exec("UPDATE tickets SET state='closed'");
+        n.exec("INSERT INTO events(id,ticks,event) VALUES('prior','1','closed')");
+    }
+    host.active=true;
+    refused([&]{changeNative(paths,host,true);},"hostNotQuiescent");
+    host.active=false;
+    auto v7=changeNative(paths,host,true);
+    require(v7.at("active")=="0.7.0" && fs::is_regular_file(root/field(v7,"backup")),"revertedNative");
+    refused([&]{requirePrepared(paths);},"wrongNativeStore");
+    requirePrepared(paths,1);
+    {
+        sql::Connection previous(paths.db());
+        previous.exec("INSERT INTO tickets(id,state,body,owner) VALUES('added','closed','{}','test')");
+        previous.exec("INSERT INTO events(id,ticks,event) VALUES('added','2','closed')");
+    }
+    auto v8=changeNative(paths,host,false);
+    require(v8.at("active")=="0.8.0" && fs::is_regular_file(root/field(v8,"backup")),"upgradedNative");
+    requirePrepared(paths);
+    refused([&]{changeNative(paths,host,false);},"wrongNativeStore");
+    {
+        sql::Connection n(paths.db());
+        sql::Statement history(n,"SELECT id FROM events ORDER BY seq");
+        require(history.next() && history.text(0)=="prior" && history.next() &&
+                history.text(0)=="added" && !history.next(),"historyChanged");
+    }
     require(back().at("active")=="0.6.0","newRollback");
     refused([&]{requirePrepared(paths);},"boardVersion");
     // Simulate a real legacy history in a different native directory.

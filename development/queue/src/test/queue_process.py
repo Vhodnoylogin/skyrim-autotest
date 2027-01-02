@@ -29,7 +29,7 @@ def exercise(exe, root):
                 assert proc.wait(5)==0
 
     channel = 'Queue.Test.'+token_hex(12)
-    shared = dict(protocol='launch-queue/1',version='0.7.0')
+    shared = dict(protocol='launch-queue/1',version='0.8.0')
     spec = dict(target='test-only',requester='Inspection',edition='se',mode='flat',handoff=False)
     tickets = [dict(shared,id=token_hex(16),ownerKey=token_hex(32)) for _ in range(16)]
 

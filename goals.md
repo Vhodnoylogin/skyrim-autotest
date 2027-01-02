@@ -680,6 +680,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
+    "progress": "C++ development build. Added explicit background SE, interactive and benchmark access, independent grants with physical storage checks, per-resource waiting, verified SteamVR filtering and reversible native storage transition. All 7 CTest suites passed including 74 resource assertions. Private pipe test passed with 16 clients. Real headset focus, controller continuity and live game acceptance remain open. Installed 0.7.0 unchanged.",
     "completedOn": ""
   },
   {

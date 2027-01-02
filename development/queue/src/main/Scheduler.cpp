@@ -1,5 +1,6 @@
 #include "Queue.h"
 #include "Store.h"
+#include "Resources.h"
 #include <algorithm>
 
 namespace queue {
@@ -24,13 +25,10 @@ Json publicTicket(const Json& ticket) {
     for(auto key:{"nonce","session","binding","bound","incoming","offered","closedLaunches","managerIdentity"}) out.erase(key);
     return out;
 }
-void checkSpec(const Json& spec) {
-    fields(spec,{"requester","target","edition","mode","handoff"});
-    field(spec,"requester",96);
-    field(spec,"target",64);
-    const auto edition=field(spec,"edition"),mode=field(spec,"mode");
-    require((edition=="se" && mode=="flat") || (edition=="vr" && (mode=="virtual" || mode=="hardware")),"badTarget");
-    require(spec.at("handoff").is_boolean(),"badHandoff");
+void verifyResources(const Json& ticket,Provider& source) {
+    const auto& spec=ticket.at("spec");
+    source.validateTarget(spec);
+    require(ticket.at("resources")==source.resources(spec),"resourcesChanged");
 }
 void checkBinding(const Json& binding) {
     fields(binding,{"instanceId","serverBootId","leaseId","operationId","profile","run"});
@@ -38,6 +36,7 @@ void checkBinding(const Json& binding) {
     key(binding,"leaseId");
 }
 bool compatible(const Json& a,const Json& b) {
+    if(resources::access(a)!=resources::access(b)) return false;
     if(a.at("handoff")!=true || b.at("handoff")!=true) return false;
     for(auto name:{"target","edition","mode"}) if (a.at(name)!=b.at(name)) return false;
     return true;
@@ -68,9 +67,13 @@ void verifyOrigin(const Json& ticket,const Json& row) {
     require(inherited(ticket,row) || decimal(row.at("identity"),"creationTimeText")>=decimal(ticket,"granted"),
             "preexistingProcess");
 }
-Json handoff(const Json& from,const Json& to,Provider& source,const std::function<Tick()>& clock) {
+Json handoff(const Json& from,const Json& to,Provider& source,const std::function<Tick()>& clock,
+             const resources::Tickets& pending) {
     require(compatible(from.at("spec"),to.at("spec")),"incompatibleTickets");
+    verifyResources(from,source);
+    verifyResources(to,source);
     auto snap=source.scan();
+    snap.rows=resources::relevant(from,snap,pending);
     require(snap.fresh(clock()) && !snap.rows.empty(),"handoffUnavailable");
     unsigned managers=0;
     for (const auto& row:snap.rows) {
@@ -87,7 +90,7 @@ Json handoff(const Json& from,const Json& to,Provider& source,const std::functio
         verifyOrigin(from,row);
     }
     const auto secondScan=source.scan();
-    require(secondScan.fresh(clock()) && snap.fresh(clock()) && snap.rows==secondScan.rows,"handoffChanged");
+    require(secondScan.fresh(clock()) && snap.fresh(clock()) && snap.rows==resources::relevant(from,secondScan,pending),"handoffChanged");
     return snap.rows;
 }
 
@@ -95,12 +98,17 @@ Json view(const Json& ticket,bool full,const std::vector<Json>& pending,const Ob
     auto out=full?ticket:publicTicket(ticket);
     out.erase("nonce");
     out.erase("closedLaunches");
+    out.erase("resources");
     if (ticket.at("state")=="queued" && !pending.empty()) {
-        const bool first=pending.front().at("id")==ticket.at("id");
-        const bool offered=pending.front().value("next","")==field(ticket,"id") && pending.front().at("state")=="returning";
-        if (first && snap.fresh(tick) && snap.rows.empty()) out["state"]="ready";
-        else if (offered) out["offerFrom"]=pending.front().at("id");
-        else out["blocker"]=!first?"earlierTicket":!snap.fresh(tick)?"unknownHost":"processesPresent";
+        auto offer=std::find_if(pending.begin(),pending.end(),[&](const auto& other) {
+            return other.at("state")=="returning" && other.value("next","")==field(ticket,"id");
+        });
+        if (offer!=pending.end()) out["offerFrom"]=offer->at("id");
+        else {
+            auto check=resources::conflict(ticket,pending,snap,tick);
+            if(check.empty()) out["state"]="ready";
+            else out.update(check);
+        }
     }
     const auto created=decimal(ticket,"created");
     out["ageMs"]=tick>=created?(tick-created)/10000:0;
@@ -127,12 +135,12 @@ Json Scheduler::call(const launch::Peer& peer,const Json& message) {
                 message.value("version","")==launch::version,"versionMismatch");
         {
             sql::Transaction maintenance(db_->db);
-            const auto head=db_->pending(1);
             const auto tick=clock_();
-            if(!head.empty() && owned(head.front()) && expired(head.front(),tick)) {
-                auto item=head.front();
+            for (auto& item:db_->owners()) {
+                if(!owned(item) || !expired(item,tick)) continue;
                 item["state"]="recovery";
                 item["reason"]="heartbeatExpired";
+                item.erase("offered");item.erase("next");
                 db_->save(item,tick,"heartbeatExpired");
             }
             maintenance.commit();
@@ -166,6 +174,8 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         fields(message,{"op","protocol","version"});
         result["heartbeatSeconds"]=lifetime/second;
         result["maxWaiting"]=capacity;
+        result["resourcePolicy"]="operation-scope/1";
+        result["access"]={"interactive","background","benchmark"};
         return result;
     }
     if (op=="history") {
@@ -190,7 +200,7 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         fields(message,{"op","protocol","version"});
         auto tickets=db_->pending();
         const auto snap=source_.scan();
-        if(!tickets.empty()) reconcile(tickets.front(),snap);
+        for (auto& ticket:tickets) reconcile(ticket,snap);
         const auto at=clock_();
         result["tickets"]=Json::array();
         for(const auto& t:tickets) result["tickets"].push_back(view(t,false,tickets,snap,at));
@@ -200,19 +210,33 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     }
     if (op=="authorize") {
         fields(message,{"protocol","version","op","run","session","generation","nonce","commandId","index","modifies","digest"});
-        auto pending=db_->pending(1);
-        require(!pending.empty() && pending[0].at("state")=="acquired","noActiveGrant");
-        auto& ticket=pending[0];
-        require(ticket.contains("bound") && ticket.at("binding").at("run")==field(message,"run"),"wrongRun");
+        auto pending=db_->owners();
+        const auto run=field(message,"run");
+        const auto caller=identity(peer);
+        Json* bound=nullptr;
+        bool active=false, matchingRun=false;
+        for (auto& item:pending) {
+            if (item.at("state")!="acquired") continue;
+            active=true;
+            if (!item.contains("bound") || item.at("binding").at("run")!=run) continue;
+            matchingRun=true;
+            if (item.at("bound").at("game")!=caller) continue;
+            require(!bound,"ambiguousGrant");
+            bound=&item;
+        }
+        require(active,"noActiveGrant");
+        require(matchingRun,"wrongRun");
+        require(bound,"wrongGameProcess");
+        auto& ticket=*bound;
         const auto& proof=ticket.at("bound");
-        require(proof.at("game")==identity(peer),"wrongGameProcess");
         auto nonce=key(message,"nonce");
         const auto session=field(message,"session");
         field(message,"commandId");key(message,"digest",64);
         require(message.at("index").is_number_integer() && message.at("index")>=0 && message.at("index")<64 &&
                 message.at("modifies").is_boolean() && message.at("generation").is_number_unsigned(),"invalidAction");
         if (ticket.contains("nonce")) require(ticket.at("nonce")==nonce && ticket.at("session")==session,"sessionChanged");
-        require(source_.proof(ticket.at("spec"),ticket.at("binding"))==proof,"launchChanged");
+        verifyResources(ticket,source_);
+        require(source_.prove(ticket,ticket.at("binding"),pending)==proof,"launchChanged");
         const auto checked=clock_();
         require(!expired(ticket,checked),"heartbeatExpired");
         if(message.at("modifies")==true) db_->consume(ticket,message,checked);
@@ -230,11 +254,11 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     if (op=="request") {
         fields(message,{"op","protocol","version","id","ownerKey","spec"});
         const auto& spec=message.at("spec");
-        checkSpec(spec);
+        resources::validate(spec);
         source_.validateTarget(spec);
         if (t.is_null()) {
             require(db_->pending().size()<capacity,"queueFull");
-            db_->insert(id,owner,{{"spec",spec},{"created",std::to_string(tick)},{"closedLaunches",Json::array()}});
+            db_->insert(id,owner,{{"spec",spec},{"resources",source_.resources(spec)},{"created",std::to_string(tick)},{"closedLaunches",Json::array()}});
             db_->log(id,tick,"requested");
             t=db_->lookup(id,owner);
         } else require(t.at("spec")==spec,"ticketConflict");
@@ -245,11 +269,11 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     auto update=[&](const std::string& event){db_->save(t,clock_(),event);};
     if (op=="request" || op=="status") {
         if(op=="status") simple();
-        auto list=db_->pending(2);
+        auto list=db_->pending();
         const auto snapshot=source_.scan();
-        if(!list.empty()) {
-            reconcile(list.front(),snapshot);
-            if(list.front().at("id")==id) t=list.front();
+        for (auto& item:list) {
+            reconcile(item,snapshot);
+            if(item.at("id")==id) t=item;
         }
         result["ticket"]=view(t,true,list,snapshot,clock_());
         result["processes"]=snapshot.rows;
@@ -258,20 +282,32 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     }
     if(op=="acquire") {
         simple();
-        if(state=="acquired") {result["ticket"]=view(t,true,{}, {},tick);return result;}
+        if(state=="acquired") {
+            verifyResources(t,source_);
+            reconcile(t,source_.scan());
+            result["ticket"]=view(t,true,{}, {},tick);
+            return result;
+        }
         require(state=="queued","ticketNotWaiting");
-        auto list=db_->pending(2);
+        auto list=db_->pending();
         require(!list.empty(),"queueChanged");
-        source_.validateTarget(t.at("spec"));
-        if(list[0].at("id")==id) {
+        verifyResources(t,source_);
+        auto offered=std::find_if(list.begin(),list.end(),[&](const auto& donor){
+            return donor.at("state")=="returning" && donor.value("next","")==id;
+        });
+        if (offered==list.end()) {
             const auto snapshot=source_.scan();
-            require(snapshot.fresh(clock_()),"unknownHost");
-            require(snapshot.rows.empty(),"processesPresent");
+            const auto check=resources::conflict(t,list,snapshot,clock_());
+            if (!check.empty()) {
+                auto refusal=reject(check.at("blocker").get_ref<const std::string&>().c_str());
+                refusal.update(check);
+                return refusal;
+            }
         } else {
-            auto& donor=list[0];
-            require(list.size()==2 && list[1].at("id")==id && donor.at("state")=="returning" &&
-                    donor.value("next","")==id,"earlierTicket");
-            const auto witness=handoff(donor,t,source_,clock_);
+            auto& donor=*offered;
+            const auto* next=resources::nextContender(donor,list);
+            require(next && next->at("id")==id,"nonAdjacent");
+            const auto witness=handoff(donor,t,source_,clock_,list);
             require(!expired(donor,clock_()) && donor.at("offered")==witness,"handoffChanged");
             donor["state"]="closed"; donor["outcome"]="handedOff";
             db_->save(donor,clock_(),"handedOff");
@@ -294,7 +330,12 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         require(state=="acquired","noActiveGrant");
         const auto& binding=message.at("binding");
         checkBinding(binding);
-        const auto proof=source_.proof(t.at("spec"),binding);
+        verifyResources(t,source_);
+        const auto owners=db_->owners();
+        const auto proof=source_.prove(t,binding,owners);
+        for(const auto& other:owners)
+            if(other.at("id")!=id && other.contains("bound"))
+                require(other.at("bound").at("game")!=proof.at("game"),"gameAlreadyBound");
         verifyOrigin(t,proof.at("manager"));
         require(decimal(proof.at("game"),"creationTimeText")>=decimal(t,"granted"),"preexistingGame");
         require(!expired(t,clock_()),"heartbeatExpired");
@@ -328,9 +369,10 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         fields(message,{"op","protocol","version","id","ownerKey","next","restored","ownershipConfirmed"});
         require(state=="acquired" && message.at("restored")==true && message.at("ownershipConfirmed")==true,
                 "ownershipUnconfirmed");
-        const auto list=db_->pending(2);
-        require(list.size()==2 && list[1].at("id")==message.at("next"),"nonAdjacent");
-        t["offered"]=handoff(t,list[1],source_,clock_);
+        const auto list=db_->pending();
+        const auto* next=resources::nextContender(t,list);
+        require(next && next->at("id")==message.at("next"),"nonAdjacent");
+        t["offered"]=handoff(t,*next,source_,clock_,list);
         rememberManager(t,t.at("offered"));
         require(!expired(t,clock_()),"heartbeatExpired");
         t.update({{"state","returning"},{"next",message.at("next")}});
@@ -345,7 +387,7 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         if(state!="closed") {
             require(recovery?state=="recovery":owned(t),"notReturnable");
             const auto snap=source_.scan();
-            require(snap.fresh(clock_()) && snap.rows.empty(),"returnNotQuiescent");
+            require(snap.fresh(clock_()) && resources::relevant(t,snap,db_->owners()).empty(),"returnNotQuiescent");
             t["state"]="closed";t["outcome"]=recovery?"recovered":"released";
             t.erase("next");t.erase("offered");
             update(field(t,"outcome"));

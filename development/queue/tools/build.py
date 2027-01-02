@@ -51,7 +51,7 @@ def build(out, include):
     run(cmake.with_name('ctest.exe'), '--test-dir', out, '-C', 'Release', '--output-on-failure')
     exe = out / 'Release' / PROGRAM
     version = run(exe, 'version', output=True)
-    if version != {'protocol': 'launch-queue/1', 'version': '0.7.0', 'ok': True}:
+    if version != {'protocol': 'launch-queue/1', 'version': '0.8.0', 'ok': True}:
         raise ValueError('Unexpected native Queue version')
     if run(exe, 'check-config', ROOT / 'targets.example.json', output=True) != {'ok': True, 'targets': 3}:
         raise ValueError('Invalid example configuration')

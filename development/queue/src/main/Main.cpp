@@ -2,6 +2,7 @@
 #include "WindowsHost.h"
 #include <windows.h>
 #include <shlobj.h>
+#include <algorithm>
 #include <iostream>
 #include <fstream>
 #include <set>
@@ -51,8 +52,11 @@ int broker(const Layout& paths,WindowsHost& source) {
                     require(msg.at("protocol")==launch::protocol && msg.at("version")==launch::version,"versionMismatch");
                     msg["op"]="list";
                     auto status=scheduler.call(peer,msg);
-                    if (status.at("ok")==true && status.at("tickets").empty() &&
-                        status.at("complete")==true && status.at("processes").empty()) {
+                    const auto& rows=status.at("processes");
+                    if (status.at("ok")==true && status.at("tickets").empty() && status.at("complete")==true &&
+                        std::all_of(rows.begin(),rows.end(),[](const auto& row){
+                            return row.at("kind")=="steamvr" && row.value("verifiedRuntime",false);
+                        })) {
                         quit=true;
                         return Json{{"ok",true},{"protocol",launch::protocol},{"version",launch::version}}.dump();
                     }
@@ -66,7 +70,7 @@ int broker(const Layout& paths,WindowsHost& source) {
     return 0;
 }
 
-constexpr const char* help=R"(Skyrim Launch Queue 0.7.0
+constexpr const char* help=R"(Skyrim Launch Queue 0.8.0
   version | hello | list | history [legacy|events] [before] | dashboard
   new-ticket <absolute private file>
   request | permit | bind | offer <ticket file>    payload JSON on stdin
@@ -75,7 +79,8 @@ constexpr const char* help=R"(Skyrim Launch Queue 0.7.0
   rpc                                               complete JSON on stdin
   serve | stop
   check-config <targets.json>
-  migrate --drained | rollback --drained            explicit operator commands
+  upgrade-native --drained | revert-native --drained   0.7 and 0.8
+  migrate --drained | rollback --drained               legacy 0.6
 No command starts a manager, game, deployment or VR runtime.
 )";
 
@@ -87,11 +92,13 @@ int run(int argc,wchar_t** argv) {
     if(cmd=="dashboard" && argc==2) return dashboard();
     if(cmd=="new-ticket" && argc==3) return send({{"ok",true},{"id",newTicket(argv[2])}});
     if(cmd=="check-config" && argc==3) return send({{"ok",true},{"targets",targets(parse(contents(argv[2]))).size()}});
-    if(cmd=="serve" || cmd=="migrate" || cmd=="rollback") {
+    const bool native=cmd=="upgrade-native" || cmd=="revert-native";
+    if(cmd=="serve" || cmd=="migrate" || cmd=="rollback" || native) {
         const auto paths=installed();
         WindowsHost source(targets(parse(contents(paths.runtime/"targets.json"))));
         if(cmd=="serve" && argc==2) return broker(paths,source);
         require(cmd!="serve" && argc==3 && std::wstring_view(argv[2])==L"--drained","drainRequired");
+        if(native) return send(changeNative(paths,source,cmd=="revert-native"));
         return send(transition(paths,source,cmd=="rollback"));
     }
     if((cmd=="hello" || cmd=="list" || cmd=="stop") && argc==2) return send(publicCall(cmd));
