@@ -465,7 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-202407-e9898e passed the framework, Papyrus, notification, MCM and live NPC selection including stale observations. Virtual VR 20270102-203032-3d3cab dismissed the first journal tutorial and exposed a visible fader over a transparent panel. The MCM check failed, Windows recorded an exit fault in skee64.dll and restoration passed. Check panel opacity and refuse input during fades. Repeat both editions.",
+    "progress": "SE 20270102-202407-e9898e passed framework, Papyrus, notification, MCM and NPC selection. VR 20270102-203032-3d3cab exposed a transparent panel with visible fader. 20270102-203632-d38f28 detected it closed, refused a repeated close, opened SkyUI and selected General. The page was still updating with no rows. Recheck after the Papyrus refresh and refuse stale or busy selections. Windows recorded two faults at exit in skee64.dll+5D5455. Both trials restored, neither counted as a pass.",
     "completedOn": ""
   },
   {

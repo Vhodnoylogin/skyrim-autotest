@@ -135,9 +135,12 @@ inline Sample execute(RE::UI* ui,Action action,const json& args,const Epoch& epo
     }
     auto selection=member(list,"selectedIndex");
     const auto active=context(t,movie);
-    const bool allowed=foreground(ui,menu.get()) && !ui->IsMenuOpen("MessageBoxMenu") &&
+    // SkyUI reports _state 1 while Papyrus is repopulating the next page.
+    // The previous rows can still be present until the callback completes.
+    const bool ready=!t.mcm || (active.at("visible")==true &&
+        active.at("state").contains("value") && active.at("state").at("value")==0);
+    const bool allowed=count>0 && ready && foreground(ui,menu.get()) && !ui->IsMenuOpen("MessageBoxMenu") &&
         !truth(member(list,"disableSelection")) && !truth(member(list,"listAnimating")) &&
-        (!t.mcm || active.at("visible")==true) &&
         (!t.dialogue || (active.contains("speaker") && active.at("acceptingInput")==true));
     json info={{"name",name},{"menu",t.menu},{"path",t.path},{"context",active},{"entries",std::move(rows)},
                {"canActivate",allowed && !t.method.empty()},{"canSelect",allowed && selection.IsNumber()},
