@@ -2,9 +2,9 @@
 
 ## Autotest 0.10.0 and Launch Queue 0.7.0
 
-[Install and run actions](development/docs/native-actions.md) ·
-[Migration and release notes](development/docs/release-0.10.0.md) ·
-[Game adapters](development/core/README.md) · [Concepts](concepts.md) · [Goals](goals.md)
+[Install and run actions](development/docs/native-actions.md) |
+[Migration and release notes](development/docs/release-0.10.0.md) |
+[Game adapters](development/core/README.md) | [Concepts](concepts.md) | [Goals](goals.md)
 
 The Windows x64 core runs in Skyrim through SKSE and DevBench.
 A controller uses MO2 API Bridge 3.0.0 and Launch Queue 0.7.0 to manage

@@ -64,6 +64,11 @@ try {
         $root = if ($queue) { $dest } else { Join-Path $dest 'SKSE/SkyrimAutotest' }
         $index = Get-Content -LiteralPath (Join-Path $root 'native-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
         $files = @(Get-ChildItem -LiteralPath $dest -Recurse -File -Force)
+        $utf8 = [Text.UTF8Encoding]::new($false, $true)
+        foreach ($doc in $files.Where({ $_.Extension -eq '.md' })) {
+            $body = $utf8.GetString([IO.File]::ReadAllBytes($doc.FullName))
+            Assert-PackageCondition (!$body.Contains([char]0xfffd)) "Invalid text in $($doc.Name)"
+        }
         $expected = if ($queue) { '0.7.0' } else { '0.10.0' }
         Assert-PackageCondition ($index.component -ceq $part -and $index.version -ceq $expected) 'Wrong package identity'
         Assert-PackageCondition ($index.schema -ceq 'autotest-native-package/1' -and $index.queueVersion -ceq '0.7.0' -and $index.queueProtocol -ceq 'launch-queue/1') 'Incorrect Queue requirements'
