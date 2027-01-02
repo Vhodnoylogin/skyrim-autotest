@@ -133,8 +133,16 @@ def broker_payload(args, license_text):
     require(record['schema'] == 'native-queue-build/1' and record['product']['version'] == QUEUE, 'Queue build')
     check_tree(record['sourceFiles'], under(folder / 'src', source / CHANNEL) +
                [folder / 'CMakeLists.txt', folder / 'targets.example.json'])
-    for path in under(DEV / CHANNEL):
-        require(path.read_bytes() == (source / path.relative_to(DEV)).read_bytes(), 'IPC source mismatch')
+    # Git may check out CMakeLists.txt as CRLF in one worktree and LF in the
+    # other. Verify identical tracked objects and normalized text across trees.
+    # Each build manifest still checks its original local bytes independently.
+    channel = (Path('development') / CHANNEL).as_posix()
+    trees = [subprocess.check_output(['git', '-C', root, 'rev-parse', f'HEAD:{channel}'])
+             for root in (ROOT, args.queue_source)]
+    require(trees[0] == trees[1], 'IPC source tree mismatch')
+    def channel_inputs(base):
+        return {p.relative_to(base): p.read_bytes().replace(b'\r\n', b'\n') for p in under(base / CHANNEL)}
+    require(channel_inputs(DEV) == channel_inputs(source), 'IPC working tree mismatch')
     artifact, = record['artifacts']
     data = pinned(stage / 'Release' / EXE, artifact['sha256'])
     return {EXE: data, 'START-HERE.md': (folder / 'README.md').read_bytes(),
