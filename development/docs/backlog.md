@@ -2,7 +2,7 @@
 
 ## Offline SKSE co-save inventory
 
-Track as `skse-cosave-inventory` in goals.md. Read a verified copy of a .skse file
+Implemented as [Save Inspector](../products/plugins/save-inspector/START-HERE.md) and the [C++ SDK](../products/plugins/save-inspector/SDK.md) for the 0.11.0 cycle. Read a verified copy of a .skse file
 without starting the game or writing to the source. Emit deterministic JSON
 keyed by numeric serialization ID, record type and version. Preserve unknown
 IDs. Include input identity and size, record counts, payload sizes, separate

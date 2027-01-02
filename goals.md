@@ -523,8 +523,8 @@
     ],
     "targetRelease": "0.11.0",
     "coreRelease": "0.11.0",
-    "progress": "Develop the reusable C++ library and standalone Save Inspector for the add-on hub in the 0.11.0 cycle. CLAW 0.16.1 is the first consumer. Match the co-save file and report schemas. No installed core or changed game DLL is required.",
-    "completedOn": ""
+    "progress": "Save Inspector 0.1.0 for the 0.11.0 cycle includes a standalone C++ CLI and reusable static library SDK. Verified ZIP 1728ba06defaff9a2ab3ffce797f2e1e818ec96bd12d9dd07eac9be8b51c2ddd with 151 CLI tests, independent parsing of 30 SE and 17 VR co-saves and comparison of 23 pairs. Rebuilt the extracted SDK. No in-game dependency and no mod-specific decoding.",
+    "completedOn": "2027-01-02"
   },
   {
     "id": "actor-morph-source",
