@@ -168,7 +168,9 @@ belong to the Skyrim adapter.
 | `menu.inspect` | `{}` | State, entries, selected row and New Game or Quit selection |
 | `menu.selectNew`, `menu.confirmNew` | `{}` each | Select New Game then separately confirm the selected action |
 | `menu.saves` | `{}` | Up to 256 visible ESS files, newest first, with byte sizes and native file timestamps as decimal strings |
-| `menu.load` | `name` | Request an exact save by its stem. Check that the world actually changes |
+| `menu.openLoad` | `{}` | Open the enabled Load item on the main menu |
+| `menu.selectLoad` | `name` | Choose an exact stem from the populated SaveLoad list. Observe SaveLoadConfirm |
+| `menu.load` | `name` | Confirm the same visible save or request a named save from a playable world. Check that the world actually changes |
 | `menu.selectContinue`, `menu.continue` | `name` | From Main select the newest save, observe MainConfirm with continueSelected, then confirm the same stem |
 | `menu.return` | `{}` | Request return from a playable world |
 | `menu.selectQuit`, `menu.confirmQuit` | `{}` each | Select and confirm desktop exit |

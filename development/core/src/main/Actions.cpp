@@ -35,7 +35,9 @@ constexpr Description entries[] {
     {Action::selectQuit,"menu.selectQuit","Select the enabled desktop quit entry",{},true},
     {Action::confirmQuit,"menu.confirmQuit","Accept only a desktop quit confirmation",{},true},
     {Action::listSaves,"menu.saves","List visible saves newest first with size and modification time",{}},
-    {Action::loadSave,"menu.load","Request a named save visible in the active game",load,true},
+    {Action::openLoad,"menu.openLoad","Open the main menu Load list",{},true},
+    {Action::selectLoad,"menu.selectLoad","Choose a named save in the visible main menu list",load,true},
+    {Action::loadSave,"menu.load","Confirm the named save in the load prompt or request it from the world",load,true},
     {Action::selectContinue,"menu.selectContinue","Select Continue only for the unique newest observed save",load,true},
     {Action::resumeLatest,"menu.continue","Confirm Continue at the main menu or load the newest save in play",load,true},
     {Action::toMenu,"menu.return","Ask the current playable world to return to the main menu",{},true},
@@ -196,6 +198,7 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
     case Action::resetIntro:
         props["restored"]=flag;
         break;
+    case Action::selectLoad:
     case Action::loadSave:
     case Action::selectContinue:
     case Action::resumeLatest:
@@ -230,6 +233,7 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
         props["newSelected"]=props["quitSelected"]=props["continueSelected"]=flag;
         break;
     }
+    case Action::openLoad:
     case Action::selectNew:
     case Action::confirmNew:
         props["dispatched"]={{"type","boolean"}};
@@ -307,7 +311,7 @@ bool resultMatches(Action action,const Json& args,const Json& value) {
             !value.contains("observation") || !value.at("observation").is_string() || value.at("observation").empty()) return false;
         for (const auto& label:value.at("buttons")) if (!label.is_string()) return false;
     }
-    if (action==Action::loadSave || action==Action::selectContinue || action==Action::resumeLatest)
+    if (action==Action::selectLoad || action==Action::loadSave || action==Action::selectContinue || action==Action::resumeLatest)
         return value.at("dispatched")==true && value.at("name")==args.at("name");
     if (action==Action::choose) return value.at("dispatched")==true && value.at("selectionVerified")==true &&
         value.at("entry").at("enabled")==true && value.at("entry").at("index")==args.at("index") &&

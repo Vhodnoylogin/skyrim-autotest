@@ -33,7 +33,17 @@ inline bool usable(const Value& item) {
     auto enabled=member(item,"enabled");
     return !truth(member(item,"disabled")) && (enabled.IsUndefined() || truth(enabled));
 }
-inline json record(const Value& item,std::size_t n) {
+// SkyUI SKI_ConfigBase option types and flags are shared by SE and VR.
+// Zero/one describe layout, and flag 4 only allows key unmapping.
+inline constexpr bool selectableOption(double type,double flags) {
+    return (type==2 || type==3 || type==4 || type==5 || type==6 || type==7 || type==8) &&
+        (flags==0 || flags==4);
+}
+static_assert(!selectableOption(0,0) && !selectableOption(1,0) && selectableOption(3,0) &&
+    !selectableOption(3,1) && !selectableOption(3,2) && !selectableOption(3,3) &&
+    selectableOption(7,4) && !selectableOption(3,5) && !selectableOption(9,0) &&
+    !selectableOption(2.5,0) && !selectableOption(3,8));
+inline json record(const Value& item,std::size_t n,bool option=false) {
     json row={{"index",n},{"enabled",usable(item)}};
     for (const auto* key:{"text","name","label","modName","pageName","strValue","formId","formID",
             "count","topicIndex","topicIsNew","modIndex","pageIndex","optionType","flags","numValue","value"}) {
@@ -42,7 +52,8 @@ inline json record(const Value& item,std::size_t n) {
         if (scalar.contains("value")) row[key]=std::move(scalar.at("value"));
     }
     for (const auto* key:{"text","label","name","modName","pageName"}) {
-        if (row.contains(key) && row.at(key).is_string() && !row.at(key).empty()) {
+        if (row.contains(key) && row.at(key).is_string() &&
+            row.at(key).get_ref<const std::string&>().find_first_not_of(" \t\r\n")!=std::string::npos) {
             row["label"]=row.at(key);
             break;
         }
@@ -50,6 +61,13 @@ inline json record(const Value& item,std::size_t n) {
     if (!row.contains("label") || !row.at("label").is_string() || row.at("label").empty()) {
         row["label"]=nullptr;
         row["enabled"]=false;
+    }
+    if (option && (!row.contains("optionType") || !row.at("optionType").is_number() ||
+        !row.contains("flags") || !row.at("flags").is_number() ||
+        !selectableOption(row.at("optionType").get<double>(),row.at("flags").get<double>()))) {
+        row["enabled"]=false;
+        row["reason"]=row.contains("optionType") && (row["optionType"]==0 || row["optionType"]==1)?
+            "layout":"disabledHiddenOrUnknown";
     }
     return row;
 }
@@ -91,7 +109,7 @@ inline Sample execute(RE::UI* ui,Action action,const json& args,const Epoch& epo
         Value item;
         if (Clock::now()>=end || !entries.GetElement(i,&item) || !item.IsObject())
             return Sample::failed("listIncomplete");
-        rows.push_back(record(item,i));
+        rows.push_back(record(item,i,t.method=="selectOption"));
     }
     auto selection=member(list,"selectedIndex");
     const auto active=context(t,movie);
@@ -131,7 +149,7 @@ inline Sample execute(RE::UI* ui,Action action,const json& args,const Epoch& epo
         return Sample::failed("selectionOutcomeUnknown",true);
     auto chosen=get(movie,t.path+".selectedEntry");
     auto pos=get(movie,t.path+".selectedIndex");
-    if (!pos.IsNumber() || pos.GetNumber()!=i || !chosen.IsObject() || record(chosen,i)!=row || !valid())
+    if (!pos.IsNumber() || pos.GetNumber()!=i || !chosen.IsObject() || record(chosen,i,t.method=="selectOption")!=row || !valid())
         return Sample::failed("selectionNotVerified",true);
     if (activate) {
         auto method=std::string(t.dialogue?conversation:panel)+"."+t.method;

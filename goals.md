@@ -465,7 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Live SE 20270102-174313-107b33 and VR 20270102-175423-4f7891 observed menu stacks. Both builds now support bounded Scaleform inspection, message buttons with fresh observations and optional SKSE Menu Framework main-window discovery and toggle. Added observed list selection for conversations and SkyUI, journal and MCM controls, sampled HUD history and unresolved layer reporting. Portable tests cover observation expiry, replacements, HUD repeats and world changes. Live interaction checks pending.",
+    "progress": "SE 20270102-193031-4acc67 opened and closed the optional SKSE Menu Framework main window, refused a stale toggle and verified a controlled Debug.Notification and Debug.MessageBox via native readback. The MCM test matched SKY UI incorrectly, stopped after the list and closed the journal. Test selector corrected. NPC, advanced MCM and VR trials pending.",
     "completedOn": ""
   },
   {
@@ -478,7 +478,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-185537-9b5dda identified vanilla Helgen choice MESG 000947D2 and Skyrim.esm as owner and final provider. The name prompt reported the initiating Autotest action, MessageBox.swf and the engine callback separately. No script inferred. Stale choice rejected. More origins and VR pending.",
+    "progress": "SE 20270102-192712-06e1bd identified the Helgen choice MESG 000947D2 and Skyrim.esm as owner and final provider. Name prompt linked to the explicit editor action. Loading warning showed an engine callback without any guessed author. Controlled Papyrus Debug.MessageBox in 20270102-193031-4acc67 showed no record or inferred sender. Need direct SKSE and VR cases.",
     "completedOn": ""
   },
   {

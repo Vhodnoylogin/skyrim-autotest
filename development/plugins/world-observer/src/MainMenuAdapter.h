@@ -33,7 +33,8 @@ inline Sample execute(RE::UI* ui,Action action,const Epoch& epoch,Deadline end) 
         return current.IsString() && current.GetString()?current.GetString():"";
     };
     const auto before=state();
-    if (before!="Main" && before!="MainConfirm") return Sample::failed("unsupportedMainMenuState");
+    const bool browser=before=="SaveLoad" || before=="SaveLoadConfirm" || before=="CharacterLoad";
+    if (before!="Main" && before!="MainConfirm" && !(browser && action==Action::mainMenu)) return Sample::failed("unsupportedMainMenuState");
     auto list=read("MainList.entryList");
     if (!list.IsArray() || !list.GetArraySize() || list.GetArraySize()>32)
         return Sample::failed("mainMenuListUnavailable");
@@ -43,7 +44,9 @@ inline Sample execute(RE::UI* ui,Action action,const Epoch& epoch,Deadline end) 
     const json quitEntry={{"text","$QUIT"},{"index",Target==Edition::vr?7:9},{"disabled",false}};
     const bool resume=action==Action::selectContinue || action==Action::resumeLatest;
     const json continueEntry={{"text","$CONTINUE"},{"index",0},{"disabled",false}};
-    const auto& target=quit?quitEntry:(resume?continueEntry:newEntry);
+    const json loadEntry={{"text","$LOAD"},{"index",2},{"disabled",false}};
+    const bool load=action==Action::openLoad;
+    const auto& target=quit?quitEntry:(resume?continueEntry:(load?loadEntry:newEntry));
     int position=-1;
     const auto length=list.GetArraySize();
     for (std::uint32_t i=0;i<length;++i) {
@@ -58,7 +61,7 @@ inline Sample execute(RE::UI* ui,Action action,const Epoch& epoch,Deadline end) 
     const auto current=entry(read("MainList.selectedEntry"));
     if (state()!=before || list.GetArraySize()!=length) return Sample::failed("mainMenuChanged");
     if (action==Action::mainMenu)
-        return {json{{"state",before},{"entries",std::move(rows)},{"newSelected",current==newEntry},{"quitSelected",current==quitEntry},{"continueSelected",current==continueEntry},{"selected",current}},nullptr};
+        return {json{{"state",before},{"entries",std::move(rows)},{"newSelected",current==newEntry},{"quitSelected",current==quitEntry},{"continueSelected",current==continueEntry},{"loadSelected",current==loadEntry},{"selected",current}},nullptr};
     auto safe=[&] {
         // VR's main menu may itself be modal. Only overlays above it can intercept input.
         bool found=false;
@@ -71,9 +74,9 @@ inline Sample execute(RE::UI* ui,Action action,const Epoch& epoch,Deadline end) 
             !ui->IsMenuOpen("MessageBoxMenu") && !ui->IsMenuOpen("Loading Menu") &&
             state()==before;
     };
-    if (position<0 || !safe()) return Sample::failed(quit?"quitUnavailable":resume?"continueUnavailable":"newGameUnavailable");
+    if (position<0 || !safe()) return Sample::failed(quit?"quitUnavailable":resume?"continueUnavailable":load?"loadUnavailable":"newGameUnavailable");
     Value result;
-    if ((action==Action::selectNew || action==Action::selectQuit || action==Action::selectContinue) && before=="Main") {
+    if ((action==Action::selectNew || action==Action::selectQuit || load || action==Action::selectContinue) && before=="Main") {
         if (!movie->SetVariable(path("MainList.selectedIndex").c_str(),Value(double(position))) ||
             !selected() || !safe()) return Sample::failed("selectionNotConfirmed",true);
         Value arg(0.0);

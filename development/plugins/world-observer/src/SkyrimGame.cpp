@@ -121,7 +121,7 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
     if (action==Action::surface) return ui_support::inspect(ui,args,end);
     if (action==Action::intro) return intro::inspect(ui);
     if (action==Action::resetIntro) return intro::restore();
-    if (action==Action::mainMenu || action==Action::selectNew || action==Action::confirmNew ||
+    if (action==Action::mainMenu || action==Action::openLoad || action==Action::selectNew || action==Action::confirmNew ||
         action==Action::selectQuit || action==Action::confirmQuit || action==Action::skipIntro)
         return main_menu::execute(ui,action,expected,end);
     if (action==Action::snapshot) {
@@ -164,7 +164,7 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
     if (action==Action::editorControls || action==Action::race || action==Action::slider ||
         action==Action::character || action==Action::finishEditor || action==Action::showName ||
         action==Action::nameEditor) return character::execute(ui,player,action,args,expected,end);
-    if (action==Action::listSaves || action==Action::loadSave ||
+    if (action==Action::listSaves || action==Action::selectLoad || action==Action::loadSave ||
         action==Action::selectContinue || action==Action::resumeLatest || action==Action::toMenu)
         return save_menu::execute(action,args,ui,expected,end,ready(player,ui));
     if (action==Action::scene) {

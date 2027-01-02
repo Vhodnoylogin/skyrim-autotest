@@ -111,7 +111,7 @@ void run() {
         CHECK(resultMatches(a,{},{{"dispatched",true}}));
         CHECK(!resultMatches(a,{},{{"dispatched",false}}));
     }
-    for(auto a:{Action::loadSave,Action::selectContinue,Action::resumeLatest}) {
+    for(auto a:{Action::selectLoad,Action::loadSave,Action::selectContinue,Action::resumeLatest}) {
         const Json args{{"name","SaveA"}};
         CHECK(resultMatches(a,args,{{"name","SaveA"},{"dispatched",true}}));
         CHECK(!resultMatches(a,args,{{"name","SaveB"},{"dispatched",true}}));
@@ -129,9 +129,13 @@ void run() {
     auto valid=[](std::string_view name,const Json& args) {
         try { validate(describe(name),args); return true; } catch(const std::invalid_argument&) { return false; }
     };
+    CHECK(valid("menu.openLoad",Json::object()));
+    CHECK(!valid("menu.openLoad",{{"name","a"}}));
+    CHECK(!valid("menu.selectLoad",Json::object()));
+    CHECK(valid("menu.selectLoad",{{"name","Test_01"}}));
     CHECK(valid("menu.load",{{"name","Test_01"}}));
     for(auto bad:{"../load","path\\foo","C:bar","test. ","save*","a.","","a\nb"})
-        for (auto command:{"menu.selectContinue","menu.continue","menu.load"})
+        for (auto command:{"menu.selectLoad","menu.selectContinue","menu.continue","menu.load"})
             CHECK(!valid(command,{{"name",bad}}));
     CHECK(valid("ui.answer",{{"observation","same"},{"index",0}}));
     for (auto i:Json::array({-1,0.1,true,256,"2"})) CHECK(!valid("ui.answer",{{"observation","same"},{"index",i}}));

@@ -1,9 +1,11 @@
 #pragma once
 #include "WorldRuntime.h"
 #include "MainMenuAdapter.h"
+#include "UiSupport.h"
 #include "autotest/Game.h"
 #include <filesystem>
 #include <algorithm>
+#include <optional>
 
 namespace observer::world::save_menu {
 using namespace autotest;
@@ -88,6 +90,99 @@ inline Sample dispatch(const std::string* stem,const Epoch& epoch,Deadline end) 
     return {std::move(result),nullptr};
 }
 
+// Resolve the index the game itself uses for LoadGame. Sorting ESS timestamps
+// cannot reproduce the menu's active character filter or batch population.
+struct Browser {
+    using Value=RE::GFxValue;
+    static inline const std::string base=main_menu::prefix;
+    static inline const std::string listPath=base+"SaveLoadListHolder.SaveLoadList_mc";
+    RE::GFxMovieView* movie;
+    std::string state() const { return ui_support::text(ui_support::get(movie,base+"strCurrentState")); }
+    Value listField(const char* field) const { return ui_support::get(movie,listPath+"."+field); }
+    bool selected(std::size_t index) const {
+        const auto value=listField("selectedIndex");
+        return value.IsNumber() && value.GetNumber()==index;
+    }
+    json order() const {
+        const auto current=state();
+        json view={{"state",current},{"ready",false}};
+        if (current!="SaveLoad" && current!="SaveLoadConfirm") return view;
+        auto list=listField("entryList");
+        if (!list.IsArray()) return view;
+        const auto count=list.GetArraySize();
+        view["visibleCount"]=count;
+        auto* manager=RE::BGSSaveLoadManager::GetSingleton();
+        if (!manager) return view;
+        const auto& files=manager->saveGameList;
+        view["engineCount"]=files.size();
+        if (!count || count>4096 || files.size()!=count) return view;
+        json order=json::array();
+        for (const auto* file:files) {
+            if (!file || file->fileName.empty()) return view;
+            std::string name=file->fileName.c_str();
+            if (name.size()>259 || !ui_support::utf8(name)) return view;
+            if (name.ends_with(".ess") || name.ends_with(".ESS")) name.resize(name.size()-4);
+            if (name.empty()) return view;
+            order.push_back(std::move(name));
+        }
+        if (state()!=current || list.GetArraySize()!=count) return view;
+        view["ready"]=true;
+        view["names"]=std::move(order);
+        return view;
+    }
+};
+struct Choice {
+    Epoch epoch;
+    std::string name;
+    fs::file_time_type modified;
+    std::uintmax_t bytes;
+    std::size_t index;
+    const RE::GFxMovieView* movie;
+    Clock::time_point expires;
+};
+inline std::optional<Choice> pending;
+
+inline Sample named(RE::UI* ui,const Save& file,bool selecting,const Epoch& epoch,Deadline end) {
+    auto menu=ui->GetMenu("Main Menu");
+    if (!menu || !menu->uiMovie) return Sample::failed("mainMenuUnavailable");
+    Browser browser{menu->uiMovie.get()};
+    auto view=browser.order();
+    if (view.at("state")!=(selecting?"SaveLoad":"SaveLoadConfirm"))
+        return Sample::failed("wrongLoadMenuState");
+    if (!view.at("ready").get<bool>()) return Sample::failed("loadListNotReady");
+    const auto& order=view.at("names");
+    auto row=std::find(order.begin(),order.end(),file.name);
+    if (row==order.end() || std::count(order.begin(),order.end(),file.name)!=1)
+        return Sample::failed("saveNotInVisibleList");
+    const auto i=static_cast<std::size_t>(row-order.begin());
+    auto valid=[&] {
+        return ui_support::foreground(ui,menu.get()) && !ui->IsMenuOpen("MessageBoxMenu") &&
+            browser.order()==view && ui_support::before(epoch,end);
+    };
+    if (!valid()) return Sample::failed("loadListChanged");
+    RE::GFxValue out;
+    if (selecting) {
+        pending.reset();
+        if (ui_support::truth(browser.listField("disableSelection")) ||
+            ui_support::truth(browser.listField("listAnimating"))) return Sample::failed("loadListNotInteractive");
+        if (!browser.movie->SetVariable((Browser::listPath+".selectedIndex").c_str(),RE::GFxValue(double(i))) ||
+            !browser.selected(i) || !valid()) return Sample::failed("loadSelectionNotVerified",true);
+        RE::GFxValue argument(0.0);
+        if (!browser.movie->Invoke((Browser::listPath+".onItemPress").c_str(),&out,&argument,1))
+            return Sample::failed("loadSelectionOutcomeUnknown",true);
+        pending=Choice{epoch,file.name,file.modified,file.bytes,i,browser.movie,Clock::now()+std::chrono::seconds(30)};
+    } else {
+        if (!pending || pending->epoch!=epoch || pending->index!=i || pending->movie!=browser.movie ||
+            pending->name!=file.name || pending->modified!=file.modified || pending->bytes!=file.bytes ||
+            pending->expires<Clock::now() || !browser.selected(i)) return Sample::failed("loadSelectionChanged");
+        pending.reset();
+        if (!browser.movie->Invoke((Browser::base+"onAcceptPress").c_str(),&out,nullptr,0))
+            return Sample::failed("confirmationOutcomeUnknown",true);
+    }
+    return {json{{"dispatched",true},{"name",file.name},{"index",i},
+        {"function",selecting?"selectLoad":"confirmLoad"}},nullptr};
+}
+
 inline Sample execute(Action action,const json& args,RE::UI* ui,const Epoch& epoch,Deadline end,bool playable) {
     if (action==Action::toMenu)
         return playable?dispatch(nullptr,epoch,end):Sample::failed("worldUnavailable");
@@ -96,10 +191,31 @@ inline Sample execute(Action action,const json& args,RE::UI* ui,const Epoch& epo
         return Sample::failed("saveMenuUnavailable");
     std::vector<Save> saves;
     auto result=list(saves,end);
-    if (!result.error.empty() || action==Action::listSaves) return result;
+    if (!result.error.empty()) return result;
+    if (action==Action::listSaves) {
+        auto menu=ui->GetMenu("Main Menu");
+        if (menu && menu->OnStack() && menu->uiMovie) {
+            auto visible=Browser{menu->uiMovie.get()}.order();
+            if (visible.contains("names")) {
+                // Return only indices of the bounded list already disclosed above.
+                auto& order=visible.at("names");
+                for (auto& row:result.value.at("saves")) {
+                    auto item=std::find(order.begin(),order.end(),row.at("name"));
+                    if (item!=order.end() && std::count(order.begin(),order.end(),row.at("name"))==1)
+                        row["menuIndex"]=item-order.begin();
+                }
+                visible.erase("names");
+            }
+            result.value["browser"]=std::move(visible);
+        }
+        return result;
+    }
     const auto& name=args.at("name").get_ref<const std::string&>();
     if (std::count_if(saves.begin(),saves.end(),[&](const Save& s){return s.name==name;})!=1)
         return Sample::failed("saveNotFound");
+    if (action==Action::selectLoad || (action==Action::loadSave && ui->IsMenuOpen("Main Menu")))
+        return named(ui,*std::find_if(saves.begin(),saves.end(),[&](const Save& s){return s.name==name;}),
+            action==Action::selectLoad,epoch,end);
     const bool resume=action==Action::selectContinue || action==Action::resumeLatest;
     if (resume &&
         (saves.front().name!=name || result.value.at("latestAmbiguous")==true))
