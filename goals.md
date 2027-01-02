@@ -343,7 +343,7 @@
   {
     "id": "native-cycle",
     "product": "Autotest",
-    "goal": "Build a C++ core, CLI, action catalogue, JSON scenario reader, Bridge client, deadlines, receipts and result writer. Run a complete script cycle without importing Autotest Python modules. Keep Queue 0.6.0 compatibility.",
+    "goal": "Build a C++ core library, SKSE adapter and host interface, action catalogue, JSON scenario reader, Bridge client, deadlines, receipts and result writer. Run a complete script cycle without importing Autotest Python modules. Keep Queue 0.6.0 compatibility.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
@@ -583,7 +583,7 @@
   {
     "id": "queue-native",
     "product": "Queue",
-    "goal": "Only after Autotest 0.10.0 implementation, build native C++ service, CLI and Dashboard together. Observe MO2 and Vortex concurrently, preserve existing clients, tickets, history and recovery.",
+    "goal": "Only after Autotest 0.10.0 implementation, build native C++ service, CLI and Dashboard together. Observe MO2 and Vortex concurrently, require matching protocol versions, drain tickets and preserve history and recovery.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
@@ -674,6 +674,7 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
+    "progress": "2027-01-02: Unpublished Nexus 207361 holds Physics 0.7.1 (SHA-256 6be746b9031b65ac7fe62e178a423b037205fc9274934037fdcea37d855848c3). Main page 194830 archived the previous listing. Artwork and publication remain pending.",
     "completedOn": ""
   },
   {

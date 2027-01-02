@@ -21,7 +21,13 @@ Agreed with Bridge. Reference commits are Autotest 8a3b60d and Bridge e48c353.
    assumption in connection, runner, guardian, queue handoff and recovery.
    For a missing operation send Bridge the smallest reproducer and propose
    a capability. Prove the interface with a fake provider lacking MO2 paths.
-3. Build a C++ library and CLI. First vertical test: one JSON inspect.scene
+3. Build a C++ library with an SKSE adapter for in-game actions. Keep the
+   catalogue independent of its host. Prefer zero new executables in core archives.
+   Pre-launch, restart, crash recovery and post-exit verification need a host
+   outside Skyrim. Evaluate a shared host with Queue before adding a standalone
+   executable. Keep Queue optional and separate ownership of scheduling and tests.
+   CLI is an interface, not a requirement for a separate binary.
+   First vertical test: one JSON inspect.scene
    step (existing inspect tool with kind=scene), validate and compile it for
    script and agent, compare requests and assertions with the existing Python
    modules, then run on one prepared SE session. Add reference pose and menu
@@ -121,9 +127,9 @@ Geometry alone cannot establish lighting, textures or occlusion.
   gate-market, market-Dragonsreach, homes-Jorrvaskr; Winterhold approach-center,
   center-bridge, ruins-outskirts. Verify paths in game. 0.3.0 compares runs
   and segments. 0.4.0 expands Stress. Telemetry levels belong to core.
-- Plan a separate Nexus add-on hub for Physics, Video and Benchmark. Preserve
+- [Nexus add-on hub](https://www.nexusmods.com/skyrimspecialedition/mods/207361) is a draft. Physics 0.7.1 was transferred and archived on the core page. Add artwork before publication. Preserve
   update paths and links, review each package independently. Core LICENSE
   already says MIT. Changing page permissions does not relicense dependencies.
-  Keep existing listings intact until an approved migration.
+  Keep the hub unpublished pending approval.
 - Future shared Bethesda core retains game-independent contracts and per-game
   builds. Skyrim bindings stay in the Skyrim adapter.

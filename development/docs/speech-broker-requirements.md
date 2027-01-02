@@ -15,16 +15,19 @@ Persist decisions and timestamps in the run directory, never raw audio by defaul
 ## Worker v1
 
 Local subprocess, UTF-8 JSON lines over stdin/stdout. Diagnostics on stderr.
+Use timeoutMs 100..180000. Keep duplicate protection across worker restarts in the client.
 One request and one terminal response per unique id. Example:
 
 ~~~json
-{"version":1,"id":"turn-17","op":"speakListen","timeoutMs":30000,"args":{"text":"Ready?","voice":"Irina","inputId":"selected-in","outputId":"selected-out","maxMs":10000,"echoGuardMs":250}}
+{"version":1,"id":"turn-17","op":"speakListen","timeoutMs":30000,"args":{"text":"Ready?","voice":"ru_RU-irina-medium","inputId":"selected-in","outputId":"selected-out","maxMs":10000,"echoGuardMs":250}}
 ~~~
 
 - status, devices, warmup with {} discover ASR, TTS, audio, selected device IDs
   and speakListen. Report unavailable components individually. No implicit
-  default device or background listening. Use the same absolute --listen-lock
-  for all workers and the game adapter.
+  default device or background listening. Pick the voice from status.voices.
+  Share one absolute --listen-lock across live workers. The game DLL and worker
+  coordinate through the named Windows event Local\SpeechBroker.Audio.v1.
+  Pause game capture explicitly before a turn. The DLL does not read the CLI lock.
 - listen(inputId,maxMs), transcribe(wav), speak(text,voice,outputId),
   synthesize(text,voice,wav). A matching successful speak requires played=true,
   outputId and audioMs. A WAV file or elapsed duration cannot confirm playback.

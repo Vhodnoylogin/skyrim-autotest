@@ -7,7 +7,7 @@ The next implementation is C++ immediately, with no Python interim release.
 
 One per-user broker owns scheduling and durable transactions. Separate native
 CLI and read-only Dashboard use versioned local IPC restricted to that user.
-Keep service data outside installed binaries. Preserve short request/status/
+Keep service data outside installed binaries. Provide short request/status/
 acquire/release/cancel/list calls, caller keys, issue order and recovery.
 Keep explicit client and server version negotiation. A queue grant is not
 authorization to start programs, edit profiles or close windows.
@@ -31,9 +31,10 @@ A manual session always wins. Do not force-close processes to clear a queue.
 
 ## Migration and 0.8.0
 
-0.6.0 clients pin Python source hashes and import the API. Matching CLI spelling
-alone does not preserve compatibility. Inventory every consumer, deliver a
-tested native endpoint client or explicit compatibility adapter first. Rehearse
+0.6.0 clients pin Python source hashes and import the API. There is no cross-version
+compatibility commitment. Ship matched clients and broker with a protocol handshake.
+Refuse mismatches without bypassing scheduling. Drain existing tickets before switching.
+Use one executable for broker, CLI and Dashboard modes where feasible. Rehearse
 with a copied database and recorded traces. Require quiescence, verified backup,
 single-writer switch, history and ordering checks, rollback drill and refusal of
 incompatible clients. Never operate two live schedulers for one resource pool.
