@@ -49,7 +49,7 @@ $null = New-Item -ItemType Directory -Path $folder
 $summary = [ordered]@{}
 try {
     $targets = [ordered]@{se=$SeBuild; vr=$VrBuild; queue=$QueueBuild}
-    $names = @{se='Skyrim-Autotest-SE-AE-0.10.0.zip'; vr='Skyrim-Autotest-VR-0.10.0.zip'; queue='Skyrim-Launch-Queue-0.7.0.zip'}
+    $names = @{se='Skyrim-Autotest-SE-AE-0.11.0.zip'; vr='Skyrim-Autotest-VR-0.11.0.zip'; queue='Skyrim-Launch-Queue-0.7.0.zip'}
     Assert-PackageCondition ($report.packages.Count -eq 3 -and $sums.Count -eq 3) 'Expected three packages'
     $schemas = @()
     foreach ($part in $targets.Keys) {
@@ -69,7 +69,7 @@ try {
             $body = $utf8.GetString([IO.File]::ReadAllBytes($doc.FullName))
             Assert-PackageCondition (!$body.Contains([char]0xfffd)) "Invalid text in $($doc.Name)"
         }
-        $expected = if ($queue) { '0.7.0' } else { '0.10.0' }
+        $expected = if ($queue) { '0.7.0' } else { '0.11.0' }
         Assert-PackageCondition ($index.component -ceq $part -and $index.version -ceq $expected) 'Wrong package identity'
         Assert-PackageCondition ($index.schema -ceq 'autotest-native-package/1' -and $index.queueVersion -ceq '0.7.0' -and $index.queueProtocol -ceq 'launch-queue/1') 'Incorrect Queue requirements'
         if (!$queue) {

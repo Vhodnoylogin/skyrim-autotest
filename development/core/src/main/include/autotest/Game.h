@@ -11,8 +11,14 @@ using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
 
-enum class Action { scene, pose, node, menu, count, add };
-enum class ArgumentType { text, flag, quantity };
+enum class Action {
+    scene, pose, node, menu, count, add, snapshot, mainMenu, selectNew, confirmNew,
+    selectQuit, confirmQuit, listSaves, openLoad, showAll, selectLoad, loadSave, selectContinue, resumeLatest, toMenu,
+    intro, skipIntro, resetIntro, character, editorControls, race, slider, finishEditor, showName, nameEditor,
+    dialog, answer, surface, framework, frameworkToggle,
+    list, choose, leaveDialogue, journal, mcm, notifications, dismissTutorial
+};
+enum class ArgumentType { text, flag, quantity, index, row, numeric, stem, path };
 
 struct Argument {
     std::string_view name;
@@ -28,6 +34,7 @@ struct Description {
 };
 std::span<const Description> actions();
 const Description& describe(std::string_view name);
+const Description& describe(Action id);
 void validate(const Description&, const Json& args);
 Json resultSchema(Action, std::string_view distanceUnit);
 bool resultMatches(Action, const Json& args, const Json& value);

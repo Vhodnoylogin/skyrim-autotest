@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AutotestCore VERSION 0.10.0 LANGUAGES CXX)
+project(AutotestCore VERSION 0.11.0 LANGUAGES CXX)
 # No game SDK, platform headers, or transport are part of the public API.
 add_library(autotest_core STATIC src/main/Execution.cpp src/main/Actions.cpp)
 target_include_directories(autotest_core PUBLIC src/main/include)

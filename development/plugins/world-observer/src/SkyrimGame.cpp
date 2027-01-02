@@ -1,5 +1,11 @@
 #include "WorldRuntime.h"
 #include "SkyrimGame.h"
+#include "MainMenuAdapter.h"
+#include "SaveMenuAdapter.h"
+#include "CharacterAdapter.h"
+#include "FrameworkAdapter.h"
+#include "ListAdapter.h"
+#include "NotificationAdapter.h"
 #include <future>
 #include <memory>
 
@@ -110,11 +116,65 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
     if (Clock::now()>=end) return Sample::failed("deadline");
     const auto ui=RE::UI::GetSingleton();
     if (!ui) return Sample::failed("uiUnavailable");
+    if (action==Action::framework || action==Action::frameworkToggle) return framework::execute(action,args,expected,end);
+    if (action==Action::dialog || action==Action::answer) return dialog::execute(ui,action,args,expected,end);
+    if (action==Action::dismissTutorial) return dialog::dismissTutorial(ui,args,expected,end);
+    if (action==Action::surface) return ui_support::inspect(ui,args,end);
+    if (action==Action::intro) return intro::inspect(ui);
+    if (action==Action::resetIntro) return intro::restore();
+    if (action==Action::mainMenu || action==Action::openLoad || action==Action::selectNew || action==Action::confirmNew ||
+        action==Action::selectQuit || action==Action::confirmQuit || action==Action::skipIntro)
+        return main_menu::execute(ui,action,expected,end);
+    if (action==Action::snapshot) {
+        json names=json::array(),layers=json::array();
+        if (ui->menuStack.size()>128) return Sample::failed("menuStackLimit");
+        bool complete=true;
+        for (const auto& window:ui->menuStack) {
+            if (!window) return Sample::failed("menuStackChanged");
+            const char* name=nullptr;
+            bool ambiguous=false;
+            for (const auto& entry:ui->menuMap) {
+                if (entry.second.menu.get()!=window.get()) continue;
+                if (name) { ambiguous=true; break; }
+                name=entry.first.c_str();
+            }
+            json layer={{"index",layers.size()},{"name",nullptr},{"modal",window->Modal()},
+                        {"movie",static_cast<bool>(window->uiMovie)},
+                        {"movieAsset",ui_support::movieAsset(window->uiMovie.get())}};
+            if (!ambiguous && name && *name && std::strlen(name)<=256 && ui_support::utf8(name)) {
+                names.push_back(name);
+                layer["name"]=name;
+            } else {
+                complete=false;
+                layer["reason"]=ambiguous?"ambiguousMenuName":"unresolvedMenuName";
+            }
+            layers.push_back(std::move(layer));
+        }
+        dialog::watch(ui);
+        dialog::tutorial.reset();
+        if (complete && !layers.empty() && layers.back().at("name")=="Tutorial Menu") {
+            auto id=dialog::tutorialIdentity(ui);
+            if (!id.is_null() && ui_support::before(expected,end))
+                layers.back()["dismissObservation"]=dialog::tutorial.record("tutorial",expected,std::move(id),Clock::now());
+        }
+        return {json{{"menus",std::move(names)},{"layers",std::move(layers)},{"complete",complete},
+                     {"paused",ui->GameIsPaused()},{"modal",ui->IsModalMenuOpen()}},nullptr};
+    }
     if (action==Action::menu) {
         const auto name=args.at("name").get<std::string>();
         return {json{{"name",name},{"open",ui->IsMenuOpen(name)},{"paused",ui->GameIsPaused()}},nullptr};
     }
     const auto player=RE::PlayerCharacter::GetSingleton();
+    if (action==Action::notifications) return notifications::observe(ui,expected,end);
+    if (action==Action::list || action==Action::choose || action==Action::leaveDialogue)
+        return lists::execute(ui,action,args,expected,end);
+    if (action==Action::journal || action==Action::mcm) return lists::toggle(ui,action,args,expected,end,ready(player,ui));
+    if (action==Action::editorControls || action==Action::race || action==Action::slider ||
+        action==Action::character || action==Action::finishEditor || action==Action::showName ||
+        action==Action::nameEditor) return character::execute(ui,player,action,args,expected,end);
+    if (action==Action::listSaves || action==Action::showAll || action==Action::selectLoad || action==Action::loadSave ||
+        action==Action::selectContinue || action==Action::resumeLatest || action==Action::toMenu)
+        return save_menu::execute(action,args,ui,expected,end,ready(player,ui));
     if (action==Action::scene) {
         // Alternative starts can omit NewGame. Establish the initial generation
         // exactly once, invalidate the stale request, then require a fresh read.
@@ -147,11 +207,17 @@ Json SkyrimGame::identity() const {
             {"itemSyntax","nonzero 0x runtime FormID of an inventory item"},
             {"frameAvailable",Target==Edition::vr},{"menuNames","exact names registered with the game's UI"}};
 }
-std::string SkyrimGame::unavailable(Action) const {
+std::string SkyrimGame::unavailable(Action action) const {
+    if ((action==Action::dialog || action==Action::answer) && !dialog::supported()) return "messageBoxApiUnavailable";
     if (!SKSE::GetTaskInterface()) return "gameTaskQueueUnavailable";
+    if (action==Action::framework || action==Action::frameworkToggle) return framework::Api{}.missing();
     return {};
 }
-void SkyrimGame::check(Action, const Json& args) const {
+void SkyrimGame::check(Action action, const Json& args) const {
+    if ((action==Action::list || action==Action::choose) &&
+        !lists::pathMatches(args.at("name"),args.value("path",std::string{}))) throw std::invalid_argument("invalidListPath");
+    if (action==Action::leaveDialogue && args.at("name")!="dialogue") throw std::invalid_argument("notDialogue");
+    if (args.contains("path") && !ui_support::validPath(args.at("path").get<std::string>())) throw std::invalid_argument("invalidUiPath");
     if (args.contains("ref")) (void)reference(args.at("ref"));
     if (args.contains("item")) (void)Form(args.at("item"));
 }
@@ -163,8 +229,9 @@ Sample SkyrimGame::perform(Action action,Json args,Epoch expected,Deadline end) 
     auto job=std::make_shared<Task>();
     if (waiting.fetch_add(1)>=4) return Sample::failed("taskCapacity");
     auto future=job->result.get_future();
-    if (action==Action::add) end=std::min(end,Clock::now()+500ms);
-    tasks->AddTask([job,action,args=std::move(args),expected=std::move(expected),end] {
+    const bool modifies=describe(action).modifies;
+    if (modifies) end=std::min(end,Clock::now()+500ms);
+    tasks->AddTask([job,action,modifies,args=std::move(args),expected=std::move(expected),end] {
         if (job->claimed.exchange(true)) return;
         try {
             auto sample=onMain(action,args,expected,end);
@@ -174,11 +241,11 @@ Sample SkyrimGame::perform(Action action,Json args,Epoch expected,Deadline end) 
             }
             job->result.set_value(std::move(sample));
         } catch (...) {
-            job->result.set_value(Sample::failed("gameTaskFailed",action==Action::add));
+            job->result.set_value(Sample::failed("gameTaskFailed",modifies));
         }
     });
     if (future.wait_until(end)==std::future_status::ready) return future.get();
     const bool started=job->claimed.exchange(true);
-    return Sample::failed(started?"taskResultUnknown":"expiredBeforeStart",started && action==Action::add);
+    return Sample::failed(started?"taskResultUnknown":"expiredBeforeStart",started && modifies);
 }
 }  // namespace observer::world

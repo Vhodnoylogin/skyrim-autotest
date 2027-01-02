@@ -426,6 +426,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "Stock SE 20270102-192712-06e1bd and VR 20270102-201059-ca2162 passed cold Continue. Fixed reversed engine and display order in d33b29e. SE 20270102-195742-3cfe0d and VR 20270102-204819-704df3 selected the older save on restart using fileNum, rejected confirmation of the other file, distinguished inventory markers and verified exits and checkpoint receipt. Both displayed names were truncated identically in VR.",
     "completedOn": ""
   },
   {
@@ -438,6 +439,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "Virtual VR 20270102-201059-ca2162 and SE 20270102-192712-06e1bd used MQQuickstart 3 for New and restored 0. HelgenKeep01 reached stage 1000 while the completion flag stayed false. VR uses SkyrimVR.esm and the VR ControlMap data. In 20270102-203309-488b95 VR and 20270102-205209-acaf3b SE, verified the Realm of Lorkhan override, ordinary New, RealmLorkhan on both loads and all four input flags against game Papyrus calls.",
     "completedOn": ""
   },
   {
@@ -450,6 +452,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "Stock SE 20270102-192712-06e1bd and VR 20270102-201059-ca2162 exposed 10 races and 47 sliders. Verified Redguard female, head preset, weight 40, name and appearance through restart. SE RaceMenu and virtual VR RaceMenu VR 2 exposed 10 races and 194 controls, with unsupported callbacks marked. VR 20270102-204030-e1d6bf verified the edits again after a load, but exit failed. Reproduced the exact Windows fault in skee64.dll 0.1.125 directly from Main Menu with no Autotest DLL loaded in control run 20270102-204648-d84a91. See development/docs/interaction-tests.md. Use the stock VR editor for restart testing.",
     "completedOn": ""
   },
   {
@@ -462,6 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "SE 20270102-202407-e9898e and virtual VR 20270102-204819-704df3 passed SKSE Menu Framework, HUD history, Papyrus prompt, SkyUI General, typed native prompt and a conversation with Hulda. Refused stale input. Confirmed five topics, chose an information request, observed progression, a fresh list and verified closure. In VR verified tutorial dismissal, transparent closed panel and a 0 to 20 row refresh. One fresh scene read followed a Queue refusal on changing processes with the same verified binding. Both exits zero, saved pairs and deployments restored.",
     "completedOn": ""
   },
   {
@@ -474,6 +478,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "progress": "SE 20270102-202407-e9898e and VR 20270102-204030-e1d6bf isolated Skyrim.esm 000947D2, the editor confirmation, Papyrus and known callback ATMessageSource.dll followed by a box without a callback. The optional fixture uses 51421 and only an explicit event. VR 20270102-203309-488b95 also reported the Realm of Lorkhan override of the same message. The caller stays unknown when evidence only identifies a resource or callback.",
     "completedOn": ""
   },
   {
@@ -671,15 +676,29 @@
     "completedOn": "2027-01-02"
   },
   {
-    "id": "queue-resources",
+    "id": "queue-vortex-observer",
     "product": "Queue",
-    "goal": "Schedule compatible resource sets fairly. Protect shared roots, manual sessions, input, SteamVR and benchmark exclusivity. Test crash recovery and mixed clients.",
+    "goal": "Record Vortex process lifetimes as observed by Queue, keep Electron children separate and distinguish registered binaries from verified profile or game sessions. Require live Bridge evidence before permitting launches or deployment handoff.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
       "VR"
     ],
     "targetRelease": "0.8.0",
+    "progress": "Added history vortex with PID, creation FILETIME, image, initial parent evidence, matching targets and sample times. Offline checks cover child grouping, incomplete samples, PID reuse, concurrent installations, restart, pagination and preservation across rollback. Bridge 3.1.0 has no live profile, reservation or launch API. Treat unverified deployments as blockers and keep credentials and command lines out of observations.",
+    "completedOn": ""
+  },
+  {
+    "id": "queue-resources",
+    "product": "Queue",
+    "goal": "Acquire only resources the requested run needs. Allow a background Skyrim SE/AE test during an unrelated SteamVR game when their resources are disjoint. Report the specific conflicting resource, protect shared roots, manual sessions, input and benchmarks, and check fair scheduling and crash recovery.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.8.0",
+    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 110 resource and 106 provider assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
     "completedOn": ""
   },
   {
@@ -887,6 +906,42 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "2027-01-02",
-    "progress": "Autotest 30efcc5 SE/AE 63a00c21 and VR 03887018 passed two identical packaging passes, independent extraction, exact version, schema and guide checks. Six live cycles ran both modes with Queue c999995, Bridge 7d09da5 and DevBench 1.46.0. Release copy and migration notes staged. No publication. Older SE games and physical VR have separate scope."
+    "progress": "Autotest 30efcc5 SE/AE 63a00c21 and VR 03887018 passed two identical packaging passes, independent extraction, exact version, schema and guide checks. Six live cycles ran both modes with Queue c999995, Bridge 7d09da5 and DevBench 1.46.0. Publication tracked in native-delivery and nexus-delivery. Older SE games and physical VR have separate scope."
+  },
+  {
+    "id": "native-delivery",
+    "product": "Autotest",
+    "goal": "Publish paired Autotest and Queue on GitHub and install with Bridge 3.0.0 on both test stations. GitHub v0.10.0 assets matched all three SHA256. SE 16/16, VR 23/23. Bridge reported 38/38 each. Queue imported 2301 notices and closed both install tickets.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02"
+  },
+  {
+    "id": "nexus-delivery",
+    "product": "Autotest",
+    "goal": "Confirm Nexus delivery of both Autotest editions, Launch Queue and the main MO2 API Bridge package.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02",
+    "progress": "Owner confirmed all three uploads on Nexus 194830. Public summary, description, three file descriptions and both changelogs verified after reload. Queue notes preserve the historical Autotest 0.7.0 entry. Bridge team confirmed Main Primary 3.0.0 in the editor on 194799. Public visibility of Bridge and the separate Research update were not verified here."
+  },
+  {
+    "id": "vr-driver-calibration",
+    "product": "Autotest",
+    "goal": "Compare the same save, tracking origin, height, head and hand poses, button transitions and timing on physical VR and virtual driver. Report offsets, jitter and sample loss separately from game actions.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "VR"
+    ],
+    "targetRelease": "TBD",
+    "completedOn": ""
   }
 ]

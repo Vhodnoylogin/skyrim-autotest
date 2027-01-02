@@ -1,11 +1,16 @@
 # Skyrim Autotest world-state provider
 
-The 0.10.0 builds link the independent C++ [action library](../../core)
+The 0.11.0 builds link the independent C++ [action library](../../core)
 through SkyrimGame and a separate DevBench transport. Both editions report
 the same version. The optional observer extension remains read-only. The
 separate autotest tool checks a native Queue launch grant and verifies
 explicit write permission before mutations. Legacy Python binary pins below
 describe older packages only.
+
+The [interaction checks](../../docs/interaction-tests.md) use DevBench
+1.46.0 and Queue 0.7.0. The stock VR editor and the RaceMenu VR 2 exit
+diagnostic have separate results. The test prompt DLL is an optional
+fixture outside the player packages.
 
 This directory contains an internal SKSE provider for Skyrim Autotest. Its
 module name and DevBench ABI stay stable for existing tests. The source and
@@ -15,7 +20,7 @@ Autotest to launch the game, select the edition and inspect the world.
 
 Both targets use the same bounded SKSE task queue, schema generator and
 lifecycle checks. Edition adapters own the VR layouts and the SE provider
-hooks. The reader checks DevBench build 14400 before registration and
+hooks. The reader requires DevBench 1.44.0 or later for registration and
 publishes no observation if the world changes while a task is running.
 The native test executable accepts `--schemas`. Each build records the
 canonical input schema digest for comparison with `world_state.BUILDS`

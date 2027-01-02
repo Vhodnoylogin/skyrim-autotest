@@ -20,7 +20,7 @@ sys.path.insert(0, str(DEV))
 from tools.native import devbench_api
 from tools.build.build_nexus import _vr_driver_files
 
-AUTOTEST = '0.10.0'
+AUTOTEST = '0.11.0'
 QUEUE = '0.7.0'
 DLL = 'SkyrimWorldObserver.dll'
 EXE = 'SkyrimLaunchQueue.exe'

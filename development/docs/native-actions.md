@@ -1,14 +1,24 @@
-# Skyrim Autotest 0.10.0 for Windows x64
+# Skyrim Autotest 0.11.0 for Windows x64
 
 Run a sequence of in-game checks or let your model choose the next action
-from live observations. Both modes use the same six actions. The plugin is
+from live observations. Both modes share one catalogue of actions. The plugin is
 a DevBench extension, so there is no standalone Autotest launcher.
+
+This build uses Launch Queue 0.7.0. Use a matching build of the game
+plugin for any later Queue protocol or broker change. Bridge 3.0.1 was
+used in development on both editions.
+
+For unattended VR restarts use the stock character editor. The optional
+RaceMenu VR 2 0.1.125 combination on Skyrim VR 1.4.15 can fail at desktop
+exit even at the initial main menu with the Autotest plugin disabled.
+An exit error prevents a successful restart test. Never mark such a run
+as passed based on a completed character edit.
 
 ## Install or upgrade
 
 1. Use a dedicated MO2 test instance with isolated saves and settings.
    Back up existing profiles, settings and saves. Drain the existing queue.
-   Install [MO2 API Bridge 3.0.0](https://www.nexusmods.com/skyrimspecialedition/mods/194799)
+   Install [MO2 API Bridge 3.0.x](https://www.nexusmods.com/skyrimspecialedition/mods/194799)
    in the manager and Launch Queue 0.7.0 once per account outside MO2.
    Follow the Queue archive's START-HERE.md to configure targets and start the broker.
 2. Install the SKSE loader and scripts for your game and the corresponding
@@ -104,9 +114,8 @@ benchmarks, physics control and speech are outside these packages.
    in recovery and preserve all originals. Do not bypass Bridge by editing
    the profile or deployment files.
 
-Menu navigation, new game, save and load are not among the six native
-actions below. Use DevBench's `menu` and `game` tools
-for those steps and verify actual game state. A successful save request
+Use the menu actions below to start and load. To create a save use the
+DevBench `game` tool. A successful save request
 requires both a newly listed save in game and a complete pair at Bridge.
 After loading, verify an independent marker such as an inventory count. Bridge handles the process and
 environment, not the act of saving inside the game.
@@ -155,6 +164,112 @@ belong to the Skyrim adapter.
 | `ui.menu` | `name` | Exact menu name, open and paused flags |
 | `inventory.count` | `item` | Player item count |
 | `inventory.add` | `item`, `quantity` | Measured before, added and final counts for 1–100 items |
+| `ui.snapshot` | `{}` | Registered names, all layers, pause, modal state and completeness |
+| `ui.list` | `name`, optional `path` | Observed rows, selection, context and permitted interactions |
+| `ui.choose` | Same target, `observation`, `index`, optional `activate` | Select a verified row and optionally request activation |
+| `dialogue.leave` | `name` set to `dialogue`, `observation` | Ask to exit the same NPC conversation |
+| `ui.dismissTutorial` | `observation` | Dismiss the top tutorial with its `ui.snapshot` layer's `dismissObservation`. Verify closure and read the exposed screen again. |
+| `ui.journal`, `ui.mcm` | `expected`, `open` | Request the journal or its SkyUI configuration panel to open or close |
+| `ui.notifications` | `{}` | Visible HUD messages, queued count and sampled history |
+| `ui.inspect` | `name`, optional `path` | One Scaleform node, members and truncation flag, starting at `_root` |
+| `ui.dialog` | `{}` | Active message, ordered buttons and a short-lived observation ID |
+| `ui.answer` | `observation`, `index` | Dispatch of one zero-based choice on that exact message |
+| `ui.framework` | `{}` | Optional SKSE Menu Framework main window and input state |
+| `ui.frameworkOpen` | `expected`, `open` | Set its main window from the observed Boolean to the desired Boolean |
+| `menu.inspect` | `{}` | State, entries, selected row and New Game or Quit selection |
+| `menu.selectNew`, `menu.confirmNew` | `{}` each | Select New Game then separately confirm the selected action |
+| `menu.saves` | `{}` | Up to 256 visible ESS files, newest first, with byte sizes and native file timestamps as decimal strings |
+| `menu.openLoad` | `{}` | Open the enabled Load item on the main menu |
+| `menu.showAllSaves` | `{}` | Select Show All Saves only if the character filter is visible |
+| `menu.selectLoad` | `name` | Choose an exact stem from the populated SaveLoad list. Observe SaveLoadConfirm |
+| `menu.load` | `name` | Confirm the same visible save or request a named save from a playable world. Check that the world actually changes |
+| `menu.selectContinue`, `menu.continue` | `name` | From Main select the newest save, observe MainConfirm with continueSelected, then confirm the same stem |
+| `menu.return` | `{}` | Request return from a playable world |
+| `menu.selectQuit`, `menu.confirmQuit` | `{}` each | Select and confirm desktop exit |
+| `intro.inspect` | `{}` | Detected startup provider, MQ101 stage, selector and player controls |
+| `intro.skip`, `intro.restore` | `{}` each | Select the stock quick start on New Game confirmation, then restore the owned selector |
+| `character.inspect` | `{}` | Player race, sex, name, weight, face data, editor and naming state |
+| `character.controls` | `{}` | Editor races, presets and sliders, indices, ranges, steps and supported callbacks |
+| `character.race` | `observation`, `index` | Select an observed race by its row |
+| `character.slider` | `observation`, `index`, `value` | Set a supported slider within its measured range and step |
+| `character.finish`, `character.showName` | `{}` each | Request completion, then expose a missing name field after confirmation |
+| `character.name` | `name` | Submit a verified name through the editor |
+
+Check `ui.snapshot.layers` even if a menu has no unique registered name.
+Such layers have a null name, an explanation and their stack index. When
+`complete` is false, avoid decisions based on the absence of a named menu.
+`ui.inspect` reads only paths under `_root`. No script or callback is
+accepted as an argument.
+
+Read `ui.list` with `name` set to `dialogue`, `inventory`, `mcm.mods`,
+`mcm.pages` or `mcm.options`. For a different list use the exact menu name
+and its Scaleform `path`. A fresh observation is valid for at most 30 seconds
+and one selection. Check the speaker, requested row and available actions
+before passing the same target, observation and zero-based index to
+`ui.choose`. Selection alone is the default. Activation requires a supported
+dialogue or MCM target. Read the new topics, page or option state afterwards.
+`dialogue.leave` likewise needs a fresh list. Check that the conversation
+closed. No choice may be inferred from a translated label alone.
+
+For MCM, open the journal first and then the configuration panel. Verify
+each transition separately using `ui.list` on `mcm.mods`. Its
+`context.panelState` must reach `open` or `closed` before the next action.
+A page may still be loading after the panel opens. Wait for the requested
+page and fresh entries with `canSelect` before choosing a row. During a fade
+or page refresh, wait and read again. SkyUI VR can leave the container
+visible at zero panel opacity. Close the panel before closing the journal.
+Check `enabled`. Empty cells, headings, hidden or disabled options and
+unknown option types or flags cannot be selected. A successful selection
+does not change a setting unless activation was explicitly requested.
+
+Poll `ui.notifications` while the HUD is visible. The latest 64 observed
+occurrences are kept per world generation. An unchanged visible message is
+counted once. Short messages between polls can be missed. `evicted` signals
+that earlier records have left the history.
+
+Read `character.controls` again after every choice. A change can rebuild
+the entire list. Use the zero-based index in that response. A preset is
+an editor's built-in head preset, not a file import. Use `character.inspect`
+and a new list to verify the actual sex, race, appearance and weight.
+Never supply a raw callback name.
+
+Each change requires an explicit permit. A dispatched request can complete
+later. Re-read the catalogue after a load, check the new generation and
+verify scene, inventory marker, quest and controls as appropriate. Wait for
+`MainConfirm` with the correct selection before confirming. For a vanilla
+skip use `intro.skip` in place of `menu.confirmNew`. Never apply that
+selector to an alternate start. A quick start changes the initial quest
+state. Use a disposable test character.
+
+To load an older save after a fresh start, use `menu.openLoad` from `Main`.
+Read `menu.saves.browser.state`. In `CharacterSelection` choose
+`menu.showAllSaves` once. Wait for `SaveLoad`, `browser.ready` and a
+`menuIndex` for the desired file. The file list is sorted by modification
+time. The displayed list can have another order. The adapter
+matches the number from the fixed Skyrim ESS header with `fileNum` in
+the movie. A number shared by multiple files or rows has no `menuIndex`.
+Unrecognised headers also prevent this match. Do not guess a row from
+a shortened button label. Pass the exact `name`
+without the extension to `menu.selectLoad`, wait for `SaveLoadConfirm`
+and confirm the same name with `menu.load` within 30 seconds. In a
+playable world, `menu.load` takes the name directly. To resume the newest
+save from `Main`, use `menu.selectContinue`, observe `MainConfirm` and
+`continueSelected`, then call `menu.continue` with the same name.
+An unexpected prompt, a changed file or missing proof requires inspection.
+Never repeat a dispatch based on a timeout alone.
+
+Use `ui.dialog` again if the box, generation or buttons change. Only the
+latest observation can authorize a choice for up to 30 seconds. Check the
+full text and labels. An exact record match identifies a candidate. The
+initiator can remain unknown even when the callback module or winning
+plugin is known. The optional `movieAsset` is the file name reported by
+Scaleform. Use Bridge evidence to identify its provider separately.
+`relatedAction` links an editor confirmation to an outstanding completion
+request in the same editor. It does not identify the originating script.
+For character creation require `finishPrompt`, answer the
+identified confirmation, check `nameReady`, submit the name and compare
+the actual player data after the editor closes. Re-observe after changing
+the framework window. Its public interface exposes no general widget tree.
 
 Use `player` or a nonzero runtime reference such as `0x00000014` for
 `ref`. For `item` use a nonzero runtime inventory base FormID. Confirm the
@@ -214,6 +329,6 @@ catalogue and check the new scene before deciding on another command.
 
 The input schema ships as `actions.schema.json`. Limits apply to UTF-8
 bytes as well as argument shapes. Up to 64 steps share one 10–30000 ms
-deadline, default 5000 ms. Inventory mutation dispatch is limited to 500 ms.
+deadline, default 5000 ms. Mutation dispatch is limited to 500 ms.
 IDs use 1–128 ASCII letters, digits, dots, underscores or hyphens. The
 process accepts up to 16384 distinct admitted command IDs.
