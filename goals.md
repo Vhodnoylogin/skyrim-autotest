@@ -513,9 +513,34 @@
     "completedOn": ""
   },
   {
+    "id": "skse-cosave-inventory",
+    "product": "Autotest",
+    "goal": "Provide a standalone read-only SKSE co-save inventory. Group by plugin serialization ID, record type and version. Report counts and payload bytes separately from headers. Reconcile the entire file size, fail explicitly on truncation and emit comparable JSON without interpreting mod-specific payloads.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "progress": "Proposed for early defect diagnosis as separate native tooling. CLAW 0.16.1 is the first consumer. Keep the already tested game archives unchanged.",
+    "completedOn": ""
+  },
+  {
+    "id": "actor-morph-source",
+    "product": "Autotest",
+    "goal": "Expose repeatable per-actor evidence for stock OBody assignment changes and actual SKEE morph values, including presence, key attribution and provider continuity. Distinguish direct edits and unavailable evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE 1.7.104.0"
+    ],
+    "targetRelease": "",
+    "progress": "Read-only OBody API v1 and BodyMorph v5 already exist through inspect world_observer. Exercise an A to B to A round trip for player and NPC across transformation and load. Native control of OBody is outside this observation goal.",
+    "completedOn": ""
+  },
+  {
     "id": "spatial-placement",
     "product": "Autotest",
-    "goal": "Check reference XYZ, radians, scale, world, cell and identity against expected transforms and tolerances independent of camera, skeleton and rendering.",
+    "goal": "Check reference XYZ, radians, scale, world, cell and identity against expected transforms and tolerances independent of camera, skeleton and rendering. Re-resolve identity after load. Distinguish absent 3D, cell detach, disabled, deletion flag, confirmed removal and unresolved references.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
@@ -527,7 +552,7 @@
   {
     "id": "spatial-shape",
     "product": "Autotest",
-    "goal": "Move Geometry into core. Measure live shape without screenshots from bones, mesh vertices, normals, triangles, morphs and skinning. Compare distances, bounds, clipping and deformation. Distinguish GPU observation from estimates.",
+    "goal": "Move Geometry into core. Measure live shape without screenshots from bones, mesh vertices, normals, triangles, morphs and skinning. Compare distances, bounds, clipping and deformation. Distinguish GPU observation from estimates. Observe loaded shapes and materials per reference, including diffuse texture paths, and report NIF provenance only when observable. Re-resolve subjects after a load and check stability across samples.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",

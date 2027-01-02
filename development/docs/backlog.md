@@ -1,5 +1,61 @@
 # Development backlog
 
+## Offline SKSE co-save inventory
+
+Track as `skse-cosave-inventory` in goals.md. Read a verified copy of a .skse file
+without starting the game or writing to the source. Emit deterministic JSON
+keyed by numeric serialization ID, record type and version. Preserve unknown
+IDs. Include input identity and size, record counts, payload sizes, separate
+file, plugin and record header sizes, and the total accounted bytes. Require
+an exact end-of-file match. Reject unsupported formats, overflows, incomplete
+headers, impossible counts and lengths, unclaimed bytes and truncated payloads.
+Report the offset and reason without returning a successful partial inventory.
+Test empty groups, repeated types, multiple versions, unknown IDs, a large
+record and truncations at each boundary. Compare two inventories for added,
+removed or growing groups. A record count alone says nothing about the number
+of actors. The client interprets subject-specific payloads such as CLAW CWLD.
+
+## Live shape and material evidence
+
+Extend `spatial-shape` in goals.md. Collect the actual loaded shape names,
+material slots and diffuse textures for each reference, including body, head
+and mane where present. Keep source NIF, configured paths, VFS winners and
+observed material paths distinct. Mark unavailable evidence explicitly. Tie
+samples to process, world generation and observed 3D identity. Invalidate
+stale samples on replacement or load. Check two different actors alternating
+forms, a location change, a reload and missing or incompatible assets. Keep
+expected appearance, fallback policy and log analysis with the subject.
+
+## Identity and provider checks requested by CLAW
+
+Use `spatial-placement` for actor identity. Distinguish the same live reference
+with an absent 3D tree, a detached cell, a disabled reference, a deletion flag,
+confirmed removal and an unresolved lookup. None follows from a missing node.
+Record the actor base and provenance. Resolve dynamic references afresh after
+load. Require an independent mapping before comparing old and new handles.
+
+Track `actor-morph-source` for repeatable OBody and SKEE evidence. Extend the
+existing read-only world observer. On SE 1.7.104.0, compare player and NPC
+under stock OBody A → B → A, a transformation, a reload and a direct-edit
+control. Correlate assignment, native event origin, provider epoch and gaps
+with SKEE presence, aggregate and individual key values. Recheck stable
+samples. A zero value can be present. A callback alone proves neither final
+geometry nor settled morphs. Keep provider absence and incomplete evidence
+visible. The test client drives preset selection and mod-specific actions.
+
+### First diagnostic consumer
+
+CLAW compares 0.16.0 with its 0.16.1 candidate on the same SE route. Start
+from fresh pairs. Save repeatedly without changing the world, visit new NPCs,
+return, transform individual NPCs, leave and re-enter the cell, remove only
+confirmed owned fixtures, then save and load both in process and after restart.
+Use verified copies for migration. Correlate run, operation, process birth,
+generation, tag, paired ESS and SKSE byte counts and SHA-256 at each checkpoint.
+Compare totals by serialization ID and record type. CLAW interprets CWLD,
+checks actor uniqueness, persistence and the state limit, and defines the
+route, logging thresholds, negative controls and expected appearances.
+Autotest supplies reusable evidence. No diagnostic changes the input files.
+
 ## Remove the legacy `assist` mode in the first version after 0.7.0
 
 Keep `assist` available throughout 0.7.0. In the next version, remove it from
