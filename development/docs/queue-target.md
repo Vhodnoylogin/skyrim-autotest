@@ -1,0 +1,49 @@
+# Launch Queue target architecture
+
+Design only. Keep shared 0.6.0 unchanged until Autotest 0.10.0 is implemented.
+The next implementation is C++ immediately, with no Python interim release.
+
+## 0.7.0
+
+One per-user broker owns scheduling and durable transactions. Separate native
+CLI and read-only Dashboard use versioned local IPC restricted to that user.
+Keep service data outside installed binaries. Preserve short request/status/
+acquire/release/cancel/list calls, caller keys, issue order and recovery.
+Keep explicit client and server version negotiation. A queue grant is not
+authorization to start programs, edit profiles or close windows.
+
+Provider adapters observe MO2, Vortex, games and SteamVR concurrently. Each
+snapshot identifies provider, installation, PID/birth, boot if supported,
+observation age, profile, pending work, transfers, dialogs, manual use,
+recovery and deployment state. Show reason, owning requester, blockers and
+age, never credentials or download names. An unavailable provider differs
+from an inactive one. Unknown or stale activity on an overlapping resource
+blocks a grant. Require a fresh observation at acquisition. Monitor Vortex
+processes conservatively until its Bridge proves deployment state. A manager
+adapter never deploys files. Show both managers even under global exclusion.
+
+Ticket states: queued, ready, acquired, returning, closed. Allow cancellation
+before ownership and recovery on ambiguous return. Ready is advisory.
+Reconcile an interrupted write by key. Persist owner identity and heartbeat,
+verify children after a crash and require recovery before reuse. A handoff
+needs exact compatible resources, fresh idle state and no pending close.
+A manual session always wins. Do not force-close processes to clear a queue.
+
+## Migration and 0.8.0
+
+0.6.0 clients pin Python source hashes and import the API. Matching CLI spelling
+alone does not preserve compatibility. Inventory every consumer, deliver a
+tested native endpoint client or explicit compatibility adapter first. Rehearse
+with a copied database and recorded traces. Require quiescence, verified backup,
+single-writer switch, history and ordering checks, rollback drill and refusal of
+incompatible clients. Never operate two live schedulers for one resource pool.
+Keep global serialization until these checks pass.
+
+0.8.0 adds all-or-nothing claims on canonical physical game root, deployment
+and profile stores, saves, manager, SteamVR, foreground input and performance
+isolation. Group aliases and shared roots across managers. Permit concurrency
+only for proven disjoint claims or compatible reads. Preserve FIFO for each
+contested resource and cap bypass of older requests. Benchmark claims exclude
+other load generators. Test collisions, manager restart, stale snapshots,
+simultaneous grants, lost responses, blocked downloads, handoff, manual VR,
+recovery and starvation with simulated providers before live acceptance.

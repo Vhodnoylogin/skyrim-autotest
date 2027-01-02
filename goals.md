@@ -124,13 +124,14 @@
   },
   {
     "id": "vortex",
-    "goal": "Run scenarios via isolated Vortex deployment and verify recovery",
+    "goal": "Run scenarios through a separate Vortex Bridge when available and verify deployment recovery without MO2",
     "requestedOn": "2026-12-30",
     "gameVersions": [
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.9.0",
+    "originalTargetRelease": "0.9.0",
+    "targetRelease": "",
     "completedOn": "",
     "progress": "Live Vortex 2.9.1 API launch through SKSE confirmed on separate SE and VR copies. Both sessions loaded QASmoke via an external test harness using the extension API and the Autotest observer. Managed Vortex scenarios and automatic rollback remain open."
   },
@@ -142,7 +143,8 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.9.0",
+    "originalTargetRelease": "0.9.0",
+    "targetRelease": "0.14.0",
     "completedOn": ""
   },
   {
@@ -187,7 +189,8 @@
       "AE 1.6.x",
       "SE/AE 1.7.x"
     ],
-    "targetRelease": "0.9.0",
+    "originalTargetRelease": "0.9.0",
+    "targetRelease": "0.10.0",
     "completedOn": "",
     "progress": "Discovery matrix includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. Earlier runtimes still require live validation with matching SKSE and Address Library."
   },
@@ -232,5 +235,529 @@
       "Isolate runtime identification, capabilities, commands and observations behind game adapters. Keep SKSE bindings in the Skyrim adapter.",
       "Build and verify separate applications sharing the same core for Skyrim and a second game."
     ]
+  },
+  {
+    "id": "video-package",
+    "goal": "Package and qualify the standalone Video recorder on both editions",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-122214-2c49da",
+      "20261231-122734-143a62"
+    ],
+    "product": "Video"
+  },
+  {
+    "id": "riften-package",
+    "goal": "Qualify the paired Riften archive using the released core on both editions",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-123926-1c441d",
+      "20261231-123305-ad2160"
+    ],
+    "product": "Benchmark"
+  },
+  {
+    "id": "stress-package",
+    "goal": "Measure bounded chicken and cheese batches in fresh QASmoke worlds",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-130313-83febc",
+      "20261231-131540-d6959a",
+      "20261231-130559-c39b15",
+      "20261231-131006-77f5f5"
+    ],
+    "product": "Benchmark"
+  },
+  {
+    "id": "stress-empty",
+    "goal": "Benchmark humanoid dummies and objects on an empty plane and identify a performance threshold",
+    "requestedOn": "2026-12-30",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.4.0",
+    "completedOn": "",
+    "product": "Benchmark"
+  },
+  {
+    "id": "devbench146-install",
+    "product": "Autotest",
+    "goal": "Install DevBench 1.46.0 as a separate mod on SE and VR Test. Verify all seven files per installation and enable in both Autotest and Observers profiles.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02",
+    "archiveSha256": "49cbbac596ba1fda8649397b1049d399a357c99137431c54c5b96c41dc71771e",
+    "dllSha256": "cbd5771927c4d3eed3f36788f4575f7b529d55e8377a38e5a3eb753792351e21",
+    "evidence": [
+      "devbench146se",
+      "devbench146vr"
+    ]
+  },
+  {
+    "id": "devbench146-compat",
+    "product": "Autotest",
+    "goal": "Compare 1.44 and 1.46 API, extensions, settings writes and health. Qualify on both editions before changing minimum requirements.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "launcher-contract",
+    "product": "Autotest",
+    "goal": "Agree on a manager-neutral lifecycle with Bridge. Test discovery, preparation, launch, observation, checkpoint, restoration, boot changes and crash recovery. Isolate MO2 specifics and keep Vortex deployment outside Autotest.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "native-cycle",
+    "product": "Autotest",
+    "goal": "Build a C++ core, CLI, action catalogue, JSON scenario reader, Bridge client, deadlines, receipts and result writer. Run a complete script cycle without importing Autotest Python modules. Keep Queue 0.6.0 compatibility.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "paired-bridge",
+    "product": "Autotest",
+    "goal": "Jointly qualify exact Autotest SE/VR and Bridge + Research 3.0.0 packages. Verify restart, owned saves, agent, menu, VFS and recovery. Coordinate publication only after owner approval.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "manager-matrix",
+    "product": "Autotest",
+    "goal": "Verify Bridge readiness with Root Builder, RootDNA, File Watchdog and no root manager where supported. Keep deployment logic in Bridge.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "game-menu",
+    "product": "Autotest",
+    "goal": "List saves, continue, select, load, start new, return to menu and quit with transition evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "intro",
+    "product": "Autotest",
+    "goal": "Detect vanilla and alternate starts. Skip cart or intro to creator or gameplay and prove quest, scene and input state.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "creator",
+    "product": "Autotest",
+    "goal": "Discover vanilla, RaceMenu and VR editor capabilities. Select sex, race, name, sliders and presets. Compare before and after confirmation.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "interfaces",
+    "product": "Autotest",
+    "goal": "Read and act on dialogs, NPC choices and HUD history. Support Scaleform, SkyUI, MCM and SKSE Menu Framework (Nexus 120352). Verify close and report inaccessible controls.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "message-origin",
+    "product": "Autotest",
+    "goal": "Distinguish initiator, message record, overrides and UI provider. Test vanilla, Papyrus, SKSE and unknown sources with evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "control",
+    "product": "Autotest",
+    "goal": "Unify locomotion, camera, jump, crouch, swim, mounts, combat, spells, fast travel, object use and VR hands including recorded input. Separate simulated input, game API and forced setup.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.12.0",
+    "completedOn": ""
+  },
+  {
+    "id": "navigation",
+    "product": "Autotest",
+    "goal": "Reach objects, actors and waypoints by actual movement with obstacle, interruption and stuck recovery and arrival checks.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.12.0",
+    "completedOn": ""
+  },
+  {
+    "id": "inventory",
+    "product": "Autotest",
+    "goal": "Test player, NPC, container and trade flows with pickup, drop, transfer, use, equip and distinct enchanted or improved instances in vanilla, SkyUI and VR.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.12.0",
+    "completedOn": ""
+  },
+  {
+    "id": "spatial-placement",
+    "product": "Autotest",
+    "goal": "Check reference XYZ, radians, scale, world, cell and identity against expected transforms and tolerances independent of camera, skeleton and rendering.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.13.0",
+    "completedOn": ""
+  },
+  {
+    "id": "spatial-shape",
+    "product": "Autotest",
+    "goal": "Move Geometry into core. Measure live shape without screenshots from bones, mesh vertices, normals, triangles, morphs and skinning. Compare distances, bounds, clipping and deformation. Distinguish GPU observation from estimates.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.13.0",
+    "completedOn": ""
+  },
+  {
+    "id": "telemetry",
+    "product": "Autotest",
+    "goal": "Offer runtime-selectable essential, basic, standard, detailed and trace across all sessions with clocks, gaps, pre-error ring buffer and overhead measurements.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.13.0",
+    "completedOn": ""
+  },
+  {
+    "id": "text-assisted",
+    "product": "Autotest",
+    "goal": "Implement text-only prompts, readiness, control transfer, pause, cancellation, manual attachment and handback with bounded waits, transcript and duplicate protection. No speech dependency.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.14.0",
+    "completedOn": ""
+  },
+  {
+    "id": "agent-contract",
+    "product": "Autotest",
+    "goal": "Use one typed catalogue across script, agent, assisted and MCP. Discover capabilities, units and reasons, provide compact responses and linked raw evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.14.0",
+    "completedOn": ""
+  },
+  {
+    "id": "speech-channel",
+    "product": "Autotest",
+    "goal": "Connect optional Speech Broker after readiness and text parity. Follow the voice v1 acceptance contract.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "",
+    "completedOn": ""
+  },
+  {
+    "id": "native-complete",
+    "product": "Autotest",
+    "goal": "Remove remaining Python runtime requirements from the Autotest user distribution including MCP, reports and recovery. Keep optional SDK, developer tests and tools.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.15.0",
+    "completedOn": ""
+  },
+  {
+    "id": "stable",
+    "product": "Autotest",
+    "goal": "Verify clean install, upgrade, feature matrix, hardware and virtual VR, all modules, available launchers, stable public API, manuals and examples.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "1.0.0",
+    "completedOn": ""
+  },
+  {
+    "id": "demo",
+    "product": "Autotest",
+    "goal": "After principal issues are fixed, record installation, setup, execution, report and restoration. Include manager UI separately from game capture.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "1.0.0",
+    "completedOn": ""
+  },
+  {
+    "id": "queue-native",
+    "product": "Queue",
+    "goal": "Only after Autotest 0.10.0 implementation, build native C++ service, CLI and Dashboard together. Observe MO2 and Vortex concurrently, preserve existing clients, tickets, history and recovery.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.7.0",
+    "completedOn": ""
+  },
+  {
+    "id": "queue-resources",
+    "product": "Queue",
+    "goal": "Schedule compatible resource sets fairly. Protect shared roots, manual sessions, input, SteamVR and benchmark exclusivity. Test crash recovery and mixed clients.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-contract",
+    "product": "Physics",
+    "goal": "Unify Havok, CBPC and Bullet via SMP observers with typed capabilities and phase evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-spatial",
+    "product": "Physics",
+    "goal": "Remove duplicate Geometry after core migration and expand contact, penetration and constraint measurements.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.9.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-control",
+    "product": "Physics",
+    "goal": "Test supported solver controls, stepping, impulses, pause and restoration.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-gpu",
+    "product": "Physics",
+    "goal": "Investigate CPU and GPU SMP support, compare results and report unavailable measurements.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-stable",
+    "product": "Physics",
+    "goal": "Stabilize API and qualify supported engines together.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "1.0.0",
+    "completedOn": ""
+  },
+  {
+    "id": "addons-hub",
+    "product": "Addons",
+    "goal": "Plan separate Nexus hub, per-package license and redistribution review, reciprocal links and upgrade path. No publication without approval.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": ""
+  },
+  {
+    "id": "video-native",
+    "product": "Video",
+    "goal": "Build first public recorder directly in C++ using prior Python candidate for parity. Verify HWND, VR mirror, timeline, MP4, limits, long takes, quality and performance overhead.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": ""
+  },
+  {
+    "id": "video-codecs",
+    "product": "Video",
+    "goal": "Build reproducible FFmpeg and ffprobe bundle with corresponding sources, notices and license review. Detect software, NVENC, AMF and QSV by encoding a sample. Configure bitrate, quality, size and FPS.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": ""
+  },
+  {
+    "id": "video-sync",
+    "product": "Video",
+    "goal": "Optional game audio, telemetry sync, chapters, stills and automatic error clips.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.3.0",
+    "completedOn": ""
+  },
+  {
+    "id": "benchmark-native",
+    "product": "Benchmark",
+    "goal": "Unify Riften camera and bounded Stress as native tools. Requalify both editions and preserve frame-gap checks.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": ""
+  },
+  {
+    "id": "city-routes",
+    "product": "Benchmark",
+    "goal": "Validate three routes each in Riften, Whiterun and Winterhold with real walking and free camera, controlled weather, speed, time and start. Check all 36 edition combinations.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.2.0",
+    "completedOn": ""
+  },
+  {
+    "id": "compare-runs",
+    "product": "Benchmark",
+    "goal": "Repeat and compare profiles and mod changes, segment times, percentiles, lows, instability, CPU/GPU/memory, graphs and HTML, JSON, CSV export.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.3.0",
+    "completedOn": ""
+  },
+  {
+    "id": "stress-scale",
+    "product": "Benchmark",
+    "goal": "Keep chicken and cheese tests, add physics workloads and bounded escalation with threshold detection and crash evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.4.0",
+    "completedOn": ""
   }
 ]

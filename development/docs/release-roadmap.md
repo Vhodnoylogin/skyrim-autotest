@@ -1,0 +1,129 @@
+# Skyrim Autotest release plan, 2027-01-02
+
+[Goal register](../../goals.md) tracks individual outcomes. Blank completion means open.
+Versions are targets. Ship SE/AE and VR together with the same number. Publication,
+main and develop require explicit release approval. Requalify changed archives.
+
+## First delivery: 0.10.0 with MO2 API Bridge + Research 3.0.0
+
+Agreed with Bridge. Reference commits are Autotest 8a3b60d and Bridge e48c353.
+[Previous acceptance](native-bridge-acceptance.md) covers the old client and DevBench
+1.44.0. Keep Launch Queue 0.6.0 unchanged during this work. Vortex is independent.
+
+1. Freeze a baseline. DevBench 1.46.0 from Nexus 181326 is installed separately on
+   SE Test and VR Test in Skyrim Autotest SE/VR and their Observers variants.
+   Seven files each matched the unpacked archive, DLL version 1.46.0.0.
+   See devbench146-install for hashes. Retain the disabled 1.44.0 mods and
+   leave other profiles on their selected versions. Regenerate test pins, compare
+   headers from matching SDKs when available, live extension descriptors, health,
+   supported operations and config rewrites. Do not infer an ABI from the version.
+2. Freeze sanitized success and refusal traces with Bridge. List each manager
+   assumption in connection, runner, guardian, queue handoff and recovery.
+   For a missing operation send Bridge the smallest reproducer and propose
+   a capability. Prove the interface with a fake provider lacking MO2 paths.
+3. Build a C++ library and CLI. First vertical test: one JSON inspect.scene
+   step (existing inspect tool with kind=scene), validate and compile it for
+   script and agent, compare requests and assertions with the existing Python
+   modules, then run on one prepared SE session. Add reference pose and menu
+   inspection. Preserve existing permission checks and deny unknown actions.
+4. Extend the native path through session ownership, typed action registry,
+   versioned JSON input, timeouts, lifecycle, recovery and evidence writing.
+   Run new game, inventory change, save, reload, process restart, second load
+   and restoration without invoking Autotest Python code for that script.
+   Track remaining Python paths by feature. The independent Queue 0.6.0 still
+   needs its existing compatible client. Keep the old client as a reference
+   until parity. No claim of a Python-free installation at this milestone.
+5. Build a paired candidate and rerun script and live agent on SE and VR Test
+   through the shared queue. Verify process birth, actual game image, advancing
+   game frames, VFS receipts, both save pairs, control transfer, unchanged
+   originals and cleanup. Include negative tests for missing capabilities,
+   older runtimes, imported saves, protected screenshots and VR controllers.
+   Separately record virtual and hardware coverage and actual manager combinations.
+   Root Builder and RootDNA are alternatives. Test Watchdog with supported
+   setups and no manager of root files where applicable. Never disable a user's
+   protection to obtain a pass. Report unsupported combinations explicitly.
+6. Freeze hashes, migration guide, supported versions and rollback for both
+   projects. Stage matching GitHub and Nexus descriptions with cross-links.
+   After owner approval coordinate one release window, verify both dependencies
+   are obtainable before announcing. If a package fails, hold the announcement.
+
+### Launcher contract and ownership
+
+Core requests source, temporary session, desired game, workload and resources.
+Adapters expose discover, capabilities, prepare, verify, launch, observe,
+saveCandidates, checkpoint, restore and recover. Each response carries provider
+identity, session identity and availability or a concrete reason. The host
+binds game identity independently. Only the MO2 adapter knows runtime-layout,
+session/ping, environment, resources, sourceOrder, prepare, run, operations,
+procs, checkpoint, restore, instance, boot, profile, lease and operation identifiers.
+Bridge checks order, VFS, source protection, deployment and return. Autotest
+chooses when to create and release the copy and owns results outside the mod
+and Overwrite. For client-save-pairs/2 copy only checkpointed pairs to
+runs/<id>/saves, verify sizes and digests, then send saveReceipt before removal.
+
+Bound reads may wait on incompleteSaveObservation, restoring and awaitingCheckpoint
+with matching identity and a deadline. Reconcile a lost write response by reading
+state. No blind replay. Test client crash with persisted ownership, boot change,
+foreign files and interrupted restoration. Unknown ownership preserves data and
+blocks automatic continuation. Vortex Bridge must prove equivalent readiness
+and rollback using its own deployment semantics. No VFS or MO2 layout assumption
+in core and no second deployment implementation in Autotest.
+
+### Catalogue contract
+
+Each action declares stable ID, typed arguments, units, coordinate space, allowed
+modes, mutability, required capabilities, deadline and result schema. Discover
+live adapters and intersect their capabilities with session policy. Return
+unavailable reasons before dispatch. Attach run, step, world generation, clock,
+optional frame, validity and raw artifact reference to compact results. Generate
+MCP schemas and help from this registry. Compare identical requests across modes,
+including rejections, timeout, stale readings and duplicate command IDs.
+
+## Following paired cores
+
+| Target | Scope and exit criteria |
+|---|---|
+| 0.11.0 | Main menu, saves, vanilla and alternate start, creation, dialogs and notifications. Test vanilla, RaceMenu, VR, SkyUI, MCM, Scaleform and [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) separately where available. Discover controls, read, select, verify and report unsupported surfaces. |
+| 0.12.0 | Player movement, navigation, virtual devices and inventory. Prove actual input and arrival. Forced setup cannot satisfy a player action. |
+| 0.13.0 | Spatial and continuous telemetry. Retire duplicate Geometry in coordination with Physics. See the two independent tests below. |
+| 0.14.0 | Script, Agent and text Assisted use the same contracts. Replace assist with migration guidance after parity. [Speech](speech-broker-requirements.md) is optional. |
+| 0.15.0 | Finish C++ migration including MCP, archive verifier and reports. Test on a clean host without system Python. Python can remain in development tests, build tools and optional external examples. |
+| 1.0.0 | Validate installation, upgrades, performance, capability matrix, supported managers, hardware and virtual VR, examples and stable APIs. Record a real setup-to-restoration demo after major fixes. |
+
+For UI provenance separate initiator, MESG origin and override, Papyrus or DLL
+call site and SWF supplier. Only a correlated event proves a caller. Record
+inferred or unknown when ambiguous. Never choose a button based on wording alone.
+
+Spatial acceptance A: move a reference while holding the camera fixed, then
+change camera and pose without moving the reference. Check expected world,
+cell, position, angular wrap and tolerances against the reference itself.
+Spatial acceptance B: fix the reference and change a pose, morph or garment.
+Compare matched bone-relative and world vertices at known times, dimensions
+and penetration against a control without screenshots. Track mesh identity,
+perspective and sample gaps. Label pre-skin CPU, estimated deformation and
+observed final vertices separately. Missing final GPU evidence stays unknown.
+Geometry alone cannot establish lighting, textures or occlusion.
+
+## Independent deliveries
+
+- [Queue design](queue-target.md). Implementation starts only after 0.10.0 is implemented.
+- Physics 0.8.0 unifies reads, 0.9.0 moves geometry to core, 0.10.0 adds supported
+  controls, 0.11.0 probes GPU support and 1.0.0 stabilizes. Havok and CBPC are
+  distinct adapters. Expose Bullet observations through the actual SMP provider.
+- Video 0.1.0 starts in C++ using the tested Python prototype as an oracle.
+  Include encoder discovery, quality settings and long recordings immediately.
+  Reserve 0.2.0 for measured compatibility fixes only if needed. 0.3.0 adds
+  opt-in game audio and synchronized clips. Package reproducible FFmpeg/ffprobe
+  separately within Video only after source, license, build flag, patent and
+  Nexus review. No nonredistributable builds or GPU drivers.
+- Benchmark 0.1.0 unifies camera and Stress. 0.2.0 pairs walking and flight
+  on each route: Riften gate-market, market-keep, lower canals; Whiterun
+  gate-market, market-Dragonsreach, homes-Jorrvaskr; Winterhold approach-center,
+  center-bridge, ruins-outskirts. Verify paths in game. 0.3.0 compares runs
+  and segments. 0.4.0 expands Stress. Telemetry levels belong to core.
+- Plan a separate Nexus add-on hub for Physics, Video and Benchmark. Preserve
+  update paths and links, review each package independently. Core LICENSE
+  already says MIT. Changing page permissions does not relicense dependencies.
+  Keep existing listings intact until an approved migration.
+- Future shared Bethesda core retains game-independent contracts and per-game
+  builds. Skyrim bindings stay in the Skyrim adapter.
