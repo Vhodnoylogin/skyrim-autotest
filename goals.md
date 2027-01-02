@@ -887,7 +887,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "2027-01-02",
-    "progress": "Autotest 30efcc5 SE/AE 63a00c21 and VR 03887018 passed two identical packaging passes, independent extraction, exact version, schema and guide checks. Six live cycles ran both modes with Queue c999995, Bridge 7d09da5 and DevBench 1.46.0. Release copy and migration notes staged. No publication. Older SE games and physical VR have separate scope."
+    "progress": "Autotest 30efcc5 SE/AE 63a00c21 and VR 03887018 passed two identical packaging passes, independent extraction, exact version, schema and guide checks. Six live cycles ran both modes with Queue c999995, Bridge 7d09da5 and DevBench 1.46.0. Publication tracked in native-delivery and nexus-delivery. Older SE games and physical VR have separate scope."
   },
   {
     "id": "native-delivery",
@@ -904,14 +904,15 @@
   {
     "id": "nexus-delivery",
     "product": "Autotest",
-    "goal": "Confirm owner uploads of both Autotest editions, Launch Queue and Bridge on Nexus after editor HTTP 403.",
+    "goal": "Confirm Nexus delivery of both Autotest editions, Launch Queue and the main MO2 API Bridge package.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02",
+    "progress": "Owner confirmed all three uploads on Nexus 194830. Public summary, description, three file descriptions and both changelogs verified after reload. Queue notes preserve the historical Autotest 0.7.0 entry. Bridge team confirmed Main Primary 3.0.0 in the editor on 194799. Public visibility of Bridge and the separate Research update were not verified here."
   },
   {
     "id": "vr-driver-calibration",
