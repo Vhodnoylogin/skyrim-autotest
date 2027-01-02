@@ -518,9 +518,35 @@
     "completedOn": ""
   },
   {
+    "id": "skse-cosave-inventory",
+    "product": "Autotest",
+    "goal": "Provide a standalone read-only SKSE co-save inventory. Group by plugin serialization ID, record type and version. Report counts and payload bytes separately from headers. Reconcile the entire file size, fail explicitly on truncation and emit comparable JSON without interpreting mod-specific payloads.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "coreRelease": "0.11.0",
+    "progress": "Save Inspector 0.1.0 for the 0.11.0 cycle includes a standalone C++ CLI and reusable static library SDK. Verified ZIP 1728ba06defaff9a2ab3ffce797f2e1e818ec96bd12d9dd07eac9be8b51c2ddd with 151 CLI tests, independent parsing of 30 SE and 17 VR co-saves and comparison of 23 pairs. Rebuilt the extracted SDK. No in-game dependency and no mod-specific decoding.",
+    "completedOn": "2027-01-02"
+  },
+  {
+    "id": "actor-morph-source",
+    "product": "Autotest",
+    "goal": "Expose repeatable per-actor evidence for stock OBody assignment changes and actual SKEE morph values, including presence, key attribution and provider continuity. Distinguish direct edits and unavailable evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE 1.7.104.0"
+    ],
+    "targetRelease": "",
+    "progress": "Read-only OBody API v1 and BodyMorph v5 already exist through inspect world_observer. Exercise an A to B to A round trip for player and NPC across transformation and load. Native control of OBody is outside this observation goal.",
+    "completedOn": ""
+  },
+  {
     "id": "spatial-placement",
     "product": "Autotest",
-    "goal": "Check reference XYZ, radians, scale, world, cell and identity against expected transforms and tolerances independent of camera, skeleton and rendering.",
+    "goal": "Check reference XYZ, radians, scale, world, cell and identity against expected transforms and tolerances independent of camera, skeleton and rendering. Re-resolve identity after load. Distinguish absent 3D, cell detach, disabled, deletion flag, confirmed removal and unresolved references.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
@@ -532,7 +558,7 @@
   {
     "id": "spatial-shape",
     "product": "Autotest",
-    "goal": "Move Geometry into core. Measure live shape without screenshots from bones, mesh vertices, normals, triangles, morphs and skinning. Compare distances, bounds, clipping and deformation. Distinguish GPU observation from estimates.",
+    "goal": "Move Geometry into core. Measure live shape without screenshots from bones, mesh vertices, normals, triangles, morphs and skinning. Compare distances, bounds, clipping and deformation. Distinguish GPU observation from estimates. Observe loaded shapes and materials per reference, including diffuse texture paths, and report NIF provenance only when observable. Re-resolve subjects after a load and check stability across samples.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
@@ -711,6 +737,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
+    "coreRelease": "0.12.0",
     "completedOn": ""
   },
   {
@@ -723,6 +750,7 @@
       "VR"
     ],
     "targetRelease": "0.9.0",
+    "coreRelease": "0.13.0",
     "completedOn": ""
   },
   {
@@ -735,6 +763,7 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
+    "coreRelease": "0.14.0",
     "completedOn": ""
   },
   {
@@ -747,6 +776,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "coreRelease": "0.15.0",
     "completedOn": ""
   },
   {
@@ -759,6 +789,7 @@
       "VR"
     ],
     "targetRelease": "1.0.0",
+    "coreRelease": "1.0.0",
     "completedOn": ""
   },
   {
@@ -771,7 +802,19 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
-    "progress": "2027-01-02: Unpublished Nexus 207361 holds Physics 0.7.1 (SHA-256 6be746b9031b65ac7fe62e178a423b037205fc9274934037fdcea37d855848c3). Main page 194830 archived the previous listing. Artwork and publication remain pending.",
+    "progress": "Nexus 207361 remains unpublished. The cover uses the core artwork and a distinct Plugin Hub label. Save Inspector 0.1.0 is Main Primary (875109), with manual download, the C++ SDK, usage instructions and a changelog. Nexus reported Safe to use for the matching ZIP. Physics 0.7.1 is in Old with a compatibility warning. Its copy on 194830 remains archived. Video, Riften and Stress prototypes stay off Nexus. Publication requires approval.",
+    "completedOn": ""
+  },
+  {
+    "id": "addons-api-pairing",
+    "product": "Addons",
+    "goal": "Qualify each add-on with its pinned native Autotest API. Check required actions, schemas, units, availability and actual results on SE/AE and VR. Reject incompatible combinations with a concrete reason. Keep the standalone save tool independent of installed game components.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
     "completedOn": ""
   },
   {
@@ -784,6 +827,7 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
+    "coreRelease": "0.12.0",
     "completedOn": ""
   },
   {
@@ -796,6 +840,7 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
+    "coreRelease": "0.12.0",
     "completedOn": ""
   },
   {
@@ -808,6 +853,7 @@
       "VR"
     ],
     "targetRelease": "0.3.0",
+    "coreRelease": "0.14.0",
     "completedOn": ""
   },
   {
@@ -820,6 +866,7 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
+    "coreRelease": "0.12.0",
     "completedOn": ""
   },
   {
@@ -832,6 +879,7 @@
       "VR"
     ],
     "targetRelease": "0.2.0",
+    "coreRelease": "0.13.0",
     "completedOn": ""
   },
   {
@@ -844,6 +892,7 @@
       "VR"
     ],
     "targetRelease": "0.3.0",
+    "coreRelease": "0.14.0",
     "completedOn": ""
   },
   {
@@ -856,6 +905,7 @@
       "VR"
     ],
     "targetRelease": "0.4.0",
+    "coreRelease": "0.15.0",
     "completedOn": ""
   },
   {
