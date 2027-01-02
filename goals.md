@@ -678,7 +678,7 @@
   {
     "id": "queue-resources",
     "product": "Queue",
-    "goal": "Schedule compatible resource sets fairly. Protect shared roots, manual sessions, input, SteamVR and benchmark exclusivity. Test crash recovery and mixed clients.",
+    "goal": "Acquire only resources the requested run needs. Allow a background Skyrim SE/AE test during an unrelated SteamVR game when their resources are disjoint. Report the specific conflicting resource, protect shared roots, manual sessions, input and benchmarks, and check fair scheduling and crash recovery.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
