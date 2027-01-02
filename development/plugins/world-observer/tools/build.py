@@ -14,6 +14,13 @@ from tools.native import devbench_api
 
 HOST_HEADER = ROOT.parents[1] / 'common/src/main/native/observation/DevBenchHost.h'
 
+def adapter_sources():
+    base = ROOT.parents[1]
+    files = [base/'core/CMakeLists.txt']
+    for folder in ('core/src/main', 'adapters/launch', 'common/src/main/native/launch'):
+        files.extend(sorted(p for p in (base/folder).rglob('*') if p.is_file()))
+    return files
+
 def outside_build(path):
     path = Path(path).resolve()
     if path == ROOT or ROOT in path.parents or any((p / '.git').exists() for p in (path, *path.parents)):
@@ -93,10 +100,11 @@ def main():
     if args.contracts_only:
         command.append('-DOBSERVER_BUILD_PLUGIN=OFF')
     subprocess.run(command, check=True)
-    subprocess.run([cmake, '--build',str(build),'--config','Release','--parallel','4'], check=True)
+    extra = [{'path': str(p), 'sha256': digest(p)} for p in adapter_sources()]
+    subprocess.run([cmake, '--build',str(build),'--config','Release','--parallel',os.getenv('CMAKE_BUILD_PARALLEL_LEVEL','4')], check=True)
     subprocess.run([str(Path(cmake).with_name('ctest.exe')),'--test-dir',str(build),'-C','Release','--output-on-failure'],check=True)
-    check_pins(api)
-    manifest = {'schemaVersion':1, 'devbenchApi':api, 'cacheCommits':cache_pins,
+    check_pins(api+extra)
+    manifest = {'schemaVersion':1, 'devbenchApi':api, 'cacheCommits':cache_pins,'adapterSources':extra,
                 'nativeQualified':False, 'installed':False, 'gameStarted':False,
                 'edition':'vr', 'dependencyLockSha256':digest(ROOT/'dependencies.json'),
                 'inputSchemaSha256':input_schema_hashes(build/'Release/observer_contract_tests.exe')['vr'],

@@ -1,4 +1,5 @@
 #include "WorldRuntime.h"
+#include "SkyrimGame.h"
 #include "DevBenchHost.h"
 #include <spdlog/sinks/basic_file_sink.h>
 #include <chrono>
@@ -163,7 +164,10 @@ void OnMessage(SKSE::MessagingInterface::Message* m) {
     if (!m) return;
     if (m->type == Message::kPostLoad || m->type == Message::kPostPostLoad) {
         Prepare(m->type);
-        if (m->type == Message::kPostPostLoad) Connect();
+        if (m->type == Message::kPostPostLoad) {
+            Connect();
+            RegisterActions();
+        }
         return;
     }
     const bool post = m->type == Message::kPostLoadGame;

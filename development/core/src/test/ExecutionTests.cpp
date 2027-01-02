@@ -44,8 +44,8 @@ public:
 class Permission final : public Authority {
 public:
     bool allow=true;
-    std::string deny(const Epoch&,std::string_view run,bool,Deadline) override {
-        return allow && run=="test" ? "" : "noOwner";
+    std::string deny(const Epoch&,const Json& command,std::size_t index,bool,Deadline) override {
+        return allow && command.at("run")=="test" && index<command.at("steps").size() ? "" : "noOwner";
     }
 };
 

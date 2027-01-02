@@ -66,6 +66,7 @@ class Authority {
 public:
     virtual ~Authority() = default;
     // A successful check binds the current command to one external owner.
-    virtual std::string deny(const Epoch&, std::string_view run, bool modifies, Deadline end) = 0;
+    virtual std::string deny(const Epoch&, const Json& command, std::size_t index,
+                             bool modifies, Deadline end) = 0;
 };
 }  // namespace autotest

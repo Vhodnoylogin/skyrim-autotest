@@ -344,7 +344,7 @@
   },
   {
     "id": "native-cycle",
-    "progress": "2027-01-02: C++20 catalogue, strict JSON, deadlines, per-process receipts and shared script/agent execution pass a substitute game. Native game and launcher qualification pending.",
+    "progress": "2027-01-02: C++20 catalogue, strict JSON, deadlines and receipts work with a substitute game. Native action transport and six initial actions compiled into the existing SE/VR DLLs. Launch binding and in-game qualification pending.",
     "product": "Autotest",
     "goal": "Build an in-game C++ core, game and transport adapters, action catalogue, JSON scenarios, deadlines and receipts. The model uses Bridge directly for preparation, launch, restart, recovery and post-exit operations. No Autotest EXE or mandatory Python in this path.",
     "requestedOn": "2027-01-02",
@@ -585,6 +585,7 @@
   },
   {
     "id": "queue-native",
+    "progress": "2027-01-02: native Windows channel, scheduler and SQLite journal in dev/native-queue. No changes to live 0.6.0. Real provider integration and migration pending.",
     "product": "Queue",
     "goal": "Develop C++ Queue 0.7.0 alongside Autotest 0.10.0. One native executable for scheduling, CLI and Dashboard. Observe MO2 and Vortex concurrently, require matching protocol versions, drain tickets and preserve history and recovery.",
     "requestedOn": "2027-01-02",
@@ -597,7 +598,7 @@
   },
   {
     "id": "game-adapter-boundary",
-    "progress": "2027-01-02: development/core builds standalone against only C++20 and nlohmann JSON. 60 portable checks passed without an SDK. Skyrim bindings pending.",
+    "progress": "2027-01-02: development/core built against C++20 and JSON only. 60 portable checks passed. SkyrimGame, DevBench transport and Queue authority isolated. Built SE and VR libraries with 5 and 1 existing contract tests. Two clean VR builds matched. Live execution pending.",
     "product": "Autotest",
     "requestedOn": "2027-01-02",
     "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Future Bethesda games"],
@@ -612,6 +613,7 @@
   },
   {
     "id": "queue-protocol",
+    "progress": "2027-01-02: 100 scheduler assertions on an isolated Windows database including heartbeat failure, process restart, lost replies, stale host, permission replay and changed handoff. Isolated per-user pipe tests passed. Full process tests pending.",
     "product": "Queue",
     "requestedOn": "2027-01-02",
     "gameVersions": ["SE/AE", "VR"],

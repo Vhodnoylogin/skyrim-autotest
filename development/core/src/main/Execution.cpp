@@ -168,7 +168,8 @@ Json Execution::execute(const Json& input, Deadline start) {
         try {
             if (epoch != game_.epoch()) sample = Sample::failed("staleGeneration");
             else if (Clock::now() >= end) sample = Sample::failed("deadline");
-            else if (auto why = authority_.deny(epoch,run,d.modifies,end); !why.empty()) sample = Sample::failed(why);
+            else if (auto why = authority_.deny(epoch,input,receipt.at("results").size(),d.modifies,end); !why.empty())
+                sample = Sample::failed(why);
             else if (epoch != game_.epoch()) sample = Sample::failed("staleGeneration");
             else if (Clock::now() >= end) sample = Sample::failed("deadline");
             else {
