@@ -888,5 +888,40 @@
     "targetRelease": "0.10.0",
     "completedOn": "2027-01-02",
     "progress": "Autotest 30efcc5 SE/AE 63a00c21 and VR 03887018 passed two identical packaging passes, independent extraction, exact version, schema and guide checks. Six live cycles ran both modes with Queue c999995, Bridge 7d09da5 and DevBench 1.46.0. Release copy and migration notes staged. No publication. Older SE games and physical VR have separate scope."
+  },
+  {
+    "id": "native-delivery",
+    "product": "Autotest",
+    "goal": "Publish paired Autotest and Queue on GitHub and install with Bridge 3.0.0 on both test stations. GitHub v0.10.0 assets matched all three SHA256. SE 16/16, VR 23/23. Bridge reported 38/38 each. Queue imported 2301 notices and closed both install tickets.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02"
+  },
+  {
+    "id": "nexus-delivery",
+    "product": "Autotest",
+    "goal": "Confirm owner uploads of both Autotest editions, Launch Queue and Bridge on Nexus after editor HTTP 403.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "vr-driver-calibration",
+    "product": "Autotest",
+    "goal": "Compare the same save, tracking origin, height, head and hand poses, button transitions and timing on physical VR and virtual driver. Report offsets, jitter and sample loss separately from game actions.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "VR"
+    ],
+    "targetRelease": "TBD",
+    "completedOn": ""
   }
 ]
