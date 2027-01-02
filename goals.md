@@ -586,7 +586,7 @@
   },
   {
     "id": "queue-native",
-    "progress": "2027-01-02: native Windows channel, scheduler and SQLite journal in dev/native-queue. No changes to live 0.6.0. Real provider integration and migration pending.",
+    "progress": "2027-01-02: one C++ binary for broker, CLI and read-only Dashboard. SQLite migration and rollback passed on a read-only copy with 2299 closed tickets. No cutover. Live handoff, desktop UI and installed provider qualification pending.",
     "product": "Queue",
     "goal": "Develop C++ Queue 0.7.0 alongside Autotest 0.10.0. One native executable for scheduling, CLI and Dashboard. Observe MO2 and Vortex concurrently, require matching protocol versions, drain tickets and preserve history and recovery.",
     "requestedOn": "2027-01-02",
@@ -599,7 +599,7 @@
   },
   {
     "id": "game-adapter-boundary",
-    "progress": "2027-01-02: development/core built against C++20 and JSON only. 60 portable checks passed. SkyrimGame, DevBench transport and Queue authority isolated. Built SE and VR libraries with 5 and 1 existing contract tests. Two clean VR builds matched. Live execution pending.",
+    "progress": "2027-01-02: development/core built against C++20 and JSON only. 67 portable checks including output schemas. SkyrimGame, DevBench transport and Queue authority isolated. Built first SE and VR libraries with 5 and 1 existing contract tests. Two clean VR builds matched. Live execution pending.",
     "product": "Autotest",
     "requestedOn": "2027-01-02",
     "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Future Bethesda games"],
@@ -614,13 +614,13 @@
   },
   {
     "id": "queue-protocol",
-    "progress": "2027-01-02: 100 scheduler assertions on an isolated Windows database including heartbeat failure, process restart, stale host, permission replay and changed handoff. Real per-user IPC and private Bridge model-192bd192 with four stand-in game processes verified. Download activity and live handoff pending.",
+    "progress": "2027-01-02: 100 scheduler and 77 manager, dashboard and credential assertions. A separate pipe and DB with 16 clients produced one grant, 8 deduplicated retries and 14 cancellations. Broker restart held the next client until recovery. With Bridge model-c8c9d0e1, both editions passed 2 stand-in launches and a handoff each. Reservation, busy, settling and changed download epoch blocked transfer. This goal covers isolated protocol tests only.",
     "product": "Queue",
     "requestedOn": "2027-01-02",
     "gameVersions": ["SE/AE", "VR"],
     "targetRelease": "0.7.0",
     "goal": "Exercise native grant, wait, cancellation, recovery, reservation and fail-closed handoff with separate clients and verify no interaction with the live scheduler during development.",
-    "completedOn": ""
+    "completedOn": "2027-01-02"
   },
   {
     "id": "queue-resources",
