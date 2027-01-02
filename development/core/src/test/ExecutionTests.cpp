@@ -103,6 +103,29 @@ void run() {
     CHECK(!resultMatches(Action::frameworkToggle,{{"open",true}},{{"open",false},{"apiVersion",1}}));
     CHECK(!resultMatches(Action::resetIntro,{},{{"restored",false}}));
     CHECK(resultMatches(Action::listSaves,{},{{"truncated",false},{"saves",Json::array()}}));
+    // Menu dispatches report the request alone. They never claim that the
+    // next movie or the loaded world has already been observed.
+    for (auto a:{Action::selectNew,Action::confirmNew,Action::selectQuit,Action::confirmQuit,
+        Action::skipIntro,Action::toMenu,Action::finishEditor,Action::showName,Action::nameEditor,
+        Action::leaveDialogue,Action::journal,Action::mcm}) {
+        CHECK(resultMatches(a,{},{{"dispatched",true}}));
+        CHECK(!resultMatches(a,{},{{"dispatched",false}}));
+    }
+    for(auto a:{Action::loadSave,Action::resumeLatest}) {
+        const Json args{{"name","SaveA"}};
+        CHECK(resultMatches(a,args,{{"name","SaveA"},{"dispatched",true}}));
+        CHECK(!resultMatches(a,args,{{"name","SaveB"},{"dispatched",true}}));
+        CHECK(!resultMatches(a,args,{{"name","SaveA"},{"dispatched",false}}));
+    }
+    const Json selected{{"dispatched",true},{"selectionVerified",true},{"activationRequested",false},
+                         {"entry",{{"index",2},{"enabled",true}}}};
+    CHECK(resultMatches(Action::choose,{{"index",2}},selected));
+    CHECK(!resultMatches(Action::choose,{{"index",1}},selected));
+    CHECK(!resultMatches(Action::choose,{{"index",2},{"activate",true}},selected));
+    CHECK(!resultMatches(Action::choose,{{"index",2}},{{"dispatched",true}}));
+    const Json missingLayer{{"index",0},{"name",nullptr},{"reason","unresolvedMenuName"},{"modal",true},{"movie",false}};
+    CHECK(resultMatches(Action::snapshot,{},{{"menus",Json::array()},{"layers",Json::array({missingLayer})},
+        {"complete",false},{"paused",true},{"modal",true}}));
     auto valid=[](std::string_view name,const Json& args) {
         try { validate(describe(name),args); return true; } catch(const std::invalid_argument&) { return false; }
     };
@@ -146,10 +169,13 @@ void run() {
     CHECK(!resultMatches(Action::mainMenu,{},current));
     current["entries"]=Json::array();
     CHECK(!resultMatches(Action::mainMenu,{},current));
-    Json snapshot={{"menus",Json::array()},{"modal",false},{"paused",false}};
+    Json snapshot={{"menus",Json::array()},{"layers",Json::array()},{"complete",true},{"modal",false},{"paused",false}};
     CHECK(describe("ui.snapshot").id==Action::snapshot);
     CHECK(resultMatches(Action::snapshot,{},snapshot));
     snapshot["menus"]={"HUD Menu","Custom Dialog"};
+    CHECK(!resultMatches(Action::snapshot,{},snapshot));
+    snapshot["layers"]=Json::array({{{"index",0},{"name","HUD Menu"},{"modal",false},{"movie",true}},
+                                   {{"index",1},{"name","Custom Dialog"},{"modal",false},{"movie",true}}});
     CHECK(resultMatches(Action::snapshot,{},snapshot));
     snapshot["menus"].push_back(3);
     CHECK(!resultMatches(Action::snapshot,{},snapshot));

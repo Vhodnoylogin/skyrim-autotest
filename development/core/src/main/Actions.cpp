@@ -195,15 +195,19 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
     case Action::resetIntro:
         props["restored"]=flag;
         break;
+    case Action::loadSave:
+    case Action::resumeLatest:
+        props["name"]=word;
+        props["dispatched"]=flag;
+        break;
+    case Action::choose:
+        props["entry"]=shape({{"index",count},{"enabled",flag}});
+        props["selectionVerified"]=props["activationRequested"]=props["dispatched"]=flag;
+        break;
     case Action::skipIntro:
     case Action::selectQuit:
     case Action::confirmQuit:
     case Action::toMenu:
-    case Action::loadSave:
-    case Action::resumeLatest:
-    case Action::choose:
-        props["selectionVerified"]=props["activationRequested"]=props["dispatched"]=flag;
-        break;
     case Action::leaveDialogue:
     case Action::journal:
     case Action::mcm:
@@ -230,8 +234,9 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
         break;
     case Action::snapshot:
         props["menus"]={{"type","array"},{"minItems",0},{"maxItems",128},{"items",{{"type","string"},{"minLength",1},{"maxLength",256}}}};
-        props["modal"]={{"type","boolean"}};
-        props["paused"]={{"type","boolean"}};
+        props["layers"]={{"type","array"},{"minItems",0},{"maxItems",128},
+            {"items",shape({{"index",count},{"modal",flag},{"movie",flag}})}};
+        props["complete"]=props["modal"]=props["paused"]=flag;
         break;
     case Action::menu:
         props["open"]={{"type","boolean"}};
@@ -283,13 +288,27 @@ bool conforms(const Json& j,const Json& definition) {
 
 bool resultMatches(Action action,const Json& args,const Json& value) {
     if(!conforms(value,resultSchema(action,""))) return false;
+    if (action==Action::snapshot) {
+        std::size_t known=0,position=0;
+        const auto& menus=value.at("menus");
+        for (const auto& layer:value.at("layers")) {
+            if (layer.at("index")!=position++ || !layer.contains("name")) return false;
+            if (layer.at("name").is_null()) {
+                if (!layer.contains("reason") || !layer.at("reason").is_string() || layer.at("reason").empty()) return false;
+            } else if (known>=menus.size() || layer.at("name")!=menus.at(known++)) return false;
+        }
+        return known==menus.size() && value.at("complete")==(position==known);
+    }
     if (action==Action::dialog && value.at("open")==true) {
         if (!value.contains("body") || !value.at("body").is_string() || !value.contains("buttons") ||
             !value.at("buttons").is_array() || value.at("buttons").empty() || value.at("buttons").size()>256 ||
             !value.contains("observation") || !value.at("observation").is_string() || value.at("observation").empty()) return false;
         for (const auto& label:value.at("buttons")) if (!label.is_string()) return false;
     }
+    if (action==Action::loadSave || action==Action::resumeLatest)
+        return value.at("dispatched")==true && value.at("name")==args.at("name");
     if (action==Action::choose) return value.at("dispatched")==true && value.at("selectionVerified")==true &&
+        value.at("entry").at("enabled")==true && value.at("entry").at("index")==args.at("index") &&
         value.at("activationRequested")==args.value("activate",false);
     if (action==Action::resetIntro) return value.at("restored")==true;
     if (action==Action::frameworkToggle) return value.at("open")==args.at("open");
