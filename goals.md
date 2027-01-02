@@ -344,6 +344,7 @@
   },
   {
     "id": "native-cycle",
+    "progress": "2027-01-02: C++20 catalogue, strict JSON, deadlines, per-process receipts and shared script/agent execution pass a substitute game. Native game and launcher qualification pending.",
     "product": "Autotest",
     "goal": "Build an in-game C++ core, game and transport adapters, action catalogue, JSON scenarios, deadlines and receipts. The model uses Bridge directly for preparation, launch, restart, recovery and post-exit operations. No Autotest EXE or mandatory Python in this path.",
     "requestedOn": "2027-01-02",
@@ -596,6 +597,7 @@
   },
   {
     "id": "game-adapter-boundary",
+    "progress": "2027-01-02: development/core builds standalone against only C++20 and nlohmann JSON. 60 portable checks passed without an SDK. Skyrim bindings pending.",
     "product": "Autotest",
     "requestedOn": "2027-01-02",
     "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Future Bethesda games"],
