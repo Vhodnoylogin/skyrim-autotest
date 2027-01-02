@@ -60,12 +60,13 @@ def isolated(root, binary):
             assert proc.wait(5)==0
 
 
-def exercise(options, edition, root):
+def exercise(options, runtime, root):
+    edition='se' if runtime=='se' else 'vr'
     from compare_control import running, contents, body, SOURCE
     from compare_saves import prepare, provider, owned, pair, attempt, query, handoff
 
     identities = []
-    totals = dict(edition=edition, launches=0, lostResponses=0, checkpoints=0, script=0, agent=0)
+    totals = dict(edition=edition, runtime=runtime, launches=0, lostResponses=0, checkpoints=0, script=0, agent=0)
     observer = 'observer-' + token_hex(16)
     tool = root/'bridge-probe.exe'
     broker = root/'fixture_broker.exe'
@@ -83,7 +84,7 @@ def exercise(options, edition, root):
             return value.get('ticket')
 
         spec = dict(requester='Private acceptance', target='test-only', edition=edition,
-                    mode='flat' if edition=='se' else 'hardware', handoff=True)
+                    mode='flat' if edition=='se' else runtime.removeprefix('vr-'), handoff=True)
         assert queue('request',spec=spec)['state']=='ready'
         assert queue('acquire')['state']=='acquired'
         token_dir = root/'runtime/MO2ApIBridge'
@@ -91,6 +92,11 @@ def exercise(options, edition, root):
         (token_dir/'observer-mo2aibridge-token.txt').write_text(observer+'\n', encoding='utf-8')
         with running(root/'environment_server.exe',edition,observer=observer) as (api,port,full,first,profiles):
             manager = root/'manager.json'
+            if runtime=='vr-virtual':
+                data = options.stock_openvr.read_bytes()
+                assert sha256(data).hexdigest()=='d079238dae5a1cbfbcba014b644ad550a5c8c088007097a463a94b6ad6f7e184'
+                # The host checks only the file. No SteamVR or VR driver starts.
+                (profiles.parent/'game/openvr_api.dll').write_bytes(data)
             image = profiles.parent/'game/bridge-probe.exe'
             assert image.is_file() and digest(image)==digest(tool)
             manager.write_text(json.dumps(dict(pid=first['mo2Pid'], game=str(image), edition=edition, port=port)),
@@ -98,8 +104,8 @@ def exercise(options, edition, root):
             transfers = first['capabilities'].get('downloadActivity')=='mo2-download-state/1'
             if transfers:
                 assert queue('request',who=following,spec=spec)['state']=='queued'
-                def seen(reason):
-                    result=call(dict(owner,op='status'))
+                def seen(reason, actor=owner):
+                    result=call(dict(actor,op='status'))
                     assert result['ok'], result
                     observed,=result['processes']
                     return observed if observed.get('reason')==reason else None
@@ -140,7 +146,7 @@ def exercise(options, edition, root):
                 return card
 
             provider(profiles)
-            request = prepare(first,'se' if edition=='se' else 'vr-hardware')
+            request = prepare(first,runtime)
             name, lease = request['testProfile'],request['leaseId']
             run = name.removeprefix('Autotest-')
             order = api('environment?'+urlencode(dict(base,sourceProfile=SOURCE)))
@@ -250,6 +256,35 @@ def exercise(options, edition, root):
         assert queue('release',who=following if transfers else owner,restored=True)['state']=='closed'
         assert len(operations)==6 and len(identities)==2
         totals.update(restored=True, released=True, savePairs=len(pairs))
+        if transfers:
+            # Repeat only the idle handoff with two different native server
+            # processes. A new manager must not inherit an old reservation.
+            donor, receiver, waiting = [dict(owner,id=token_hex(16),ownerKey=token_hex(32)) for _ in range(3)]
+            for actor in (donor,receiver,waiting):
+                queue('request',who=actor,spec=spec)
+            assert queue('acquire',who=donor)['state']=='acquired'
+            def publish(server, address, folder):
+                manager.write_text(json.dumps(dict(pid=server['mo2Pid'], edition=edition, port=address,
+                                    game=str(folder.parent/'game/bridge-probe.exe'))),encoding='utf-8')
+            with running(root/'environment_server.exe',edition,observer=observer) as (_,addr,_,prev,folder):
+                publish(prev,addr,folder)
+                wait(lambda:seen(None,donor))
+                queue('offer',who=donor,next=receiver['id'],restored=True,ownershipConfirmed=True)
+                assert queue('acquire',who=receiver)['state']=='acquired'
+            with running(root/'environment_server.exe',edition,observer=observer) as (_,addr,_,new,folder):
+                assert new['serverBootId']!=prev['serverBootId']
+                assert new['mo2CreationTimeText']!=prev['mo2CreationTimeText']
+                publish(new,addr,folder)
+                state=queue('status',who=receiver)
+                assert state['state']=='recovery' and state['reason']=='managerReplaced'
+                queue('heartbeat','noActiveGrant',who=receiver)
+                queue('acquire','earlierTicket',who=waiting)
+                queue('recover','returnNotQuiescent',who=receiver,restored=True)
+            manager.unlink()
+            assert queue('recover',who=receiver,restored=True)['outcome']=='recovered'
+            assert queue('acquire',who=waiting)['state']=='acquired'
+            assert queue('release',who=waiting,restored=True)['state']=='closed'
+            totals.update(replacementRecovery=True)
     return totals
 
 
@@ -257,19 +292,22 @@ def main():
     parser=argparse.ArgumentParser()
     for name in ['bridge-tests','fixture','probe','broker','qt','scratch']:
         parser.add_argument('--'+name,required=True,type=Path)
+    parser.add_argument('--stock-openvr', type=Path,
+                        help='Also exercise virtual VR with a byte-verified stock OpenVR fixture')
     opts=parser.parse_args()
     for name,value in vars(opts).items():
-        setattr(opts,name,value.resolve(strict=True))
+        if value is not None:
+            setattr(opts,name,value.resolve(strict=True))
     sys.path.insert(0,str(opts.bridge_tests))
     os.environ['PATH']=os.pathsep.join((str(opts.qt),str(opts.qt/'dlls'),os.environ['PATH']))
-    for edition in ['se','vr']:
-        with TemporaryDirectory(prefix='isolated-'+edition+'-',dir=opts.scratch) as directory:
+    for runtime in ['se','vr-hardware']+(['vr-virtual'] if opts.stock_openvr else []):
+        with TemporaryDirectory(prefix='isolated-'+runtime+'-',dir=opts.scratch) as directory:
             root=Path(directory)
             for name in ('environment_server.exe','process_probe.exe'):
                 shutil.copyfile(opts.fixture/name,root/name)
             shutil.copyfile(opts.broker,root/'fixture_broker.exe')
             shutil.copyfile(opts.probe,root/'bridge-probe.exe')
-            print(json.dumps(exercise(opts,edition,root)))
+            print(json.dumps(exercise(opts,runtime,root)))
 
 
 if __name__=='__main__':
