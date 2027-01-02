@@ -1,5 +1,12 @@
 # Skyrim Autotest world-state provider
 
+The 0.10.0 builds link the independent C++ [action library](../../core)
+through SkyrimGame and a separate DevBench transport. Both editions report
+the same version. The optional observer extension remains read-only. The
+separate autotest tool checks a native Queue launch grant and verifies
+explicit write permission before mutations. Legacy Python binary pins below
+describe older packages only.
+
 This directory contains an internal SKSE provider for Skyrim Autotest. Its
 module name and DevBench ABI stay stable for existing tests. The source and
 history were integrated from commit `22d20970531389662f9083a04336ab1e8e16fa78`.

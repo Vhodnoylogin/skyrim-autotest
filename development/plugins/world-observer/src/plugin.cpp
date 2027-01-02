@@ -4,7 +4,7 @@
 #include <cstring>
 
 namespace observer::world {
-const char* const Version = "0.2.7";
+const char* const Version = "0.10.0";
 
 void Prepare(std::uint32_t) {}
 
@@ -164,7 +164,7 @@ extern "C" __declspec(dllexport) bool SKSEAPI SKSEPlugin_Query(const SKSE::Query
     if (!skse || !info) return false;
     info->infoVersion = SKSE::PluginInfo::kVersion;
     info->name = "SkyrimWorldObserver";
-    info->version = 0x00020700;
+    info->version = 0x000A0000;
     return !skse->IsEditor() && Supported(skse->RuntimeVersion());
 }
 extern "C" __declspec(dllexport) bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* skse) {

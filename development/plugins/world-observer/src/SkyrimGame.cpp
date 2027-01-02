@@ -38,7 +38,7 @@ bool ready(RE::PlayerCharacter* player, RE::UI* ui) {
 
 Sample scene(RE::PlayerCharacter* player,RE::UI* ui) {
     const auto playable=ready(player,ui);
-    json value{{"ready",playable},{"loading",loading.load() || ui->IsMenuOpen("Loading Menu")},
+    json value{{"ready",playable},{"loading",(generation.load()!=0 && loading.load()) || ui->IsMenuOpen("Loading Menu")},
                {"paused",ui->GameIsPaused()},{"mainMenu",ui->IsMenuOpen("Main Menu")},
                {"characterCreation",ui->IsMenuOpen("RaceSex Menu")},{"modal",ui->IsMenuOpen("MessageBoxMenu")},
                {"player",nullptr}};
@@ -115,7 +115,14 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
         return {json{{"name",name},{"open",ui->IsMenuOpen(name)},{"paused",ui->GameIsPaused()}},nullptr};
     }
     const auto player=RE::PlayerCharacter::GetSingleton();
-    if (action==Action::scene) return scene(player,ui);
+    if (action==Action::scene) {
+        // Alternative starts can omit NewGame. Establish the initial generation
+        // exactly once, invalidate the stale request, then require a fresh read.
+        if (expected.generation==0 && TryInitialWorld(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count()))
+            return Sample::failed("generationChanged");
+        return scene(player,ui);
+    }
     if (!player || loading.load() || !expected.generation || blocked(ui))
         return Sample::failed("worldUnavailable");
     if (action==Action::pose || action==Action::node) return spatial(action,args,expected,end);

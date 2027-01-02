@@ -62,13 +62,9 @@ struct Job {
         // An alternate start may never send NewGame. Only the first task in a
         // readable world can establish epoch one. Never recover a failed load.
         if (gen == 0) {
-            if (!InitialWorldReadable()) return Error("Initial world is not readable", "read_failed");
-            if (Now() >= gate.Deadline() || generation.load() != 0 || !loading.load())
-                return Error("Initial world changed or observation expired", "read_interrupted");
-            gen = ++generation;
-            loading.store(false);
-            WorldChanged(0, true);
-            Emit({{"event","initialWorldObserved"}, {"basis","loaded_player3d_attached_cell_no_startup_menu"}});
+            if (!TryInitialWorld(gate.Deadline()))
+                return Error("Initial world is not readable or expired", "read_failed");
+            gen = generation.load();
         }
         auto value = Snapshot(request, gen, gate.Deadline());
         if (!gate.Current(generation.load(), loading.load()))
@@ -184,6 +180,16 @@ void OnMessage(SKSE::MessagingInterface::Message* m) {
     if (post) event["loadSucceeded"] = m->data != nullptr;
     Emit(std::move(event));
 }
+}
+
+bool TryInitialWorld(std::int64_t deadline) {
+    if (!InitialWorldReadable() || Now()>=deadline || !loading.load()) return false;
+    std::uint64_t initial=0;
+    if (!generation.compare_exchange_strong(initial,1)) return false;
+    loading.store(false);
+    WorldChanged(0,true);
+    Emit({{"event","initialWorldObserved"},{"basis","loaded_player3d_attached_cell_no_startup_menu"}});
+    return true;
 }
 
 bool Load(const SKSE::LoadInterface* skse) {
