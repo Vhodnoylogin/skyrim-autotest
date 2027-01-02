@@ -193,7 +193,7 @@
     "originalTargetRelease": "0.9.0",
     "targetRelease": "0.10.0",
     "completedOn": "",
-    "progress": "Discovery includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. All six native actions passed on 1.7.104.0 in run 20270102-145657-2af0ab. Earlier versions still require live checks with matching SKSE and Address Library."
+    "progress": "The actual 30efcc5 SE DLL accepted isolated SKSEPlugin_Query inputs for 1.5.97, 1.6.640, 1.6.1170 and 1.7.104 and rejected VR, editor and null inputs. Only 1.7.104 has live game evidence. Older runtimes still need matching game, SKSE and Address Library checks."
   },
   {
     "id": "bridge-environment",
@@ -381,7 +381,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "",
-    "progress": "Bridge 7d09da5 passed live Root Builder 5.1.1 and separately RootDNA 1.2 with File Watchdog 4.3.1 on both SE and virtual VR. A live test without a root manager remains open."
+    "progress": "The first native builds ran all three configurations on both editions. Repeating with the final 30efcc5 ZIPs. VR 20270102-161321-397dc1 passed with preinstalled SKSEVR and no root plugins. VR 20270102-161605-9399c8 passed with four RootDNA links and two verified Watchdog sorts of five files each."
   },
   {
     "id": "rootdna-fw-se",
@@ -409,7 +409,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "2027-01-02",
-    "progress": "20270102-154419-46b660 with Autotest 2365215, Bridge 7d09da5 and Queue 29227a0. 4 RootDNA links, 16 VFS checks, both loads and agent checks passed, two verified Watchdog sorts and exits 0. Settings and Queue 0.6.0 restored. See development/docs/native-live-acceptance.md.",
+    "progress": "Requalified 30efcc5 with 7d09da5 and c999995 in 20270102-161605-9399c8. Three hard links plus the bindings directory junction, 16 VFS checks and 24 protected files. Five Watchdog files sorted after each of two clean exits. Both saves and agent observations verified. Original profile, driver, shared deployment and settings returned.",
     "archivesSha256": {
       "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
       "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"
@@ -860,7 +860,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "",
-    "progress": "Run 20270102-160919-9d8f5b with 6251193 passed both loads, a restart, live agent decisions, three discarded replies and a manager replacement. The test instance and virtual driver were restored. Repeat with corrected packaged documentation and confirm shared VR and scheduler rollback."
+    "progress": "20270102-161321-397dc1, final archive 30efcc5. 17 preinstalled SKSEVR files, 16 VFS checks and protected settings verified. Both modes, saves, restart, two loads and exits 0 passed. Three discarded responses were reconciled, a new MO2 process required recovery. Driver, station, 110 game files, three shaders and original deployment records restored. Shared Queue rollback follows SE."
   },
   {
     "id": "queue-rc",
