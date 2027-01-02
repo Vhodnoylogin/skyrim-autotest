@@ -381,7 +381,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "",
-    "progress": "Bridge 7d09da5 passed live SE passive and virtual VR copy with Root Builder 5.1.1 on 2027-01-02. No live RootDNA, File Watchdog or manager-free qualification in this series."
+    "progress": "Bridge 7d09da5 passed live Root Builder 5.1.1 and separately RootDNA 1.2 with File Watchdog 4.3.1 on both SE and virtual VR. A live test without a root manager remains open."
   },
   {
     "id": "rootdna-fw-se",
@@ -392,8 +392,8 @@
       "SE/AE 1.7.104.0"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": "",
-    "progress": "Window agreed with Bridge 7d09da5. Queue 0.7.0 and Autotest 2365215 prepared offline. Live test pending. Shared host in use before queue migration. No installation changes.",
+    "completedOn": "2027-01-02",
+    "progress": "20270102-153958-4cd769 with Autotest 2365215, Bridge 7d09da5 and Queue 29227a0. 2 RootDNA links, 7 VFS checks, both loads and agent checks passed, two verified Watchdog sorts and exits 0. Settings and Queue 0.6.0 restored. See development/docs/native-live-acceptance.md.",
     "archivesSha256": {
       "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
       "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"
@@ -408,8 +408,8 @@
       "VR 1.4.15"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": "",
-    "progress": "Window agreed with Bridge 7d09da5. Queue 0.7.0 and Autotest 2365215 prepared offline. Live test pending. Shared host in use before queue migration. No installation changes.",
+    "completedOn": "2027-01-02",
+    "progress": "20270102-154419-46b660 with Autotest 2365215, Bridge 7d09da5 and Queue 29227a0. 4 RootDNA links, 16 VFS checks, both loads and agent checks passed, two verified Watchdog sorts and exits 0. Settings and Queue 0.6.0 restored. See development/docs/native-live-acceptance.md.",
     "archivesSha256": {
       "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
       "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"

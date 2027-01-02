@@ -98,3 +98,16 @@ and replacement server boots. Neither fault was forced on a live manager.
 The VR controller check establishes startup progress only. A pose and a
 node transform do not establish the final mesh shape. Any change to the
 archive bytes requires retesting the affected cases.
+
+## RootDNA and File Watchdog, 2027-01-02
+
+Autotest 2365215, Queue 29227a0 and Bridge 7d09da5 used the same candidate archives as the previous run. DevBench 1.46.0 used a separate protected settings mod with alwaysActive enabled and an empty initial Overwrite. No staged resources. Root Builder was physically absent from both test plugin directories throughout gameplay. Only the separate regular VR manager used it to withdraw and restore OCU around the trial.
+
+| Runtime | Run | Game PIDs | VFS | Protected configs | Files sorted per exit |
+|---|---|---|---|---|---|
+| SE/AE 1.7.104.0 | 20270102-153958-4cd769 | 24212 → 3028 | 7/7 | 6 | 2 + 2 |
+| Virtual VR 1.4.15.0 | 20270102-154419-46b660 | 27156 → 42660 | 16/16 | 24 | 5 + 5 |
+
+Use the package install roots root_dna and file_watchdog. The first SE preparation refused noncanonical folder names before launch. RootDNA 1.2 reports 2.0.0. SE used two SKSE hard links. The first VR preparation with 17 hard links failed before launch with "Unsafe input file path". The 14 JSON files in bindings had multiple links while configuration protection requires unique files. The successful RootDNA definition used one directory junction for bindings and three SKSEVR file links. All 17 original files remained present and protection stayed enabled. Individual hard links for those JSON files remain unsupported in this setup.
+
+Both editions verified scene and node observations, inventory changes from zero to one to two, first save load before restart and second after restart, with a live agent choice in each process. All four game exits were zero. Checkpoint evidence reported verified sorting on every exit. All eight ESS and SKSE result files matched their recorded sizes and SHA-256. Original profiles, settings, saves, Overwrite, deployment and Queue 0.6.0 with 2299 historical entries were checked after return. This does not qualify a physical headset or a manager-free deployment.
