@@ -1,4 +1,12 @@
 {
+  "0.10.0": [
+    "SE/AE and VR now run six C++ actions through one catalogue for scripted checks and live agent commands. Use DevBench 1.46.0 with MO2 API Bridge 3.0.0 and Launch Queue 0.7.0.",
+    "The controller uses Bridge to prepare a disposable profile, start or restart Skyrim, confirm saves and return the original setup. A preinstalled SKSE setup can run without Root Builder, RootDNA or File Watchdog.",
+    "Read scene and menu state, reference coordinates, skeleton node transforms and inventory. Writes require explicit permission. Refresh the session after a restart and the generation after a load.",
+    "The VR archive includes the virtual driver and protocol guide. It requires an external controller and stock OpenVR for virtual play.",
+    "Launch Queue 0.7.0 combines the broker, command line and read-only Dashboard in one native program. Drain the old queue before migration. Keep its history for rollback.",
+    "These packages remove the Python runtime requirement and the legacy launcher. Existing 0.9.0 launcher commands and scenarios require the previous set of components."
+  ],
   "0.7.0": [
     "Requires DevBench 1.44.0 or later for SE, AE and VR. Install the matching core and replace Physics if you use its observers.",
     "Added section-specific API help and bounded status waits. Agents can wait up to five seconds for an update instead of sending repeated status requests.",

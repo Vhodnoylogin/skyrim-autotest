@@ -1,5 +1,8 @@
 # Skyrim Autotest | Agent setup
 
+> This page covers the legacy 0.9.0 client. For Autotest 0.10.0 use
+> [the native guide](native-actions.md) and [the Queue guide](../queue/README.md).
+
 Skyrim Autotest gives a coding agent a local API for launching Skyrim through a test profile, operating controls, reading the world and collecting evidence. Start by connecting the agent to the installed tools. Later, describe the behavior you want to check in your own words or provide a scenario.
 
 ## Install once

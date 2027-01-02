@@ -1,5 +1,8 @@
 # Release components
 
+> This layout describes the Python packages through 0.9.0. For the native
+> 0.10.0 archives and Queue 0.7.0 see [migration and contents](release-0.10.0.md).
+
 Skyrim Autotest has a common executor and three selectable components.
 
 | Pack | Contents | Dependency |

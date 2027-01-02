@@ -2,7 +2,7 @@
 
 Autotest lets a person or a model answer a question about a running game with reproducible evidence. A command being accepted proves delivery. A fresh observation of its effect establishes the result.
 
-These are enduring responsibilities and acceptance questions. They describe the intended product, including capabilities still being built. See [goals](goals.md) for delivery status and [live evidence](development/docs/native-live-acceptance.md) for tested scope. A module is a responsibility and need not be a separate binary.
+These are enduring responsibilities and acceptance questions. They describe the intended product, including capabilities still being built. See [goals](goals.md) for delivery status and [live evidence](development/docs/native-rc-acceptance.md) for tested scope. A module is a responsibility and need not be a separate binary.
 
 ## Who controls a session?
 

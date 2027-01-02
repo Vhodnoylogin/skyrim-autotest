@@ -193,7 +193,8 @@
     "originalTargetRelease": "0.9.0",
     "targetRelease": "0.10.0",
     "completedOn": "",
-    "progress": "Discovery includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. All six native actions passed on 1.7.104.0 in run 20270102-145657-2af0ab. Earlier versions still require live checks with matching SKSE and Address Library."
+    "progress": "The actual 30efcc5 SE DLL accepted isolated SKSEPlugin_Query inputs for 1.5.97, 1.6.640, 1.6.1170 and 1.7.104 and rejected VR, editor and null inputs. Only 1.7.104 has live game evidence. Older runtimes still need matching game, SKSE and Address Library checks.",
+    "product": "Autotest"
   },
   {
     "id": "bridge-environment",
@@ -333,7 +334,7 @@
   },
   {
     "id": "launcher-contract",
-    "progress": "7d09da5 and the release builds passed 18 lost-reply checks across three simulated lifecycle modes. Real SE and virtual VR each reconciled discarded replies to checkpoint, second launch and restore. After each lease was returned a new MO2 process triggered managerReplaced. Both tickets required explicit verified recovery. Earlier interrupted-client recovery used a matching live boot and lease.",
+    "progress": "Bridge 7d09da5 recovered 18 deliberately lost responses across three isolated lifecycle modes. Live SE and virtual VR each reconciled discarded replies to checkpoint, second launch and restore via GET. Starting a new MO2 process after the lease returned invalidated the old grant. Both tickets required recovery. The previous live test also rejoined an interrupted client on the same boot. Vortex deployment is a separate provider.",
     "product": "Autotest",
     "goal": "Agree on a manager-neutral lifecycle with Bridge. Test discovery, preparation, launch, observation, checkpoint, restoration, boot changes and crash recovery. Isolate MO2 specifics and keep Vortex deployment outside Autotest.",
     "requestedOn": "2027-01-02",
@@ -342,7 +343,7 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02"
   },
   {
     "id": "native-cycle",
@@ -380,8 +381,8 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": "",
-    "progress": "Bridge 7d09da5 passed live Root Builder 5.1.1 and separately RootDNA 1.2 with File Watchdog 4.3.1 on both SE and virtual VR. A live test without a root manager remains open."
+    "completedOn": "2027-01-02",
+    "progress": "Six live cycles with the same 30efcc5, c999995 and 7d09da5 archives. Verified preinstalled SKSE without any root plugin, Root Builder 5.1.1 separately and RootDNA 1.2 with File Watchdog 4.3.1 separately on both editions. All 12 game exits zero, 12 loads and 24 files verified, 69 VFS checks. See development/docs/native-rc-acceptance.md."
   },
   {
     "id": "rootdna-fw-se",
@@ -393,7 +394,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "2027-01-02",
-    "progress": "20270102-153958-4cd769 with Autotest 2365215, Bridge 7d09da5 and Queue 29227a0. 2 RootDNA links, 7 VFS checks, both loads and agent checks passed, two verified Watchdog sorts and exits 0. Settings and Queue 0.6.0 restored. See development/docs/native-live-acceptance.md.",
+    "progress": "Requalified 30efcc5 with 7d09da5 and c999995 in 20270102-162409-b74c24. Two SKSE64 hard links, 7 VFS checks and 6 protected files. Two Watchdog files sorted after each of two clean exits. Both saves and both modes verified. Original profiles, settings, root files and Overwrite returned.",
     "archivesSha256": {
       "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
       "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"
@@ -409,7 +410,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "2027-01-02",
-    "progress": "20270102-154419-46b660 with Autotest 2365215, Bridge 7d09da5 and Queue 29227a0. 4 RootDNA links, 16 VFS checks, both loads and agent checks passed, two verified Watchdog sorts and exits 0. Settings and Queue 0.6.0 restored. See development/docs/native-live-acceptance.md.",
+    "progress": "Requalified 30efcc5 with 7d09da5 and c999995 in 20270102-161605-9399c8. Three hard links plus the bindings directory junction, 16 VFS checks and 24 protected files. Five Watchdog files sorted after each of two clean exits. Both saves and agent observations verified. Original profile, driver, shared deployment and settings returned.",
     "archivesSha256": {
       "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
       "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"
@@ -848,7 +849,7 @@
     ],
     "targetRelease": "0.10.0",
     "completedOn": "2027-01-02",
-    "progress": "Run 20270102-160609-d01d90 with Autotest 6251193, Queue c999995 and Bridge 7d09da5 verified the two preinstalled SKSE files, 7 VFS checks, two save pairs and loads, both action modes and exits 0. Reconciled three discarded responses by GET. Restarting the idle test manager forced recovery. Restored the entire station and closed the ticket."
+    "progress": "Final 30efcc5 run 20270102-162123-832d43 with Queue c999995 and Bridge 7d09da5. Verified two preinstalled SKSE64 files, 7 VFS checks, two save pairs, both loads, both modes, exits 0 and complete return. GET reconciled three discarded replies. Manager replacement required recovery. The previous 6251193 test preceded an installation guide correction."
   },
   {
     "id": "plain-root-vr",
@@ -859,8 +860,8 @@
       "VR 1.4.15"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": "",
-    "progress": "Run 20270102-160919-9d8f5b with 6251193 passed both loads, a restart, live agent decisions, three discarded replies and a manager replacement. The test instance and virtual driver were restored. Repeat with corrected packaged documentation and confirm shared VR and scheduler rollback."
+    "completedOn": "2027-01-02",
+    "progress": "Final 30efcc5 run 20270102-161321-397dc1 with 17 archive-verified SKSEVR files and 16 VFS checks. Both modes, two loads, two exits 0, three recovered responses and manager replacement passed. Restored the driver, profiles, 110 shared root files, three shaders, deployment records and Queue 0.6.0."
   },
   {
     "id": "queue-rc",
@@ -872,7 +873,8 @@
       "VR"
     ],
     "targetRelease": "0.7.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02",
+    "progress": "Native 0.7.0 c999995 ZIP 41f31b52. Passed 6 CTest groups including the hidden Dashboard, 16 concurrent clients, isolated restart recovery, live process binding and two manager-replacement recoveries on the final pair. Verified all 10 closed tickets including preliminary runs and maintenance. Returned the 27 original files and 2299 matching history entries."
   },
   {
     "id": "autotest-rc",
@@ -884,6 +886,7 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
-    "completedOn": ""
+    "completedOn": "2027-01-02",
+    "progress": "Autotest 30efcc5 SE/AE 63a00c21 and VR 03887018 passed two identical packaging passes, independent extraction, exact version, schema and guide checks. Six live cycles ran both modes with Queue c999995, Bridge 7d09da5 and DevBench 1.46.0. Release copy and migration notes staged. No publication. Older SE games and physical VR have separate scope."
   }
 ]
