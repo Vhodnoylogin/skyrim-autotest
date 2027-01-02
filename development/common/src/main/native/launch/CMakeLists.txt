@@ -1,0 +1,8 @@
+add_library(launch_channel STATIC LocalChannel.cpp)
+target_compile_features(launch_channel PUBLIC cxx_std_20)
+target_compile_definitions(launch_channel PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_link_libraries(launch_channel PRIVATE advapi32 bcrypt shell32 ole32)
+target_include_directories(launch_channel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(launch_channel PRIVATE /utf-8 /EHsc /W4 /permissive-)
+endif()
