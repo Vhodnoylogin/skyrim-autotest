@@ -16,7 +16,7 @@ HOST_HEADER = ROOT.parents[1] / 'common/src/main/native/observation/DevBenchHost
 
 def adapter_sources():
     base = ROOT.parents[1]
-    files = [base/'core/CMakeLists.txt']
+    files = [base/'core/CMakeLists.txt', base/'adapters/devbench/DevBenchEndpoint.h']
     for folder in ('core/src/main', 'adapters/launch', 'common/src/main/native/launch'):
         files.extend(sorted(p for p in (base/folder).rglob('*') if p.is_file()))
     return files

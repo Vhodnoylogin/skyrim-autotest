@@ -32,9 +32,12 @@ same action input schema registered with the game transport. Consult the
   The current [Queue adapter](../adapters/launch/QueueAuthority.h) uses local
   Windows IPC. It has no dependency on any game SDK. Never send an owner key
   or manager credential to the game.
-* Supply the transport at the edge of the target plugin. In Skyrim,
-  [ActionTool.cpp](../plugins/world-observer/src/ActionTool.cpp) registers
-  DevBench and calls the core, and
+* Supply the transport at the edge of the target plugin. The shared
+  [DevBench adapter](../adapters/devbench/DevBenchEndpoint.h) handles tool
+  registration, C callbacks and one reply per call. It builds against a
+  substitute host without any extender headers. In Skyrim,
+  [ActionTool.cpp](../plugins/world-observer/src/ActionTool.cpp) connects it
+  to the host, and
   [SkyrimGame.cpp](../plugins/world-observer/src/SkyrimGame.cpp) owns game
   calls. The model handles manager requests outside the process.
 

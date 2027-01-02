@@ -89,6 +89,7 @@ def game_payload(args, edition, schema, license_text):
     require(record['edition'] == edition and record['schemaVersion'] == 1, 'Wrong build folder')
     check_tree(record['devbenchApi'], [])
     shared = under(DEV / 'core/src/main', DEV / 'adapters/launch', DEV / CHANNEL) + [DEV / 'core/CMakeLists.txt']
+    shared.append(DEV / 'adapters/devbench/DevBenchEndpoint.h')
     native = under(PLUGIN / 'src')
     host = DEV / 'common/src/main/native/observation/DevBenchHost.h'
     licenses = {'licenses/world/LICENSE': (PLUGIN / 'LICENSE').read_bytes(),
@@ -193,6 +194,8 @@ def build(args):
     program = args.core_build / 'Release/autotest_core_tests.exe'
     result = subprocess.check_output([program], text=True).strip()
     require('portable assertions passed' in result, 'Core tests did not pass')
+    transport = subprocess.check_output([program.with_name('transport_tests.exe')], text=True).strip()
+    require('DevBench adapter assertions passed' in transport, 'Transport tests did not pass')
     schema = json.loads(subprocess.check_output([program, '--schema']))
     require(schema['properties']['protocol']['const'] == 'autotest-actions/1', 'Wrong action protocol')
     license_text = pinned(args.vr_build / '_deps/nlohmann_json-src/LICENSE.MIT', JSON_LICENSE)
@@ -213,7 +216,7 @@ def build(args):
         binaries[path] = data
     require(revisions == {'autotest': git_tree(ROOT), 'queue': git_tree(args.queue_source)}, 'Source revision changed')
     args.output.mkdir(parents=True, exist_ok=False)
-    report = {'revisions': revisions, 'packages': reports, 'coreTests': result,
+    report = {'revisions': revisions, 'packages': reports, 'coreTests': result, 'transportTests': transport,
               'published': False, 'installed': False, 'gameQualified': False}
     binaries['build.json'] = encode(report)
     binaries['SHA256SUMS.txt'] = ''.join(f"{r['sha256']}  {n}\n" for n, r in reports.items()).encode()

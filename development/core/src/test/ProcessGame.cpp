@@ -2,6 +2,7 @@
 // It has no route to the production broker and never touches a game.
 #include <autotest/Execution.h>
 #include "QueueAuthority.h"
+#include "DevBenchEndpoint.h"
 #include <iostream>
 #include <iterator>
 #include <cstdlib>
@@ -57,7 +58,13 @@ int wmain(int argc,wchar_t** argv) {
         const auto end=Clock::now()+40s;
         launch::serve(endpoint,[&](const launch::Peer&,std::string_view message){
             if(message=="end-test") {stop=true;return std::string("{}");}
-            return execution.exchange(message);
+            if(message.find('\0')!=message.npos) return std::string(R"({"ok":false,"error":"embeddedNul"})");
+            std::string result;
+            const std::string body(message);
+            adapters::DevBenchEndpoint::receive(&execution,body.c_str(),&result,[](void* sink,const char* bytes){
+                static_cast<std::string*>(sink)->assign(bytes);
+            });
+            return result;
         },[&]{return stop || Clock::now()>=end;});
         return 28;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
