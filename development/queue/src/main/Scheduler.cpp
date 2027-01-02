@@ -1,0 +1,304 @@
+#include "Queue.h"
+#include "Store.h"
+#include <algorithm>
+
+namespace queue {
+namespace {
+constexpr Tick lifetime=120*second;
+constexpr std::size_t capacity=128;
+Json envelope(bool ok=true) {
+    return {{"protocol",launch::protocol},{"version",launch::version},{"ok",ok}};
+}
+Json reject(const char* code) {
+    auto r=envelope(false);r["error"]=code;return r;
+}
+bool owned(const Json& ticket) {
+    return ticket.at("state")=="acquired" || ticket.at("state")=="returning";
+}
+bool expired(const Json& ticket,Tick now) {
+    const auto last=decimal(ticket,"heartbeat");
+    return now<last || now-last>lifetime;
+}
+Json publicTicket(const Json& ticket) {
+    auto out=ticket;
+    for(auto key:{"nonce","session","binding","bound","incoming","offered","closedLaunches"}) out.erase(key);
+    return out;
+}
+void checkSpec(const Json& spec) {
+    fields(spec,{"requester","target","edition","mode","handoff"});
+    field(spec,"requester",96);
+    field(spec,"target",64);
+    const auto edition=field(spec,"edition"),mode=field(spec,"mode");
+    require((edition=="se" && mode=="flat") || (edition=="vr" && (mode=="virtual" || mode=="hardware")),"badTarget");
+    require(spec.at("handoff").is_boolean(),"badHandoff");
+}
+void checkBinding(const Json& binding) {
+    fields(binding,{"instanceId","serverBootId","leaseId","operationId","profile","run"});
+    for(auto name:{"instanceId","serverBootId","operationId","profile","run"}) field(binding,name);
+    key(binding,"leaseId");
+}
+bool compatible(const Json& a,const Json& b) {
+    if(a.at("handoff")!=true || b.at("handoff")!=true) return false;
+    for(auto name:{"target","edition","mode"}) if (a.at(name)!=b.at(name)) return false;
+    return true;
+}
+bool inherited(const Json& ticket,const Json& row) {
+    if(!ticket.contains("incoming")) return false;
+    return std::any_of(ticket.at("incoming").begin(),ticket.at("incoming").end(),[&](const Json& previous){
+        return previous.at("kind")==row.at("kind") && previous.at("identity")==row.at("identity");
+    });
+}
+void verifyOrigin(const Json& ticket,const Json& row) {
+    require(row.at("target")==ticket.at("spec").at("target"),"targetMismatch");
+    require(inherited(ticket,row) || decimal(row.at("identity"),"creationTimeText")>=decimal(ticket,"granted"),
+            "preexistingProcess");
+}
+Json handoff(const Json& from,const Json& to,Provider& source,const std::function<Tick()>& clock) {
+    require(compatible(from.at("spec"),to.at("spec")),"incompatibleTickets");
+    auto snap=source.scan();
+    require(snap.fresh(clock()) && !snap.rows.empty(),"handoffUnavailable");
+    unsigned managers=0;
+    for (const auto& row:snap.rows) {
+        require(row.at("idle")==true,"busyProcess");
+        if(row.at("kind")=="mo2") {
+            require(++managers==1,"extraManager");
+            field(row,"profile");
+            field(row.at("identity"),"instanceId");
+            field(row.at("identity"),"serverBootId");
+        } else {
+            require(row.at("kind")=="steamvr" && row.at("mode")==from.at("spec").at("mode") &&
+                    from.at("spec").at("edition")=="vr","unexpectedProcess");
+        }
+        verifyOrigin(from,row);
+    }
+    const auto secondScan=source.scan();
+    require(secondScan.fresh(clock()) && snap.fresh(clock()) && snap.rows==secondScan.rows,"handoffChanged");
+    return snap.rows;
+}
+
+Json view(const Json& ticket,bool full,const std::vector<Json>& pending,const Observation& snap,Tick tick) {
+    auto out=full?ticket:publicTicket(ticket);
+    out.erase("nonce");
+    out.erase("closedLaunches");
+    if (ticket.at("state")=="queued" && !pending.empty()) {
+        const bool first=pending.front().at("id")==ticket.at("id");
+        const bool offered=pending.front().value("next","")==field(ticket,"id") && pending.front().at("state")=="returning";
+        if (first && snap.fresh(tick) && snap.rows.empty()) out["state"]="ready";
+        else if (offered) out["offerFrom"]=pending.front().at("id");
+        else out["blocker"]=!first?"earlierTicket":!snap.fresh(tick)?"unknownHost":"processesPresent";
+    }
+    const auto created=decimal(ticket,"created");
+    out["ageMs"]=tick>=created?(tick-created)/10000:0;
+    return out;
+}
+}
+
+Scheduler::Scheduler(const std::filesystem::path& db,Provider& source,std::function<Tick()> clock)
+    :db_(std::make_unique<Store>(db)),source_(source),clock_(std::move(clock)) {}
+Scheduler::~Scheduler()=default;
+
+std::string Scheduler::dispatch(const launch::Peer& peer,std::string_view input) {
+    try {
+        require(input.size()<=launch::requestLimit,"requestLimit");
+        auto reply=call(peer,parse(input)).dump();
+        return reply.size()<=launch::responseLimit?reply:reject("responseLimit").dump();
+    } catch(const Refusal& e) {return reject(e.what()).dump();}
+    catch(...) {return reject("invalidRequest").dump();}
+}
+
+Json Scheduler::call(const launch::Peer& peer,const Json& message) {
+    try {
+        require(message.is_object() && message.value("protocol","")==launch::protocol &&
+                message.value("version","")==launch::version,"versionMismatch");
+        {
+            sql::Transaction maintenance(db_->db);
+            const auto head=db_->pending(1);
+            const auto tick=clock_();
+            if(!head.empty() && owned(head.front()) && expired(head.front(),tick)) {
+                auto item=head.front();
+                item["state"]="recovery";
+                item["reason"]="heartbeatExpired";
+                db_->save(item,tick,"heartbeatExpired");
+            }
+            maintenance.commit();
+        }
+        sql::Transaction transaction(db_->db);
+        auto result=change(peer,message);
+        transaction.commit();
+        return result;
+    } catch(const Refusal& e) {return reject(e.what());}
+    catch(const Json::exception&) {return reject("invalidRequest");}
+    catch(...) {return reject("operationUnavailable");}
+}
+
+Json Scheduler::change(const launch::Peer& peer,const Json& message) {
+    const auto op=field(message,"op");
+    const auto tick=clock_();
+    Json result=envelope();
+    if (op=="hello") {
+        fields(message,{"op","protocol","version"});
+        result["heartbeatSeconds"]=lifetime/second;
+        result["maxWaiting"]=capacity;
+        return result;
+    }
+    if (op=="list") {
+        fields(message,{"op","protocol","version"});
+        const auto tickets=db_->pending();
+        const auto snap=source_.scan();
+        const auto at=clock_();
+        result["tickets"]=Json::array();
+        for(const auto& t:tickets) result["tickets"].push_back(view(t,false,tickets,snap,at));
+        result["processes"]=snap.rows;
+        result["complete"]=snap.fresh(at);
+        return result;
+    }
+    if (op=="authorize") {
+        fields(message,{"protocol","version","op","run","session","generation","nonce","commandId","index","modifies","digest"});
+        auto pending=db_->pending(1);
+        require(!pending.empty() && pending[0].at("state")=="acquired","noActiveGrant");
+        auto& ticket=pending[0];
+        require(ticket.contains("bound") && ticket.at("binding").at("run")==field(message,"run"),"wrongRun");
+        const auto& proof=ticket.at("bound");
+        require(proof.at("game")==identity(peer),"wrongGameProcess");
+        auto nonce=key(message,"nonce");
+        const auto session=field(message,"session");
+        field(message,"commandId");key(message,"digest",64);
+        require(message.at("index").is_number_integer() && message.at("index")>=0 && message.at("index")<64 &&
+                message.at("modifies").is_boolean() && message.at("generation").is_number_unsigned(),"invalidAction");
+        if (ticket.contains("nonce")) require(ticket.at("nonce")==nonce && ticket.at("session")==session,"sessionChanged");
+        require(source_.proof(ticket.at("spec"),ticket.at("binding"))==proof,"launchChanged");
+        const auto checked=clock_();
+        require(!expired(ticket,checked),"heartbeatExpired");
+        if(message.at("modifies")==true) db_->consume(ticket,message,checked);
+        if(!ticket.contains("nonce")) {
+            ticket.update({{"nonce",nonce},{"session",session}});
+            db_->save(ticket,checked,"gameBound");
+        }
+        result["permit"]={{"request",message},{"pid",peer.pid},{"creationTimeText",peer.birth},
+                          {"launchKey",proof.at("launchKey")}};
+        return result;
+    }
+
+    const auto id=key(message,"id"), owner=key(message,"ownerKey",64);
+    auto t=db_->lookup(id,owner);
+    if (op=="request") {
+        fields(message,{"op","protocol","version","id","ownerKey","spec"});
+        const auto& spec=message.at("spec");
+        checkSpec(spec);
+        source_.validateTarget(spec);
+        if (t.is_null()) {
+            require(db_->pending().size()<capacity,"queueFull");
+            db_->insert(id,owner,{{"spec",spec},{"created",std::to_string(tick)},{"closedLaunches",Json::array()}});
+            db_->log(id,tick,"requested");
+            t=db_->lookup(id,owner);
+        } else require(t.at("spec")==spec,"ticketConflict");
+    } else require(!t.is_null(),"ticketUnavailable");
+
+    const auto state=field(t,"state");
+    const auto simple=[&]{fields(message,{"op","protocol","version","id","ownerKey"});};
+    auto update=[&](const std::string& event){db_->save(t,clock_(),event);};
+    if (op=="request" || op=="status") {
+        if(op=="status") simple();
+        const auto list=db_->pending(2);
+        const auto snapshot=source_.scan();
+        result["ticket"]=view(t,true,list,snapshot,clock_());
+        result["processes"]=snapshot.rows;
+        result["complete"]=snapshot.fresh(clock_());
+        return result;
+    }
+    if(op=="acquire") {
+        simple();
+        if(state=="acquired") {result["ticket"]=view(t,true,{}, {},tick);return result;}
+        require(state=="queued","ticketNotWaiting");
+        auto list=db_->pending(2);
+        require(!list.empty(),"queueChanged");
+        source_.validateTarget(t.at("spec"));
+        if(list[0].at("id")==id) {
+            const auto snapshot=source_.scan();
+            require(snapshot.fresh(clock_()),"unknownHost");
+            require(snapshot.rows.empty(),"processesPresent");
+        } else {
+            auto& donor=list[0];
+            require(list.size()==2 && list[1].at("id")==id && donor.at("state")=="returning" &&
+                    donor.value("next","")==id,"earlierTicket");
+            const auto witness=handoff(donor,t,source_,clock_);
+            require(!expired(donor,clock_()) && donor.at("offered")==witness,"handoffChanged");
+            donor["state"]="closed"; donor["outcome"]="handedOff";
+            db_->save(donor,clock_(),"handedOff");
+            t["incoming"]=witness;
+        }
+        const auto start=std::to_string(clock_());
+        t.update({{"state","acquired"},{"granted",start},{"heartbeat",start}});
+        update("acquired");
+    } else if(op=="cancel") {
+        simple();
+        require(state=="queued" || (state=="closed" && t.value("outcome","")=="cancelled"),"cannotCancel");
+        if(state!="closed") {t["state"]="closed"; t["outcome"]="cancelled"; update("cancelled");}
+    } else if(op=="heartbeat") {
+        simple();
+        require(owned(t),"noActiveGrant");
+        t["heartbeat"]=std::to_string(tick); update("");
+    } else if(op=="bind") {
+        fields(message,{"op","protocol","version","id","ownerKey","binding"});
+        require(state=="acquired","noActiveGrant");
+        const auto& binding=message.at("binding");
+        checkBinding(binding);
+        const auto proof=source_.proof(t.at("spec"),binding);
+        verifyOrigin(t,proof.at("manager"));
+        require(decimal(proof.at("game"),"creationTimeText")>=decimal(t,"granted"),"preexistingGame");
+        require(!expired(t,clock_()),"heartbeatExpired");
+        if(t.contains("bound") && t.at("binding")==binding)
+            require(t.at("bound")==proof,"changedProof");
+        else {
+            if(t.contains("bound")) {
+                const auto& old=t.at("binding");
+                for(auto name:{"instanceId","serverBootId","leaseId","profile","run"})
+                    require(old.at(name)==binding.at(name),"changedLease");
+                require(old.at("operationId")!=binding.at("operationId") &&
+                        t.at("bound").at("manager")==proof.at("manager") &&
+                        t.at("bound").at("game")!=proof.at("game"),"changedProof");
+                t["closedLaunches"].push_back(t.at("bound").at("launchKey"));
+            }
+            const auto& seen=t.at("closedLaunches");
+            require(seen.size()<128 && std::find(seen.begin(),seen.end(),proof.at("launchKey"))==seen.end(),"replayedLaunch");
+            t["binding"]=binding;t["bound"]=proof;
+            t.erase("nonce");t.erase("session");
+            update("launchBound");
+        }
+    } else if(op=="permit") {
+        fields(message,{"op","protocol","version","id","ownerKey","command"});
+        require(state=="acquired" && t.contains("bound"),"noBoundLaunch");
+        const auto& command=message.at("command");
+        require(command.at("run")==t.at("binding").at("run") && command.at("session").is_string(),"wrongRun");
+        if(t.contains("session")) require(t.at("session")==command.at("session"),"sessionChanged");
+        db_->issue(t,field(command,"id"),launch::sha256(command.dump()),tick);
+    } else if(op=="offer") {
+        fields(message,{"op","protocol","version","id","ownerKey","next","restored","ownershipConfirmed"});
+        require(state=="acquired" && message.at("restored")==true && message.at("ownershipConfirmed")==true,
+                "ownershipUnconfirmed");
+        const auto list=db_->pending(2);
+        require(list.size()==2 && list[1].at("id")==message.at("next"),"nonAdjacent");
+        t["offered"]=handoff(t,list[1],source_,clock_);
+        require(!expired(t,clock_()),"heartbeatExpired");
+        t.update({{"state","returning"},{"next",message.at("next")}});
+        update("offered");
+    } else if(op=="retract") {
+        simple(); require(state=="returning","noOffer");
+        t.erase("next");t.erase("offered"); t["state"]="acquired"; update("retracted");
+    } else if(op=="release" || op=="recover") {
+        fields(message,{"op","protocol","version","id","ownerKey","restored"});
+        require(message.at("restored")==true,"restorationRequired");
+        const bool recovery=op=="recover";
+        if(state!="closed") {
+            require(recovery?state=="recovery":owned(t),"notReturnable");
+            const auto snap=source_.scan();
+            require(snap.fresh(clock_()) && snap.rows.empty(),"returnNotQuiescent");
+            t["state"]="closed";t["outcome"]=recovery?"recovered":"released";
+            t.erase("next");t.erase("offered");
+            update(field(t,"outcome"));
+        }
+    } else throw Refusal("unknownOperation");
+    result["ticket"]=view(t,true,{}, {},clock_());
+    return result;
+}
+} // namespace queue
