@@ -1,29 +1,71 @@
-# Skyrim Autotest 0.10.0 Â· private native preview
+# Skyrim Autotest 0.10.0 for Windows x64
 
-Use only on a disposable test setup with the matching native Queue 0.7.0
-and MO2 API Bridge 3.0.0 capabilities. This is an offline-tested development
-build. In-game acceptance of these DLLs remains open. Keep the previous
-installation intact until a coordinated test window.
+Run a sequence of in-game checks or let your model choose the next action
+from live observations. Both modes use the same six actions. The plugin is
+a DevBench extension, so there is no standalone Autotest launcher.
 
-## Components and scope
+## Install or upgrade
 
-Choose the matching SE/AE or VR archive. Install the archive at the Data
-level as a separate mod. Keep one provider for
-`SKSE/Plugins/SkyrimWorldObserver.dll`. Use the matching game, SKSE,
-Address Library where required, x64 Microsoft Visual C++ runtime and
-DevBench. The expected test host is DevBench 1.46.0. Its shared API sources
-match the pinned 1.44 kit. Confirm actual registration and runtime health.
+1. Use a dedicated MO2 test instance with isolated saves and settings.
+   Back up existing profiles, settings and saves. Drain the existing queue.
+   Install [MO2 API Bridge 3.0.0](https://www.nexusmods.com/skyrimspecialedition/mods/194799)
+   in the manager and Launch Queue 0.7.0 once per account outside MO2.
+   Follow the Queue archive's START-HERE.md to configure targets and start the broker.
+2. Install the SKSE loader and scripts for your game and the corresponding
+   Address Library. Install [DevBench 1.46.0](https://www.nexusmods.com/skyrimspecialedition/mods/181326)
+   separately. Use the x64 Microsoft Visual C++ runtime. Check that DevBench
+   is reachable locally and registered in the game you control.
+3. Disable the previous Autotest core and any other copy of SkyrimWorldObserver.dll.
+   Install the matching SE/AE or VR ZIP directly as a separate MO2 mod.
+   The archive starts at the Data level. Verify the winning file is
+   `SKSE/Plugins/SkyrimWorldObserver.dll`. Keep documentation and notices with it.
+4. Use a controller that can call the local Queue CLI, Bridge HTTP API and
+   DevBench tools. Give it this guide, the Queue guide, the Bridge API and
+   the requested test. The in-game plugin has no access to your Bridge key.
+   Keep all service endpoints local and keep credentials out of prompts.
+   The 0.9.0 Python launcher, MCP commands and 0.6.0 Queue are incompatible.
+   Restore all previous components together if you roll back.
 
-The two action modes run inside the game plugin. The model uses the Bridge
-API directly before launch, after exit, on restart and during recovery.
-There is no separate Autotest executable, bundled interpreter or Python
-requirement for these actions. Queue is a separate per-user installation.
+Reference setups are Skyrim SE/AE 1.7.104.0 with SKSE64 2.3.1 and Skyrim VR
+1.4.15 with SKSEVR 2.0.12. Check the reported runtime, catalogue and required
+actions on every other build. SE/AE provider-specific SKEE and OBody observations
+are restricted to their qualified ABI. A reference to a node requires loaded 3D.
 
-The VR archive also carries the optional open virtual driver and its notices.
-No driver is registered or enabled automatically. Controller setup and use
-of this native path with a headset or emulator still require separate tests.
-No voice worker, benchmark, physics control, video recording or mod manager
-is included. Existing observer measurements remain available separately.
+### Preparing the game root
+
+Choose one method. The in-game plugin does not manage deployment.
+
+* With no root manager, install the matching SKSE files beside the game
+  executable before preparation. Install its Data files as a mod. For VR
+  include the original bindings directory. Verify the loader and file hashes.
+* With Root Builder, use the supported Bridge deployment configuration.
+* With RootDNA, remove Root Builder from the test instance's plugins directory
+  before using RootDNA. Follow the package manifest for the plugin folder
+  name (`root_dna`). For SKSEVR use three file links and a directory junction
+  for `bindings`. Individual hard links to the JSON files conflict with
+  source configuration protection.
+* With File Watchdog (`file_watchdog`), start with a clean, isolated Overwrite.
+  Do not request temporary staged plugins. Use a protected configuration
+  mod for DevBench and verify its VFS provider. After each exit wait for
+  verified sorting or a confirmed absence of output before continuing.
+
+For unattended tests enable DevBench's `alwaysActive` only in the dedicated
+setup. Use protected settings or a registered Bridge resource with known
+original bytes. Never overwrite shared user settings to obtain a pass.
+
+## Scope
+
+The game plugin runs C++ actions through a game adapter. The model uses
+Bridge before launch, after exit, on restart and during recovery. Neither
+Autotest nor Queue requires Python. Third-party MO2 plugins may have their
+own dependencies.
+
+The VR archive includes the open virtual headset and controller adapter.
+It is inactive by default. Virtual VR requires stock OpenVR and an external
+controller implementing the supplied driver protocol, exclusive input
+ownership and verified restoration. Do not replace a live headset session.
+The separate physical headset path needs its own qualification. Video,
+benchmarks, physics control and speech are outside these packages.
 
 ## Session lifecycle
 
@@ -62,9 +104,34 @@ is included. Existing observer measurements remain available separately.
    the profile or deployment files.
 
 Menu navigation, new game, save and load are not among the six native
-actions below. Use the separately qualified in-game interface for those
-steps and verify actual game state. Bridge handles the process and
+actions below. Use DevBench's `menu` and `game` tools
+for those steps and verify actual game state. A successful save request
+requires both a newly listed save in game and a complete pair at Bridge.
+After loading, verify an independent marker such as an inventory count. Bridge handles the process and
 environment, not the act of saving inside the game.
+
+### Bridge and Queue checklist
+
+Keep the same queue ticket and environment lease across a restart. Use
+a new operation ID for every distinct change. Retain all intent records
+outside MO2 before sending requests.
+
+| Phase | Interface | Evidence required |
+| --- | --- | --- |
+| Discovery | GET `/session?include=ping`, GET `/environment?sourceProfile=…&devbench=1` | Instance, boot, selected profile, source order and provider |
+| Prepare | POST `/environment/prepare` | Temporary profile, lease, ready state, VFS pins and original protection |
+| Start | POST `/run` with SKSE, then GET `/operations` | Matching operation and run, exited loader, one related live game with exact creation time |
+| Bind | Queue `bind`, DevBench `autotest` catalogue | Fresh session and generation, matching game edition and version |
+| Observe | GET `/environment?saves=…&launchOperationId=…` | Complete, stable, independently verified pairs only |
+| Checkpoint | POST `/environment/checkpoint` at `awaitingCheckpoint` | All pairs, current launch ID, prepared state before restarting |
+| Return | POST `/environment/restore` with save receipt when required | Accepted receipt, restored profile and original data, then Queue release |
+
+Supply all identity fields from the current Bridge API. Capability checks
+include `environmentScope=profile-vfs-deployment/1`, `launchBinding=lease-process/1`,
+`operationLookup=route-operation/1`, `launchStatus=bound-launch/1`,
+`environmentReservation=manager-reservation/1` and observer access. The
+save workflow additionally needs `environmentOwnedSaves=client-save-pairs/2`.
+An unavailable optional capability rules out only the affected workflow.
 
 ## Discover
 

@@ -1,7 +1,8 @@
 # Launch Queue target architecture
 
-Develop 0.7.0 in C++ alongside Autotest 0.10.0. Keep the live 0.6.0 scheduler
-unchanged during development. Use isolated fixtures without real launch rights.
+Develop 0.7.0 in C++ alongside Autotest 0.10.0. Use isolated fixtures for development.
+For live acceptance, drain the shared scheduler, switch the entire pool
+for a coordinated window and return it after verification.
 
 ## 0.7.0
 

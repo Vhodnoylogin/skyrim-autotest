@@ -1,12 +1,22 @@
 # Skyrim Autotest
 
-**Development preview** · [In-game C++ actions for 0.10.0](development/docs/native-actions.md) ·
-[Game adapters](development/core/README.md) · [Queue 0.7.0](development/docs/queue-target.md) ·
-[Checks and remaining work](development/docs/native-preview-acceptance.md) ·
-[Concepts](concepts.md) · [Goals](goals.md). The native work is unpublished. The installation instructions
-below apply to the released packages.
+## Autotest 0.10.0 and Launch Queue 0.7.0
 
-**Current release · Skyrim Autotest 0.9.0 and Launch Queue 0.6.0** · Windows x64 · [Release notes](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.9.0) · [SHA-256 checksums](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.9.0/SHA256SUMS.txt)
+[Install and run actions](development/docs/native-actions.md) �
+[Migration and release notes](development/docs/release-0.10.0.md) �
+[Game adapters](development/core/README.md) � [Concepts](concepts.md) � [Goals](goals.md)
+
+The Windows x64 core runs in Skyrim through SKSE and DevBench.
+A controller uses MO2 API Bridge 3.0.0 and Launch Queue 0.7.0 to manage
+the session. The game, scheduler and Dashboard need no Python installation.
+Use the matching packages together. See [test coverage](development/docs/native-live-acceptance.md)
+for the exact builds checked. Only download a release once it is published.
+
+## Previous generation
+
+The following downloads and Python instructions apply to 0.9.0 only.
+
+**Published baseline · Skyrim Autotest 0.9.0 and Launch Queue 0.6.0** · Windows x64 · [Release notes](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.9.0) · [SHA-256 checksums](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.9.0/SHA256SUMS.txt)
 
 Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, AE or VR. Supply a test scenario or let the agent prepare one from your expected behavior. The runner starts the game through a temporary MO2 profile, executes the test and reports both the observations and restoration status.
 
@@ -22,8 +32,6 @@ Install [DevBench 1.44.0 or later](https://www.nexusmods.com/skyrimspecialeditio
 | [Skyrim Launch Queue 0.6.0 (Dashboard)](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.9.0/Skyrim-Launch-Queue-0.6.0.zip) | Optional. Install once outside MO2 if multiple agents share a Windows account. |
 
 **Upgrading a shared test PC** — Finish outstanding runs and recovery. Install [MO2 API Bridge](https://www.nexusmods.com/skyrimspecialedition/mods/194799) first, replace each Autotest core, then [upgrade Launch Queue](development/docs/launch-queue-install.md). Update all Autotest clients to 0.9.0 before installing Launch Queue 0.6.0. Autotest 0.6.4 rejects that queue.
-
-**Development branch** — The native Bridge 3.0 path delegates profile creation, deployment, VFS checks, configuration protection and return to MO2. Reconnect after switching from Python and [register the resources for your tests](development/docs/nexus.md#native-mo2-api-bridge-30). Keep the Autotest runtime outside MO2 and the game. The working archives retain the previous package label until a release is selected. Check the source revision and archive digest.
 
 Use standalone Windows x64 CPython 3.11 or newer. A virtual environment launcher can give the guardian a different process ID and prevent startup. Follow the [MCP setup guide](development/docs/nexus.md#connect-an-agent-by-api) to register `run.py api` in your agent client.
 

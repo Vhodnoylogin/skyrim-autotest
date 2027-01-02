@@ -1,5 +1,21 @@
 # Native dependencies and rebuilds
 
+## Autotest 0.10.0 and Queue 0.7.0
+
+Use [the native installation guide](native-actions.md) for these packages.
+Each game ZIP installs one SKSE plugin under `SKSE/Plugins`. VR also carries
+the virtual driver outside the plugin directory. A controller must activate
+and restore it explicitly. Neither package contains a Python client or the
+legacy SE wait plugin. Queue is a separate x64 program using Windows SQLite.
+See [the build procedure](native-preview-acceptance.md#build) for the exact
+offline dependencies and [the migration notes](release-0.10.0.md) before upgrading.
+
+The game builds use the pinned 1.44.0 DevBench API kit documented below.
+The corresponding integration tests run against the [DevBench 1.46.0 host](https://www.nexusmods.com/skyrimspecialedition/mods/181326).
+Use separate output directories outside the repository, MO2 and game roots.
+
+## Legacy packages only (Autotest 0.9.0, Queue 0.6.0, Physics 0.7.1)
+
 The SE/AE and VR downloads contain ready-to-use Windows x64 binaries. Running
 them requires no compiler. Install the Skyrim edition of [DevBench 1.44.0 or
 newer](https://www.nexusmods.com/skyrimspecialedition/mods/181326) as its own
@@ -10,7 +26,7 @@ The paths below refer to the `development` directory in the
 Use the revision matching the archive. Keep all dependency checkouts, compilers'
 working directories and build products outside the source tree and MO2.
 
-## What each archive contains
+### Legacy archive contents
 
 | Archive | Native component and purpose | Authoritative inputs |
 | --- | --- | --- |

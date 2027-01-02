@@ -837,5 +837,51 @@
     ],
     "targetRelease": "0.4.0",
     "completedOn": ""
+  },
+  {
+    "id": "plain-root-se",
+    "product": "Autotest",
+    "goal": "Verify the preinstalled SKSE launch path with no Root Builder, RootDNA or File Watchdog on the test instance. Exercise both action modes, save, restart, load and return all originals.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE 1.7.104.0"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "plain-root-vr",
+    "product": "Autotest",
+    "goal": "Verify the preinstalled SKSE launch path with no Root Builder, RootDNA or File Watchdog on the test instance. Exercise both action modes, save, restart, load and return all originals.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "queue-rc",
+    "product": "Queue",
+    "goal": "Build from the release branch, test CLI, Dashboard, concurrent clients, recovery and rollback with exact board history, then stage documentation and checksums.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.7.0",
+    "completedOn": ""
+  },
+  {
+    "id": "autotest-rc",
+    "product": "Autotest",
+    "goal": "Prepare the paired SE/VR release archives from integrated sources with pinned licenses, installation, rollback and live evidence for the same archive bytes. Keep publication separate.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
   }
 ]

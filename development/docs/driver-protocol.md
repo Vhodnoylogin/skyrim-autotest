@@ -1,14 +1,17 @@
-# Physical driver protocol v2
+# Virtual headset and controller protocol v2
 
-The MO2 VR core includes the x64 adapter, driver manifest and default settings.
-`vrFileDriver` reports the installed binary hash, protocol version and bundle digest.
-A managed run checks the files before queue admission, stages them under the
-registered runtime and rechecks the staged files before SKSE dispatch. Cleanup
-restores the original driver, signature and settings.
+The VR archive contains a virtual driver for external controllers. It is
+not installed in SteamVR by enabling the SKSE plugin. Use a dedicated
+test machine and an exclusive Queue reservation. If another application
+or headset owns the runtime, leave it untouched.
 
-The standalone developer kit builds the adapter from pinned sources.
-A frozen platform using protocol v1 must keep its matching binary and
-client. A source update does not upgrade an installed platform.
+The controller is responsible for validating the bundle against the VR
+package manifest, preserving the installed driver, signature and settings,
+staging only verified files while SteamVR is stopped, and checking that
+the intended process owns the test. Publish pose and input from one owner.
+At exit, release inputs, stop only the runtime that the controller started,
+then return the exact files and settings and verify the original hashes.
+The bundled headers describe the input format. They are not a controller.
 
 The ASCII frame starts with `SKYRIM_AUTOTEST 2`, then owner token, sequence,
 Windows boot tick milliseconds, lease milliseconds and command token. Both
@@ -54,5 +57,4 @@ read-only scenario mechanism, then assert the resulting world/subject state.
 The native harness covers monotonic expiry, repeat/partial reads, stale/future
 frames, owner exclusion/replay, parsing and ACK identity/components. It checks
 that an unsupported touch sets the error bit and leaves the role unacknowledged.
-See [the native build instructions](native-dependencies.md) to run it in isolation.
-In-game verification of the 0.7.0 candidate remains pending.
+A successful virtual startup is separate from physical headset qualification.

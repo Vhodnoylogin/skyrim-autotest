@@ -1,4 +1,4 @@
-"""Assemble private native previews from the two independent working branches."""
+"""Build native packages from clean, versioned Autotest and Queue sources."""
 from __future__ import annotations
 
 import argparse
@@ -117,6 +117,7 @@ def game_payload(args, edition, schema, license_text):
         pinned(host, record['hostHeaderSha256'])
         digest = record['dllSha256']
         extra.update(_vr_driver_files(args.vr_runtime))
+        extra['driver-protocol.md'] = (DEV / 'docs/driver-protocol.md').read_bytes()
         for name in ('autotest_protocol.h', 'driver_protocol_v2.h', 'driver_sources.json'):
             extra['skyrim_autotest/' + name] = (DEV / 'common/src/main/skyrim_autotest' / name).read_bytes()
     data = pinned(directory / 'Release' / DLL, digest)
@@ -172,8 +173,11 @@ def bundle(files, version, component):
         if name.endswith('.json'):
             json.loads(data)
     inventory = {n: sha256(b).hexdigest() for n, b in files.items()}
-    header = {'schema': 'autotest-native-preview/1', 'component': component, 'version': version,
-              'gameQualified': False, 'files': inventory}
+    header = {'schema': 'autotest-native-package/1', 'component': component, 'version': version,
+              'queueProtocol': 'launch-queue/1', 'queueVersion': QUEUE, 'files': inventory}
+    if component != 'queue':
+        header.update(actionsProtocol='autotest-actions/1', bridgeVersion='3.0.0',
+                      devBenchReference='1.46.0')
     files = {**files, ('' if component == 'queue' else META) + 'native-manifest.json': encode(header)}
     buffer = io.BytesIO()
     with ZipFile(buffer, 'w', compression=ZIP_DEFLATED) as z:
@@ -217,7 +221,7 @@ def build(args):
     require(revisions == {'autotest': git_tree(ROOT), 'queue': git_tree(args.queue_source)}, 'Source revision changed')
     args.output.mkdir(parents=True, exist_ok=False)
     report = {'revisions': revisions, 'packages': reports, 'coreTests': result, 'transportTests': transport,
-              'published': False, 'installed': False, 'gameQualified': False}
+              'stage': 'build', 'qualification': 'external-by-archive-sha256'}
     binaries['build.json'] = encode(report)
     binaries['SHA256SUMS.txt'] = ''.join(f"{r['sha256']}  {n}\n" for n, r in reports.items()).encode()
     for name, data in binaries.items():
