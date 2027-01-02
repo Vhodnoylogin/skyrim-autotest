@@ -30,11 +30,22 @@ inline Sample inspect(RE::UI* ui) {
     auto* g=selector();
     auto* controls=RE::ControlMap::GetSingleton();
     if (!q || !g || !controls) return Sample::failed("introRecordsUnavailable");
+    using Flag=RE::ControlMap::UEFlag;
+#ifdef OBSERVER_SE104
+    const auto flags=controls->GetRuntimeData().enabledControls;
+#else
+    // Skyrim VR 1.4.15 only. CommonLib's versioned runtime data starts at
+    // 0x108 on VR, followed by two arrays. The pinned VR SDK exposes the
+    // flat member at 0x118, inside the VR linked mappings instead.
+    static_assert(offsetof(RE::ControlMap,enabledControls)==0x118);
+    static_assert(sizeof(decltype(controls->enabledControls))==4);
+    const auto flags=REL::RelocateMember<decltype(controls->enabledControls)>(controls,0x138);
+#endif
     return {json{{"provider",detect()},{"quest",Hex(questId)},{"stage",q->GetCurrentStageID()},
         {"questProvider",provider(q)},{"selectorProvider",provider(g)},{"selector",g->value},
         {"armed",armed},{"completed",q->IsCompleted()},{"creator",ui->IsMenuOpen("RaceSex Menu")},
-        {"movement",controls->IsMovementControlsEnabled()},{"looking",controls->IsLookingControlsEnabled()},
-        {"activate",controls->IsActivateControlsEnabled()},{"fighting",controls->IsFightingControlsEnabled()}},nullptr};
+        {"movement",flags.all(Flag::kMovement)},{"looking",flags.all(Flag::kLooking)},
+        {"activate",flags.all(Flag::kActivate)},{"fighting",flags.all(Flag::kFighting)}},nullptr};
 }
 inline bool arm() {
     auto* g=selector();
