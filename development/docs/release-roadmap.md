@@ -114,7 +114,35 @@ perspective and sample gaps. Label pre-skin CPU, estimated deformation and
 observed final vertices separately. Missing final GPU evidence stays unknown.
 Geometry alone cannot establish lighting, textures or occlusion.
 
-## Independent deliveries
+## Paired core and add-on targets
+
+Each row is a planning target. It becomes a supported combination after tests on the
+specified core build. Version numbers in the add-on columns belong to those tools.
+Do not treat the old Python prototypes as releases of the matching native versions.
+
+| Autotest | Physics | Video | Benchmark | Diagnostics |
+|---|---|---|---|---|
+| 0.11.0 | — | — | — | Save Inspector, offline C++ library and CLI on the hub |
+| 0.12.0 | 0.8.0 unified reads | 0.1.0 native recording | 0.1.0 Riften camera and Stress | — |
+| 0.13.0 | 0.9.0 Geometry moves to core | 0.2.0 only for verified compatibility fixes | 0.2.0 walking and camera routes | — |
+| 0.14.0 | 0.10.0 supported controls | 0.3.0 audio and synchronized clips | 0.3.0 comparisons | — |
+| 0.15.0 | 0.11.0 GPU capabilities | — | 0.4.0 expanded Stress | — |
+| 1.0.0 | 1.0.0 stable API | Requalify | Requalify | Recheck format and reports |
+
+The first native trio shares the 0.12.0 action catalogue and input adapters.
+The 0.13.0 move needs world and shape measurements plus continuous telemetry.
+A dash means no feature release scheduled. Retest carried versions or identify
+them as unavailable for that core. Before recommending an in-game package,
+record both source revisions, package hashes, API version and required actions.
+Check discovery, signatures, units, unavailable-provider errors and one positive
+scenario per supported edition against the actual archives. Reject an incompatible
+pair before dispatch. An observed capability takes precedence over a version guess.
+
+Save Inspector ships separately. Its pairing covers the exported co-save format
+and report schema in the indicated release cycle. It remains usable with the game
+closed, with no installed Autotest core. An in-game caller requires its own tests.
+
+## Component scope
 
 - [Queue design](queue-target.md). Native development starts alongside 0.10.0.
 - Physics 0.8.0 unifies reads, 0.9.0 moves geometry to core, 0.10.0 adds supported
@@ -131,7 +159,7 @@ Geometry alone cannot establish lighting, textures or occlusion.
   gate-market, market-Dragonsreach, homes-Jorrvaskr; Winterhold approach-center,
   center-bridge, ruins-outskirts. Verify paths in game. 0.3.0 compares runs
   and segments. 0.4.0 expands Stress. Telemetry levels belong to core.
-- [Nexus add-on hub](https://www.nexusmods.com/skyrimspecialedition/mods/207361) is a draft. Physics 0.7.1 was transferred and archived on the core page. Add artwork before publication. Preserve
+- [Nexus add-on hub](https://www.nexusmods.com/skyrimspecialedition/mods/207361) is a draft. Physics 0.7.1 is in Old on the hub and archived on the core page. Keep the old Video, Riften and Stress prototypes offline. Preserve
   update paths and links, review each package independently. Core LICENSE
   already says MIT. Changing page permissions does not relicense dependencies.
   Keep the hub unpublished pending approval.

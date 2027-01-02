@@ -522,7 +522,8 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Proposed for early defect diagnosis as separate native tooling. CLAW 0.16.1 is the first consumer. Keep the already tested game archives unchanged.",
+    "coreRelease": "0.11.0",
+    "progress": "Develop the reusable C++ library and standalone Save Inspector for the add-on hub in the 0.11.0 cycle. CLAW 0.16.1 is the first consumer. Match the co-save file and report schemas. No installed core or changed game DLL is required.",
     "completedOn": ""
   },
   {
@@ -717,6 +718,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
+    "coreRelease": "0.12.0",
     "completedOn": ""
   },
   {
@@ -729,6 +731,7 @@
       "VR"
     ],
     "targetRelease": "0.9.0",
+    "coreRelease": "0.13.0",
     "completedOn": ""
   },
   {
@@ -741,6 +744,7 @@
       "VR"
     ],
     "targetRelease": "0.10.0",
+    "coreRelease": "0.14.0",
     "completedOn": ""
   },
   {
@@ -753,6 +757,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
+    "coreRelease": "0.15.0",
     "completedOn": ""
   },
   {
@@ -765,6 +770,7 @@
       "VR"
     ],
     "targetRelease": "1.0.0",
+    "coreRelease": "1.0.0",
     "completedOn": ""
   },
   {
@@ -777,7 +783,19 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
-    "progress": "2027-01-02: Unpublished Nexus 207361 holds Physics 0.7.1 (SHA-256 6be746b9031b65ac7fe62e178a423b037205fc9274934037fdcea37d855848c3). Main page 194830 archived the previous listing. Artwork and publication remain pending.",
+    "progress": "Nexus 207361 is unpublished. Physics 0.7.1 moved to Old on the hub. Its copy on 194830 remains archived. Keep the three Python prototypes off Nexus. Publish only after approval.",
+    "completedOn": ""
+  },
+  {
+    "id": "addons-api-pairing",
+    "product": "Addons",
+    "goal": "Qualify each add-on with its pinned native Autotest API. Check required actions, schemas, units, availability and actual results on SE/AE and VR. Reject incompatible combinations with a concrete reason. Keep the standalone save tool independent of installed game components.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
     "completedOn": ""
   },
   {
@@ -790,6 +808,7 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
+    "coreRelease": "0.12.0",
     "completedOn": ""
   },
   {
@@ -802,6 +821,7 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
+    "coreRelease": "0.12.0",
     "completedOn": ""
   },
   {
@@ -814,6 +834,7 @@
       "VR"
     ],
     "targetRelease": "0.3.0",
+    "coreRelease": "0.14.0",
     "completedOn": ""
   },
   {
@@ -826,6 +847,7 @@
       "VR"
     ],
     "targetRelease": "0.1.0",
+    "coreRelease": "0.12.0",
     "completedOn": ""
   },
   {
@@ -838,6 +860,7 @@
       "VR"
     ],
     "targetRelease": "0.2.0",
+    "coreRelease": "0.13.0",
     "completedOn": ""
   },
   {
@@ -850,6 +873,7 @@
       "VR"
     ],
     "targetRelease": "0.3.0",
+    "coreRelease": "0.14.0",
     "completedOn": ""
   },
   {
@@ -862,6 +886,7 @@
       "VR"
     ],
     "targetRelease": "0.4.0",
+    "coreRelease": "0.15.0",
     "completedOn": ""
   },
   {
