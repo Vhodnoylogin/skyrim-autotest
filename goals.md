@@ -197,8 +197,8 @@
     "requestedOn": "2026-12-31",
     "gameVersions": ["SE/AE", "VR"],
     "targetRelease": "",
-    "completedOn": "",
-    "progress": "SE and virtual VR smoke tests used 358ecf1 on 2027-01-02. Client 73760f3 delegates source selection, active mod and plugin requirements, VFS, configuration protection, physical save checks, staging and return to native Bridge. Autotest owns the archived run results. See development/docs/native-bridge-acceptance.md.",
+    "completedOn": "2027-01-02",
+    "progress": "Native client 8a3b60de46 with Bridge 3.0.0 e48c353 passed SE and virtual VR. Autotest initiates profile operations through Bridge. Bridge verifies activation, providers, VFS, deployment, original saves and configuration protection. Autotest binds game identities and preserves results. See development/docs/native-bridge-acceptance.md for exact builds and limits.",
     "acceptance": [
       "Bridge owns MO2 profiles, deployment, VFS checks and restoration. Launch Queue owns scheduling. Autotest consumes the readiness receipt for the requested session without inspecting manager internals or duplicating checks.",
       "Identify the running game and runtime. Support current versions and restrict only operations missing required capabilities. Report the reason for each unavailable operation.",
@@ -211,8 +211,8 @@
     "requestedOn": "2027-01-02",
     "gameVersions": ["SE/AE 1.7.104.0", "VR 1.4.15"],
     "targetRelease": "",
-    "completedOn": "",
-    "progress": "SE 83e9ba3 and Bridge e48c353 passed the nine-step script, restart and live agent checks on 2027-01-02. VR wrote both pairs and refused the unrecognized VRIK first-run message after load. Added opt-in exact virtual VR confirmation during owned load settlement and retained the protected original INI. Recheck both editions from the same revision.",
+    "completedOn": "2027-01-02",
+    "progress": "Both editions passed the script and agent sessions via Launch Queue 0.6.0 on 8a3b60de46. Four archived loads verified, with two same-process loads and two process replacements. All four sessions restored. Both test installations and the main VR deployment returned to their previous state. See development/docs/native-bridge-acceptance.md.",
     "acceptance": [
       "Run through the shared Launch Queue in disposable test profiles and preserve original saves, profiles and game roots.",
       "Confirm the correct world and inventory after loading each save, prove process replacement on restart and verify the archived ESS and SKSE pairs.",
