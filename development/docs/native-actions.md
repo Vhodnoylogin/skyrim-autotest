@@ -223,7 +223,11 @@ Use `ui.dialog` again if the box, generation or buttons change. Only the
 latest observation can authorize a choice for up to 30 seconds. Check the
 full text and labels. An exact record match identifies a candidate. The
 initiator can remain unknown even when the callback module or winning
-plugin is known. For character creation require `finishPrompt`, answer the
+plugin is known. The optional `movieAsset` is the file name reported by
+Scaleform. Use Bridge evidence to identify its provider separately.
+`relatedAction` links an editor confirmation to an outstanding completion
+request in the same editor. It does not identify the originating script.
+For character creation require `finishPrompt`, answer the
 identified confirmation, check `nameReady`, submit the name and compare
 the actual player data after the editor closes. Re-observe after changing
 the framework window. Its public interface exposes no general widget tree.

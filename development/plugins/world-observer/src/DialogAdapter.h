@@ -158,6 +158,8 @@ inline Sample execute(RE::UI* ui,Action action,const json& args,const Epoch& epo
                       ui->IsMenuOpen("RaceSex Menu") && editorPrompt(message);
     if (action==Action::dialog) {
         message["origin"]=provenance(message,box,end);
+        message["origin"]["movieAsset"]=movieAsset(menu->uiMovie.get());
+        message["origin"]["relatedAction"]=finish?json("character.finish"):json(nullptr);
         if (!before(epoch,end) || current()!=box) return Sample::failed("dialogChanged");
         message["observation"]=observed.record("dialog",epoch,std::move(id),Clock::now());
         message["finishPrompt"]=finish;

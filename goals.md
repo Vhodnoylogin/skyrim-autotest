@@ -478,7 +478,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "C++ implementation separates exact MESG candidates, record owner and winning override, callback module and unknown initiator or movie provider. Ambiguous origin never grants permission to answer. Live provenance cases pending.",
+    "progress": "C++ implementation separates exact MESG candidates, record owner and winning override, callback module and unknown initiator or movie provider. Added the observed Scaleform filename and a separate correlation for a pending editor confirmation. Neither a file name nor a matching label proves the initiating script. Live provenance cases pending.",
     "completedOn": ""
   },
   {

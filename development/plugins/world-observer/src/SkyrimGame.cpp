@@ -138,8 +138,9 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
                 name=entry.first.c_str();
             }
             json layer={{"index",layers.size()},{"name",nullptr},{"modal",window->Modal()},
-                        {"movie",static_cast<bool>(window->uiMovie)}};
-            if (!ambiguous && name && *name && ui_support::utf8(name)) {
+                        {"movie",static_cast<bool>(window->uiMovie)},
+                        {"movieAsset",ui_support::movieAsset(window->uiMovie.get())}};
+            if (!ambiguous && name && *name && std::strlen(name)<=256 && ui_support::utf8(name)) {
                 names.push_back(name);
                 layer["name"]=name;
             } else {

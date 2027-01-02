@@ -1,6 +1,7 @@
 #pragma once
 #include "WorldRuntime.h"
 #include <autotest/Observation.h>
+#include <algorithm>
 #include <cmath>
 #include <windows.h>
 
@@ -28,6 +29,22 @@ inline std::string text(const Value& v) {
     if (!v.IsString() || !v.GetString()) return {};
     const std::string s=v.GetString();
     return utf8(s)?s:"";
+}
+// The Scaleform movie name is useful for a separate provider lookup. A
+// runtime filename alone cannot tell which archive or mod supplied the UI.
+inline json movieAsset(RE::GFxMovieView* movie) {
+    auto* definition=movie?movie->GetMovieDef():nullptr;
+    const auto* file=definition?definition->GetFileURL():nullptr;
+    if (!file || !*file) return nullptr;
+    std::string path=file;
+    if (path.size()>512 || !utf8(path)) return nullptr;
+    std::replace(path.begin(),path.end(),'\\','/');
+    const auto slash=path.find_last_of('/');
+    if (slash!=path.npos) path.erase(0,slash+1);
+    if (path.empty() || path=="." || path==".." ||
+        path.find_first_of(":?#")!=path.npos ||
+        std::any_of(path.begin(),path.end(),[](unsigned char c){return c<32 || c==127;})) return nullptr;
+    return path;
 }
 inline Value get(RE::GFxMovieView* movie,const std::string& path) {
     Value result;
@@ -105,7 +122,7 @@ inline Sample inspect(RE::UI* ui,const json& args,Deadline end) {
         v.VisitMembers(std::move(add));
     }
     out.update({{"name",name},{"path",path},{"members",std::move(values)},{"truncated",partial},
-                {"foreground",foreground(ui,menu.get())}});
+                {"foreground",foreground(ui,menu.get())},{"movieAsset",movieAsset(menu->uiMovie.get())}});
     return {std::move(out),nullptr};
 }
 }
