@@ -426,7 +426,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-192712-06e1bd with 3f0ae6d passed a real New, two listed save pairs, stale Continue refusal, explicit older save in the world, Main Menu return and quit. Fresh game PID 40644 after PID 48008 selected the real Continue prompt and loaded the latest save. Verified counts 1 and 2, new generations, both exits 0. Replaces the failed cold Game.LoadGame of 20270102-191900-22c61d. Named cold load and VR pending.",
+    "progress": "SE 20270102-192712-06e1bd passed New, cold Continue, in-world named load, return and quit. 20270102-194733-f002c2 caught reversed engine and visible row order. Fixed in d33b29e using a unique ESS fileNum. In 20270102-195742-3cfe0d the cold Load browser selected the older pair, refused the other file, proved count 1 versus 2 and completed both exits, checkpoints and restoration. VR pending.",
     "completedOn": ""
   },
   {
@@ -465,7 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-194222-a4fd0e with RaceMenu and SKSE Menu Framework passed the window open/stale refusal/close, HUD notification, known Papyrus message and SkyUI MCM checks. Read 3 pages and 20 rows on General. Empty/heading activation refused and a real toggle selected without changing the values. NPC, alternate and VR checks pending.",
+    "progress": "SE 20270102-195742-3cfe0d passed SKSE Menu Framework open, stale refusal and close, HUD notification, known Papyrus prompt and SkyUI MCM checks. Read pages and 20 rows on General, rejected non-interactive rows and selected a toggle without changing settings. Observed Hulda in WhiterunBanneredMare, refused a stale choice, activated a localized topic, verified the transition, returning choices and dismissal. VR pending.",
     "completedOn": ""
   },
   {
