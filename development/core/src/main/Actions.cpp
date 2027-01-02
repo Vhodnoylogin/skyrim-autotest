@@ -14,6 +14,7 @@ constexpr Argument item[]{{"item",Type::text}};
 constexpr Argument add[]{{"item",Type::text},{"quantity",Type::quantity}};
 constexpr Argument load[]{{"name",Type::stem}};
 constexpr Argument nameField[]{{"name",Type::text}};
+constexpr Argument observation[]{{"observation",Type::text}};
 constexpr Argument answer[]{{"observation",Type::text},{"index",Type::index}};
 constexpr Argument pick[]{{"observation",Type::text},{"index",Type::row}};
 constexpr Argument slider[]{{"observation",Type::text},{"index",Type::row},{"value",Type::numeric}};
@@ -63,6 +64,7 @@ constexpr Description entries[] {
     {Action::notifications,"ui.notifications","Sample HUD messages and the history of observed occurrences in this world",{}},
     {Action::framework,"ui.framework","Inspect the optional native menu framework",{}},
     {Action::frameworkToggle,"ui.frameworkOpen","Set the framework window if its observed state matches",toggle,true},
+    {Action::dismissTutorial,"ui.dismissTutorial","Dismiss only the same observed foreground tutorial",observation,true},
     {Action::snapshot,"ui.snapshot","Open menu names in stack order, pause and modal state",{}},
 };
 
@@ -215,6 +217,7 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
     case Action::confirmQuit:
     case Action::toMenu:
     case Action::leaveDialogue:
+    case Action::dismissTutorial:
     case Action::journal:
     case Action::mcm:
     case Action::race:

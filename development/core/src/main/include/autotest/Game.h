@@ -16,7 +16,7 @@ enum class Action {
     selectQuit, confirmQuit, listSaves, openLoad, showAll, selectLoad, loadSave, selectContinue, resumeLatest, toMenu,
     intro, skipIntro, resetIntro, character, editorControls, race, slider, finishEditor, showName, nameEditor,
     dialog, answer, surface, framework, frameworkToggle,
-    list, choose, leaveDialogue, journal, mcm, notifications
+    list, choose, leaveDialogue, journal, mcm, notifications, dismissTutorial
 };
 enum class ArgumentType { text, flag, quantity, index, row, numeric, stem, path };
 

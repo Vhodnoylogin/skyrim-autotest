@@ -158,6 +158,7 @@ belong to the Skyrim adapter.
 | `ui.list` | `name`, optional `path` | Observed rows, selection, context and permitted interactions |
 | `ui.choose` | Same target, `observation`, `index`, optional `activate` | Select a verified row and optionally request activation |
 | `dialogue.leave` | `name` set to `dialogue`, `observation` | Ask to exit the same NPC conversation |
+| `ui.dismissTutorial` | `observation` | Dismiss the top tutorial with its `ui.snapshot` layer's `dismissObservation`. Verify closure and read the exposed screen again. |
 | `ui.journal`, `ui.mcm` | `expected`, `open` | Request the journal or its SkyUI configuration panel to open or close |
 | `ui.notifications` | `{}` | Visible HUD messages, queued count and sampled history |
 | `ui.inspect` | `name`, optional `path` | One Scaleform node, members and truncation flag, starting at `_root` |

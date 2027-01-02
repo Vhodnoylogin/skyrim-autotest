@@ -107,7 +107,7 @@ void run() {
     // next movie or the loaded world has already been observed.
     for (auto a:{Action::selectNew,Action::confirmNew,Action::selectQuit,Action::confirmQuit,
         Action::skipIntro,Action::toMenu,Action::finishEditor,Action::showName,Action::nameEditor,
-        Action::leaveDialogue,Action::journal,Action::mcm}) {
+        Action::leaveDialogue,Action::journal,Action::mcm,Action::dismissTutorial}) {
         CHECK(resultMatches(a,{},{{"dispatched",true}}));
         CHECK(!resultMatches(a,{},{{"dispatched",false}}));
     }
@@ -139,6 +139,9 @@ void run() {
     for(auto bad:{"../load","path\\foo","C:bar","test. ","save*","a.","","a\nb"})
         for (auto command:{"menu.selectLoad","menu.selectContinue","menu.continue","menu.load"})
             CHECK(!valid(command,{{"name",bad}}));
+    CHECK(valid("ui.dismissTutorial",{{"observation","tutorial-7"}}));
+    CHECK(!valid("ui.dismissTutorial",Json::object()));
+    CHECK(!valid("ui.dismissTutorial",{{"observation","tutorial-7"},{"name","Journal Menu"}}));
     CHECK(valid("ui.answer",{{"observation","same"},{"index",0}}));
     for (auto i:Json::array({-1,0.1,true,256,"2"})) CHECK(!valid("ui.answer",{{"observation","same"},{"index",i}}));
     CHECK(!valid("ui.frameworkOpen",{{"open",true}}));

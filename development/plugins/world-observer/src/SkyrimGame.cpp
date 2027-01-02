@@ -118,6 +118,7 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
     if (!ui) return Sample::failed("uiUnavailable");
     if (action==Action::framework || action==Action::frameworkToggle) return framework::execute(action,args,expected,end);
     if (action==Action::dialog || action==Action::answer) return dialog::execute(ui,action,args,expected,end);
+    if (action==Action::dismissTutorial) return dialog::dismissTutorial(ui,args,expected,end);
     if (action==Action::surface) return ui_support::inspect(ui,args,end);
     if (action==Action::intro) return intro::inspect(ui);
     if (action==Action::resetIntro) return intro::restore();
@@ -148,6 +149,13 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
                 layer["reason"]=ambiguous?"ambiguousMenuName":"unresolvedMenuName";
             }
             layers.push_back(std::move(layer));
+        }
+        dialog::watch(ui);
+        dialog::tutorial.reset();
+        if (complete && !layers.empty() && layers.back().at("name")=="Tutorial Menu") {
+            auto id=dialog::tutorialIdentity(ui);
+            if (!id.is_null() && ui_support::before(expected,end))
+                layers.back()["dismissObservation"]=dialog::tutorial.record("tutorial",expected,std::move(id),Clock::now());
         }
         return {json{{"menus",std::move(names)},{"layers",std::move(layers)},{"complete",complete},
                      {"paused",ui->GameIsPaused()},{"modal",ui->IsModalMenuOpen()}},nullptr};

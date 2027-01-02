@@ -125,6 +125,26 @@ inline json provenance(const json& message,RE::MessageBoxData* box,Deadline end)
             {"recordCandidates",std::move(matches)},{"basis","exactBodyAndButtonList"},{"scanComplete",complete}};
 }
 
+// A tutorial can cover another modal window. Only offer dismissal for the
+// visible stock surface and require a fresh stack observation after a change.
+inline Observation tutorial;
+inline json tutorialIdentity(RE::UI* ui) {
+    auto menu=ui->GetMenu("Tutorial Menu");
+    if (!menu || !menu->Modal() || !menu->uiMovie || !foreground(ui,menu.get()) ||
+        ui->menuStack.empty() || ui->menuStack.back().get()!=menu.get() ||
+        movieAsset(menu->uiMovie.get())!="TutorialMenu.swf") return nullptr;
+    return json::array({changes.any.load(),reinterpret_cast<std::uintptr_t>(menu.get()),
+        reinterpret_cast<std::uintptr_t>(menu->uiMovie.get())});
+}
+inline Sample dismissTutorial(RE::UI* ui,const json& args,const Epoch& epoch,Deadline end) {
+    const auto id=tutorialIdentity(ui);
+    auto* queue=RE::UIMessageQueue::GetSingleton();
+    if (!tutorial.consume(args.at("observation"),epoch,id,Clock::now()) || id.is_null() ||
+        !queue || !before(epoch,end)) return Sample::failed("tutorialChanged");
+    queue->AddMessage("Tutorial Menu",RE::UI_MESSAGE_TYPE::kHide,nullptr);
+    return {json{{"dispatched",true}},nullptr};
+}
+
 inline Observation observed;
 struct Naming {
     std::uint64_t editor=0;
@@ -157,6 +177,7 @@ inline Sample execute(RE::UI* ui,Action action,const json& args,const Epoch& epo
     const bool finish=naming.requested && naming.epoch==epoch && naming.editor==changes.editor.load() &&
                       ui->IsMenuOpen("RaceSex Menu") && editorPrompt(message);
     if (action==Action::dialog) {
+        message["foreground"]=foreground(ui,menu.get());
         message["origin"]=provenance(message,box,end);
         message["origin"]["movieAsset"]=movieAsset(menu->uiMovie.get());
         message["origin"]["relatedAction"]=finish?json("character.finish"):json(nullptr);

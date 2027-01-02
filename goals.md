@@ -439,7 +439,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-185537-9b5dda detected vanilla, set MQQuickstart to selector 3 before New, reached the editor, restored selector 0 and observed MQ101 stage 1000 and player controls in HelgenKeep01. Quest completion flag was false. Verify alternate paths and VR.",
+    "progress": "SE 20270102-192712-06e1bd and virtual VR 20270102-201059-ca2162 used MQQuickstart 3 for New, restored it to 0 in the editor, observed HelgenKeep01, stage 1000 and enabled controls. The quest completion flag stayed false. VR MQ101 is supplied by SkyrimVR.esm. Corrected the VR control map offsets and independently compared all four flags with the game's Papyrus functions at start and after both loads. Alternate route still due.",
     "completedOn": ""
   },
   {
@@ -452,7 +452,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Vanilla SE 20270102-192712-06e1bd exposed 10 races and 47 controls. SE RaceMenu 0.5.0.0 b6 in 20270102-194222-a4fd0e exposed 10 races and 194 controls including unsupported callbacks. Both rejected stale input, selected Redguard, changed sex, head preset and weight (40) and verified appearance after naming and explicit load. Vanilla also matched across cold Continue. VR pending.",
+    "progress": "Vanilla SE 20270102-192712-06e1bd and virtual VR 20270102-201059-ca2162 each exposed 10 races and 47 sliders. Confirmed Redguard, sex, head preset, weight 40, name and appearance through loads and restart. RaceMenu on SE and VR exposed 10 races and 194 controls including unsupported callbacks. VR extended case stopped later on an unrelated first-journal tutorial. Repeat extended route.",
     "completedOn": ""
   },
   {
@@ -478,7 +478,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-194733-f002c2 identified the Helgen MESG 000947D2 from Skyrim.esm, separated the requested name confirmation from its SkyrimSE.exe callback and reported no inferred script for the controlled Papyrus prompt. Separate ATMessageSource.dll fixture supplied its own button callback, then acknowledged the choice with an unattributed prompt. No guessed initiators. VR checks pending.",
+    "progress": "SE 20270102-195742-3cfe0d separated Skyrim.esm record 000947D2, character confirmation, callback ownership, Papyrus and unknown initiators. Virtual VR 20270102-201424-348c50 exposed a tutorial above the prompt, refused a covered button, then crashed in the fixture's legacy callback after the tutorial closed. Restored VR, Bridge and MO2 under the original ticket. Fix the test fixture with typed callback ID 51421, trigger it explicitly and repeat.",
     "completedOn": ""
   },
   {
@@ -676,6 +676,19 @@
     "completedOn": "2027-01-02"
   },
   {
+    "id": "queue-vortex-observer",
+    "product": "Queue",
+    "goal": "Record Vortex process lifetimes as observed by Queue, keep Electron children separate and distinguish registered binaries from verified profile or game sessions. Require live Bridge evidence before permitting launches or deployment handoff.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.8.0",
+    "progress": "Added history vortex with PID, creation FILETIME, image, initial parent evidence, matching targets and sample times. Offline checks cover child grouping, incomplete samples, PID reuse, concurrent installations, restart, pagination and preservation across rollback. Bridge 3.1.0 has no live profile, reservation or launch API. Treat unverified deployments as blockers and keep credentials and command lines out of observations.",
+    "completedOn": ""
+  },
+  {
     "id": "queue-resources",
     "product": "Queue",
     "goal": "Acquire only resources the requested run needs. Allow a background Skyrim SE/AE test during an unrelated SteamVR game when their resources are disjoint. Report the specific conflicting resource, protect shared roots, manual sessions, input and benchmarks, and check fair scheduling and crash recovery.",
@@ -685,7 +698,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 87 resource and 106 provider assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
+    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 110 resource and 106 provider assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
     "completedOn": ""
   },
   {
