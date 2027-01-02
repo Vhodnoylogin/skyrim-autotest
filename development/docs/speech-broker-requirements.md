@@ -18,14 +18,24 @@ Persist decisions and timestamps in the run directory, never raw audio by defaul
 Agreed with Speech Broker on 2027-01-02. Prefer a versioned C ABI exported
 by the already loaded SpeechBrokerModelWhisperRu.dll. Call only on a
 background thread. Keep the ABI in a separate adapter. No subprocess, EXE
-or Python dependency. The exact export names and buffer ownership must be
-agreed before integration.
+or Python dependency.
+
+The provider's development source currently exposes only status to the
+dialogue client. The x64 C export is
+`uint32_t SpeechBrokerVoiceStatusV1(char* output, uint32_t capacity) noexcept`.
+Use the loaded module and resolve the export at runtime. Supply a caller-owned
+4096-byte buffer. The returned length excludes the terminating NUL. A zero
+length, a length outside the buffer, a missing terminator or invalid UTF-8
+means unavailable. The payload is the status object itself. No device or
+action request follows from this discovery.
 
 For status, require a v1 result with protocol=1, a sessionId string unique
 to the lifetime of the DLL, boolean asr, tts, audio and speakListen fields,
 string arrays languages, voices, issues and operations, and a model string.
 Check the exact operation in operations and its capability before every
-turn. The first planned provider exposes status and in-game ASR only.
+turn. The initial provider exposes operations=["status"]. Its gameAsr flag
+only indicates in-game recognition. It reports dialogue_unavailable and
+false for asr, tts, audio and speakListen.
 Keep the exchange in text when a capability is missing or the session changes.
 
 A possible future external channel is reserved as
