@@ -144,7 +144,8 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
         return {json{{"name",name},{"open",ui->IsMenuOpen(name)},{"paused",ui->GameIsPaused()}},nullptr};
     }
     const auto player=RE::PlayerCharacter::GetSingleton();
-    if (action==Action::character || action==Action::finishEditor || action==Action::showName ||
+    if (action==Action::editorControls || action==Action::race || action==Action::slider ||
+        action==Action::character || action==Action::finishEditor || action==Action::showName ||
         action==Action::nameEditor) return character::execute(ui,player,action,args,expected,end);
     if (action==Action::listSaves || action==Action::loadSave || action==Action::resumeLatest || action==Action::toMenu)
         return save_menu::execute(action,args,ui,expected,end,ready(player,ui));

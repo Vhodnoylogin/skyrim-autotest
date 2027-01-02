@@ -169,8 +169,17 @@ belong to the Skyrim adapter.
 | `intro.inspect` | `{}` | Detected startup provider, MQ101 stage, selector and player controls |
 | `intro.skip`, `intro.restore` | `{}` each | Select the stock quick start on New Game confirmation, then restore the owned selector |
 | `character.inspect` | `{}` | Player race, sex, name, weight, face data, editor and naming state |
+| `character.controls` | `{}` | Editor races, presets and sliders, indices, ranges, steps and supported callbacks |
+| `character.race` | `observation`, `index` | Select an observed race by its row |
+| `character.slider` | `observation`, `index`, `value` | Set a supported slider within its measured range and step |
 | `character.finish`, `character.showName` | `{}` each | Request completion, then expose a missing name field after confirmation |
 | `character.name` | `name` | Submit a verified name through the editor |
+
+Read `character.controls` again after every choice. A change can rebuild
+the entire list. Use the zero-based index in that response. A preset is
+an editor's built-in head preset, not a file import. Use `character.inspect`
+and a new list to verify the actual sex, race, appearance and weight.
+Never supply a raw callback name.
 
 Each change requires an explicit permit. A dispatched request can complete
 later. Re-read the catalogue after a load, check the new generation and

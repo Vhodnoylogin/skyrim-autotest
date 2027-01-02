@@ -1,6 +1,7 @@
 #include "autotest/Execution.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <stdexcept>
 
 namespace autotest {
@@ -14,6 +15,8 @@ constexpr Argument add[]{{"item",Type::text},{"quantity",Type::quantity}};
 constexpr Argument load[]{{"name",Type::stem}};
 constexpr Argument nameField[]{{"name",Type::text}};
 constexpr Argument answer[]{{"observation",Type::text},{"index",Type::index}};
+constexpr Argument pick[]{{"observation",Type::text},{"index",Type::row}};
+constexpr Argument slider[]{{"observation",Type::text},{"index",Type::row},{"value",Type::numeric}};
 constexpr Argument surface[]{{"name",Type::text},{"path",Type::path,false}};
 constexpr Argument toggle[]{{"open",Type::flag},{"expected",Type::flag}};
 constexpr Description entries[] {
@@ -36,6 +39,9 @@ constexpr Description entries[] {
     {Action::skipIntro,"intro.skip","Confirm New Game using the built-in vanilla quick start",{},true},
     {Action::resetIntro,"intro.restore","Restore the test quick-start selector after reaching the editor",{},true},
     {Action::character,"character.inspect","Read player identity, appearance and editor state",{}},
+    {Action::editorControls,"character.controls","Read the editor's races, supported slider ranges, values and steps",{}},
+    {Action::race,"character.race","Select an observed editor race by its row",pick,true},
+    {Action::slider,"character.slider","Set an observed sex, preset or appearance slider",slider,true},
     {Action::finishEditor,"character.finish","Open the current editor's finish confirmation",{},true},
     {Action::showName,"character.showName","Open the naming field after the editor confirmation",{},true},
     {Action::nameEditor,"character.name","Set and submit the name at the verified naming step",nameField,true},
@@ -53,6 +59,8 @@ Json fields(const Description& action) {
         if (p.required) required.push_back(p.name);
         switch (p.type) {
         case Type::text: props[p.name] = {{"type","string"},{"minLength",1},{"maxLength",128},{"maxBytes",128}}; break;
+        case Type::row: props[p.name] = {{"type","integer"},{"minimum",0},{"maximum",4095},{"unit","zero-based"}}; break;
+        case Type::numeric: props[p.name] = {{"type","number"},{"unit","editor-native"}}; break;
         case Type::index: props[p.name] = {{"type","integer"},{"minimum",0},{"maximum",255},{"unit","zero-based"}}; break;
         case Type::stem: props[p.name] = {{"type","string"},{"minLength",1},{"maxLength",255},{"maxBytes",255},{"pattern",R"(^[^\\/:*?"<>|\x00-\x1f\x7f]+$)"}}; break;
         case Type::path: props[p.name] = {{"type","string"},{"minLength",1},{"maxLength",512},{"maxBytes",512}}; break;
@@ -88,6 +96,8 @@ void validate(const Description& d, const Json& args) {
         const auto& value = args.at(p.name);
         bool good = false;
         switch (p.type) {
+        case Type::row: good = value.is_number_integer() && value>=0 && value<=4095; break;
+        case Type::numeric: good = value.is_number() && std::isfinite(value.get<double>()); break;
         case Type::index: good = value.is_number_integer() && value>=0 && value<=255; break;
         case Type::stem:
         case Type::path:
@@ -132,6 +142,13 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
         props["stage"]=count;
         props["movement"]=props["looking"]=props["creator"]=props["completed"]=flag;
         break;
+    case Action::editorControls:
+        props["observation"]=props["editor"]=word;
+        props["races"]={{"type","array"},{"minItems",0},{"maxItems",4096},
+            {"items",shape({{"index",count},{"label",word},{"available",flag}})}};
+        props["sliders"]={{"type","array"},{"minItems",0},{"maxItems",4096},
+            {"items",shape({{"index",count},{"label",word},{"kind",word},{"available",flag}})}};
+        break;
     case Action::character:
         props["race"]=word;
         props["editor"]=word;
@@ -160,6 +177,8 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
     case Action::toMenu:
     case Action::loadSave:
     case Action::resumeLatest:
+    case Action::race:
+    case Action::slider:
     case Action::finishEditor:
     case Action::showName:
     case Action::nameEditor:

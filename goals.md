@@ -452,7 +452,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "C++ adapter reads player race, sex, weight, name, head parts and face data. Added separate completion, confirmation and naming operations for stock and RaceMenu layouts. Selection and live comparison still open.",
+    "progress": "C++ adapter reads player race, sex, weight, name, head parts and face data. Added separate completion, confirmation and naming operations for stock and RaceMenu layouts. Added editor controls, race selection and bounded built-in slider and preset dispatch. Compiled and tested range and stale-observation guards. Live comparison still open.",
     "completedOn": ""
   },
   {

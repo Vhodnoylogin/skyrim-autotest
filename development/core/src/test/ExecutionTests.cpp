@@ -1,5 +1,6 @@
 #include <autotest/Execution.h>
 #include <autotest/Observation.h>
+#include <autotest/Range.h>
 #include <atomic>
 #include <iostream>
 #include <future>
@@ -63,6 +64,12 @@ Json command(std::string id,std::initializer_list<Json> steps,std::string op="sc
             {"generation",42},{"run","test"},{"steps",std::vector<Json>(steps)}};
 }
 void run() {
+    const Range ratio{-1,1,0.1f},choice{0,9,1};
+    CHECK(ratio.accepts(0.3) && ratio.accepts(-1) && ratio.accepts(1));
+    CHECK(!ratio.accepts(0.02) && !ratio.accepts(-1.01));
+    CHECK(choice.accepts(8) && !choice.accepts(7.5) && !choice.accepts(10));
+    CHECK(!choice.accepts(std::numeric_limits<double>::quiet_NaN()));
+    CHECK((!Range{0,1,0}.valid() && !Range{1,0,0.1}.valid()));
     Observation observation;
     auto t=Clock::now();
     const Epoch expected{"test",2};

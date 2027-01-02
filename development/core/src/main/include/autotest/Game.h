@@ -14,10 +14,10 @@ using Deadline = Clock::time_point;
 enum class Action {
     scene, pose, node, menu, count, add, snapshot, mainMenu, selectNew, confirmNew,
     selectQuit, confirmQuit, listSaves, loadSave, resumeLatest, toMenu,
-    intro, skipIntro, resetIntro, character, finishEditor, showName, nameEditor,
+    intro, skipIntro, resetIntro, character, editorControls, race, slider, finishEditor, showName, nameEditor,
     dialog, answer, surface, framework, frameworkToggle
 };
-enum class ArgumentType { text, flag, quantity, index, stem, path };
+enum class ArgumentType { text, flag, quantity, index, row, numeric, stem, path };
 
 struct Argument {
     std::string_view name;
