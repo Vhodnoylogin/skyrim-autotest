@@ -2,6 +2,7 @@
 
 **Development preview** · [In-game C++ actions for 0.10.0](development/docs/native-actions.md) ·
 [Game adapters](development/core/README.md) · [Queue 0.7.0](development/docs/queue-target.md) ·
+[Checks and remaining work](development/docs/native-preview-acceptance.md) ·
 [Goals](goals.md). The native work is unpublished. The installation instructions
 below apply to the released packages.
 

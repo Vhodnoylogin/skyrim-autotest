@@ -601,7 +601,7 @@
   },
   {
     "id": "game-adapter-boundary",
-    "progress": "On 2027-01-02 development/core built separately with C++20 and JSON only. 76 checks passed against a substitute game, including unit-aware measurement schemas, late permission and uncertain mutation. SkyrimGame, DevBench transport and Queue authority are separate. Both game adapters built. Live Skyrim execution is pending. A second Bethesda product remains under bethesda-shared-core.",
+    "progress": "On 2027-01-02 development/core built separately with C++20 and JSON only. 76 checks passed against a substitute game, including unit-aware measurements, late permission and uncertain mutation. The separate portable DevBench endpoint passed 23 checks including an interrupted reply. SkyrimGame and Queue authority are injected. Both game adapters built. Live Skyrim execution is pending. A second Bethesda product remains under bethesda-shared-core.",
     "product": "Autotest",
     "requestedOn": "2027-01-02",
     "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Future Bethesda games"],
@@ -632,7 +632,8 @@
     "targetRelease": "0.10.0",
     "pairedQueueRelease": "0.7.0",
     "goal": "Build separate private test archives. Check versions inside the binaries, shared IPC sources, licenses, example commands and repeatable ZIP output. Exclude developer tools and Python. This is a packaging check only.",
-    "completedOn": ""
+    "progress": "Autotest 2365215 and Queue 29227a0. Two independent packaging runs matched. All 16 SE, 22 VR and 6 Queue files verified. Both games ship one matching command schema, no standalone Autotest EXE and no Python. See development/docs/native-preview-acceptance.md for hashes and limitations.",
+    "completedOn": "2027-01-02"
   },
   {
     "id": "queue-resources",
