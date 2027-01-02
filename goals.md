@@ -426,7 +426,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-174313-107b33 observed Main Menu twice, verified two named DevBench loads across restart and inventory markers 1 and 2. Entry via coc QASmoke does not qualify New Game or Continue.",
+    "progress": "SE 20270102-174313-107b33 observed Main Menu twice, verified two named DevBench loads across restart and inventory markers 1 and 2. Entry via coc QASmoke does not qualify New Game or Continue. VR 20270102-175423-4f7891 with Bridge 3.0.1 and Queue 0.7.0 verified menu.inspect, menu.selectNew, menu.confirmNew and entry into RealmLorkhan. A later inventory read was refused with waitForLoaderExit. VR restart not verified on this build.",
     "completedOn": ""
   },
   {
@@ -463,7 +463,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "First C++ ui.snapshot implementation. Live SE 1.7.104.0 run 20270102-174313-107b33 observed the menu stack in script and agent mode. This is visibility only. Control discovery, interaction and provenance remain open.",
+    "progress": "First C++ ui.snapshot implementation. Live SE 1.7.104.0 run 20270102-174313-107b33 observed the menu stack in script and agent mode. Verified the VR stack too. VR Main Menu can be modal itself. Only an overlay above it should block menu activation. This is visibility only. Control discovery, interaction and provenance remain open.",
     "completedOn": ""
   },
   {

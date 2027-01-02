@@ -79,6 +79,17 @@ void run() {
     CHECK(cat["actions"][5]["args"]["properties"]["quantity"]["maximum"]==100);
     CHECK(cat["actions"][1]["result"]["properties"]["position"]["unit"]=="tile");
     CHECK(cat["actions"][1]["result"]["properties"]["anglesRadians"]["unit"]=="radians");
+    CHECK(describe("menu.selectNew").modifies && describe("menu.confirmNew").modifies);
+    CHECK(!describe("menu.inspect").modifies);
+    CHECK(!resultMatches(Action::selectNew,{},{{"dispatched",false}}));
+    CHECK(resultMatches(Action::confirmNew,{},{{"dispatched",true}}));
+    Json current={{"state","Main"},{"newSelected",true},
+                  {"entries",Json::array({{{"text","$NEW"},{"index",1},{"disabled",false}}})}};
+    CHECK(resultMatches(Action::mainMenu,{},current));
+    current["entries"][0]["disabled"]=0;
+    CHECK(!resultMatches(Action::mainMenu,{},current));
+    current["entries"]=Json::array();
+    CHECK(!resultMatches(Action::mainMenu,{},current));
     Json snapshot={{"menus",Json::array()},{"modal",false},{"paused",false}};
     CHECK(describe("ui.snapshot").id==Action::snapshot);
     CHECK(resultMatches(Action::snapshot,{},snapshot));

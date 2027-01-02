@@ -18,6 +18,9 @@ constexpr Description entries[] {
     {Action::menu,"ui.menu","Observed menu visibility and pause state",menu},
     {Action::count,"inventory.count","Number of copies of an item held by the player",item},
     {Action::add,"inventory.add","Add a bounded quantity in an owned test session and remeasure",add,true},
+    {Action::mainMenu,"menu.inspect","Read the current main-menu state and available entries",{}},
+    {Action::selectNew,"menu.selectNew","Select the enabled New Game entry and request confirmation",{},true},
+    {Action::confirmNew,"menu.confirmNew","Accept only an observed New Game confirmation",{},true},
     {Action::snapshot,"ui.snapshot","Open menu names in stack order, pause and modal state",{}},
 };
 
@@ -82,6 +85,18 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
     const Json count{{"type","integer"},{"minimum",0},{"maximum",INT32_MAX},{"unit","items"}};
     switch(action) {
     case Action::scene: props["ready"]={{"type","boolean"}};break;
+    case Action::mainMenu: {
+        Json text{{"type","string"},{"minLength",1},{"maxLength",256}};
+        auto entry=shape({{"text",text},{"disabled",{{"type","boolean"}}},{"index",count}});
+        props["state"]=text;
+        props["entries"]={{"type","array"},{"minItems",1},{"maxItems",32},{"items",entry}};
+        props["newSelected"]={{"type","boolean"}};
+        break;
+    }
+    case Action::selectNew:
+    case Action::confirmNew:
+        props["dispatched"]={{"type","boolean"}};
+        break;
     case Action::snapshot:
         props["menus"]={{"type","array"},{"minItems",0},{"maxItems",128},{"items",{{"type","string"},{"minLength",1},{"maxLength",256}}}};
         props["modal"]={{"type","boolean"}};
@@ -137,6 +152,7 @@ bool conforms(const Json& j,const Json& definition) {
 
 bool resultMatches(Action action,const Json& args,const Json& value) {
     if(!conforms(value,resultSchema(action,""))) return false;
+    if(action==Action::selectNew || action==Action::confirmNew) return value.at("dispatched").get<bool>();
     if(action!=Action::add) return true;
     return value.at("added")==args.at("quantity") &&
            value.at("count").get<std::int64_t>()-value.at("before").get<std::int64_t>()==

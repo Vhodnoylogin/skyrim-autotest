@@ -1,5 +1,6 @@
 #include "WorldRuntime.h"
 #include "SkyrimGame.h"
+#include "MainMenuAdapter.h"
 #include <future>
 #include <memory>
 
@@ -110,6 +111,8 @@ Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end)
     if (Clock::now()>=end) return Sample::failed("deadline");
     const auto ui=RE::UI::GetSingleton();
     if (!ui) return Sample::failed("uiUnavailable");
+    if (action==Action::mainMenu || action==Action::selectNew || action==Action::confirmNew)
+        return main_menu::execute(ui,action,expected,end);
     if (action==Action::snapshot) {
         json names=json::array();
         if (ui->menuStack.size()>128) return Sample::failed("menuStackLimit");
@@ -180,7 +183,7 @@ Sample SkyrimGame::perform(Action action,Json args,Epoch expected,Deadline end) 
     auto job=std::make_shared<Task>();
     if (waiting.fetch_add(1)>=4) return Sample::failed("taskCapacity");
     auto future=job->result.get_future();
-    if (action==Action::add) end=std::min(end,Clock::now()+500ms);
+    if (action==Action::add || action==Action::selectNew || action==Action::confirmNew) end=std::min(end,Clock::now()+500ms);
     tasks->AddTask([job,action,args=std::move(args),expected=std::move(expected),end] {
         if (job->claimed.exchange(true)) return;
         try {
@@ -191,11 +194,11 @@ Sample SkyrimGame::perform(Action action,Json args,Epoch expected,Deadline end) 
             }
             job->result.set_value(std::move(sample));
         } catch (...) {
-            job->result.set_value(Sample::failed("gameTaskFailed",action==Action::add));
+            job->result.set_value(Sample::failed("gameTaskFailed",(action==Action::add || action==Action::selectNew || action==Action::confirmNew)));
         }
     });
     if (future.wait_until(end)==std::future_status::ready) return future.get();
     const bool started=job->claimed.exchange(true);
-    return Sample::failed(started?"taskResultUnknown":"expiredBeforeStart",started && action==Action::add);
+    return Sample::failed(started?"taskResultUnknown":"expiredBeforeStart",started && (action==Action::add || action==Action::selectNew || action==Action::confirmNew));
 }
 }  // namespace observer::world
