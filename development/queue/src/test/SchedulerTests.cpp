@@ -142,6 +142,31 @@ void run() {
     Call d;
     good(d.msg("request")); good(d.msg("cancel"));good(d.msg("cancel"));
     CHECK(good(list)["tickets"].empty());
+    // The replacement is younger than the grant but cannot inherit it. A
+    // fresh boot remains a different manager even with the original PID.
+    Call first,next,third;
+    good(first.msg("request"));good(next.msg("request"));good(third.msg("request"));
+    good(first.msg("acquire"));
+    f.host["identity"]["creationTimeText"]=std::to_string(++f.clock);
+    f.processes=Json::array({f.host});
+    good(first.msg("offer",{{"restored",true},{"next",next.id},{"ownershipConfirmed",true}}));
+    good(next.msg("acquire"));
+    f.processes[0]["identity"]["serverBootId"]="new-boot";
+    f.stale=true;
+    CHECK(good(next.msg("status"))["ticket"]["state"]=="acquired");
+    f.stale=false;
+    f.evidence["manager"]=f.processes[0];
+    refused(next.msg("bind",{{"binding",binding}}),"managerReplaced");
+    refused(next.msg("offer",{{"restored",true},{"next",third.id},{"ownershipConfirmed",true}}),"managerReplaced");
+    const auto changed=good(list)["tickets"][0];
+    CHECK(changed.at("state")=="recovery" && changed.at("reason")=="managerReplaced");
+    CHECK(!changed.contains("managerIdentity"));
+    refused(next.msg("heartbeat"),"noActiveGrant");
+    refused(third.msg("acquire"),"earlierTicket");
+    refused(next.msg("recover",restored),"returnNotQuiescent");
+    f.processes.clear();
+    good(next.msg("recover",restored));
+    good(third.msg("acquire"));good(third.msg("release",restored));
     broker.reset();
     CHECK(std::filesystem::remove(path));
 }

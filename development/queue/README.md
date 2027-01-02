@@ -76,8 +76,11 @@ another product's source code.
    grants the turn. A ready observation is advisory. Keep the same ticket
    during a wait. Use `cancel <file>` to withdraw before acquisition.
    Send `heartbeat <file>` regularly throughout ownership, including while
-   waiting for a transfer. A gap over 120 seconds or a broker restart
-   requires recovery. The next ticket cannot bypass the recovery.
+   waiting for a transfer. A gap over 120 seconds, a broker restart or a
+   confirmed replacement of the manager bound to a launch or handoff
+   requires recovery. A different boot cannot inherit the grant. Stale
+   observations block transfer without claiming a manager change. The
+   next ticket cannot bypass the recovery.
 4. The caller prepares and launches through Bridge. Once exactly one related
    game is alive and the loader has exited, send the following fields to
    `bind <file>` using the current receipt. Replace every example value.

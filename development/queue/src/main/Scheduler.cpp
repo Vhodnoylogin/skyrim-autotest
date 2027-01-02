@@ -21,7 +21,7 @@ bool expired(const Json& ticket,Tick now) {
 }
 Json publicTicket(const Json& ticket) {
     auto out=ticket;
-    for(auto key:{"nonce","session","binding","bound","incoming","offered","closedLaunches"}) out.erase(key);
+    for(auto key:{"nonce","session","binding","bound","incoming","offered","closedLaunches","managerIdentity"}) out.erase(key);
     return out;
 }
 void checkSpec(const Json& spec) {
@@ -48,8 +48,23 @@ bool inherited(const Json& ticket,const Json& row) {
         return previous.at("kind")==row.at("kind") && previous.at("identity")==row.at("identity");
     });
 }
+bool managerChanged(const Json& ticket,const Json& row) {
+    return ticket.contains("managerIdentity") && row.at("kind")=="mo2" &&
+           row.contains("target") && row.at("target")==ticket.at("spec").at("target") &&
+           row.contains("identity") && row.at("identity").contains("serverBootId") &&
+           row.at("identity")!=ticket.at("managerIdentity");
+}
+void rememberManager(Json& ticket,const Json& rows) {
+    for(const auto& row:rows) if(row.at("kind")=="mo2") {
+        require(!managerChanged(ticket,row),"managerReplaced");
+        ticket["managerIdentity"]=row.at("identity");
+        return;
+    }
+    throw Refusal("missingManager");
+}
 void verifyOrigin(const Json& ticket,const Json& row) {
     require(row.at("target")==ticket.at("spec").at("target"),"targetMismatch");
+    require(!managerChanged(ticket,row),"managerReplaced");
     require(inherited(ticket,row) || decimal(row.at("identity"),"creationTimeText")>=decimal(ticket,"granted"),
             "preexistingProcess");
 }
@@ -135,6 +150,18 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     const auto op=field(message,"op");
     const auto tick=clock_();
     Json result=envelope();
+    // Only a positively identified replacement of the same installation is
+    // conclusive. A timeout, stale scan or ordinary manager exit proves less.
+    const auto reconcile=[&](Json& ticket,const Observation& snap) {
+        if(!owned(ticket) || !snap.fresh(clock_())) return;
+        for(const auto& row:snap.rows) if(managerChanged(ticket,row)) {
+            ticket["state"]="recovery";
+            ticket["reason"]="managerReplaced";
+            ticket.erase("offered"); ticket.erase("next");
+            db_->save(ticket,clock_(),"managerReplaced");
+            break;
+        }
+    };
     if (op=="hello") {
         fields(message,{"op","protocol","version"});
         result["heartbeatSeconds"]=lifetime/second;
@@ -161,8 +188,9 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     }
     if (op=="list") {
         fields(message,{"op","protocol","version"});
-        const auto tickets=db_->pending();
+        auto tickets=db_->pending();
         const auto snap=source_.scan();
+        if(!tickets.empty()) reconcile(tickets.front(),snap);
         const auto at=clock_();
         result["tickets"]=Json::array();
         for(const auto& t:tickets) result["tickets"].push_back(view(t,false,tickets,snap,at));
@@ -217,8 +245,12 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
     auto update=[&](const std::string& event){db_->save(t,clock_(),event);};
     if (op=="request" || op=="status") {
         if(op=="status") simple();
-        const auto list=db_->pending(2);
+        auto list=db_->pending(2);
         const auto snapshot=source_.scan();
+        if(!list.empty()) {
+            reconcile(list.front(),snapshot);
+            if(list.front().at("id")==id) t=list.front();
+        }
         result["ticket"]=view(t,true,list,snapshot,clock_());
         result["processes"]=snapshot.rows;
         result["complete"]=snapshot.fresh(clock_());
@@ -244,6 +276,7 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
             donor["state"]="closed"; donor["outcome"]="handedOff";
             db_->save(donor,clock_(),"handedOff");
             t["incoming"]=witness;
+            rememberManager(t,witness);
         }
         const auto start=std::to_string(clock_());
         t.update({{"state","acquired"},{"granted",start},{"heartbeat",start}});
@@ -280,6 +313,7 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
             const auto& seen=t.at("closedLaunches");
             require(seen.size()<128 && std::find(seen.begin(),seen.end(),proof.at("launchKey"))==seen.end(),"replayedLaunch");
             t["binding"]=binding;t["bound"]=proof;
+            t["managerIdentity"]=proof.at("manager").at("identity");
             t.erase("nonce");t.erase("session");
             update("launchBound");
         }
@@ -297,6 +331,7 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         const auto list=db_->pending(2);
         require(list.size()==2 && list[1].at("id")==message.at("next"),"nonAdjacent");
         t["offered"]=handoff(t,list[1],source_,clock_);
+        rememberManager(t,t.at("offered"));
         require(!expired(t,clock_()),"heartbeatExpired");
         t.update({{"state","returning"},{"next",message.at("next")}});
         update("offered");
