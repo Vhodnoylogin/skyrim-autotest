@@ -1,5 +1,10 @@
 # Skyrim Autotest
 
+**Development preview** · [In-game C++ actions for 0.10.0](development/docs/native-actions.md) ·
+[Game adapters](development/core/README.md) · [Queue 0.7.0](development/docs/queue-target.md) ·
+[Goals](goals.md). The native work is unpublished. The installation instructions
+below apply to the released packages.
+
 **Current release · Skyrim Autotest 0.9.0 and Launch Queue 0.6.0** · Windows x64 · [Release notes](https://github.com/Vhodnoylogin/skyrim-autotest/releases/tag/v0.9.0) · [SHA-256 checksums](https://github.com/Vhodnoylogin/skyrim-autotest/releases/download/v0.9.0/SHA256SUMS.txt)
 
 Skyrim Autotest gives coding agents a local API to test your mod in Skyrim SE, AE or VR. Supply a test scenario or let the agent prepare one from your expected behavior. The runner starts the game through a temporary MO2 profile, executes the test and reports both the observations and restoration status.

@@ -5,8 +5,9 @@ unchanged during development. Use isolated fixtures without real launch rights.
 
 ## 0.7.0
 
-One per-user broker owns scheduling and durable transactions. Separate native
-CLI and read-only Dashboard use versioned local IPC restricted to that user.
+One per-user broker owns scheduling and durable transactions. The broker,
+CLI and read-only Dashboard are modes of one executable. Its clients use
+versioned local IPC restricted to that user.
 Keep service data outside installed binaries. Provide short request/status/
 acquire/release/cancel/list calls, caller keys, issue order and recovery.
 Keep explicit client and server version negotiation. A queue grant is not
@@ -27,6 +28,9 @@ before ownership and recovery on ambiguous return. Ready is advisory.
 Reconcile an interrupted write by key. Persist owner identity and heartbeat,
 verify children after a crash and require recovery before reuse. A handoff
 needs exact compatible resources, fresh idle state and no pending close.
+A successful binding or handoff records the specific manager identity.
+An observed replacement boot moves that ticket to recovery. An unknown
+observation blocks transfer without asserting a boot change.
 A manual session always wins. Do not force-close processes to clear a queue.
 
 ## Migration and 0.8.0

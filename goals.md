@@ -332,7 +332,7 @@
   },
   {
     "id": "launcher-contract",
-    "progress": "2027-01-02: isolated native Bridge HTTP with stand-in processes, model-driven prepare/run/checkpoint/restore, 12 lost responses resolved by GET without POST replay. Confirmed child binding for four launches. Real game coverage and boot changes pending.",
+    "progress": "On 2027-01-02 the Bridge 7d09da5 isolated HTTP host passed six launches across SE, VR hardware and VR virtual contracts with stand-in processes. All 18 lost responses were reconciled by GET. Three replacement boots held the ticket in recovery. Live launch and caller crash recovery remain open.",
     "product": "Autotest",
     "goal": "Agree on a manager-neutral lifecycle with Bridge. Test discovery, preparation, launch, observation, checkpoint, restoration, boot changes and crash recovery. Isolate MO2 specifics and keep Vortex deployment outside Autotest.",
     "requestedOn": "2027-01-02",
@@ -345,7 +345,7 @@
   },
   {
     "id": "native-cycle",
-    "progress": "2027-01-02: C++20 catalogue, strict JSON, deadlines and receipts work with a substitute game. Native action transport and six initial actions compiled into the existing SE/VR DLLs. Launch binding and in-game qualification pending.",
+    "progress": "On 2027-01-02 both 0.10.0 DLLs compiled with six typed actions, shared agent and script validation, per-command deadlines and receipts. Injected Game and Authority adapters verified in separate C++ processes. In-game action, menu, save and restart qualification remains open.",
     "product": "Autotest",
     "goal": "Build an in-game C++ core, game and transport adapters, action catalogue, JSON scenarios, deadlines and receipts. The model uses Bridge directly for preparation, launch, restart, recovery and post-exit operations. No Autotest EXE or mandatory Python in this path.",
     "requestedOn": "2027-01-02",
@@ -358,6 +358,7 @@
   },
   {
     "id": "paired-bridge",
+    "progress": "Agreed on direct model calls to Bridge 3.0.0. An isolated C++ server from 7d09da5 and synthetic save pairs passed. No real game, installed Queue transition, or publication for the native previews.",
     "product": "Autotest",
     "goal": "Jointly qualify exact Autotest SE/VR and Bridge + Research 3.0.0 packages. Verify restart, owned saves, agent, menu, VFS and recovery. Coordinate publication only after owner approval.",
     "requestedOn": "2027-01-02",
@@ -538,6 +539,7 @@
   },
   {
     "id": "speech-channel",
+    "progress": "Deferred. On 2027-01-02 the provider proposed a background C ABI on the already loaded game DLL with per-operation discovery. First-stage ASR and status alone cannot provide dialogue. No speech dependency or device activation in 0.10.0.",
     "product": "Autotest",
     "goal": "Connect optional Speech Broker after readiness and text parity. Follow the voice v1 acceptance contract.",
     "requestedOn": "2027-01-02",
@@ -586,7 +588,7 @@
   },
   {
     "id": "queue-native",
-    "progress": "2027-01-02: one C++ binary for broker, CLI and read-only Dashboard. SQLite migration and rollback passed on a read-only copy with 2299 closed tickets. No cutover. Live handoff, desktop UI and installed provider qualification pending.",
+    "progress": "One C++ executable for broker, CLI and Dashboard. On 2027-01-02 six CTest groups passed, including six updates to hidden Win32 controls. Migration and rollback on a separate snapshot preserved all 2299 closed tickets. Vortex detection blocks unsafe grants until its Bridge exists. No cutover or live acceptance.",
     "product": "Queue",
     "goal": "Develop C++ Queue 0.7.0 alongside Autotest 0.10.0. One native executable for scheduling, CLI and Dashboard. Observe MO2 and Vortex concurrently, require matching protocol versions, drain tickets and preserve history and recovery.",
     "requestedOn": "2027-01-02",
@@ -599,7 +601,7 @@
   },
   {
     "id": "game-adapter-boundary",
-    "progress": "2027-01-02: development/core built against C++20 and JSON only. 67 portable checks including output schemas. SkyrimGame, DevBench transport and Queue authority isolated. Built first SE and VR libraries with 5 and 1 existing contract tests. Two clean VR builds matched. Live execution pending.",
+    "progress": "On 2027-01-02 development/core built separately with C++20 and JSON only. 76 checks passed against a substitute game, including unit-aware measurement schemas, late permission and uncertain mutation. SkyrimGame, DevBench transport and Queue authority are separate. Both game adapters built. Live Skyrim execution is pending. A second Bethesda product remains under bethesda-shared-core.",
     "product": "Autotest",
     "requestedOn": "2027-01-02",
     "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Future Bethesda games"],
@@ -614,13 +616,23 @@
   },
   {
     "id": "queue-protocol",
-    "progress": "2027-01-02: 100 scheduler and 77 manager, dashboard and credential assertions. A separate pipe and DB with 16 clients produced one grant, 8 deduplicated retries and 14 cancellations. Broker restart held the next client until recovery. With Bridge model-c8c9d0e1, both editions passed 2 stand-in launches and a handoff each. Reservation, busy, settling and changed download epoch blocked transfer. This goal covers isolated protocol tests only.",
+    "progress": "On 2027-01-02 isolated tests passed 124 scheduler and 94 manager, dashboard and credential assertions. A private channel and database with 16 clients produced one grant, 8 deduplicated retries and 14 cancellations. Both broker restart and a changed manager boot blocked reuse until recovery. With Bridge model-d39e2555, each of the three runtime contracts passed two stand-in launches and an idle transfer. Reservation, download activity, settling and a changed download sequence blocked transfer.",
     "product": "Queue",
     "requestedOn": "2027-01-02",
     "gameVersions": ["SE/AE", "VR"],
     "targetRelease": "0.7.0",
     "goal": "Exercise native grant, wait, cancellation, recovery, reservation and fail-closed handoff with separate clients and verify no interaction with the live scheduler during development.",
     "completedOn": "2027-01-02"
+  },
+  {
+    "id": "native-preview-archives",
+    "product": "Autotest and Queue",
+    "requestedOn": "2027-01-02",
+    "gameVersions": ["SE/AE", "VR"],
+    "targetRelease": "0.10.0",
+    "pairedQueueRelease": "0.7.0",
+    "goal": "Build separate private test archives. Check versions inside the binaries, shared IPC sources, licenses, example commands and repeatable ZIP output. Exclude developer tools and Python. This is a packaging check only.",
+    "completedOn": ""
   },
   {
     "id": "queue-resources",

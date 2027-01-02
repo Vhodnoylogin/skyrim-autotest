@@ -27,11 +27,11 @@ until a coordinated, quiescent cutover. Vortex is independent.
    platform calls outside the reusable executor. No Autotest executable.
    The model uses Bridge directly for preparation, launch, restart, crash
    recovery and post-exit verification. Queue coordinates access only.
-   First vertical test: one JSON inspect.scene
-   step (existing inspect tool with kind=scene), validate and compile it for
-   script and agent, compare requests and assertions with the existing Python
-   modules, then run on one prepared SE session. Add reference pose and menu
-   inspection. Preserve existing permission checks and deny unknown actions.
+   The first [native API](native-actions.md) now covers scene, reference pose,
+   node transforms, menu state and player inventory. It calls game APIs via
+   [Game](../core/README.md) on the game thread. Compare observations with
+   the previous implementation during live qualification. Preserve permission
+   checks and deny unknown actions.
 4. Extend the native path through session ownership, typed action registry,
    versioned JSON input, timeouts, lifecycle, recovery and evidence writing.
    Run new game, inventory change, save, reload, process restart, second load
@@ -54,16 +54,17 @@ until a coordinated, quiescent cutover. Vortex is independent.
 
 ### Launcher contract and ownership
 
-Core requests source, temporary session, desired game, workload and resources.
+The model selects the source, temporary session, game, workload and resources
+outside the game. The in-game core has no manager, profile or launch API.
 Adapters expose discover, capabilities, prepare, verify, launch, observe,
 saveCandidates, checkpoint, restore and recover. Each response carries provider
 identity, session identity and availability or a concrete reason. The host
 binds game identity independently. Only the MO2 adapter knows runtime-layout,
 session/ping, environment, resources, sourceOrder, prepare, run, operations,
 procs, checkpoint, restore, instance, boot, profile, lease and operation identifiers.
-Bridge checks order, VFS, source protection, deployment and return. Autotest
-chooses when to create and release the copy and owns results outside the mod
-and Overwrite. For client-save-pairs/2 copy only checkpointed pairs to
+Bridge checks order, VFS, source protection, deployment and return. The model
+chooses when to create and release the copy and stores Autotest results outside
+the mod and Overwrite. For client-save-pairs/2 copy only checkpointed pairs to
 runs/<id>/saves, verify sizes and digests, then send saveReceipt before removal.
 
 Bound reads may wait on incompleteSaveObservation, restoring and awaitingCheckpoint
