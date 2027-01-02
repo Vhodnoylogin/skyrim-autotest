@@ -1,0 +1,224 @@
+"""Assemble private native previews from the two independent working branches."""
+from __future__ import annotations
+
+import argparse
+from hashlib import sha256
+import io
+import json
+from pathlib import Path, PurePosixPath
+import subprocess
+import sys
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+
+import pefile
+
+DEV = Path(__file__).resolve().parents[2]
+ROOT = DEV.parent
+PLUGIN = DEV / 'plugins/world-observer'
+CHANNEL = Path('common/src/main/native/launch')
+sys.path.insert(0, str(DEV))
+from tools.native import devbench_api
+from tools.build.build_nexus import _vr_driver_files
+
+AUTOTEST = '0.10.0'
+QUEUE = '0.7.0'
+DLL = 'SkyrimWorldObserver.dll'
+EXE = 'SkyrimLaunchQueue.exe'
+META = 'SKSE/SkyrimAutotest/'
+JSON_LICENSE = '86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14'
+COMMON = {'COPYING.txt': '72d2f09334f8b87dded94a833ba7da05e5280e77a037ca23b251f96eae4cf719',
+          'EXCEPTIONS.md': 'd3a3ec90e21ae118d3653d0834a2f6d1e6d32b773cc185023824992ad4bdcfce'}
+
+
+def require(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def pinned(path, expected):
+    data = Path(path).read_bytes()
+    require(sha256(data).hexdigest() == expected, f'Changed input {path}')
+    return data
+
+
+def check_tree(pins, files):
+    actual = {Path(p['path']).resolve(): p['sha256'] for p in pins}
+    require(len(actual) == len(pins), 'Duplicate source pin')
+    require(set(files) <= set(actual), 'Missing source proof')
+    for path, digest in actual.items():
+        pinned(path, digest)
+
+
+def under(*folders):
+    return sorted(p for root in folders for p in root.rglob('*') if p.is_file())
+
+
+def git_tree(root):
+    def read(*args):
+        return subprocess.check_output(['git', '-C', root, *args], text=True).strip()
+    require(not read('status', '--porcelain'), f'Use a clean working tree for {root}')
+    return read('rev-parse', 'HEAD')
+
+
+def manifest(directory):
+    return json.loads((directory / 'manifest.json').read_bytes())
+
+
+def pe(data, version, edition):
+    with pefile.PE(data=data) as image:
+        require(image.FILE_HEADER.Machine == 0x8664, 'Expected AMD64 image')
+        info, = [table.entries for block in image.FileInfo for item in block
+                 for table in getattr(item, 'StringTable', [])]
+        require(info[b'FileVersion'] == info[b'ProductVersion'] == version.encode(), 'Mismatched file version')
+        require(info[b'OriginalFilename'].decode() == (EXE if edition == 'queue' else DLL), 'Wrong component name')
+        dependencies = {entry.dll.decode().lower() for entry in image.DIRECTORY_ENTRY_IMPORT}
+        require(not any('python' in name for name in dependencies), 'Unexpected interpreter dependency')
+        if edition == 'queue':
+            require(not any(name.startswith(('vcruntime', 'msvcp')) for name in dependencies), 'Queue CRT')
+            require(not image.is_dll(), 'Expected native CLI')
+        else:
+            exports = {x.name for x in image.DIRECTORY_ENTRY_EXPORT.symbols}
+            require(image.is_dll() and {b'SKSEPlugin_Load', b'SKSEPlugin_Query'} <= exports, 'Missing plugin interface')
+            require((b'SKSEPlugin_Version' in exports) == (edition == 'se'), 'Wrong game adapter')
+        return sorted(dependencies)
+
+
+def game_payload(args, edition, schema, license_text):
+    directory = args.se_build if edition == 'se' else args.vr_build
+    record = manifest(directory)
+    require(record['edition'] == edition and record['schemaVersion'] == 1, 'Wrong build folder')
+    check_tree(record['devbenchApi'], [])
+    shared = under(DEV / 'core/src/main', DEV / 'adapters/launch', DEV / CHANNEL) + [DEV / 'core/CMakeLists.txt']
+    native = under(PLUGIN / 'src')
+    host = DEV / 'common/src/main/native/observation/DevBenchHost.h'
+    licenses = {'licenses/world/LICENSE': (PLUGIN / 'LICENSE').read_bytes(),
+                'licenses/world/common.txt': (PLUGIN / 'notices/common.txt').read_bytes(),
+                f'licenses/world/{edition}.txt': (PLUGIN / f'notices/{edition}.txt').read_bytes(),
+                'licenses/nlohmann-json/LICENSE.MIT': license_text}
+    licenses.update({'licenses/devbench/' + name: data
+                     for name, data in devbench_api.notices(args.devbench_api_cache).items()})
+    extra = {}
+    if edition == 'se':
+        check_tree(record['sourceFiles'], shared + native + [host, PLUGIN / 'CMakeLists.txt'])
+        check_tree(record['providerAPIs'], [])
+        entry = record['sdkManifest']
+        source = json.loads(pinned(entry['path'], entry['sha256']))['source']
+        for name, digest in COMMON.items():
+            licenses['licenses/CommonLibSSE-NG/' + name] = pinned(Path(source['path']) / name, digest)
+        plugin, = [p for p in record['artifacts'] if Path(p['path']).name == DLL]
+        digest = plugin['sha256']
+    else:
+        check_tree(record['adapterSources'], shared)
+        check_tree([{'path': str(PLUGIN / name), 'sha256': digest}
+                    for name, digest in record['sourceFiles'].items()], native)
+        pinned(PLUGIN / 'CMakeLists.txt', record['cmakeSha256'])
+        pinned(PLUGIN / 'dependencies.json', record['dependencyLockSha256'])
+        pinned(host, record['hostHeaderSha256'])
+        digest = record['dllSha256']
+        extra.update(_vr_driver_files(args.vr_runtime))
+        for name in ('autotest_protocol.h', 'driver_protocol_v2.h', 'driver_sources.json'):
+            extra['skyrim_autotest/' + name] = (DEV / 'common/src/main/skyrim_autotest' / name).read_bytes()
+    data = pinned(directory / 'Release' / DLL, digest)
+    files = {'START-HERE.md': (DEV / 'docs/native-actions.md').read_bytes(),
+             'actions.schema.json': schema, 'LICENSE': (ROOT / 'LICENSE').read_bytes(),
+             **licenses, **extra}
+    return {f'SKSE/Plugins/{DLL}': data, **{META + name: body for name, body in files.items()}}, pe(data, AUTOTEST, edition)
+
+
+def broker_payload(args, license_text):
+    stage = args.queue_build
+    source = args.queue_source / 'development'
+    folder = source / 'queue'
+    record = manifest(stage)
+    require(record['schema'] == 'native-queue-build/1' and record['product']['version'] == QUEUE, 'Queue build')
+    check_tree(record['sourceFiles'], under(folder / 'src', source / CHANNEL) +
+               [folder / 'CMakeLists.txt', folder / 'targets.example.json'])
+    for path in under(DEV / CHANNEL):
+        require(path.read_bytes() == (source / path.relative_to(DEV)).read_bytes(), 'IPC source mismatch')
+    artifact, = record['artifacts']
+    data = pinned(stage / 'Release' / EXE, artifact['sha256'])
+    return {EXE: data, 'START-HERE.md': (folder / 'README.md').read_bytes(),
+            'targets.example.json': (folder / 'targets.example.json').read_bytes(),
+            'LICENSE': (args.queue_source / 'LICENSE').read_bytes(),
+            'licenses/nlohmann-json/LICENSE.MIT': license_text}, pe(data, QUEUE, 'queue')
+
+
+def encode(data):
+    return (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode()
+
+
+def bundle(files, version, component):
+    require(len(files) == len({name.casefold() for name in files}), 'Case alias')
+    allowed = {EXE} if component == 'queue' else {f'SKSE/Plugins/{DLL}'}
+    if component == 'vr':
+        allowed.add(META + 'skyrim_autotest/virtual-vr/bin/win64/driver_null.dll')
+    require({name for name in files if name.lower().endswith(('.exe', '.dll'))} == allowed, 'Native file selection')
+    for name, data in files.items():
+        path = PurePosixPath(name)
+        require(path.as_posix() == name and not path.is_absolute() and '..' not in path.parts
+                and '\\' not in name and ':' not in name and data, 'Invalid file')
+        require(not name.lower().endswith(('.py', '.pyw', '.pyc', '.pdb', '.cmd', '.bat', '.ps1', '.sqlite3', '.log')),
+                'Developer output in payload')
+        require((name in allowed) == data.startswith(b'MZ'), 'Unlisted binary')
+        if name.endswith('.json'):
+            json.loads(data)
+    inventory = {n: sha256(b).hexdigest() for n, b in files.items()}
+    header = {'schema': 'autotest-native-preview/1', 'component': component, 'version': version,
+              'gameQualified': False, 'files': inventory}
+    files = {**files, ('' if component == 'queue' else META) + 'native-manifest.json': encode(header)}
+    buffer = io.BytesIO()
+    with ZipFile(buffer, 'w', compression=ZIP_DEFLATED) as z:
+        for name, data in sorted(files.items()):
+            info = ZipInfo(name, date_time=(2027, 1, 2, 0, 0, 0))
+            info.create_system = 0
+            info.external_attr = 0x20
+            z.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+    with ZipFile(buffer, 'r') as z:
+        require(z.namelist() == sorted(files) and z.testzip() is None, 'Invalid ZIP')
+        require(all(z.read(n) == d for n, d in files.items()), 'Round-trip mismatch')
+    return buffer.getvalue()
+
+
+def build(args):
+    revisions = {'autotest': git_tree(ROOT), 'queue': git_tree(args.queue_source)}
+    require(not any(args.output.is_relative_to(r) for r in (ROOT, args.queue_source)), 'Output inside repository')
+    program = args.core_build / 'Release/autotest_core_tests.exe'
+    result = subprocess.check_output([program], text=True).strip()
+    require('portable assertions passed' in result, 'Core tests did not pass')
+    schema = json.loads(subprocess.check_output([program, '--schema']))
+    require(schema['properties']['protocol']['const'] == 'autotest-actions/1', 'Wrong action protocol')
+    license_text = pinned(args.vr_build / '_deps/nlohmann_json-src/LICENSE.MIT', JSON_LICENSE)
+    reports, binaries = {}, {}
+    for tag, path in (('se', f'Skyrim-Autotest-SE-AE-{AUTOTEST}.zip'),
+                      ('vr', f'Skyrim-Autotest-VR-{AUTOTEST}.zip'),
+                      ('queue', f'Skyrim-Launch-Queue-{QUEUE}.zip')):
+        if tag == 'queue':
+            files, deps = broker_payload(args, license_text)
+            version = QUEUE
+        else:
+            files, deps = game_payload(args, tag, encode(schema), license_text)
+            version = AUTOTEST
+        data = bundle(files, version, tag)
+        require(data == bundle(files, version, tag), 'Non-repeatable package')
+        reports[path] = {'sha256': sha256(data).hexdigest(), 'fileCount': len(files) + 1,
+                         'bytes': len(data), 'version': version, 'imports': deps}
+        binaries[path] = data
+    require(revisions == {'autotest': git_tree(ROOT), 'queue': git_tree(args.queue_source)}, 'Source revision changed')
+    args.output.mkdir(parents=True, exist_ok=False)
+    report = {'revisions': revisions, 'packages': reports, 'coreTests': result,
+              'published': False, 'installed': False, 'gameQualified': False}
+    binaries['build.json'] = encode(report)
+    binaries['SHA256SUMS.txt'] = ''.join(f"{r['sha256']}  {n}\n" for n, r in reports.items()).encode()
+    for name, data in binaries.items():
+        with (args.output / name).open('xb') as stream:
+            stream.write(data)
+        require((args.output / name).read_bytes() == data, 'Output mismatch')
+    print(binaries['SHA256SUMS.txt'].decode())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ('se-build', 'vr-build', 'queue-source', 'queue-build', 'core-build',
+                   'devbench-api-cache', 'vr-runtime', 'output'):
+        parser.add_argument('--' + option, required=True, type=lambda s: Path(s).resolve())
+    build(parser.parse_args())
