@@ -87,6 +87,9 @@ def start(backend,before_launch=None):
     selected = target(state['configuration'])
     se = selected['edition'] == 'se'
     candidates = [Path(path) for path in state['configuration'].get('devbench_runtime_files', [])]
+    if not candidates and state['configuration'].get('bridge_environment'):
+        from .editions import runtime_candidates
+        candidates = runtime_candidates(state['configuration'])
     if not candidates:
         raise ValueError('Restart requires explicit DevBench runtime paths')
     for process in native.processes():
@@ -105,7 +108,7 @@ def start(backend,before_launch=None):
             raise ValueError('MO2 instance/profile changed before game restart')
         reply = request(port, 'session', token=token, timeout=min(3, b.remaining()))
         launch_lineage.require_dispatch_capabilities(reply)
-        if vfs_count:
+        if vfs_count and not state['configuration'].get('bridge_environment'):
             bridge_vfs.require_capability(reply.get('capabilities'), count=vfs_count)
         bridge = {'session': reply, 'ping': ping}
         return bridge, launch_lineage.restart_origin(state, ordinal, before, bridge, native=native)
@@ -136,6 +139,10 @@ def start(backend,before_launch=None):
     if native.alive(before):raise ValueError('Exact owned game did not stop; no relaunch')
     s.observe_game_exit('before-owned-restart-launch')
     settle_owned_loaders(b)
+    if state.get('environmentLease'):
+        from . import bridge_environment, bridge_run
+        bridge_run.checkpoint_after_exit(s, token, b.remaining())
+        bridge_environment.verify(state, token, request, b.remaining())
     if before_launch is not None:
         bridge_ready()
         b.remaining()
@@ -149,12 +156,10 @@ def start(backend,before_launch=None):
     if not isinstance(inventory, list) or not inventory or any(row['name'].lower() in GAME_NAMES for row in inventory):
         raise ValueError('Complete idle game inventory unavailable before restart dispatch')
     context = prior['context']
-    body = {'binary': 'SKSE', 'wait': False,
-            'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes',
-            'expectedServerBootId': context['serverBootId'], 'expectedInstance': context['instanceId'],
-            'expectedProfile': context['profile']}
     correlation = launch_receipts.reserve(state['id'], bridge['session'], prior['manager'], state['testProfileName'])
-    body.update(launch_receipts.fields(correlation))
+    if any(context[k] != correlation[k] for k in ('serverBootId','instanceId','profile')):
+        raise ValueError('Restart target changed before reservation')
+    body = launch_receipts.run_body(state, correlation)
     timeout = min(30, b.remaining())
     with s.lock:
         at = time.time()

@@ -1,0 +1,185 @@
+#include <autotest/Execution.h>
+#include <atomic>
+#include <iostream>
+#include <future>
+#include <thread>
+
+using namespace autotest;
+namespace {
+int tests = 0;
+void check(bool ok, int line) {
+    if (!ok) throw std::runtime_error("failed assertion at line " + std::to_string(line));
+    ++tests;
+}
+#define CHECK(x) check((x),__LINE__)
+class Sandbox final : public Game {
+public:
+    int items=0, calls=0;
+    Epoch state{"test-session",42};
+    bool change=false, explode=false, invalid=false, hang=false;
+    std::atomic<bool> entered{false},resume{false};
+    Epoch epoch() const override { return state; }
+    Json identity() const override { return {{"name","Paper world"},{"distanceUnit","tile"}}; }
+    std::string unavailable(Action a) const override {
+        return a==Action::node ? "missingSkeleton" : "";
+    }
+    void check(Action, const Json& args) const override {
+        if (args.contains("item") && args.at("item") != "apple") throw std::invalid_argument("unknownItem");
+    }
+    Sample perform(Action a,Json args,Epoch e,Deadline until) override {
+        ++calls;
+        if (until <= Clock::now() || e!=state) return Sample::failed("stale");
+        if (hang) {
+            entered=true;
+            while (!resume && Clock::now()<until) std::this_thread::yield();
+        }
+        if (a==Action::add) items += args.at("quantity").get<int>();
+        if (change) ++state.generation;
+        if (explode) throw std::runtime_error("transport error");
+        if (invalid) return {Json{{"bad",std::numeric_limits<double>::infinity()}},nullptr};
+        Json out{{"count",items},{"ready",true},{"cell",{{"name","Home"}}}};
+        if(a==Action::add) {
+            out["added"]=args.at("quantity");
+            out["before"]=items-args.at("quantity").get<int>();
+        }
+        return {out,Json{{"trace",calls}}};
+    }
+};
+
+class Permission final : public Authority {
+public:
+    bool allow=true;
+    bool delay=false;
+    std::string deny(const Epoch&,const Json& command,std::size_t index,bool,Deadline end) override {
+        if(delay) std::this_thread::sleep_until(end+std::chrono::milliseconds(1));
+        return allow && command.at("run")=="test" && index<command.at("steps").size() ? "" : "noOwner";
+    }
+};
+
+Json step(std::string name, Json args=Json::object()) { return {{"action",name},{"args",args}}; }
+Json command(std::string id,std::initializer_list<Json> steps,std::string op="script") {
+    return {{"protocol",protocol},{"operation",op},{"id",id},{"session","test-session"},
+            {"generation",42},{"run","test"},{"steps",std::vector<Json>(steps)}};
+}
+void run() {
+    Sandbox game;
+    Permission owner;
+    Execution host(game,owner);
+    auto send=[&](const Json& msg){return Json::parse(host.exchange(msg.dump()));};
+    auto invalid=[&](std::string text){return Json::parse(host.exchange(text)).at("ok")==false;};
+    Json cat=send({{"protocol",protocol},{"operation","catalog"}});
+    CHECK(cat["ok"]==true && cat["actions"].size()==actions().size());
+    const auto input=schema();
+    CHECK(input.at("maxBytes")==cat["limits"]["inputBytes"]);
+    CHECK(input.at("oneOf").size()==4 && input["oneOf"][0]["maxProperties"]==2);
+    CHECK(input["oneOf"][1]["properties"]["generation"]==false);
+    CHECK(input["oneOf"][3]["properties"]["steps"]["maxItems"]==1);
+    CHECK(input["properties"]["steps"]["items"]["oneOf"].size()==actions().size());
+    CHECK(cat["game"]["distanceUnit"]=="tile" && cat["actions"][2]["reason"]=="missingSkeleton");
+    CHECK(cat["actions"][5]["args"]["properties"]["quantity"]["maximum"]==100);
+    CHECK(cat["actions"][1]["result"]["properties"]["position"]["unit"]=="tile");
+    CHECK(cat["actions"][1]["result"]["properties"]["anglesRadians"]["unit"]=="radians");
+    CHECK(!resultMatches(Action::menu,{},{{"open",true}}));
+    CHECK(!resultMatches(Action::pose,{},{{"position",{0,0}},{"scale",1},{"anglesRadians",{1,2,3}}}));
+    CHECK(resultMatches(Action::pose,{},{{"position",{0,0,0}},{"scale",1},{"anglesRadians",{1,2,3}}}));
+    CHECK(!resultMatches(Action::add,{{"quantity",1}},{{"added",1},{"before",4},{"count",6}}));
+    CHECK(!resultMatches(Action::count,{},{{"count",UINT64_MAX}}));
+    CHECK(invalid(R"({"protocol":"autotest-actions/1","operation":"catalog","operation":"agent"})"));
+    CHECK(invalid(std::string(25,'[') + std::string(25,']')));
+    CHECK(invalid(std::string(maxInput+1,'x')));
+    CHECK(invalid(std::string("{}\0ignored",10)));
+    CHECK(invalid(R"({"protocol":"outdated","operation":"catalog"})"));
+    CHECK(invalid(R"({"protocol":"autotest-actions/1","operation":"catalog","game":"guess"})"));
+    const auto read=step("inspect.scene");
+    auto write=step("inventory.add",{{"item","apple"},{"quantity",2}});
+    write["expect"]={{"count",2},{"cell",{{"name","Home"}}}};
+    auto script=command("first",{write,read});
+    auto bad=script;
+    bad["steps"][1]["action"]="arbitrary";
+    CHECK(send(bad)["error"]=="unknownAction" && game.calls==0);
+    bad["steps"][1]=step("inventory.count",{{"item","bad"}});
+    CHECK(send(bad)["error"]=="unknownItem" && game.calls==0);
+    bad["steps"][1]=step("model.node",{{"ref","actor"},{"name","head"}});
+    CHECK(send(bad)["error"]=="missingSkeleton" && game.calls==0);
+    for (const auto& qty:Json::array({false,1.0,0,-1,101,UINT64_MAX,"2",nullptr})) {
+        auto v=script;
+        v["steps"][0]["args"]["quantity"]=qty;
+        CHECK(send(v)["error"]=="invalidArgument:quantity" && game.items==0);
+    }
+    bad=script; bad["operation"]="agent";
+    CHECK(send(bad)["error"]=="invalidStepCount");
+    bad=script; bad["generation"]=41;
+    CHECK(send(bad)["error"]=="staleGeneration");
+    bad=script; bad["session"]="other";
+    CHECK(send(bad)["error"]=="staleSession");
+    bad=script; bad["timeoutMs"]=true;
+    CHECK(send(bad)["error"]=="invalidDeadline");
+    CHECK(game.calls==0);
+    auto result=send(script);
+    CHECK(result["ok"]==true && game.calls==2 && game.items==2);
+    CHECK(!result["results"][0].contains("raw"));
+    CHECK(send(script)==result && game.items==2 && game.calls==2);
+    CHECK(send(command("first",{read}))["error"]=="idConflict");
+    auto receipt=send({{"protocol",protocol},{"operation","receipt"},{"session","test-session"},
+                       {"id","first"},{"run","test"},{"detail","raw"}});
+    CHECK(receipt["results"][0]["raw"]["trace"]==1 && game.calls==2);
+    auto agent=send(command("single",{read},"agent"));
+    CHECK(agent["results"][0]["value"]==result["results"][1]["value"]);
+    owner.allow=false;
+    CHECK(send(command("blocked",{write}))["error"]=="noOwner" && game.items==2);
+    owner.allow=true;
+    auto wrong=read;
+    wrong["expect"]={{"count",1}};
+    CHECK(send(command("stop",{wrong,write}))["error"]=="assertionFailed" && game.items==2);
+    game.invalid=true;
+    CHECK(send(command("nan",{read}))["error"]=="invalidMeasurement");
+    game.invalid=false;
+    game.explode=true;
+    auto thrown=command("lost",{write,write});
+    auto unknown=send(thrown);
+    CHECK(unknown["results"][0]["uncertain"]==true && game.items==4);
+    CHECK(send(thrown)==unknown && game.items==4);
+    game.explode=false;
+    game.change=true;
+    CHECK(send(command("changed",{read,write}))["error"]=="generationChanged" && game.items==4);
+    game.state.generation=42;
+    game.change=false;
+    game.hang=true;
+    auto busy=std::async(std::launch::async,[&]{return send(command("pending",{read}));});
+    while(!game.entered && busy.wait_for(std::chrono::milliseconds(1))!=std::future_status::ready) {}
+    CHECK(send(command("other",{read}))["error"]=="busy");
+    game.resume=true;
+    CHECK(busy.get()["ok"]==true);
+    game.hang=false;
+    // A slow authorizer must never turn a deadline into a delayed write.
+    owner.delay=true;
+    const auto priorCalls=game.calls;
+    auto late=command("late",{write});
+    late["timeoutMs"]=20;
+    auto denied=send(late);
+    CHECK(denied.at("error")=="deadline" && game.calls==priorCalls && game.items==4);
+    owner.delay=false;
+    CHECK(send(late)==denied && game.calls==priorCalls && game.items==4);
+    // Simulate the other side of the boundary, when a game accepted a
+    // task before its deadline but confirmation arrived after it.
+    game.hang=true;
+    game.resume=false;
+    late["id"]="lateResult";
+    auto expired=send(late);
+    CHECK(expired.at("error")=="deadline" && expired["results"][0]["uncertain"]==true);
+    CHECK(send(late)==expired && game.items==6);
+    game.hang=false;
+    for (int i=0;i<20;++i) CHECK(send(command("d"+std::to_string(i),{read}))["ok"]==true);
+    CHECK(send(script)["error"]=="receiptExpired" && game.items==6);
+}
+}
+
+int main(int argc,char** argv) {
+    if (argc==2 && std::string_view(argv[1])=="--schema") {
+        std::cout<<schema().dump()<<'\n';
+        return 0;
+    }
+    if (argc!=1) return 2;
+    try { run(); std::cout << tests << " portable assertions passed\n"; }
+    catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}

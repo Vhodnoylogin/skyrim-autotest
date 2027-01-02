@@ -109,7 +109,9 @@ def _load_spec(spec_path):
              'required_mods', 'dependencies', 'provider', 'destination_allowlist'})
     if type(value['schemaVersion']) is not int or value['schemaVersion'] != SCHEMA or value['game_edition'] not in ('se', 'vr'):
         raise SetupError('Setup requires schemaVersion 1 and explicit game_edition se or vr')
-    staged_rows = config.validate_staged_rows(value.get('staged_plugins', []))
+    extras = value.get('configuration', {})
+    managed = isinstance(extras, dict) and bool(extras.get('bridge_environment'))
+    staged_rows = config.validate_staged_rows(value.get('staged_plugins', []), managed=managed)
     paths = value['paths']
     required = (config.REQUIRED - {'openvr_paths'}) | {'mo2_exe', 'mo2_ini'}
     if value['game_edition'] == 'vr':
@@ -129,7 +131,6 @@ def _load_spec(spec_path):
     selected = target(value)
     if Path(normalized['mo2_exe']).name.casefold() != 'modorganizer.exe':
         raise SetupError('paths.mo2_exe must select ModOrganizer.exe explicitly')
-    extras = value.get('configuration', {})
     if not isinstance(extras, dict) or set(extras) & (config.PATH_KEYS | {'schemaVersion', 'game_edition', 'bridge_port', 'required_mods', 'staged_plugins'}):
         raise SetupError('configuration may contain only optional non-path runner settings')
     # All additional path-bearing fields must also use explicit absolute paths.
@@ -152,11 +153,16 @@ def _load_spec(spec_path):
         if destination not in allowed or destination.casefold() in destinations:
             raise SetupError('Staged destination is duplicate or outside destination_allowlist')
         destinations.add(destination.casefold())
+        if 'resourceId' in item:
+            plugins.append(dict(item))
+            continue
         source = _absolute(item['source'], f'staged_plugins[{index}].source')
-        _no_links(Path(normalized['overwrite']) / destination)
+        if not managed:
+            _no_links(Path(normalized['overwrite']) / destination)
         plugins.append(dict(source=str(source),
                             destination=destination, sha256=item['sha256']))
-    _no_links(Path(normalized['overwrite']) / PROVIDER_DESTINATION)
+    if not managed:
+        _no_links(Path(normalized['overwrite']) / PROVIDER_DESTINATION)
     dependencies = value['dependencies']
     if not isinstance(dependencies, list):
         raise SetupError('dependencies must be a list of pinned external artifacts')
@@ -267,7 +273,8 @@ def _assess(context):
     source_loader = (Path(cfg['mods']) / root_policy['loaderMod'] / 'Root' / selected['loader']
                      if root_policy else Path(cfg['game']) / selected['loader'])
     check('python', lambda: require(sys.version_info >= (3, 11), 'Python 3.11+ is required'), 'Install Python 3.11+ from python.org; rerun doctor.')
-    for key in ('game', 'mo2', 'mods', 'profiles', 'overwrite', 'skse_logs'):
+    managed = bool(cfg.get('bridge_environment'))
+    for key in (('game', 'mo2', 'skse_logs') if managed else ('game', 'mo2', 'mods', 'profiles', 'overwrite', 'skse_logs')):
         check('directory.' + key, lambda key=key: require(Path(cfg[key]).is_dir(), 'Declared directory does not exist: ' + cfg[key]),
               'Create or explicitly correct this external installation path; setup never guesses an instance.')
     token_path = Path(cfg['bridge_token'])
@@ -286,6 +293,8 @@ def _assess(context):
         check('file.bridge_token', lambda: require(token_path.is_file() and token_path.stat().st_size > 0, 'Declared token file is absent or empty'),
               'Let the separately installed MO2 Bridge provision its private token; borrowed/reuse mode requires the existing token. Do not put the token in the spec.')
     for name, path in [('game', Path(cfg['game']) / selected['executable']), ('skse', source_loader), ('mo2', Path(cfg['mo2_exe']))]:
+        if managed and name == 'skse':
+            continue
         check('executable.' + name, lambda path=path: _pe(path), 'Acquire the correct edition-specific x64 executable through its official source.')
     if root_policy:
         def root_source():
@@ -338,16 +347,23 @@ def _assess(context):
                     if not actual.is_absolute():
                         raise SetupError('MO2 setting ' + ini_key + ' must resolve to an explicit absolute path')
                     require(actual.resolve() == Path(cfg[key]), 'MO2 instance path mismatch: ' + ini_key)
-    check('mo2.instance', mo2_contract, 'Configure this declared MO2 instance and register one SKSE entry with the correct loader, exact game working directory and no arguments.')
-    for name in cfg['required_mods']:
-        check('required-mod.' + name, lambda name=name: require((Path(cfg['mods']) / name).is_dir(), 'Required mod directory is absent: ' + name),
-              'Acquire/install this edition-compatible mod separately under exclusive operator ownership; setup never activates it.')
+    if managed:
+        checks.append(dict(id='mo2.environment', status='deferred-to-owned-mo2-start', required=False,
+                           detail='Bridge will verify the active profile, SKSE registration, deployment and VFS.',
+                           action='Confirm the environment receipt before launch.'))
+    else:
+        check('mo2.instance', mo2_contract, 'Configure this declared MO2 instance and register one SKSE entry with the correct loader, exact game working directory and no arguments.')
+        for name in cfg['required_mods']:
+            check('required-mod.' + name, lambda name=name: require((Path(cfg['mods']) / name).is_dir(), 'Required mod directory is absent: ' + name),
+                  'Acquire/install this edition-compatible mod separately under exclusive operator ownership; setup never activates it.')
     deps = {item['id']: item for item in context['dependencies']}
     mandatory = CORE_DEPENDENCIES | (VR_DEPENDENCIES if selected['edition'] == 'vr' else set())
     for name in sorted(mandatory - deps.keys()):
         check('dependency.' + name, lambda name=name: require(False, 'No pinned acquisition declaration for ' + name),
               'Add the acquired artifact absolute path, actual SHA256 and official HTTPS source to dependencies; see dependencies.json.')
     expected = {'game': Path(cfg['game']) / selected['executable'], 'skse': source_loader, 'mo2': Path(cfg['mo2_exe'])}
+    if managed:
+        del expected['skse']  # The operator may pin a source artifact before deployment.
     for item in context['dependencies']:
         def artifact(item=item):
             path = _read_pin(item)
@@ -377,6 +393,10 @@ def _assess(context):
         require(needed <= set(values), 'Missing declared native provider capabilities: ' + ', '.join(sorted(needed - set(values))))
     check('provider.capabilities', capabilities, 'Build/acquire the matching native provider; pin an edition-specific capability manifest for its exact DLL. Version strings do not establish native startup/menu support.')
     for item in cfg['staged_plugins']:
+        if managed:
+            checks.append(dict(id='staged.' + item['destination'], status='deferred-to-owned-mo2-start',
+                               required=False, detail='Bridge verifies the registered source and destination.'))
+            continue
         check('staged.' + item['destination'], lambda item=item: _read_pin({'path': item['source'], 'sha256': item['sha256']}),
               'Supply the exact immutable external staged source; runtime staging occurs only in a later separately admitted owned session.')
     if selected['edition'] == 'vr':

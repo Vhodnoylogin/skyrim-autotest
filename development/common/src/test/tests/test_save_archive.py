@@ -202,7 +202,8 @@ def create_archive(root, edition='se', *, with_readback=False, restart_model=Non
     directory = root / 'executor-source'
     directory.mkdir()
     catalogue = {}
-    for name in ('runner.py', 'se_motion.py', 'scenario_evidence.py', 'owned_saves.py',
+    platform = 'vr_driver.py' if edition == 'vr' else 'se_motion.py'
+    for name in ('runner.py', platform, 'scenario_evidence.py', 'owned_saves.py',
                  'initial_world.py', 'inspect_dependencies.py', 'scenarios.py',
                  'game_restart.py', 'launch_lineage.py', 'devbench_startup.py', 'restart_budget.py'):
         source = Path(owned_saves.__file__).with_name(name)
@@ -579,6 +580,31 @@ class RestartArchiveTests(ArchiveTestCase):
         self.assertEqual(proof.get('status'), 'verified', proof)
         self.assertEqual(proof['edition'], 'vr')
         self.assertNotEqual(proof['load']['beforeWorld']['port'], proof['load']['afterWorld']['port'])
+
+    def test_version_receipt_after_reservation_must_match_the_archived_launch_and_new_process(self):
+        from skyrim_autotest import restart_archive
+
+        game = dict(pid=124, birth=123400, path='D:/Games/SkyrimVR.exe')
+        image = dict(sha256='1' * 64, size=12345)
+        state = dict(configuration=dict(game_edition='vr', game='D:/Games', bridge_environment='mo2-environment/1'),
+                     launchNotice=dict(target=dict(edition='vr', game=game['path'], gameVersion='1.4.15.0')),
+                     environmentLease=dict(game=image, gameVersion='1.4.15'))
+        planned = dict(preparedGameVersion='1.4.15', queuedGameVersion='1.4.15.0', image=image)
+        observed = dict(planned, pid=game['pid'], birth=game['birth'], fileVersion='1.4.15.0')
+        dispatch = dict(prelaunchGameVersion=planned)
+        startup = dict(gameVersionProof=observed)
+        verify = restart_archive._game_version
+        with patch('skyrim_autotest.launch_target.game_version', side_effect=AssertionError('read live files')):
+            verify(state, dispatch, startup, game)
+            verify({}, {}, {}, game)  # Older archives lack all three parts of this proof.
+            for field, value in [('pid', 123), ('birth', 123401), ('fileVersion', '1.4.14.0'),
+                                 ('image', dict(image, size=1)), ('queuedGameVersion', '1.4.14')]:
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    verify(state, dispatch, dict(gameVersionProof={**observed, field:value}), game)
+            for before, after in [({}, startup), (dispatch, {}), ({}, {}),
+                                  (dict(prelaunchGameVersion=dict(planned, image=dict(image, sha256='2' * 64))), startup)]:
+                with self.assertRaises(ValueError):
+                    verify(state, before, after, game)
 
     def test_lost_restart_reservation_cannot_be_reconstructed_from_later_state(self):
         self.mutate_journal(lambda rows: rows.__setitem__(

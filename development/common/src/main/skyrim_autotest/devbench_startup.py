@@ -193,6 +193,17 @@ class Admission:
         return result
 
     def poll(self):
+        accepted = self._poll_health()
+        state = self.session.state
+        if accepted and state.get('configuration', {}).get('bridge_environment'):
+            from . import bridge_readiness
+            game = accepted['game']
+            accepted['evidence']['gameVersionProof'] = bridge_readiness.game_target(state, game)
+            if self._games() != [game] or not self._current() or time.monotonic() >= self.deadline:
+                raise ValueError('Game identity or deadline changed while binding its runtime version')
+        return accepted
+
+    def _poll_health(self):
         self.last_errors, self.polls = [], self.polls + 1
         if time.monotonic() >= self.deadline or not self._current():
             self._previous.clear()

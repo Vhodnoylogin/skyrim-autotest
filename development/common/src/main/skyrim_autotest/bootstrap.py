@@ -447,7 +447,7 @@ def dismiss_navigation_gate(session, menus, attempted, deadline):
     return False
 
 
-def wait_gameplay_ready(session, cell, new_game, deadline=None, lifecycle_poll=None):
+def wait_gameplay_ready(session, cell, new_game, deadline=None, lifecycle_poll=None, *, owned_modal=None):
     """Require a quiet startup interval; late menus reset readiness."""
     from .readiness_state import menus_block_gameplay, world_loaded, gameplay_ready
     deadline = min(time.monotonic() + 90, deadline) if deadline is not None else time.monotonic() + 90
@@ -462,7 +462,8 @@ def wait_gameplay_ready(session, cell, new_game, deadline=None, lifecycle_poll=N
             lifecycle_poll()
         menus = session.tool('menu', {'action': 'list', 'includeFlags': True})
         if menus.get('messageBoxOpen'):
-            startup_world.guard_fixture_modal(session)
+            if owned_modal is None or not owned_modal():
+                startup_world.guard_fixture_modal(session)
             stable_since = None
             continue
         opened = set(menus.get('openMenus', []))
@@ -521,7 +522,10 @@ def load_pinned_fixture(session, fixture, transition, *, startup_listener=False,
     if session.state.get('fixture') != fixture or not session.state.get('testProfile'):
         raise ValueError('Pinned fixture lacks an owned profile copy')
     profile = Path(session.state['testProfile'])
-    if probe_fixture:
+    if session.state.get('bridgeOwnsProfile'):
+        from .bridge_readiness import require_fixture
+        require_fixture(session.state, fixture)
+    elif probe_fixture:
         from .owned_saves import pair
         from .profile_cache import regular_tree
 
@@ -548,7 +552,8 @@ def load_pinned_fixture(session, fixture, transition, *, startup_listener=False,
     session.save()
     end = time.monotonic() + 90
     while time.monotonic() < end:
-        if not probe_fixture and session.state.get('configuration', {}).get('owned_fixture_confirmation'):
+        if (not probe_fixture and session.state.get('configuration', {}).get('game_edition') == 'se'
+                and session.state['configuration'].get('owned_fixture_confirmation')):
             from .fixture_confirmation import confirm_pending_fixture
             confirm_pending_fixture(session, end)
         if transition.fixture_loaded():

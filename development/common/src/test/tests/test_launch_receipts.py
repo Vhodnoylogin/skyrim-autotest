@@ -197,6 +197,20 @@ class BridgeReceiptTests(unittest.TestCase):
             self.send_once(send)
         send.assert_called_once()
 
+    def test_native_queued_version_drift_cannot_dispatch(self):
+        from skyrim_autotest import bridge_environment
+        state = self.session.state
+        state['configuration']['bridge_environment'] = bridge_environment.SCHEMA
+        state['launchNotice'] = dict(target=dict(edition='se',game=GAME+'/SkyrimSE.exe',gameVersion='1.5.97.0'))
+        state['environmentLease'] = dict(gameVersion='1.6.640.0',game=dict(sha256='a'*64,size=123))
+        send = Mock()
+        with patch.object(bridge_environment, 'verify', return_value={}), \
+             self.assertRaisesRegex(receipts.Refused, 'queued game and prepared game differ'):
+            self.send_once(send)
+        send.assert_not_called()
+        self.assertEqual(state['seSkseDispatch']['predispatchRefusal'], 'game-version')
+        self.assertEqual(state['seSkseDispatch']['outcome'], 'not-sent')
+
     def test_managed_cold_vr_dispatch_refuses_without_the_profile_verifier(self):
         state = self.session.state
         state['configuration'].update(game_edition='vr', root_builder={'mode': 'copy-5.1.1'})

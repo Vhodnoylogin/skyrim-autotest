@@ -67,6 +67,20 @@ class InstalledTests(unittest.TestCase):
         self.assertEqual(pin['sha256'], sha256(self.marker.read_bytes()).hexdigest())
         self.assertEqual(before, {i:i.read_bytes() for i in self.mo.rglob('*') if i.is_file()})
 
+    def test_native_environment_defers_manager_detection(self):
+        self.profile('Other')
+        (self.mo/'plugins/mo2aibridge/__init__.py').unlink()
+        (self.mo/'plugins/mo2aibridge-native.dll').touch()
+        (self.mo/'plugins/rootbuilder').mkdir()
+        config = self.mo / 'overwrite/SKSE/Plugins/devbench/config.json'
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('must not be read by the native client')
+        cfg, _, prepared = connection.discover(self.mo, 'se', None, None, folder=self.f)
+        self.assertIsNone(prepared)
+        self.assertEqual(cfg['required_mods'], [self.folder])
+        self.assertEqual(cfg['bridge_environment'], 'mo2-environment/1')
+        self.assertNotIn('root_builder_passive', cfg)
+
     def test_no_guess_between_profiles(self):
         for n in ('Profile1','Profile2'):
             self.profile(n)
@@ -115,6 +129,47 @@ class InstalledTests(unittest.TestCase):
         self.assertEqual(result['status'], 'blocked')
         with self.assertRaisesRegex(ValueError, 'does not belong'):
             installation.profiles(dict(self.values,mods=str(self.root)), 'Other', self.f)
+
+    def test_native_and_legacy_bridge_layouts(self):
+        self.profile('Other')
+        bridge = self.mo/'plugins/mo2aibridge'
+        native = bridge.parent/'mo2aibridge-native.dll'
+        (bridge/'__init__.py').unlink()
+        native.touch()
+        self.assertEqual(connection.describe('se', self.f)['status'], 'discovered')
+        for edition in ('se', 'vr'):
+            cfg = dict(mo2=str(self.mo), mods=str(self.mods), game_edition=edition,
+                       bridge_token=str(bridge/'mo2aibridge-token-8930.txt'))
+            with patch.object(installation, 'active_mods', side_effect=ValueError('profile check')):
+                with self.assertRaisesRegex(ValueError, 'profile check'):
+                    connection._bind(cfg, 'Other', self.f)
+                with self.assertRaisesRegex(ValueError, 'Bridge'):
+                    connection._bind(dict(cfg, bridge_token=str(self.root/'token')), 'Other', self.f)
+        bridge.rmdir()
+        self.assertIn('Bridge', connection.describe('se', self.f)['reason'])
+        bridge.mkdir()
+        native.unlink()
+        native.mkdir()
+        self.assertIn('Bridge', connection.describe('se', self.f)['reason'])
+        (bridge/'__init__.py').touch()
+        self.assertEqual(connection.describe('se', self.f)['status'], 'discovered')
+
+    def test_separate_native_runtime_and_alternate_port(self):
+        self.profile('Other')
+        bridge = self.mo / 'plugins/mo2aibridge'
+        (bridge / '__init__.py').unlink()
+        (bridge.parent / 'mo2aibridge-native.dll').touch()
+        marker = bridge / 'runtime-layout.json'
+        marker.write_text(json.dumps({'schema':'mo2-bridge/runtime/1', 'directory':'runtime/MO2ApIBridge'}))
+        root = self.mo / 'runtime/MO2ApIBridge'
+        for port, suffix in ((None, ''), (8930, ''), (8932, '-8932')):
+            with patch.object(connection.profile_inputs, 'launch_files', side_effect=AssertionError):
+                cfg, *_ = connection.discover(self.mo, 'se', 'Other', port, folder=self.f)
+            self.assertEqual(Path(cfg['bridge_token']), root / ('mo2aibridge-token' + suffix + '.txt'))
+        self.assertFalse(root.exists())
+        marker.write_text(json.dumps({'schema':'mo2-bridge/runtime/1', 'directory':'../another'}))
+        with self.assertRaisesRegex(ValueError, 'runtime layout'):
+            connection.discover(self.mo, 'se', 'Other', None, folder=self.f)
 
     def test_missing_bridge_and_wrong_provider_are_actionable(self):
         self.profile('Other')

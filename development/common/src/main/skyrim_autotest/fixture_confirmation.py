@@ -95,11 +95,12 @@ def confirm_pending_fixture(session, deadline):
                         {'game': intent['game'], 'fixture': intent['fixture']}, 'owned-fixture-confirmation')
 
 
-def confirm_pending_owned_load(backend, transition, record):
+def confirm_pending_owned_load(backend, transition, record, *, after_load=False):
     """Accept the exact configured message only for this acknowledged owned load.
 
-    The caller has just observed its MessageBox opening event. Files are pinned
-    again before the one action; only ordered lifecycle events prove the load.
+    SE reports the opening event during loading. Virtual VR can also show a
+    blocking notification after postLoadGame, before the world becomes ready.
+    Recheck the pair before acting. The answer never proves a successful load.
     """
     session, state = backend.s, backend.s.state
     raw_policy = state.get('configuration', {}).get('owned_fixture_confirmation')
@@ -107,8 +108,9 @@ def confirm_pending_owned_load(backend, transition, record):
         return False
     policy = validate_policy(raw_policy)
     intent = transition.get('loadIntent', {})
-    if (state.get('configuration', {}).get('game_edition') != 'se'
-            or state.get('configuration', {}).get('allow_owned_save_load') is not True
+    cfg = state['configuration']
+    if (cfg.get('game_edition') != ('vr' if after_load else 'se') or 'vr_hardware' in cfg
+            or cfg.get('allow_owned_save_load') is not True
             or transition is not state.get('ownedLoadTransition')
             or transition.get('completed') is not False
             or intent.get('requestAttempted') is not True or intent.get('acknowledged') is not True
@@ -129,12 +131,26 @@ def confirm_pending_owned_load(backend, transition, record):
     if previous is not None:
         raise ValueError('Owned save confirmation already attempted; never replay')
     from pathlib import Path
-    from .owned_saves import pair
-    if pair(Path(intent['directory']), intent['stem']) != intent['files']:
-        raise ValueError('Owned save pair changed before exact confirmation')
+    from .owned_saves import _saved_pair
+    _saved_pair(state, Path(intent['directory']), intent['saveTag'])
     fresh = backend.call('menu', {'action': 'describe'})
     if fresh != descriptor or type(fresh.get('cancelIndex')) is not int:
         raise ValueError('Owned save confirmation changed before answer')
-    return _answer_once(session, lambda args: backend.call('menu', args), policy, descriptor, fresh,
-                        transition, 'exactConfirmation', {k: intent[k] for k in ('game', 'saveTag', 'stem', 'files')},
-                        'owned-save-exact-confirmation', require_action=True)
+    _answer_once(session, lambda args: backend.call('menu', args), policy, descriptor, fresh,
+                 transition, 'exactConfirmation', {k: intent[k] for k in ('game', 'saveTag', 'stem', 'files')},
+                 'owned-save-exact-confirmation', require_action=True)
+    if after_load:
+        answer = transition['exactConfirmation']
+        menus = answer['after']
+        end = time.monotonic() + min(3, backend.remaining())
+        while True:
+            if (isinstance(menus, dict) and menus.get('messageBoxOpen') is False
+                    and isinstance(menus.get('openMenus'), list) and 'MessageBoxMenu' not in menus['openMenus']):
+                answer['closureObserved'] = True
+                session.save()
+                break
+            if time.monotonic() >= end:
+                raise ValueError('Owned load message did not close after one answer; never replay')
+            backend.pause(.1)
+            menus = backend.call('menu', {'action': 'list'})
+    return True

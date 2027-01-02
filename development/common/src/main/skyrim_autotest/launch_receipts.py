@@ -45,6 +45,22 @@ def fields(reservation):
     return {name: reservation[name] for name in ('callerRunId', 'operationId')}
 
 
+def run_body(state, reservation):
+    """Use the same Bridge binding for initial launches and restarts."""
+    body = dict(binary='SKSE', wait=False, expectedInstance=reservation['instanceId'],
+                expectedServerBootId=reservation['serverBootId'], expectedProfile=reservation['profile'],
+                iUnderstandTheRisk='yes-I-read-the-docs-and-accept-irreversible-changes', **fields(reservation))
+    if state['configuration'].get('bridge_environment') or 'environmentLease' in state:
+        lease = state.get('environmentLease')
+        if (not isinstance(lease, dict) or lease.get('state') != 'prepared'
+                or not isinstance(lease.get('leaseId'), str) or not re.fullmatch('[0-9a-f]{32}', lease['leaseId'])
+                or state.get('testProfileName') != reservation['profile']
+                or any(lease.get(k) != reservation[k] for k in ('instanceId', 'serverBootId', 'profile', 'manager'))):
+            raise DispatchNotSent('Environment lease does not match the reserved launch')
+        body['leaseId'] = lease['leaseId']
+    return body
+
+
 def _remaining(deadline):
     if not finite(deadline):
         raise Refused('Bridge launch readback requires the original finite deadline')
@@ -235,18 +251,29 @@ def _authorize_send(session, original, token, reservation, deadline, *,
         restart, dispatch = _reserved_dispatch(state, reservation)
         if dispatch.get('outcome') != 'unknown' or 'prelaunchTarget' in dispatch:
             raise Refused('Bridge launch authorization already used or closed; never replay')
-    proof = vfs = vfs_refusal = room = hardware = profile = reason = None
+    proof = vfs = vfs_refusal = room = hardware = profile = reason = version = None
     gate = 'ownership'
     try:
         if state.get('phase', '').startswith('stop-and-restore'):
             raise Refused('Owned shutdown began before SKSE dispatch')
         gate = 'bridge-target'
         proof, capabilities = _refresh_target(state, original, token, reservation, deadline, request=request, native=native)
+        environment = None
+        if state['configuration'].get('bridge_environment'):
+            from . import bridge_environment, bridge_readiness
+            gate = 'bridge-environment'
+            environment = bridge_environment.verify(state, token, request,
+                min(bridge_environment.ENVIRONMENT_TIMEOUT, _remaining(deadline)))
+            gate = 'game-version'
+            version = bridge_readiness.game_target(state)
+            _remaining(deadline)
         gate = 'bridge-vfs'
         needs_vfs = launch_vfs.required(state['configuration'])
         if needs_vfs != (dispatch.get('prelaunchVfsRequired') is True):
             raise Refused('VFS requirement differs from the reserved SKSE operation')
-        if needs_vfs:
+        if environment is not None:
+            vfs = launch_vfs.environment_proof(state, proof, environment)
+        elif needs_vfs:
             batch_limits = {(bridge_vfs.require_capability(item), bridge_vfs.PATH_LIMIT_CAPABILITY in item)
                             for item in (original['session'].get('capabilities'), *capabilities)}
             if len(batch_limits) != 1:
@@ -289,6 +316,8 @@ def _authorize_send(session, original, token, reservation, deadline, *,
             dispatch.update(outcome='not-sent', reason=reason, predispatchRefusal=gate)
         if proof is not None:
             dispatch['prelaunchTarget'] = proof
+        if version is not None:
+            dispatch['prelaunchGameVersion'] = version
         if vfs is not None:
             dispatch['prelaunchVfs'] = vfs
         if vfs_refusal is not None:

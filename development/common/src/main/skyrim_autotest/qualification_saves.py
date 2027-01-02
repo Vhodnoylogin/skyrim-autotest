@@ -143,6 +143,13 @@ def _original_saves(directory, state, result, deadline):
     if (summary.get('status') != 'unchanged' or not json_equal(summary, result.get('saveCustody'))
             or outcomes.get('originalSaves') != 'unchanged' or outcomes.get('runId') != state['id']):
         raise ValueError('Original save custody is not jointly verified unchanged')
+    if state.get('configuration', {}).get('bridge_environment'):
+        from .bridge_readiness import custody
+        lease = state.get('environmentLease', {})
+        if (lease.get('state') != 'restored' or lease.get('guards', {}).get('originalSaves') is not True
+                or not json_equal(custody(lease), summary)):
+            raise ValueError('Native Bridge original save evidence differs')
+        return summary
     before = _custody_receipt(directory, 'before', save_protection._BEFORE, summary, state['id'], deadline)
     final = _custody_receipt(directory, 'after', save_protection._AFTER, summary, state['id'], deadline)
     _scope(_snapshot(before['snapshot']), state)
@@ -164,12 +171,10 @@ def _checkpoint_files(directory, state, record, deadline):
             or not re.fullmatch(r'[A-Za-z0-9_-]{1,160}', stem)
             or not (stem == requested or stem.startswith(requested + '_'))):
         raise ValueError('Checkpoint has no exact run-owned filename')
-    archive = _absolute(state.get('profileArchive'))
-    if archive.name != 'test-profile':
-        raise ValueError('Run has no archived owned test profile')
-    # Read the archive under the evidence directory. Serialized paths are
-    # provenance only and may point at a different volume or machine.
-    saves = directory / 'test-profile' / 'saves'
+    from .bridge_save_receipts import archive_path
+    if not state.get('configuration', {}).get('bridge_environment'):
+        _absolute(state.get('profileArchive'))
+    saves = archive_path(directory, state)
     if save_custody._root_info(saves, deadline) is None:
         raise ValueError('Archived test-profile saves directory is missing')
     for ext in ('ess', 'skse'):
@@ -262,7 +267,8 @@ def _owned_checkpoint(directory, state, deadline):
             or scene['cell'].get('formId') != _CELL['formId']
             or not json_equal(bootstrap.get('scene'), scene)):
         raise ValueError('Owned checkpoint did not reach ready gameplay in the exact saved cell')
-    return {'tag': _TAG, 'archive': 'test-profile/saves', 'cell': dict(_CELL), 'files': files,
+    return {'tag': _TAG, 'archive': 'bridge-saves' if state.get('bridgeSaveArchive') else 'test-profile/saves',
+            'cell': dict(_CELL), 'files': files,
             'game': {'pid': game['pid'], 'birth': game['birth']},
             'beforeGeneration': before, 'afterGeneration': after, 'loadEvents': sequence}
 

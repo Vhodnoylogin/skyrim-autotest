@@ -536,7 +536,7 @@ def verify(directory, section, index):
         _require(section in ('steps', 'postSteps') and type(index) is int and 2 <= index < len(scenario.get(section, ()))
                  and effect_witness.FIELD in scenario[section][index]['args'], 'Select a declared effectWitness readback step')
         output.update(runId=run_id, scenarioSha256=scenario_hash, section=section, index=index)
-        output['executorSource'] = _archived_source_proof(directory, state['executorHashes'])
+        output['executorSource'] = _archived_source_proof(directory, state['executorHashes'], state['gameEdition'])
         endpoint_required = test_extension.archive_endpoint_evidence(directory, state)
         series_module_evidence = test_extension.archive_series_module_evidence(directory, state)
         plan = _plan(directory, state, scenario)

@@ -136,7 +136,7 @@ def _read_attempt(entries, context, request, admission_sha, ids, endpoint_requir
 
 
 def verify_readback(directory, state, rows, scoped, slot, load, dependencies):
-    dependencies = inspect_dependencies.policy(dependencies)
+    dependencies = inspect_dependencies.policy(inspect_dependencies.bound(state, dependencies))
     endpoint_required = archived_evidence_marker(
         directory, state, 'inspect_dependencies.py', 'inspectDependencyEndpointEvidenceVersion',
         'INSPECT_ENDPOINT_EVIDENCE', inspect_dependencies.INSPECT_ENDPOINT_EVIDENCE,

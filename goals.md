@@ -18,7 +18,8 @@
       "VR 1.4.15"
     ],
     "targetRelease": "0.9.0",
-    "completedOn": ""
+    "completedOn": "",
+    "progress": "Three VR 1.4.15.0 processes reached the game on 2027-01-02. One stalled at in-game calibration after SKSE succeeded. Two completed the restart scenario. This does not rule out the historic pre-window hang."
   },
   {
     "id": "video-vr",
@@ -124,13 +125,14 @@
   },
   {
     "id": "vortex",
-    "goal": "Run scenarios via isolated Vortex deployment and verify recovery",
+    "goal": "Run scenarios through a separate Vortex Bridge when available and verify deployment recovery without MO2",
     "requestedOn": "2026-12-30",
     "gameVersions": [
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.9.0",
+    "originalTargetRelease": "0.9.0",
+    "targetRelease": "",
     "completedOn": "",
     "progress": "Live Vortex 2.9.1 API launch through SKSE confirmed on separate SE and VR copies. Both sessions loaded QASmoke via an external test harness using the extension API and the Autotest observer. Managed Vortex scenarios and automatic rollback remain open."
   },
@@ -142,7 +144,8 @@
       "SE/AE 1.7.104.0",
       "VR 1.4.15"
     ],
-    "targetRelease": "0.9.0",
+    "originalTargetRelease": "0.9.0",
+    "targetRelease": "0.14.0",
     "completedOn": ""
   },
   {
@@ -172,7 +175,7 @@
     ],
     "targetRelease": "",
     "completedOn": "",
-    "progress": "20261231-040925-49f1cb: vrmonitor launched Room Setup after calibration state 201. PID 38348 called VR_Shutdown 124 ms after connection. No reconnect before the 90 s deadline. SKSE was never dispatched. The earlier VR13b launch lost the game to late Room Setup.",
+    "progress": "20261231-040925-49f1cb: vrmonitor launched Room Setup after calibration state 201. PID 38348 called VR_Shutdown 124 ms after connection. No reconnect before the 90 s deadline. SKSE was never dispatched. The earlier VR13b launch lost the game to late Room Setup. 2027-01-02: the two cold virtual starts observed Room Setup before SKSE. The later in-game CalibrationOptionMenu required a controller press in VRPlayroom01. Two menu transitions then passed. This does not establish readiness without Room Setup.",
     "acceptance": [
       "Distinguish a pending calibration scene, a reconnect, a definitively finished scene and an already calibrated runtime. Keep ambiguous cases blocked.",
       "Verify multiple cold starts and process custody through Launch Queue. Do not change owner calibration or physical headset settings."
@@ -187,8 +190,698 @@
       "AE 1.6.x",
       "SE/AE 1.7.x"
     ],
-    "targetRelease": "0.9.0",
+    "originalTargetRelease": "0.9.0",
+    "targetRelease": "0.10.0",
     "completedOn": "",
-    "progress": "Discovery matrix includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. Earlier runtimes still require live validation with matching SKSE and Address Library."
+    "progress": "Discovery includes 1.5.97, 1.6.640, 1.6.1170, 1.6.1179, 1.7.99 and 1.7.104. All six native actions passed on 1.7.104.0 in run 20270102-145657-2af0ab. Earlier versions still require live checks with matching SKSE and Address Library."
+  },
+  {
+    "id": "bridge-environment",
+    "goal": "Delegate Root Builder, RootDNA and File Watchdog integration to native MO2 API Bridge. Launch against a verified environment without requiring a root manager.",
+    "requestedOn": "2026-12-31",
+    "gameVersions": ["SE/AE", "VR"],
+    "targetRelease": "",
+    "completedOn": "2027-01-02",
+    "progress": "Native client 8a3b60de46 with Bridge 3.0.0 e48c353 passed SE and virtual VR. Autotest initiates profile operations through Bridge. Bridge verifies activation, providers, VFS, deployment, original saves and configuration protection. Autotest binds game identities and preserves results. See development/docs/native-bridge-acceptance.md for exact builds and limits.",
+    "acceptance": [
+      "Bridge owns MO2 profiles, deployment, VFS checks and restoration. Launch Queue owns scheduling. Autotest consumes the readiness receipt for the requested session without inspecting manager internals or duplicating checks.",
+      "Identify the running game and runtime. Support current versions and restrict only operations missing required capabilities. Report the reason for each unavailable operation.",
+      "Run scripted and agent-driven tests and analyze results. Defer the semi-manual mode until Speech Broker is ready."
+    ]
+  },
+  {
+    "id": "bridge-gameplay-cycles",
+    "goal": "Verify same-process loading, a real game restart, owned save collection and live agent interaction with the full native Bridge contract in both editions.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": ["SE/AE 1.7.104.0", "VR 1.4.15"],
+    "targetRelease": "",
+    "completedOn": "2027-01-02",
+    "progress": "Both editions passed the script and agent sessions via Launch Queue 0.6.0 on 8a3b60de46. Four archived loads verified, with two same-process loads and two process replacements. All four sessions restored. Both test installations and the main VR deployment returned to their previous state. See development/docs/native-bridge-acceptance.md.",
+    "acceptance": [
+      "Run through the shared Launch Queue in disposable test profiles and preserve original saves, profiles and game roots.",
+      "Confirm the correct world and inventory after loading each save, prove process replacement on restart and verify the archived ESS and SKSE pairs.",
+      "Run the agent over the actual game connection, use observations to choose actions and confirm deduplication and graceful exit.",
+      "Keep generated results outside the installed packages and Overwrite."
+    ]
+  },
+  {
+    "id": "bethesda-shared-core",
+    "goal": "Extract a shared test engine and build separate applications for Bethesda games.",
+    "requestedOn": "2026-12-31",
+    "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Other Bethesda games to be selected"],
+    "targetRelease": "",
+    "completedOn": "",
+    "progress": "Isolation starts in 0.10.0 under game-adapter-boundary. A second game remains separate and unselected.",
+    "acceptance": [
+      "Keep scenario orchestration, agent interaction and reporting independent of game-specific SDKs and mod managers.",
+      "Isolate runtime identification, capabilities, commands and observations behind game adapters. Keep SKSE bindings in the Skyrim adapter.",
+      "Build and verify separate applications sharing the same core for Skyrim and a second game."
+    ]
+  },
+  {
+    "id": "video-package",
+    "goal": "Package and qualify the standalone Video recorder on both editions",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-122214-2c49da",
+      "20261231-122734-143a62"
+    ],
+    "product": "Video"
+  },
+  {
+    "id": "riften-package",
+    "goal": "Qualify the paired Riften archive using the released core on both editions",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-123926-1c441d",
+      "20261231-123305-ad2160"
+    ],
+    "product": "Benchmark"
+  },
+  {
+    "id": "stress-package",
+    "goal": "Measure bounded chicken and cheese batches in fresh QASmoke worlds",
+    "requestedOn": "2026-12-31",
+    "gameVersions": [
+      "SE/AE 1.7.104.0",
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": "2026-12-31",
+    "evidence": [
+      "20261231-130313-83febc",
+      "20261231-131540-d6959a",
+      "20261231-130559-c39b15",
+      "20261231-131006-77f5f5"
+    ],
+    "product": "Benchmark"
+  },
+  {
+    "id": "stress-empty",
+    "goal": "Benchmark humanoid dummies and objects on an empty plane and identify a performance threshold",
+    "requestedOn": "2026-12-30",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.4.0",
+    "completedOn": "",
+    "product": "Benchmark"
+  },
+  {
+    "id": "devbench146-install",
+    "product": "Autotest",
+    "goal": "Install DevBench 1.46.0 as a separate mod on SE and VR Test. Verify all seven files per installation and enable in both Autotest and Observers profiles.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02",
+    "archiveSha256": "49cbbac596ba1fda8649397b1049d399a357c99137431c54c5b96c41dc71771e",
+    "dllSha256": "cbd5771927c4d3eed3f36788f4575f7b529d55e8377a38e5a3eb753792351e21",
+    "evidence": [
+      "devbench146se",
+      "devbench146vr"
+    ]
+  },
+  {
+    "id": "devbench146-compat",
+    "progress": "DevBench v1.46.0 (797b52b14e94bd6a39a9efb8cfea410bbed757eb) SDK header and implementation matched 1.44. Both games exposed the registered Autotest tool, health and native actions before and after restart. Bridge verified the registered config and restored both originals, including the SE defaults rewrite. This test does not change minimum requirements.",
+    "product": "Autotest",
+    "goal": "Compare 1.44 and 1.46 API, extensions, settings writes and health. Qualify on both editions before changing minimum requirements.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02"
+  },
+  {
+    "id": "launcher-contract",
+    "progress": "Isolated 7d09da5 tests recovered 18 lost replies by GET and blocked three changed boots. Real SE and virtual VR passed preparation, launch, observation, checkpoint, restart and restore on 2027-01-02. SE rejoined an interrupted client under the original boot and lease. Live manager replacement and deliberate loss of POST responses are still unverified.",
+    "product": "Autotest",
+    "goal": "Agree on a manager-neutral lifecycle with Bridge. Test discovery, preparation, launch, observation, checkpoint, restoration, boot changes and crash recovery. Isolate MO2 specifics and keep Vortex deployment outside Autotest.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "native-cycle",
+    "progress": "The 0.10.0 C++ DLLs ran the same six actions in SE 1.7.104.0 and virtual VR 1.4.15.0. Both modes, compact responses, raw receipts, permission checks, duplicate commands and stale generations passed. The external test client called Bridge for two launches per edition and used DevBench for startup, saves, loads and exit. The packages contain no Python or Autotest EXE. See development/docs/native-live-acceptance.md.",
+    "product": "Autotest",
+    "goal": "Build an in-game C++ core, game and transport adapters, action catalogue, JSON scenarios, deadlines and receipts. The model uses Bridge directly for preparation, launch, restart, recovery and post-exit operations. No Autotest EXE or mandatory Python in this path.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02"
+  },
+  {
+    "id": "paired-bridge",
+    "progress": "On 2027-01-02 Autotest 2365215, Queue 29227a0, Bridge + Research 7d09da5 and DevBench 1.46.0 passed SE 20270102-145657-2af0ab and virtual VR 20270102-150618-6fb9c3. Four exits with code 0, four verified loads and checkpoints, eight save files, two restored test stands. The initial SE trial rejoined its own session. Qualification is limited to these packages and Root Builder profiles. Publication remains a separate owner decision.",
+    "product": "Autotest",
+    "goal": "Jointly qualify exact Autotest SE/VR and Bridge + Research 3.0.0 packages. Verify restart, owned saves, agent, menu, VFS and recovery. Coordinate publication only after owner approval.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02"
+  },
+  {
+    "id": "manager-matrix",
+    "product": "Autotest",
+    "goal": "Verify Bridge readiness with Root Builder, RootDNA, File Watchdog and no root manager where supported. Keep deployment logic in Bridge.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "",
+    "progress": "Bridge 7d09da5 passed live Root Builder 5.1.1 and separately RootDNA 1.2 with File Watchdog 4.3.1 on both SE and virtual VR. A live test without a root manager remains open."
+  },
+  {
+    "id": "rootdna-fw-se",
+    "product": "Autotest",
+    "goal": "Run the native scenario and agent on SE/AE 1.7.104.0 with RootDNA and File Watchdog together, Root Builder absent from test MO2. Verify actual deployment, VFS, Watchdog routing, save and restart, original settings and queue restoration.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE 1.7.104.0"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02",
+    "progress": "20270102-153958-4cd769 with Autotest 2365215, Bridge 7d09da5 and Queue 29227a0. 2 RootDNA links, 7 VFS checks, both loads and agent checks passed, two verified Watchdog sorts and exits 0. Settings and Queue 0.6.0 restored. See development/docs/native-live-acceptance.md.",
+    "archivesSha256": {
+      "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
+      "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"
+    }
+  },
+  {
+    "id": "rootdna-fw-vr",
+    "product": "Autotest",
+    "goal": "Run the native scenario and agent on VR 1.4.15 with RootDNA and File Watchdog together, Root Builder absent from test MO2. Verify actual deployment, VFS, Watchdog routing, save and restart, original settings and queue restoration.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": "2027-01-02",
+    "progress": "20270102-154419-46b660 with Autotest 2365215, Bridge 7d09da5 and Queue 29227a0. 4 RootDNA links, 16 VFS checks, both loads and agent checks passed, two verified Watchdog sorts and exits 0. Settings and Queue 0.6.0 restored. See development/docs/native-live-acceptance.md.",
+    "archivesSha256": {
+      "RootDNA 1.2": "8752109e479b7b61cf316e4a38f98d884552d1fb5ae736da41143ab52e1bc914",
+      "File Watchdog 4.3.1": "94ab6f459768cf7d62294d663d84a42ecbda4bbb8302347f6e63e46255358535"
+    }
+  },
+  {
+    "id": "game-menu",
+    "product": "Autotest",
+    "goal": "List saves, continue, select, load, start new, return to menu and quit with transition evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "intro",
+    "product": "Autotest",
+    "goal": "Detect vanilla and alternate starts. Skip cart or intro to creator or gameplay and prove quest, scene and input state.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "creator",
+    "product": "Autotest",
+    "goal": "Discover vanilla, RaceMenu and VR editor capabilities. Select sex, race, name, sliders and presets. Compare before and after confirmation.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "interfaces",
+    "product": "Autotest",
+    "goal": "Read and act on dialogs, NPC choices and HUD history. Support Scaleform, SkyUI, MCM and SKSE Menu Framework (Nexus 120352). Verify close and report inaccessible controls.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "message-origin",
+    "product": "Autotest",
+    "goal": "Distinguish initiator, message record, overrides and UI provider. Test vanilla, Papyrus, SKSE and unknown sources with evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "control",
+    "product": "Autotest",
+    "goal": "Unify locomotion, camera, jump, crouch, swim, mounts, combat, spells, fast travel, object use and VR hands including recorded input. Separate simulated input, game API and forced setup.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.12.0",
+    "completedOn": ""
+  },
+  {
+    "id": "navigation",
+    "product": "Autotest",
+    "goal": "Reach objects, actors and waypoints by actual movement with obstacle, interruption and stuck recovery and arrival checks.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.12.0",
+    "completedOn": ""
+  },
+  {
+    "id": "inventory",
+    "product": "Autotest",
+    "goal": "Test player, NPC, container and trade flows with pickup, drop, transfer, use, equip and distinct enchanted or improved instances in vanilla, SkyUI and VR.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.12.0",
+    "completedOn": ""
+  },
+  {
+    "id": "spatial-placement",
+    "product": "Autotest",
+    "goal": "Check reference XYZ, radians, scale, world, cell and identity against expected transforms and tolerances independent of camera, skeleton and rendering.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.13.0",
+    "completedOn": ""
+  },
+  {
+    "id": "spatial-shape",
+    "product": "Autotest",
+    "goal": "Move Geometry into core. Measure live shape without screenshots from bones, mesh vertices, normals, triangles, morphs and skinning. Compare distances, bounds, clipping and deformation. Distinguish GPU observation from estimates.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.13.0",
+    "completedOn": ""
+  },
+  {
+    "id": "telemetry",
+    "product": "Autotest",
+    "goal": "Offer runtime-selectable essential, basic, standard, detailed and trace across all sessions with clocks, gaps, pre-error ring buffer and overhead measurements.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.13.0",
+    "completedOn": ""
+  },
+  {
+    "id": "text-assisted",
+    "product": "Autotest",
+    "goal": "Implement text-only prompts, readiness, control transfer, pause, cancellation, manual attachment and handback with bounded waits, transcript and duplicate protection. No speech dependency.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.14.0",
+    "completedOn": ""
+  },
+  {
+    "id": "agent-contract",
+    "product": "Autotest",
+    "goal": "Use one typed catalogue across script, agent, assisted and MCP. Discover capabilities, units and reasons, provide compact responses and linked raw evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.14.0",
+    "completedOn": ""
+  },
+  {
+    "id": "speech-channel",
+    "progress": "Deferred. On 2027-01-02 the provider proposed a background C ABI on the already loaded game DLL with per-operation discovery. First-stage ASR and status alone cannot provide dialogue. No speech dependency or device activation in 0.10.0.",
+    "product": "Autotest",
+    "goal": "Connect optional Speech Broker after readiness and text parity. Follow the voice v1 acceptance contract.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "",
+    "completedOn": ""
+  },
+  {
+    "id": "native-complete",
+    "product": "Autotest",
+    "goal": "Remove remaining Python runtime requirements from the Autotest user distribution including MCP, reports and recovery. Keep optional SDK, developer tests and tools.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.15.0",
+    "completedOn": ""
+  },
+  {
+    "id": "stable",
+    "product": "Autotest",
+    "goal": "Verify clean install, upgrade, feature matrix, hardware and virtual VR, all modules, available launchers, stable public API, manuals and examples.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "1.0.0",
+    "completedOn": ""
+  },
+  {
+    "id": "demo",
+    "product": "Autotest",
+    "goal": "After principal issues are fixed, record installation, setup, execution, report and restoration. Include manager UI separately from game capture.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "1.0.0",
+    "completedOn": ""
+  },
+  {
+    "id": "queue-native",
+    "progress": "C++ broker, CLI and Dashboard passed the six offline test groups, including mixed manager observations. On 2027-01-02 the shared host migrated from 0.6.0, closed six grants, bound six game processes and rolled back to the original 27 files and 2299 closed entries. MO2 live ownership and permits passed. Vortex remains observation-only and was not run on these stands.",
+    "product": "Queue",
+    "goal": "Develop C++ Queue 0.7.0 alongside Autotest 0.10.0. One native executable for scheduling, CLI and Dashboard. Observe MO2 and Vortex concurrently, require matching protocol versions, drain tickets and preserve history and recovery.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.7.0",
+    "completedOn": "2027-01-02"
+  },
+  {
+    "id": "game-adapter-boundary",
+    "progress": "76 C++20 portable checks against a non-Skyrim game and 23 DevBench adapter checks ran without a game SDK. On 2027-01-02 real SE and VR adapters handled the shared catalogue, script and agent requests. Native game calls, engine units and thread dispatch stay in the Skyrim adapter. A second game is still tracked under bethesda-shared-core.",
+    "product": "Autotest",
+    "requestedOn": "2027-01-02",
+    "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Future Bethesda games"],
+    "targetRelease": "0.10.0",
+    "goal": "All access to game functions from the new core crosses an injected game adapter. Isolate extender, transport and engine types. Build the core without a game SDK and run the same script and agent calls against a substitute game and Skyrim.",
+    "completedOn": "2027-01-02",
+    "acceptance": [
+      "Core has no dependency on SKSE, CommonLib, DevBench, a launcher, Windows or a specific edition.",
+      "Game-specific units, capabilities, identity, version restrictions and thread dispatch stay in adapters.",
+      "Build tests with a non-Skyrim fixture and no game SDK. Build the real SE/VR libraries separately."
+    ]
+  },
+  {
+    "id": "queue-protocol",
+    "progress": "On 2027-01-02 isolated tests passed 124 scheduler and 94 manager, dashboard and credential assertions. A private channel and database with 16 clients produced one grant, 8 deduplicated retries and 14 cancellations. Both broker restart and a changed manager boot blocked reuse until recovery. With Bridge model-d39e2555, each of the three runtime contracts passed two stand-in launches and an idle transfer. Reservation, download activity, settling and a changed download sequence blocked transfer.",
+    "product": "Queue",
+    "requestedOn": "2027-01-02",
+    "gameVersions": ["SE/AE", "VR"],
+    "targetRelease": "0.7.0",
+    "goal": "Exercise native grant, wait, cancellation, recovery, reservation and fail-closed handoff with separate clients and verify no interaction with the live scheduler during development.",
+    "completedOn": "2027-01-02"
+  },
+  {
+    "id": "native-preview-archives",
+    "product": "Autotest and Queue",
+    "requestedOn": "2027-01-02",
+    "gameVersions": ["SE/AE", "VR"],
+    "targetRelease": "0.10.0",
+    "pairedQueueRelease": "0.7.0",
+    "goal": "Build separate private test archives. Check versions inside the binaries, shared IPC sources, licenses, example commands and repeatable ZIP output. Exclude developer tools and Python. This is a packaging check only.",
+    "progress": "Autotest 2365215 and Queue 29227a0. Two independent packaging runs matched. All 16 SE, 22 VR and 6 Queue files verified. Both games ship one matching command schema, no standalone Autotest EXE and no Python. See development/docs/native-preview-acceptance.md for hashes and limitations.",
+    "completedOn": "2027-01-02"
+  },
+  {
+    "id": "queue-resources",
+    "product": "Queue",
+    "goal": "Schedule compatible resource sets fairly. Protect shared roots, manual sessions, input, SteamVR and benchmark exclusivity. Test crash recovery and mixed clients.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-contract",
+    "product": "Physics",
+    "goal": "Unify Havok, CBPC and Bullet via SMP observers with typed capabilities and phase evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.8.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-spatial",
+    "product": "Physics",
+    "goal": "Remove duplicate Geometry after core migration and expand contact, penetration and constraint measurements.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.9.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-control",
+    "product": "Physics",
+    "goal": "Test supported solver controls, stepping, impulses, pause and restoration.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-gpu",
+    "product": "Physics",
+    "goal": "Investigate CPU and GPU SMP support, compare results and report unavailable measurements.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.11.0",
+    "completedOn": ""
+  },
+  {
+    "id": "physics-stable",
+    "product": "Physics",
+    "goal": "Stabilize API and qualify supported engines together.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "1.0.0",
+    "completedOn": ""
+  },
+  {
+    "id": "addons-hub",
+    "product": "Addons",
+    "goal": "Plan separate Nexus hub, per-package license and redistribution review, reciprocal links and upgrade path. No publication without approval.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.1.0",
+    "progress": "2027-01-02: Unpublished Nexus 207361 holds Physics 0.7.1 (SHA-256 6be746b9031b65ac7fe62e178a423b037205fc9274934037fdcea37d855848c3). Main page 194830 archived the previous listing. Artwork and publication remain pending.",
+    "completedOn": ""
+  },
+  {
+    "id": "video-native",
+    "product": "Video",
+    "goal": "Build first public recorder directly in C++ using prior Python candidate for parity. Verify HWND, VR mirror, timeline, MP4, limits, long takes, quality and performance overhead.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": ""
+  },
+  {
+    "id": "video-codecs",
+    "product": "Video",
+    "goal": "Build reproducible FFmpeg and ffprobe bundle with corresponding sources, notices and license review. Detect software, NVENC, AMF and QSV by encoding a sample. Configure bitrate, quality, size and FPS.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": ""
+  },
+  {
+    "id": "video-sync",
+    "product": "Video",
+    "goal": "Optional game audio, telemetry sync, chapters, stills and automatic error clips.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.3.0",
+    "completedOn": ""
+  },
+  {
+    "id": "benchmark-native",
+    "product": "Benchmark",
+    "goal": "Unify Riften camera and bounded Stress as native tools. Requalify both editions and preserve frame-gap checks.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.1.0",
+    "completedOn": ""
+  },
+  {
+    "id": "city-routes",
+    "product": "Benchmark",
+    "goal": "Validate three routes each in Riften, Whiterun and Winterhold with real walking and free camera, controlled weather, speed, time and start. Check all 36 edition combinations.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.2.0",
+    "completedOn": ""
+  },
+  {
+    "id": "compare-runs",
+    "product": "Benchmark",
+    "goal": "Repeat and compare profiles and mod changes, segment times, percentiles, lows, instability, CPU/GPU/memory, graphs and HTML, JSON, CSV export.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.3.0",
+    "completedOn": ""
+  },
+  {
+    "id": "stress-scale",
+    "product": "Benchmark",
+    "goal": "Keep chicken and cheese tests, add physics workloads and bounded escalation with threshold detection and crash evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.4.0",
+    "completedOn": ""
+  },
+  {
+    "id": "plain-root-se",
+    "product": "Autotest",
+    "goal": "Verify the preinstalled SKSE launch path with no Root Builder, RootDNA or File Watchdog on the test instance. Exercise both action modes, save, restart, load and return all originals.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE 1.7.104.0"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "plain-root-vr",
+    "product": "Autotest",
+    "goal": "Verify the preinstalled SKSE launch path with no Root Builder, RootDNA or File Watchdog on the test instance. Exercise both action modes, save, restart, load and return all originals.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "VR 1.4.15"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
+  },
+  {
+    "id": "queue-rc",
+    "product": "Queue",
+    "goal": "Build from the release branch, test CLI, Dashboard, concurrent clients, recovery and rollback with exact board history, then stage documentation and checksums.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.7.0",
+    "completedOn": ""
+  },
+  {
+    "id": "autotest-rc",
+    "product": "Autotest",
+    "goal": "Prepare the paired SE/VR release archives from integrated sources with pinned licenses, installation, rollback and live evidence for the same archive bytes. Keep publication separate.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "0.10.0",
+    "completedOn": ""
   }
 ]

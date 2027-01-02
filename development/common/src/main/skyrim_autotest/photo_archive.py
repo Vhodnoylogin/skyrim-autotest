@@ -578,7 +578,7 @@ def verify(directory, group, section='steps'):
         _require(type(policy) is dict and 'capture' in policy and type(settings.get('captureProvider')) is str,
                  'Archive does not declare a pinned strict SE capture provider')
         se_photography.configuration(policy)
-        source = _archived_source_proof(directory, state['executorHashes'])
+        source = _archived_source_proof(directory, state['executorHashes'], state['gameEdition'])
         _require({'photography.py', 'se_photography.py', 'capture_events.py', 'photography_pose.py'} <=
                  state['executorHashes'].keys(), 'Archive has no source catalogue for the strict photography contract')
         baseline_index, shots, slots = _planned(directory, scenario, section, group, run_id)

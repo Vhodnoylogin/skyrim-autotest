@@ -25,13 +25,13 @@ PARTS = (COMMON, *component_selection.OPTIONAL)
 _MODULES = {
     'common': '''
         __init__ __main__ actor_domain actor_inspection actor_scene admission_receipts agent_action
-        agent_api agent_tools api_contract bootstrap boundary_collection bridge_status bridge_vfs
+        agent_api agent_tools api_contract bootstrap boundary_collection bridge_environment bridge_readiness bridge_run bridge_save_receipts bridge_status bridge_vfs
         capture_artifact capture_events cli
         collected_fault collection command_bus command_bus_http command_bus_mcp command_endpoint
         component_selection config connection copied_profile crash_capture process_names queue_client devbench_startup
         startup_diagnostics startup_wait
         editions effect_archive effect_witness executor_sources exit_projection
-        fixture_actors fixture_anchor fixture_files fixture_request fixture_visibility
+        fixture_actors fixture_anchor fixture_confirmation fixture_files fixture_request fixture_visibility
         frame_progress game_restart game_shutdown game_wait guardian_startup initial_world input_activity world_events world_state
         inspect_dependencies inspect_extension inspect_series installation launch_target installed_plugins interactive
         interactive_artifacts interactive_bindings inventory_events launch_attempts launch_lineage
@@ -46,12 +46,12 @@ _MODULES = {
         queue queue_manager queue_handoff read_batch readiness_reads readiness_state reference_state
         restart_budget rollback root_builder run_inputs run_outcomes run_review runner runner_monitor runtime_items
         save_custody save_mapping save_protection scenario_evidence scenarios
-        semantic_companion session_guard setup skse_logs skse_log_win32 startup_ui startup_world steam_restore
+        semantic_companion session_guard setup skse_logs skse_log_win32 startup_ui startup_world steam_restore steamvr_profile
         storage subject_reads subject_shutdown test_extension test_plan transport vfs_compare video visual_freeze
         dialogue owner_attach owner_reply_artifact owner_text polygon speech_broker windows_fault
     '''.split(),
     'se': '''
-        engine_hit_witness fixture_confirmation inventory_actions inventory_movie load_modal menu_crosshair
+        engine_hit_witness inventory_actions inventory_movie load_modal menu_crosshair
         menu_pick_comparison qualification_inventory
         qualification_se_look qualification_se_motion root_builder_passive se_camera se_combat_lane
         se_fixture_plan se_fixture_retirement se_gameplay se_look se_motion se_official_profile se_wait

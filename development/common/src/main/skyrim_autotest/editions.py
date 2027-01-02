@@ -43,10 +43,16 @@ def validate_mo2_loader(text, configuration):
     if len(matches) != 1:
         raise ValueError('Exactly one registered SKSE executable is required')
     prefix = matches[0] + '\\'
-    binary = Path(entries.get(prefix + 'binary', '')).resolve()
+    binary = Path(entries.get(prefix + 'binary', ''))
     cwd = Path(entries.get(prefix + 'workingdirectory', '')).resolve()
     game = Path(configuration['game']).resolve()
-    if (binary != game / target(configuration)['loader'] or cwd != game
+    # Resolve the directory only. Root managers can link the final file.
+    selected = target(configuration)
+    if selected['edition'] == 'se' or configuration.get('bridge_environment'):
+        binary = binary.parent.resolve() / binary.name
+    else:
+        binary = binary.resolve()
+    if (binary != game / selected['loader'] or cwd != game
             or entries.get(prefix + 'arguments', '').strip()):
         raise ValueError('Registered SKSE must use this edition loader, exact game directory and no hidden arguments')
     return {'binary': str(binary), 'workingDirectory': str(cwd), 'arguments': ''}

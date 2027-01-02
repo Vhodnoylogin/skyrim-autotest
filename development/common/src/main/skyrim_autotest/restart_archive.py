@@ -8,7 +8,7 @@ from . import launch_lineage, launch_receipts, owned_saves, restart_budget
 from .world_events import WORLD_CHANGES
 from .editions import TARGETS
 from .qualification_run import _entries, _require
-from .save_archive import _kind, _lifecycle, _one, _restart_for_game, _tool
+from .save_archive import _bridge_mapping, _kind, _lifecycle, _one, _restart_for_game, _tool
 from .semantic_companion import json_equal
 
 
@@ -38,6 +38,22 @@ def _vfs_checks(scoped, state, dispatch, target, target_line, launch_line, expir
                              'fileCount': len(proof['entries'])}}
 
 
+def _game_version(state, dispatch, startup, game):
+    """Check the post-reservation version proof without consulting the current installation."""
+    lease = state.get('environmentLease', {})
+    if 'game' not in lease and 'prelaunchGameVersion' not in dispatch and 'gameVersionProof' not in startup:
+        return
+    from . import bridge_readiness
+    _require(state['configuration'].get('bridge_environment') and lease.get('game'),
+             'Replacement game version has no native Bridge receipt')
+    expected = bridge_readiness.game_target(state)
+    observed = startup.get('gameVersionProof')
+    _require(json_equal(dispatch.get('prelaunchGameVersion'), expected) and type(observed) is dict
+             and bridge_readiness._version(observed.get('fileVersion')) == bridge_readiness._version(expected['preparedGameVersion'])
+             and json_equal(observed, dict(expected, pid=game['pid'], birth=game['birth'], fileVersion=observed['fileVersion'])),
+             'Replacement game version differs from the queued game, Bridge receipt or certified process')
+
+
 def _bridge(scoped, state, history, before, game, stop, intent):
     reserved_line, reserved = _one(scoped, _kind('owned-game-restart-dispatch-reserved'), 'restart reservation')
     launch_line, launch = _one(scoped, _kind('owned-game-restart-launch'), 'replacement Bridge launch reply')
@@ -56,7 +72,8 @@ def _bridge(scoped, state, history, before, game, stop, intent):
     boot = context['serverBootId']
     config = launch_lineage._configuration(state)
     reservation = {key: value for key, value in dispatch.items()
-                   if key not in ('operationRecordId', 'prelaunchTarget', 'prelaunchVfs')}
+                   if key not in ('operationRecordId', 'prelaunchTarget', 'prelaunchVfs', 'prelaunchGameVersion')}
+    _game_version(state, dispatch, history['devbenchStartup'], game)
     _require(stop < exit_line < reserved_line < launch_line < record_line < admit_line < intent
              and json_equal(exit_call['args'], {'action': 'exec', 'command': 'qqq'})
              and dispatch['outcome'] in ('response-observed', 'operation-readback')
@@ -155,7 +172,11 @@ def _startup(scoped, state, history, baseline, admitted, target):
 def _se_mapping(directory, state, scoped, history, baseline, record, start, end, events):
     menu, native = _one(scoped, _kind('se-native-startup-admitted'), 'replacement SE Main Menu admission')
     listener, fresh = _one(scoped, _kind('startup-ui-listener-baseline'), 'replacement SE listener cursor')
-    mapping, mapped = _one(scoped, _kind('owned-se-restart-save-mapping-verified'), 'replacement SE owned mapping')
+    native_lease = state['configuration'].get('bridge_environment')
+    if native_lease:
+        mapping, mapped = _bridge_mapping(state, scoped, baseline, listener, end)
+    else:
+        mapping, mapped = _one(scoped, _kind('owned-se-restart-save-mapping-verified'), 'replacement SE owned mapping')
     marker = baseline['mappingMarker']
     listed, row = _one([(line, row) for line, row in scoped if listener < line < mapping],
                       lambda row: _tool(row, 'game', action='list', filter=marker), 'SE native mapping listing')
@@ -178,6 +199,8 @@ def _se_mapping(directory, state, scoped, history, baseline, record, start, end,
     _require(any(owned_saves.lifecycle(event) == 'dataLoaded' for event in starting)
              and menus and menus[-1] is True and end_menus[-1] is True,
              'Original replacement SE stream lacks dataLoaded or an open Main Menu')
+    if native_lease:
+        return
     reply = row['result']
     owned_saves.save_listing(state, reply, marker, detail=True)
     _require(row['kind'] == 'tool' and json_equal(row['args'], {'action': 'list', 'filter': marker, 'limit': 2, 'detail': True})
@@ -220,6 +243,8 @@ def verify_restart(directory, state, rows, scoped, slot, guard, intent, transiti
         _se_mapping(directory, state, scoped, history, baseline, record, start, target, events)
     else:
         line, ready = _one(scoped, _kind('owned-game-restart-task-ready'), 'replacement VR task admission')
+        if state['configuration'].get('bridge_environment'):
+            _bridge_mapping(state, scoped, baseline, line, target)
         _require(start < line < target and baseline['listenerCursor'] == 0 and 'mappingMarker' not in baseline
                  and json_equal(ready.get('beforeGame'), before) and json_equal(ready.get('afterGame'), game)
                  and json_equal(ready.get('health'), history['devbenchStartup']['healthSamples'][-1]),

@@ -143,7 +143,27 @@ class ArchiveTests(unittest.TestCase):
         runner.write_bytes(b'changed before the archive copy')
         executor_sources.preserve(archive, snapshot)
         self.assertEqual((archive / runner.name).read_bytes(), modules[runner.name])
-        self.assertEqual(qualification._archived_source_proof(self.directory, pins)['files'], len(modules))
+        self.assertEqual(qualification._archived_source_proof(self.directory, pins, 'se')['files'], len(modules))
+
+    def test_archived_sources_require_the_module_of_the_recorded_edition(self):
+        archive = self.directory / 'executor-source'
+        archive.mkdir()
+        modules = {name: name.encode('ascii') for name in
+                   ('runner.py', 'scenario_evidence.py', 'se_motion.py', 'vr_driver.py')}
+        executor_sources.preserve(archive, modules)
+        pins = executor_sources.catalogue(modules)
+        for edition, required, other in [('vr', 'vr_driver.py', 'se_motion.py'), ('se', 'se_motion.py', 'vr_driver.py')]:
+            with self.subTest(edition=edition):
+                verify = qualification._archived_source_proof
+                self.assertEqual(verify(self.directory, pins, edition)['files'], 4)
+                selected = {k:v for k,v in pins.items() if k != other}
+                self.assertEqual(verify(self.directory, selected, edition)['files'], 3)
+                with self.assertRaisesRegex(ValueError, 'catalogue'):
+                    verify(self.directory, {k:v for k,v in pins.items() if k != required}, edition)
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    verify(self.directory, {**selected, required: pins[other]}, edition)
+        with self.assertRaisesRegex(ValueError, 'catalogue'):
+            qualification._archived_source_proof(self.directory, pins, 'unknown')
 
     def test_native_new_game_is_required_even_with_ready_scene_and_menu_events(self):
         scene = {'playerLoaded': True, 'cell': {'editorId': 'QASmoke', 'formId': '0x00032AE7'}}

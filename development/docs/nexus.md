@@ -117,13 +117,22 @@ Run the normal profile connection again after changing the enabled set. The conn
 
 ### Requirements
 
-Use Windows x64, Steam, a matching SKSE or SKSEVR registered as **SKSE** in portable MO2, the matching Address Library, [MO2 API Bridge 2.6.5 or later](https://www.nexusmods.com/skyrimspecialedition/mods/194799) and one active [DevBench 1.44.0 or later](https://www.nexusmods.com/skyrimspecialedition/mods/181326) provider. Install prerequisites separately. See `dependencies.json` for the supported versions and sources.
+Use Windows x64, Steam, a matching SKSE or SKSEVR registered as **SKSE** in portable MO2, the matching Address Library, [MO2 API Bridge](https://www.nexusmods.com/skyrimspecialedition/mods/194799) and one active [DevBench 1.44.0 or later](https://www.nexusmods.com/skyrimspecialedition/mods/181326) provider. Install prerequisites separately. See `dependencies.json` for the reference versions and capabilities.
 
 Use [DevBench 1.44.0 or later for Skyrim](https://www.nexusmods.com/skyrimspecialedition/mods/181326?tab=files&file_id=867999). The reference archive and DLL hashes are in `dependencies.json`. For a saved world, Autotest requires an ordered native load with `postLoadGame.data.loaded=true`, then checks that the expected world is playable. Autotest discovers support for batched menu reads, reference poses, save plugin checks and the optional `devbench-files` mapping at runtime. If `pluginCheck` reports missing or unknown plugins, review the profile and save before launching again. Keep pinned providers for advanced scenarios that require them.
 
 Install the matching SKSE **Scripts** folder as well as the loader. Keep the compiled `.pex` files enabled in the test profile. An earlier DevBench version crashed while listing functions with object arrays. For affected stock classes Autotest reads `Scripts/<Class>.pex` using DevBench `files.read` through the running game's Data view. If that read fails, check the winning script in MO2 and the provider's `data` and `base64` support. Do not retry with a direct `papyrus describe ObjectReference` request.
 
-Start with a dedicated test profile and backups. The executor copies the profile and stages its DevBench configuration separately. Use different Bridge ports for SE and VR. The tested setup uses MO2 2.5.2 and MO2 API Bridge 2.6.5 with guarded launch and VFS verification. For automatic shutdown, check that `GET /session` reports `capabilities.guardedMO2Close=true` and `capabilities.downloadActivity="mo2-download-state/1"`. Earlier builds of 2.6.5 may lack these features. See `dependencies.json` for the tested build.
+Start with a dedicated test profile and backups. Use separate Bridge ports for SE and VR. On MO2 2.5.2 check that `GET /session` reports `capabilities.guardedMO2Close=true` and `capabilities.downloadActivity="mo2-download-state/1"` for automatic shutdown. Existing Python Bridge installations use the legacy profile setup. Reconnect into a new directory when changing implementations.
+
+### Native MO2 API Bridge 3.0
+
+1. Check the live capabilities listed under `nativeEnvironment` in `dependencies.json`. Native `connect` selects `bridge_environment` automatically. It can discover the installation while MO2 is closed. Actual profile, plugin order, VFS and deployment checks happen on the disposable copy during the managed run. Bridge works with a ready game root or a supported root manager. Use only one of Root Builder and RootDNA.
+2. For shared Overwrite settings, create a separate UTF-8 copy of DevBench's JSON with `alwaysActive` set to `true` and all other settings preserved. Follow the Bridge guide to register it in `<MO2>/runtime/MO2ApIBridge/environment-resources.json` as a `stagedPlugin` for `SKSE/Plugins/devbench/config.json`. Pin its SHA-256 and use `beforeSha256` for an existing Overwrite file, even if identical. Registration stays local. Keep credentials private.
+3. For agent mode or world snapshots, also register the current edition's `SKSE/SkyrimAutotest/skyrim_autotest/SkyrimWorldObserver.dll` as a `stagedPlugin` for `SKSE/Plugins/SkyrimWorldObserver.dll`. Update its digest after changing the core. When File Watchdog is active, use separately installed providers with explicit `vfs_pins` for the ready settings and reader. Bridge refuses temporary staging in that case.
+4. For test saves, check `nativeOwnedSaves` in the same manifest. The game must see a unique probe in its own save view. After a checkpoint, Autotest verifies both files and keeps them in `<runtime>/runs/<runId>/saves/`. Bridge restores the original profile after verifying the client's receipt. If recovery is required, keep the instance, its temporary profile and the current ticket until recovery completes.
+
+In virtual VR an exact late prompt from a mod can block an owned load. To authorize one answer per load, enable `allow_owned_save_load` and specify `owned_fixture_confirmation` with the exact localized `bodyText`, both `buttons` in order and the zero-based `index`. A changed choice remains blocked. This never applies to new games, physical VR or imported VR saves.
 
 ### Virtual headset and controllers
 
@@ -137,7 +146,7 @@ For a physical headset, pass `--hardware-driver NAME` with its actual installed 
 
 For basic VR checks leave HIGGS and PLANCK disabled. HIGGS 1.10.10 and PLANCK 0.8.3 produced shutdown access violations in test sessions. Keep a failing exit as a failure even if gameplay succeeded. This distribution does not replace third-party DLLs.
 
-For virtual VR, use a test profile with completed in-game calibration. When setting up a fresh profile, you can give `connect` a separate, previously calibrated virtual player's `SkyrimPrefs.ini` with `--calibration "C:\TestBench\virtual-player.ini"`. The setup pins the file. Only the disposable profile receives the calibration. Keep the file unchanged. Windows can remain on another application during virtual controller tests. Autotest never requests foreground activation. This applies to the virtual file driver. Desktop keyboard input and real headsets have separate requirements.
+For virtual VR, use a test profile with completed in-game calibration. When setting up an uncalibrated profile, you can give `connect` a separate, previously calibrated virtual player's `SkyrimPrefs.ini` with `--calibration "C:\TestBench\virtual-player.ini"`. The setup pins the file. With native Bridge, register the same file as a `vrCalibration` resource first. Only the disposable profile receives the calibration. Keep the file unchanged. Windows can remain on another application during virtual controller tests. Autotest never requests foreground activation. This applies to the virtual file driver. Desktop keyboard input and real headsets have separate requirements.
 
 Steam can keep the virtual driver loaded after VR closes. The agent must keep an existing ticket open during recovery. With explicit owner permission a test configuration may set `allow_steam_client_restart` to `true` and `steam_exe` to the verified absolute path to `steam.exe`. Autotest will only request a graceful restart if the exact idle client retains the staged driver. Leave this disabled otherwise.
 
@@ -207,9 +216,9 @@ or replace the game's OpenVR DLL. DevBench and the optional physics plugins
 are separate SKSE plugins. Keep those in test profiles.
 
 Manual play can use OpenComposite. An automated virtual headset needs the
-stock OpenVR API. Autotest disables known OpenComposite rows in its copy
-and checks the effective files before starting SKSE. On a shared game folder,
-clear a pending Root Builder build from the instance that created it first.
+stock OpenVR API. With native Bridge, the manager checks the virtual profile
+and deployment before starting SKSE. A pending deployment from a different
+instance must be returned by its owner before a virtual test.
 
 ## Optional speech setup for an agent
 

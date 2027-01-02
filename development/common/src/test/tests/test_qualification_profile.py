@@ -39,6 +39,18 @@ class ProfileQualificationTests(unittest.TestCase):
                 'DevBench.dll', 'SkyrimWorldObserver.dll', 'AutotestExampleObserver.dll',
                 'AutotestSELookObserver.dll', 'AutotestSELocomotionObserver.dll')]}
 
+    def test_native_approval_uses_declared_hashes_and_never_reads_the_instance(self):
+        cfg = dict(self.configuration, bridge_environment='mo2-environment/1', overwrite=str(self.source.parent/'out'))
+        with self.assertRaisesRegex(ValueError, 'bridge_source_order'):
+            qualification_inputs.check_profile(cfg, 'Source', {})
+        cfg['bridge_source_order'] = {k:'b'*64 for k in ('plugins.txt','modlist.txt','loadorder.txt')}
+        with patch.object(profile_inputs, 'launch_files', side_effect=AssertionError('local preflight')):
+            approval = qualification_inputs.check_profile(cfg, 'Source', {})
+        self.assertEqual(approval['scope'], 'approved-inputs-only')
+        self.assertFalse(approval['launchChecked'])
+        self.assertEqual(approval['sourceHashes'], cfg['bridge_source_order'])
+        self.assertEqual(approval['moduleSha256']['devbench.dll'], 'a'*64)
+
     def test_profile_receipt_uses_physical_source_and_projected_files_without_execution(self):
         before = {file.name: file.read_bytes() for file in self.source.iterdir()}
         original_ini = self.ini.read_bytes()

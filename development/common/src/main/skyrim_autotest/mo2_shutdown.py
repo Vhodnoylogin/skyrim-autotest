@@ -129,6 +129,12 @@ def close(session, ident, *, restart=False):
     config = state['configuration']
     info = state.get('preflight', {})
     profile = info.get('originalBridgeProfile') if restart else state.get('testProfileName')
+    if not restart and state.get('bridgeOwnsProfile'):
+        lease = state.get('environmentLease')
+        profile = state.get('bridgeOriginalProfile')
+        _require(profile and (lease is None or (lease.get('originalProfile') == profile
+                 and (lease.get('state') == 'restored' or lease.get('refused') is True))),
+                 'Bridge has not confirmed the original profile')
     bound = info.get('bridgeSession') if restart else state.get('mo2DownloadSession')
 
     def verify_owner():
@@ -175,7 +181,8 @@ def close(session, ident, *, restart=False):
                  Path(live.get('profilesPath', '')).resolve() == Path(config['profiles']).resolve() and
                  profile and ping.get('profile') == profile, 'Bridge target, capability or idle check failed')
         if not restart:
-            launch_lineage.verify_context(state, {'session': live, 'ping': ping}, ident, native=native)
+            target = dict(state, testProfileName=profile) if state.get('bridgeOwnsProfile') else state
+            launch_lineage.verify_context(target, {'session': live, 'ping': ping}, ident, native=native)
         session.guard_shutdown()
         verify_owner()
         check = mo2_downloads.snapshot(ident)

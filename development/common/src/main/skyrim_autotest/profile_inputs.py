@@ -27,7 +27,7 @@ def launch_files(configuration, profile, selected):
     ini = Path(configuration['mo2_ini'])
     required = {'missing_mo2': Path(configuration['mo2_exe']), 'missing_mo2_ini': ini,
                 'missing_game': game / selected['executable'], 'missing_modlist': source / 'modlist.txt'}
-    if not configuration.get('root_builder'):
+    if not configuration.get('root_builder') and not configuration.get('bridge_environment'):
         required['missing_loader'] = game / selected['loader']
     for code, path in required.items():
         if not path.is_file():
@@ -38,6 +38,31 @@ def launch_files(configuration, profile, selected):
     except ValueError as error:
         raise Blocked(str(error), admission_code='loader_contract') from error
     return source, loader
+
+
+def local_preflight(configuration, source, qualification, sha):
+    """File-based admission for installations without native environment support."""
+    mods = Path(configuration['mods'])
+    composition = configuration.get('copied_profile_mods')
+    documents = order_documents(source, require_all=qualification or composition is not None)
+    enabled, required, effective = selected_mods(configuration, documents['modlist.txt'])
+    original_profile = qualification_locations(configuration, effective) if qualification else None
+    if composition is not None:
+        from .copied_profile import preview
+        preview(documents, composition)
+    # Fingerprint installed binaries, rather than the stale business index.
+    dlls = installed_dlls(mods, required, fingerprint=sha)
+    configs = {}
+    for mod in sorted(enabled):
+        root = (mods / mod).resolve()
+        if not root.is_relative_to(mods.resolve()):
+            raise Blocked('Enabled mod path escapes the configured mods directory')
+        for file in root.rglob('*'):
+            if file.is_file() and file.suffix.lower() in ('.ini', '.toml', '.json') and file.name.lower() != 'meta.ini':
+                if not file.resolve().is_relative_to(root):
+                    raise Blocked('Configuration symlink escapes its mod directory')
+                configs[str(file)] = sha(file)
+    return documents, dlls, configs, original_profile
 
 
 def selected_mods(configuration, modlist):
@@ -52,7 +77,7 @@ def selected_mods(configuration, modlist):
     if not required <= effective:
         raise Blocked('Copied-profile composition excludes required mods: ' + str(sorted(required - effective)))
     if configuration.get('game_edition', 'vr') == 'vr':
-        from .root_builder import is_opencomposite
+        from .steamvr_profile import is_opencomposite
         disabled = {name for name in enabled if is_opencomposite(name)}
         conflict = disabled & (effective if composition is not None else required)
         if conflict:
@@ -92,6 +117,8 @@ def root_builder_files(configuration, source, edition, *, require_idle=True):
     """Use the same Root Builder verifier for offline and live preflight."""
     root_contract = passive_contract = original = data = None
     mo2 = Path(configuration['mo2'])
+    if configuration.get('bridge_environment'):
+        return None, None, None, None
     if configuration.get('root_builder'):
         from . import root_builder
         try:
@@ -110,9 +137,9 @@ def root_builder_files(configuration, source, edition, *, require_idle=True):
         original = originals[0]
         data = original.parent.parent
     elif edition == 'se' and (
-            configuration.get('root_builder_passive') or (mo2 / 'plugins/data/RootBuilder').exists()
-            or (mo2 / 'plugins/rootbuilder').exists()
-            or any((mod / 'Root').is_dir() for mod in Path(configuration['mods']).iterdir())):
+            configuration.get('root_builder_passive') or (mo2 / 'plugins/rootbuilder').exists()
+            or any((mo2 / 'plugins/data/RootBuilder').rglob('BuildData.json'))):
+        # A Root folder is a payload, not evidence of a deployment by Root Builder.
         if not configuration.get('root_builder_passive'):
             raise Blocked('SE Root Builder integration is not qualified; no Root Builder files will be modified')
         from . import root_builder_passive

@@ -1,0 +1,184 @@
+#include "WorldRuntime.h"
+#include "SkyrimGame.h"
+#include <future>
+#include <memory>
+
+namespace observer::world {
+using namespace autotest;
+namespace {
+using namespace std::chrono_literals;
+std::atomic<unsigned> waiting{0};
+
+std::uint32_t reference(const json& id) { return id=="player" ? 0x14u : Form(id); }
+
+json location(RE::TESObjectREFR* object) {
+    const auto cell=object->GetParentCell();
+    const auto world=object->GetWorldspace();
+    const auto name=cell ? cell->GetFormEditorID() : nullptr;
+    return {{"cell",cell ? json(Hex(cell->GetFormID())) : json(nullptr)},
+            {"cellEditorId",name && *name ? json(name) : json(nullptr)},
+            {"world",world ? json(Hex(world->GetFormID())) : json(nullptr)},
+            {"attached",cell && cell->IsAttached()}};
+}
+
+bool blocked(RE::UI* ui) {
+    for (const auto name:{"Main Menu","Loading Menu","RaceSex Menu","CalibrationOptionMenu",
+                          "MessageBoxMenu","Fader Menu"})
+        if (ui->IsMenuOpen(name)) return true;
+    return false;
+}
+
+bool ready(RE::PlayerCharacter* player, RE::UI* ui) {
+    if (!player || !ui || loading.load() || !generation.load() || ui->GameIsPaused() || blocked(ui)) return false;
+    const auto cell=player->GetParentCell();
+    if (!cell || !cell->IsAttached()) return false;
+    const auto scene=StartScene(player,cell);
+    return scene.player3D && !scene.playroom;
+}
+
+Sample scene(RE::PlayerCharacter* player,RE::UI* ui) {
+    const auto playable=ready(player,ui);
+    json value{{"ready",playable},{"loading",(generation.load()!=0 && loading.load()) || ui->IsMenuOpen("Loading Menu")},
+               {"paused",ui->GameIsPaused()},{"mainMenu",ui->IsMenuOpen("Main Menu")},
+               {"characterCreation",ui->IsMenuOpen("RaceSex Menu")},{"modal",ui->IsMenuOpen("MessageBoxMenu")},
+               {"player",nullptr}};
+    if (player && !loading.load() && generation.load() && !value.at("mainMenu").get<bool>()) {
+        value["player"]=Hex(player->GetFormID());
+        value.update(location(player));
+    }
+    return {std::move(value),nullptr};
+}
+
+Sample spatial(Action action,const json& args,const Epoch& expected,Deadline end) {
+    const auto id=reference(args.at("ref"));
+    Query query;
+    if(action==Action::pose) query.refs.push_back(id);
+    else query.nodes.push_back({id,args.at("name").get<std::string>(),args.value("firstPerson",false)});
+    auto raw=Snapshot(query,expected.generation,
+                      std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count());
+    const auto& row=raw.at(action==Action::pose?"refs":"nodes").at(0);
+    if (row.at("status")!="available") return Sample::failed(row.value("reason",std::string("unavailable")));
+    const auto object=Ref(id);
+    if (!object || object->IsDeleted()) return Sample::failed("referenceUnavailable");
+    json value=location(object);
+    value.update({{"ref",Hex(id)},{"distanceUnit","skyrim_engine_units"},
+                  {"sample",raw.at("sampleId")},{"frame",raw.at("producerFrame")}});
+    if (action==Action::pose) {
+        for (auto name:{"position","anglesRadians","scale","disabled","loaded3D"}) value[name]=row.at(name);
+        value["space"]="reference";
+    } else {
+        value["space"]="node";
+        value["name"]=row.at("name");
+        value["firstPerson"]=row.at("firstPerson");
+        value["worldTransform"]=row.at("world");
+        value["localTransform"]=row.at("local");
+    }
+    return {std::move(value),std::move(raw)};
+}
+
+Sample inventory(Action action,const json& arguments,RE::PlayerCharacter* player,RE::UI* ui,
+                 const Epoch& expected,Deadline end) {
+    const auto id=Form(arguments.at("item"));
+    const auto form=RE::TESForm::LookupByID(id);
+    auto* item=form && form->IsInventoryObject() && !form->IsDeleted() ? form->As<RE::TESBoundObject>() : nullptr;
+    if (!item) return Sample::failed("itemUnavailable");
+    const auto count=[&]{
+        const auto items=player->GetInventoryCounts([item](RE::TESBoundObject& obj){return &obj==item;},true);
+        const auto found=items.find(item);
+        return found==items.end()?0:found->second;
+    };
+    const auto before=count();
+    if (before<0) return Sample::failed("invalidItemCount");
+    json value{{"item",Hex(id)},{"count",before}};
+    if (action==Action::add) {
+        const auto quantity=arguments.at("quantity").get<int>();
+        if (before>INT32_MAX-quantity) return Sample::failed("countOverflow");
+        if (!ready(player,ui) || generation.load()!=expected.generation || Clock::now()>=end)
+            return Sample::failed("writePreconditionChanged");
+        player->AddObjectToContainer(item,nullptr,quantity,nullptr);
+        if (loading.load() || generation.load()!=expected.generation || Clock::now()>=end)
+            return Sample::failed("writeInterrupted",true);
+        const auto after=count();
+        if (after!=before+quantity) return Sample::failed("writeNotConfirmed",true);
+        value.update({{"before",before},{"count",after},{"added",quantity}});
+    }
+    return {std::move(value),nullptr};
+}
+
+Sample onMain(Action action,const json& args,const Epoch& expected,Deadline end) {
+    if (session!=expected.session || generation.load()!=expected.generation) return Sample::failed("staleGeneration");
+    if (Clock::now()>=end) return Sample::failed("deadline");
+    const auto ui=RE::UI::GetSingleton();
+    if (!ui) return Sample::failed("uiUnavailable");
+    if (action==Action::menu) {
+        const auto name=args.at("name").get<std::string>();
+        return {json{{"name",name},{"open",ui->IsMenuOpen(name)},{"paused",ui->GameIsPaused()}},nullptr};
+    }
+    const auto player=RE::PlayerCharacter::GetSingleton();
+    if (action==Action::scene) {
+        // Alternative starts can omit NewGame. Establish the initial generation
+        // exactly once, invalidate the stale request, then require a fresh read.
+        if (expected.generation==0 && TryInitialWorld(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count()))
+            return Sample::failed("generationChanged");
+        return scene(player,ui);
+    }
+    if (!player || loading.load() || !expected.generation || blocked(ui))
+        return Sample::failed("worldUnavailable");
+    if (action==Action::pose || action==Action::node) return spatial(action,args,expected,end);
+    if (action==Action::count || action==Action::add) return inventory(action,args,player,ui,expected,end);
+    return Sample::failed("unsupportedAction");
+}
+
+struct Task {
+    std::atomic<bool> claimed{false};
+    std::promise<Sample> result;
+    ~Task() { --waiting; }
+};
+}  // namespace
+
+Epoch SkyrimGame::epoch() const { return {session,generation.load()}; }
+Json SkyrimGame::identity() const {
+    const auto v=REL::Module::get().version();
+    return {{"game","Skyrim"},{"edition",Target==Edition::se?"SE/AE":"VR"},
+            {"runtime",std::to_string(v[0])+"."+std::to_string(v[1])+"."+std::to_string(v[2])+"."+std::to_string(v[3])},
+            {"distanceUnit","skyrim_engine_units"},{"orientationUnit","radians"},
+            {"referenceSyntax","player or 0x followed by 1..8 hex digits"},
+            {"itemSyntax","nonzero 0x runtime FormID of an inventory item"},
+            {"frameAvailable",Target==Edition::vr},{"menuNames","exact names registered with the game's UI"}};
+}
+std::string SkyrimGame::unavailable(Action) const {
+    if (!SKSE::GetTaskInterface()) return "gameTaskQueueUnavailable";
+    return {};
+}
+void SkyrimGame::check(Action, const Json& args) const {
+    if (args.contains("ref")) (void)reference(args.at("ref"));
+    if (args.contains("item")) (void)Form(args.at("item"));
+}
+Sample SkyrimGame::perform(Action action,Json args,Epoch expected,Deadline end) {
+    auto* tasks=SKSE::GetTaskInterface();
+    if (!tasks) return Sample::failed("gameTaskQueueUnavailable");
+    // A stalled game cannot accumulate tasks indefinitely. The cap includes
+    // abandoned tasks that the engine has not yet removed from its own queue.
+    auto job=std::make_shared<Task>();
+    if (waiting.fetch_add(1)>=4) return Sample::failed("taskCapacity");
+    auto future=job->result.get_future();
+    if (action==Action::add) end=std::min(end,Clock::now()+500ms);
+    tasks->AddTask([job,action,args=std::move(args),expected=std::move(expected),end] {
+        if (job->claimed.exchange(true)) return;
+        try {
+            auto sample=onMain(action,args,expected,end);
+            if (sample.error.empty()) {
+                sample.value["observedNs"]=Now();
+                if (!sample.value.contains("frame")) sample.value["frame"]=Frame();
+            }
+            job->result.set_value(std::move(sample));
+        } catch (...) {
+            job->result.set_value(Sample::failed("gameTaskFailed",action==Action::add));
+        }
+    });
+    if (future.wait_until(end)==std::future_status::ready) return future.get();
+    const bool started=job->claimed.exchange(true);
+    return Sample::failed(started?"taskResultUnknown":"expiredBeforeStart",started && action==Action::add);
+}
+}  // namespace observer::world

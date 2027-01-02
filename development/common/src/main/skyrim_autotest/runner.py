@@ -208,9 +208,15 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
         from . import vr_startup
 
         vr_startup.require_configuration(configuration)
-    source, loader_contract = profile_inputs.launch_files(configuration, profile, selected)
+    delegated = bool(configuration.get('bridge_environment'))
+    if delegated:
+        from .launch_target import profile_name
+        source, loader_contract = P.profiles / profile_name(profile), None
+    else:
+        source, loader_contract = profile_inputs.launch_files(configuration, profile, selected)
     check_staging_limits(configuration)
-    verify_staged_sources(P.staged_plugins)
+    if not configuration.get('bridge_environment'):
+        verify_staged_sources(P.staged_plugins)
     busy = [p for p in native.processes() if p['name'].lower() in VR_ACTIVE_NAMES | GAME_NAMES | {'modorganizer.exe'}]
     idle_mo2 = [p for p in busy if p['name'].lower() == 'modorganizer.exe']
     reuse = P.value.get('reuse_test_profile', False)
@@ -236,7 +242,7 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
                 or bridge_session.get('mo2Pid') != idle_mo2[0]['pid']
                 or Path(bridge_session.get('profilesPath', '')).resolve() != P.profiles.resolve()
                 or not bridge_session.get('serverBootId') or not bridge_session.get('instanceId')
-                or not bridge_profile or not (P.profiles / bridge_profile).is_dir()):
+                or not bridge_profile or not delegated and not (P.profiles / bridge_profile).is_dir()):
             raise Blocked('Idle MO2 Bridge instance identity mismatch')
         if not reuse and bridge_session.get('capabilities', {}).get('guardedMO2Close') is not True:
             raise Blocked('Idle MO2 restart requires a Bridge with download-aware close')
@@ -246,7 +252,8 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
             raise Blocked('Reusable profiles require native Bridge profile selection')
     vrpaths = runtime = config = vive_profile = None
     vr_custody = vr_startup_info = hw_route = None
-    root_contract, passive_contract, original, rbdata = profile_inputs.root_builder_files(configuration, source, selected['edition'])
+    root_contract, passive_contract, original, rbdata = ((None,) * 4 if delegated else
+        profile_inputs.root_builder_files(configuration, source, selected['edition']))
     if vr:
         vrpaths = P.openvr_paths
         try:
@@ -266,25 +273,8 @@ def preflight(profile, restart_idle_mo2=False, *, qualification=False):
             vive_profile = runtime / 'drivers/htc/resources/input/vive_controller_profile.json'
             if not vive_profile.is_file():
                 raise Blocked('The adapter requires the installed SteamVR Vive input profile', admission_code='steamvr')
-    composition = P.value.get('copied_profile_mods')
-    documents = profile_inputs.order_documents(source, require_all=qualification or composition is not None)
-    enabled, required, effective = profile_inputs.selected_mods(configuration, documents['modlist.txt'])
-    original_profile = profile_inputs.qualification_locations(configuration, effective) if qualification else None
-    if composition is not None:
-        from .copied_profile import preview
-        preview(documents, composition)
-    # Fingerprint installed binaries, rather than the stale business index.
-    dlls = profile_inputs.installed_dlls(P.mods, required, fingerprint=sha)
-    configs = {}
-    for mod in sorted(enabled):
-        root = (P.mods / mod).resolve()
-        if not root.is_relative_to(P.mods.resolve()):
-            raise Blocked('Enabled mod path escapes the configured mods directory')
-        for file in root.rglob('*'):
-            if file.is_file() and file.suffix.lower() in ('.ini', '.toml', '.json') and file.name.lower() != 'meta.ini':
-                if not file.resolve().is_relative_to(root):
-                    raise Blocked('Configuration symlink escapes its mod directory')
-                configs[str(file)] = sha(file)
+    documents, dlls, configs, original_profile = ({}, {}, {}, None) if delegated else (
+        profile_inputs.local_preflight(configuration, source, qualification, sha))
     from . import steam_restore
     steam_client = steam_restore.preflight(P.snapshot())
     return {'profile': profile, 'gameEdition': selected['edition'], 'loaderContract': loader_contract, 'bridgeSession': bridge_session, 'originalBridgeProfile': bridge_profile,
@@ -809,39 +799,45 @@ class Session:
         info = self.state['preflight']
         source_profile = P.profiles / info['profile']
         order_pins = info.get('profileHashes')
-        source_order = profile_inputs.pinned_order_documents(source_profile, order_pins)
+        delegated = bool(P.value.get('bridge_environment'))
+        source_order = None if delegated else profile_inputs.pinned_order_documents(source_profile, order_pins)
         order_evidence = {'sourceProfile': str(source_profile), 'files': dict(order_pins)}
         self.state['profileOrderInputs'] = order_evidence
         self.save()
-        self.log('profile-order-source-verified', **order_evidence)
+        self.log('profile-order-requested' if delegated else 'profile-order-source-verified', **order_evidence)
         reuse_profile = P.value.get('reuse_test_profile', False)
         if not reuse_profile and info.get('idleMO2'):
             from . import mo2_shutdown
             mo2_shutdown.close(self, info['idleMO2'], restart=True)
             self.phase('snapshot', 180)
-            profile_inputs.pinned_order_documents(source_profile, order_pins)
-        if self.state.get('scenario', {}).get('requireSaveCustody') is True:
+            if not delegated:
+                profile_inputs.pinned_order_documents(source_profile, order_pins)
+        if not delegated and self.state.get('scenario', {}).get('requireSaveCustody') is True:
             from .save_protection import begin as capture_original_saves
             capture_original_saves(self)
             self.phase('snapshot', 180)
         if reuse_profile:
             self.state['borrowedMO2'] = info['idleMO2']
             self.save()
-            self.bridge_profile(info['originalBridgeProfile'])
-            profile_inputs.pinned_order_documents(source_profile, order_pins)
+            if not delegated:
+                self.bridge_profile(info['originalBridgeProfile'])
+            if not delegated:
+                profile_inputs.pinned_order_documents(source_profile, order_pins)
         if info.get('rootBuilder'):
             from . import root_builder
             fresh_contract = root_builder.preflight(P.snapshot(), source_profile)
             if fresh_contract != info['rootBuilder']:
                 raise Blocked('Root Builder or source profile changed while closing idle MO2; a new plan is required')
-            profile_inputs.pinned_order_documents(source_profile, order_pins)
+            if not delegated:
+                profile_inputs.pinned_order_documents(source_profile, order_pins)
             root_builder.prepare(self, info['rootBuilder'])
         if info.get('rootBuilderPassive'):
             from . import root_builder_passive
             root_builder_passive.before_setup_writes(self, info['rootBuilderPassive'])
         # Snapshot any Root Builder target including targets from disabled OCU.
-        targets = {P.game / 'openvr_api.dll'} if vr and not info.get('rootBuilder') else set()
-        for mod in ([] if info.get('rootBuilder') or info.get('rootBuilderPassive') else P.mods.iterdir()):
+        local_root = vr and not info.get('rootBuilder') and not P.value.get('bridge_environment')
+        targets = {P.game / 'openvr_api.dll'} if local_root else set()
+        for mod in (P.mods.iterdir() if local_root else ()):
             root = mod / 'Root'
             if root.is_dir():
                 for file in root.rglob('*'):
@@ -859,7 +855,7 @@ class Session:
                 self.snapshot(file)
             for name in ('GameData.json', 'BuildData.json'):
                 self.snapshot(Path(info['rootBuilderData']) / name)
-        if not self.state.get('borrowedMO2'):
+        if not delegated and not self.state.get('borrowedMO2'):
             self.snapshot(P.mo2_ini)
         if vr:
             self.snapshot(info['settings'])
@@ -867,7 +863,7 @@ class Session:
         # our APIs change settings only in memory. Preserve those inputs too.
         for path in P.extra_files:
             self.snapshot(path)
-        for plugin in P.staged_plugins:
+        for plugin in (() if delegated else P.staged_plugins):
             source = Path(plugin['source'])
             target = staged_destination(P.overwrite, plugin['destination'])
             self.write(target, checked_payload(source, plugin['sha256'], 'Staged plugin hash mismatch'))
@@ -885,108 +881,114 @@ class Session:
         old_build = Path(info['rootBuilderData']) / 'BuildData.json' if info.get('rootBuilderData') and not info.get('rootBuilder') else None
         if old_build and old_build.exists():
             old_build.unlink()
-        # Isolated profile: never load or autosave over the owner's original saves.
-        if self.state.get('borrowedMO2'):
-            from . import profile_cache
-            key, profile_name = profile_cache.identity(source_profile, P.profiles, order_snapshot=source_order)
-            self.state['reusableProfile'] = {'key': key, 'name': profile_name}
-            self.state['testProfile'] = str(P.profiles / profile_name)
-            self.state['testProfileName'] = profile_name
-            self.save()
-            test_profile, reused = profile_cache.acquire(ROOT, P.profiles, key, profile_name,
-                                                        self.state['id'], atomic_json)
-            profile_cache.reset(test_profile, source_profile, self.dir / 'previous-profile', order_snapshot=source_order)
-            self.log('reusable-profile-prepared', profile=profile_name, reused=reused)
-        else:
+        if delegated:
             profile_name = 'Autotest-' + self.state['id']
-            test_profile = P.profiles / profile_name
-            if test_profile.exists():
-                raise Blocked('Generated test profile already exists')
-            self.state['testProfile'] = str(test_profile)
-            self.state['testProfileName'] = profile_name
+            self.state.update(testProfileName=profile_name, testProfile=str(P.profiles / profile_name),
+                              bridgeOwnsProfile=True)
             self.save()
-            test_profile.mkdir()
-            (test_profile / 'saves').mkdir()
-            profile_inputs.copy_profile_files(source_profile, test_profile, order_snapshot=source_order)
-        profile_inputs.pinned_order_documents(test_profile, order_pins)
-        order_evidence['verifiedCopyBeforePreparation'] = str(test_profile)
-        self.save()
-        self.log('profile-order-copy-verified', **order_evidence)
-        settings_file = test_profile / 'settings.ini'
-        settings_text = settings_file.read_text(encoding='utf-8-sig') if settings_file.exists() else '[General]\n'
-        for key in ('LocalSaves', 'LocalSettings'):
-            settings_text = set_ini(settings_text, 'General', key, 'true')
-        settings_file.write_text(settings_text, encoding='utf-8')
-        if not vr:
-            prepared = []
-            for name in ('Skyrim.ini', 'SkyrimCustom.ini'):
-                path = test_profile / name
-                before = sha(path) if path.is_file() else None
-                text = path.read_text(encoding='utf-8-sig') if path.exists() else '[General]\n'
-                path.write_text(set_ini(text, 'General', 'bAlwaysActive', '1'), encoding='utf-8')
-                prepared.append({'path': str(path), 'beforeSha256': before, 'sha256': sha(path)})
-            self.state['seBackgroundPreparation'] = {'files': prepared,
-                'scope': 'owned copied profile only; source profile unchanged'}
+        else:
+            # Isolated profile: never load or autosave over the owner's original saves.
+            if self.state.get('borrowedMO2'):
+                from . import profile_cache
+                key, profile_name = profile_cache.identity(source_profile, P.profiles, order_snapshot=source_order)
+                self.state['reusableProfile'] = {'key': key, 'name': profile_name}
+                self.state['testProfile'] = str(P.profiles / profile_name)
+                self.state['testProfileName'] = profile_name
+                self.save()
+                test_profile, reused = profile_cache.acquire(ROOT, P.profiles, key, profile_name,
+                                                            self.state['id'], atomic_json)
+                profile_cache.reset(test_profile, source_profile, self.dir / 'previous-profile', order_snapshot=source_order)
+                self.log('reusable-profile-prepared', profile=profile_name, reused=reused)
+            else:
+                profile_name = 'Autotest-' + self.state['id']
+                test_profile = P.profiles / profile_name
+                if test_profile.exists():
+                    raise Blocked('Generated test profile already exists')
+                self.state['testProfile'] = str(test_profile)
+                self.state['testProfileName'] = profile_name
+                self.save()
+                test_profile.mkdir()
+                (test_profile / 'saves').mkdir()
+                profile_inputs.copy_profile_files(source_profile, test_profile, order_snapshot=source_order)
+            profile_inputs.pinned_order_documents(test_profile, order_pins)
+            order_evidence['verifiedCopyBeforePreparation'] = str(test_profile)
             self.save()
-            self.log('se-background-profile-prepared', files=prepared)
-        if P.value.get('allow_owned_save_load') is True:
-            owned_saves = test_profile / 'saves'
-            from .profile_cache import regular_tree
-            regular_tree(test_profile)
-            ini = test_profile / 'Skyrim.ini'
-            text = ini.read_text(encoding='utf-8-sig') if ini.exists() else '[General]\n'
-            ini.write_text(set_ini(text, 'General', 'sLocalSavePath', str(owned_saves.resolve()) + '\\'), encoding='utf-8')
-            self.state['ownedSaveDirectory'] = str(owned_saves.resolve())
-            self.save()
-            self.log('owned-save-directory-prepared', directory=self.state['ownedSaveDirectory'])
-        fixture = self.state['scenario'].get('fixture')
-        if fixture:
-            from .fixture_files import stage
+            self.log('profile-order-copy-verified', **order_evidence)
+            settings_file = test_profile / 'settings.ini'
+            settings_text = settings_file.read_text(encoding='utf-8-sig') if settings_file.exists() else '[General]\n'
+            for key in ('LocalSaves', 'LocalSettings'):
+                settings_text = set_ini(settings_text, 'General', key, 'true')
+            settings_file.write_text(settings_text, encoding='utf-8')
+            if not vr:
+                prepared = []
+                for name in ('Skyrim.ini', 'SkyrimCustom.ini'):
+                    path = test_profile / name
+                    before = sha(path) if path.is_file() else None
+                    text = path.read_text(encoding='utf-8-sig') if path.exists() else '[General]\n'
+                    path.write_text(set_ini(text, 'General', 'bAlwaysActive', '1'), encoding='utf-8')
+                    prepared.append({'path': str(path), 'beforeSha256': before, 'sha256': sha(path)})
+                self.state['seBackgroundPreparation'] = {'files': prepared,
+                    'scope': 'owned copied profile only; source profile unchanged'}
+                self.save()
+                self.log('se-background-profile-prepared', files=prepared)
+            if P.value.get('allow_owned_save_load') is True:
+                owned_saves = test_profile / 'saves'
+                from .profile_cache import regular_tree
+                regular_tree(test_profile)
+                ini = test_profile / 'Skyrim.ini'
+                text = ini.read_text(encoding='utf-8-sig') if ini.exists() else '[General]\n'
+                ini.write_text(set_ini(text, 'General', 'sLocalSavePath', str(owned_saves.resolve()) + '\\'), encoding='utf-8')
+                self.state['ownedSaveDirectory'] = str(owned_saves.resolve())
+                self.save()
+                self.log('owned-save-directory-prepared', directory=self.state['ownedSaveDirectory'])
+            fixture = self.state['scenario'].get('fixture')
+            if fixture:
+                from .fixture_files import stage
 
-            source = P.fixture_dir or P.profiles / info['profile'] / 'saves'
-            try:
-                stage(source, test_profile / 'saves', fixture['saveStem'], fixture)
-            except ValueError as error:
-                raise Blocked(str(error)) from error
-            self.state['fixture'] = fixture
-            self.save()
-        if P.value.get('allow_owned_save_load') is True:
-            from .owned_saves import prepare_required_mapping_probe
-            prepare_required_mapping_probe(self,test_profile/'saves')
-        if vr:
-            from .root_builder import steamvr_modlist
-            modlist = test_profile / 'modlist.txt'
-            modlist.write_text(steamvr_modlist(modlist.read_text(encoding='utf-8-sig')), encoding='utf-8')
-        if P.value.get('copied_profile_mods') is not None:
-            from .copied_profile import apply as apply_copied_profile
-            apply_copied_profile(self, P.snapshot(), source_order=source_order)
-        if 'vr_virtual_calibration' in P.value:
-            from . import virtual_calibration
-            virtual_calibration.apply(self, P.snapshot(), source_profile, test_profile)
-        prefs = test_profile / 'SkyrimPrefs.ini'
-        if prefs.exists():
-            text = prefs.read_text(encoding='utf-8-sig')
-            for key in ('bSaveOnPause', 'bSaveOnTravel', 'bSaveOnWait', 'bSaveOnRest'):
-                text = re.sub(r'(?im)^(\s*' + key + r'\s*=).*$', r'\g<1>0', text)
-                text = set_ini(text, 'Main', key, '0')
-            prefs.write_text(text, encoding='utf-8')
-        if self.state.get('borrowedMO2') and self.state['scenario'].get('activationHandStartupFixture'):
-            raise Blocked('Activation-hand self-test fixture is not qualified with reusable profiles')
-        fixture_files=prepare_activation_profile(test_profile,self.state['scenario'],
-                                                 P.profiles/info['profile'],self.state['id'])
-        if fixture_files:
-            self.state['activationHandStartupFixture']={'files':fixture_files,
-                'scope':'explicit owned copied-profile self-test fixture; source profile unchanged'}
-            self.save()
-            self.log('activation-hand-copied-profile-fixture', files=fixture_files,
-                     sourceProfileUnchanged=True, cleanup='ordinary restore/archive/removal')
-        from .capture_artifact import prepare_screenshots
-        prepare_screenshots(self, test_profile, set_ini)
-        # MO2 stores its selected profile in memory, so only write while it is closed.
-        if not self.state.get('borrowedMO2'):
-            text = P.mo2_ini.read_bytes().decode('utf-8-sig')
-            text = re.sub(r'(?m)^selected_profile=.*$', lambda _: 'selected_profile=@ByteArray(' + profile_name + ')', text)
-            self.write(P.mo2_ini, text)
+                source = P.fixture_dir or P.profiles / info['profile'] / 'saves'
+                try:
+                    stage(source, test_profile / 'saves', fixture['saveStem'], fixture)
+                except ValueError as error:
+                    raise Blocked(str(error)) from error
+                self.state['fixture'] = fixture
+                self.save()
+            if P.value.get('allow_owned_save_load') is True:
+                from .owned_saves import prepare_required_mapping_probe
+                prepare_required_mapping_probe(self,test_profile/'saves')
+            if vr:
+                from .steamvr_profile import steamvr_modlist
+                modlist = test_profile / 'modlist.txt'
+                modlist.write_text(steamvr_modlist(modlist.read_text(encoding='utf-8-sig')), encoding='utf-8')
+            if P.value.get('copied_profile_mods') is not None:
+                from .copied_profile import apply as apply_copied_profile
+                apply_copied_profile(self, P.snapshot(), source_order=source_order)
+            if 'vr_virtual_calibration' in P.value:
+                from . import virtual_calibration
+                virtual_calibration.apply(self, P.snapshot(), source_profile, test_profile)
+            prefs = test_profile / 'SkyrimPrefs.ini'
+            if prefs.exists():
+                text = prefs.read_text(encoding='utf-8-sig')
+                for key in ('bSaveOnPause', 'bSaveOnTravel', 'bSaveOnWait', 'bSaveOnRest'):
+                    text = re.sub(r'(?im)^(\s*' + key + r'\s*=).*$', r'\g<1>0', text)
+                    text = set_ini(text, 'Main', key, '0')
+                prefs.write_text(text, encoding='utf-8')
+            if self.state.get('borrowedMO2') and self.state['scenario'].get('activationHandStartupFixture'):
+                raise Blocked('Activation-hand self-test fixture is not qualified with reusable profiles')
+            fixture_files=prepare_activation_profile(test_profile,self.state['scenario'],
+                                                     P.profiles/info['profile'],self.state['id'])
+            if fixture_files:
+                self.state['activationHandStartupFixture']={'files':fixture_files,
+                    'scope':'explicit owned copied-profile self-test fixture; source profile unchanged'}
+                self.save()
+                self.log('activation-hand-copied-profile-fixture', files=fixture_files,
+                         sourceProfileUnchanged=True, cleanup='ordinary restore/archive/removal')
+            from .capture_artifact import prepare_screenshots
+            prepare_screenshots(self, test_profile, set_ini)
+            # MO2 stores its selected profile in memory, so only write while it is closed.
+            if not self.state.get('borrowedMO2'):
+                text = P.mo2_ini.read_bytes().decode('utf-8-sig')
+                text = re.sub(r'(?m)^selected_profile=.*$', lambda _: 'selected_profile=@ByteArray(' + profile_name + ')', text)
+                self.write(P.mo2_ini, text)
         if not vr:
             self.log('configured', gameEdition='se', profile=profile_name, vrResourcesTouched=False)
             return
@@ -997,8 +999,9 @@ class Session:
         runtime = Path(info['runtime'])
         driver = runtime / 'drivers/null'
         # Disable autobuild's redirect case: registered SKSE is already game-root based.
-        self.write(P.game / 'openvr_api.dll',
-                   checked_payload(info['stockOpenVR'], info['stockOpenVRHash'], 'Stock OpenVR hash mismatch'))
+        if not P.value.get('bridge_environment'):
+            self.write(P.game / 'openvr_api.dll',
+                       checked_payload(info['stockOpenVR'], info['stockOpenVRHash'], 'Stock OpenVR hash mismatch'))
         driver_evidence = _stage_driver(self, driver, manifest, driver_archive)
         if manifest is not None:
             from . import hardware
@@ -1048,7 +1051,7 @@ class Session:
             else:
                 vr_driver.verify_staged(driver, dll_sha256=manifest['dllSha256'])
                 proof['fileAdapterSha256'] = manifest['dllSha256']
-        if plugins:
+        if plugins and not self.state.get('bridgeOwnsProfile'):
             overwrite = Path(configuration['overwrite'])
             expected = [{'destination': str(staged_destination(overwrite, plugin['destination'])),
                          'sha256': plugin['sha256']} for plugin in plugins]
@@ -1059,7 +1062,7 @@ class Session:
                 if not target.is_file() or sha(target) != plugin['sha256']:
                     raise Blocked('Prepared plugin differs at SKSE dispatch: ' + str(target))
         fixture = self.state.get('scenario', {}).get('fixture')
-        if fixture:
+        if fixture and not self.state.get('bridgeOwnsProfile'):
             from .fixture_files import verify
 
             if self.state.get('fixture') != fixture:
@@ -1095,14 +1098,16 @@ class Session:
                 raise Blocked('This Skyrim VR startup attempt is already reserved; recover its state')
         elif 'seSkseDispatch' in self.state or 'game' in self.state['launchIntents']:
             raise Blocked('This Skyrim SE startup attempt is already reserved; recover its state')
-        if not vr or self.state['preflight'].get('loaderContract') is not None:
+        delegated = self.state.get('bridgeOwnsProfile', False)
+        if not delegated and (not vr or self.state['preflight'].get('loaderContract') is not None):
             from .editions import validate_mo2_loader
             contract = validate_mo2_loader(P.mo2_ini.read_text(encoding='utf-8-sig'), P.snapshot())
             if (not vr and self.state.get('borrowedMO2')) or contract != self.state['preflight'].get('loaderContract'):
                 raise Blocked('Registered SKSE loader changed or cannot be verified for this MO2 instance')
         self.phase('start-mo2', 90)
         if self.state.get('borrowedMO2'):
-            self.bridge_profile(self.state['testProfileName'])
+            if not delegated:
+                self.bridge_profile(self.state['testProfileName'])
         else:
             if self.state.get('rootBuilder'):
                 root_builder.before_launch(self)
@@ -1125,7 +1130,7 @@ class Session:
         if not ping:
             raise Blocked('MO2 bridge readiness timeout; inspect MO2 log/windows')
         self.log('mo2-ping', result=ping)
-        if ping.get('profile') != self.state['testProfileName']:
+        if not delegated and ping.get('profile') != self.state['testProfileName']:
             raise Blocked('MO2 selected profile does not match the isolated profile')
         if ping.get('game') != selected['bridgeGame'] or Path(ping.get('modsPath', '')).resolve() != P.mods.resolve():
             raise Blocked('MO2 bridge belongs to a different game/instance')
@@ -1139,9 +1144,22 @@ class Session:
                 Path(bridge_identity.get('profilesPath', '')).resolve() != P.profiles.resolve()):
             raise Blocked('SKSE startup requires the exact live owned MO2 Bridge boot and profile directory')
         manager = owned_mo2[0]
+        if delegated:
+            if self.state.get('borrowedMO2'):
+                expected = self.state['preflight']['bridgeSession']
+                if (ping.get('profile') != self.state['preflight']['originalBridgeProfile']
+                        or any(expected.get(k) != bridge_identity.get(k) for k in ('instanceId','serverBootId'))):
+                    raise Blocked('Borrowed Bridge session changed before preparation')
+            self.state['bridgeOriginalProfile'] = ping.get('profile')
+            self.save()
         if not self.state.get('borrowedMO2'):
             self.state['mo2DownloadSession'] = {k: bridge_identity[k] for k in ('serverBootId', 'instanceId')}
             self.save()
+        if delegated:
+            from . import bridge_run
+            self.phase('prepare-environment', 120)
+            bridge_run.prepare(self, bridge_identity, manager, token, ping.get('profile'))
+            ping = request(P.bridge_port, 'ping', token=token, timeout=5)
         bridge = {'session': bridge_identity, 'ping': ping}
         try:
             launch_lineage.verify_context(self.state, bridge, manager, native=native)
@@ -1152,7 +1170,7 @@ class Session:
             from . import root_builder_passive
             root_builder_passive.verify_boot(self, bridge_identity)
         requires_vfs = launch_vfs.required(self.state['configuration'])
-        if requires_vfs:
+        if requires_vfs and not delegated:
             try:
                 bridge_vfs.require_capability(bridge_identity.get('capabilities'), count=len(launch_vfs.plan(self.state)))
             except ValueError as error:
@@ -1170,12 +1188,8 @@ class Session:
             except (RuntimeError, OSError, ValueError) as error:
                 raise Blocked('SteamVR startup admission: ' + str(error)) from error
         self.phase('start-skse', 180)
-        launch_body = {'binary': 'SKSE', 'wait': False,
-            'iUnderstandTheRisk': 'yes-I-read-the-docs-and-accept-irreversible-changes',
-            'expectedServerBootId': bridge_identity['serverBootId'], 'expectedInstance': bridge_identity['instanceId'],
-            'expectedProfile': self.state['testProfileName']}
         correlation = launch_receipts.reserve(self.state['id'], bridge_identity, manager, self.state['testProfileName'])
-        launch_body.update(launch_receipts.fields(correlation))
+        launch_body = launch_receipts.run_body(self.state, correlation)
         profile_check = (lambda: root_builder.verify_prelaunch_profile(self)) if self.state.get('rootBuilder') else None
         def send_launch(timeout):
             deadline = time.monotonic() + max(0, self.state['deadline'] - time.time())
@@ -1544,7 +1558,8 @@ class Session:
                     and p['pid'] == borrowed['pid'] and native.identity(p['pid']) == borrowed)]
             if busy:
                 raise RuntimeError(f'Unexpected session before Bridge restoration: {busy}')
-            self.bridge_profile(self.state['preflight']['originalBridgeProfile'], restoring=True)
+            if not self.state.get('bridgeOwnsProfile'):
+                self.bridge_profile(self.state['preflight']['originalBridgeProfile'], restoring=True)
         if pristine and idle and native.alive(idle):
             preserved = [p for p in busy if p['name'].lower() == 'modorganizer.exe' and
                          p['pid'] == idle['pid'] and native.identity(p['pid']) == idle]
@@ -1619,19 +1634,19 @@ class Session:
                 self.state['restoreErrors'].append({'path': 'root-builder-passive-view', 'error': str(error)})
                 self.save()
                 raise
-        if self.state.get('scenario', {}).get('requireSaveCustody') is True:
+        if not self.state.get('bridgeOwnsProfile') and self.state.get('scenario', {}).get('requireSaveCustody') is True:
             from .save_protection import finish as verify_original_saves
             verify_original_saves(self)
         steam_restore.reopen(self)
         profile = self.state.get('testProfile')
-        if self.state.get('reusableProfile'):
+        if not self.state.get('bridgeOwnsProfile') and self.state.get('reusableProfile'):
             from . import profile_cache
             value = self.state['reusableProfile']
             profile_cache.release(ROOT, P.profiles, value['key'], value['name'],
                                   self.state['id'], self.dir / 'test-profile', atomic_json)
             self.state['profileArchive'] = str(self.dir / 'test-profile')
             self.save()
-        elif profile and Path(profile).exists():
+        elif not self.state.get('bridgeOwnsProfile') and profile and Path(profile).exists():
             source = Path(profile).resolve()
             destination = (self.dir / 'test-profile').resolve()
             if source.parent != P.profiles.resolve() or source.name != 'Autotest-' + self.state['id'] or not destination.is_relative_to(RUNS.resolve()):
@@ -1720,8 +1735,14 @@ class Session:
             'seMotionCapability', 'seMotionAttempts', 'seLookCapability', 'seLookAttempts',
             'seInventoryActions', 'vrDriverQualification', 'vrMotionAttempts', 'qualificationModules', 'vrGripCapability', 'vrGripGeometry',
             'admissionId', 'dispatchInputs', 'guardianStartup', 'setupStarted', 'restorationNotRequired', 'saveCustody',
-            'preparedInputsAtDispatch', 'profileOrderInputs', 'qualificationProfileInputs', 'skseLogCleanup')
+            'preparedInputsAtDispatch', 'profileOrderInputs', 'qualificationProfileInputs', 'skseLogCleanup',
+            'bridgeSaveArchive', 'bridgeRecoveredSaves')
             if key in self.state)
+        if self.state.get('environmentLease'):
+            lease = self.state['environmentLease']
+            result['bridgeEnvironment'] = {k:lease[k] for k in (
+                'leaseId','state','runtime','lastFailure','clientReceiptAccepted','checkpointLaunchOperationId',
+                'screenshots','handReceipt','refused') if k in lease}
         if outcomes is not None:
             result['outcomes'] = outcomes
         if profile_startup is not None:
@@ -2124,7 +2145,7 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
     restart_budget = restart_plan(scenario)
     admission.stage = 'fixture_pins'
     fixture = scenario.get('fixture')
-    if fixture:
+    if fixture and not requested_configuration.get('bridge_environment'):
         folder = P.fixture_dir or P.profiles / profile / 'saves'
         for ext in ('ess', 'skse'):
             file = folder / (fixture['saveStem'] + '.' + ext)
@@ -2201,7 +2222,8 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         if launch_notice is not None and admission.data['launchNotice'].get('target'):
             from . import launch_target
             require().check_target(launch_notice, launch_target.managed(P.value, profile, driver_backend), info)
-        if qualifying:
+        delegated_qualification = qualifying and bool(P.value.get('bridge_environment'))
+        if qualifying and not delegated_qualification:
             from .qualification_inputs import profile_input_sha256, profile_inputs_from_preflight
             from .qualification_modules import preflight_pins
 
@@ -2230,8 +2252,12 @@ def _run(admission, profile, scenario_file, fault, restart_idle_mo2, order, driv
         executor_sources.preserve(source, source_snapshot)
         state['executorHashes'] = source_catalogue
         if expected:
-            state['dispatchInputs'] = run_inputs.recorded(observed, expected)
-        if expected_profile:
+            fields = [k for k in expected if k != run_inputs.PROFILE_FIELD or not delegated_qualification]
+            state['dispatchInputs'] = run_inputs.recorded(observed, fields)
+        if delegated_qualification:
+            state['qualificationPending'] = dict(expected={run_inputs.PROFILE_FIELD: expected[run_inputs.PROFILE_FIELD]}
+                                                 if expected_profile else {})
+        elif expected_profile:
             state['qualificationProfileInputs'] = approved_profile
         if qualifying and selected['edition'] == 'vr':
             if 'bundledDriverSha256' in driver_inputs:

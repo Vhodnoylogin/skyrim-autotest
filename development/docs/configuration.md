@@ -139,6 +139,109 @@ SE `inventory_movie` pins the expected Inventory SWF with a single lowercase
 game and the logical URL of the active Inventory movie during native input.
 See the [native Inventory contract](devbench-136-inventory-menu.md).
 
+### Native MO2 Bridge environment (development)
+
+Reconnect after switching Bridge implementations. With the native DLL,
+`connect` selects `bridge_environment: "mo2-environment/1"`. The launcher
+requires the matching live capability and a confirmed prepared environment
+before starting SteamVR or SKSE. A ready installation needs no root manager.
+Leave deployment, link ownership and generated-output routing to Bridge.
+Do not combine RootDNA with Root Builder. The executor never installs a
+manager, adopts a file or builds a new RootDNA definition.
+
+The lease belongs to one MO2 process, server boot and temporary profile.
+After the game and loader exit, Autotest requests restoration before closing
+MO2 or switching profiles. If confirmation is missing, keep the original
+instance open for recovery. An unverified response cannot authorize another
+deployment. Reconnecting does not replace recovery of an outstanding run.
+
+Autotest chooses the donor, names the isolated copy and sends the requirements
+for each run. Offline discovery locates the installed client and its optional
+extensions. Only the live Bridge can confirm the active mods, plugin order,
+DevBench provider, VFS winners and deployment. The client checks that the
+receipt belongs to this instance, server boot, profile and lease. A missing
+capability blocks the affected operation. A native installation never falls
+back to local profile edits. A version string alone cannot qualify a build.
+
+For each native launch and restart, the prepared game version must agree
+with the Launch Queue target. The Bridge executable digest and size must
+remain stable. After two DevBench health observations, Autotest checks
+the file version at the owned process path and rechecks the PID and
+creation time. See `prelaunchGameVersion` and `gameVersionProof` in the run.
+These checks bind the requested build without imposing a fixed release list.
+Each operation can still require its own runtime or provider capability.
+
+Keep Autotest runtime data outside the installation, checkout, game and MO2
+trees. Each run owns its results under `<runtime>/runs/<runId>/`. With
+the new portable Bridge layout, Bridge reads its own service configuration
+and registered resources in `<mo2>/runtime/MO2ApIBridge/`. The installed
+`plugins/mo2aibridge/runtime-layout.json` marker selects this location.
+
+Use one approved DevBench settings file. For a shared Overwrite configuration,
+register a separate prepared JSON in `environment-resources.json` as a
+`stagedPlugin` with the exact destination
+`SKSE/Plugins/devbench/config.json`. Pin the prepared file and, if occupied,
+the original Overwrite file using `beforeSha256`. Require
+`environmentDevBenchConfig=registered-json/1` even when the two hashes
+match. DevBench 1.44.0 can write missing defaults and change line endings
+when the game starts. A prelaunch VFS check alone cannot ensure restoration.
+Never send local registration paths in the HTTP request.
+Native `connect` leaves the existing settings alone. The prepared file must
+preserve their contents with `alwaysActive` set to true. The registry entry
+selects the input by resource ID, destination and SHA-256. An explicit
+`staged_plugins` entry can use these three fields without a local source path.
+An alternative is a positive VFS pin for ready settings in a protected mod.
+File Watchdog prevents staging in Overwrite. Install the required resources
+in a separate mod and pin them in that case.
+
+Agent mode and world snapshots use the edition's bundled
+`SkyrimWorldObserver.dll`. Register its exact bytes for
+`SKSE/Plugins/SkyrimWorldObserver.dll` or pin that existing VFS provider.
+The host pin for the built-in reader comes from Bridge when omitted. Autotest
+checks the loaded DLLs, provider schema, session identity and world generation
+before taking a sample. An explicit host pin must agree with the live provider.
+
+For owned saves require `environmentOwnedSaves=client-save-pairs/2`.
+The game must read the random mapping probe and Bridge must confirm its
+absence from physical aliases. After each exit Autotest reconciles the complete
+ESS and SKSE pairs with the game events and requests a checkpoint. On final
+return it copies the verified pairs to the run's `saves/` directory, checks
+sizes and SHA-256 again, and sends a receipt for that exact checkpoint before
+Bridge may remove the temporary profile. An unresolved pair requires recovery.
+No game results belong in the Bridge installation or shared Overwrite.
+
+An incomplete ESS or SKSE observation resets the stability timer. The
+executor waits within the existing deadline and reads again without sending
+a second save request. A missing event still fails the test. During explicit
+recovery of a failed run, an interrupted pair can be preserved in
+`recovered-saves/` if its exact name, acknowledgement, launch identity and
+the complete Bridge inventory match. This evidence cannot qualify a load.
+Keep the lease open when the game or the file set cannot be identified.
+Check the saved operation ID and terminal refusal details before recovery.
+Missing confirmation is never permission to repeat a mutation.
+
+For a managed SE restart the original live world supplies the localized
+load-confirmation settings. After restart the Papyrus VM may be paused
+at Main Menu. The executor matches the full text, button order and cancel
+index twice against the native menu in the new process. Only the ordered
+load events and the observed destination world can confirm completion.
+
+Native acceptance checklist
+
+1. Reconnect each test edition and verify the selected instance, original
+   profile and server boot. Require a scoped lease for the temporary copy.
+2. Verify VFS pins before launch. A mismatched pin must prevent launch.
+   Source fixtures must be in the donor profile. Calibration and temporary
+   plugins require matching registered Bridge resources.
+3. Test native screenshots and virtual VR hand startup only with the matching
+   capabilities. For owned saves use devbench-files, verify visibility in
+   game and reconcile the complete set of pairs after each exit.
+4. Wait for deployment return, checkpoint before restart, then verify the
+   archive, original profile and guarded exit. Preserve an unresolved lease
+   for recovery. Confirm the original saves and installation after cleanup.
+
+### Existing Python Bridge installations
+
 Optional `root_builder` and `root_builder_data` select the explicitly pinned VR
 Root Builder copy-mode lifecycle. The loader may be absent in the physical game
 root before MO2 autobuild, but its exact enabled source bundle must be present.
@@ -537,12 +640,23 @@ waiting. The first live reuse candidate exposed an immediate-busy cleanup failur
 its independent guardian subsequently restored the original profile/files. That
 historical normal failure remains a failed qualification, not a retroactive pass.
 
-Candidate allow_owned_save_load (boolean, default off) enables only attempt-owned
-save/load actions. It sets absolute sLocalSavePath in the copied profile before
-launch and validates the loaded native setting before any save or load. Generated
-ESS/SKSE files stay in that disposable profile and its evidence archive. Require
-an exact live qualification of the opt-in configuration; it does not enable
-process restart or access to owner saves.
+`allow_owned_save_load` (boolean, default off) enables attempt-owned save/load
+actions. It grants no access to owner saves or permission to restart. With
+native Bridge, verify the mapping in the game and the pair through Bridge.
+The client copies verified ESS/SKSE pairs to the external run's `saves`
+directory before requesting restoration. The legacy path uses a private
+profile and its own mapping checks.
+
+An optional `owned_fixture_confirmation` specifies the full `bodyText`, an
+ordered `buttons` array of two different labels and the zero-based `index` to
+answer. It requires an explicit game edition and owned loading. In SE it
+applies during fixture or owned-save loading. In virtual VR it applies only
+after the ordered load events for a pair created by this run, while waiting
+for gameplay to resume. It never applies to headset sessions, new games or
+imported VR fixtures. Supply the exact localized strings including whitespace.
+The client rechecks both the pair and the dialog before one native answer,
+verifies closure in VR and still requires a stable world in the expected cell.
+An unknown choice remains blocked. A lost reply cannot trigger a second answer.
 
 Additional opt-in candidates are `native_runtime_fixtures:true` and
 `subject_state_bindings`. Read docs/runtime-fixtures.md and

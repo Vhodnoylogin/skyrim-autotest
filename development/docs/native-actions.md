@@ -1,0 +1,217 @@
+# Skyrim Autotest 0.10.0 for Windows x64
+
+Run a sequence of in-game checks or let your model choose the next action
+from live observations. Both modes use the same six actions. The plugin is
+a DevBench extension, so there is no standalone Autotest launcher.
+
+## Install or upgrade
+
+1. Use a dedicated MO2 test instance with isolated saves and settings.
+   Back up existing profiles, settings and saves. Drain the existing queue.
+   Install [MO2 API Bridge 3.0.0](https://www.nexusmods.com/skyrimspecialedition/mods/194799)
+   in the manager and Launch Queue 0.7.0 once per account outside MO2.
+   Follow the Queue archive's START-HERE.md to configure targets and start the broker.
+2. Install the SKSE loader and scripts for your game and the corresponding
+   Address Library. Install [DevBench 1.46.0](https://www.nexusmods.com/skyrimspecialedition/mods/181326)
+   separately. Use the x64 Microsoft Visual C++ runtime. Check that DevBench
+   is reachable locally and registered in the game you control.
+3. Disable the previous Autotest core and any other copy of SkyrimWorldObserver.dll.
+   Install the matching SE/AE or VR ZIP directly as a separate MO2 mod.
+   The archive starts at the Data level. Verify the winning file is
+   `SKSE/Plugins/SkyrimWorldObserver.dll`. Keep documentation and notices with it.
+4. Use a controller that can call the local Queue CLI, Bridge HTTP API and
+   DevBench tools. Give it this guide, the Queue guide, the Bridge API and
+   the requested test. The in-game plugin has no access to your Bridge key.
+   Keep all service endpoints local and keep credentials out of prompts.
+   The 0.9.0 Python launcher, MCP commands and 0.6.0 Queue are incompatible.
+   Restore all previous components together if you roll back.
+
+Reference setups are Skyrim SE/AE 1.7.104.0 with SKSE64 2.3.1 and Skyrim VR
+1.4.15 with SKSEVR 2.0.12. Check the reported runtime, catalogue and required
+actions on every other build. SE/AE provider-specific SKEE and OBody observations
+are restricted to their qualified ABI. A reference to a node requires loaded 3D.
+
+### Preparing the game root
+
+Choose one method. The in-game plugin does not manage deployment.
+
+* With no root manager, install the matching SKSE files beside the game
+  executable before preparation. Install its Data files as a mod. For VR
+  include the original bindings directory. Verify the loader and file hashes.
+* With Root Builder, use the supported Bridge deployment configuration.
+* With RootDNA, remove Root Builder from the test instance's plugins directory
+  before using RootDNA. Follow the package manifest for the plugin folder
+  name (`root_dna`). For SKSEVR use three file links and a directory junction
+  for `bindings`. Individual hard links to the JSON files conflict with
+  source configuration protection.
+* With File Watchdog (`file_watchdog`), start with a clean, isolated Overwrite.
+  Do not request temporary staged plugins. Use a protected configuration
+  mod for DevBench and verify its VFS provider. After each exit wait for
+  verified sorting or a confirmed absence of output before continuing.
+
+For unattended tests enable DevBench's `alwaysActive` only in the dedicated
+setup. Use protected settings or a registered Bridge resource with known
+original bytes. Never overwrite shared user settings to obtain a pass.
+
+## Scope
+
+The game plugin runs C++ actions through a game adapter. The model uses
+Bridge before launch, after exit, on restart and during recovery. Neither
+Autotest nor Queue requires Python. Third-party MO2 plugins may have their
+own dependencies.
+
+The VR archive includes the open virtual headset and controller adapter.
+It is inactive by default. Virtual VR requires stock OpenVR and an external
+controller implementing the supplied driver protocol, exclusive input
+ownership and verified restoration. Do not replace a live headset session.
+The separate physical headset path needs its own qualification. Video,
+benchmarks, physics control and speech are outside these packages.
+
+## Session lifecycle
+
+1. Create an exclusive Queue ticket and acquire it. Keep heartbeats running.
+   Never interrupt a manual session. For MO2 use Bridge to observe the
+   instance, boot, selected profile and capabilities. Select a donor and a
+   new temporary profile ID, then request preparation. Record exact IDs,
+   VFS, profile, isolated saves and configuration evidence outside the mod.
+2. Ask Bridge to launch SKSE with the current lease, run ID and a unique
+   operation ID. On a lost response read the matching operation by route
+   and client operation ID with expected instance and boot. An unknown
+   result never authorizes another launch. A changed manager boot requires
+   recovery. Bind the Queue ticket to the confirmed live game.
+3. Find the DevBench tool `autotest` on the current game endpoint. MCP
+   arguments and the body of `POST /api/tool/autotest` have the same shape.
+   Read the catalogue below for each process and after a load. Verify
+   `game.edition` and `game.runtime` against the requested game. A catalogue
+   entry advertises implementation support. The world or an object might
+   still be unavailable at execution time.
+4. Use the same run ID as Bridge. For a command that modifies the game,
+   supply the entire unchanged command to Queue `permit` first. Every step
+   verifies its own process and launch. Keep detailed results, decisions
+   and operation IDs in a separate run directory. Never put credentials in
+   those reports. Re-read after a change of world generation.
+5. Observe the process exit through Bridge. Wait through deployment return
+   under the same lease. For owned saves, wait for a complete observation
+   and checkpoint the whole verified ESS and SKSE set, including byte sizes
+   and SHA-256. A partial observation means wait for a fresh GET within the
+   deadline. The model may then request a new launch within the same lease.
+   Bind it separately and discover its new session. Never reuse a permit.
+6. Before final restore, copy each confirmed pair to the caller's separate
+   run directory and verify the exact bytes. Supply the client save receipt
+   for nonempty pairs. Require Bridge to confirm the original profile and
+   environment, then return the ticket. On incomplete proof keep the ticket
+   in recovery and preserve all originals. Do not bypass Bridge by editing
+   the profile or deployment files.
+
+Menu navigation, new game, save and load are not among the six native
+actions below. Use DevBench's `menu` and `game` tools
+for those steps and verify actual game state. A successful save request
+requires both a newly listed save in game and a complete pair at Bridge.
+After loading, verify an independent marker such as an inventory count. Bridge handles the process and
+environment, not the act of saving inside the game.
+
+### Bridge and Queue checklist
+
+Keep the same queue ticket and environment lease across a restart. Use
+a new operation ID for every distinct change. Retain all intent records
+outside MO2 before sending requests.
+
+| Phase | Interface | Evidence required |
+| --- | --- | --- |
+| Discovery | GET `/session?include=ping`, GET `/environment?sourceProfile=…&devbench=1` | Instance, boot, selected profile, source order and provider |
+| Prepare | POST `/environment/prepare` | Temporary profile, lease, ready state, VFS pins and original protection |
+| Start | POST `/run` with SKSE, then GET `/operations` | Matching operation and run, exited loader, one related live game with exact creation time |
+| Bind | Queue `bind`, DevBench `autotest` catalogue | Fresh session and generation, matching game edition and version |
+| Observe | GET `/environment?saves=…&launchOperationId=…` | Complete, stable, independently verified pairs only |
+| Checkpoint | POST `/environment/checkpoint` at `awaitingCheckpoint` | All pairs, current launch ID, prepared state before restarting |
+| Return | POST `/environment/restore` with save receipt when required | Accepted receipt, restored profile and original data, then Queue release |
+
+Supply all identity fields from the current Bridge API. Capability checks
+include `environmentScope=profile-vfs-deployment/1`, `launchBinding=lease-process/1`,
+`operationLookup=route-operation/1`, `launchStatus=bound-launch/1`,
+`environmentReservation=manager-reservation/1` and observer access. The
+save workflow additionally needs `environmentOwnedSaves=client-save-pairs/2`.
+An unavailable optional capability rules out only the affected workflow.
+
+## Discover
+
+```json
+{"protocol":"autotest-actions/1","operation":"catalog"}
+```
+
+The reply includes `session`, `generation`, `game`, `actions` and `limits`.
+Inspect each action's `available`, `reason`, `modifies`, `requires`, `args`,
+`result`, `space` and units. Substitute the actual run, session, generation,
+object IDs and a fresh command ID in the examples below. Names and FormIDs
+belong to the Skyrim adapter.
+
+| Action | Arguments | Successful observation |
+| --- | --- | --- |
+| `inspect.scene` | `{}` | Readiness, loading, main menu, pause, character creation and modal flags |
+| `object.pose` | `ref` | Reference XYZ in engine units, angles in radians, scale, cell and world |
+| `model.node` | `ref`, `name`, optional `firstPerson` | Loaded node translations, scales and row-major rotations in local and world space |
+| `ui.menu` | `name` | Exact menu name, open and paused flags |
+| `inventory.count` | `item` | Player item count |
+| `inventory.add` | `item`, `quantity` | Measured before, added and final counts for 1â€“100 items |
+
+Use `player` or a nonzero runtime reference such as `0x00000014` for
+`ref`. For `item` use a nonzero runtime inventory base FormID. Confirm the
+ID in the actual load order. Spatial results include a monotonic sampling
+time. A missing frame is represented by null. A node's transform alone
+cannot establish deformed mesh vertices or final rendered appearance.
+
+## Execute
+
+A script checks all step shapes and known capabilities before it starts.
+It stops on the first failure. Earlier completed actions remain in effect.
+Only a nonempty object may be used for `expect`. Objects match recursively
+by the named fields, arrays match in order and numeric types must agree.
+
+```json
+{
+  "protocol":"autotest-actions/1","operation":"script",
+  "run":"20270102-120000-abc123","session":"100-111","generation":1,
+  "id":"inspect-01","timeoutMs":5000,
+  "steps":[
+    {"action":"inspect.scene","args":{},"expect":{"ready":true}},
+    {"action":"object.pose","args":{"ref":"player"}},
+    {"action":"inventory.count","args":{"item":"0x0000000F"}}
+  ]
+}
+```
+
+An agent sends one step at a time with the same syntax. The following
+example modifies an owned test save and requires a matching write permit.
+
+```json
+{
+  "protocol":"autotest-actions/1","operation":"agent",
+  "run":"20270102-120000-abc123","session":"100-111","generation":1,
+  "id":"add-02","steps":[
+    {"action":"inventory.add","args":{"item":"0x0000000F","quantity":1}}
+  ]
+}
+```
+
+## Retrieve measurements and reconcile timeouts
+
+```json
+{
+  "protocol":"autotest-actions/1","operation":"receipt","detail":"raw",
+  "run":"20270102-120000-abc123","session":"100-111","id":"inspect-01"
+}
+```
+
+Default output is compact. Raw output adds the original measurement where
+available. The receipt covers the same sample with no new game action.
+The last 16 results are retained in the process. Older IDs stay reserved.
+An ID conflict, expired receipt, uncertain write, lost process or missing
+confirmation must never trigger an automatic retry. Inspect the actual
+result first. After `generationChanged` or `staleGeneration`, read the
+catalogue and check the new scene before deciding on another command.
+
+The input schema ships as `actions.schema.json`. Limits apply to UTF-8
+bytes as well as argument shapes. Up to 64 steps share one 10â€“30000 ms
+deadline, default 5000 ms. Inventory mutation dispatch is limited to 500 ms.
+IDs use 1â€“128 ASCII letters, digits, dots, underscores or hyphens. The
+process accepts up to 16384 distinct admitted command IDs.

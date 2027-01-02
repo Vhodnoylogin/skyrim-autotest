@@ -212,7 +212,7 @@ def verify(directory, section, index):
             required_sources.add('scenarios.py')
         _require(required_sources <= source.keys(),
                  'Snapshot series lacks its original executor source pins')
-        output['executorSource'] = _archived_source_proof(directory, source)
+        output['executorSource'] = _archived_source_proof(directory, source, state['gameEdition'])
         _require(test_extension.archive_endpoint_evidence(directory, state),
                  'Snapshot series replay requires original owned DevBench endpoint evidence')
         evidence = slot['raw']['evidence']

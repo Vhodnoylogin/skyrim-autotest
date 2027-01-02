@@ -40,6 +40,8 @@ def _admitted_images(state, result, game):
             or type(state.get('inspectDependencyModuleEvidenceVersion')) is not int
             or state['inspectDependencyModuleEvidenceVersion'] != 1):
         return {}
+    from .inspect_dependencies import bound
+    dependencies = bound(state, dependencies)
     context = admission.get('context', {})
     images = admission.get('modules')
     if (not isinstance(context, dict) or not isinstance(images, dict)

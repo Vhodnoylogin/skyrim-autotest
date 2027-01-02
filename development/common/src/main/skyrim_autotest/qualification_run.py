@@ -105,12 +105,14 @@ def _source_proof(directory, state):
     package = Path(__file__).parent
     source = state.get('executorHashes')
     executor_sources.require_current(package, source, 'Run requires the exact executor build that produced its archive')
-    return _archived_source_proof(directory, source)
+    return _archived_source_proof(directory, source, state['gameEdition'])
 
 
-def _archived_source_proof(directory, source):
-    _require(type(source) is dict and len(source) <= 512
-             and {'runner.py', 'se_motion.py', 'scenario_evidence.py'} <= source.keys(),
+def _archived_source_proof(directory, source, edition):
+    # An edition-specific install excludes the other edition's execution modules.
+    required = {'se': 'se_motion.py', 'vr': 'vr_driver.py'}
+    _require(edition in required and type(source) is dict and len(source) <= 512
+             and {'runner.py', required[edition], 'scenario_evidence.py'} <= source.keys(),
              'Run lacks its archived executor source catalogue')
     for name, expected in source.items():
         _require(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*\.(py|h|json)', name)

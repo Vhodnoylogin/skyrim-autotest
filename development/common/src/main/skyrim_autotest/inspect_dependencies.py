@@ -13,16 +13,19 @@ INSPECT_ENDPOINT_EVIDENCE = 1
 INSPECT_MODULE_EVIDENCE = 1
 
 
-def policy(value):
+def policy(value, *, bridge_world=False):
     from .inspect_extension import _DLL, _PATH, _PROVIDER, _SHA256, _name
     from .semantic_companion import result_type
 
     if type(value) is not dict or not 1 <= len(value) <= 8:
         raise ValueError('inspect_dependencies requires between one and eight named providers')
     for kind, declaration in value.items():
-        if not _name(kind, _PROVIDER) or kind == 'extensions' or type(declaration) is not dict or set(declaration) != {
-            'inputSchemaSha256', 'modules', 'probe',
-        }:
+        fields = {'inputSchemaSha256', 'modules', 'probe'}
+        deferred = (bridge_world and kind == 'world_observer' and type(declaration) is dict
+                    and declaration.get('devbenchSource') == 'bridge')
+        if deferred:
+            fields.add('devbenchSource')
+        if not _name(kind, _PROVIDER) or kind == 'extensions' or type(declaration) is not dict or set(declaration) != fields:
             raise ValueError('Inspect dependency requires a provider, schema pin, module pins and probe')
         if not _name(declaration['inputSchemaSha256'], _SHA256):
             raise ValueError('Inspect dependency requires the canonical input schema SHA-256')
@@ -30,7 +33,8 @@ def policy(value):
         if (type(modules) is not dict or not 1 <= len(modules) <= 4 or
                 any(not _name(name, _DLL) or not _name(hash_value, _SHA256) for name, hash_value in modules.items()) or
                 len({name.casefold() for name in modules}) != len(modules) or
-                not any(name.casefold() == 'devbench.dll' for name in modules)):
+                (deferred and set(modules) != {'skyrimworldobserver.dll'}) or
+                (not deferred and not any(name.casefold() == 'devbench.dll' for name in modules))):
             raise ValueError('Inspect dependency requires unique DLL pins including DevBench.dll')
         probe = declaration['probe']
         if type(probe) is not dict or set(probe) != {'args', 'equals'}:
@@ -43,6 +47,26 @@ def policy(value):
                     for path, item in expected.items())):
             raise ValueError('Inspect dependency probe requires bounded JSON arguments and scalar expected fields')
     return copy.deepcopy(value)
+
+
+def bound(state, dependencies):
+    """Bind the bundled reader to the selected host without changing dispatch fingerprints."""
+    if not isinstance(dependencies, dict):
+        return dependencies
+    world = dependencies.get('world_observer')
+    if not isinstance(world, dict) or 'devbenchSource' not in world:
+        return dependencies
+    from .world_state import HOST
+    host = state.get('preflight', {}).get('sourceDevBench')
+    if (not state['configuration'].get('bridge_environment') or not isinstance(host, dict)
+            or host.get('path', '').casefold() != HOST.casefold() or not host.get('real')
+            or host.get('absent') or not host.get('sha256')):
+        raise ValueError('World observation requires a resolved Bridge DevBench provider')
+    resolved = policy(dependencies, bridge_world=True)
+    declaration = resolved['world_observer']
+    del declaration['devbenchSource']
+    declaration['modules']['devbench.dll'] = host['sha256']
+    return policy(resolved)
 
 
 def controller_dependencies(steps, configuration):
@@ -214,7 +238,7 @@ def ensure(session, deadline):
         return
 
     with fence_devbench(session):
-        _ensure(session, deadline, dependencies)
+        _ensure(session, deadline, bound(state, dependencies))
 
 
 def _ensure(session, deadline, dependencies):
@@ -248,8 +272,10 @@ def _ensure(session, deadline, dependencies):
         raise ValueError('Inspect dependency module binding changed during its probe')
     backend.guard_world()
     backend.remaining()
-    if (context != _context(state, state.get('configuration', {}).get('inspect_dependencies')) or
-            not native.alive(game)):
+    # The original plan deliberately leaves the host digest to Bridge. Resolve
+    # the current declaration again so a changed binding still fails admission.
+    current = bound(state, state.get('configuration', {}).get('inspect_dependencies'))
+    if context != _context(state, current) or not native.alive(game):
         raise ValueError('Owned inspect dependency world changed during admission')
     result = {'context': context, 'providers': providers, 'modules': pinned_images}
     state['inspectDependencyAdmission'] = result
@@ -266,6 +292,7 @@ def validate_request(session, args):
     kind = args.get('kind')
     if type(kind) is not str or kind not in dependencies:
         return
+    dependencies = bound(state, dependencies)
     admission = state.get('inspectDependencyAdmission', {})
     descriptor = admission.get('providers', {}).get(kind)
     if admission.get('context') != _context(state, dependencies) or not descriptor or not _matches(descriptor['inputSchema'], args):
@@ -290,8 +317,8 @@ def _observe(session, args, deadline):
     if any(before[key] != admission['context'][key] for key in keys):
         raise ValueError('Owned inspect dependency world changed before reading: ' + args['kind'])
     kind = args['kind']
-    pins = {name.casefold(): sha for name, sha in
-            session.state['configuration']['inspect_dependencies'][kind]['modules'].items()}
+    dependencies = bound(session.state, session.state['configuration']['inspect_dependencies'])
+    pins = {name.casefold(): sha for name, sha in dependencies[kind]['modules'].items()}
     expected = {name: admission['modules'][name] for name in pins}
     modules_before = _images(backend, before['game'], pins)
     if modules_before != expected:

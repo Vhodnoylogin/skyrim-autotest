@@ -40,7 +40,7 @@ def check_staging_limits(configuration):
                                sizeBytes=size, limitBytes=MAX_FILE_BYTES)
 
 
-def validate_staged_rows(plugins):
+def validate_staged_rows(plugins, *, managed=False):
     """Report malformed staging declarations before consulting the environment."""
     if not isinstance(plugins, list):
         raise _field_error('staged_plugins', 'invalid-type', 'must be an array')
@@ -49,6 +49,14 @@ def validate_staged_rows(plugins):
         row = f'staged_plugins[{index}]'
         if not isinstance(plugin, dict):
             raise _field_error(row, 'invalid-type', 'must be an object')
+        if managed and 'resourceId' in plugin:
+            from .bridge_environment import _resource
+            from .session_guard import Blocked
+            try:
+                _resource(plugin, plugin=True)
+            except Blocked as error:
+                raise _field_error(row, 'invalid-value', str(error)) from error
+            continue
         if plugin.keys() != fields:
             missing = sorted(fields - plugin.keys())
             unexpected = sorted({key if isinstance(key, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,63}', key)
@@ -95,7 +103,7 @@ PATH_KEYS = {"runtime", "mo2", "mo2_exe", "mo2_ini", "game", "mods", "profiles",
 REQUIRED = {"runtime", "mo2", "game", "mods", "profiles", "overwrite", "bridge_token", "openvr_paths", "skse_logs"}
 CONFIG_KEYS = PATH_KEYS | {
     'allow_background_physical_vr', 'allow_owned_save_load', 'allow_steam_client_restart',
-    'boundary_collection', 'bridge_port', 'collected_files', 'controller_start_positions_metres',
+    'boundary_collection', 'bridge_environment', 'bridge_port', 'bridge_source_order', 'collected_files', 'controller_start_positions_metres',
     'copied_profile_mods', 'crash_capture', 'devbench_runtime_files', 'engine_hit_witness', 'extra_files',
     'fixture_actor_allowlist', 'fixture_actor_base_allowlist', 'game_edition', 'inspect_dependencies',
     'interactive_session', 'inventory_movie', 'native_runtime_fixtures', 'native_session',
@@ -140,7 +148,7 @@ def configure(value, base=None, *, discover_installed=False):
     unknown = set(value) - CONFIG_KEYS - set(legacy_adapters.features('CONFIG'))
     if unknown:
         raise ConfigurationError("Unknown configuration fields: " + ", ".join(sorted(unknown)))
-    plugins = validate_staged_rows(value.get('staged_plugins', []))
+    plugins = validate_staged_rows(value.get('staged_plugins', []), managed=bool(value.get('bridge_environment')))
     base = Path(base or Path.cwd()).resolve()
     result = dict(value)
     result['game_edition'] = selected['edition']
@@ -199,7 +207,9 @@ def configure(value, base=None, *, discover_installed=False):
         result['test_extensions'] = _validated(pin_paths, result['test_extensions'], base, errors=(ValueError, OSError, RuntimeError))
     if 'inspect_dependencies' in result:
         from .inspect_dependencies import policy as inspect_policy
-        result['inspect_dependencies'] = _validated(inspect_policy, result['inspect_dependencies'], errors=(TypeError, ValueError))
+        def inspect_inputs(declarations):
+            return inspect_policy(declarations, bridge_world=bool(result.get('bridge_environment')))
+        result['inspect_dependencies'] = _validated(inspect_inputs, result['inspect_dependencies'], errors=(TypeError, ValueError))
     if 'copied_profile_mods' in result:
         from .copied_profile import validate as validate_copied_profile
         if selected['edition'] != 'se' or result.get('reuse_test_profile'):
@@ -247,8 +257,9 @@ def configure(value, base=None, *, discover_installed=False):
     if any('npcPersistenceRoster' in result.get(key, {}) for key in ('native_session', 'interactive_session')) and selected['edition'] != 'se':
         raise ConfigurationError('Generic NPC persistence requires the explicit SE target')
     if 'owned_fixture_confirmation' in result:
-        if selected['edition'] != 'se' or result.get('allow_owned_save_load') is not True:
-            raise ConfigurationError('Owned fixture confirmation requires explicit SE owned-save loading')
+        if (result.get('allow_owned_save_load') is not True
+                or value.get('game_edition') not in ('se', 'vr') or 'vr_hardware' in result):
+            raise ConfigurationError('Owned fixture confirmation requires explicit SE or virtual VR owned-save loading')
         from .fixture_confirmation import validate_policy
         result['owned_fixture_confirmation'] = _validated(validate_policy, result['owned_fixture_confirmation'])
     if 'se_shutdown' in result:
@@ -269,7 +280,14 @@ def configure(value, base=None, *, discover_installed=False):
             raise ConfigurationError('Virtual calibration requires the VR target')
         from . import virtual_calibration
         try:
-            virtual_calibration.read(result)
+            if result.get('bridge_environment'):
+                spec = result['vr_virtual_calibration']
+                if (not isinstance(spec, dict) or set(spec) not in ({'source','sha256'}, {'resourceId','sha256'})
+                        or not isinstance(spec.get('sha256'), str) or not re.fullmatch('[0-9a-f]{64}', spec['sha256'])
+                        or 'vr_hardware' in result):
+                    raise ValueError('Bridge VR calibration requires a registered SHA-256 and virtual VR')
+            else:
+                virtual_calibration.read(result)
         except (OSError, ValueError) as error:
             raise ConfigurationError(str(error)) from error
     if 'vr_grip_fixture_transition' in result:
@@ -288,6 +306,15 @@ def configure(value, base=None, *, discover_installed=False):
                 selected['edition'] != 'se' or result.get('se_new_game_ui') is not True or
                 result.get('se_fixture_anchor') != 'qasmoke-west-navmesh-v1'):
             raise ConfigurationError('se_fixture_transition requires the explicit native SE New Game and QASmoke anchor recipe')
+    if 'bridge_source_order' in result:
+        from .bridge_environment import _hashes
+        if not result.get('bridge_environment') or not _hashes(result['bridge_source_order']):
+            raise ConfigurationError('bridge_source_order needs the three native Bridge sourceOrder.orderSha256 values')
+    if 'bridge_environment' in result:
+        from .bridge_environment import SCHEMA as environment_schema
+        if result['bridge_environment'] != environment_schema or any(
+                key in result for key in ('root_builder', 'root_builder_data', 'root_builder_passive')):
+            raise ConfigurationError('Bridge environment requires its own schema and exclusive control of deployment')
     if 'root_builder' in result:
         from .root_builder import configuration
         result['root_builder'] = _validated(configuration, result['root_builder'], label='Invalid Root Builder policy: ', errors=_POLICY_ERRORS)
@@ -385,6 +412,11 @@ def configure(value, base=None, *, discover_installed=False):
             path = Path(result[key]).expanduser()
             result[key] = str((base / path).resolve())
     mo2 = Path(result["mo2"])
+    if discover_installed:
+        from .bridge_environment import installed, runtime as bridge_runtime
+        if (installed(mo2) != bool(result.get('bridge_environment'))
+                or result.get('bridge_environment') and Path(result['bridge_token']).parent != bridge_runtime(mo2)):
+            raise ConfigurationError('MO2 Bridge deployment changed. Run connect again for this instance.')
     result.setdefault("mo2_exe", str(mo2 / "ModOrganizer.exe"))
     result.setdefault("mo2_ini", str(mo2 / "ModOrganizer.ini"))
     result.setdefault("fixture_dir", None)
@@ -429,6 +461,9 @@ def configure(value, base=None, *, discover_installed=False):
                 for dependency in result.get('inspect_dependencies', {}).values()
                 for name, digest in dependency['modules'].items()):
             raise ConfigurationError('Staged DLL SHA-256 conflicts with an inspect dependency pin: ' + target.name)
+        if 'resourceId' in plugin:
+            normalized.append(dict(plugin))
+            continue
         try:
             source = str((base / Path(plugin['source']).expanduser()).resolve())
         except (OSError, RuntimeError, ValueError) as error:
@@ -443,7 +478,7 @@ def configure(value, base=None, *, discover_installed=False):
             result['vfs_pins'] = launch_vfs.steamvr_pins(result.get('vfs_pins', []))
         if 'plugin_order_pins' in result:
             result['plugin_order_pins'] = plugin_order.policy(result['plugin_order_pins'])
-        if launch_vfs.required(result):
+        if launch_vfs.required(result) or result.get("bridge_environment"):
             launch_vfs.configured_plan(result)
     except ValueError as error:
         raise ConfigurationError(str(error)) from error
@@ -462,8 +497,9 @@ def configure(value, base=None, *, discover_installed=False):
     # config-check and the runner. Recovery uses an already frozen configuration.
     if discover_installed:
         check_staging_limits(result)
-        from .installed_plugins import discover
-        _validated(discover, result, mods, errors=(ValueError, OSError, RuntimeError))
+        if not result.get('bridge_environment'):
+            from .installed_plugins import discover
+            _validated(discover, result, mods, errors=(ValueError, OSError, RuntimeError))
     P.value = result
     return P.snapshot()
 

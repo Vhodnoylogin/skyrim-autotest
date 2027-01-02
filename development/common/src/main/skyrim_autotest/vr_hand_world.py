@@ -19,6 +19,8 @@ def target_query(reference):
 def require_configuration(configuration):
     declaration = configuration.get('inspect_dependencies', {}).get(KIND)
     modules = {name.casefold() for name in declaration['modules']} if declaration else set()
+    if declaration and configuration.get('bridge_environment') and declaration.get('devbenchSource') == 'bridge':
+        modules.add('devbench.dll')
     if not {'devbench.dll', 'skyrimworldobserver.dll'} <= modules:
         raise ValueError('Virtual Vive world observation requires a pinned World Observer inspect dependency')
 

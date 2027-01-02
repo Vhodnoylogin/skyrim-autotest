@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import urllib.request
@@ -105,6 +106,7 @@ def main():
     api_dir = build/'external/devbench-api'
     api_pins = legacy.devbench_api.stage(api_dir, args.devbench_api_cache)
     source_paths = [legacy.HOST_HEADER, ROOT/'CMakeLists.txt', ROOT/'se-dependencies.json', Path(__file__)]
+    source_paths += legacy.adapter_sources()
     source_paths += sorted(p for p in (ROOT/'src').glob('*') if p.is_file())
     source_paths += sorted(p for p in (ROOT/'tests').glob('*') if p.is_file())
     source_paths += [ROOT/'tools/build.py', Path(legacy.devbench_api.__file__), legacy.devbench_api.LOCK]
@@ -117,7 +119,7 @@ def main():
                '-DOBSERVER_SE_LINK_LIBRARIES='+';'.join(str(p) for p in links),
                '-DDEVBENCH_API_DIR='+str(api_dir), '-DOBSERVER_PROVIDER_API_DIR='+str(provider_dir)]
     subprocess.run(command, check=True)
-    subprocess.run([cmake, '--build', str(build), '--config', 'Release', '--parallel', '4'], check=True)
+    subprocess.run([cmake, '--build', str(build), '--config', 'Release', '--parallel', os.getenv('CMAKE_BUILD_PARALLEL_LEVEL','4')], check=True)
     ctest = str(Path(cmake).with_name('ctest.exe'))
     subprocess.run([ctest, '--test-dir', str(build), '-C', 'Release', '--output-on-failure'], check=True)
     _, _, final_headers = verify_sdk(sdk, pins)

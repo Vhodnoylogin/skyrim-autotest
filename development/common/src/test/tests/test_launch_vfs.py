@@ -11,6 +11,39 @@ from test_bridge_vfs import CONTEXT, ENTRIES, PROFILE_DIR, UNWANTED, absence_pin
 
 
 class LaunchVfsPlanTests(unittest.TestCase):
+    def test_native_lease_vfs_is_bound_to_the_profile_and_each_launch(self):
+        requested = dict(requiredMods=['Host'], pluginOrder=dict(active=['A.esp'], inactive=[]))
+        checks = dict(requested, verified=True, modOrderSha256='c'*64, pluginOrderSha256='d'*64)
+        pins = [ENTRIES[0], dict(ENTRIES[1], path='A.esp'), *absence_pins(1)]
+        cfg = dict(bridge_environment='mo2-environment/1', vfs_pins=pins, required_mods=['Host'],
+                   plugin_order_pins=requested['pluginOrder'])
+        lease = dict(CONTEXT, leaseId='a'*32, requirements=checks, manager=dict(pid=24))
+        state = dict(id='run', configuration=cfg, environmentLease=lease, bridgeOwnsProfile=True,
+                     preflight=dict(sourceDevBench=launch_vfs.normalize_pins(pins)[0]))
+        target = dict(runId='run', context=CONTEXT, manager=lease['manager'], observedAt=time.time(),
+                      operationId='first', bridgePort=8930)
+        files = observation()['files']
+        files[1]['path'] = 'A.esp'
+        files.append(missing_row(pins[-1]['path']))
+        data = dict(checked=3, mismatches=0, items=[dict(row, matches=True, expected=pin)
+                    for row,pin in zip(files,pins)])
+        row = dict(leaseId=lease['leaseId'], evidence=dict(requirements=checks, vfs=data))
+        self.assertTrue(launch_vfs.required(cfg))
+        proof = launch_vfs.environment_proof(state, target, row)
+        launch_vfs.require_proof(proof, state=state, target=target)
+        with self.assertRaises(ValueError):
+            launch_vfs.require_proof(proof, state=state, target=dict(target, operationId='second'))
+        for pos, field, value in ((0,'matches',1), (0,'sha256','c'*64), (0,'expected',pins[1]),
+                                  (1,'real',pins[0]['real']), (2,'status','verified'), (2,'winner','Unknown')):
+            bad = deepcopy(proof)
+            bad['vfs']['items'][pos][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                launch_vfs.require_proof(bad, state=state, target=target)
+        bad = deepcopy(proof)
+        bad['requirements']['pluginOrder']['active'] = []
+        with self.assertRaises(ValueError):
+            launch_vfs.require_proof(bad, state=state, target=target)
+
     def setUp(self):
         self.configuration = {
             'overwrite': r'D:\MO2\overwrite',

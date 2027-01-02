@@ -123,7 +123,7 @@ def verify(directory):
         _require(se_motion.planned(scenario, state['configuration']), 'No declared SE movement holds in the archived scenario')
         _require(all(json_equal(state[key], result.get(key)) for key in ('seMotionCapability', 'seMotionAttempts')),
                  'Final result differs from archived SE motion state')
-        source = _archived_source_proof(directory, state['executorHashes'])
+        source = _archived_source_proof(directory, state['executorHashes'], state['gameEdition'])
         slots = qualification_steps._read_receipts(directory, 'steps', scenario['steps'], run_id, state['configuration'])
         selected = [slot for slot in slots if witness.tracks_step(slot)]
         for slot in selected:

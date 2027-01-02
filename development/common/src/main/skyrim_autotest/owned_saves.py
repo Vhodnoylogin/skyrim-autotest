@@ -145,13 +145,13 @@ def require_clean_save(row):
 
 def load_request(state, stem, *, fixture=False, se_restart=False):
     """A strict native load must use the engine folder. Never retry with a dir override."""
-    from .save_mapping import VR_NONCE_MODE as MODE
+    from .save_mapping import NATIVE_ALIASES
     request = {'action': 'load', 'name': stem}
     if supports(state, 'savePlugins'):
         request['requirePlugins'] = True
     elif state.get('devbenchFeatures', {}).get('savePlugins', False) is None:
         raise ValueError('Incomplete DevBench plugin checks; refusing an unchecked load')
-    elif not (fixture or se_restart or state.get('ownedSaveMappingProbe', {}).get('kind') == MODE):
+    elif not (fixture or se_restart or state.get('ownedSaveMappingProbe', {}).get('kind') in NATIVE_ALIASES):
         request['dir'] = state['ownedSaveDirectory']
     return request
 
@@ -179,6 +179,14 @@ def verify_mo2_save_mapping(backend, target, observed):
     import configparser
     from . import save_mapping
     state=backend.s.state
+    if state.get('environmentLease', {}).get('ownedSaves'):
+        probe = state['environmentLease']['mapping']
+        expected = Path(state['configuration']['skse_logs']).parent / save_mapping.ALIAS
+        receipt = save_mapping.read_probe(backend, probe['marker'], probe['nonce'], expected)
+        backend.s.log('owned-save-virtual-mapping-verified', nativeReceipt=receipt, basis='Bridge and DevBench',
+                      marker='Autotest_Map_' + probe['marker'], game=state['game'],
+                      launchOperationId=state['environmentLease']['launchOperationId'])
+        return
     settings=configparser.ConfigParser(interpolation=None)
     settings.read(target.parent/'settings.ini',encoding='utf-8-sig')
     if not all(settings.getboolean('General',key,fallback=False) for key in ('LocalSaves','LocalSettings')):
@@ -233,6 +241,14 @@ def _owned_directory(state):
     if state.get('configuration', {}).get('allow_owned_save_load') is not True:
         raise ValueError('Owned save/load is not enabled for this executor')
     profile = Path(state['testProfile'])
+    lease = state.get('environmentLease', {})
+    if state['configuration'].get('bridge_environment'):
+        target = Path(state['configuration']['profiles']) / ('Autotest-' + state['id']) / 'saves'
+        if (not lease.get('ownedSaves') or lease['state'] != 'prepared' or profile != target.parent
+                or lease['profile'] != state['testProfileName'] or profile.name != lease['profile']
+                or Path(lease['saveDirectory']) != target or Path(state['ownedSaveDirectory']) != target):
+            raise ValueError('Owned save directory differs from Bridge lease')
+        return target
     expected = Path(state['configuration']['profiles']).resolve() / state['testProfileName']
     if (not state['testProfileName'].startswith('Autotest-') or profile.resolve() != expected or
             profile.name == state['preflight']['profile']):
@@ -245,14 +261,14 @@ def _owned_directory(state):
 
 
 def directory(backend):
-    from .save_mapping import VR_NONCE_MODE
+    from .save_mapping import NATIVE_ALIASES
 
     target = _owned_directory(backend.s.state)
     observed = backend.pap('Utility', 'GetINIString', ['sLocalSavePath:General'])
     if isinstance(observed,str) and observed.casefold().replace('/','\\')=='__mo_saves\\':
         verify_mo2_save_mapping(backend,target,observed)
-    elif backend.s.state.get('ownedSaveMappingProbe', {}).get('kind') == VR_NONCE_MODE:
-        raise ValueError('VR nonce verification requires the native MO2 local-save alias')
+    elif backend.s.state.get('ownedSaveMappingProbe', {}).get('kind') in NATIVE_ALIASES:
+        raise ValueError('Nonce verification requires the native MO2 local-save alias')
     elif not isinstance(observed, str) or Path(observed).resolve() != target.resolve():
         raise ValueError('Native save path does not match owned disposable directory')
     return target
@@ -324,11 +340,34 @@ def saved(backend, tag):
     return _saved_pair(backend.s.state, directory(backend), tag)
 
 
+def _bridge_pairs(state):
+    from types import SimpleNamespace
+    from . import bridge_environment as env
+    lease = state['environmentLease']
+    if lease.get('checkpointLaunchOperationId') == lease['launchOperationId']:
+        rows = lease['pairs']
+    else:
+        token = Path(state['configuration']['bridge_token']).read_text().strip()
+        rows = env.save_candidates(SimpleNamespace(state=state), token, lease['launchOperationId'])
+    return {row['saveStem']:{ext:dict(sha256=row[ext+'Sha256'], bytes=row[ext+'Bytes'])
+                             for ext in ('ess','skse')} for row in rows}
+
+
+def _writing_pairs(state):
+    """Only a pending save may wait for an incomplete observation."""
+    from .bridge_environment import IncompleteSnapshot
+    try:
+        return _bridge_pairs(state)
+    except IncompleteSnapshot:
+        return None
+
+
 def _saved_pair(state, target, tag):
     record = state.get('ownedSaves', {}).get(tag)
     if not record or record.get('completed') is not True:
         raise ValueError('No completed attempt-owned save for this tag')
-    actual = pair(target, record['stem'])
+    actual = (_bridge_pairs(state).get(record['stem']) if state.get('environmentLease', {}).get('ownedSaves')
+              else pair(target, record['stem']))
     if actual is None or actual != record['files']:
         raise ValueError('Completed owned save changed or is still being written')
     return record
@@ -415,7 +454,8 @@ def perform(backend, req, restart_prepare=None):
         if tag in records or len(records) >= 8:
             raise ValueError('Owned save tag already used or limit8 reached; no replay')
         marker = 'Autotest_' + state['id'].replace('-', '_') + '_' + tag.replace('-', '_')
-        if any(target.glob(marker + '*')):
+        delegated = bool(state.get('environmentLease', {}).get('ownedSaves'))
+        if (any(stem.startswith(marker) for stem in _bridge_pairs(state)) if delegated else any(target.glob(marker + '*'))):
             raise ValueError('Attempt-owned save name already exists')
         scene, menus = _scene_and_menus(b)
         cell = _ready_cell(scene, menus)
@@ -457,10 +497,20 @@ def perform(backend, req, restart_prepare=None):
 
         while True:
             watch_save()
-            matches = [p for p in target.glob(marker + '*.ess')
+            if delegated:
+                candidates = _writing_pairs(state)
+                if candidates is None:
+                    last = stable = None
+                    b.pause(.25)
+                    continue
+                paths = [target / (stem + '.ess') for stem in candidates]
+            else:
+                paths = target.glob(marker + '*.ess')
+            matches = [p for p in paths
                        if p.stem == marker or p.stem.startswith(marker + '_')]
             if len(matches) > 1: raise ValueError('Ambiguous attempt-owned save stem')
-            current = pair(target, matches[0].stem) if matches else None
+            current = ((candidates[matches[0].stem] if delegated else pair(target, matches[0].stem))
+                       if matches else None)
             if saved_event is not None and current is not None:
                 stable = stable if current == last and stable is not None else time.monotonic()
                 if time.monotonic() - stable >= 1:
@@ -468,7 +518,16 @@ def perform(backend, req, restart_prepare=None):
                             source['game'] != state.get('game') or source['worldGeneration'] != state.get('ownedWorldGeneration')):
                         raise ValueError('World changed while saving')
                     watch_save()
-                    if pair(target, matches[0].stem) != current:
+                    if delegated:
+                        final = _writing_pairs(state)
+                        if final is None:
+                            last = stable = None
+                            b.pause(.25)
+                            continue
+                        confirmed = final.get(matches[0].stem)
+                    else:
+                        confirmed = pair(target, matches[0].stem)
+                    if confirmed != current:
                         raise ValueError('Owned save pair changed during final world confirmation')
                     record.update(stem=matches[0].stem, completed=True, files=current, saveEvent=copy.deepcopy(saved_event),
                                   eventCursor=events.cursor,
@@ -492,7 +551,10 @@ def perform(backend, req, restart_prepare=None):
         load = load_request(state, record['stem'])
         check_load(state, load, b.call)
     load_settings = None
-    if se and not restarting:
+    if se:
+        # Papyrus cannot be relied on while a native dialog blocks the new
+        # process at Main Menu. Read GMSTs in the running source world. The
+        # destination must still present the exact text and buttons twice.
         from . import load_modal
         load_settings = load_modal.prepare(b)
     _saved_pair(state, target, tag)
@@ -522,7 +584,7 @@ def perform(backend, req, restart_prepare=None):
         from .game_restart import start
         marker = None
         listener_cursor = 0
-        if se_restart:
+        if se_restart and not state.get('environmentLease', {}).get('ownedSaves'):
             ess = record['files']['ess']
             marker = _copy_probe(target, record['stem'], ess['sha256'], ess['bytes']).stem
         if restart_prepare is None:start(b)
@@ -530,7 +592,11 @@ def perform(backend, req, restart_prepare=None):
         if se:
             from .startup_ui import listener_baseline
             _, listener_cursor = listener_baseline(BoundSession(b), state['seStartupAdmission']['cursor'], deadline=b.end)
-            _verify_restart_save_mapping(b, _owned_directory(state), marker)
+            if state.get('environmentLease', {}).get('ownedSaves'):
+                marker = 'Autotest_Map_' + state['environmentLease']['mapping']['marker']
+                verify_mo2_save_mapping(b, _owned_directory(state), '__MO_Saves')
+            else:
+                _verify_restart_save_mapping(b, _owned_directory(state), marker)
             _saved_pair(state, target, tag)
         else:
             from .bootstrap import prepare_startup_screen
@@ -570,8 +636,6 @@ def perform(backend, req, restart_prepare=None):
             from .fixture_confirmation import confirm_pending_owned_load
             if not confirm_pending_owned_load(b, transition, record):
                 from . import load_modal
-                if load_settings is None:
-                    load_settings = load_modal.prepare(b)
                 load_modal.handle(b, transition, load_settings)
         b.pause(.2)
     from .bootstrap import wait_gameplay_ready
@@ -586,7 +650,16 @@ def perform(backend, req, restart_prepare=None):
                 observer_events.append(event)
         return batch
 
-    wait_gameplay_ready(proxy, destination['editorId'], False, deadline=b.end, lifecycle_poll=watch_settle)
+    # Only the ordered load events above admit a late VR prompt. Never install
+    # this callback for a new game, an imported fixture or routine gameplay.
+    def answer_owned_modal():
+        from .fixture_confirmation import confirm_pending_owned_load
+        return confirm_pending_owned_load(b, transition, record, after_load=True)
+
+    readiness = dict(deadline=b.end, lifecycle_poll=watch_settle)
+    if not se and state['configuration'].get('owned_fixture_confirmation'):
+        readiness['owned_modal'] = answer_owned_modal
+    wait_gameplay_ready(proxy, destination['editorId'], False, **readiness)
     scene, menus = _scene_and_menus(b)
     if not _destination_matches(scene, menus, destination):
         raise ValueError('Owned load did not return to the saved gameplay cell')

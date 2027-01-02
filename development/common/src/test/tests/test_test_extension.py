@@ -711,7 +711,8 @@ class TestExtensionTests(unittest.TestCase):
             source = self.directory / 'executor-source'
             source.mkdir()
             catalogue = {}
-            files = ['runner.py', 'se_motion.py', 'scenario_evidence.py', 'test_extension.py', 'effect_witness.py']
+            platform = 'vr_driver.py' if session.state['gameEdition'] == 'vr' else 'se_motion.py'
+            files = ['runner.py', platform, 'scenario_evidence.py', 'test_extension.py', 'effect_witness.py']
             if producer_timing:
                 files.extend(('producer_timing.py', 'inspect_extension.py', 'interactive_bindings.py', 'effect_archive.py'))
             for name in files:

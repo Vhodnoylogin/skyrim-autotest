@@ -14,6 +14,7 @@ import re
 import stat
 import time
 
+from .steamvr_profile import _DISABLED, is_opencomposite, steamvr_modlist
 from .mo2_profile import RootBuilderError, _canonical, _fail, _installed_mod_dirs, _rows, _safe
 
 
@@ -21,20 +22,6 @@ SUPPORTED_PLUGIN_SHA256 = 'b1c2ae18837b625016a125d7e8897d6f7b73016bef6d64ddd398c
 MAX_FILE_BYTES = 256 * 1024 * 1024
 _EXCLUDED = {'data', 'data files', 'saves', 'morrowind.ini'}
 _BUNDLE = {'sksevr_loader.exe', 'sksevr_1_4_15.dll', 'sksevr_steam_loader.dll'}
-_DISABLED = frozenset(prefix + ' Unleashed for Skyrim VR' + suffix
-                      for prefix in ('OpenComposite', 'Open Composite')
-                      for suffix in ('', ' - No Grip Ready Weapon'))
-_OCU_NAMES = frozenset(name.casefold() for name in _DISABLED)
-
-
-def is_opencomposite(name):
-    return name.casefold() in _OCU_NAMES
-
-
-def steamvr_modlist(text):
-    """Apply one projection to the Root Builder plan and the owned SteamVR copy."""
-    return '\n'.join('-' + line[1:] if line.startswith('+') and is_opencomposite(line[1:]) else line
-                     for line in text.splitlines()) + '\n'
 
 
 class RootBuilderUncertainty(RootBuilderError):

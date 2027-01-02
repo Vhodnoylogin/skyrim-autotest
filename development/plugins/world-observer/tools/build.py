@@ -14,6 +14,13 @@ from tools.native import devbench_api
 
 HOST_HEADER = ROOT.parents[1] / 'common/src/main/native/observation/DevBenchHost.h'
 
+def adapter_sources():
+    base = ROOT.parents[1]
+    files = [base/'core/CMakeLists.txt', base/'adapters/devbench/DevBenchEndpoint.h']
+    for folder in ('core/src/main', 'adapters/launch', 'common/src/main/native/launch'):
+        files.extend(sorted(p for p in (base/folder).rglob('*') if p.is_file()))
+    return files
+
 def outside_build(path):
     path = Path(path).resolve()
     if path == ROOT or ROOT in path.parents or any((p / '.git').exists() for p in (path, *path.parents)):
@@ -92,16 +99,23 @@ def main():
         command.append('-DOBSERVER_DEPENDENCY_CACHE='+str(args.dependency_cache.resolve(strict=True)))
     if args.contracts_only:
         command.append('-DOBSERVER_BUILD_PLUGIN=OFF')
+    inputs = [ROOT/'CMakeLists.txt', ROOT/'dependencies.json', HOST_HEADER]
+    inputs.extend(sorted(p for p in (ROOT/'src').glob('*') if p.is_file()))
+    pins = [{'path': str(p), 'sha256': digest(p)} for p in inputs]
+    extra = [{'path': str(p), 'sha256': digest(p)} for p in adapter_sources()]
     subprocess.run(command, check=True)
-    subprocess.run([cmake, '--build',str(build),'--config','Release','--parallel','4'], check=True)
+    subprocess.run([cmake, '--build',str(build),'--config','Release','--parallel',os.getenv('CMAKE_BUILD_PARALLEL_LEVEL','4')], check=True)
     subprocess.run([str(Path(cmake).with_name('ctest.exe')),'--test-dir',str(build),'-C','Release','--output-on-failure'],check=True)
-    check_pins(api)
-    manifest = {'schemaVersion':1, 'devbenchApi':api, 'cacheCommits':cache_pins,
+    check_pins(pins+api+extra)
+    if inputs[3:] != sorted(p for p in (ROOT/'src').glob('*') if p.is_file()):
+        raise RuntimeError('World observer inputs changed during compilation')
+    manifest = {'schemaVersion':1, 'devbenchApi':api, 'cacheCommits':cache_pins,'adapterSources':extra,
                 'nativeQualified':False, 'installed':False, 'gameStarted':False,
-                'edition':'vr', 'dependencyLockSha256':digest(ROOT/'dependencies.json'),
+                'edition':'vr', 'dependencyLockSha256':pins[1]['sha256'],
+                'cmakeSha256':pins[0]['sha256'],
                 'inputSchemaSha256':input_schema_hashes(build/'Release/observer_contract_tests.exe')['vr'],
-                'hostHeaderSha256':digest(HOST_HEADER),
-                'sourceFiles':{str(p.relative_to(ROOT)):digest(p) for p in sorted((ROOT/'src').glob('*'))}}
+                'hostHeaderSha256':pins[2]['sha256'],
+                'sourceFiles':{str(Path(p['path']).relative_to(ROOT)):p['sha256'] for p in pins[3:]}}
     dll=build/'Release/SkyrimWorldObserver.dll'
     if dll.exists():
         manifest['dllSha256']=digest(dll)

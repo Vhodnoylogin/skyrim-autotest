@@ -23,6 +23,8 @@ extern std::atomic<std::uint64_t> generation;
 extern std::atomic<bool> loading;
 std::int64_t Now();
 bool Load(const SKSE::LoadInterface* skse);
+// Called only from an SKSE task. A failed load must never be promoted.
+bool TryInitialWorld(std::int64_t deadline);
 json Snapshot(const Query& request, std::uint64_t gen, std::int64_t deadline);
 std::string Hex(std::uint32_t id);
 RE::TESObjectREFR* Ref(std::uint32_t id);
