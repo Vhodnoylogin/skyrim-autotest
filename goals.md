@@ -332,6 +332,7 @@
   },
   {
     "id": "launcher-contract",
+    "progress": "2027-01-02: isolated native Bridge HTTP with stand-in processes, model-driven prepare/run/checkpoint/restore, 12 lost responses resolved by GET without POST replay. Confirmed child binding for four launches. Real game coverage and boot changes pending.",
     "product": "Autotest",
     "goal": "Agree on a manager-neutral lifecycle with Bridge. Test discovery, preparation, launch, observation, checkpoint, restoration, boot changes and crash recovery. Isolate MO2 specifics and keep Vortex deployment outside Autotest.",
     "requestedOn": "2027-01-02",
@@ -613,7 +614,7 @@
   },
   {
     "id": "queue-protocol",
-    "progress": "2027-01-02: 100 scheduler assertions on an isolated Windows database including heartbeat failure, process restart, lost replies, stale host, permission replay and changed handoff. Isolated per-user pipe tests passed. Full process tests pending.",
+    "progress": "2027-01-02: 100 scheduler assertions on an isolated Windows database including heartbeat failure, process restart, stale host, permission replay and changed handoff. Real per-user IPC and private Bridge model-192bd192 with four stand-in game processes verified. Download activity and live handoff pending.",
     "product": "Queue",
     "requestedOn": "2027-01-02",
     "gameVersions": ["SE/AE", "VR"],

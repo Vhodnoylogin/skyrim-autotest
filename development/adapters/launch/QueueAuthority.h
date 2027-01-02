@@ -6,6 +6,10 @@ namespace autotest::adapters {
 // The game has no manager token, owner key, database or configuration paths.
 class QueueAuthority final : public Authority {
 public:
+    using Connection = std::string (*)(std::string_view, Deadline);
+    explicit QueueAuthority(Connection call = [](std::string_view data, Deadline end) {
+        return launch::exchange(launch::productionChannel(),launch::installedServer(),data,end);
+    }) : call_(call) {}
     std::string deny(const Epoch& epoch,const Json& command,std::size_t index,bool modifies,Deadline end) override {
         try {
             if (nonce_.empty()) nonce_=launch::randomId();
@@ -14,8 +18,7 @@ public:
                 {"run",command.at("run")},{"session",epoch.session},{"generation",epoch.generation},
                 {"nonce",nonce_},{"commandId",command.at("id")},{"index",index},{"modifies",modifies},
                 {"digest",launch::sha256(command.dump())}};
-            const auto wire=launch::exchange(launch::productionChannel(),launch::installedServer(),
-                                             query.dump(),end);
+            const auto wire=call_(query.dump(),end);
             const auto response=Json::parse(wire);
             if (response.at("protocol")!=launch::protocol || response.at("version")!=launch::version)
                 return "queueVersionMismatch";
@@ -31,6 +34,7 @@ public:
         } catch (...) { return "queueUnavailable"; }
     }
 private:
+    Connection call_;
     std::string nonce_;
     std::string launch_;
 };
