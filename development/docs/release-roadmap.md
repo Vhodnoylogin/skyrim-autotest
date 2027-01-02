@@ -94,7 +94,7 @@ including rejections, timeout, stale readings and duplicate command IDs.
 
 | Target | Scope and exit criteria |
 |---|---|
-| 0.11.0 | Main menu, saves, vanilla and alternate start, creation, dialogs and notifications. Test vanilla, RaceMenu, VR, SkyUI, MCM, Scaleform and [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) separately where available. Discover controls, read, select, verify and report unsupported surfaces. |
+| [0.11.0](acceptance-0.11.0.md) | Main menu, saves, vanilla and alternate start, creation, dialogs and notifications. Test vanilla, RaceMenu, VR, SkyUI, MCM, Scaleform and [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) separately where available. Discover controls, read, select, verify and report unsupported surfaces. |
 | 0.12.0 | Player movement, navigation, virtual devices and inventory. Prove actual input and arrival. Forced setup cannot satisfy a player action. |
 | 0.13.0 | Spatial and continuous telemetry. Retire duplicate Geometry in coordination with Physics. See the two independent tests below. |
 | 0.14.0 | Script, Agent and text Assisted use the same contracts. Replace assist with migration guidance after parity. [Speech](speech-broker-requirements.md) is optional. |

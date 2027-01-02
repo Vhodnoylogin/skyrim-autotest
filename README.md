@@ -1,11 +1,14 @@
 # Skyrim Autotest
 
-## Autotest 0.11.0 in development
+## Autotest 0.11.0 candidate
 
 The [action guide](development/docs/native-actions.md) covers the main menu,
 the character editor, dialogs, notifications and SkyUI in this branch.
-See the [test procedure and limits](development/docs/interaction-tests.md)
-before using a development build. The test controller still uses Queue 0.7.0.
+The [six SE and virtual VR checks](development/docs/acceptance-0.11.0.md)
+used shared Launch Queue 0.7.0 and MO2 API Bridge 3.0.1. See the
+[test procedure and limits](development/docs/interaction-tests.md) for the
+separate RaceMenu VR 2 exit fault. Use the stock VR editor for unattended
+restart. This candidate has not been published.
 
 ## Autotest 0.10.0 and Launch Queue 0.7.0
 

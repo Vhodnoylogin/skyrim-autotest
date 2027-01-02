@@ -426,8 +426,8 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Candidate 4eddb7bd88. SE 20270102-210628-934192 selected the older save by file number after restart and rejected confirmation of the other save. SE 20270102-211002-26e731 used Continue and loaded the newer one. Proved New, in-game load, two different inventory counts, return to menu, quit and both checkpoints on the same lease. Final virtual VR package tests pending.",
-    "completedOn": ""
+    "progress": "Candidate 4eddb7bd88. SE 20270102-210628-934192 and virtual VR 20270102-211612-f60ca1 selected the older save by file number after restart and rejected confirmation of the other save. SE 20270102-211002-26e731 and virtual VR 20270102-211953-524da3 used Continue and loaded the newer one. Proved New, in-game load, two different inventory counts, return to menu, quit and both checkpoints on the same lease. See development/docs/acceptance-0.11.0.md.",
+    "completedOn": "2027-01-02"
   },
   {
     "id": "intro",
@@ -439,8 +439,8 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Candidate 4eddb7bd88. SE 20270102-211002-26e731 reached HelgenKeep01 after the native skip. Autotest restored MQQuickstart to zero in the editor. The MQ101 stage was 1000 with completion still false. SE 20270102-211248-a89db1 used normal New, preserved the Realm of Lorkhan start and verified RealmLorkhan after both loads. Cross-checked four control flags through Papyrus. Final virtual VR package tests pending.",
-    "completedOn": ""
+    "progress": "Candidate 4eddb7bd88. SE 20270102-211002-26e731 and virtual VR 20270102-211953-524da3 reached HelgenKeep01 after the native skip. Autotest restored MQQuickstart to zero in the editor. The MQ101 stage was 1000 with completion still false. SE 20270102-211248-a89db1 and virtual VR 20270102-212246-90af23 used normal New, preserved the Realm of Lorkhan start and verified RealmLorkhan after both loads. Cross-checked four control flags through Papyrus. See development/docs/acceptance-0.11.0.md.",
+    "completedOn": "2027-01-02"
   },
   {
     "id": "creator",
@@ -452,8 +452,8 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Candidate 4eddb7bd88. SE 20270102-211002-26e731 exposed the stock editor with 10 races and 47 sliders. SE 20270102-210628-934192 exposed 194 RaceMenu controls. Verified race, sex, built-in preset, weight, name and appearance fields after confirmation, load and restart. Refused stale and out-of-range edits. The optional VR RaceMenu VR 2 exit fault is tracked separately in interaction-tests.md. Final virtual VR package tests pending.",
-    "completedOn": ""
+    "progress": "Candidate 4eddb7bd88. SE 20270102-211002-26e731 and virtual VR 20270102-211953-524da3 exposed the stock editor with 10 races and 47 sliders. SE 20270102-210628-934192 exposed 194 RaceMenu controls. Verified race, sex, built-in preset, weight, name and appearance fields after confirmation, load and restart. Refused stale and out-of-range edits. The optional VR RaceMenu VR 2 exit fault is tracked separately in interaction-tests.md. See development/docs/acceptance-0.11.0.md.",
+    "completedOn": "2027-01-02"
   },
   {
     "id": "interfaces",
@@ -465,8 +465,8 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Candidate 4eddb7bd88. SE 20270102-210628-934192 verified SKSE Menu Framework, HUD history, Papyrus and native messages, SkyUI MCM with 20 options, stale input refusal and a conversation with Hulda through an observed topic change and closure. Final virtual VR package tests pending.",
-    "completedOn": ""
+    "progress": "Candidate 4eddb7bd88. SE 20270102-210628-934192 and virtual VR 20270102-211612-f60ca1 verified SKSE Menu Framework, HUD history, Papyrus and native messages, SkyUI MCM with 20 options, stale input refusal and a conversation with Hulda through topic selection, a verified pause and resumption of input, and closure. VR also checked the tutorial and a transparent closed panel. See development/docs/acceptance-0.11.0.md.",
+    "completedOn": "2027-01-02"
   },
   {
     "id": "message-origin",
@@ -478,8 +478,8 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "Candidate 4eddb7bd88. SE 20270102-210628-934192 separated the native test callback from its successor and left an uncorrelated caller unknown. SE 20270102-211248-a89db1 resolved the Realm of Lorkhan override of Skyrim.esm 000947D2. A form, a callback and the UI provider do not by themselves prove the initiating script. Final virtual VR package tests pending.",
-    "completedOn": ""
+    "progress": "Candidate 4eddb7bd88. SE 20270102-210628-934192 and virtual VR 20270102-211612-f60ca1 separated the native test callback from its successor and left an uncorrelated caller unknown. SE 20270102-211248-a89db1 and virtual VR 20270102-212246-90af23 resolved the Realm of Lorkhan override of Skyrim.esm 000947D2. A matching form, callback and movie do not prove who initiated the call. The adapter leaves initiator and uiProvider null. See development/docs/acceptance-0.11.0.md.",
+    "completedOn": "2027-01-02"
   },
   {
     "id": "control",
@@ -698,7 +698,7 @@
       "VR"
     ],
     "targetRelease": "0.8.0",
-    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 110 resource, 106 provider and 124 queue assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
+    "progress": "C++ Queue 0.8.0 uses operation-specific reservations and physical directory IDs. Verified 7 CTest suites, 110 resource, 106 provider and 124 queue assertions, a real directory junction alias, reversible 0.7 migration and 16 clients. Private Bridge model passed 6 launches and 18 missing responses across SE and two VR modes with a simulated SteamVR session during SE, transfer, lease checks and recovery. In two virtual VR sessions the 0.8.0 library recognized 12 real SteamVR processes each. Background SE filtered only the registered runtime. Both full snapshots retained MO2 and Skyrim as conflicts. The same PIDs and creation times with an unmatched root blocked SE. Foreground and benchmark checks stayed blocked on the isolated runtime rows. No Windows focus guarantee at game startup. Live headset and simultaneous game acceptance pending. Round trip on private copies of the native board preserved 13 tickets, 103 events, 26 permits and 2301 legacy rows. All three originals unchanged. Repeated packaging and independent unpacking verified. Shared 0.7.0 unchanged.",
     "completedOn": ""
   },
   {
@@ -942,6 +942,31 @@
       "VR"
     ],
     "targetRelease": "TBD",
+    "completedOn": ""
+  },
+  {
+    "id": "vr-racemenu-restart",
+    "product": "Autotest",
+    "goal": "Recheck unattended VR restart when a different RaceMenu VR 2 build or a verified configuration becomes available. Confirm clean exits in the control without Autotest and the full editor and restart sequence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "VR 1.4.15"
+    ],
+    "targetRelease": "TBD",
+    "progress": "RaceMenu VR 2 0.1.125 reproduced the exit fault with and without the game plugin. See development/docs/interaction-tests.md. The stock editor passed.",
+    "completedOn": ""
+  },
+  {
+    "id": "message-attribution-proof",
+    "product": "Autotest",
+    "goal": "Correlate optional direct caller evidence and Bridge asset provenance with a live dialog. Verify independently sourced script and movie providers, including ambiguous or unavailable evidence.",
+    "requestedOn": "2027-01-02",
+    "gameVersions": [
+      "SE/AE",
+      "VR"
+    ],
+    "targetRelease": "TBD",
+    "progress": "0.11.0 exposes the movie, callback module, editor action and candidate records. It cannot infer the caller or supplier from these fields alone.",
     "completedOn": ""
   }
 ]
