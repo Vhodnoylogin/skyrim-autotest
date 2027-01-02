@@ -4,11 +4,21 @@ Run a sequence of in-game checks or let your model choose the next action
 from live observations. Both modes share one catalogue of actions. The plugin is
 a DevBench extension, so there is no standalone Autotest launcher.
 
+This build uses Launch Queue 0.7.0. Use a matching build of the game
+plugin for any later Queue protocol or broker change. Bridge 3.0.1 was
+used in development on both editions.
+
+For unattended VR restarts use the stock character editor. The optional
+RaceMenu VR 2 0.1.125 combination on Skyrim VR 1.4.15 can fail at desktop
+exit even at the initial main menu with the Autotest plugin disabled.
+An exit error prevents a successful restart test. Never mark such a run
+as passed based on a completed character edit.
+
 ## Install or upgrade
 
 1. Use a dedicated MO2 test instance with isolated saves and settings.
    Back up existing profiles, settings and saves. Drain the existing queue.
-   Install [MO2 API Bridge 3.0.0](https://www.nexusmods.com/skyrimspecialedition/mods/194799)
+   Install [MO2 API Bridge 3.0.x](https://www.nexusmods.com/skyrimspecialedition/mods/194799)
    in the manager and Launch Queue 0.7.0 once per account outside MO2.
    Follow the Queue archive's START-HERE.md to configure targets and start the broker.
 2. Install the SKSE loader and scripts for your game and the corresponding

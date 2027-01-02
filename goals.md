@@ -426,7 +426,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-192712-06e1bd passed New, cold Continue, in-world named load, return and quit. 20270102-194733-f002c2 caught reversed engine and visible row order. Fixed in d33b29e using a unique ESS fileNum. In 20270102-195742-3cfe0d the cold Load browser selected the older pair, refused the other file, proved count 1 versus 2 and completed both exits, checkpoints and restoration. VR pending.",
+    "progress": "Stock SE 20270102-192712-06e1bd and VR 20270102-201059-ca2162 passed cold Continue. Fixed reversed engine and display order in d33b29e. SE 20270102-195742-3cfe0d and VR 20270102-204819-704df3 selected the older save on restart using fileNum, rejected confirmation of the other file, distinguished inventory markers and verified exits and checkpoint receipt. Both displayed names were truncated identically in VR.",
     "completedOn": ""
   },
   {
@@ -439,7 +439,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-192712-06e1bd and virtual VR 20270102-201059-ca2162 used MQQuickstart 3 and restored 0, entered HelgenKeep01 at stage 1000. Completion flag still false. VR uses SkyrimVR.esm and edition-specific ControlMap offsets. In 20270102-203309-488b95 verified Realm of Lorkhan provider, ordinary New without skip, RealmLorkhan, player controls cross-checked by Papyrus at start and after both loads, confirmed Continue and restored both saves. Alternate SE still due.",
+    "progress": "Virtual VR 20270102-201059-ca2162 and SE 20270102-192712-06e1bd used MQQuickstart 3 for New and restored 0. HelgenKeep01 reached stage 1000 while the completion flag stayed false. VR uses SkyrimVR.esm and the VR ControlMap data. In 20270102-203309-488b95 VR and 20270102-205209-acaf3b SE, verified the Realm of Lorkhan override, ordinary New, RealmLorkhan on both loads and all four input flags against game Papyrus calls.",
     "completedOn": ""
   },
   {
@@ -465,7 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-202407-e9898e passed five UI checks and an actual NPC conversation. VR 20270102-204030-e1d6bf and 20270102-204320-c6962f passed all five checks, including stale tutorial refusal, a hidden MCM panel, an initially empty SkyUI page and selection among 20 General rows with no setting changed. RaceMenu VR 2 failed at exit. The stock editor exited normally twice, but Queue refused one scene read after a process change. Repeat the full route for NPC coverage.",
+    "progress": "SE 20270102-202407-e9898e and virtual VR 20270102-204819-704df3 passed SKSE Menu Framework, HUD history, Papyrus prompt, SkyUI General, typed native prompt and a conversation with Hulda. Refused stale input. Confirmed five topics, chose an information request, observed progression, a fresh list and verified closure. In VR verified tutorial dismissal, transparent closed panel and a 0 to 20 row refresh. One fresh scene read followed a Queue refusal on changing processes with the same verified binding. Both exits zero, saved pairs and deployments restored.",
     "completedOn": ""
   },
   {
