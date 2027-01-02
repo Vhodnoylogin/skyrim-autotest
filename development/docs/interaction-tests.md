@@ -54,7 +54,9 @@ action measured. Check its effect separately in the game.
 Build the explicit `ATMessageSource` target from the configured world
 observer build for the intended edition. Package only its DLL under
 `SKSE/Plugins` in a separate test mod. Record its hash and verify the VFS
-provider. Its only trigger is the first journal close in the game process.
+provider. From settled gameplay call the player's `Form.SendModEvent` with
+`"ATMessageSource_Show", "", 0.0` once. This avoids firing a callback from
+an intermediate journal close when Skyrim VR first shows its tutorial.
 The prompt `AT fixture prompt` has one button, `Record`. The callback
 belongs to `ATMessageSource.dll`. A successful answer produces a second
 message, `AT fixture acknowledged`, without the original callback.

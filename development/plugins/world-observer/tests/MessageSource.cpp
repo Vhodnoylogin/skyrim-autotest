@@ -1,6 +1,7 @@
 // Optional scenario fixture. No dependency on Autotest or DevBench.
-// On the first journal close, emit a known SKSE prompt and an acknowledgement.
+// An explicit player mod event emits one known SKSE prompt and an acknowledgement.
 // Never built into a player package.
+#include <atomic>
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
 
@@ -19,33 +20,39 @@ void prompt() {
     auto* ui=RE::UI::GetSingleton();
     if (!ui || ui->IsMenuOpen("MessageBoxMenu") || ui->IsMenuOpen("Main Menu") ||
         ui->IsMenuOpen("Loading Menu")) return;
-#ifdef OBSERVER_SE104
     RE::BSString body("AT fixture prompt");
     RE::BSTArray<RE::BSString> buttons;
     buttons.emplace_back("Record");
     RE::BSTSmartPointer<RE::IMessageBoxCallback> reply(new Reply());
+#ifdef OBSERVER_SE104
     RE::MessageBoxMenu::Create(body,reply,0,4,10,buttons);
 #else
-    RE::CreateMessage("AT fixture prompt",new Reply(),0,4,10,"Record",nullptr);
+    // The older VR SDK's CreateMessage (51420) wraps a plain function
+    // pointer. An IMessageBoxCallback must use the typed overload (51421).
+    const REL::IDDatabase::Offset2ID ids;
+    for (const auto& item:ids) {
+        if(item.id!=51421 || !item.offset) continue;
+        using Create=bool(*)(RE::BSString&,const RE::BSTSmartPointer<RE::IMessageBoxCallback>&,
+            std::uint8_t,std::int32_t,std::int32_t,const RE::BSTArray<RE::BSString>&);
+        REL::Relocation<Create> create{REL::ID(51421)};
+        create(body,reply,0,4,10,buttons);
+        break;
+    }
 #endif
 }
-struct Journal final : RE::BSTEventSink<RE::MenuOpenCloseEvent> {
-    bool observed{},sent{};
-    RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* event,
-        RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
-        if (!sent && event && event->menuName=="Journal Menu") {
-            if (event->opening) observed=true;
-            else if (observed) {
-                sent=true;
-                SKSE::GetTaskInterface()->AddTask(prompt);
-            }
-        }
+struct Trigger final : RE::BSTEventSink<SKSE::ModCallbackEvent> {
+    std::atomic<bool> sent{false};
+    RE::BSEventNotifyControl ProcessEvent(const SKSE::ModCallbackEvent* event,
+        RE::BSTEventSource<SKSE::ModCallbackEvent>*) override {
+        if (event && event->eventName=="ATMessageSource_Show" && event->sender &&
+            event->sender->GetFormID()==0x14 && !sent.exchange(true))
+            SKSE::GetTaskInterface()->AddTask(prompt);
         return RE::BSEventNotifyControl::kContinue;
     }
-} journal;
+} trigger;
 void onMessage(SKSE::MessagingInterface::Message* message) {
     if (message && message->type==SKSE::MessagingInterface::kDataLoaded)
-        if (auto* ui=RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(&journal);
+        if (auto* events=SKSE::GetModCallbackEventSource()) events->AddEventSink(&trigger);
 }
 }
 
