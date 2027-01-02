@@ -4,11 +4,12 @@
 Versions are targets. Ship SE/AE and VR together with the same number. Publication,
 main and develop require explicit release approval. Requalify changed archives.
 
-## First delivery: 0.10.0 with MO2 API Bridge + Research 3.0.0
+## First delivery: 0.10.0 with Queue 0.7.0 and MO2 API Bridge + Research 3.0.0
 
 Agreed with Bridge. Reference commits are Autotest 8a3b60d and Bridge e48c353.
 [Previous acceptance](native-bridge-acceptance.md) covers the old client and DevBench
-1.44.0. Keep Launch Queue 0.6.0 unchanged during this work. Vortex is independent.
+1.44.0. Develop Queue 0.7.0 in parallel. Keep the live 0.6.0 installation
+until a coordinated, quiescent cutover. Vortex is independent.
 
 1. Freeze a baseline. DevBench 1.46.0 from Nexus 181326 is installed separately on
    SE Test and VR Test in Skyrim Autotest SE/VR and their Observers variants.
@@ -21,12 +22,11 @@ Agreed with Bridge. Reference commits are Autotest 8a3b60d and Bridge e48c353.
    assumption in connection, runner, guardian, queue handoff and recovery.
    For a missing operation send Bridge the smallest reproducer and propose
    a capability. Prove the interface with a fake provider lacking MO2 paths.
-3. Build a C++ library with an SKSE adapter for in-game actions. Keep the
-   catalogue independent of its host. Prefer zero new executables in core archives.
-   Pre-launch, restart, crash recovery and post-exit verification need a host
-   outside Skyrim. Evaluate a shared host with Queue before adding a standalone
-   executable. Keep Queue optional and separate ownership of scheduling and tests.
-   CLI is an interface, not a requirement for a separate binary.
+3. Build a C++ library without a game SDK, plus distinct game and transport
+   adapters. Only the Skyrim adapter may use SKSE or CommonLib. Keep all
+   platform calls outside the reusable executor. No Autotest executable.
+   The model uses Bridge directly for preparation, launch, restart, crash
+   recovery and post-exit verification. Queue coordinates access only.
    First vertical test: one JSON inspect.scene
    step (existing inspect tool with kind=scene), validate and compile it for
    script and agent, compare requests and assertions with the existing Python
@@ -36,9 +36,8 @@ Agreed with Bridge. Reference commits are Autotest 8a3b60d and Bridge e48c353.
    versioned JSON input, timeouts, lifecycle, recovery and evidence writing.
    Run new game, inventory change, save, reload, process restart, second load
    and restoration without invoking Autotest Python code for that script.
-   Track remaining Python paths by feature. The independent Queue 0.6.0 still
-   needs its existing compatible client. Keep the old client as a reference
-   until parity. No claim of a Python-free installation at this milestone.
+   Track remaining Python paths by feature. Keep the old client as a test
+   reference only. No cross-version compatibility requirement.
 5. Build a paired candidate and rerun script and live agent on SE and VR Test
    through the shared queue. Verify process birth, actual game image, advancing
    game frames, VFS receipts, both save pairs, control transfer, unchanged
@@ -112,7 +111,7 @@ Geometry alone cannot establish lighting, textures or occlusion.
 
 ## Independent deliveries
 
-- [Queue design](queue-target.md). Implementation starts only after 0.10.0 is implemented.
+- [Queue design](queue-target.md). Native development starts alongside 0.10.0.
 - Physics 0.8.0 unifies reads, 0.9.0 moves geometry to core, 0.10.0 adds supported
   controls, 0.11.0 probes GPU support and 1.0.0 stabilizes. Havok and CBPC are
   distinct adapters. Expose Bullet observations through the actual SMP provider.

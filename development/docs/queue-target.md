@@ -1,7 +1,7 @@
 # Launch Queue target architecture
 
-Design only. Keep shared 0.6.0 unchanged until Autotest 0.10.0 is implemented.
-The next implementation is C++ immediately, with no Python interim release.
+Develop 0.7.0 in C++ alongside Autotest 0.10.0. Keep the live 0.6.0 scheduler
+unchanged during development. Use isolated fixtures without real launch rights.
 
 ## 0.7.0
 

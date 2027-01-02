@@ -230,6 +230,7 @@
     "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Other Bethesda games to be selected"],
     "targetRelease": "",
     "completedOn": "",
+    "progress": "Isolation starts in 0.10.0 under game-adapter-boundary. A second game remains separate and unselected.",
     "acceptance": [
       "Keep scenario orchestration, agent interaction and reporting independent of game-specific SDKs and mod managers.",
       "Isolate runtime identification, capabilities, commands and observations behind game adapters. Keep SKSE bindings in the Skyrim adapter.",
@@ -318,6 +319,7 @@
   },
   {
     "id": "devbench146-compat",
+    "progress": "DevBench v1.46.0 (797b52b14e94bd6a39a9efb8cfea410bbed757eb) include/DevBenchAPI.h and .cpp match the 1.44 SDK byte for byte. Runtime checks pending.",
     "product": "Autotest",
     "goal": "Compare 1.44 and 1.46 API, extensions, settings writes and health. Qualify on both editions before changing minimum requirements.",
     "requestedOn": "2027-01-02",
@@ -343,7 +345,7 @@
   {
     "id": "native-cycle",
     "product": "Autotest",
-    "goal": "Build a C++ core library, SKSE adapter and host interface, action catalogue, JSON scenario reader, Bridge client, deadlines, receipts and result writer. Run a complete script cycle without importing Autotest Python modules. Keep Queue 0.6.0 compatibility.",
+    "goal": "Build an in-game C++ core, game and transport adapters, action catalogue, JSON scenarios, deadlines and receipts. The model uses Bridge directly for preparation, launch, restart, recovery and post-exit operations. No Autotest EXE or mandatory Python in this path.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
@@ -583,13 +585,36 @@
   {
     "id": "queue-native",
     "product": "Queue",
-    "goal": "Only after Autotest 0.10.0 implementation, build native C++ service, CLI and Dashboard together. Observe MO2 and Vortex concurrently, require matching protocol versions, drain tickets and preserve history and recovery.",
+    "goal": "Develop C++ Queue 0.7.0 alongside Autotest 0.10.0. One native executable for scheduling, CLI and Dashboard. Observe MO2 and Vortex concurrently, require matching protocol versions, drain tickets and preserve history and recovery.",
     "requestedOn": "2027-01-02",
     "gameVersions": [
       "SE/AE",
       "VR"
     ],
     "targetRelease": "0.7.0",
+    "completedOn": ""
+  },
+  {
+    "id": "game-adapter-boundary",
+    "product": "Autotest",
+    "requestedOn": "2027-01-02",
+    "gameVersions": ["Skyrim SE/AE", "Skyrim VR", "Future Bethesda games"],
+    "targetRelease": "0.10.0",
+    "goal": "All access to game functions from the new core crosses an injected game adapter. Isolate extender, transport and engine types. Build the core without a game SDK and run the same script and agent calls against a substitute game and Skyrim.",
+    "completedOn": "",
+    "acceptance": [
+      "Core has no dependency on SKSE, CommonLib, DevBench, a launcher, Windows or a specific edition.",
+      "Game-specific units, capabilities, identity, version restrictions and thread dispatch stay in adapters.",
+      "Build tests with a non-Skyrim fixture and no game SDK. Build the real SE/VR libraries separately."
+    ]
+  },
+  {
+    "id": "queue-protocol",
+    "product": "Queue",
+    "requestedOn": "2027-01-02",
+    "gameVersions": ["SE/AE", "VR"],
+    "targetRelease": "0.7.0",
+    "goal": "Exercise native grant, wait, cancellation, recovery, reservation and fail-closed handoff with separate clients and verify no interaction with the live scheduler during development.",
     "completedOn": ""
   },
   {
