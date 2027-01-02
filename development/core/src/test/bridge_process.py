@@ -72,8 +72,10 @@ def exercise(options, edition, root):
     with isolated(root, broker) as call:
         owner = dict(protocol='launch-queue/1', version='0.7.0', id=token_hex(16), ownerKey=token_hex(32))
 
-        def queue(op, refusal=None, **payload):
-            value = call(dict(owner, op=op, **payload))
+        following = dict(owner, id=token_hex(16), ownerKey=token_hex(32))
+
+        def queue(op, refusal=None, *, who=owner, **payload):
+            value = call(dict(who, op=op, **payload))
             if refusal:
                 assert value.get('error')==refusal and not value['ok'], value
             else:
@@ -81,7 +83,7 @@ def exercise(options, edition, root):
             return value.get('ticket')
 
         spec = dict(requester='Private acceptance', target='test-only', edition=edition,
-                    mode='flat' if edition=='se' else 'hardware', handoff=False)
+                    mode='flat' if edition=='se' else 'hardware', handoff=True)
         assert queue('request',spec=spec)['state']=='ready'
         assert queue('acquire')['state']=='acquired'
         token_dir = root/'runtime/MO2ApIBridge'
@@ -93,6 +95,16 @@ def exercise(options, edition, root):
             assert image.is_file() and digest(image)==digest(tool)
             manager.write_text(json.dumps(dict(pid=first['mo2Pid'], game=str(image), edition=edition, port=port)),
                                encoding='utf-8')
+            transfers = first['capabilities'].get('downloadActivity')=='mo2-download-state/1'
+            if transfers:
+                assert queue('request',who=following,spec=spec)['state']=='queued'
+                def seen(reason):
+                    result=call(dict(owner,op='status'))
+                    assert result['ok'], result
+                    observed,=result['processes']
+                    return observed if observed.get('reason')==reason else None
+                wait(lambda:seen(None))
+                offer=dict(next=following['id'],restored=True,ownershipConfirmed=True)
             before = contents(profiles)
             base = dict(expectedServerBootId=first['serverBootId'],expectedInstance=first['instanceId'])
             operations = set()
@@ -137,6 +149,8 @@ def exercise(options, edition, root):
             assert row['ready'] and row['evidence']['vfsReady'] and row['evidence']['profileReady']
             status=queue('status')
             assert status['state']=='acquired'
+            if transfers:
+                queue('offer','busyProcess',**offer)
             queue('release','returnNotQuiescent',restored=True)
             saves = profiles/name/'saves'
             pairs = []
@@ -210,8 +224,30 @@ def exercise(options, edition, root):
             post('environment/restore',dict(body(first,name,lease),**ack))
             assert owned(api('environment'))['clientReceiptAccepted']
             assert contents(profiles)==before and not (profiles/name).exists()
+            if transfers:
+                assert queue('offer',**offer)['state']=='returning'
+                marker=profiles.parent/'simulated-download'
+                marker.touch(exist_ok=False)
+                wait(lambda:seen('downloadsActive'))
+                queue('acquire','busyProcess',who=following)
+                marker.unlink()
+                wait(lambda:seen('downloadsSettling'))
+                queue('acquire','busyProcess',who=following)
+                wait(lambda:seen(None))
+                queue('acquire','handoffChanged',who=following)
+                queue('retract')
+                assert queue('offer',**offer)['state']=='returning'
+                incoming=queue('acquire',who=following)
+                assert incoming['state']=='acquired'
+                handoff_row,=incoming['incoming']
+                assert handoff_row['identity']['pid']==first['mo2Pid']
+                assert handoff_row['identity']['creationTimeText']==first['mo2CreationTimeText']
+                assert handoff_row['identity']['serverBootId']==first['serverBootId']
+                assert handoff_row['profile']=='Original'
+                assert queue('status')['outcome']=='handedOff'
+                totals.update(handoff=True, downloadBlocks=3)
         manager.unlink()
-        assert queue('release',restored=True)['state']=='closed'
+        assert queue('release',who=following if transfers else owner,restored=True)['state']=='closed'
         assert len(operations)==6 and len(identities)==2
         totals.update(restored=True, released=True, savePairs=len(pairs))
     return totals
