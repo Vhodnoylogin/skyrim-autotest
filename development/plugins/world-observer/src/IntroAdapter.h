@@ -1,5 +1,6 @@
 #pragma once
 #include "WorldRuntime.h"
+#include "IntroRecords.h"
 #include "autotest/Game.h"
 
 namespace observer::world::intro {
@@ -22,10 +23,7 @@ inline std::string detect() {
             "Alternate Start - Live Another Life.esp","Skyrim Unbound.esp","AlternatePerspective.esp"})
         if (data->LookupLoadedModByName(name)) return name;
     auto* q=RE::TESForm::LookupByID<RE::TESQuest>(questId);
-    const auto stock=[](const std::string& name) {
-        return _stricmp(name.c_str(),"Skyrim.esm")==0 || _stricmp(name.c_str(),"Update.esm")==0;
-    };
-    return stock(provider(q)) && stock(provider(selector()))?"vanilla":"unknown";
+    return stockRecords(Target==Edition::vr,provider(q),provider(selector()))?"vanilla":"unknown";
 }
 inline Sample inspect(RE::UI* ui) {
     auto* q=RE::TESForm::LookupByID<RE::TESQuest>(questId);

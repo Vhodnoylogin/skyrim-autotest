@@ -1,5 +1,6 @@
 #include "WorldSchema.h"
 #include "SaveIdentity.h"
+#include "IntroRecords.h"
 #include "PhysicsCache.h"
 #include "NativeLockValidation.h"
 #include <iostream>
@@ -8,6 +9,16 @@ using observer::json;
 void Require(bool v) { if(!v) throw std::runtime_error("Contract check failed"); }
 template<class F> void Reject(F fn) { bool rejected=false; try { fn(); } catch(const std::exception&) { rejected=true; } Require(rejected); }
 int main(int argc, char** argv) {
+    {
+        using observer::world::intro::stockRecords;
+        Require(stockRecords(false,"Update.esm","Skyrim.esm"));
+        Require(stockRecords(true,"SkyrimVR.esm","Skyrim.esm"));
+        Require(!stockRecords(false,"SkyrimVR.esm","Skyrim.esm"));
+        Require(!stockRecords(true,"SkyrimVR.esm","SkyrimVR.esm"));
+        Require(!stockRecords(true,"Custom.esp","Skyrim.esm"));
+        Require(!stockRecords(true,"SkyrimVR.esm","Custom.esp"));
+        Require(!stockRecords(true,"","Skyrim.esm"));
+    }
     {
         using namespace observer::world::save_menu;
         std::string prefix="TESV_SAVEGAME";
