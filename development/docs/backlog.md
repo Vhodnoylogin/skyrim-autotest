@@ -1,5 +1,25 @@
 # Development backlog
 
+## Launch Queue 0.8.0 - block only conflicting resources
+
+Requested 2027-01-02. Track under [queue-resources](../../goals.md).
+Queue 0.7.0 requires an empty process list at acquisition and return.
+An unrelated VR session currently blocks even a background SE test.
+
+- Derive requirements from the target and actual operations. A background
+  SE/AE run with no shared input, focus, deployment or performance claims
+  must be able to acquire, bind, run, restart and return while another VR
+  game uses SteamVR. Verify uninterrupted VR input, focus and process identity.
+- Block a VR driver replacement during a manual headset session. Block a
+  shared game root, profile, exclusive input, conflicting deployment or
+  benchmark isolation claim. Show the precise resource and reason.
+- Recheck the same rules on queue admission, changes during play, handoff,
+  exit and recovery. A foreign session must never be adopted or closed.
+  Keep an unresolved conflicting resource reserved while unrelated work
+  proceeds. Test a VR session starting and ending during an SE run.
+
+See [Queue design](queue-target.md) for fairness and recovery.
+
 ## Remove the legacy `assist` mode in the first version after 0.7.0
 
 Keep `assist` available throughout 0.7.0. In the next version, remove it from
