@@ -36,6 +36,7 @@ constexpr Description entries[] {
     {Action::confirmQuit,"menu.confirmQuit","Accept only a desktop quit confirmation",{},true},
     {Action::listSaves,"menu.saves","List visible saves newest first with size and modification time",{}},
     {Action::openLoad,"menu.openLoad","Open the main menu Load list",{},true},
+    {Action::showAll,"menu.showAllSaves","Select Show All Saves from the open character filter",{},true},
     {Action::selectLoad,"menu.selectLoad","Choose a named save in the visible main menu list",load,true},
     {Action::loadSave,"menu.load","Confirm the named save in the load prompt or request it from the world",load,true},
     {Action::selectContinue,"menu.selectContinue","Select Continue only for the unique newest observed save",load,true},
@@ -233,6 +234,7 @@ Json resultSchema(Action action, std::string_view distanceUnit) {
         props["newSelected"]=props["quitSelected"]=props["continueSelected"]=flag;
         break;
     }
+    case Action::showAll:
     case Action::openLoad:
     case Action::selectNew:
     case Action::confirmNew:

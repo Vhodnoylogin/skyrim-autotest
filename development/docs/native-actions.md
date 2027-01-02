@@ -169,6 +169,7 @@ belong to the Skyrim adapter.
 | `menu.selectNew`, `menu.confirmNew` | `{}` each | Select New Game then separately confirm the selected action |
 | `menu.saves` | `{}` | Up to 256 visible ESS files, newest first, with byte sizes and native file timestamps as decimal strings |
 | `menu.openLoad` | `{}` | Open the enabled Load item on the main menu |
+| `menu.showAllSaves` | `{}` | Select Show All Saves only if the character filter is visible |
 | `menu.selectLoad` | `name` | Choose an exact stem from the populated SaveLoad list. Observe SaveLoadConfirm |
 | `menu.load` | `name` | Confirm the same visible save or request a named save from a playable world. Check that the world actually changes |
 | `menu.selectContinue`, `menu.continue` | `name` | From Main select the newest save, observe MainConfirm with continueSelected, then confirm the same stem |
@@ -201,7 +202,9 @@ closed. No choice may be inferred from a translated label alone.
 
 For MCM, open the journal first and then the configuration panel. Verify
 each transition separately. Close the panel before closing the journal.
-Unsupported movies and disabled controls can refuse interaction.
+Check `enabled`. Empty cells, headings, hidden or disabled options and
+unknown option types or flags cannot be selected. A successful selection
+does not change a setting unless activation was explicitly requested.
 
 Poll `ui.notifications` while the HUD is visible. The latest 64 observed
 occurrences are kept per world generation. An unchanged visible message is
@@ -221,6 +224,19 @@ verify scene, inventory marker, quest and controls as appropriate. Wait for
 skip use `intro.skip` in place of `menu.confirmNew`. Never apply that
 selector to an alternate start. A quick start changes the initial quest
 state. Use a disposable test character.
+
+To load an older save after a fresh start, use `menu.openLoad` from `Main`.
+Read `menu.saves.browser.state`. In `CharacterSelection` choose
+`menu.showAllSaves` once. Wait for `SaveLoad`, `browser.ready` and a
+`menuIndex` for the desired file. The file list is sorted by modification
+time. The displayed list can have another order. Pass the exact `name`
+without the extension to `menu.selectLoad`, wait for `SaveLoadConfirm`
+and confirm the same name with `menu.load` within 30 seconds. In a
+playable world, `menu.load` takes the name directly. To resume the newest
+save from `Main`, use `menu.selectContinue`, observe `MainConfirm` and
+`continueSelected`, then call `menu.continue` with the same name.
+An unexpected prompt, a changed file or missing proof requires inspection.
+Never repeat a dispatch based on a timeout alone.
 
 Use `ui.dialog` again if the box, generation or buttons change. Only the
 latest observation can authorize a choice for up to 30 seconds. Check the

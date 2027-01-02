@@ -465,7 +465,7 @@
       "VR"
     ],
     "targetRelease": "0.11.0",
-    "progress": "SE 20270102-193031-4acc67 opened and closed the optional SKSE Menu Framework main window, refused a stale toggle and verified a controlled Debug.Notification and Debug.MessageBox via native readback. The MCM test matched SKY UI incorrectly, stopped after the list and closed the journal. Test selector corrected. NPC, advanced MCM and VR trials pending.",
+    "progress": "SE 20270102-194222-a4fd0e with RaceMenu and SKSE Menu Framework passed the window open/stale refusal/close, HUD notification, known Papyrus message and SkyUI MCM checks. Read 3 pages and 20 rows on General. Empty/heading activation refused and a real toggle selected without changing the values. NPC, alternate and VR checks pending.",
     "completedOn": ""
   },
   {

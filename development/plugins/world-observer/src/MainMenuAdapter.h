@@ -33,7 +33,7 @@ inline Sample execute(RE::UI* ui,Action action,const Epoch& epoch,Deadline end) 
         return current.IsString() && current.GetString()?current.GetString():"";
     };
     const auto before=state();
-    const bool browser=before=="SaveLoad" || before=="SaveLoadConfirm" || before=="CharacterLoad";
+    const bool browser=before=="SaveLoad" || before=="SaveLoadConfirm" || before=="CharacterLoad" || before=="CharacterSelection";
     if (before!="Main" && before!="MainConfirm" && !(browser && action==Action::mainMenu)) return Sample::failed("unsupportedMainMenuState");
     auto list=read("MainList.entryList");
     if (!list.IsArray() || !list.GetArraySize() || list.GetArraySize()>32)

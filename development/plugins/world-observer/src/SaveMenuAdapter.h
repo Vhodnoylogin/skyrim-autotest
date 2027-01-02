@@ -131,6 +131,43 @@ struct Browser {
         return view;
     }
 };
+inline Sample showAll(RE::UI* ui,const Epoch& epoch,Deadline end) {
+    using namespace ui_support;
+    auto menu=ui->GetMenu("Main Menu");
+    if (!menu || !menu->uiMovie) return Sample::failed("mainMenuUnavailable");
+    Browser browser{menu->uiMovie.get()};
+    auto valid=[&] {
+        return browser.state()=="CharacterSelection" &&
+            truth(get(browser.movie,Browser::base+"SaveLoadListHolder.isShowingCharacterList")) &&
+            foreground(ui,menu.get()) && !ui->IsMenuOpen("MessageBoxMenu") &&
+            !truth(browser.listField("disableSelection")) && !truth(browser.listField("listAnimating")) &&
+            before(epoch,end);
+    };
+    if (!valid()) return Sample::failed("characterFilterUnavailable");
+    auto entries=browser.listField("entryList");
+    if (!entries.IsArray() || entries.GetArraySize()>4096) return Sample::failed("characterFilterUnavailable");
+    auto all=[](const Value& item) {
+        auto id=member(item,"id");
+        return text(member(item,"text"))=="$ShowAllSave" && id.IsNumber() &&
+            id.GetNumber()==4294967295.0 && !truth(member(item,"disabled"));
+    };
+    std::optional<std::uint32_t> index;
+    for (std::uint32_t i=0;i<entries.GetArraySize();++i) {
+        Value item;
+        if (!entries.GetElement(i,&item) || !item.IsObject()) return Sample::failed("characterFilterUnavailable");
+        if (!all(item)) continue;
+        if (index) return Sample::failed("ambiguousCharacterFilter");
+        index=i;
+    }
+    if (!index || !valid()) return Sample::failed("allSavesUnavailable");
+    if (!browser.movie->SetVariable((Browser::listPath+".selectedIndex").c_str(),Value(double(*index))) ||
+        !browser.selected(*index) || !all(browser.listField("selectedEntry")) || !valid())
+        return Sample::failed("characterFilterNotVerified",true);
+    Value out,argument(0.0);
+    if (!browser.movie->Invoke((Browser::listPath+".onItemPress").c_str(),&out,&argument,1))
+        return Sample::failed("characterFilterOutcomeUnknown",true);
+    return {json{{"dispatched",true},{"index",*index}},nullptr};
+}
 struct Choice {
     Epoch epoch;
     std::string name;
@@ -189,6 +226,7 @@ inline Sample execute(Action action,const json& args,RE::UI* ui,const Epoch& epo
     if ((!playable && !ui->IsMenuOpen("Main Menu")) || ui->IsMenuOpen("MessageBoxMenu") ||
         ui->IsMenuOpen("Loading Menu") || ui->IsMenuOpen("RaceSex Menu"))
         return Sample::failed("saveMenuUnavailable");
+    if (action==Action::showAll) return showAll(ui,epoch,end);
     std::vector<Save> saves;
     auto result=list(saves,end);
     if (!result.error.empty()) return result;

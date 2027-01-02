@@ -129,6 +129,8 @@ void run() {
     auto valid=[](std::string_view name,const Json& args) {
         try { validate(describe(name),args); return true; } catch(const std::invalid_argument&) { return false; }
     };
+    CHECK(valid("menu.showAllSaves",Json::object()) && describe("menu.showAllSaves").modifies);
+    CHECK(!valid("menu.showAllSaves",{{"index",0}}));
     CHECK(valid("menu.openLoad",Json::object()));
     CHECK(!valid("menu.openLoad",{{"name","a"}}));
     CHECK(!valid("menu.selectLoad",Json::object()));
