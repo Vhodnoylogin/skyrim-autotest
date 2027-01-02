@@ -29,7 +29,9 @@ struct PaperGame final : Game {
     Sample perform(Action a,Json args,Epoch expected,Deadline end) override {
         if (expected!=current || Clock::now()>=end) return Sample::failed("sessionChanged");
         if(a==Action::add) items+=args.at("quantity").get<int>();
-        return {Json{{"ready",true},{"count",items}},Json{{"unit","apple"}}};
+        Json value{{"ready",true},{"count",items}};
+        if(a==Action::add) value.update({{"before",items-args.at("quantity").get<int>()},{"added",args.at("quantity")}});
+        return {value,Json{{"unit","apple"}}};
     }
 };
 std::string dial(std::string_view data,Deadline deadline) {

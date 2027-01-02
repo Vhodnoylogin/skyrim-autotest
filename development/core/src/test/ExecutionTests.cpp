@@ -37,7 +37,12 @@ public:
         if (change) ++state.generation;
         if (explode) throw std::runtime_error("transport error");
         if (invalid) return {Json{{"bad",std::numeric_limits<double>::infinity()}},nullptr};
-        return {Json{{"count",items},{"ready",true},{"cell",{{"name","Home"}}}},Json{{"trace",calls}}};
+        Json out{{"count",items},{"ready",true},{"cell",{{"name","Home"}}}};
+        if(a==Action::add) {
+            out["added"]=args.at("quantity");
+            out["before"]=items-args.at("quantity").get<int>();
+        }
+        return {out,Json{{"trace",calls}}};
     }
 };
 
@@ -64,6 +69,13 @@ void run() {
     CHECK(cat["ok"]==true && cat["actions"].size()==actions().size());
     CHECK(cat["game"]["distanceUnit"]=="tile" && cat["actions"][2]["reason"]=="missingSkeleton");
     CHECK(cat["actions"][5]["args"]["properties"]["quantity"]["maximum"]==100);
+    CHECK(cat["actions"][1]["result"]["properties"]["position"]["unit"]=="tile");
+    CHECK(cat["actions"][1]["result"]["properties"]["anglesRadians"]["unit"]=="radians");
+    CHECK(!resultMatches(Action::menu,{},{{"open",true}}));
+    CHECK(!resultMatches(Action::pose,{},{{"position",{0,0}},{"scale",1},{"anglesRadians",{1,2,3}}}));
+    CHECK(resultMatches(Action::pose,{},{{"position",{0,0,0}},{"scale",1},{"anglesRadians",{1,2,3}}}));
+    CHECK(!resultMatches(Action::add,{{"quantity",1}},{{"added",1},{"before",4},{"count",6}}));
+    CHECK(!resultMatches(Action::count,{},{{"count",UINT64_MAX}}));
     CHECK(invalid(R"({"protocol":"autotest-actions/1","operation":"catalog","operation":"agent"})"));
     CHECK(invalid(std::string(25,'[') + std::string(25,']')));
     CHECK(invalid(std::string(maxInput+1,'x')));

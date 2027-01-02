@@ -68,6 +68,73 @@ void validate(const Description& d, const Json& args) {
     if (seen != args.size()) throw std::invalid_argument("unknownArgument");
 }
 
+Json resultSchema(Action action, std::string_view distanceUnit) {
+    Json props=Json::object();
+    const auto vector=[&](std::size_t n,std::string_view unit) {
+        return Json{{"type","array"},{"items",{{"type","number"}}},{"minItems",n},{"maxItems",n},{"unit",unit}};
+    };
+    const auto shape=[](Json fields) {
+        Json required=Json::array();
+        for(const auto& [name,type]:fields.items()) required.push_back(name);
+        return Json{{"type","object"},{"properties",std::move(fields)},{"required",std::move(required)}};
+    };
+    const Json count{{"type","integer"},{"minimum",0},{"maximum",INT32_MAX},{"unit","items"}};
+    switch(action) {
+    case Action::scene: props["ready"]={{"type","boolean"}};break;
+    case Action::menu:
+        props["open"]={{"type","boolean"}};
+        props["paused"]={{"type","boolean"}};
+        break;
+    case Action::pose:
+        props["position"]=vector(3,distanceUnit);
+        props["anglesRadians"]=vector(3,"radians");
+        props["scale"]={{"type","number"},{"unit","ratio"}};
+        break;
+    case Action::node: {
+        const auto transform=shape({{"translation",vector(3,distanceUnit)},
+            {"rotationRowMajor",vector(9,"unitless")},{"scale",{{"type","number"},{"unit","ratio"}}}});
+        props["worldTransform"]=transform;
+        props["localTransform"]=transform;
+        break;
+    }
+    case Action::add:
+        props["before"]=count;
+        props["added"]=count;
+        [[fallthrough]];
+    case Action::count: props["count"]=count;break;
+    }
+    return shape(std::move(props));
+}
+
+namespace {
+bool conforms(const Json& j,const Json& definition) {
+    const auto& type=definition.at("type");
+    if(type=="object") {
+        if(!j.is_object()) return false;
+        for(const auto& [key,property]:definition.at("properties").items())
+            if(!j.contains(key) || !conforms(j.at(key),property)) return false;
+        return true;
+    }
+    if(type=="array") {
+        if(!j.is_array() || j.size()!=definition.at("minItems").get<std::size_t>()) return false;
+        for(const auto& element:j) if(!conforms(element,definition.at("items"))) return false;
+        return true;
+    }
+    if(type=="boolean") return j.is_boolean();
+    if(type=="number") return j.is_number();
+    if(type=="integer") return j.is_number_integer() && j>=definition.at("minimum") && j<=definition.at("maximum");
+    return false;
+}
+} // namespace
+
+bool resultMatches(Action action,const Json& args,const Json& value) {
+    if(!conforms(value,resultSchema(action,""))) return false;
+    if(action!=Action::add) return true;
+    return value.at("added")==args.at("quantity") &&
+           value.at("count").get<std::int64_t>()-value.at("before").get<std::int64_t>()==
+           args.at("quantity").get<int>();
+}
+
 Json schema() {
     Json alternatives = Json::array();
     for (const auto& d : actions()) {

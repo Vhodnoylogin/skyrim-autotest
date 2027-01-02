@@ -83,16 +83,24 @@ Json parse(std::string_view text) {
 
 Json Execution::catalogue() const {
     const auto epoch = game_.epoch();
+    const auto adapter=game_.identity();
+    const auto unit=adapter.value("distanceUnit",std::string{});
     Json list = Json::array();
     const auto definitions = schema().at("properties").at("steps").at("items").at("oneOf");
     for (const auto& d : actions()) {
         auto reason = game_.unavailable(d.id);
+        const bool pose=d.id==Action::pose;
+        const bool node=d.id==Action::node;
+        if ((pose || node) && unit.empty() && reason.empty()) reason="distanceUnitMissing";
         list.push_back({{"action",d.name},{"description",d.summary},{"modifies",d.modifies},
+                        {"modes",{"script","agent"}},{"requires",d.modifies?"boundLaunchAndWritePermit":"boundLaunch"},
+                        {"space",pose?"world":node?"nodeLocalAndWorld":"none"},
+                        {"result",resultSchema(d.id,unit)},{"deadlineMs",{{"default",5000},{"max",30000}}},
                         {"available",reason.empty()},{"reason",reason.empty()?Json(nullptr):Json(reason)},
                         {"args",definitions.at(list.size()).at("properties").at("args")}});
     }
     return {{"protocol",protocol},{"version",version},{"ok",true},{"session",epoch.session},
-            {"generation",epoch.generation},{"game",game_.identity()},{"actions",std::move(list)},
+            {"generation",epoch.generation},{"game",adapter},{"actions",std::move(list)},
             {"limits",{{"steps",64},{"history",retained},{"commands",maxCommands},{"timeoutMs",30000}}}};
 }
 
@@ -145,6 +153,8 @@ Json Execution::execute(const Json& input, Deadline start) {
         if (step.contains("expect") && (!step.at("expect").is_object() || step.at("expect").empty()))
             return error("invalidExpectation");
         if (auto why=game_.unavailable(d.id); !why.empty()) return error(why);
+        if ((d.id==Action::pose || d.id==Action::node) &&
+            game_.identity().value("distanceUnit",std::string{}).empty()) return error("distanceUnitMissing");
         game_.check(d.id,step.at("args"));
     }
 
@@ -178,7 +188,8 @@ Json Execution::execute(const Json& input, Deadline start) {
                 if (game_.epoch() != epoch) sample = Sample::failed("generationChanged",d.modifies);
                 else if (Clock::now() >= end) sample = Sample::failed("deadline",d.modifies);
                 else if (sample.error.empty() && (sample.uncertain || !sample.value.is_object() ||
-                          !finite(sample.value) || !finite(sample.raw)))
+                          !finite(sample.value) || !finite(sample.raw) ||
+                          !resultMatches(d.id,step.at("args"),sample.value)))
                     sample = Sample::failed("invalidMeasurement",d.modifies);
             }
         } catch (...) { sample = Sample::failed("adapterFailed",started && d.modifies); }

@@ -29,6 +29,8 @@ struct Description {
 std::span<const Description> actions();
 const Description& describe(std::string_view name);
 void validate(const Description&, const Json& args);
+Json resultSchema(Action, std::string_view distanceUnit);
+bool resultMatches(Action, const Json& args, const Json& value);
 
 // No engine pointers or borrowed storage can cross a task or load boundary.
 struct Epoch {
