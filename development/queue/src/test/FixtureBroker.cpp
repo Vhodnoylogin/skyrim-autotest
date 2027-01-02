@@ -26,6 +26,9 @@ struct Observer final : Provider {
     }
     Observation scan() override {
         Observation result{true,now()};
+        // Only the private fixture has a synthetic inventory. No real VR processes.
+        if (fs::exists(root/"fixture-steam"))
+            result.rows.push_back({{"kind","steamvr"},{"pid",8888},{"verifiedRuntime",true},{"idle",false}});
         if(fs::exists(root/"manager.json")) {
             auto [t,p]=data();
             result.rows.push_back(Bridge(t,p).status());

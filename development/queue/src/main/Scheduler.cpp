@@ -30,6 +30,10 @@ void verifyResources(const Json& ticket,Provider& source) {
     source.validateTarget(spec);
     require(ticket.at("resources")==source.resources(spec),"resourcesChanged");
 }
+void verifyActive(const resources::Tickets& tickets,Provider& source) {
+    for (const auto& owner:tickets)
+        if (owner.at("state")!="queued") verifyResources(owner,source);
+}
 void checkBinding(const Json& binding) {
     fields(binding,{"instanceId","serverBootId","leaseId","operationId","profile","run"});
     for(auto name:{"instanceId","serverBootId","operationId","profile","run"}) field(binding,name);
@@ -70,7 +74,7 @@ void verifyOrigin(const Json& ticket,const Json& row) {
 Json handoff(const Json& from,const Json& to,Provider& source,const std::function<Tick()>& clock,
              const resources::Tickets& pending) {
     require(compatible(from.at("spec"),to.at("spec")),"incompatibleTickets");
-    verifyResources(from,source);
+    verifyActive(pending,source);
     verifyResources(to,source);
     auto snap=source.scan();
     snap.rows=resources::relevant(from,snap,pending);
@@ -235,7 +239,7 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         require(message.at("index").is_number_integer() && message.at("index")>=0 && message.at("index")<64 &&
                 message.at("modifies").is_boolean() && message.at("generation").is_number_unsigned(),"invalidAction");
         if (ticket.contains("nonce")) require(ticket.at("nonce")==nonce && ticket.at("session")==session,"sessionChanged");
-        verifyResources(ticket,source_);
+        verifyActive(pending,source_);
         require(source_.prove(ticket,ticket.at("binding"),pending)==proof,"launchChanged");
         const auto checked=clock_();
         require(!expired(ticket,checked),"heartbeatExpired");
@@ -296,6 +300,7 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
             return donor.at("state")=="returning" && donor.value("next","")==id;
         });
         if (offered==list.end()) {
+            verifyActive(list,source_);
             const auto snapshot=source_.scan();
             const auto check=resources::conflict(t,list,snapshot,clock_());
             if (!check.empty()) {
@@ -330,8 +335,8 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         require(state=="acquired","noActiveGrant");
         const auto& binding=message.at("binding");
         checkBinding(binding);
-        verifyResources(t,source_);
         const auto owners=db_->owners();
+        verifyActive(owners,source_);
         const auto proof=source_.prove(t,binding,owners);
         for(const auto& other:owners)
             if(other.at("id")!=id && other.contains("bound"))
@@ -364,7 +369,12 @@ Json Scheduler::change(const launch::Peer& peer,const Json& message) {
         const auto& command=message.at("command");
         require(command.at("run")==t.at("binding").at("run") && command.at("session").is_string(),"wrongRun");
         if(t.contains("session")) require(t.at("session")==command.at("session"),"sessionChanged");
-        db_->issue(t,field(command,"id"),launch::sha256(command.dump()),tick);
+        const auto owners=db_->owners();
+        verifyActive(owners,source_);
+        require(source_.prove(t,t.at("binding"),owners)==t.at("bound"),"launchChanged");
+        const auto checked=clock_();
+        require(!expired(t,checked),"heartbeatExpired");
+        db_->issue(t,field(command,"id"),launch::sha256(command.dump()),checked);
     } else if(op=="offer") {
         fields(message,{"op","protocol","version","id","ownerKey","next","restored","ownershipConfirmed"});
         require(state=="acquired" && message.at("restored")==true && message.at("ownershipConfirmed")==true,

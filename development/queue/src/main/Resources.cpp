@@ -20,6 +20,20 @@ std::string physical(const Json& a,const Json& b) {
     }
     return {};
 }
+// A path alone cannot associate a foreign manager or game with a live grant.
+bool belongsTo(const Json& row,const Json& owner,const Observation& snap) {
+    if (!owner.contains("managerIdentity") || !row.contains("identity")) return false;
+    const auto& manager=owner.at("managerIdentity");
+    const auto& target=owner.at("spec").at("target");
+    const auto sameManager=[&](const Json& r) {
+        return r.at("kind")=="mo2" && r.contains("target") && r.at("target")==target &&
+               r.contains("identity") && r.at("identity")==manager;
+    };
+    if (sameManager(row)) return true;
+    if (row.at("kind")!="game" || !owner.contains("bound") ||
+        row.at("identity")!=owner.at("bound").at("game")) return false;
+    return std::any_of(snap.rows.begin(),snap.rows.end(),sameManager);
+}
 std::string processResource(const Json& spec,const Json& row) {
     const auto kind=field(row,"kind");
     if(access(spec)=="benchmark") return "performance";
@@ -75,7 +89,7 @@ Json relevant(const Json& ticket,const Observation& snapshot,const Tickets& pend
                     return held(item) && item.at("spec").at("target")==target && item.at("id")!=ticket.at("id");
                 });
                 if (other!=pending.end() && claims(*other)==snapshot.resources.at(target) &&
-                    overlap(ticket,*other,true).empty()) continue;
+                    overlap(ticket,*other,true).empty() && belongsTo(row,*other,snapshot)) continue;
             }
         }
         rows.push_back(row);
@@ -90,12 +104,19 @@ const Json* nextContender(const Json& donor,const Tickets& pending) {
 }
 
 Json conflict(const Json& ticket,const Tickets& pending,const Observation& snapshot,Tick tick) {
-    // Older waiting requests retain priority for every contested resource.
-    // A younger owner still excludes overlapping work until a verified return.
+    // A waiting foreground or benchmark ticket cannot use a busy manual
+    // runtime. It preserves its place for the moment the runtime exits.
+    const bool manualVr=background(ticket.at("spec")) && std::any_of(snapshot.rows.begin(),snapshot.rows.end(),
+        [](const Json& row){return row.at("kind")=="steamvr" && row.value("verifiedRuntime",false);});
     for (const auto& other:pending) {
         if (other.at("id")==ticket.at("id")) continue;
-        if (!held(other) && other.at("sequence")>ticket.at("sequence")) continue;
+        if (!held(other) && (other.at("sequence")>ticket.at("sequence") ||
+            (manualVr && !background(other.at("spec"))))) continue;
         auto blocked=overlap(ticket,other,held(other));
+        // Keep the short startup phase ordered. Before bind there is no
+        // process proof with which the next manager can verify its peer.
+        if (blocked.empty() && other.at("state")=="acquired" && !other.contains("bound"))
+            blocked="managerStartup";
         if (!blocked.empty()) return {{"blocker","earlierTicket"},{"resource",blocked},{"blockingTicket",other.at("id")}};
     }
     if (!snapshot.fresh(tick)) return {{"blocker","unknownHost"},{"resource","processView"}};

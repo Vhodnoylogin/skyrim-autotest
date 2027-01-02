@@ -100,8 +100,22 @@ void examine(const fs::path& db) {
     peer=host.vr;
     permit["nonce"]=launch::randomId();
     CHECK(ok(permit)["permit"]["launchKey"]=="vrfirst");
-    host.rows={steam,host.manager("vr")};
+    Json otherGame{{"kind","game"},{"resourceTarget","vr"},{"identity",identity(host.vr)}};
+    host.rows={steam,host.manager("vr"),otherGame};
+    host.rows[2]["identity"]["creationTimeText"]="134001234567891288";
+    CHECK(rpc(se("release"))["error"]=="returnNotQuiescent");
+    host.rows[2]=otherGame;
+    host.rows[1]["identity"]["serverBootId"]="unrelated";
+    CHECK(rpc(se("release"))["error"]=="returnNotQuiescent");
+    host.rows={steam,otherGame};
+    CHECK(rpc(se("release"))["error"]=="returnNotQuiescent");
+    host.rows={steam,host.manager("vr"),otherGame};
+    Json command{{"id","one"},{"session","A"},{"run","same-run"}};
+    host.seStore="new";
+    CHECK(rpc(vr("permit",{{"command",command}}))["error"]=="resourcesChanged");
+    host.seStore="se";
     ++host.se.pid;
+    CHECK(rpc(se("permit",{{"command",command}}))["error"]=="launchChanged");
     se.bind["operationId"]="restart";
     ok(se("bind"));
     CHECK(rpc(vr("release"))["error"]=="returnNotQuiescent");
@@ -110,6 +124,12 @@ void examine(const fs::path& db) {
     ok(vr("release"));
     host.rows=Json::array({steam});
     CHECK(ok(interactive("request"))["ticket"]["resource"]=="foregroundInput");
+    Request bypass("se","background");
+    CHECK(ok(bypass("request"))["ticket"]["state"]=="ready");
+    host.rows.clear();
+    CHECK(rpc(bypass("acquire"))["blockingTicket"]==interactive.id);
+    host.rows=Json::array({steam});
+    ok(bypass("acquire"));ok(bypass("release"));
     ok(interactive("cancel"));
     CHECK(ok(benchmark("request"))["ticket"]["resource"]=="performance");
     ok(benchmark("cancel"));
@@ -142,6 +162,9 @@ void examine(const fs::path& db) {
     ok(g("request"));host.seStore="replaced";
     CHECK(rpc(g("acquire"))["error"]=="resourcesChanged");
     host.seStore="se";
+    CHECK(rpc(g("acquire"))["resource"]=="managerStartup");
+    host.vr.birth=std::to_string(host.time+3);
+    ok(c("bind"));
     ok(g("acquire"));
     broker.reset();
     broker=std::make_unique<Scheduler>(db,host,[&]{return host.time;});
@@ -183,8 +206,18 @@ void physical(const fs::path& root) {
     CHECK(resources::overlap(spec(se),spec(vr),true)=="bridgePort");
 }
 }
-int main() {
+int wmain(int argc,wchar_t** argv) {
     try {
+        if (argc==3) {
+            Target a{"se","se","mo2",fs::path(argv[1])/"MO2.exe",fs::path(argv[1])/"Game.exe",{},1,1};
+            Target b{"vr","vr","mo2",fs::path(argv[2])/"MO2.exe",fs::path(argv[2])/"Game.exe",{},2,2};
+            const auto first=physicalResources(a),second=physicalResources(b);
+            CHECK(first.at("keys").at("manager")==second.at("keys").at("manager"));
+            CHECK(first.at("parents")==second.at("parents"));
+            std::cout<<"Verified physical alias and ancestors\n";
+            return 0;
+        }
+        CHECK(argc==1);
         const auto dir=fs::current_path()/("resources-"+launch::randomId());
         CHECK(fs::create_directory(dir));
         examine(dir/"test.sqlite3");

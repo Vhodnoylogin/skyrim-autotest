@@ -85,6 +85,15 @@ def exercise(options, runtime, root):
 
         spec = dict(requester='Private acceptance', target='test-only', edition=edition, access='background' if edition=='se' else 'interactive',
                     mode='flat' if edition=='se' else runtime.removeprefix('vr-'), handoff=True)
+        marker=root/'fixture-steam'
+        if edition=='se':
+            marker.touch()
+            totals['backgroundSteamVR']=True
+            for access in ('interactive','benchmark'):
+                test=dict(owner,id=token_hex(16),ownerKey=token_hex(32))
+                blocked=queue('request',who=test,spec=dict(spec,access=access))
+                assert blocked['resource']==('foregroundInput' if access=='interactive' else 'performance')
+                queue('cancel',who=test)
         assert queue('request',spec=spec)['state']=='ready'
         assert queue('acquire')['state']=='acquired'
         token_dir = root/'runtime/MO2ApIBridge'
@@ -107,7 +116,8 @@ def exercise(options, runtime, root):
                 def seen(reason, actor=owner):
                     result=call(dict(actor,op='status'))
                     assert result['ok'], result
-                    observed,=result['processes']
+                    observed,=(r for r in result['processes'] if r['kind']=='mo2')
+                    assert sum(r['kind']=='steamvr' for r in result['processes'])==int(edition=='se')
                     return observed if observed.get('reason')==reason else None
                 wait(lambda:seen(None))
                 offer=dict(next=following['id'],restored=True,ownershipConfirmed=True)

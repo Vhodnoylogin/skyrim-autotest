@@ -58,6 +58,29 @@ void run() {
               {"observerAccess",true},{"downloadActivity","mo2-download-state/1"}};
     Json s{{"mo2Pid",manager.pid},{"mo2CreationTimeText",manager.birth},{"instanceId","i"},{"serverBootId","b"},
            {"mo2ClosePending",false},{"mutation",nullptr},{"capabilities",caps},{"ping",ping}};
+    CHECK(registeredRuntime(parsed,L"D:/Private/SteamVR/bin/win64/vrserver.exe"));
+    CHECK(registeredRuntime(parsed,L"D:/PRIVATE/SteamVr/bin/vrwebhelper/win64/VRWEBHELPER.EXE"));
+    CHECK(!registeredRuntime(parsed,L"D:/Private/SteamVR/vrserver.exe"));
+    CHECK(!registeredRuntime(parsed,L"D:/Other/SteamVR/bin/win64/vrserver.exe"));
+    CHECK(!registeredRuntime(parsed,L"D:/Private/SteamVR/bin/win64/SkyrimVR.exe"));
+    const Json bg{{"edition","se"},{"mode","flat"},{"access","background"}};
+    const Json steam=Json::array({{{"kind","steamvr"},{"verifiedRuntime",true}}});
+    const Json pair{{"manager",identity(manager)},{"game",identity(game)}};
+    verifyFocus(bg,steam,pair,42);
+    verifyFocus(bg,Json::array(),pair,game.pid);
+    for (auto pid:{0u,manager.pid,game.pid}) denied([&] {verifyFocus(bg,steam,pair,pid);});
+    auto paths=s;
+    auto registered=t;
+    registered.storage={{"profiles","D:/Profiles"},{"mods","D:/Mods"},{"overwrite","D:/Out"}};
+    paths["profilesPath"]="D:/Profiles";
+    paths["ping"].update({{"modsPath","D:/Mods"},{"overwrite","D:/Out"}});
+    CHECK(managerStatus(registered,manager,paths).at("idle")==true);
+    for (auto& [key,path]:registered.storage) {
+        const auto old=path;
+        path=L"D:/unrelated";
+        denied([&] {managerStatus(registered,manager,paths);});
+        path=old;
+    }
     auto idle=managerStatus(t,manager,s);
     CHECK(idle.at("idle")==true && idle.at("downloadEpoch")==9);
     for(auto name:{"programsActive","researchActive","dialogsActive","environmentReserved","busyKnown","busy"}) {

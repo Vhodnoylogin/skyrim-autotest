@@ -170,6 +170,20 @@ std::vector<Target> targets(const Json& config) {
     return result;
 }
 
+bool registeredRuntime(const std::vector<Target>& allowed,const fs::path& image) {
+    const auto it=steam.find(lower(image.filename().native()));
+    if (it==steam.end()) return false;
+    return std::any_of(allowed.begin(),allowed.end(),[&](const auto& t) {
+        return t.edition=="vr" && !t.steamVr.empty() && samePath(image,t.steamVr/it->second);
+    });
+}
+void verifyFocus(const Json& spec,const Json& rows,const Json& pair,unsigned foreground) {
+    if (resources::background(spec) && std::any_of(rows.begin(),rows.end(),
+            [](const Json& row){return row.at("kind")=="steamvr";})) {
+        require(foreground && foreground!=number(pair.at("manager"),"pid") &&
+                foreground!=number(pair.at("game"),"pid"),"foregroundInput");
+    }
+}
 const Target& WindowsHost::select(const Json& spec) const {
     const auto id=field(spec,"target");
     for(auto& t:targets_) if(t.id==id && t.edition==field(spec,"edition")) return t;
@@ -196,10 +210,9 @@ Observation WindowsHost::inventory(bool detailed,const std::string& own) {
                 require(lower(p.image.filename().native())==name,"processChanged");
                 row["identity"]=identity(p);
                 if (kind=="steamvr") {
-                    for (const auto& t:targets_) if (!t.steamVr.empty() && samePath(p.image,t.steamVr/steam.at(name))) {
+                    if (registeredRuntime(targets_,p.image)) {
                         row["verifiedRuntime"]=true;
                         row["reason"]="steamVrInUse";
-                        break;
                     }
                 } else if (kind=="vortex") row["reason"]="vortexBridgeUnavailable";
                 else if (kind=="mo2") {
@@ -267,12 +280,10 @@ Json WindowsHost::prove(const Json& ticket,const Json& binding,const std::vector
             }
         }
         require(pair.contains("manager") && pair.contains("game"),"missingProcess");
-        if (resources::background(spec) && std::any_of(snapshot.rows.begin(),snapshot.rows.end(),
-                [](const Json& row){return row.at("kind")=="steamvr";})) {
+        if (resources::background(spec)) {
             DWORD foreground=0;
             GetWindowThreadProcessId(GetForegroundWindow(),&foreground);
-            require(foreground && foreground!=number(pair.at("manager"),"pid") &&
-                    foreground!=number(pair.at("game"),"pid"),"foregroundInput");
+            verifyFocus(spec,snapshot.rows,pair,foreground);
         }
         return pair;
     };

@@ -4,6 +4,8 @@
 namespace queue {
 std::string contents(const std::filesystem::path& path);
 std::vector<Target> targets(const Json& config);
+bool registeredRuntime(const std::vector<Target>& targets,const std::filesystem::path& image);
+void verifyFocus(const Json& spec,const Json& rows,const Json& pair,unsigned foreground);
 
 class WindowsHost final : public Provider {
 public:
